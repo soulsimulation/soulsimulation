@@ -330,7 +330,9 @@ six minutes, and writes a row with its time, client errors and refusals by code 
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
-28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
+28 Nov). The later scheduled times are backups: such a run cancels itself within a minute when the day's full run is
+green or still going, or after two red ones, and its page says "No result" and why. A job that a cancel stopped is
+reported as no result, never as a failure; one stopped at its time limit is a failure. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
 then a push, then a merge group. A candidate with only a light run there leaves the heavy steps to the remote gate,
@@ -518,6 +520,25 @@ tool refuses to run outside CI, because it installs a real OS job. Restart and l
 
 ```sh
 gh workflow run away-native.yml --ref main -f idle_minutes=60
+```
+
+## The page with many Souls (#8116)
+
+`node tools/bench/capacity/page/page.mjs` measures the world's page in a real browser with 12, 50, 200 and 500 Souls
+walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
+laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director,
+and writes frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
+profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
+
+The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
+the page shows: lamps cost at night. A page that does not arrive in five minutes is a result: its row says so, with a
+picture and a profile of the wait, and a page slowed as much or more is not waited for again at that size. `--out` is a
+fresh folder each time.
+
+```sh
+pnpm --filter @souls/web exec vite build --sourcemap   # names in the profile; a plain build works too
+CUDA_VISIBLE_DEVICES=0 node tools/bench/capacity/page/page.mjs --out .local/page-bench
+node tools/bench/capacity/page/page.mjs --souls 50 --repeats 4 --ab 'off=some=0;on=some=1'   # one change, before and after
 ```
 
 ## Away at scale (#5888)

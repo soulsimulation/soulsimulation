@@ -100,7 +100,7 @@ export const SCRUB_RULES = [
   // Home-relative paths name a real workspace unless they are a generic dotfile (`~/.cache/…`) or a placeholder.
   ['private workspace path', line => homeSegments(line).some(seg => seg && !HOME_PLACEHOLDER.test(seg) && !HOME_PRODUCT.test(seg)) || /(?:~|\$HOME|\/)Eden\/team\b/.test(line)],
   ['public IP address', line => [...line.matchAll(/(?<![\w.@-])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.])/g)].some(m => publicIPv4(m[1]))],
-  ['private host name', line => /\.ts\.net\b|\.(?:sslip|nip)\.io\b|\b[\w-]*macbook[\w-]*\b/i.test(line)],
+  ['private host name', line => /\.ts\.net\b|\.(?:sslip|nip)\.io\b|macbook/i.test(line)],
   // Service users at any host; any user in an ssh/scp/sftp/mosh command; any user at a private IPv4 address.
   ['ssh target', line => [...line.matchAll(/\b(?:root|ubuntu|admin|deploy)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)/g)].some(m => !ALLOWED_EMAIL.test(m[0]))
     || [...line.matchAll(/\b(?:ssh|scp|sftp|mosh)\b[^\n]*?(?<![\w.%+-])([\w.-]+)@([A-Za-z0-9][\w.-]*[\w])/g)].some(m => !ALLOWED_EMAIL.test(`${m[1]}@${m[2]}`) && !sshPlaceholder(m[1], m[2]))

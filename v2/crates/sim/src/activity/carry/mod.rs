@@ -106,8 +106,10 @@ mod tall_tests;
 mod tests;
 pub mod trail;
 pub mod turn;
+mod whole;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use replica::effects::{Body as EffectBody, Change, ChangeRec, Header, Refusal, Rest, TransferRec};
 use replica::group::{Belonging, Group, Leave, Member, Outline};
@@ -118,7 +120,7 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
-use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xform, Xz, carried, xform_to};
+use crate::ground::scene::{FLOOR, GROUND, Scene, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
 
@@ -1824,10 +1826,9 @@ fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Op
 /// that rise above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
-    pub quads: Vec<Quad>,
-    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
-    /// passes it).
-    pub heights: Vec<[i64; 2]>,
+    /// Shared with the copies of this geometry until one is written to: a ground's is read many times a tick and is
+    /// large (#9440).
+    boxes: Arc<FixedBoxes>,
     /// On a floor: the height in its frame (its building's, the same on every storey) its boxes are measured from, its
     /// own surface's; a reader standing at another height takes them from there ([`Fixed::seen_from`], #8766). None on
     /// the open ground, where each box is measured from the ground under it.
@@ -1835,7 +1836,30 @@ pub struct Fixed {
     /// On a floor: its building's boxes that do not rise above [`Fixed::level`] (a storey below, a footing), each with
     /// its span from that level. No reader at that level meets them; one standing lower may.
     under: Vec<(Quad, [i64; 2])>,
+}
+
+/// The boxes of a [`Fixed`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FixedBoxes {
+    pub quads: Vec<Quad>,
+    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
+    /// passes it).
+    pub heights: Vec<[i64; 2]>,
     cells: BTreeMap<(i64, i64), Vec<u32>>,
+}
+
+impl std::ops::Deref for Fixed {
+    type Target = FixedBoxes;
+    fn deref(&self) -> &FixedBoxes {
+        &self.boxes
+    }
+}
+
+/// Writing takes a copy of its own first, where the boxes are shared.
+impl std::ops::DerefMut for Fixed {
+    fn deref_mut(&mut self) -> &mut FixedBoxes {
+        Arc::make_mut(&mut self.boxes)
+    }
 }
 
 impl Fixed {
@@ -1845,7 +1869,15 @@ impl Fixed {
     /// measured from the floor's own surface, never from the building's origin, so on any storey a box is as high as
     /// it stands over that storey, and one that stands on another is not on this one. Readers whose carriers stand at
     /// another height of that building (a stair, the next storey) take it from there ([`Fixed::seen_from`]).
+    ///
+    /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
+    /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
+        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+    }
+
+    /// [`Fixed::of`] read whole from `tree`, nothing kept.
+    pub fn afresh(tree: &Tree, ground: Id) -> Result<Fixed, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         // A node that is neither an open ground nor a floor has no ground of its own, so nothing on it is cut out of
         // a walk: it has no fixed geometry (0.135 C7: a carry over it is not stopped for want of a scene).
@@ -1868,15 +1900,9 @@ impl Fixed {
         let mut quads: Vec<Quad> = Vec::new();
         let mut heights = Vec::new();
         for s in &scene.solids {
-            let c = s
-                .ring
-                .iter()
-                .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
-            let g = Terrain::ground(t, c[0], c[1], s.y0);
-            // A load can hang below a walking step or extend above the workers.
-            if s.y1 > g {
-                quads.push(s.ring);
-                heights.push([s.y0 - g, s.y1 - g]);
+            if let Some((q, h)) = whole::over_ground(t, s) {
+                quads.push(q);
+                heights.push(h);
             }
         }
         // The lowest floor of each building: by parent, the floor whose frame stands lowest on the ground.
@@ -1903,23 +1929,9 @@ impl Fixed {
             }
         }
         for &(_, h) in lowest.values() {
-            let id = tree.node(h).ok_or("a node that is gone")?.id();
-            let x = xform_to(tree, h, gh)?;
-            // Ground cover (a footpath, a lawn) is walked as the open ground and has no scene of its own.
-            let Ok(s) = Scene::of(tree, id) else {
-                continue;
-            };
-            for b in &s.solids {
-                let Some(band) = floor_band(b.y0, b.y1, s.surfaces.iter().map(|f| f.y)) else {
-                    continue;
-                };
-                heights.push(band);
-                let mut q = [[0; 2]; 4];
-                for (k, v) in b.ring.iter().enumerate() {
-                    let p = x.point(Vec3::new(v[0], 0, v[1]))?;
-                    q[k] = [p.x, p.z];
-                }
+            for (q, band) in whole::on_lowest(tree, gh, h, None)? {
                 quads.push(q);
+                heights.push(band);
             }
         }
         Ok(Fixed::with_heights(quads, heights))
@@ -1964,15 +1976,9 @@ impl Fixed {
     /// This geometry with more outlines on its ground, each with its height span measured as its own are (from the
     /// floor's own surface on a floor, [`Fixed::level`]): they are read from another height with them.
     pub fn with(&self, quads: &[Quad], heights: &[[i64; 2]]) -> Fixed {
-        let mut q = self.quads.clone();
-        let mut h = self.heights.clone();
-        q.extend_from_slice(quads);
-        h.extend_from_slice(heights);
-        Fixed {
-            level: self.level,
-            under: self.under.clone(),
-            ..Fixed::with_heights(q, h)
-        }
+        let mut all = self.clone();
+        all.add(quads.iter().copied().zip(heights.iter().copied()));
+        all
     }
 
     /// Outlines of any height.
@@ -1983,21 +1989,35 @@ impl Fixed {
 
     /// Outlines, each with its height span above its floor (µm).
     pub fn with_heights(quads: Vec<Quad>, heights: Vec<[i64; 2]>) -> Fixed {
-        let mut cells: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
-        for (k, q) in quads.iter().enumerate() {
-            let b = bounds(q);
-            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                    cells.entry((i, j)).or_default().push(k as u32);
-                }
-            }
-        }
-        Fixed {
-            quads,
-            heights,
+        let mut all = Fixed {
+            boxes: Arc::default(),
             level: None,
             under: Vec::new(),
+        };
+        all.add(quads.into_iter().zip(heights));
+        all
+    }
+
+    /// More outlines, last. With none, what is shared stays shared.
+    fn add(&mut self, more: impl Iterator<Item = (Quad, [i64; 2])>) {
+        let mut more = more.peekable();
+        if more.peek().is_none() {
+            return;
+        }
+        let FixedBoxes {
+            quads,
+            heights,
             cells,
+        } = &mut **self;
+        for (q, height) in more {
+            let (k, b) = (quads.len() as u32, bounds(&q));
+            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
+                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
+                    cells.entry((i, j)).or_default().push(k);
+                }
+            }
+            quads.push(q);
+            heights.push(height);
         }
     }
 

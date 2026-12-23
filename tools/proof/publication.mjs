@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // Check exact outgoing text/JSON before a GitHub write or proof upload. Never print matched values.
 // node tools/proof/publication.mjs <body.md> <proof.json> ...
+// Exit 0: every payload was read whole and nothing was found. Exit 1: something was found (its rule and line are said),
+// or a payload could not be read as UTF-8 text and so was not checked. The client's `develop outgoing` holds the same
+// rule for a contributor's computer (soulsimulation/soul, src/develop/private.mjs): change a shape in both.
 import { isMain } from '../lib/is-main.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { SCRUB_RULES, privateIPv4 } from '../../.github/scripts/guards.mjs';
+import { keyShapes } from './key-shapes.mjs';
 
 const PLACEHOLDER = /^(you|me|user|username|name|example|someone|runner|<[^>]+>|\$\{?USER\}?)$/i;
 // Hosts that only make sense as placeholders or package dist-tags (`pkg@latest`), never as a device.
@@ -42,18 +46,41 @@ export function loadDenylist(file = process.env.PUBLICATION_DENYLIST || DEFAULT_
 let cachedDenylist;
 const defaultDenylist = () => (cachedDenylist ??= loadDenylist());
 
+// Characters nobody sees (joiners, fillers, tags, variation selectors) or that change the direction of what is read:
+// one inside a value hides it from a rule, and a run of them can carry words. Taken out before the rules run, with the
+// control characters, and reported, but for the few an ordinary text needs: an emoji's own joiner and presentation
+// selector, the three flags spelt with tags, and the joiners of scripts written with them. Control characters are taken
+// out and not reported: a program's log is full of colour codes.
+const UNSEEN = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]/gu;
+const CONTROL = /\x1b\[[0-?]*[ -/]*[@-~]|[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g; // a terminal's colour code whole
+const JOINED = String.raw`[\p{scx=Arab}\p{scx=Syrc}\p{scx=Mong}\p{scx=Nkoo}\p{scx=Deva}\p{scx=Beng}\p{scx=Guru}\p{scx=Gujr}\p{scx=Orya}\p{scx=Taml}\p{scx=Telu}\p{scx=Knda}\p{scx=Mlym}\p{scx=Sinh}\p{scx=Khmr}]`;
+const NEEDED = new RegExp([
+  String.raw`(?<=[\p{Emoji}\p{Extended_Pictographic}])[\ufe0e\ufe0f]`,
+  String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})`,
+  String.raw`(?<=\u{1f3f4})\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f}`,
+  String.raw`[\u200c\u200d](?<=${JOINED}\p{M}{0,4}.)(?=${JOINED})`,
+  String.raw`[\u0600-\u0605\u06dd\u08e2]`, // Arabic number signs: format characters that are drawn
+].join('|'), 'gu');
+export const UNSEEN_RULE = 'invisible or direction-changing characters';
+const plain = s => s.replace(UNSEEN, '').replace(CONTROL, '');
+
 /** Keys and strings are checked after JSON decoding, including escaped paths. No fixture bypass in public text. */
 export function publicationFindings(value, { denylist = defaultDenylist() } = {}) {
   const findings = new Set();
   const visit = v => {
     if (typeof v === 'string') {
       // Decode valid escape runs independently: a prose percent sign must not hide an encoded path later on.
-      let decoded = v;
-      for (let pass = 0; pass < 2; pass++) decoded = decoded.replace(/(?:%[\da-f]{2})+/gi, part => {
-        try { return decodeURIComponent(part); } catch { return part; }
-      });
-      for (const [rule, test] of rules) if (test(v) || test(decoded)) findings.add(rule);
-      const lower = decoded.toLowerCase();
+      const decode = s => {
+        for (let pass = 0; pass < 2; pass++) s = s.replace(/(?:%[\da-f]{2})+/gi, part => {
+          try { return decodeURIComponent(part); } catch { return part; }
+        });
+        return s;
+      };
+      const decoded = decode(v), seen = plain(decode(plain(v))), forms = [...new Set([v, decoded, seen])];
+      if (forms.some(s => s.replace(NEEDED, '').search(UNSEEN) >= 0)) findings.add(UNSEEN_RULE);
+      for (const [rule, test] of rules) if (forms.some(s => test(s))) findings.add(rule);
+      for (const [rule, shape] of keyShapes()) if (forms.some(s => shape.test(s))) findings.add(rule);
+      const lower = seen.toLowerCase();
       if (denylist.some(term => lower.includes(term))) findings.add('private denylist term');
     } else if (Array.isArray(v)) v.forEach(visit);
     else if (v && typeof v === 'object') for (const [key, item] of Object.entries(v)) { visit(key); visit(item); }
@@ -62,26 +89,65 @@ export function publicationFindings(value, { denylist = defaultDenylist() } = {}
   return [...findings];
 }
 
+const ADVICE = 'Replace device details with repository-relative paths or neutral placeholders; keep operational mappings private.';
+
 export function assertPublishable(value) {
   const problems = publicationFindings(value);
-  if (problems.length) throw new Error(`Publication blocked: ${problems.join(', ')}. Replace device details with repository-relative paths or neutral placeholders; keep operational mappings private.`);
+  if (problems.length) throw new Error(`Publication blocked: ${problems.join(', ')}. ${ADVICE}`);
 }
 
-export function readPublication(file, read = readFileSync, { json = false } = {}) {
-  const text = read(file, 'utf8');
-  if (json || /\.json$/i.test(file)) return JSON.parse(text);
-  if (/\.(jsonl|ndjson)$/i.test(file)) return text.split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line));
+/** A payload that could not be read as text, so nothing can be said of it. `message` says why, never what it holds. */
+export class NotChecked extends Error { code = 'publication.not-checked'; }
+
+/** A payload's bytes as text: UTF-8 with no NUL, or `NotChecked`. Nothing is replaced or guessed. */
+export function textOf(bytes) {
+  if (typeof bytes === 'string') return bytes;
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) throw new NotChecked('not checked: UTF-16 text; save it as UTF-8');
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new NotChecked('not checked: not UTF-8 text (a picture, a clip or another binary file is inspected by eye)'); }
+  if (text.includes('\0')) throw new NotChecked('not checked: it holds NUL bytes (a binary file, or UTF-16 text; save text as UTF-8)');
   return text;
 }
+
+const isJson = file => /\.json$/i.test(file), isLines = file => /\.(jsonl|ndjson)$/i.test(file);
+function parsed(text, file, json) {
+  try {
+    if (json || isJson(file)) return JSON.parse(text);
+    if (isLines(file)) return text.split(/\r?\n/).filter(line => line.trim()).map(line => JSON.parse(line));
+  } catch { throw new NotChecked('not checked: invalid JSON'); } // the parser's own words quote the text
+  return text;
+}
+export const readPublication = (file, read = readFileSync, { json = false } = {}) => parsed(textOf(read(file)), file, json);
+
+/** What a payload's text holds: `[{ rule, lines }]`, by line and never by value; no line for what only shows across
+ *  several. In JSON each key and string is read decoded, and its line is the one it begins on. */
+export function publicationReport(text, file = '', options) {
+  const found = publicationFindings(parsed(text, file), options).map(rule => ({ rule, lines: [] }));
+  if (!found.length) return found;
+  const mark = (value, line) => { for (const rule of publicationFindings(value, options)) found.find(f => f.rule === rule)?.lines.push(line); };
+  const quoted = isJson(file) || isLines(file);
+  text.split(/\r?\n/).forEach((line, k) => {
+    if (!quoted) mark(line, k + 1);
+    else for (const [token] of line.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"/g)) mark(JSON.parse(token), k + 1); // a JSON string holds no line break
+  });
+  return found.map(f => ({ rule: f.rule, lines: [...new Set(f.lines)] }));
+}
+const LINES_SAID = 10;
+const at = ({ rule, lines }) => (lines.length ? `${rule} (line${lines.length > 1 ? 's' : ''} ${lines.slice(0, LINES_SAID).join(', ')}${lines.length > LINES_SAID ? ` and ${lines.length - LINES_SAID} more` : ''})` : `${rule} (across lines)`);
 
 if (isMain(import.meta.url)) {
   const files = process.argv.slice(2);
   if (!files.length) { console.error('usage: publication.mjs <outgoing.md> <proof.json> ...'); process.exitCode = 2; }
   else {
+    keyShapes(); // first: with the scanner's rules unread nothing can be called checked, and this says so and stops
     for (let i = 0; i < files.length; i++) {
-      try { assertPublishable(readPublication(files[i])); }
-      catch (e) { console.error(`Payload ${i + 1}: ${e instanceof SyntaxError ? 'invalid JSON' : e.message.startsWith('Publication blocked:') ? e.message : 'could not read payload'}`); process.exitCode = 1; }
+      let said;
+      try {
+        const report = publicationReport(textOf(readFileSync(files[i])), files[i]);
+        if (report.length) said = `Publication blocked: ${report.map(at).join(', ')}. ${ADVICE}`;
+      } catch (e) { said = e instanceof NotChecked ? e.message : `not checked: could not read payload (${e.code ?? e.name})`; }
+      if (said) { console.error(`Payload ${i + 1}: ${said}`); process.exitCode = 1; }
     }
-    if (!process.exitCode) console.log(`Publication check: ${files.length} payload(s) passed. Media pixels, audio and binary metadata require separate inspection.`);
+    if (!process.exitCode) console.log(`Publication check: ${files.length} payload(s) passed. Not looked for: Soul and world ids. Not read: pictures, clips, sound and file metadata; inspect them yourself.`);
   }
 }

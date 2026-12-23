@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { failedTests, body, builds, lastRed, night, nightsBody, redJobs, rowsIn, keepNights, scheduled } from './nightly-report.mjs';
+import { failedTests, body, builds, lastRed, night, nightsBody, redJobs, rowsIn, keepNights, readJobs, scheduled } from './nightly-report.mjs';
 
 test('failed tests are read from cargo, node TAP and node spec lines, once each', () => {
   const log = [
@@ -47,7 +47,7 @@ test('#5540: what the last red run on main did not name comes first, then what i
   assert.equal(lastRed([]), null);
 });
 
-test('#9136: a job that failed or was cut off at its time limit is named; ci-ok, a green run and one that stood down are not', () => {
+test('#9136: a job that failed or was cut off at its time limit is named; ci-ok and a green run are not', () => {
   const job = (name, conclusion) => ({ name, conclusion });
   // The daily run of 17 Dec: one leg ran into its 45-minute limit, which GitHub calls cancelled, and nothing was posted.
   const cut = [job('scope', 'success'), job('v2-sim', 'success'), job('v2-facts-sim-1', 'cancelled'), job('group-check', 'skipped'), job('ci-ok', 'failure')];
@@ -55,7 +55,41 @@ test('#9136: a job that failed or was cut off at its time limit is named; ci-ok,
   const failed = [job('scope', 'success'), job('v2-worldd-nightly', 'failure'), job('web-0', 'timed_out'), job('ci-ok', 'failure')];
   assert.deepEqual(redJobs(failed).map(j => j.name), ['v2-worldd-nightly', 'web-0']);
   assert.deepEqual(redJobs([job('scope', 'success'), job('repo', 'success'), job('ci-ok', 'success')]), []);
-  assert.deepEqual(redJobs([job('scope', 'cancelled'), job('repo', 'cancelled'), job('smoke', 'cancelled'), job('ci-ok', 'failure')]), []);
+});
+
+test('#5540: a job a cancel stopped has no result: never a failure, nor new; one at its time limit is a failure', async () => {
+  const job = (id, name, conclusion) => ({ id, name, conclusion, html_url: `u${id}` });
+  const read = (jobs, logs = {}, said = {}) => readJobs({ repo: 'o/r', jobs, call: async path => {
+    const id = path.match(/(\d+)\/(?:logs|annotations)$/)[1];
+    if (path.endsWith('annotations')) { if (!said[id]) throw new Error('403'); return { json: async () => said[id].map(message => ({ message })) }; }
+    return { text: async () => logs[id] ?? '' };
+  } });
+  const cancel = ['The run was canceled by @someone.', 'The operation was canceled.'];
+  const limit = ['The job has exceeded the maximum execution time of 45m0s', 'The operation was canceled.'];
+  const say = r => body({ runUrl: 'u', sha: '0123456789', ref: 'main', event: 'schedule', jobs: r.named, cut: r.cut });
+  const bot = (text, url) => ({ user: { login: 'github-actions[bot]' }, body: text, html_url: url });
+  // run 51130521883: a full run by hand, cancelled two minutes in
+  const hand = await read([job(1, 'scope', 'success'), job(2, 'web-0', 'cancelled'), job(3, 'repo', 'cancelled'), job(4, 'ci-ok', 'failure')], {}, { 2: cancel, 3: cancel });
+  assert.deepEqual(hand, { down: '', named: [], cut: [{ name: 'web-0', url: 'u2' }, { name: 'repo', url: 'u3' }] });
+  const none = say(hand);
+  assert.match(none, /^\*\*No result\*\*: schedule run of `ci` on `main` at 012345678 was cancelled: u\n\n\*\*No result\*\* \(a cancel stopped these 2 jobs\): \[web-0\]\(u2\), \[repo\]\(u3\)$/);
+  assert.equal(lastRed([bot(none, 'c1')]), null);
+  // run 50838144634: v2-client met its 45 minutes; beside it, a job that failed a test and was then cancelled
+  const red = await read([job(1, 'v2-client', 'cancelled'), job(2, 'web-0', 'cancelled'), job(3, 'v2-sim', 'cancelled')], { 3: 'test a4 ... FAILED' }, { 1: limit, 2: cancel, 3: cancel });
+  const text = say(red);
+  assert.match(text, /^\*\*Red\*\*/);
+  assert.match(text, /- \[v2-client \(stopped at its time limit\)\]\(u1\): no test named/);
+  assert.match(text, /- \[v2-sim\]\(u3\): `a4`/);
+  assert.match(text, /\*\*No result\*\* \(a cancel stopped this job\): \[web-0\]\(u2\)/);
+  assert.deepEqual([...lastRed([bot(text, 'c1')]).keys], ['job v2-client', 'a4']);
+  // annotations that can't be read hide nothing
+  assert.equal((await read([job(1, 'v2-client', 'cancelled')])).named.length, 1);
+  // run 51196922689: it stood down, and its page says why; one stopped by hand as early is no result
+  const jobs = [job(1, 'scope', 'cancelled'), job(2, 'repo', 'cancelled'), job(3, 'ci-ok', 'failure')];
+  const echoed = '2026-12-22T23:23:39.6Z \x1b[36;1m  echo "$why; this scheduled run stands down"\x1b[0m\n';
+  assert.equal((await read(jobs, { 1: `${echoed}2026-12-22T23:23:41.4290491Z main had 2 full runs in 20 hours, all red; this scheduled run stands down\n` })).down, 'main had 2 full runs in 20 hours, all red');
+  const early = await read(jobs, { 1: echoed }, { 1: cancel, 2: cancel });
+  assert.deepEqual([early.down, early.named.length, early.cut.length], ['', 0, 2]);
 });
 
 test('#6503: a red run\'s comment carries the rows its job printed, the failed ones among them', () => {
