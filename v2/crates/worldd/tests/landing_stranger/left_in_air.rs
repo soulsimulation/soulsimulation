@@ -402,3 +402,50 @@ fn i9493_a_leaning_load_left_in_the_air_is_counted_and_stays() {
     assert_eq!(in_the_air_of(&c, "not_looked_yet"), Some(0));
     assert_eq!(where_is(&c.w, c.nodes["crate"]), at);
 }
+
+/// Trial only: the clock's ticks with 2,000 crates lying about, and with 50 more in the air that nothing takes (all at
+/// one place, one through the other), and with 50 that come down one after the other.
+#[test]
+#[ignore]
+fn trial_what_fifty_loads_cost() {
+    let field: Vec<_> = (0..2_000i64)
+        .map(|k| (format!("field-{k}"), p(20 * M + k % 80 * 700_000, 20 * M + k / 80 * 2_200_000)))
+        .collect();
+    let stuck: Vec<_> = (0..50i64).map(|k| (format!("up-{k}"), p(8 * M, 8 * M))).collect();
+    let free: Vec<_> = (0..50i64)
+        .map(|k| (format!("up-{k}"), p(-40 * M + k % 10 * 2 * M, 14 * M + k / 10 * 4 * M)))
+        .collect();
+    let level = replica::pose::Quat::IDENTITY;
+    for (arm, up) in [("none", &stuck), ("stuck", &stuck), ("free", &free)] {
+        let more: Vec<_> = field.iter().chain(up).cloned().collect();
+        let mut c = Case::new_with(&format!("cost-{arm}"), |_, text| with_crates(&text, &more));
+        if arm != "none" {
+            let loads: Vec<_> = (up.iter().zip(1i64..))
+                .map(|((n, _), k)| (n.as_str(), 900_000 + if arm == "stuck" { k * 20_000 } else { 0 }, level))
+                .collect();
+            left_hanging(&mut c, &loads);
+        }
+        let _ = std::fs::remove_file(c.w.dir.join("health.json"));
+        restart_with(&mut c, &[]);
+        let t = Instant::now();
+        eprintln!("TRIAL arm {arm} starts");
+        for minute in 1..=3 {
+            let mut first = None;
+            while t.elapsed() < Duration::from_secs(60 * minute) {
+                std::thread::sleep(Duration::from_millis(500));
+                if in_the_air(&c) == Some(0) && first.is_none() {
+                    first = Some(t.elapsed());
+                }
+            }
+            let text = std::fs::read_to_string(c.w.dir.join("health.json")).unwrap();
+            let health = json::parse(&text).unwrap();
+            eprintln!(
+                "TRIAL arm {arm} minute {minute}: {:?} in the air (none first at {first:?}); ticks {}; {}",
+                in_the_air(&c),
+                health.get("ticks").unwrap().to_json(),
+                health.get("loads_in_air").unwrap().to_json(),
+            );
+        }
+        eprintln!("TRIAL arm {arm} ends");
+    }
+}
