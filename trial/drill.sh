@@ -79,10 +79,13 @@ echo "########## $name E: as A, and no copy that reads (--no-copy)"
 fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte
 refused && steps --no-copy && up && words && same $'1 the bread is warm\n(removed)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)\n(text-unknown)' "lost: the words from the damaged one on" || bad=1
 echo "########## $name F: what it refuses"
+rm -rf "$data"/words-mend.*
 no() { if (cd "$here/.." && bash v2/tools/ops/world-words.sh "$@") 2>&1 | sed 's/^/  | /'; then echo "NOT REFUSED: $*"; bad=1; fi; }
 start; up; no "$W"                                      # it runs
 systemctl stop "worldd@$W"; no "$W"                     # its last start was good
 fresh; python3 "$here/damage.py" "$at/log.text/removed" 0 byte; refused; sum=$(sha256sum < "$at/log.text/removed"); no "$W" --no-copy
+fresh; python3 "$here/damage.py" "$at/log.text/removed" 1 byte; refused; no "$W" --ops "$bin/ops" # an erasure the copy lacks
+[ "$sum" != "$(sha256sum < "$at/log.text/removed")" ] && [ -z "$(ls -d $data/words-mend.* 2> /dev/null)" ] && echo "AS EXPECTED: no folder is left" || { echo "NOT AS EXPECTED: a folder is left"; bad=1; }
 echo "########## $name G: the copy in the bucket does not read"
 fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused; sum=$(sha256sum < "$at/log.text/text")
 k=$(find "$data/bucket/backup" -name text -type f | head -1); mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" --ops "$bin/ops"

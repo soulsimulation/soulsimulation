@@ -378,8 +378,8 @@ to and including 0.197 has neither this script nor `ops` on the machine: take th
 - **A second damaged place** is named by the next start: run it again.
 - **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
   it again with `--no-copy`: the world comes back without the words from the damaged one on, and the kept file still has
-  them. For `removed:` it refuses that, because words that were erased or hidden would be read again: keep the world
-  stopped and file an issue with the line.
+  them. For `removed:` it refuses that, and also a damaged place past the copy's end, because words that were erased or
+  hidden would be read again: keep the world stopped and file an issue with the line.
 - **Afterwards** remove the folder it names (`words-mend.…`, root's alone: people's words are in it), once the world has
   run for a day and `backup` in its `health.json` says `current`.
 

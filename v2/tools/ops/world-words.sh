@@ -35,7 +35,8 @@ damage='text-corrupt: (text|removed): (the )?record at byte ([0-9]+)'
 [[ "$(last)" =~ $damage ]] || die "its last start did not end with text-corrupt: nothing changed"
 FILE=${BASH_REMATCH[1]} BYTE=${BASH_REMATCH[3]}
 echo "damaged: log.text/$FILE at byte $BYTE of $(stat -c %s "$AT/log.text/$FILE")"
-[ -n "$COPY" ] || [ "$FILE" = text ] || die "never without a copy for the list: words that were erased or hidden would be read again"
+AGAIN="words that were erased or hidden would be read again"
+[ -n "$COPY" ] || [ "$FILE" = text ] || die "never without a copy for the list: $AGAIN"
 if [ -n "$COPY" ] && [ -z "$OPS" ]; then
   for OPS in "${WORLDS_ROOT%/worlds}/releases/$(git -c safe.directory='*' -C "$HERE" rev-parse HEAD)/bin/ops" "$HERE/../../target/release/ops"; do
     [ ! -x "$OPS" ] || break
@@ -45,6 +46,7 @@ fi
 
 # Root's alone, for it holds people's words; beside the worlds, so the last step is a rename.
 MEND=$(mktemp -d "${WORLDS_ROOT%/worlds}/words-mend.XXXXXX")
+stopped() { rm -rf "$MEND"; die "$* Nothing changed; the world stays stopped."; }
 bash "$HERE/world-stop.sh" "$WORLD" > /dev/null
 SIZE=0
 if [ -n "$COPY" ]; then
@@ -52,8 +54,8 @@ if [ -n "$COPY" ]; then
   systemd-run --quiet --wait --pipe --collect -p "EnvironmentFile=-$ETC/directory.env" -p "EnvironmentFile=-$ETC/secrets.env" \
     "$OPS" world-restore "$WORLD" --to "$MEND/copy" --from "$AT" > "$MEND/said" 2>&1 || {
     tail -3 "$MEND/said" >&2
-    ! grep -q text-corrupt "$MEND/said" || echo "world-words: the copy does not read either" >&2
-    die "nothing changed; the world stays stopped"
+    grep -q text-corrupt "$MEND/said" && stopped "The copy does not read either."
+    stopped "The world could not be read from the bucket."
   }
   SIZE=$(stat -c %s "$MEND/copy/log.text/$FILE")
 fi
@@ -62,6 +64,7 @@ if [ "$BYTE" -lt "$SIZE" ]; then
   { cat "$MEND/copy/log.text/$FILE"; tail -c "+$((SIZE + 1))" "$MEND/damaged"; } > "$MEND/whole"
   LOST="nothing: the backup's copy reaches to byte $SIZE"
 else
+  [ "$FILE" = text ] || stopped "The damaged place is past the copy's end ($SIZE bytes): $AGAIN."
   head -c "$BYTE" "$MEND/damaged" > "$MEND/whole"
   LOST="what was written from byte $BYTE on"
   [ -z "$COPY" ] || LOST="$LOST, after the last copy ($SIZE bytes)"
