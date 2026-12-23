@@ -1121,8 +1121,6 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
-    /// Since when a Soul leaving the world waits for the load it holds alone to come down (#9493), by crew and body.
-    owed_since: BTreeMap<(Id, Id), Micros>,
     /// Whether the open ground's fixed geometry was read once since the start (#9440).
     ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
@@ -3958,7 +3956,6 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
-            owed_since: BTreeMap::new(),
             ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
@@ -9829,6 +9826,7 @@ impl Engine {
             || self.raise_parked(activity);
         // #9493: its body still has the load, and where the load may land is not judged yet: it holds on until it is down.
         if carried && self.landing_owed(c, tree, activity, m.body, None, now) {
+            self.say_owed(tree, activity, now);
             return Left::Again;
         }
         if carried

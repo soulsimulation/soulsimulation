@@ -32,10 +32,15 @@ fn comes_down(c: &Case, load: &str, secs: u64) {
     }
 }
 
-/// Soul 2 sets off, so whatever was judged with it standing is out of date.
+/// Soul 2 is walking, so whatever was judged with it standing is out of date.
 fn passes_by(c: &mut Case) {
     let at = c.at(2);
     c.hands[2].walk_to(c.w.ground, Vec3::new(at.x, 0, at.z - 6 * M));
+    let end = Instant::now() + Duration::from_secs(5);
+    while c.at(2) == at {
+        assert!(Instant::now() < end, "Soul 2 never set off");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// A crew whose load is on its way down after its first carrier went, somebody walking by.
@@ -51,19 +56,62 @@ fn half_gone(tag: &str, envs: &[(&str, &str)], go: impl FnOnce(&mut Case)) -> (C
     (c, crew)
 }
 
+/// `first` has left the world, its load is on its way down and somebody walks by.
+fn one_retired(tag: &str, first: usize) -> (Case, Id) {
+    half_gone(tag, &[], |c| {
+        c.hands[first].send_to("life:leave", None, BTreeMap::new());
+        let got = socket_end(&mut c.hands[first].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+    })
+}
+
+/// Whether the Soul still has its body.
+fn has_body(c: &Case, soul: usize) -> bool {
+    let body = body_of(&c.w, c.w.souls[soul]);
+    served_copy(&c.w).0.tree().handle(body).is_some()
+}
+
+/// The last carrier leaves the world too: it is told at once that its leave is accepted, sent again it is the same
+/// leave, and it leaves once the load is down.
 #[test]
 fn i9493_the_last_carrier_retires_while_somebody_walks_by() {
     for [first, last] in [[0, 1], [1, 0]] {
-        let (mut c, _) = half_gone("owed-retire", &[], |c| {
-            c.hands[first].send_to("life:leave", None, BTreeMap::new());
-            let got = socket_end(&mut c.hands[first].s);
-            assert_eq!(got.kind, 1, "{got:?}");
-        });
+        let (mut c, _) = one_retired("owed-retire", first);
+        let asked = Instant::now();
         c.hands[last].send_to("life:leave", None, BTreeMap::new());
-        let got = socket_end(&mut c.hands[last].s);
-        assert_eq!(got.kind, 1, "{got:?}");
+        let got = socket_answer(&mut c.hands[last].s);
+        assert_eq!(got.kind, 3, "accepted: {got:?}");
+        println!("accepted after {:?}", asked.elapsed());
+        let sent = c.hands[last].last.clone();
+        c.hands[last].send_bytes(sent);
+        for _ in 0..2 {
+            let got = socket_end(&mut c.hands[last].s);
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        println!("left after {:?}", asked.elapsed());
         comes_down(&c, "crate", 5);
+        assert!(!has_body(&c, last));
     }
+}
+
+/// The world is killed while an accepted leave waits: sent again, it is the same leave, and the load comes down.
+#[test]
+fn i9493_an_accepted_leave_goes_on_after_a_restart() {
+    let (mut c, _) = one_retired("owed-retire-restart", 0);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_answer(&mut c.hands[1].s);
+    assert_eq!(got.kind, 3, "accepted: {got:?}");
+    // The row that keeps it goes out with the next thing the world writes.
+    std::thread::sleep(Duration::from_millis(200));
+    let sent = c.hands[1].last.clone();
+    c.process.take();
+    assert!(has_body(&c, 1), "it had not left yet");
+    restart_with(&mut c, &[]);
+    c.hands[1].send_bytes(sent);
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    comes_down(&c, "crate", 8);
+    assert!(!has_body(&c, 1));
 }
 
 /// Tells the world which of the three clients are here.
@@ -117,4 +165,24 @@ fn i9493_a_load_still_to_land_comes_down_after_a_restart() {
     std::thread::sleep(Duration::from_millis(500));
     restart_stranger(&mut c);
     comes_down(&c, "crate", 8);
+}
+
+/// No place near can take the load, and both clients are lost: it stays in the last one's hands, not in the air with
+/// nobody, and comes down once the stranger under it has walked off.
+#[test]
+fn i9493_a_load_with_no_clear_ground_comes_down_once_there_is_some() {
+    let (mut c, crew, stood) = held_over_a_stranger("owed-no-ground", SOON);
+    let mut socket = connect_socket(&c.socket);
+    here_are(&c, &mut socket, [true, true, true]);
+    std::thread::sleep(Duration::from_millis(300));
+    here_are(&c, &mut socket, [false, false, true]);
+    let process = c.process.as_ref().unwrap();
+    process.line("worldd: carry.no-clear-ground", 20);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(members_of(&c.w, crew).len(), 1, "the last one holds on");
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(crew), "the load is held");
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+    comes_down(&c, "crate", 10);
 }
