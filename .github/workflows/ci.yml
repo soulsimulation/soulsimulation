@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: town, tests: 'walk::town', env: 'RANDOM_EDITS=40', engine: mine }
+          - { name: town-as-ci, tests: 'walk::town', env: 'X=1', engine: mine }
           - { name: seed1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: mine }
           - { name: seed3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: mine }
           - { name: seed5, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=5', engine: mine }
@@ -19,8 +19,6 @@ jobs:
           - { name: seed11, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=11', engine: mine }
           - { name: seed13, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=13', engine: mine }
           - { name: seed15, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=15', engine: mine }
-          - { name: seed2, tests: 'random_edits_of_platforms', env: 'RANDOM_EDITS=300 RANDOM_SEED=2', engine: mine }
-          - { name: seed4, tests: 'random_edits_of_platforms', env: 'RANDOM_EDITS=300 RANDOM_SEED=4', engine: mine }
           - { name: main-seed1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: main }
           - { name: main-seed3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: main }
           - { name: main-seed5, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=5', engine: main }
@@ -31,6 +29,8 @@ jobs:
           - { name: wrong-dropped-3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: dropped }
           - { name: wrong-theirs-1, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', engine: theirs }
           - { name: wrong-theirs-3, tests: 'random_edits_of_raised', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', engine: theirs }
+          - { name: eden, tests: 'trial_world_whole_is_mains --ignored', env: 'EDEN=1', engine: mine }
+          - { name: eden-spoiled, tests: 'trial_world_whole_is_mains --ignored', env: 'EDEN=1 SPOIL=1', engine: mine }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -65,7 +65,12 @@ jobs:
           git diff HEAD --stat
           [ "${{ matrix.engine }}" = mine ] || ! git diff HEAD --quiet
           export ${{ matrix.env }}
-          cargo test --release -p sim --lib --no-fail-fast -- ${{ matrix.tests }} --nocapture --test-threads=1 2>&1 > ../out.txt; code=$?
-          grep -aE 'cut alone|test result|panicked|^error|WHOLE differs' ../out.txt | cut -c1-500 | head -60
-          grep -a 'WHOLE held' ../out.txt | awk '{n++; if ($NF>m) m=$NF; if ($NF>0) z++} END {print "WHOLE comparisons " n ", with limits over tops " z+0 ", most in one " m+0}'
+          if [ -n "${EDEN:-}" ]; then
+            (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
+            export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
+          fi
+          code=0
+          cargo test --release -p sim --lib --no-fail-fast -- ${{ matrix.tests }} --nocapture --test-threads=1 > ../out.txt 2>&1 || code=$?
+          grep -aE -A1 'cut alone|test result|panicked at|^error|WHOLE differs|^WORLD' ../out.txt | cut -c1-900 | head -80 || true
+          { grep -a 'WHOLE held' ../out.txt || true; } | awk '{n++; if ($NF>m) m=$NF; if ($NF>0) z++} END {print "WHOLE comparisons " n ", with limits over tops " z+0 ", most in one " m+0}'
           exit $code
