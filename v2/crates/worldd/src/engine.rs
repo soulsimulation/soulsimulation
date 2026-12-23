@@ -1023,6 +1023,8 @@ pub struct Engine {
     pub(crate) work: Arc<crate::stalled::Work>,
     /// #9493: the loads nothing takes, held only by one whose client is lost: when each is judged again.
     slow: BTreeMap<Id, lowering::Slow>,
+    /// #9493: the loads that hang in the air with nobody at them.
+    in_air: lowering::LeftInAir,
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -3980,6 +3982,7 @@ impl Engine {
             build: String::new(),
             work: Arc::default(),
             slow: BTreeMap::new(),
+            in_air: lowering::LeftInAir::default(),
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -5336,8 +5339,7 @@ impl Engine {
                     && let Some(from) = c.body(a.body).map(|m| m.pose.position)
                 {
                     // Its leave's answer says the walk; the walk itself is under its join, as its other moves were.
-                    self.activities.next = tree.next();
-                    self.activities.stepping_clear(
+                    self.say_stepping_clear(
                         &mut tree,
                         request,
                         a.body,
@@ -7477,9 +7479,10 @@ impl Engine {
             return;
         }
         let who = self.shown_in_way(tree, activity, &in_way);
+        // #9552: the one who leaves, too, is named only when everyone told may see it.
+        let what = (leaver.map(|b| self.as_told(tree, activity, b)), aside);
         let e = &mut self.activities;
         e.next = tree.next();
-        let what = (leaver, aside);
         if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &who, by) {
             eprintln!(
                 "worldd: why {} keeps holding was not said: {r}",
@@ -7830,6 +7833,7 @@ impl Engine {
                 let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
                 self.activities.stream.extend(effects);
                 self.activities.next = tree.next();
+                self.left_in_the_air(tree, carry.board, now);
                 self.fixed.remove(&ground);
                 self.probes.remove(&activity);
                 self.retirement_reply(tree, &carry, requested, false);
@@ -7897,6 +7901,9 @@ impl Engine {
             let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
             self.activities.stream.extend(effects);
             self.activities.next = tree.next();
+            if rest.is_none() {
+                self.left_in_the_air(tree, carry.board, now);
+            }
             let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
             if rest.is_some() {
                 self.activities.carry_track(
@@ -8912,6 +8919,7 @@ impl Engine {
             self.out.extend(trip_end(live, thing, &ends, now));
         }
         let mut tree = None;
+        self.count_in_the_air(live, &mut tree, now);
         self.start_member_moves(live, c, now, &mut tree);
         while let Some(t) = self.due.fire(now) {
             let tr = tree.get_or_insert_with(|| live.frozen());

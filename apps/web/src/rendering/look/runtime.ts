@@ -1,15 +1,10 @@
 import type * as THREE from 'three';
+import { lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
 import type { LookTier } from './tiered.ts';
 import { WORLD_LOOKS } from './worlds.ts';
-
-/** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
-export function lookNextWanted(search: string, worldDefault: boolean): boolean {
-  const ask = new URLSearchParams(search).get('look');
-  return ask === 'next' ? true : ask === 'off' || ask === 'flat' ? false : worldDefault;
-}
 
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
   /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
@@ -121,12 +116,3 @@ export class LookNext {
 }
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }
-
-/** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one page. */
-export const lookNextProbe = (look: LookNext) => ({ get on() { return look.on; }, get record() { return look.record; }, set: (on: boolean) => look.set(on), values: (patch: LookValues | null) => look.values(patch) });
-
-/** Hour of day of a naive world datetime ('2026-06-21T16:40:00' → 16.67), or null. */
-export function hourOfDay(clock: string | null): number | null {
-  const m = clock && /T(\d\d):(\d\d)(?::(\d\d))?/.exec(clock);
-  return m ? Number(m[1]) + Number(m[2]) / 60 + Number(m[3] ?? 0) / 3600 : null;
-}

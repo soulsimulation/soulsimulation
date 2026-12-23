@@ -362,6 +362,11 @@ export class WorldState {
   removing: (id: string, after: number) => boolean = () => false;
   /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
   private readonly captured = new Map<string, string>();
+  /** The things of the captured world that are to leave once the picture is there (`keeps`), by node, and the nodes that are
+   *  such a thing next, in the order they came: a creator moves a thing by removing it and placing it anew under its
+   *  origin. The entity stays the old node's until that has left, and is the next one's from then on. */
+  private readonly leaving = new Map<string, string>();
+  private readonly awaiting = new Map<string, string>();
   /** The take tick each state was read at (a part's end; 0 from a snapshot); '' is the weather's. */
   private readonly ticks = new Map<string, number>();
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
@@ -390,12 +395,20 @@ export class WorldState {
     if (!c) return;
     // a node record does not say when in its part it changed: its end, so a change is never drawn before it happened
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
-    for (const id of c.removed) if (!this.keeps(id)) this.remove(id, tick);
+    for (const id of c.removed) {
+      const o = this.captured.get(id) ?? this.awaiting.get(id); // one that waits may go again before its turn
+      if (!this.keeps(id)) this.remove(id, tick); else if (o) this.leaving.set(id, o);
+    }
     let moves = false;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
     // where the layer last had it
     for (const n of c.nodes) if (!this.nodes.has(n.id) && this.first.has(n.id)) this.returned.add(n.id);
     for (const n of c.nodes) {
+      if (this.leaving.size) {
+        this.leaving.delete(n.id); // back before it had left
+        // it waits for the one drawn now, not for others that wait themselves
+        if (n.origin && [...this.leaving].some(([id, o]) => o === n.origin && this.captured.has(id))) { this.nodes.set(n.id, n); this.awaiting.set(n.id, n.origin); continue; }
+      }
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n); this.changed.add(n.id);
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
@@ -419,6 +432,14 @@ export class WorldState {
     this.nodes.delete(id); this.changed.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
+    this.leaving.delete(id); this.awaiting.delete(id);
+    // as if it came now: a thing gone and back under its origin
+    for (const [then, origin] of this.awaiting) if (origin === was) {
+      const n = this.nodes.get(then)!, leaves = this.leaving.has(then); this.awaiting.delete(then); this.nodes.delete(then); this.leaving.delete(then);
+      this.receive({ t: 'part', p: { nodes: [n], removed: [], to: tick * TICK_US } } as never);
+      if (leaves) this.leaving.set(then, origin); // it has gone too, and leaves once the picture is there
+      break;
+    }
   }
 
   /** Which of these things of the captured world are in a hand (not drawn by the layer), from `tick`. */
@@ -464,6 +485,8 @@ export class WorldState {
     if (!m?.worldPose || !this.unchecked.size) return;
     const pass = () => {
       for (const id of this.unchecked) {
+        if (inHand(this.nodes, id)) continue; // once it is set down
+        this.unchecked.delete(id);
         // a thing removed and placed again under its origin in a later part: its entity is stashed, not in the layer
         const n = this.nodes.get(id), e = n?.origin ? m.entities.get(n.origin) ?? this.stash.get(n.origin) : undefined;
         // a path or an area is world-frame geometry, not a thing set down
@@ -474,7 +497,6 @@ export class WorldState {
         if (!w || (Math.hypot(w.p[0] - was.x, w.p[1] - was.y, w.p[2] - was.z) < SAME_M && turnBetween(w.yaw, was.yaw) < SAME_RAD)) continue;
         this.moved.set(n.origin, w); this.origins.set(id, n.origin);
       }
-      this.unchecked.clear();
     };
     if (m.readPass) m.readPass(pass); else pass();
   }
@@ -501,6 +523,7 @@ export class WorldState {
     for (const [id, o] of this.captured) if (within(this.nodes, id, ids)) only.add(o);
     this.frames(nodes);
     for (const id of removed) this.remove(id, 0);
+    this.check(layer); // what came in for one that left, or was set down first, stands where the world has it, not where it was last
     return only.size ? worldDiff(layer, this.things, this.weather, 0, this.ticks, this.moved, this.tilted, this.hidden, this.stash, undefined, this.holding, this.handOut, only, this.removing) : null;
   }
 
