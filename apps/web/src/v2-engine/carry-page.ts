@@ -14,13 +14,16 @@ let current:CarriedParts|null=null;
 let bodies:ReadonlyMap<string,string>=new Map();
 export const setNativeBodyEntities=(map:ReadonlyMap<string,string>)=>{bodies=map;};
 export const nativeBodyEntities=()=>bodies;
-export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){current?.recorded.resetDrawingAssignments();parts?.recorded.resetDrawingAssignments();}current=parts;setCarryHeading(parts?carryHeadingAt:null,()=>new Set([...bodies].flatMap(([body,entity])=>parts?.recorded.ownedBetween(body,-Infinity,Infinity)?[entity]:[])));};
+export const setCarryPage=(parts:CarriedParts|null)=>{if(current!==parts){current?.recorded.resetDrawingAssignments();parts?.recorded.resetDrawingAssignments();}current=parts;setCarryHeading(parts?carrySays:null,()=>new Set([...bodies].flatMap(([body,entity])=>parts?.recorded.ownedBetween(body,-Infinity,Infinity)?[entity]:[])));};
 /** carry-heading.ts: the heading (atan2(dz, dx), as bridge.ts reads a turn) the world has the body drawn as
  *  `entity` turned to at `at` µs while it is in an unreleased native hold, or has let go and not stepped away, else null. The live take only: a replayed past
  *  builds its chunks in the history worker, which has no carry feed, so its carriers still face their travel. */
 export function carryHeadingAt(entity:string,at:number,byBody:ReadonlyMap<string,string>=bodies,source:CarriedParts|null=current):number|null{
  if(!source)return null;const body=source.recorded.facing(at,b=>byBody.get(b)===entity),pose=body?source.recorded.pose(body,at):null;
  return pose?-2*Math.atan2(pose.q[2],pose.q[0]):null;}
+/** The same, and whether it still holds: from the moment it lets go the page turns it as any body that stands (#9733). */
+const carrySays=(entity:string,at:number)=>{const heading=carryHeadingAt(entity,at);
+ return heading===null||current!.recorded.holder(at,b=>bodies.get(b)===entity)?heading:{stands:heading};};
 export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current):CarryPageFrame|null{
  if(!source)return null;const records=source.recorded,loads:Record<string,NativePose>={},bodies:Record<string,NativeCarryBody>={},observations=records.observations(at),errors:string[]=[],evidence:CarryPageFrame['evidence']={},ambiguous=new Set<string>();
  if(records.error)errors.push('carry-record:'+records.error);
