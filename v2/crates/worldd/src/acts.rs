@@ -4424,7 +4424,8 @@ impl Here {
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
                 // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
-                if !shut && [kind, entry].iter().any(|k| !out.contains(*k)) && named_here(tree, &n) {
+                let new = [kind, entry].iter().any(|k| !out.contains(*k));
+                if !shut && new && named_here(tree, &n) {
                     out.extend([kind.to_owned(), entry.to_owned()]);
                 }
             }
