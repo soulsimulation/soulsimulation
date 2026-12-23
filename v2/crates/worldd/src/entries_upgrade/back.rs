@@ -235,7 +235,11 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
             keys(now, &mut has);
             keys(&entry, &mut had);
             let lacks: Vec<&str> = has.difference(&had).copied().collect();
-            lacks.join(" ")
+            // The first few say which; a rewritten entry has dozens.
+            match lacks.len() {
+                0..=6 => lacks.join(" "),
+                n => format!("{} and {} more keys", lacks[..6].join(" "), n - 6),
+            }
         };
         if lacks.is_empty() {
             continue;
