@@ -15,7 +15,7 @@ use sim::ground::OpenGround;
 use sim::ground::scene::Scene;
 use sim::links::{Building, Doors, Kind, Link};
 use sim::routes::{ALL, Map};
-use sim::walk::town::Town;
+use sim::walk::town::{Fresh, Town};
 use sim::walk::water::WALKER;
 use std::collections::BTreeMap;
 
@@ -344,14 +344,17 @@ pub fn anew(t: &Town) -> Town {
     Town::new_reading(t.tree.frozen(), t.ground, doors, true).expect("anew")
 }
 
-/// Commits `part` as an edit of a running world does: rebuilt off the clock, then installed.
-pub fn edit(t: &mut Town, part: &Part) {
+/// Commits `part` as an edit of a running world does: rebuilt off the clock, then installed. Whether the whole ground
+/// was built for it.
+pub fn edit(t: &mut Town, part: &Part) -> bool {
     let (base, header) = (t.tree.frozen(), t.doors.header.clone());
     let (versions, basis, ground) = (t.versions.clone(), t.basis(), t.ground);
     let rebuilt =
         Town::rebuild(base, &header, ground, &versions, &basis, part).expect("the rebuild");
+    let whole = matches!(rebuilt.fresh, Fresh::Whole(_));
     t.install(rebuilt, part)
         .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+    whole
 }
 
 /// Every crossing of a town as it stands: whose, how it is read, its ends and its line.
@@ -401,11 +404,11 @@ impl Yard {
         *b.expect("read").floors.keys().next().expect("a floor")
     }
 
-    /// Commits `part` as a running world does. Every crossing then reads as in a town started anew from the same tree,
+    /// Commits `part` as a running world does, without building the whole ground. Every crossing then reads as in a town started anew from the same tree,
     /// what was prepared on the ground as it was is known for old, and the ways are as `want` says.
     pub fn edit(&mut self, part: &Part, want: &[(&str, &str)], what: &str) {
         let old = self.town.basis();
-        edit(&mut self.town, part);
+        assert!(!edit(&mut self.town, part), "{what}: all built again");
         assert!(!old.same(&self.town.basis()), "{what}: another ground");
         let want: BTreeMap<&str, &str> = want.iter().copied().collect();
         assert_eq!(self.ways(), want, "{what}");

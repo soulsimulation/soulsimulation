@@ -2322,7 +2322,8 @@ impl Town {
     /// `things` and, in turn, each building within the reach of one of the group that shares a step with it after the
     /// change or may have before it (both were `joined`); they are read again and put on together
     /// ([`Map::replace_all`]), their steps found among them and every building within their reach, in the order a
-    /// whole build reads them. A group larger than [`GROUP`] is built whole.
+    /// whole build reads them. A group larger than [`GROUP`] is built whole; with the room check, one with more than
+    /// that besides `things`.
     fn read_again(
         after: &Tree,
         ground: Id,
@@ -2330,10 +2331,6 @@ impl Town {
         basis: &Basis,
         cut: Option<&BTreeSet<(i32, i32)>>,
     ) -> Option<Group> {
-        // The room check may ask about the crossings of very many (#8498): then, too, all of them are read at once.
-        if basis.room && things.len() > GROUP {
-            return None;
-        }
         let gh = after.handle(ground)?;
         let open = &basis.open;
         let on =
@@ -2341,6 +2338,9 @@ impl Town {
         let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
         let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let about = basis.room.then(|| About::of(after, gh));
+        // With the room check a change by the crossings of very many reads all of those again (#8498), which costs far
+        // less than the whole ground: only what is read besides them counts.
+        let most = GROUP + if basis.room { things.len() } else { 0 };
         let read = |thing: Id| {
             let o = Open {
                 ground,
@@ -2490,7 +2490,7 @@ impl Town {
                     None => read(o)?,
                 };
                 group.insert(o, Some(b));
-                if group.len() > GROUP {
+                if group.len() > most {
                     return None;
                 }
                 queue.push(o);

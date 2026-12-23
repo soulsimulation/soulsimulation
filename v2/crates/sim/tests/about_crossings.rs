@@ -99,7 +99,7 @@ fn a_part_taken_away_moved_or_replaced_is_read_afresh() {
         let p = moved(&y.town, post, standing(ground, BY_A));
         y.edit(&p, &refused, "and back");
         // Another in its place in the same commit, and one there no longer.
-        let new = |k| Id::new(ground.scope(), 9_000_000 + k).expect("an id");
+        let new = |k: u64| Id::new(ground.scope(), 9_000_000 + k).expect("an id");
         let there = standing(ground, BY_A);
         let by: &[[u64; 7]] = &[[0, 0, 60, 60, 0, 0, 3500]];
         let p = replaced(&y.town, post, Some((new(1), there, by)));
@@ -239,8 +239,8 @@ fn a_prop_on_a_neighbours_floor_is_in_the_way_of_a_flight_past_it() {
     }
 }
 
-/// One part that reaches the flights of more buildings than are read again one by one, a row of posts: all of them
-/// read it, as at a start.
+/// One part by the flights of more buildings than are read again as one group ([`Yard::edit`] holds that the ground is
+/// not built whole for it), a row of posts: all of them read it, as at a start.
 #[test]
 fn a_part_by_very_many_flights_is_seen_by_all_of_them() {
     let named = |s: String| -> &'static str { s.leak() };

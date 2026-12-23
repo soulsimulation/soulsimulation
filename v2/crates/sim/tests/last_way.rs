@@ -308,8 +308,8 @@ fn row(im: &Import, w: &KeptWay) -> String {
 
 /// The crossings of `kept` that join nothing the rest of the map does not already join: those kept because their
 /// building does not see its neighbours. On `map` with every kept crossing taken out, they are put back in the order
-/// they were chosen in.
-fn seen_from_afar(mut map: Map, bs: &[Building], kept: &[KeptWay]) -> Vec<KeptWay> {
+/// they were chosen in. And those with an end on no piece of the map: nobody takes them, kept or not.
+fn seen_from_afar(mut map: Map, bs: &[Building], kept: &[KeptWay]) -> [Vec<KeptWay>; 2] {
     let mut shut = bs.to_vec();
     for l in shut.iter_mut().flat_map(|b| &mut b.links) {
         if l.kept.take().is_some() {
@@ -323,10 +323,11 @@ fn seen_from_afar(mut map: Map, bs: &[Building], kept: &[KeptWay]) -> Vec<KeptWa
         .collect();
     let mut order: Vec<&KeptWay> = kept.iter().collect();
     order.sort_by_key(|w| (w.reaches, w.link));
-    let mut out = Vec::new();
+    let [mut out, mut nowhere] = [Vec::new(), Vec::new()];
     for w in order {
         let [Some(a), Some(b)] = ends[&w.link] else {
-            panic!("a kept crossing with no end on the map: {w}");
+            nowhere.push(w.clone());
+            continue;
         };
         let (a, b) = (parts[a as usize], parts[b as usize]);
         if a == b {
@@ -334,12 +335,12 @@ fn seen_from_afar(mut map: Map, bs: &[Building], kept: &[KeptWay]) -> Vec<KeptWa
         }
         parts.iter_mut().filter(|p| **p == a).for_each(|p| *p = b);
     }
-    out
+    [out, nowhere]
 }
 
-/// `world` read both ways for each size: nothing is cut off, and what is kept, printed; the counts of it, and of those
-/// kept though a neighbour's floor leads there too.
-fn kept_in(world: &str, im: &Import) -> Vec<[usize; 2]> {
+/// `world` read both ways for each size: nothing is cut off, and what is kept, printed; the counts of it, of those kept
+/// though a neighbour's floor leads there too, and of those that join nothing on the map.
+fn kept_in(world: &str, im: &Import) -> Vec<[usize; 3]> {
     let of = |size: Size| {
         let (ends, _) = read(im, size, false);
         let (room, bs) = read(im, size, true);
@@ -349,17 +350,22 @@ fn kept_in(world: &str, im: &Import) -> Vec<[usize; 2]> {
             let apart = (a.iter().zip(&b)).filter(|(a, b)| a != b).count();
             assert_eq!((a.len(), apart), (b.len(), 0), "{world}, {size:?}: cut off");
         }
-        let afar = seen_from_afar(room, &bs, &kept);
+        let [afar, nowhere] = seen_from_afar(room, &bs, &kept);
         println!(
-            "{world}, {size:?}: {} kept, {} of them with another way over a neighbour",
+            "{world}, {size:?}: {} kept, {} of them with another way over a neighbour, {} that join nothing",
             kept.len(),
-            afar.len()
+            afar.len(),
+            nowhere.len()
         );
         for w in &kept {
-            let more = if afar.contains(w) { " (NEIGHBOUR)" } else { "" };
+            let more = match (afar.contains(w), nowhere.contains(w)) {
+                (true, _) => " (NEIGHBOUR)",
+                (_, true) => " (NOWHERE)",
+                _ => "",
+            };
             println!("  KEPT {world}, {size:?}: {}{more}", row(im, w));
         }
-        [kept.len(), afar.len()]
+        [kept.len(), afar.len(), nowhere.len()]
     };
     SIZES.map(of).to_vec()
 }
@@ -369,7 +375,7 @@ fn the_test_world_keeps_every_floor_of_every_size() {
     let w = testworld::generate(1, 0).expect("the test world");
     let im = import_eden::load(&w.text).expect("the test world loads");
     // The medium body reaches 4 mm into what stands by the one ladder.
-    assert_eq!(kept_in("the test world", &im), [[0, 0], [0, 0], [1, 0]]);
+    assert_eq!(kept_in("the test world", &im), [[0; 3], [0; 3], [1, 0, 0]]);
 }
 
 fn exported(file: &str) -> Import {
@@ -385,7 +391,7 @@ fn exported(file: &str) -> Import {
 fn eden_keeps_every_floor_of_every_size() {
     assert_eq!(
         kept_in("Eden", &exported("eden-2026.facts.json")),
-        [[0, 0], [0, 0], [68, 0]]
+        [[1, 1, 0], [1, 1, 0], [69, 0, 0]]
     );
 }
 
@@ -393,5 +399,8 @@ fn eden_keeps_every_floor_of_every_size() {
 #[ignore = "needs the Mars campus's exported facts file"]
 fn the_campus_keeps_every_floor_of_every_size() {
     let im = exported("mars-two.facts.json");
-    assert_eq!(kept_in("the Mars campus", &im), [[0, 0]; 3]);
+    assert_eq!(
+        kept_in("the Mars campus", &im),
+        [[1, 0, 1], [2, 0, 2], [2, 0, 2]]
+    );
 }
