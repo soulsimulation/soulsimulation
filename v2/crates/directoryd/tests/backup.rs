@@ -232,7 +232,8 @@ fn a_store_that_could_not_ship_ships_once_the_bucket_answers() {
     let refused = folder.get("store/accounts").is_err();
     let behind = stand(&dir, |b| b["state"] == "behind");
     assert_eq!(behind["stores_behind"], 1, "{behind}");
-    assert_eq!(behind["other_writer"], false, "{behind}");
+    // Its own copy of the account store was never found in its place, so whose copies lie there is not known.
+    assert_eq!(behind["other_writer"], serde_json::Value::Null, "{behind}");
     std::fs::remove_file(&copy).unwrap();
     let current = stand(&dir, |b| b["state"] == "current");
     assert_eq!(current["behind_s"], serde_json::Value::Null, "{current}");
@@ -631,7 +632,11 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
     shipper.bucket.lands = true;
     another_ships(&shipper.bucket.inner, b"from before");
     let file = dir.join("w1/facts.json");
-    assert_eq!(until(&mut shipper, 800), none, "put, and not looked at since");
+    assert_eq!(
+        until(&mut shipper, 800),
+        none,
+        "put, and not looked at since"
+    );
     assert_eq!(until(&mut shipper, 1_200), alone);
     assert_eq!(
         shipper.bucket.asked(),
