@@ -907,6 +907,9 @@ pub struct Engine {
     /// #8305: the start of the newest tick due by the clock as this tick began, when the clock gives one (the world's
     /// own reading on a free-running clock, the recording's in a replay); given at each tick. See [`Engine::opened`].
     pub(crate) newest_due: Option<Micros>,
+    /// The world's clock runs in lockstep: it waits for each result asked of another thread (#9493: a place for a load
+    /// that hangs), so two runs write the same records. Given at each tick.
+    pub(crate) lockstep: bool,
     /// #8305: where a wait of this tick was counted from, when that is past the tick's own start: the world takes it
     /// and tells the recorder (its `Late` input).
     pub(crate) counted_late: Option<Micros>,
@@ -3921,6 +3924,7 @@ impl Engine {
         Engine {
             controller_tick: None,
             newest_due: None,
+            lockstep: false,
             counted_late: None,
             activities: Activities::new(header.clone(), rules.clone(), 0, kinds.clone()),
             kinds,

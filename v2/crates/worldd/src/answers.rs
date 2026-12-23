@@ -8882,6 +8882,7 @@ impl Clock {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
+            e.lockstep = self.lockstep;
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
                     o.body == body

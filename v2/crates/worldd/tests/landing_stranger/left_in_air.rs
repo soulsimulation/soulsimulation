@@ -335,6 +335,115 @@ fn i9493_a_load_left_in_the_air_comes_down_after_a_restart_once_nobody_is_under_
     assert_eq!(in_the_air(&c), Some(0));
 }
 
+/// The world comes back a minute behind its clock and runs the ticks it owes back to back, and the search for a place
+/// takes 3 s: it is waited for all the same, and the load comes down.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the clock's step and the slow search are a debug build's only"
+)]
+fn i9493_a_load_left_in_the_air_comes_down_in_a_world_behind_its_clock() {
+    let mut c = Case::new("in-air-behind");
+    let level = replica::pose::Quat::IDENTITY;
+    left_hanging(&mut c, &[("crate", 900_000, level)]);
+    let step = c.w.dir.with_file_name("step");
+    std::fs::write(&step, "60000000").unwrap();
+    let step = step.display().to_string();
+    let envs = [
+        ("WORLDD_TEST_CLOCK_STEP", step.as_str()),
+        ("WORLDD_TEST_SEARCH_MS", "3000"),
+    ];
+    restart_with(&mut c, &envs);
+    comes_down(&c, "crate", 20);
+    says_in_the_air(&c, 0);
+}
+
+/// The tick at which a load left in the air lies again, in a world that runs in lockstep and whose search for a place
+/// takes `ms`.
+fn lies_at_tick(tag: &str, ms: &str) -> i64 {
+    // Never served before: a world that ran on the machine's clock does not go on in lockstep.
+    let d = scratch(tag);
+    let text = facts(&d);
+    let nodes = import_eden::load(&text).unwrap().nodes;
+    let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
+    let mut c = Case {
+        w,
+        process: None,
+        socket: world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s"),
+        hands: Vec::new(),
+        nodes: nodes.into_iter().collect(),
+    };
+    let level = replica::pose::Quat::IDENTITY;
+    left_hanging(&mut c, &[("crate", 900_000, level)]);
+    let envs = [("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_SEARCH_MS", ms)];
+    let process = serve_env(&c.w, &c.socket, None, &envs);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    let mut clock = connect_socket(&c.socket.with_extension("clock"));
+    clock
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    // Runs to a tick and says where the world stands (`test_clock_listen`).
+    let mut run_to = |tick: i64| {
+        clock.write_all(&tick.to_be_bytes()).unwrap();
+        clock.write_all(&0u64.to_be_bytes()).unwrap();
+        let mut said = [0u8; 8 + 32 + 8 + 4];
+        clock.read_exact(&mut said).unwrap();
+        for _ in 0..u32::from_be_bytes(said[48..].try_into().unwrap()) {
+            let mut long = [0u8; 4];
+            clock.read_exact(&mut long).unwrap();
+            let mut frame = vec![0; u32::from_be_bytes(long) as usize];
+            clock.read_exact(&mut frame).unwrap();
+        }
+        i64::from_be_bytes(said[..8].try_into().unwrap())
+    };
+    let first = run_to(i64::MIN);
+    for tick in first + 1..first + 200 {
+        assert_eq!(run_to(tick), tick);
+        if where_is(&c.w, c.nodes["crate"]).2.y < 100_000 {
+            return tick - first;
+        }
+    }
+    panic!("the load stays up for 200 ticks");
+}
+
+/// A lockstep world waits for the search as for every result it asked another thread for: however long that takes, the
+/// load comes down at the same tick.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the slow search is a debug build's only"
+)]
+fn i9493_in_lockstep_a_load_left_in_the_air_comes_down_at_the_same_tick() {
+    let quick = lies_at_tick("in-air-tick-0", "0");
+    let slow = lies_at_tick("in-air-tick-3", "3000");
+    assert_eq!(quick, slow, "ticks from the start");
+}
+
+/// A crew holds another load beside one that hangs: it stays up for as long as they are there. Once they have set theirs
+/// down it comes down by itself, though nobody moves or touches it.
+#[test]
+fn i9493_a_load_left_in_the_air_comes_down_once_a_crew_beside_it_is_done() {
+    let beside = Vec3::new(p(0, 0).x - 1_600_000, 0, p(0, 8 * M).z);
+    let second = ("second".to_owned(), beside);
+    let mut c = Case::new_with("in-air-crew", |_, text| with_crates(&text, &[second]));
+    let crew = c.crew("second", beside, &crate_entry());
+    let level = replica::pose::Quat::IDENTITY;
+    left_hanging(&mut c, &[("crate", 900_000, level)]);
+    restart_with(&mut c, &[]);
+    says_in_the_air(&c, 1);
+    let up = where_is(&c.w, c.nodes["crate"]);
+    std::thread::sleep(Duration::from_secs(10));
+    assert_eq!(where_is(&c.w, c.nodes["second"]).0, Some(crew), "still held");
+    assert_eq!(where_is(&c.w, c.nodes["crate"]), up, "it stays up beside them");
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "they set theirs down: {got:?}");
+    let stand = [c.at(0), c.at(1), c.at(2)];
+    comes_down(&c, "crate", 40);
+    says_in_the_air(&c, 0);
+    assert_eq!([c.at(0), c.at(1), c.at(2)], stand, "nobody moved");
+}
+
 /// The search for a place takes long: the world goes on meanwhile. What a creator puts under the load in that time is
 /// seen before it comes down: it lies on that or beside it, never in it.
 #[test]

@@ -308,7 +308,8 @@ impl Engine {
             .map(|v| v.into_iter().collect())
     }
 
-    /// The bodies straight under `h`, down to the ground: no place is any good while one is there.
+    /// Whether a crew is at `h` or near it, and the bodies straight under it, down to the ground: no place is any good
+    /// while either is there, for its way to each begins where it hangs.
     fn under_it(
         &self,
         w: &Without,
@@ -316,12 +317,14 @@ impl Engine {
         c: &Controller,
         h: &Hanging,
         now: Micros,
-    ) -> R<BTreeSet<Id>> {
+    ) -> R<(bool, BTreeSet<Id>)> {
         let (middle, floor) = (h.middle, floor_under(w, h.carry.ground, h.middle));
         let on = Vec3::new(middle.x, floor, middle.z);
         let (at, _) = h.carry.load.resting(on, Quat::IDENTITY)?;
         let at = Vec3::new(at.x, at.y.min(h.lay.0.y), at.z);
-        self.in_its_way(live, c, h, &Place { at, middle, floor }, now)
+        let below = Place { at, middle, floor };
+        let crew = self.other_hands(live, h, &below)?;
+        Ok((crew, self.in_its_way(live, c, h, &below, now)?))
     }
 
     /// Whether a crew has the load `h` in its hands or is about to, or has another on its way near `h`'s to `place`.
@@ -354,7 +357,14 @@ impl Engine {
             return;
         }
         if let Some(s) = self.in_air.down.search.take() {
-            let got = (s.back.lock().unwrap_or_else(|e| e.into_inner())).try_recv();
+            let back = s.back.lock().unwrap_or_else(|e| e.into_inner());
+            // A lockstep clock waits for every result it asked another thread for, so two runs write the same records.
+            let got = if self.lockstep {
+                back.recv().map_err(|_| TryRecvError::Disconnected)
+            } else {
+                back.try_recv()
+            };
+            drop(back);
             match got {
                 Err(TryRecvError::Empty) if now <= s.since + LOST => {
                     self.in_air.down.search = Some(s);
@@ -427,7 +437,8 @@ impl Engine {
         self.in_air.down.search = Some(Search {
             load,
             at,
-            since: now,
+            // From how far the clock has got (#8305): a world behind it runs its owed ticks back to back.
+            since: self.opened(now),
             back: Mutex::new(rx),
         });
         Ok(())
@@ -446,14 +457,14 @@ impl Engine {
         };
         let read = (self.world_without(live, &h, now))
             .and_then(|w| Ok((self.under_it(&w, live, c, &h, now)?, w)));
-        let (under, w) = match read {
+        let ((crew, under), w) = match read {
             Ok(read) => read,
             Err(r) => {
                 eprintln!("worldd: {} is not let down: {r}", show(load));
                 return;
             }
         };
-        if !under.is_empty() {
+        if crew || !under.is_empty() {
             f.near.extend(under);
             f.places.clear();
         }
