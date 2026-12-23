@@ -506,8 +506,8 @@ fn building_key(b: &Building) -> String {
         .map(|(f, (level, patch))| format!("{f:?} {level} {:?}", patch.pieces))
         .collect();
     format!(
-        "{:?} {:?} {floors:?} {:?} {:?}",
-        b.thing, b.links, b.place, b.loose
+        "{:?} {:?} {floors:?} {:?} {:?} {:?}",
+        b.thing, b.links, b.place, b.loose, b.feet
     )
 }
 
@@ -3286,6 +3286,54 @@ fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
     println!("{moved} posts of 5 change the flight's foot");
     assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
     assert!(moved > 0, "a post at its foot moves it");
+}
+
+/// #9451: the ground at a flight's foot says whether the flight has room. A rail of the thing's own stands before the
+/// foot, to one side. A post at the foot carries it out past the rail, and the flight has no room; it has again once
+/// the post is gone. The town equals the whole after both.
+#[test]
+fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+    let mut p = with_way(&t, p, 200, 0, (0, 0, 1500, 900), (true, false));
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    for c in made.iter_mut() {
+        if let Change::Create { node, fields, .. } = &mut c.change
+            && *node == new_id(&t, 200)
+        {
+            let rail = row(&[-500, 300, 50, 50, 0, 0, 1500, 1, 0]);
+            fields.insert(F_SOLIDS, Value::Array(vec![rail]));
+        }
+    }
+    apply(&mut t, &p);
+    let kept = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
+        let b = b.expect("the flight's thing");
+        (b.loose.len(), b.feet.len())
+    };
+    assert_eq!(kept(&t), (1, 0), "the flight has room");
+    let p = boxes_at(&t, 300, &[(at, 150, 150)]);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    assert_eq!(kept(&w), (0, 1), "with a post at its foot it has none");
+    let post = new_id(&t, 300);
+    let p = part_on(&t, post, vec![Change::Remove { node: post }]);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert_eq!(kept(&w), (1, 0), "and has room again without it");
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the post set: equals the whole: {set:?}; taken: {taken:?}"
+    );
 }
 
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,

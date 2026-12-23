@@ -236,6 +236,9 @@ pub struct Building {
     /// Its floors' outline steps that meet no open ground beyond (#3227): another thing's floor may lie there
     /// ([`floor_joins`]).
     pub loose: Vec<Loose>,
+    /// Where the flights stand on the open ground (their ends there, in its frame) that would be `loose` had they room:
+    /// the ground says where a foot is, and so whether there is room (#9451).
+    pub feet: Vec<End>,
 }
 
 /// An outline step of a building's floor whose far side meets no open ground: its link, its end on the floor (the
@@ -852,7 +855,7 @@ impl Building {
         let mut doors: BTreeMap<Id, Id> = BTreeMap::new();
         let mut widths: BTreeMap<Id, i64> = BTreeMap::new();
         let mut acrosses: BTreeMap<Id, [i64; 2]> = BTreeMap::new();
-        let mut loose = Vec::new();
+        let (mut loose, mut feet) = (Vec::new(), Vec::new());
         let mut all_floors = Vec::new();
         let mut solids: Option<Vec<Solid>> = None;
         for &c in tree.children(th).ok_or("a node that is gone")? {
@@ -1343,7 +1346,13 @@ impl Building {
             let no_room = |line: &[Vec3]| !swept::in_the_way(line, &solids, reach).is_empty();
             // A flight that lands on another thing's floor, as far as its own top: with no room it is not kept to
             // be joined to that floor, and stays the link with no upper end it is read as alone.
-            loose.retain(|l| !l.stair.as_ref().is_some_and(|st| no_room(&st.line)));
+            loose.retain(|l| {
+                let kept = !l.stair.as_ref().is_some_and(|st| no_room(&st.line));
+                if !kept && open.as_ref().is_some_and(|o| o.ground == l.end.floor) {
+                    feet.push(l.end);
+                }
+                kept
+            });
             for l in &mut links {
                 let walked = matches!(
                     l.kind,
@@ -1361,6 +1370,7 @@ impl Building {
             floors,
             place: open.map_or(Xform::IDENTITY, |o| o.place),
             loose,
+            feet,
         })
     }
 
@@ -1455,6 +1465,7 @@ impl Building {
             floors: BTreeMap::new(),
             place: Xform::IDENTITY,
             loose: Vec::new(),
+            feet: Vec::new(),
         })
     }
 }
