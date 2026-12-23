@@ -56,7 +56,7 @@ fn town_of(text: &str) -> Town {
 }
 
 /// The town built whole from `t`'s tree as it stands, each of `t`'s prepared classes built whole with it.
-fn whole_of(t: &Town) -> Town {
+fn built_whole(t: &Town) -> Town {
     let d = &t.doors;
     let mut w = Town::new(
         t.tree.frozen(),
@@ -66,6 +66,27 @@ fn whole_of(t: &Town) -> Town {
     .expect("the whole town");
     w.prepare_classes(t.classes.keys().copied())
         .expect("the whole classes");
+    w
+}
+
+/// TRIAL: each whole build of the tests is held to one that goes through none of the change's code: main's own
+/// headroom, and no loose step looked at. Only the field `steps`, which main has not, may differ.
+fn whole_of(t: &Town) -> Town {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    static HELD: AtomicUsize = AtomicUsize::new(0);
+    let mut w = built_whole(t);
+    crate::ground::headroom::MAIN.store(true, SeqCst);
+    let mut m = built_whole(t);
+    crate::ground::headroom::MAIN.store(false, SeqCst);
+    assert!(m.basis.steps.is_empty(), "main's looks at no loose step");
+    let mut d = differences(&mut m, &mut w, 40);
+    d.retain(|d| !d.ends_with(": loose steps"));
+    assert!(d.is_empty(), "WHOLE differs from main's whole: {d:?}");
+    let tops = format!("{:?}", w.basis.open.headroom)
+        .matches("terrain: false")
+        .count();
+    let n = HELD.fetch_add(1, SeqCst) + 1;
+    println!("WHOLE held to main's: {n}, limits over tops in this one {tops}");
     w
 }
 
@@ -2872,6 +2893,49 @@ fn eden_land_hill_and_pond_rebuild_times() {
         wrong.is_empty(),
         "the town equals the whole after every land edit and undo: {wrong:#?}"
     );
+}
+
+/// TRIAL: a whole world built whole, as it is and after a hill and a pond at every spot, and what is cut alone.
+#[test]
+#[ignore = "trial"]
+fn trial_world_whole_is_mains() {
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let limits = format!("{:?}", t.basis.open.headroom)
+        .matches("terrain: false")
+        .count();
+    println!(
+        "WORLD {} children, {limits} limits over tops",
+        t.tree
+            .children(t.tree.handle(t.ground).unwrap())
+            .unwrap()
+            .len()
+    );
+    whole_of(&t);
+    let mut made = 0;
+    for (k, at) in land_spots()
+        .into_iter()
+        .chain(land_spots_by_buildings())
+        .enumerate()
+    {
+        let (h, water) = if k % 2 == 0 {
+            (12_000, None)
+        } else {
+            (-1_200, Some(-200))
+        };
+        let r = if k % 2 == 0 { 14 } else { 6 };
+        let (p, _) = landform(&t, 10 + k as u64, at, r, h, water);
+        let (rb, _) = rebuilt(&t, &p);
+        match t.install(rb, &p) {
+            Ok(()) => made += 1,
+            Err(e) => println!("WORLD {at:?} not installed: {}", e.name),
+        }
+    }
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 300);
+    println!("WORLD {made} landforms cut alone in a row; differs {d:?}");
+    assert!(made > 0 && d.is_empty());
 }
 
 /// `text` (a facts file) with a terrain under its open ground (#8366): tiles of 16 m, 1 m samples, over x and z from

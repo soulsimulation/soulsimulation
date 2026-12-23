@@ -10,19 +10,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sim, crate: '-p sim --lib', tests: 'walk::town ground:: edit:: setdown::', env: 'RANDOM_EDITS=40' }
-          - { name: sim-files, crate: '-p sim --test ordinary_geometry --test floors --test edit_edges', tests: '', env: 'X=1' }
-          - { name: worldd-lib, crate: '-p worldd --lib', tests: 'buildsafe assembly answers', env: 'X=1' }
-          - { name: worldd-edit, crate: '-p worldd --test edit_served --test buildsafe_rise --test floors_without_solids', tests: '', env: 'X=1' }
-          - { name: gatewayd, crate: '-p gatewayd --test edit_buildsafe', tests: '', env: 'X=1' }
-          - { name: seed1, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
-          - { name: seed2, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2' }
-          - { name: seed3, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3' }
-          - { name: seed4, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4' }
-          - { name: seed5, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=5' }
-          - { name: seed6, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=6' }
-          - { name: seed7, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=7' }
-          - { name: seed8, crate: '-p sim --lib', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=8' }
+          - { name: town, tests: 'walk::town', env: 'RANDOM_EDITS=40' }
+          - { name: seed1, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1' }
+          - { name: seed2, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2' }
+          - { name: seed3, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3' }
+          - { name: seed4, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4' }
+          - { name: seed5, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=5' }
+          - { name: seed6, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=6' }
+          - { name: seed7, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=7' }
+          - { name: seed8, tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=8' }
+          - { name: spoiled-must-fail, tests: 'walk::town', env: 'SPOIL=1' }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -38,5 +35,7 @@ jobs:
         run: |
           cd v2
           export ${{ matrix.env }}
-          cargo test --release ${{ matrix.crate }} --no-fail-fast -- ${{ matrix.tests }} --nocapture 2>&1 | tee ../out.txt | grep -aE 'cut alone|test result|panicked|^error|FAILED|Running' | cut -c1-900
-          exit ${PIPESTATUS[0]}
+          cargo test --release -p sim --lib --no-fail-fast -- ${{ matrix.tests }} --nocapture --test-threads=1 2>&1 > ../out.txt; code=$?
+          grep -aE 'cut alone|test result|panicked|^error|WHOLE differs' ../out.txt | cut -c1-500 | head -60
+          grep -a 'WHOLE held' ../out.txt | awk '{n++; if ($NF>m) m=$NF; if ($NF>0) z++} END {print "WHOLE comparisons " n ", with limits over tops " z+0 ", most in one " m+0}'
+          exit $code

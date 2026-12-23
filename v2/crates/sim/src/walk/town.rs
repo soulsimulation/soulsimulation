@@ -3060,6 +3060,7 @@ impl Town {
         let steps = buildings
             .iter()
             .filter(|b| b.thing != ground)
+            .filter(|_| !crate::ground::headroom::MAIN.load(std::sync::atomic::Ordering::SeqCst))
             .map(|b| (b.thing, loose_steps(b)))
             .filter(|(_, s)| !s.is_empty())
             .collect();
