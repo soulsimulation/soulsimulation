@@ -2,7 +2,7 @@
 // No wall clock, controller changes or interpolation across recording gaps.
 import type {Take} from '../../engine/take/types.ts';
 import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shore.ts';
-import {sampleTake} from '../../engine/take/replay.ts';
+import {sampleOne} from '../../engine/take/replay.ts';
 import {shoreDepiction} from './recorded-shore.ts';
 // Standing-to-water and water-to-standing retain the slower whole-body ease.
 export const WATER_ENTRY_SECONDS=1.5;
@@ -29,9 +29,14 @@ export function waterTransitions(take:Take,recorded:readonly Take[]=[]):(id:stri
  const chain:Take[]=[take];let first=take;
  // Only unique, exact adjacent recorded checkpoints can supply preceding pose history.
  while((take.startTick-first.startTick)*take.dt<WATER_ENTRY_SECONDS){const matches=recorded.filter(p=>p!==first&&p.startTick+p.ticks===first.startTick&&p.ticks>0&&p.dt===first.dt&&p.rulesVersion===first.rulesVersion&&p.finalStateHash===first.baselineStateHash&&JSON.stringify(Reflect.get(p,'renderSceneRef'))===JSON.stringify(Reflect.get(first,'renderSceneRef')));if(matches.length!==1)break;first=matches[0];chain.unshift(first);}
+ // #8116: a body that never swims or treads in these windows is dry throughout, which is the plain answer: only the others are
+ // read, and each by itself. (Every body was read at every body's change: the work grew with the square of the crowd.)
+ const swims=new Set<string>();for(const part of chain)for(const c of part.changes)if(c[2]==='activity'&&(c[3]==='swim'||c[3]==='tread'))swims.add(c[1]);
+ const wet=ids.filter(id=>swims.has(id));
+ if(!wet.length)return()=>({weight:1,from:null,origins:[]});
  const times=chain.flatMap(part=>[...new Set([0,...part.changes.filter(c=>c[2]==='activity'||c[2]==='shore'||c[2]==='present').map(c=>c[0])])].sort((a,b)=>a-b).map(tick=>({part,tick})));
  const states=new Map<string,{since:number;duration:number;known:boolean;from:RecordedWaterPose|null;origins:WaterPoseOrigin[]}[]>(),last=new Map<string,{key:string;pose:RecordedWaterPose|null}>();
- for(const {part,tick} of times){const frame=sampleTake(part,tick*part.dt);for(const id of ids){const e=frame.entities[id],d=e?shoreDepiction(e):null;
+ for(const {part,tick} of times){for(const id of wet){const e=sampleOne(part,id,tick*part.dt),d=e?shoreDepiction(e):null;
   const pose=e&&d?.status==='recorded'&&(e.activity==='swim'||e.activity==='tread')?{activity:e.activity,contact:d.contact}:null;
   const key=pose?(pose.activity==='swim'&&pose.contact.mode==='buoyant'?'surface-swim':pose.activity):'dry',prior=last.get(id);
   let s=states.get(id);if(!s)states.set(id,s=[]);

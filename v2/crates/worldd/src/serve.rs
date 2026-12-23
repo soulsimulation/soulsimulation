@@ -481,6 +481,11 @@ fn until_answered<T>(
 /// R15: how long a world going to sleep waits for its stream's backup, at most: under the sleep watch's 5 s wait for
 /// the stream's answer (`sleep.rs` STREAM_WITHIN), with room for the sleeping pointer's own write.
 const SLEEP_DRAIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a start waits for its first `health.json` before it listens without it (#8398): a slow disk's sync and
+/// rename take a second or two; a write that takes longer may never return.
+const HEALTH_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The stream writer's queue in the tier: deliveries it may fall behind by before it is handed a snapshot.
 #[cfg(test)]
 const BOUND: usize = 1 << 16;
@@ -557,6 +562,38 @@ fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a String> {
 
 fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
+}
+
+/// Runs `writes` at the same time, each on a thread of its own, and waits for every one of them to end. Refused with the
+/// first refusal in the list's order, whichever ended first: which one is named never depends on chance.
+fn at_once(writes: Vec<Box<dyn FnOnce() -> R<()> + Send + '_>>) -> R<()> {
+    std::thread::scope(|s| {
+        let running: Vec<_> = writes
+            .into_iter()
+            .map(|w| std::thread::Builder::new().spawn_scoped(s, w))
+            .collect();
+        let ended: Vec<R<()>> = running
+            .into_iter()
+            .map(|t| match t {
+                Ok(t) => t.join().unwrap_or_else(|_| Err("a write panicked".into())),
+                Err(e) => Err(format!("a write got no thread: {e}")),
+            })
+            .collect();
+        ended.into_iter().collect()
+    })
+}
+
+/// `text` as `<dir>/<file>`, synced and renamed into place ([`view_out::write_whole`]); a refusal names the file.
+fn synced_over(dir: &Path, file: &str, text: &str) -> R<()> {
+    view_out::write_whole(&dir.join(file), text.as_bytes())
+        .map_err(|e| format!("{file}: {}", refusal(e)))
+}
+
+/// Writes `text` to a temporary file and renames it over `path`.
+fn renamed_over(path: &Path, text: &str) -> R<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text).map_err(io(&tmp))?;
+    std::fs::rename(&tmp, path).map_err(io(path))
 }
 
 /// What a loader's facts file gives a world: its header, its import part and its ground. Its walkers' town is built
@@ -4532,6 +4569,7 @@ fn serve(args: &[String]) -> R<()> {
     let classes: Vec<_> = catalogue.classes().collect();
     let facts = dir.join("facts.json");
     let mut kinds = Vec::new();
+    let read = crate::missing_entries::put_back(&dir);
     if dir.join("entries").is_dir() {
         entries(&dir.join("entries"), &mut kinds)?;
     }
@@ -4702,7 +4740,8 @@ fn serve(args: &[String]) -> R<()> {
             &earlier
         };
         let (header, owners) = own_header(&dir, &built, named)?;
-        let _ = adopt(&mut built, header, &owners);
+        let unknown = adopt(&mut built, header, &owners);
+        crate::missing_entries::say(&dir, read.as_ref(), &unknown);
     }
     // A fork's checkpoint is its authoritative base. Seed all readers with that base, then replay only later
     // records; imported facts contribute registered geometry/definitions, never replacement world state.
@@ -5155,6 +5194,7 @@ fn serve(args: &[String]) -> R<()> {
             n.parse::<u64>().map_err(|_| "--compact-after <bytes>")
         })?;
     cfg.health = Some(dir.join("health.json"));
+    crate::missing_entries::keep(&dir, read.as_ref());
     cfg.rate = Some(match arg(args, "--rate") {
         Some(r) => r
             .split_once('/')
@@ -5224,7 +5264,6 @@ fn serve(args: &[String]) -> R<()> {
             kinds: built.rules.kinds.clone(),
         });
     }
-    let kinds_path = dir.join("world.kinds");
     let kind_bindings = kind_bindings.to_json();
     // The generated text attests this complete record. Older worldd regenerates the text without this annotation,
     // so rollback cannot leave a newer gateway serving a stale binding file. Mixed writes are withheld.
@@ -5232,26 +5271,14 @@ fn serve(args: &[String]) -> R<()> {
         "# souls-kind-bindings {}\n",
         to_hex(&sha256(kind_bindings.as_bytes()))
     ));
-    view_out::write_whole(&dir.join("kind-bindings.json"), kind_bindings.as_bytes())
-        .map_err(refusal)?;
-    // Whole or not at all: a fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
-    view_out::write_whole(&kinds_path, built.kinds_text.as_bytes()).map_err(refusal)?;
     // The activities as this start serves them, which the gateway hands out with the entries (`activities.json`).
-    // Whole or not at all: the gateway may read it at any moment.
     let served_path = dir.join(ACTIVITIES_FILE);
-    let tmp = served_path.with_extension("json.tmp");
-    std::fs::write(&tmp, served.to_json()).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, &served_path).map_err(io(&served_path))?;
-    cfg.served_activities = Some((served_path, served_from));
+    let served = served.to_json();
     // The forms whose walk point no body reaches (#7365), which the gateway hands out after the entries too.
     let no_reach_path = dir.join(worldd::no_reach::FILE);
-    let tmp = no_reach_path.with_extension("json.tmp");
-    std::fs::write(&tmp, no_reach.to_json().to_json()).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, &no_reach_path).map_err(io(&no_reach_path))?;
-    cfg.no_reach = Arc::new(no_reach);
+    let no_reached = no_reach.to_json().to_json();
     // How a deck of slides is read and the pictures one may show (#9218), which the gateway hands out after them too.
-    let slides_path = dir.join(worldd::slides::FILE);
-    view_out::write_whole(&slides_path, worldd::slides::record()?.as_bytes()).map_err(refusal)?;
+    let slides = worldd::slides::record()?;
     // Which body classes each place to sit or lie takes (#7671), which the gateway hands out after the entries too.
     // Kept by the world, which judges the places a god's edit touches again and writes it again (#7688).
     let place_classes = worldd::place_classes::Served {
@@ -5260,7 +5287,29 @@ fn serve(args: &[String]) -> R<()> {
         kinds: slot_names,
         dirty: false,
     };
-    place_classes.write().map_err(io(&place_classes.path))?;
+    // The public stream this world serves, which the history page's Back to live names (#3661).
+    let key = Key {
+        node: built.header.zone,
+        level: Level::Full,
+        audience: Audience::Everyone,
+    };
+    // Each file whole or not at all: it may be read at any moment. They are written at the same time, so a slow disk
+    // holds the start for the slowest of them, not for their sum (#8398). The kinds text names the bindings by their
+    // hash, so those two are one write, in that order; no other of these files names another.
+    at_once(vec![
+        Box::new(|| {
+            synced_over(&dir, "kind-bindings.json", &kind_bindings)?;
+            // A fork's kept lines are its only copy of a pinned revision a later build makes otherwise.
+            synced_over(&dir, KEPT_KINDS, &built.kinds_text)
+        }),
+        Box::new(|| renamed_over(&served_path, &served)),
+        Box::new(|| renamed_over(&no_reach_path, &no_reached)),
+        Box::new(|| synced_over(&dir, worldd::slides::FILE, &slides)),
+        Box::new(|| place_classes.write().map_err(io(&place_classes.path))),
+        Box::new(|| public_history_live(&dir, &name, &built.header, &key)),
+    ])?;
+    cfg.served_activities = Some((served_path, served_from));
+    cfg.no_reach = Arc::new(no_reach);
     cfg.place_classes = Some(place_classes);
 
     let ground = built.ground;
@@ -5309,11 +5358,6 @@ fn serve(args: &[String]) -> R<()> {
     // Capture and validate the public source before answers starts its K5 writer: normal pruning may remove an
     // eligible older checkpoint. The engine still starts from its newest restored state and unchanged clock.
     let views = dir.join("views");
-    let key = Key {
-        node: built.header.zone,
-        level: Level::Full,
-        audience: Audience::Everyone,
-    };
     let stream_spec = bucket
         .as_deref()
         .map(str::to_owned)
@@ -5444,7 +5488,12 @@ fn serve(args: &[String]) -> R<()> {
     worldd::directory::watch(told, world.events.clone(), answers);
     // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
     if !test_clock {
-        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+        crate::watchdog::watch(
+            world.beat.clone(),
+            world.clock_end.clone(),
+            world.real,
+            crate::watchdog::LIMIT_MS,
+        );
     }
     let views_dir = views.clone();
     // "Listening" means the world takes connections: its engine has started and its clock runs. A connection needs
@@ -5456,15 +5505,6 @@ fn serve(args: &[String]) -> R<()> {
     let stream_history = disk.clone();
     // What a closed container holds stays out of the public stream too (#3948).
     let stream_closed = closed_kinds.clone();
-    // The history page's Back to live (#3661): the public stream this world serves now, written before listening.
-    public_history_live(
-        &dir,
-        meta.get("name")
-            .and_then(Json::str)
-            .ok_or("history-live-invalid")?,
-        &built.header,
-        &key,
-    )?;
     let (stream_tx, stream_rx) = channel::<(u64, Vec<u8>)>();
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
@@ -5765,6 +5805,18 @@ fn serve(args: &[String]) -> R<()> {
     while world.beat.read().0 < 0 {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    // Whoever reads `health.json` once this world listens reads this run's: the run before's may say its stream serves,
+    // with this one's still recovering (#8398). Written on its own thread since the engine started.
+    // A disk that never answers does not keep the world from its people: it listens then, and says so.
+    if let Some(m) = &world.measures
+        && !m.health_begun(HEALTH_WITHIN)
+    {
+        eprintln!(
+            "worldd: health.json is late: not written within {} ms; listening all the same, and until it is written it \
+             may hold the run before's words",
+            HEALTH_WITHIN.as_millis()
+        );
+    }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;
     if test_clock {
@@ -6027,6 +6079,44 @@ fn replay_stream(tier: &Tier, found: &sim::log::Recovered, base_record: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #8398: the files a start writes are written at the same time (one waits here for another to begin), and when
+    /// several fail the refusal is the first in the list's order, whichever failed first, once every one has ended.
+    #[test]
+    fn i8398_writes_run_at_once_and_the_refusal_named_is_the_lists_first() {
+        let (tell, told) = channel::<()>();
+        at_once(vec![
+            Box::new(move || {
+                told.recv_timeout(std::time::Duration::from_secs(30))
+                    .map_err(|e| format!("the second never began beside the first: {e}"))
+            }),
+            Box::new(move || tell.send(()).map_err(|e| e.to_string())),
+        ])
+        .expect("both ran at once");
+
+        let ended = std::sync::atomic::AtomicUsize::new(0);
+        let end = |r: R<()>| {
+            ended.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            r
+        };
+        let (tell, told) = channel::<()>();
+        let e = at_once(vec![
+            Box::new(|| end(Ok(()))),
+            Box::new(move || {
+                // Fails only once the third has failed.
+                let _ = told.recv_timeout(std::time::Duration::from_secs(30));
+                end(Err("the second".into()))
+            }),
+            Box::new(move || {
+                let r = end(Err("the third".into()));
+                let _ = tell.send(());
+                r
+            }),
+        ])
+        .expect_err("two failed");
+        assert_eq!(e, "the second");
+        assert_eq!(ended.into_inner(), 3, "every write ended first");
+    }
 
     /// #4092: every body slot the entries declare is registered or counted under one reason. A one-seat tier naming
     /// the two-seat bench entry offers its slot 1, not 2; a toilet whose def has no slots offers none of its entry's; a

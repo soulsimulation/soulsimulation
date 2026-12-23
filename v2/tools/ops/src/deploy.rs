@@ -4,7 +4,7 @@
 //! ```text
 //! deploy <world> <build hash> [--window-s 60] [--records 200] [--leave-asleep]
 //! deploy <world> <build hash> --rehearse-only [--records 200]
-//! deploy rollback <world> <to hash> --from <hash> [--leave-asleep]
+//! deploy rollback <world> <to hash> --from <hash> [--leave-asleep] [--kinds <dir>] [--entries-within-s 300]
 //! deploy pinned <world>
 //! deploy archived <world>
 //! ```
@@ -21,6 +21,14 @@
 //! last exit 75) is rehearsed, pinned and given the release's entries as any other, then neither restarted nor watched:
 //! it ends `MovedAsleep`, and its next wake runs the new build. A rollback with it pins a sleeper back and starts
 //! nothing. An awake world is restarted and watched as without it.
+//!
+//! A rollback puts back the entries the old build cannot read (#9512, `supervisor::deploy::Deploy::roll_back_with`):
+//! `--kinds` is the library of the release that brought the old build, for a kind the world keeps no earlier entry
+//! of, and `--entries-within-s` the longest that may take before the code goes back without it.
+//!
+//! A rollback killed between its pin and its restart is finished by the same command again: the world is pinned to
+//! `<to hash>` already, and its folder says a rollback from `--from` was under way (`entries.rollback`). Any other
+//! world not pinned to `--from` is refused `rollback.wrong-from`.
 //!
 //! `--rehearse-only` runs the deploy's first step and stops: the build on a scratch copy of the world
 //! (`$WORLDS_ROOT/rehearsals/`), fed the recorded intents and probed by its own operator body there. It reads no pin,
@@ -42,7 +50,7 @@ use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
 use supervisor::World;
-use supervisor::deploy::{Canary, Deploy, Ended, Probe, Systemd, Timeline};
+use supervisor::deploy::{Back, Canary, Deploy, Ended, Probe, Systemd, Timeline};
 use supervisor::folder::Folder;
 
 fn fail(msg: impl std::fmt::Display) -> ! {
@@ -176,6 +184,24 @@ fn main() {
         // Only the live build is taken back (O18, #2811): the world's pin must be `--from`.
         let live = supervisor::pin(store, &root, &world).map_or_else(|e| fail(e), |(b, _)| b);
         if live != from {
+            // A rollback between these two builds that was killed after its pin is finished (#9512).
+            let (mut tl, t0) = (Timeline::default(), std::time::Instant::now());
+            let mut note = |s: String| tl.0.push((t0.elapsed().as_millis(), s));
+            let finished = match live == build {
+                true => d.finish_roll_back(&build, &from, &mut unit, &mut probe, &mut note),
+                false => None,
+            };
+            if let Some(r) = finished {
+                print(&tl);
+                match r {
+                    Ok(()) => println!("rolled back"),
+                    Err(e) => {
+                        println!("refused: {e}");
+                        std::process::exit(1)
+                    }
+                }
+                return;
+            }
             let live = replica::encode::to_hex(&live);
             println!("refused: rollback.wrong-from: the world is pinned to {live}, not --from");
             std::process::exit(1)
@@ -183,9 +209,21 @@ fn main() {
         // Whether the build being left wrote anything is not known here: assume it did, so the schemas are compared.
         let mut tl = Timeline::default();
         let t0 = std::time::Instant::now();
-        let r = d.roll_back(&build, &from, true, &mut unit, &mut probe, &mut |s| {
-            tl.0.push((t0.elapsed().as_millis(), s))
-        });
+        let kinds = get("--kinds").map(PathBuf::from);
+        let back = Back {
+            kinds: kinds.as_deref(),
+            within: Duration::from_secs(num("--entries-within-s", 300)),
+        };
+        let mut note = |s: String| tl.0.push((t0.elapsed().as_millis(), s));
+        let r = d.roll_back_with(
+            &build,
+            &from,
+            true,
+            Some(back),
+            &mut unit,
+            &mut probe,
+            &mut note,
+        );
         print(&tl);
         match r {
             Ok(()) => println!("rolled back"),

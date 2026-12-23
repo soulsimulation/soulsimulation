@@ -1,4 +1,5 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
+import { firstRigs } from './rig-order.ts';
 import { heldProjections, soleHeldHand, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
@@ -675,7 +676,7 @@ const copyHands = (h?: Hands): Hands => ({ ...(h?.left ? { left: [...h.left] as 
 const heldClip = (r: number, f: number) => { const x = Math.min(1, Math.max(0, r / f)); return Math.max(0, Math.min(r, f)) - f * (x * x * x - x * x * x * x / 2); };
 /** PERF-EDEN (2026-11-01): the eye, its view and the pose-rate distances (quality-tier.ts bodies). Null: every body is
  *  posed every frame, as before. */
-export type HumanViewer = { eye: THREE.Vector3; frustum: THREE.Frustum; nearM: number; farM: number };
+export type HumanViewer = { eye: THREE.Vector3; frustum: THREE.Frustum; nearM: number; farM: number; /** The body of the Soul the viewer has chosen, which the camera follows. */ followed?: string | null };
 /** Shared by every people update within one live animation frame; omitted for immediate random-access views. */
 export type RigCreationBudget={remaining:number};
 const _bodySphere = new THREE.Sphere(undefined, 1.3);
@@ -1126,6 +1127,9 @@ export class HumanViews {
     if (!this.templates.length&&!this.bodyTemplates.size) return;
     const seen = new Set<string>();
     const world = { entities: parts } as unknown as WorldState;
+    // #8116: of the bodies not built yet, which a capped frame builds: the followed one first, then the nearest in view
+    const templateOf=(f:SampledHuman)=>f.bodyModel?this.bodyTemplates.get(f.bodyModel):templateFor(f.id,this.templates);
+    const first=rigBudget&&this.viewer?firstRigs(frame.filter(f=>{const wanted=templateOf(f);return wanted&&this.views.get(f.id)?.rig.template!==wanted;}),this.viewer,rigBudget.remaining):null;
     for (const f of frame) {
       if(f.bodyModel?!this.bodyTemplates.has(f.bodyModel):!templateFor(f.id,this.templates))continue;
       seen.add(f.id);
@@ -1138,7 +1142,7 @@ export class HumanViews {
       const wanted=f.bodyModel?this.bodyTemplates.get(f.bodyModel):templateFor(f.id,this.templates);
       // A live arrival can finish many unique templates together. Defer only new rigs, keeping every existing actor
       // on the current sample (and its old body until a replacement can be made). No pose is queued across frames.
-      if((!v||v.rig.template!==wanted)&&(!rigBudget||rigBudget.remaining>0)){
+      if((!v||v.rig.template!==wanted)&&(!rigBudget||rigBudget.remaining>0&&(!first||first.has(f.id)))){
         if(v){v.rig.mixer.stopAllAction();v.rig.mixer.uncacheRoot(v.rig.model);v.appearance?.retire();disposeSkeletons(v.rig.model);v.rig.holder.removeFromParent();this.views.delete(f.id);this.clearHeldPictures(f.id);}
         v=this.make(f.id, { p: [...f.p], yaw: f.yaw, walkW: 0, walkT: 0, idleT: 0, sitW: 0, warmW: 0, expressionT: t, pose: NEUTRAL, hands: {}, pr: null }, act,f.publicSoulKey,f.bodyModel);if(rigBudget)rigBudget.remaining--;
       }

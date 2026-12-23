@@ -185,10 +185,14 @@ export function compileSceneAsync(r: THREE.WebGLRenderer, scene: THREE.Object3D,
 
 // Three's runtime WebGLProgram has isReady, but its declaration currently omits it.
 type MetadataProgram = NonNullable<THREE.WebGLRenderer['info']['programs']>[number] & { isReady?: () => boolean };
+const BUSY_MS = 20;
 /** Linking does not populate Three's uniform/attribute locations. Its first getUniforms call builds both caches;
  *  spread that work over separate tasks before the initial live draw. Only touch ready, still-owned programs: a
  *  compile timeout must not turn into a forced link. Without KHR, isReady is unconditionally true, so leave the
- *  ordinary first-use path alone. Native metadata creation for one program is atomic, not a millisecond guarantee. */
+ *  ordinary first-use path alone. Native metadata creation for one program is atomic, not a millisecond guarantee.
+ *  #8116: on a busy page each task waits its turn behind others, and with 200 Souls the arrival card waited a minute for
+ *  its few hundred programs: a task that waited over BUSY_MS goes on with the next programs for as long as it waited, at
+ *  most 100 ms. On a quiet page it is one program a task, as before. */
 export async function warmReadyProgramMetadata(r: THREE.WebGLRenderer, isCurrent: () => boolean, signal?: AbortSignal): Promise<void> {
   const active = () => !signal?.aborted && isCurrent();
   if (!active()) return;
@@ -197,9 +201,15 @@ export async function warmReadyProgramMetadata(r: THREE.WebGLRenderer, isCurrent
     if (!r.extensions.has('KHR_parallel_shader_compile') || !active()) return;
     programs = [...new Set(r.info.programs ?? [])];
   } catch { return; /* ordinary first use remains available */ }
+  let until = -Infinity;
   for (const program of programs) {
     if (!active()) return;
-    await metadataTask(signal);
+    if (performance.now() >= until) {
+      const from = performance.now();
+      await metadataTask(signal);
+      const now = performance.now(), waited = now - from;
+      until = waited > BUSY_MS ? now + Math.min(100, waited) : -Infinity;
+    }
     if (!active()) return;
     try {
       if (!r.info.programs?.includes(program) || !program.program || typeof program.isReady !== 'function' || !program.isReady()) continue;

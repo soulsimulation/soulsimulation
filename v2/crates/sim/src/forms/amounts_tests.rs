@@ -3276,3 +3276,22 @@ fn i8899_two_two_handed_things_made_into_the_hand_in_one_form_are_refused() {
     );
     assert_eq!((how.as_str(), made), ("hands-full", 0));
 }
+
+/// What an `out-of-range` refusal says of a field's amount ([`super::amounts::past`], the words of both such refusals): the
+/// field, its node, the step and the end it would pass; it is given no amount to say.
+#[test]
+fn a_refusal_out_of_range_does_not_say_the_amount_held() {
+    let node = replica::world_model::show(id(100));
+    assert_eq!(
+        super::amounts::past(3, id(100), Some(5), true),
+        format!("field 3 of {node}: by 5, past its most")
+    );
+    assert_eq!(
+        super::amounts::past(3, id(100), Some(-5), false),
+        format!("field 3 of {node}: by -5, past its least")
+    );
+    assert_eq!(
+        super::amounts::past(3, id(100), None, false),
+        format!("field 3 of {node}: past its least")
+    );
+}
