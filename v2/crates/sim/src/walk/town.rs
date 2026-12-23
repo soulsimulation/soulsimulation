@@ -54,7 +54,7 @@
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
-use crate::ground::open::{Beside, Index};
+use crate::ground::open::{Beside, Index, looking};
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
@@ -1783,8 +1783,12 @@ impl Town {
             .iter()
             .filter_map(|&f| Some((f, parent(base, f)?)))
             .collect();
+        let (floors, looked) = (touched.clone(), looking(base, ground, &touched));
         base.apply(header, part)
             .map_err(|e| format!("{}: {}", e.name, e.detail))?;
+        // A floor whose last room went may have treads now, and depends on what stands about it from here on (#9584): its
+        // child of the ground is read again even where nothing shows yet, so that the next change beside it is seen.
+        let bared = !looking(base, ground, &floors).is_subset(&looked);
         grounds(base, &ids, &mut touched);
         ways = ways || part_ways(base);
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
@@ -1793,7 +1797,7 @@ impl Town {
             beside.fills = [was.0, is.0].concat();
         } else {
             beside.fills = [was.1, is.1].concat();
-            beside.only = basis.index.seen_beside(base, &beside);
+            beside.only = bared || basis.index.seen_beside(base, &beside);
             if beside.only {
                 touched.insert(ground);
             }
