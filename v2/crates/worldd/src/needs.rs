@@ -560,6 +560,47 @@ pub fn landing(
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
 }
 
+/// Why form `form` may not move the thing's count `field` by `by` now (#9940), as an unmet need of it: the room for the
+/// move, in the words of any other need and with the act that makes it. `None` when there is room, or no such limit.
+#[allow(clippy::too_many_arguments)]
+pub fn past_limit(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    (field, by): (u64, i64),
+    now: Micros,
+) -> Option<Told> {
+    let numbered = |d: &Value| d.get("n") == Some(&Value::Int(i128::from(field)));
+    let state = entry.get("state")?.obj()?;
+    let (name, def) = state.iter().find(|(_, d)| numbered(d))?;
+    let limit = |k: &str| match def.get(k) {
+        Some(Value::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let (word, bound) = match by > 0 {
+        true => ("at_most", limit("max")?),
+        false => ("at_least", limit("min").unwrap_or(0)),
+    };
+    let need = Value::object([
+        ("need", Value::s("state")),
+        ("field", Value::s(name)),
+        (word, Value::Int(bound - i128::from(by))),
+    ]);
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+    {
+        f.retain(|(k, _)| k != "needs");
+        f.push(("needs".to_owned(), Value::Arr(vec![need])));
+    }
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now).err()
+}
+
 /// Whether the thing form `form` ties its own to (#9211) is one everyone may be told of: the tie is everyone's. Asked as
 /// the act is, and again as it lands.
 ///

@@ -2190,7 +2190,7 @@ fn int_value(n: i64) -> encode::Value {
 
 /// A field's default, from its definition in the entry, as the value it would hold: a whole number or bool, an
 /// enum's value by name, a list's records. Anything else is `hatch-read-not-a-number`.
-fn default_value(entry: &Value, def: &Value, d: &Value) -> Result<encode::Value, Refusal> {
+pub fn default_value(entry: &Value, def: &Value, d: &Value) -> Result<encode::Value, Refusal> {
     let not = || Refusal {
         name: "hatch-read-not-a-number",
         detail: "a hatch reads whole numbers, enums, lists and records of them".into(),
@@ -2549,6 +2549,8 @@ pub struct Runner {
     /// The place the world's plan of that approach ended at, from which an arm of this body reaches the thing (µm,
     /// the frame of the floor the body stood on): what a take refused short of it names.
     stand: Option<Vec3>,
+    /// The form is a leave ([`Runner::leave`], #9728).
+    leave: bool,
 }
 
 /// The plans of an approach before a take, in the order they are asked for (#8860): within the distance the arm
@@ -2678,6 +2680,7 @@ impl Runner {
             arm: ArmPlan::Here,
             held: replica::host::Held::default(),
             stand: None,
+            leave: false,
         }
     }
 
@@ -2687,6 +2690,12 @@ impl Runner {
     /// while it is still there.
     pub fn held(&mut self, held: replica::host::Held) {
         self.held = held;
+    }
+
+    /// Says whether the form is a leave (#9728): one whose thing is gone goes on, its walks to that thing and its moves
+    /// at it left out.
+    pub fn leave(&mut self, leave: bool) {
+        self.leave = leave;
     }
 
     pub fn puts(&mut self, effects: &[Effect]) {
@@ -2907,6 +2916,11 @@ impl Runner {
                 }
                 // A thing argument's place is read now, at the step's start (F14).
                 let Some(node) = host.read(on.unwrap_or(self.node)) else {
+                    // #9728: a leave has nothing to walk to once its thing is gone: the body stays where it is.
+                    if self.leave {
+                        self.planning = false;
+                        return self.advance(host);
+                    }
                     return self.end(host, name("node-gone"));
                 };
                 let to = Vec3::new(
@@ -3040,6 +3054,13 @@ impl Runner {
                     walk.short_within = crate::route::AT_GOAL;
                 }
                 Next::Walk(Box::new(walk))
+            }
+            // #9728: nor has it anything to make a move at; the effect the move would land comes with the steps' end.
+            Step::Move { on, .. } if self.leave && host.read(on.unwrap_or(self.node)).is_none() => {
+                if self.hand == Some(self.at) {
+                    self.hand = None;
+                }
+                self.advance(host)
             }
             Step::Move {
                 name: mv, at, on, ..
