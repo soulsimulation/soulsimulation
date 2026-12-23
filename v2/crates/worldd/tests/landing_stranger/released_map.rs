@@ -312,19 +312,37 @@ fn i9369_a_load_taken_up_in_the_tick_its_map_comes_back_gets_none_where_it_lay()
 }
 
 /// #9568: a crew's lift and its set-down leave the checker's own town as they leave the walkers', by the ground prepared
-/// for them: that town is not built whole again, which on a large world holds every check behind it for seconds.
+/// for them: that town is not built whole again, which on a large world holds every check behind it for seconds, and
+/// after the lift and after the landing it has the very ground a town built whole from the world has.
 #[test]
-fn i9568_a_crews_lift_and_set_down_never_have_the_checkers_town_built_whole() {
+fn i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_would() {
     let mut c = Case::new("crew-map-kept");
+    restart_with(&mut c, &[("WORLDD_TEST_OWN_TOWN", "1")]);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
-    c.carry(Vec3::new(4 * M, 0, 0));
-    assert_eq!(c.set_down(crew).kind, 1);
-    // The thread takes the landing in while it idles.
-    std::thread::sleep(Duration::from_secs(4));
-    let process = c.process.as_ref().unwrap();
-    let lines = process.lines.try_iter();
-    let built: Vec<String> = lines
-        .filter(|l| l.contains("edit-check.ground-whole"))
-        .collect();
-    assert!(built.is_empty(), "the checker's town was built whole: {built:?}");
+    // The thread takes a part in while it idles.
+    let idle = || std::thread::sleep(Duration::from_secs(4));
+    let mut lines: Vec<String> = Vec::new();
+    for landing in [false, true] {
+        if landing {
+            c.carry(Vec3::new(4 * M, 0, 0));
+            assert_eq!(c.set_down(crew).kind, 1);
+        }
+        idle();
+        let new: Vec<String> = c.process.as_ref().unwrap().lines.try_iter().collect();
+        let own: Vec<&String> = new
+            .iter()
+            .filter(|l| l.starts_with("worldd: test-own-town: "))
+            .collect();
+        assert!(!own.is_empty(), "compared (landing {landing}): {new:?}");
+        assert!(
+            own.iter().all(|l| l.ends_with(" classes that differ=0")),
+            "as a whole build has it (landing {landing}): {own:?}"
+        );
+        lines.extend(new);
+    }
+    lines.retain(|l| l.contains("edit-check.ground-whole"));
+    assert!(
+        lines.is_empty(),
+        "the checker's town was built whole: {lines:?}"
+    );
 }
