@@ -2458,6 +2458,15 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+    let ended = where_is(&c.w, stock);
+    eprintln!("DIAG source {source:?} ended {ended:?}");
+    if ended != source {
+        for (i, p) in logged(&c.w).iter().enumerate() {
+            for e in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                eprintln!("DIAG part {i} {} {:?}", e.name.as_str(), e.fields);
+            }
+        }
+    }
     assert_eq!(where_is(&c.w, stock), source);
     assert!(
         logged(&c.w)
