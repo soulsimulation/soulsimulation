@@ -342,8 +342,8 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     await up.stop();
     // The copy put aside, copied back over the key it is sealed for, is the older support again.
     copyFileSync(join(m.backup, aside[0]), join(m.backup, copy));
-    ok(back(join(d, 'older')), 'the restore from the copy put aside');
-    assert.deepEqual(support(join(d, 'older')), own);
+    ok(back(join(d, 'back-older')), 'the restore from the copy put aside');
+    assert.deepEqual(support(join(d, 'back-older')), own);
   } finally {
     for (const r of running) await r.stop();
     rmSync(d, { recursive: true, force: true });
