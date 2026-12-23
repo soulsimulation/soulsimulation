@@ -545,8 +545,11 @@ const POSE_BLEND = DT / 0.4; // sit / warm / postures in and out over 0.4 s
 /** #6499: the ways of a body down to a load it takes hold of `before` s from now (known for `known` s by then) and up
  *  from one it let go of `after` s ago: its hands on the load and where it stands at that moment. */
 export type Stoop = Partial<Record<'down' | 'up', { hands: Hands; at: { p: Vec3; yaw: number }; before?: number; known?: number; after?: number }>>;
-/** How far a native carry's arms extend (fraction of their length), and how much less the body is planned for. */
-const CARRY_EXTENSION = 0.88, CARRY_PLAN_MARGIN = 0.08;
+/** The share of its arms' length a body with both hands on a load is planned for: less than they reach, for the gait's sway. */
+const LOAD_REACH = 0.8;
+/** #6499: a hand the world has on a load goes there as far as the arm can, this much farther than a hand that only reaches
+ *  for a thing (rig.ts `contact`): under a sheet held at 2 m one arm hung and the other was half raised. */
+const HELD_REACH = 1.4;
 /** #6499: the crouch of a body before it takes hold of a load and after it lets go: its hips go down no faster than they
  *  would fall (`downTime`), or, where the page learns of the hold later than that, over the time that is left. */
 function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
@@ -557,7 +560,7 @@ function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
       const rx = q[0] - x, rz = q[2] - z;
       ts.push({ f: rx * c + rz * s, up: q[1] - y, lat: sign * Math.max(0.01, sign * (-rx * s + rz * c)) });
     }
-    const p = loadPosture(d, ts, CARRY_EXTENSION - CARRY_PLAN_MARGIN), k = smooth(clamp01(share(p.drop)));
+    const p = loadPosture(d, ts, LOAD_REACH), k = smooth(clamp01(share(p.drop)));
     return { drop: p.drop * k, bend: p.bend * k, rise: 0, kneel: 0 };
   };
   const from = part(up, (depth) => 1 - up!.after! / downTime(depth));
@@ -1068,12 +1071,11 @@ export class HumanViews {
     // A latch below the hips keeps its small bend (`knees`).
     const style = styleFor(v.activity, walking), standing = style === 'knees' && !!v.handActuator && ts.length > 0 && ts.every((t) => t.up >= d.hipH);
     // entry 43: taking or putting a handle-held thing (a kettle) leans like the vessel stages: 'hips' flickered its hips 4 cm
-    // A native carry's arms stop at CARRY_EXTENSION of their length: plan the body for that reach, less a margin for the
-    // gait's sway. Planned for the usual 0.92, the shoulders stopped where the far hand of a held beam fell up to 4 cm
-    // short of its contact. A walking carrier is planned as a standing one: the walk's own limits (8 cm, 25 degrees)
+    // A carrier is planned for LOAD_REACH: planned for the usual 0.92, the shoulders stopped where the far hand of a held
+    // beam fell up to 4 cm short of its contact. A walking carrier is planned as a standing one: the walk's own limits (8 cm, 25 degrees)
     // left that hand up to 8 cm short, and the hands stay on the load before the gait keeps its shape.
     const carried = v.carryWeight !== undefined && !!hands && !!(hands.left || hands.right);
-    const pz = carried ? loadPosture(d, ts, CARRY_EXTENSION - CARRY_PLAN_MARGIN) : solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : style);
+    const pz = carried ? loadPosture(d, ts, LOAD_REACH) : solvePosture(d, ts, v.transfer && v.transfer.endTick === undefined && v.activity === 'reach' && !walking ? 'lean' : standing ? 'stand' : style);
     // A low latch may need a small bend as well as a hand reach. Ease the whole
     // solved posture on the same timeline so the torso cannot pop in/out.
     if(v.handActuator){const k=handActuatorFrame(v.handActuator,(v.handActuatorTime??0)-v.handActuator.startTick*DT).weight;for(const key of ['drop','bend','rise','kneel'] as const)pz[key]*=k;}
@@ -1896,7 +1898,7 @@ export class HumanViews {
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
-      const k = reachTo(v, targets, pz.rise > 0, v.carryWeight===undefined?BODY_MODEL.maxExtension:CARRY_EXTENSION, undefined, pa);
+      const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
         if (!targets[i] && sitW > 0 && !seatHands) handOnThigh(v, i, sitW);
       });
@@ -3824,7 +3826,7 @@ function handOnThigh(v: View, i: number, w: number) {
  * shrugged shoulder (nearest-point grips).
  */
 type ProneArms = { girdle: number; pole: (arm: Arm, t: THREE.Vector3) => THREE.Vector3 };
-function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, maxExt: number = BODY_MODEL.maxExtension, refind?: (from: THREE.Vector3, out: THREE.Vector3) => boolean, prone?: ProneArms) {
+function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, maxExt: number = BODY_MODEL.maxExtension, refind?: (from: THREE.Vector3, out: THREE.Vector3) => boolean, prone?: ProneArms, farther = 1) {
   v.reachRatio = v.arms.map(() => null);
   const contacts = v.arms.map(() => 0);
   v.arms.forEach((arm, i) => {
@@ -3832,7 +3834,7 @@ function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, 
     if (!t) return;
     const len = armLen(arm);
     arm.upper.getWorldPosition(_s);
-    let k = contact(_s.distanceTo(t), len);
+    let k = contact(_s.distanceTo(t) / farther, len);
     v.reachRatio[i] = +(_s.distanceTo(t) / len).toFixed(2);
     if (k <= 0) return;
     if (arm.shoulder) {
@@ -3840,7 +3842,7 @@ function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, 
       // (weighted by the contact the shrugged shoulder would have: the shrug is what brings the top of the reach in)
       const up = t.y - _s.y;
       const full = up >= 0 ? BODY_MODEL.shrug * (overhead ? 1 : clamp01(up / 0.5)) : -0.025 * clamp01(-up / 0.4);
-      const dy = full * contact(_tmp.copy(_s).addScaledVector(UP, full).distanceTo(t), len);
+      const dy = full * contact(_tmp.copy(_s).addScaledVector(UP, full).distanceTo(t) / farther, len);
       // turn the clavicle until the shoulder joint has risen by dy (a swing toward a raised point only
       // gets part of the way: the joint moves on a circle about the clavicle's root)
       const y0 = _s.y + dy;
@@ -3863,7 +3865,7 @@ function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, 
         }
       }
       if (refind) refind(_s, t);
-      k = contact(_s.distanceTo(t), len);
+      k = contact(_s.distanceTo(t) / farther, len);
     }
     contacts[i] = k;
     armTo(arm, t, k, maxExt, v.rig.holder, prone?.pole(arm, t));
