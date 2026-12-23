@@ -3131,6 +3131,73 @@ fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     }
 }
 
+/// #9743: a floor a step up or lower is ground cover once its last room is taken off, and a floor again when the room is
+/// put back: cut in its own squares, as is the ground along a long cover it lies against, whose edge is a step too high
+/// for a body but where the floor is. That edge is one stretch without it and two with it, each cut from end to end, so
+/// the cut reaches squares far from the floor. After each edit the town equals the whole, in each class.
+#[test]
+fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    // Under the long cover's middle the ground is 60 mm higher than round it: 200 mm under its top there, 260 mm else.
+    let (cx, cz) = (x + 24, z + 4);
+    let text = with_terrain(&w.text, &|x, z| {
+        if (x - cx).abs() <= 2 && (z - cz).abs() <= 2 {
+            0
+        } else {
+            -60
+        }
+    });
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let kind = building_kinds(&t).0;
+    let mut long = platform(
+        &t,
+        &kind,
+        Vec3::new(cx * M, 0, cz * M),
+        (20_000, 700),
+        200,
+        300,
+    );
+    let Changes::Changes(made) = &mut long.effects[0].body else {
+        unreachable!()
+    };
+    let Change::Create { pose, .. } = &mut made[0].change else {
+        unreachable!()
+    };
+    pose.orientation = Quat::from_yaw_mdeg(3_000).unwrap();
+    let (whole, why, _) = apply(&mut t, &long);
+    assert!(!whole, "a new cover is cut alone ({why:?})");
+    let at = Vec3::new((cx + 12) * M, 0, cz * M);
+    let p = low_platform(&t, at, (1500, 1500), 150, 200);
+    apply(&mut t, &p);
+    let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
+    // The cover's far end from the floor, west.
+    let far = ((cx - 16) * M).div_euclid(crate::ground::SQUARE * 1000) as i32;
+    for off in [true, false, true] {
+        let p = room_change(&t, room, floor, (1500, 1500), off);
+        let (r, _) = rebuilt(&t, &p);
+        let cut = r.cut_squares();
+        assert!(
+            cut.iter().any(|sq| sq.0 <= far),
+            "a room off {off}: the long cover's edge is cut to its far end: {cut:?}"
+        );
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "a room off {off}: cut alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(d.is_empty(), "a room off {off}: {d:?}");
+    }
+    for node in [new_id(&t, 200), new_id(&t, 300)] {
+        let p = part_on(&t, node, vec![Change::Remove { node }]);
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "a cover taken away is cut alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(d.is_empty(), "a cover taken away: {d:?}");
+    }
+}
+
 /// #9584: a floor whose room is taken off while something stands along each of its edges reads as it did, with no
 /// treads. Once a neighbour's crate at one edge is gone, an edit of that neighbour alone, the tread there comes.
 #[test]
