@@ -16,6 +16,8 @@ assets = { path = "../assets" }
 ring = "0.17"
 # The account store: one SQLite file, with SQLite's online backup for a consistent copy (W1).
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+# The folder store moves an object into a folder of its name in one step (#9579).
+rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 serde_json = "1"
 # The machines list (#6539), shared with each world's gateway (#7348).
 machines = { path = "../machines" }
