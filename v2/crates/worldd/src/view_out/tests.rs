@@ -4962,7 +4962,8 @@ fn removes_are_cuts_by_rows_with_the_same_bytes_as_whole_cuts() {
 /// file of every generation, its first part above all, is byte for byte what it was when each one was started from its
 /// baseline; and with a restart after any record, whose writer does start from the baseline. The records make, change,
 /// link, time, name and remove nodes, and take one from place to place, its leave and arrival in one record as the
-/// engine writes them, into a closed container too and out again, while a field in the open names it; a generation has one, two or three parts, so each kind of record is the first after a change.
+/// engine writes them, into a closed container too and out again, while a field in the open names it; a generation has
+/// one, two or three parts, so each kind of record is the first after a change.
 #[test]
 fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start() {
     let h = header();
@@ -4976,13 +4977,11 @@ fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start(
         let (started, starts, count) = goes_on_run(&h, parts, None);
         START_ANEW.set(false);
         let (went_on, none, _) = goes_on_run(&h, parts, None);
-        assert_eq!(
-            started.len() as u64,
-            1 + count / parts,
-            "{parts} parts each"
-        );
         assert!(started == went_on, "{parts} parts a generation");
-        assert_eq!((starts, none), (count / parts, 0), "starts from a baseline");
+        // One record is of a thing out of sight, so it makes no part.
+        assert_eq!(starts, (count - 1) / parts, "changes of generation");
+        assert_eq!(started.len() as u64, 1 + starts);
+        assert_eq!(none, 0, "no start from a baseline");
         for at in 0..count {
             let (again, ..) = goes_on_run(&h, parts, Some(at));
             assert!(
