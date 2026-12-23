@@ -66,6 +66,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
   says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
   named.
+- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was made
+  with by its hash. A start that finds one changed or gone looks for the same bytes in the world's `entries.before`, the
+  machine's templates and the ones set aside beside them, puts the file back and says so: `worldd: entries.mended: <file>:
+  …`. The changed file is kept in the world's `entries.damaged/`, under the time of that start. Nothing is to be done; the
+  folder may be removed once somebody has looked at it. Without such a copy the start is refused,
+  `served-fork-support-mismatch`, with the file's name: bring the world's entries back from a backup
+  ([restore the stores](restore-stores.md)), then start it.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
@@ -214,18 +221,22 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   it could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of
   what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the
   place where it ended. An open the store refuses is tried again after 1, 2, 4 … s, then every 60 s. It goes on from
-  its closed objects and the log, as after a restart. Before each of these, and before a refused call is tried again,
-  it asks whether the world still holds its claim. It makes the public history again from its first part, and
-  publishes nothing of the day it is in until it has caught up, so the days' lists of minutes never get shorter for
-  viewers. Some things do for that time, as after a restart: the year's count of events, and a fork's list of events
-  since its last closed object and the minute that object ends in. The journal says `worldd: the archiver ended, the
-  world goes on: <fault>; …, it begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind`
-  meanwhile. Every other refusal says that the history does not fit together (`archive-gap`, `archive-missing`,
-  `archive-hash`, `archive-crc`, a record this build does not read, …) or that another process holds the claim
-  (`claim-taken`). It ends the archiver for good with `"state":"stopped"` and its fault, nothing is written past it,
-  and the log on the disk is no longer cut. A restart meets the same bytes, and a world that is no fork may end at its
-  start on them: look at the named object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in
-  `"archive"` count what held the archiver up since the world's start, and stay once it is `current`.
+  its closed objects and the log, as after a restart. Before each of these, before a refused call is tried again, and
+  right before each write into the private archive (`archive/`), it asks whether the world still holds its claim; a
+  store that does not say is one that refuses the write. So a first process that still runs once a second one has the
+  claim (a move, a restored copy) begins no more writes there. One that was under way when the claim was taken can
+  still land, until its time is up (5 s plus 1 s per MiB, about 69 s for the largest object): the gap is much smaller
+  than before, not closed. It makes the public history again from its first part, and publishes nothing of the day it
+  is in until it has caught up, so the days' lists of minutes never get shorter for viewers. Some things do for that
+  time, as after a restart: the year's count of events, and a fork's list of events since its last closed object and
+  the minute that object ends in. The journal says `worldd: the archiver ended, the world goes on: <fault>; …, it
+  begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
+  says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
+  record this build does not read, …) or that another process holds the claim (`claim-taken`). It ends the archiver
+  for good with `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer
+  cut. A restart meets the same bytes, and a world that is no fork may end at its start on them: look at the named
+  object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the
+  archiver up since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.
