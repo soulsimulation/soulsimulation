@@ -3113,8 +3113,8 @@ impl Forms {
             .collect();
     }
 
-    /// How large each of the world's `entries` is, what its places have room for and whether it can be picked up, which a
-    /// put is asked ([`amounts::place_takes`], [`amounts::place_blocked`]). Called after [`Forms::kinds`], which knows none.
+    /// How large each of the world's `entries` is and what its places have room for, which a put is asked
+    /// ([`amounts::place_takes`]). Called after [`Forms::kinds`], which knows none.
     pub fn sizes(&mut self, entries: &replica::rules::json::Value) {
         self.hand_rules.sizes = entries
             .obj()

@@ -131,8 +131,9 @@ async fn a_blank_goes_on_the_carving_bench_once_the_mug_is_off_it() {
     assert_eq!(r.places()["blank"].0, Some(r.made["bench"]));
 }
 
-/// What the one who asks could not take away bars nothing, so no place stays shut for good: a blank set down loose on
-/// the carving bench, which no form picks up, and a mug that is private.
+/// A blank set down loose on the carving bench bars its place until it is picked up, though its own entry has no form
+/// for that: the body's does. What the one who asks could not take away bars nothing, so no place stays shut for good: here a
+/// mug that is private.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_the_asker_cannot_take_away_bars_no_place() {
     let bench = shipped("wood_carving/wood_carving_bench.json");
@@ -148,10 +149,12 @@ async fn what_the_asker_cannot_take_away_bars_no_place() {
     let mut r = room_of("cannot-take", &kinds, &things).await;
     r.done(0, "eden:take_blank", "bench", &[]);
     r.set_on(0, "blank", "bench");
-    let take = r.act(0, "eden:take", "blank", &[]);
-    assert_ne!(take.kind, 1, "a loose blank is not picked up: {take:?}");
     r.done(0, "eden:take_blank", "spare", &[]);
     r.holds(0, "next");
+    let loose = r.said("blank");
+    r.refused("eden:set_blank", "bench", &[], NO, &loose);
+    r.done(1, "eden:pick_up", "me", &[("thing", "blank")]);
+    r.holds(1, "blank");
     r.done(0, "eden:set_blank", "bench", &[]);
     assert_eq!(r.places()["next"].0, Some(r.made["bench"]));
     // The same mug bars the place while anyone may take it, and does not once it is kept from the Soul.
@@ -163,6 +166,8 @@ async fn what_the_asker_cannot_take_away_bars_no_place() {
     r.refused("eden:set_blank", "spare", &[], NO, &mug);
     r.set("mug", replica::who_may::F_ACCESS, Value::Uint(2))
         .await;
+    let take = r.act(0, "eden:take", "mug", &[]);
+    assert_ne!(take.kind, 1, "a private mug is not taken: {take:?}");
     r.done(0, "eden:set_blank", "spare", &[]);
     assert_eq!(r.places()["next"].0, Some(r.made["spare"]));
 }

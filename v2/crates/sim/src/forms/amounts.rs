@@ -1761,17 +1761,12 @@ pub struct Asks {
     pub soul: Id,
 }
 
-/// Whether the one who asks could pick `thing` up, once its hands are free: the thing has a form for it
-/// ([`replica::tree::Sizes::taken_up`]), is held in no more hands than the body has, and is neither private to another
-/// nor kept from some.
+/// Whether the one who asks could pick `thing` up, once its hands are free: it is carried in the hand, in no more hands
+/// than the body has, and is neither private to another nor kept from some.
 fn can_take(view: &View, rules: &replica::tree::Rules, by: Asks, thing: Id) -> bool {
     let hands = rules.hands_of(view.tree, thing).map(usize::from);
     hands.is_some_and(|n| n <= by.hands)
         && view.audience(thing) == Audience::Everyone
-        && view
-            .kind(thing)
-            .and_then(|kind| sizes(view, rules, Some(thing), &kind))
-            .is_some_and(|s| s.taken_up)
         && replica::who_may::private_to(view.tree, thing, by.soul).is_none()
 }
 
