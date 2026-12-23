@@ -609,14 +609,19 @@ fn prepare(s: &Scene, radius: i64, t: Turn) -> Result<Grown, String> {
     prepare_on(s, radius, t, None)
 }
 
-/// [`prepare`], for a cut of the squares `only` alone (#8366): what hangs over the open ground is worked out on no
-/// other square. `None`: on every square.
+/// The high edges of one ground cover ([`scene::high_edges`]).
+type HighEdges<'a> = &'a dyn Fn(&scene::Surface) -> Vec<(scene::Xz, scene::Xz)>;
+
+/// [`prepare`], for a cut of the squares alone that `part` names (#8366): what hangs over the open ground is worked out
+/// on no other square, and a cover's high edges are asked of `part`, for the scene of a few squares lacks what lies by
+/// the far end of a long one (#9743). `None`: on every square, from the scene.
 fn prepare_on(
     s: &Scene,
     radius: i64,
     t: Turn,
-    only: Option<&BTreeSet<(i32, i32)>>,
+    part: Option<(&BTreeSet<(i32, i32)>, HighEdges<'_>)>,
 ) -> Result<Grown, String> {
+    let only = part.map(|(only, _)| only);
     let q = quat(t.yaw_mdeg)?;
     let d = radius + CUT_ROOM;
     let g = |p: [i64; 2]| on_grid(&q, &t, p);
@@ -784,9 +789,14 @@ fn prepare_on(
         && !s.covers.is_empty()
         && let Some(raw) = s.terrain.as_ref()
     {
-        let lifted = raw.with_tops(&s.covers);
+        let lifted = part.is_none().then(|| raw.with_tops(&s.covers));
         for c in &s.covers {
-            for (p0, p1) in scene::high_edges(raw, &lifted, &s.waters, c) {
+            let edges = match (part, &lifted) {
+                (Some((_, edges)), _) => edges(c),
+                (None, Some(lifted)) => scene::high_edges(raw, lifted, &s.waters, c),
+                (None, None) => Vec::new(),
+            };
+            for (p0, p1) in edges {
                 let mut parts = Vec::new();
                 edges_grown(&vec![vec![vec![g(p0)?, g(p1)?]]], d, &mut parts);
                 for p in parts {

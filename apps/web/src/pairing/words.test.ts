@@ -2,7 +2,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, pairWords } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, deviceName, isChatApp, isFault, pairWords, refusedLine } from './words.ts';
+
+test('#9850: a fault of the directory\'s says to try again, never to ask for a new code', () => {
+  for (const fault of ['keys-unavailable', 'store', 'store-unreachable', 'tokens-file']) {
+    assert.equal(refusedLine(fault), 'Not approved yet. This could not be checked just now. Try again in a few seconds.');
+  }
+  // Every name the directory answers so is known here.
+  const named = readFileSync(new URL('../../../../v2/crates/directoryd/src/accounts/session.rs', import.meta.url), 'utf8')
+    .match(/pub fn fault[^]*?\n}\n/)![0].match(/"[a-z-]+"/g)!.map((n) => n.slice(1, -1));
+  assert.ok(named.length >= 8, named.join());
+  assert.deepEqual(named.filter((n) => !isFault(n)), []);
+  assert.equal(isFault('unknown-code'), false);
+  assert.match(refusedLine('unknown-code'), /Ask the agent for a new code/);
+});
 
 test('#7750: a chat app is named as an app without exposing its redirect as a device', () => {
   const w = pairWords('soul', null, 'chat app');

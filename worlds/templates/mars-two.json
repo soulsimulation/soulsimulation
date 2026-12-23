@@ -160,7 +160,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-coffee-counter@2",
+     "def": "core/mars-coffee-counter@3",
      "name": "coffee-counter-1",
      "in": {
       "parent": "mimos",
@@ -188,7 +188,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-tea-table@2",
+     "def": "core/mars-tea-table@3",
      "name": "tea-table-2",
      "in": {
       "parent": "mimos",
@@ -202,7 +202,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-study-table@2",
+     "def": "core/mars-study-table@3",
      "name": "study-table-3",
      "in": {
       "parent": "mimos",
@@ -376,7 +376,7 @@
    "ops": [
     {
      "op": "place",
-     "def": "core/mars-prep-table@2",
+     "def": "core/mars-prep-table@3",
      "name": "prep-table-15",
      "in": {
       "parent": "kitchen",
@@ -401,7 +401,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-sink-counter-lip-2@2",
+     "def": "core/mars-sink-counter-lip-2@3",
      "name": "sink-counter-lip-2",
      "in": {
       "parent": "kitchen",
@@ -583,7 +583,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-dry-goods-long-shelf@2",
+     "def": "core/mars-dry-goods-long-shelf@3",
      "name": "dry-goods-long-shelf",
      "p": [
       -8.83,
@@ -746,7 +746,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-marzipan-desk-laptop@2",
+     "def": "core/mars-marzipan-desk-laptop@3",
      "name": "marzipan-desk-laptop",
      "p": [
       -10,
@@ -829,7 +829,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-tool-library-low-table@2",
+     "def": "core/mars-tool-library-low-table@3",
      "name": "tool-library-low-table",
      "p": [
       55.687,
@@ -1115,7 +1115,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-og-worktop@2",
+     "def": "core/mars-og-worktop@3",
      "name": "og-worktop",
      "p": [
       -59.824,

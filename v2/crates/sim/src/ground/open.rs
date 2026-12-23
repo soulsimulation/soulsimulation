@@ -16,14 +16,17 @@
 //!   each piece with its water's index in the whole scene; the shores and wet portals between the new pieces and
 //!   their neighbours are found again by the route map (`crate::routes::Map::replace_squares`). A doorway whose meets
 //!   changed has its building read again on the new meets (`crate::walk::town`).
-//! - **When it cannot** (refused with why: the whole open ground is built again): the ground node itself, a water, a
-//!   named place's outline or ground cover is changed (the water and the squares' extent are cut from them), or a
-//!   changed square lies outside the squares cut so far.
+//! - **Ground cover** (#9743) changes the ground inside its outline, and round it where a neighbouring cover's edge is
+//!   high or no longer high for it ([`high_edges`]): those stretches are cut again with it. The town takes the new tops
+//!   as it takes those of a low box (`crate::walk::town`).
+//! - **When it cannot** (refused with why: the whole open ground is built again): the ground node itself is changed, a
+//!   water that numbers the others again, what stands by the change holds a water or a named place's outline and reads
+//!   otherwise, or a changed square lies outside the squares cut so far.
 
 use super::Turn;
 use super::scene::{
-    Doorway, F_WHILE_JOINED, FLOOR, Scene, TREAD_DEPTH, Terrain, Xz, kind_of, looks_about,
-    may_fill, span_of, surfaces_held, xform_to,
+    Doorway, F_WHILE_JOINED, FLOOR, Scene, Surface, TREAD_DEPTH, Terrain, Water, Xz, high_edges,
+    kind_of, looks_about, may_fill, span_of, surfaces_held, xform_to,
 };
 use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
@@ -297,6 +300,46 @@ fn door_bb(d: &Doorway) -> [i64; 4] {
         [d.at[0], d.at[1], d.at[0], d.at[1]],
         d.width / 2 + DOOR_REACH,
     )
+}
+
+/// How far past a cover's bounds what changed may make its edge high, µm: more than [`high_edges`] looks beyond it.
+const EDGE_REACH: i64 = 100_000;
+
+fn ring_bounds(ring: &[Xz]) -> Option<[i64; 4]> {
+    let mut bb = None;
+    ring_bb(&mut bb, ring);
+    bb
+}
+
+/// The high edges of the open ground's covers ([`high_edges`]), read from the whole of it as a whole build does,
+/// whatever squares are cut (#9743). What they are read from is put together at the first cover asked of.
+struct Edges<'a> {
+    parts: &'a BTreeMap<Id, Part>,
+    raw: Option<&'a Terrain>,
+    over: OnceLock<(Terrain, Vec<Water>)>,
+}
+
+impl<'a> Edges<'a> {
+    fn of(parts: &'a BTreeMap<Id, Part>, raw: Option<&'a Terrain>) -> Edges<'a> {
+        Edges {
+            parts,
+            raw,
+            over: OnceLock::new(),
+        }
+    }
+
+    fn high(&self, c: &Surface) -> Vec<(Xz, Xz)> {
+        let Some(raw) = self.raw else {
+            return Vec::new();
+        };
+        let (lifted, waters) = self.over.get_or_init(|| {
+            let scenes = || self.parts.values().map(|p| &p.scene);
+            let covers: Vec<Surface> = scenes().flat_map(|s| s.covers.iter().cloned()).collect();
+            let waters = scenes().flat_map(|s| s.waters.iter().cloned()).collect();
+            (raw.with_tops(&covers), waters)
+        });
+        high_edges(raw, lifted, waters, c)
+    }
 }
 
 fn bounds(s: &Scene) -> Option<[i64; 4]> {
@@ -577,6 +620,7 @@ impl Index {
             (true, None) => return Err("the terrain came or went"),
         };
         changed_bbs.extend(terrain_at.iter().copied());
+        let mut as_it_was = BTreeSet::new();
         for &k in &kids {
             let old = parts.remove(&k);
             let new = match after.handle(k) {
@@ -592,15 +636,13 @@ impl Index {
                 && new.reads_as(old)
             {
                 parts.insert(k, new.clone());
+                as_it_was.insert(k);
                 continue;
             }
             for p in old.iter().chain(&new) {
                 // A place's outline only widens the squares cut (`OpenGround::squares`), which the town's edge check
                 // reads ([`crate::walk::town`]'s `inner`); a water is cut with its squares when every other water
-                // keeps its index (below). Ground cover lifts the tops the whole ground is walked on (#5906).
-                if !p.scene.covers.is_empty() {
-                    return Err("a water, a place's outline or ground cover");
-                }
+                // keeps its index (below); ground cover within its outline, and its neighbours' edges (below).
                 changed_bbs.extend(p.bb);
             }
             if let Some(p) = new {
@@ -608,8 +650,8 @@ impl Index {
             }
         }
         // A floor's treads keep clear of the things about it (#5906, `scene::near_of`): the children near a change,
-        // within two treads' depth, are read again, and cut again with it where they read otherwise (one that holds
-        // water, a place's outline or ground cover and reads otherwise is built whole, as a change to it is).
+        // within two treads' depth, are read again, and cut again with it where they read otherwise (for one that holds
+        // water or a place's outline and reads otherwise the whole ground is built).
         // So are the children over terrain that changed (#8366): what is ground cover, a tread or a box's top is read
         // on the terrain under it.
         // What stands on a child's floors is in no part of the scene, and a tread keeps clear of it all the same: who
@@ -641,8 +683,8 @@ impl Index {
                     continue;
                 }
                 for x in [&new.scene, &old.scene] {
-                    if !x.waters.is_empty() || !x.areas.is_empty() || !x.covers.is_empty() {
-                        return Err("a water, a place's outline or ground cover");
+                    if !x.waters.is_empty() || !x.areas.is_empty() {
+                        return Err("a water or a place's outline beside the change");
                     }
                 }
                 if let Some(h) = after.handle(k).filter(|&h| holds_joined(after, h)) {
@@ -658,6 +700,37 @@ impl Index {
             }
         }
         changed_bbs.append(&mut again);
+        // Ground cover, a water or terrain that changed makes a stretch of a neighbouring cover's edge high, or no
+        // longer high (#9743): the ground is cut again along each such stretch. So too of a cover whose own thing the
+        // edit is of, where that reads as it did.
+        let touched = |k: &Id| kids.contains(k) && !as_it_was.contains(k) || reread.contains(k);
+        let mut by: Vec<[i64; 4]> = terrain_at.clone();
+        for of in [&*self.parts, &parts] {
+            for (_, p) in of.iter().filter(|(k, _)| touched(k)) {
+                by.extend(p.scene.covers.iter().filter_map(|c| ring_bounds(&c.ring)));
+                by.extend(p.bb.filter(|_| !p.scene.waters.is_empty()));
+            }
+        }
+        if !by.is_empty() {
+            let old = Edges::of(&self.parts, self.terrain.as_deref());
+            let new = Edges::of(&parts, now.as_deref());
+            let kept = parts.iter().filter(|(k, _)| !touched(k));
+            for c in kept.flat_map(|(_, p)| &p.scene.covers) {
+                let Some(b) = ring_bounds(&c.ring).map(|b| grow(b, EDGE_REACH)) else {
+                    continue;
+                };
+                if !by.iter().any(|x| meets(&b, x)) {
+                    continue;
+                }
+                let (was, is) = (old.high(c), new.high(c));
+                let one = |a: &[(Xz, Xz)], b: &[(Xz, Xz)]| -> Vec<[i64; 4]> {
+                    let only = a.iter().filter(|e| !b.contains(e));
+                    only.filter_map(|(p, q)| ring_bounds(&[*p, *q])).collect()
+                };
+                changed_bbs.extend(one(&was, &is));
+                changed_bbs.extend(one(&is, &was));
+            }
+        }
         // The ground's doorways are placed by the buildings they lead into (`Scene::ground_doorways`): read again, and
         // where one changed, the squares about it before and after are cut again with the change (S13).
         let gates = Scene::ground_doorways(after, gh).map_err(|_| "the ground's doorways")?;
@@ -736,6 +809,7 @@ impl Index {
             }
             groups.push(group);
         }
+        let edges = Edges::of(&index.parts, index.terrain.as_deref());
         let mut out = Vec::new();
         let mut headroom = super::Headroom::default();
         for g in groups {
@@ -781,7 +855,13 @@ impl Index {
             let terrain = scene.terrain.clone();
             let only = squares.iter().copied().collect();
             let mut open = OpenGround(
-                prepare_on(&scene, radius, Turn::NONE, Some(&only)).map_err(|_| "the scene")?,
+                prepare_on(
+                    &scene,
+                    radius,
+                    Turn::NONE,
+                    Some((&only, &|c| edges.high(c))),
+                )
+                .map_err(|_| "the scene")?,
                 None,
             );
             open.1 = terrain;

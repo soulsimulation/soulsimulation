@@ -7477,9 +7477,21 @@ impl Clock {
             // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
             let clock = self.opened(now);
             held = self.held(body, clock);
-            // A form's run on the body is left first, while the body is still the controller's.
-            self.forms
-                .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
+            // A form's run on the body is ended first, while the body is still the controller's: at once, not when the
+            // step it is in ends, for its links go with the body. All that tells of its end is written here, before the
+            // body goes, as everything this leave writes is.
+            let (ending, acts) =
+                self.forms
+                    .gone(self.replica.tree(), self.bodies.as_mut(), body, now);
+            if !ending.is_empty()
+                && let Err(r) = self.commit_free(ending)
+            {
+                eprintln!("worldd: the end of a leaving Soul's act was not written: {r}");
+            }
+            for (act, how) in acts {
+                self.role_parts.2.ended(act, how == "done", now);
+                self.form_ended(act, how, None, None, None, now);
+            }
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
                 leaving = e.retiring(
