@@ -353,8 +353,9 @@ fn i9586_both_holders_leaving_at_once_on_clear_ground_set_the_load_down() {
     left_and_down(&c, crew, "crate");
 }
 
-/// #9586, a control (it held before too): both leaves wait, the world restarts, each asks again by the same request as
-/// its gateway would, and the body steps aside. The load comes down and both have left.
+/// #9586: both leaves wait, the world restarts, each asks again by the same request as its gateway would, and the body
+/// steps aside. The load comes down and both have left. Before #9652 this failed by chance, when the body was sent off
+/// while the load was going down there.
 #[test]
 fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
     let (mut c, crew, aside) = both_wait_to_leave("both-leave-restart");
@@ -370,6 +371,112 @@ fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
         "it goes, or the load lies there: {went:?}"
     );
     comes_down(&c, "crate", 20);
+    both_left(&mut c);
+    left_and_down(&c, crew, "crate");
+}
+
+/// The place beside that the world named for `crew`'s load as it went down: how far from where it was held, µm.
+fn place_beside(c: &Case, crew: Id) -> Vec3 {
+    let int = |v: &Value| match v {
+        Value::Uint(n) => i64::try_from(*n).unwrap(),
+        Value::Nint(n) => -1 - i64::try_from(*n).unwrap(),
+        other => panic!("not a number: {other:?}"),
+    };
+    let parts = logged(&c.w);
+    let events = parts.iter().flat_map(|p| &p.effects);
+    let said = events
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:set-down-waiting")
+        .filter(|v| v.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|v| v.fields.get(&7))
+        .last();
+    match said {
+        Some(Value::Array(xz)) => Vec3::new(int(&xz[0]), 0, int(&xz[1])),
+        other => panic!("no place beside was named: {other:?}"),
+    }
+}
+
+/// #9652: Soul 2 is sent through the place a load is going down to, to `goal`, while no landing's judgment comes back.
+/// It waits there, no nearer than the landing needs, the load comes down, and its walk goes on round it to its end.
+/// Before, it was let in to where the load waits for whoever stands there and was stopped by the load, for good.
+fn walks_through_the_landing(c: &mut Case, crew: Id, goal: Vec3) {
+    let from = c.at(2);
+    going_down(c, crew);
+    c.hands[2].walk_to(c.w.ground, goal);
+    // Long enough for the load to be at its lowest and the walk to have gone as far as it may.
+    std::thread::sleep(Duration::from_secs(2));
+    let waits = c.at(2);
+    let (parent, ..) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(crew), "the load is not down yet");
+    judged_again(c);
+    comes_down(c, "crate", 20);
+    assert!(
+        distance(from, waits) < distance(from, goal) / 4,
+        "it had not gone past before the load was down: {from:?} {waits:?}"
+    );
+    let went = socket_end(&mut c.hands[2].s);
+    assert_eq!(went.kind, 1, "it waited, then went round: {went:?}");
+    let ends = c.at(2);
+    assert!(distance(ends, goal) < 50_000, "{ends:?}, not {goal:?}");
+}
+
+/// A crew with the crate up and Soul 2 `aside` of its middle, in a world whose landings' judgments a test can hold.
+fn crew_with_a_walker(tag: &str, aside: i64) -> (Case, Id, Vec3) {
+    let mut c = Case::under_load(tag);
+    let held = no_judgment(&c);
+    std::fs::write(&held, "").unwrap();
+    let held = held.to_str().unwrap();
+    restart_with(&mut c, &[("WORLDD_TEST_LANDING_HELD", held)]);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let middle = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, Vec3::new(middle.x + aside, 0, middle.z));
+    (c, crew, middle)
+}
+
+/// Both holders ask for the set-down and Soul 2, 400 mm beside the load, walks through under it.
+#[test]
+fn i9652_a_walker_waits_for_a_set_down_and_walks_round_the_load() {
+    let (mut c, crew, middle) = crew_with_a_walker("walk-at-set-down", 700_000);
+    c.hands[1].send("carry:set-down", crew, BTreeMap::new());
+    walks_through_the_landing(
+        &mut c,
+        crew,
+        Vec3::new(middle.x - 3 * M, 0, middle.z),
+    );
+}
+
+/// A holder leaves the world, Soul 2 stands under the load, and it goes down to a place beside. Soul 2 walks there.
+#[test]
+fn i9652_a_walker_waits_for_a_load_that_goes_down_beside_it() {
+    let (mut c, crew, middle) = crew_with_a_walker("walk-at-beside", 0);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    going_down(&c, crew);
+    let to = place_beside(&c, crew);
+    let goal = Vec3::new(middle.x + 4 * to.x, 0, middle.z + 4 * to.z);
+    walks_through_the_landing(&mut c, crew, goal);
+}
+
+/// The same after a restart, with both holders' leaves waiting (#9586's case, that failed by chance): both leave.
+#[test]
+fn i9652_a_walker_waits_for_a_load_that_goes_down_beside_it_after_a_restart() {
+    let (mut c, crew, aside) = both_wait_to_leave("walk-at-beside-restart");
+    let middle = Vec3::new(aside.x - 3 * M, 0, aside.z);
+    let asked = [0, 1].map(|hand: usize| c.hands[hand].last.clone());
+    let held = no_judgment(&c);
+    std::fs::write(&held, "").unwrap();
+    let held = held.to_str().unwrap();
+    restart_with(&mut c, &[("WORLDD_TEST_LANDING_HELD", held)]);
+    for hand in [0, 1] {
+        c.hands[hand].send_bytes(asked[hand].clone());
+    }
+    going_down(&c, crew);
+    let to = place_beside(&c, crew);
+    let goal = Vec3::new(middle.x + 4 * to.x, 0, middle.z + 4 * to.z);
+    walks_through_the_landing(&mut c, crew, goal);
     both_left(&mut c);
     left_and_down(&c, crew, "crate");
 }

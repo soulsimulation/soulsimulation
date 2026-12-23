@@ -4,8 +4,9 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{NORM_TOLERANCE, Quat, UNIT, Vec3};
 use replica::tree::Tree;
-use sim::activity::carry::{Carry, Load};
+use sim::activity::carry::{Carry, Load, Quad};
 use sim::controller::Controller;
+use sim::ground::{BODY_HIGH, BODY_LOW, cut_round};
 use sim::mover::Body;
 
 type Sample = (Vec3, Quat);
@@ -173,6 +174,8 @@ pub(super) struct Sweep {
     axes: Vec<(Vec3, i128)>,
     // A release aside crosses at its old height before it descends.
     descent: Option<Box<Sweep>>,
+    // Where a load going down comes to rest, and the heights it fills there.
+    rest: Option<(Quad, [i64; 2])>,
 }
 
 impl Sweep {
@@ -202,6 +205,7 @@ impl Sweep {
             2 * (half.x + half.y + half.z)
         };
         down.reserve(correction)?;
+        down.rest = carry.lowering_outline(h.to, 0).ok();
         if over == h.at {
             return Some(down);
         }
@@ -290,6 +294,7 @@ impl Sweep {
             still: (a == b && p == q).then_some(first),
             axes,
             descent: None,
+            rest: None,
         })
     }
 
@@ -374,11 +379,31 @@ impl Sweep {
         let Some(walker) = body_path(tree, ground, c, &path, me, None) else {
             return false;
         };
-        (self.clear(walker) || self.opens(walker) || self.leaves(walker))
+        !self.enters_landing(walker)
+            && (self.clear(walker) || self.opens(walker) || self.leaves(walker))
             && crew.all(|id| {
                 body_path(tree, ground, c, &path, id, None)
                     .is_some_and(|other| apart(walker, other))
             })
+    }
+
+    /// #9652: whether a step brings a body from outside it into the room a load going down needs where it comes to rest.
+    /// The descent and the landing wait for anyone in that room (`setdown::descent_blockers`, by the same
+    /// [`cut_round`]), and it is wider than the distance [`Sweep::clear`] keeps. One let in there stood in the load's
+    /// way and was kept from going on by the load, each waiting for the other. One already inside may go on or out.
+    fn enters_landing(&self, p: Path) -> bool {
+        if self.descent.as_ref().is_some_and(|s| s.enters_landing(p)) {
+            return true;
+        }
+        let Some((ring, [low, high])) = &self.rest else {
+            return false;
+        };
+        let inside = |feet: Vec3| {
+            *high > feet.y + BODY_LOW * 1000
+                && *low < feet.y + BODY_HIGH * 1000
+                && cut_round(ring, [feet.x, feet.z], p.size.radius_mm())
+        };
+        inside(p.feet[1]) && !inside(p.feet[0])
     }
 
     /// Project the outsider's full upright cylinder, relative to the moving centre. Separating on
@@ -418,7 +443,7 @@ pub(super) fn avoids(
             key == other
                 || load.as_ref().is_some_and(|sweep| {
                     body_path(tree, *ground, controller, path, id, None)
-                        .is_some_and(|body| sweep.clear(body))
+                        .is_some_and(|body| sweep.clear(body) && !sweep.enters_landing(body))
                 })
         })
     })
