@@ -147,6 +147,38 @@ fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
     }
 }
 
+/// The world served again, in mid carry, where a client gone 1.5 s has left its activities.
+fn restart_gone_soon(c: &mut Case) {
+    let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
+    c.process.take();
+    let gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+    let process = serve_env(&c.w, &c.socket, None, &gone);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    for (i, sequence) in sequences.into_iter().enumerate() {
+        c.hands[i] = Hand {
+            sequence,
+            ..Hand::new(&c.socket, &c.w, c.w.souls[i])
+        };
+    }
+}
+
+/// Tells the world whose clients are here: Soul 2's, and the carriers' when `carriers`.
+fn here(c: &Case, socket: &mut UnixStream, carriers: bool) {
+    let rows: Vec<(String, bool)> = (c.w.souls.iter().enumerate())
+        .map(|(i, s)| {
+            let scope = replica::encode::to_hex(&s.scope().0);
+            let grant = format!("soul-{scope}-{}", s.counter());
+            (grant, carriers || i == 2)
+        })
+        .collect();
+    let frame = worldd::away::frame(&rows, true);
+    let long = u32::try_from(frame.len()).unwrap();
+    socket.write_all(&long.to_be_bytes()).unwrap();
+    socket.write_all(&frame).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+}
+
 /// Both carriers' clients are gone, after a restart in mid carry: the clock lets the load go at once, and their bodies
 /// stay standing at its ends.
 #[test]
@@ -155,43 +187,39 @@ fn i9369_a_crate_two_lost_clients_let_go_is_walked_round() {
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     c.walk(2, p(M, 8 * M));
-    c.process.take();
-    let process = serve_env(
-        &c.w,
-        &c.socket,
-        None,
-        &[("WORLDD_GONE_AFTER_MS", "1500")],
-    );
-    process.line("listening ", 120);
-    c.process = Some(process);
-    let sequence = c.hands[2].sequence;
-    c.hands[2] = Hand {
-        sequence,
-        ..Hand::new(&c.socket, &c.w, c.w.souls[2])
-    };
+    restart_gone_soon(&mut c);
     let stood = [c.at(0), c.at(1)];
     let mut socket = connect_socket(&c.socket);
-    for carriers_here in [true, false] {
-        let rows: Vec<(String, bool)> = c
-            .w
-            .souls
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let scope = replica::encode::to_hex(&s.scope().0);
-                (format!("soul-{scope}-{}", s.counter()), carriers_here || i == 2)
-            })
-            .collect();
-        let frame = worldd::away::frame(&rows, true);
-        socket
-            .write_all(&u32::try_from(frame.len()).unwrap().to_be_bytes())
-            .unwrap();
-        socket.write_all(&frame).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-    }
+    here(&c, &mut socket, true);
+    here(&c, &mut socket, false);
     mapped(&c);
     assert!(members_of(&c.w, crew).is_empty());
     assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
     walks_round(&mut c, "crate", [300_000, M]);
     assert_eq!([c.at(0), c.at(1)], stood, "nor by the restart");
+}
+
+/// The load is taken up again while its map waits: what was owed for where it lay is dropped, never installed over the
+/// opening it has left.
+#[test]
+fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
+    let (mut c, first, at, inside) = pen("map-owed-again");
+    restart_gone_soon(&mut c);
+    let mut socket = connect_socket(&c.socket);
+    here(&c, &mut socket, true);
+    here(&c, &mut socket, false);
+    c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
+    assert!(members_of(&c.w, first).is_empty());
+    here(&c, &mut socket, true);
+    let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
+    let again = c.lift_between("crate", invited, false);
+    c.settle();
+    c.carry(Vec3::new(-3 * M, 0, 0));
+    assert_eq!(c.set_down(again).kind, 1);
+    std::thread::sleep(Duration::from_secs(3));
+    let process = c.process.as_ref().unwrap();
+    let late = process.lines.try_iter().find(|l| l.contains("carry.map-installed"));
+    assert_eq!(late, None, "a map of where it lay");
+    c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
+    c.walk(2, inside);
 }
