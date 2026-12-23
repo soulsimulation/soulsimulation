@@ -1511,8 +1511,9 @@ test('placement: a world made between the ship and the pause has its support in 
 test('move and placement run hold release.lock from first to last, a check does not, and a second release is refused (#9562)', () => {
   const p = placementMachine('lock'), lock = join(p.worlds, '../release.lock'), held = join(p.m, 'held.log'), shim = join(p.m, 'shim');
   p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n');
-  // A machine without flock(1) (a Mac) gets its two forms from perl's.
-  if (spawnSync('sh', ['-c', 'command -v flock']).status !== 0) exe(join(shim, 'flock'), `[ "$2" = 9 ] && exec perl -e 'open(F, ">&=9") or exit 2; exit(flock(F, 6) ? 0 : 1)'
+  // A machine without flock(1) (a Mac) gets its three forms from perl's.
+  if (spawnSync('sh', ['-c', 'command -v flock']).status !== 0) exe(join(shim, 'flock'), `[ "$1" = -w ] && exec perl -e 'open(F, ">&=9") or exit 2; for (1 .. 50) { exit 0 if flock(F, 6); select(undef, undef, undef, 0.1) } exit 1'
+[ "$2" = 9 ] && exec perl -e 'open(F, ">&=9") or exit 2; exit(flock(F, 6) ? 0 : 1)'
 exec perl -e 'open(F, ">>", $ARGV[0]) or exit 2; exit(flock(F, 5) ? 0 : 1)' "$3"`);
   // Asked as an operator's command asks, with none of the release's own files open, from the first program each runs to the last.
   const ask = `( exec 9>&-; flock -n -s ${lock} true ) && echo free >> ${held} || echo held >> ${held}`;
@@ -1529,12 +1530,26 @@ exec perl -e 'open(F, ">>", $ARGV[0]) or exit 2; exit(flock(F, 5) ? 0 : 1)' "$3"
   assert.match(moved.stdout, /refused: release\.deploy-failed: awake-1/, moved.stdout + moved.stderr);
   assert.ok(asked().includes('held'));
   // Free again once it has ended; held by somebody else, a release changes nothing.
+  const freed = () => { for (let i = 0; i < 20 && spawnSync('bash', ['-c', `flock -n -s ${lock} true`], { env: { ...process.env, ...p.env } }).status !== 0; i++) spawnSync('sleep', ['0.1']); };
+  freed();
   const outside = (then) => spawnSync('bash', ['-c', `exec 9>> ${lock}; flock -n 9 || { echo busy; exit 0; }; ${then}`], { encoding: 'utf8', env: { ...process.env, ...p.env } });
   assert.equal(outside('echo free').stdout, 'free\n');
   rmSync(join(p.rel, 'moved/placement'));
+  const before = { ...p.all(p.lib), ...p.all(p.etc) };
   const second = outside(`(exec 9>&-; bash ${release} placement ${sha} run)`);
   assert.equal(second.status, 3, second.stdout + second.stderr);
   assert.match(second.stdout, /^refused: release\.running: /m);
+  assert.deepEqual({ ...p.all(p.lib), ...p.all(p.etc) }, before, 'nothing changed');
+  // Killed while a program it started hangs on: the lock is free within a second or two, though that program still runs.
+  const pid = join(p.m, 'hangs.pid');
+  exe(join(p.rel, 'bin/deploy'), `[ "$1" != archived ] || { echo active; exit 0; }\n${ask}\necho $$ > ${pid}; kill -9 $(cat ${pid}.run); exec sleep 60`);
+  const killed = spawnSync('bash', ['-c', `echo $$ > ${pid}.run; exec bash ${release} move ${sha} awake-1 > ${p.m}/killed.log 2>&1`], { encoding: 'utf8', env: { ...process.env, RELEASE_PROBE_SERVING: '0', ...p.env } });
+  assert.equal(killed.signal, 'SIGKILL', p.read(join(p.m, 'killed.log')));
+  assert.deepEqual(asked().slice(-1), ['held']);
+  const hangs = Number(p.read(pid));
+  assert.doesNotThrow(() => process.kill(hangs, 0), 'the program still runs');
+  freed();
+  try { assert.equal(outside('echo free').stdout, 'free\n'); } finally { process.kill(hangs); }
 });
 
 test('placement: a run killed while new worlds are paused: a check says so with the command, and every run ends with the directory answering or refuses (#9562)', () => {
