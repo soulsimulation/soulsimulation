@@ -53,6 +53,12 @@ vec2 plantCells( vec2 p ) {
 }
 /* how much of a feature this wide (metres) a pixel this wide can show */
 float plantShow( float size, float pixel ) { return smoothstep( 0.34 * size, 0.1 * size, pixel ); }
+/* one mark a cell, somewhere in it, in a share of the cells, no two of one size: how near its middle this is (1), and its size in y */
+float plantMark( vec2 p, vec2 size, float share ) {
+	vec2 i = floor( p ), f = fract( p ); float a = plantHash( i + 3.0 ), b = plantHash( i + 71.0 ), c = plantHash( i + 29.0 );
+	vec2 d = ( f - mix( vec2( 0.3 ), vec2( 0.7 ), vec2( a, b ) ) ) / ( size * mix( 0.5, 1.15, fract( a * 7.0 + b * 3.0 ) ) );
+	return step( c, share ) * saturate( 1.0 - dot( d, d ) );
+}
 float plantThin = 0.0;
 vec3 plantGlow = vec3( 0.0 );`;
 
@@ -61,11 +67,11 @@ const SURFACE = /* glsl */`float plantOpen = vColor.a, plantHigh = 0.0, plantVei
 diffuseColor.a = opacity;
 {
 	float skin = floor( vLeaf.z * 3.0 + 0.5 ), upper = vLeaf.y;
-	vec2 at = vGrain.xy;
+	vec2 at = vGrain.xy * 0.001;
+	float high = vGrain.z * 0.001, own = vGrain.w * 0.001;
 	float cells = skin < 0.5 ? floor( vLeaf.w * 255.0 + 0.5 ) : 0.0;
-	if ( cells > 0.0 ) at.y /= 16.0;
 	float pixel = max( length( dFdx( at ) ), length( dFdy( at ) ) ), blot;
-	if ( cells > 0.0 ) { plantRound = cells * 0.25; blot = plantNoise( vec2( at.x * 4.0 + vGrain.w * 37.0, at.y * 4.0 ) ); } else blot = plantNoise( at * 5.0 + vGrain.w * 37.0 );
+	if ( cells > 0.0 ) { plantRound = cells * 0.25; blot = plantNoise( vec2( at.x * 4.0 + own * 37.0, at.y * 4.0 ) ); } else blot = plantNoise( at * 5.0 + own * 37.0 );
 	plantThin = vLeaf.x;
 	if ( skin > 1.5 && skin < 2.5 ) {
 		// a leaf: a middle rib, side veins that leave it forward, a fine net and swollen cells between them
@@ -75,10 +81,10 @@ diffuseColor.a = opacity;
 		plantVein = max( rib * plantShow( 0.04, pixel ), 0.8 * veins );
 		float show = plantShow( 0.034, pixel ), bump = plantShow( 0.016, pixel );
 		vec2 cell = show > 0.0 ? plantCells( at * 32.0 + 0.8 * plantNoise( at * 13.0 ) ) : vec2( 0.3, 0.6 );
-		float swell = smoothstep( 0.0, 0.45, cell.y - cell.x ) * show, spots = smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + vGrain.w * 91.0 ) );
+		float swell = smoothstep( 0.0, 0.45, cell.y - cell.x ) * show, spots = smoothstep( 0.6, 0.85, plantNoise( at * 9.0 + own * 91.0 ) );
 		plantHigh = 0.0007 * swell * bump * ( 1.0 - plantVein ) + plantVein * mix( 0.004, - 0.003, upper ) * plantShow( 0.018, pixel ) + 0.005 * cos( lead / gap * 6.2831853 ) * smoothstep( 0.0, 0.08, side ) * plantShow( 0.08, pixel ) * 0.4;
 		diffuseColor.rgb *= mix( 1.0, 0.95 + 0.06 * swell, show ) * mix( 0.8, 1.14, blot );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.2, 1.0, 0.7 ), 0.4 * spots );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 1.1, 1.0, 0.8 ), 0.35 * spots );
 		float wax = uPlant.z * upper * smoothstep( 0.35, 0.8, plantNoise( at * 4.0 + 3.0 ) );
 		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.6, 0.7, 0.7 ), 0.2 * wax );
 		diffuseColor.rgb = mix( diffuseColor.rgb, mix( diffuseColor.rgb * vec3( 0.7, 0.76, 0.6 ), diffuseColor.rgb * vec3( 1.45, 1.4, 1.05 ), upper ), 0.36 * plantVein );
@@ -90,36 +96,37 @@ diffuseColor.a = opacity;
 		float freckle = smoothstep( 0.62, 0.8, plantNoise( at * 70.0 + 9.0 ) ) * plantShow( 0.016, pixel );
 		plantHigh = 0.0016 * ( fibre - 0.5 ) * showFibre + 0.00016 * smoothstep( 0.0, 0.4, pore.y - pore.x ) * plantShow( 0.008, pixel ) + 0.006 * ( plantNoise( at * 16.0 ) - 0.5 );
 		diffuseColor.rgb *= mix( 0.9, 1.1, fibre * showFibre + 0.5 * ( 1.0 - showFibre ) ) * mix( 0.86, 1.12, blot );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.2, 0.02, 0.035 ), 0.35 * freckle * vLeaf.x );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.75, 0.4, 0.45 ), 0.3 * freckle * vLeaf.x );
 		float wax = uPlant.z * upper * smoothstep( 0.32, 0.75, plantNoise( at * 7.0 + 3.0 ) + 0.18 * ( fibre - 0.5 ) );
-		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.62, 0.68, 0.72 ), 0.24 * wax );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.62, 0.68, 0.72 ), 0.1 * wax );
 		plantRough = mix( 0.62, 0.3, upper ) + 0.26 * wax;
 	} else {
-		// a stem: long furrows, pale pores, rings where leaves have been
-		plantRound = cells * 2.0; float strand = plantNoise( vec2( at.x * 2.4 + vGrain.w * 9.0, at.y * 32.0 ) );
-		plantRound = cells * 5.0; float strands = plantNoise( vec2( at.x * 5.0 + 11.0, at.y * 80.0 ) ), show = plantShow( 0.03, pixel ), fine = plantShow( 0.012, pixel );
-		plantRound = cells * 0.5; float ring = smoothstep( 0.9, 1.0, sin( at.x * 13.0 + 9.0 * plantNoise( vec2( at.x * 1.1, 2.0 ) ) + 1.6 * plantNoise( at * vec2( 1.0, 8.0 ) ) ) ) * plantShow( 0.05, pixel ) * smoothstep( 0.4, 0.7, plantNoise( at * vec2( 1.7, 8.0 ) + vec2( 5.0, 0.0 ) ) );
-		plantRound = cells * 3.0; vec2 pores = show > 0.0 ? plantCells( at * vec2( 26.0, 48.0 ) ) : vec2( 0.5 );
-		plantRound = cells; float pore = smoothstep( 0.17, 0.07, pores.x ) * show * smoothstep( 0.5, 0.7, plantNoise( at * vec2( 5.0, 16.0 ) + vec2( 3.0, 0.0 ) ) );
-		plantHigh = 0.007 * ( strand - 0.5 ) * show + 0.0024 * ( strands - 0.5 ) * fine + 0.003 * ring + 0.0008 * pore;
-		diffuseColor.rgb *= mix( 1.0, mix( 0.7, 1.22, 0.6 * strand + 0.4 * strands ), show ) * mix( 0.84, 1.14, blot ) * ( 1.0 - 0.12 * ring );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.35 + 0.03, 0.28 * pore );
-		// bark that has come in patches, thicker low down, and flakes; above it a down that catches light at the edge
+		// a stem: a matt, waxy skin, mottled in patches as wide as they are long; faint fibres; scars where leaves have
+		// been and corky pores, one here and one there; grey-green lichen and thin bark towards the ground
+		float show = plantShow( 0.05, pixel ), fine = plantShow( 0.014, pixel ), scar = 0.0, pore = 0.0, lichen = 0.0, fibre, mottle;
+		plantRound = cells * 2.0; fibre = plantNoise( vec2( at.x * 5.0 + own * 9.0, at.y * 32.0 ) );
+		plantRound = cells * 0.75; mottle = plantNoise( vec2( at.x * 11.0 + own * 5.0, at.y * 12.0 ) );
+		plantRound = cells * 2.0; mottle = 0.62 * mottle + 0.38 * plantNoise( vec2( at.x * 30.0, at.y * 32.0 ) );
 		if ( cells > 0.0 ) {
-			plantRound = cells * 0.5; float bark = plantNoise( vec2( at.x * 1.6 + vGrain.w * 53.0, at.y * 8.0 ) );
-			plantRound = cells * 2.0; bark += 0.5 * plantNoise( vec2( at.x * 9.0, at.y * 32.0 ) ); plantRound = cells;
-			float flake = smoothstep( 0.78, 0.98, bark + 0.3 * exp( - max( vGrain.z, 0.0 ) * 0.55 ) );
-			diffuseColor.rgb = mix( diffuseColor.rgb, dot( diffuseColor.rgb, vec3( 0.4 ) ) * vec3( 1.05, 0.8, 0.56 ) * mix( 0.6, 1.25, strands ), 0.75 * flake );
-			plantHigh += 0.004 * flake;
+			plantRound = cells * 0.25; scar = plantMark( vec2( at.x * 2.3 + own * 31.0, at.y * 4.0 ), vec2( 0.045, 0.22 ), 0.5 ) * show;
+			plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.1, 0.17 ), 0.22 ) ) * fine;
+			plantRound = cells * 0.5; float patchy = plantNoise( vec2( at.x * 6.0 + own * 53.0, at.y * 8.0 ) );
+			plantRound = cells * 2.0; patchy = 0.6 * patchy + 0.4 * plantNoise( vec2( at.x * 26.0, at.y * 32.0 ) );
+			lichen = smoothstep( 0.62, 0.72, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
 		}
-		float down = pow( 1.0 - saturate( abs( dot( normalize( vNormal ), normalize( vViewPosition ) ) ) ), 3.0 );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.25 + vec3( 0.03, 0.032, 0.022 ), down );
-		plantRough = 0.72 + 0.2 * ( strand - 0.5 );
+		plantRound = cells;
+		float lip = smoothstep( 0.0, 0.3, scar ) - smoothstep( 0.3, 0.75, scar );
+		plantHigh = 0.0016 * ( fibre - 0.5 ) * fine + 0.004 * ( mottle - 0.5 ) * show + 0.005 * lip - 0.002 * smoothstep( 0.3, 0.8, scar ) + 0.0012 * pore + 0.0014 * lichen * show;
+		diffuseColor.rgb *= mix( 0.9, 1.08, mix( 0.5, mottle, show ) ) * mix( 0.96, 1.04, mix( 0.5, fibre, fine ) ) * mix( 0.9, 1.08, blot );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.66, 0.56, 0.45 ), 0.75 * smoothstep( 0.35, 0.8, scar ) + 0.4 * pore );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.16 + 0.015, 0.7 * lip );
+		diffuseColor.rgb = mix( diffuseColor.rgb, mix( diffuseColor.rgb, vec3( 0.46, 0.5, 0.36 ), 0.6 ) * mix( 0.85, 1.1, mottle ), 0.4 * lichen );
+		plantRough = 0.84 + 0.1 * ( mottle - 0.5 ) + 0.08 * lichen;
 	}
 	// what light comes out as: the leaf's own colour, deeper, for it has gone all the way through
-	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.7, 0.92, 0.55 ) * ( 1.0 - 0.45 * plantVein );
+	plantGlow = uPlant.x * pow( max( diffuseColor.rgb, vec3( 0.0 ) ), vec3( 0.8 ) ) * vec3( 0.8, 0.95, 0.66 ) * ( 1.0 - 0.45 * plantVein );
 	float lying = smoothstep( 0.2, 0.9, dot( normalize( vNormal ), normalize( vPlantUp ) ) ) * ( gl_FrontFacing ? 1.0 : 0.0 );
-	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, vGrain.z ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, vGrain.z ) );
+	float dust = uPlant.w * smoothstep( uPlantDustHigh, 0.0, high ) * mix( 0.35, 0.9, lying ) * smoothstep( 0.25, 0.7, plantNoise( at * 16.0 ) * 0.6 + 0.4 * blot + 0.35 * smoothstep( uPlantDustHigh * 0.4, 0.0, high ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, uPlantDust, 0.75 * dust ); plantRough = mix( plantRough, 0.95, dust ); plantThin *= 1.0 - 0.7 * dust;
 }`;
 const RELIEF = /* glsl */`{
@@ -163,6 +170,7 @@ export const plantSurface: LookPatch = {
   id: 'plant-surface', order: 160, uniforms: surfaceUniforms,
   applies: (material) => material.userData[GROWN] === true,
   patch: (shader) => insertShaderText(shader, 'vertexShader', '#include <common>', VERTEX)
+    && insertShaderText(shader, 'vertexShader', '#include <color_vertex>', 'vColor.rgb *= vColor.rgb;')   // kept as square roots (sheet.ts)
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', SHADOW, 'before')
     && insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', 'transformedNormal = plantNormal;')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', FRAGMENT)

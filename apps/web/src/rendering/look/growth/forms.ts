@@ -8,6 +8,8 @@ const { PI, sin, cos, abs, max, min, exp, pow, hypot, round } = Math, TURN = PI 
 /** The angle between one leaf and the next in most plants. */
 const GOLDEN = PI * (3 - Math.sqrt(5));
 const cuts = (n: number, fine: number, least: number) => max(least, 2 * round((n * fine) / 2));
+/** Cuts round a flat closed body: a multiple of 4, so that both edges and both middles are points of it at every level. */
+const rim = (n: number, fine: number) => max(4, 4 * round((n * fine) / 4));
 export type V3 = readonly [number, number, number];
 
 export type PetalShape = {
@@ -39,7 +41,7 @@ export function petal(g: Growth, s: PetalShape, fine: number, along = 14, around
     const u = i / STEPS; rise[i] = s.rise + s.bend * pow(u, 1.4) + s.tip * smooth(0.66, 1, u);
     const a = (rise[i] + rise[i - 1]) / 2; out[i] = out[i - 1] + (s.length / STEPS) * cos(a); up[i] = up[i - 1] + (s.length / STEPS) * sin(a);
   }
-  g.grid(cuts(along, fine, 4), cuts(around, fine, 4), true, s.skin, s.phase, (row, turn, p) => {
+  g.grid(cuts(along, fine, 3), rim(around, fine), true, s.skin, s.phase, (row, turn, p) => {
     const u = 1 - pow(1 - row, 1.6), f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k;
     const angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     // the outline: a narrow foot, widest at the belly, a round end drawn out to a small point
@@ -48,15 +50,15 @@ export function petal(g: Growth, s: PetalShape, fine: number, along = 14, around
     if (s.bite && side * s.biteSide > 0) wide *= 1 - s.biteDeep * exp(-(((u - s.bite) / 0.075) ** 2)) * smooth(0.15, 0.7, abs(side));
     const across = Math.sign(side) * pow(abs(side), 0.86), edge = abs(across), x = across * wide;
     const body = s.thick * mix(0.85, 1, smooth(0, 0.35, u)) * mix(1, 0.42, past * past) * min(1, (wide / s.width) * 2.2);
-    let y = lid > 0 ? body * 0.38 * lid : body * 0.62 * lid * (1 + 0.55 * exp(-((across / 0.28) ** 2)));   // a keel along the underside
+    let y = lid > 0 ? body * 0.38 * lid : body * 0.68 * lid * (1 + 0.25 * exp(-((across / 0.4) ** 2)));   // a keel along the underside
     y -= lid > 0 ? body * 0.16 * exp(-((across / 0.16) ** 2)) * smooth(0.02, 0.3, u) * (1 - past) : 0;      // a groove above it
     y += s.cup * wide * edge * edge * mix(1.15, 0.75, u) + s.wave * s.width * edge * edge * edge * smooth(0.25, 0.75, u) * sin(s.waves * u * TURN + s.swing + (across > 0 ? 1.9 : 0));
     const drawn = s.point * 0.075 * s.length * exp(-((across / 0.6) ** 2)) * smooth(0.72, 1, u), m = o + drawn * cos(angle) - y * sin(angle);
     p.x = s.from[0] + da * m - db * x; p.y = s.from[1] + h + drawn * sin(angle) + y * cos(angle); p.z = s.from[2] + db * m + da * x;
     p.along = u * s.length; p.across = x; p.upper = lid >= 0 ? 1 : 0;
-    const rim = max(pow(edge, 5) * smooth(0.12, 0.5, u), smooth(1 - 0.32 * s.blush, 1.02, u + 0.05 * edge));
-    tint(p, s.foot, s.body, smooth(0.12, 0.85, u + 0.12 * edge)); if (lid < 0) toward(p, s.under, 0.55 * smooth(0.1, 0.5, u) * -lid);
-    toward(p, s.edge, clamp(rim * (0.55 + 0.45 * s.blush)));
+    const brim = max(pow(edge, 5) * smooth(0.12, 0.5, u), smooth(1 - 0.32 * s.blush, 1.02, u + 0.05 * edge));
+    tint(p, s.foot, s.body, smooth(0.05, 0.6, u + 0.12 * edge)); if (lid < 0) toward(p, s.under, 0.55 * smooth(0.1, 0.5, u) * -lid);
+    toward(p, s.edge, clamp(brim * (0.55 + 0.45 * s.blush)));
     p.open = mix(s.hollow, 1, smooth(0.05, 0.75, u)) * (lid < 0 ? mix(1, 0.72, -lid) : 1);
     p.thin = s.thin * clamp(mix(0.38, 1, max(edge * edge, past)));
   });
@@ -71,7 +73,7 @@ export type RosetteLook = {
   open: number; shut: number;
   bend: number; cup: number; wave: number; point: number;
   edge: string; under: string; dry: string;
-  /** The colour at a petal's foot, and the one its end turns to; how much of each (0: the published colour all over). */
+  /** A tint at a petal's foot and one at its tip, over the published colour, and how much of them. */
   base: string; tip: string; turned: number;
   /** How far the edge colour reaches in, 0..1. */
   blush: number;
@@ -79,27 +81,28 @@ export type RosetteLook = {
   old: number; bitten: number;
   thin: number;
 };
-export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, open: 0.16, shut: 1.2, bend: 0.42, cup: 0.55, wave: 0.07, point: 0.9, edge: '#b4566a', under: '#a9a29a', dry: '#8a6a4c', base: '#a5b59a', tip: '#cf7c8a', turned: 0.6, blush: 0.5, old: 0.22, bitten: 0.12, thin: 0.8 };
+export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, open: 0.16, shut: 1.2, bend: 0.42, cup: 0.5, wave: 0.07, point: 0.9, edge: '#a83f55', under: '#a9a29a', dry: '#8a6a4c', base: '#a9ba94', tip: '#d0707f', turned: 0.3, blush: 0.42, old: 0.22, bitten: 0.12, thin: 0.8 };
 
 /** Petal over petal, each turned by the golden angle: flat and long below, short and shut at the heart. */
 export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V3; radius: number; height: number; outer: Rgb; inner: Rgb }, k: RosetteLook, d: Dice, fine: number) {
   const n = round(d.between(k.petals[0], k.petals[1])), turn = d() * TURN, opened = d.between(-0.1, 0.12), broad = d.between(0.9, 1.14), lean = d.between(0, 0.14), leanTo = d() * TURN;
-  const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), sage = rgb(k.base), rose = rgb(k.tip), turned = k.turned * d.between(0.25, 1.1);   // some stay nearly as published
+  const edge = rgb(k.edge), under = rgb(k.under), dry = rgb(k.dry), hue = d.between(0, 1), sage = rgb(k.base), rose = rgb(k.tip), turned = k.turned * d.between(0.5, 1.2);
   const lay = blend(outer, inner, hue * 0.35);
   for (let i = 0; i < n; i++) {
     const c = d.fork(i), t = i / (n - 1), azimuth = turn + i * GOLDEN + c.between(-0.13, 0.13), low = i < n * 0.14;
+    if (fine < 0.2 && t > 0.5 && i % 2) continue;   // far away the heart needs only half of them
     const isOld = low && c() < k.old, isBitten = !isOld && t < 0.6 && c() < k.bitten;
     const long = radius * mix(1, 0.56, pow(t, 1.2)) * c.between(0.9, 1.05) * (isOld ? 0.74 : 1), shut = pow(t, 1.05);
-    const own = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14))), colour = blend(own, rose, turned * c.between(0.75, 1.15));
+    const own = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14))), colour = own, ending = blend(blend(own, edge, 0.55), rose, turned);
     petal(g, {
       from: [at[0] + cos(azimuth) * radius * 0.05 * (1 - t), at[1] + height * mix(0.05, 0.3, t), at[2] + sin(azimuth) * radius * 0.05 * (1 - t)],
       azimuth, rise: mix(k.open + opened, k.shut, shut) + lean * cos(azimuth - leanTo) - (isOld ? 0.16 : 0), bend: k.bend * mix(1, 0.42, t) * c.between(0.75, 1.25) * (isOld ? -0.1 : 1), tip: isOld ? -0.5 : mix(0.3, -0.25, t) + c.between(-0.2, 0.2),
       length: long, width: long * k.width * broad * mix(1, 1.18, t) * c.between(0.92, 1.08) * (isOld ? 0.8 : 1), thick: long * k.thick * mix(1, 1.25, t) * (isOld ? 0.5 : 1), cup: k.cup * mix(1, 1.5, t) * (isOld ? 2 : 1) * c.between(0.8, 1.2),
       belly: 0.58, point: clamp(k.point + c.between(-0.15, 0.15)), wave: k.wave * c.between(0.5, 1.4) * (isOld ? 2 : 1), waves: c.between(1.2, 2.1), swing: c() * TURN,
       bite: isBitten ? c.between(0.55, 0.85) : 0, biteSide: c() < 0.5 ? -1 : 1, biteDeep: c.between(0.35, 0.7),
-      foot: isOld ? dry : blend(own, sage, clamp(turned * 1.4)), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : edge, under: isOld ? dry : blend(under, colour, 0.4),
+      foot: isOld ? dry : blend(own, sage, turned), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : ending, under: isOld ? dry : blend(under, colour, 0.8),
       blush: clamp(k.blush * c.between(0.6, 1.4)), hollow: mix(0.3, 0.42, t), thin: k.thin * (isOld ? 1 : mix(1, 0.7, t)), phase: c(), skin: SKIN.petal,
-    }, fine, t > 0.6 ? 16 : 24, t > 0.6 ? 16 : 26);
+    }, fine, t > 0.6 ? 12 : 16, t > 0.6 ? 12 : 16);
   }
 }
 
@@ -111,14 +114,15 @@ export function bud(g: Growth, { at, radius, height, colour }: { at: V3; radius:
   const n = round(d.between(k.scales[0], k.scales[1])), turn = d() * TURN, opening = d() < k.opening ? d.between(0.25, 0.6) : d.between(0, 0.08), r = radius * k.swell * d.between(0.9, 1.1), tall = height * k.swell * d.between(0.92, 1.12), edge = rgb(k.edge), collar = rgb(k.collar), bright = blend(colour, [0.9, 0.55, 0.5], 0.22);
   const y0 = at[1] - height / 2;
   // the body the scales lie on: it closes the gaps between them
-  g.grid(cuts(8, fine, 4), cuts(10, fine, 4), true, SKIN.bud, 0.5, (u, v, p) => {
-    const a = v * TURN, w = r * 0.8 * sin(PI * pow(u, 0.8)) * mix(1, 0.75, u);
-    p.x = at[0] + sin(a) * w; p.z = at[2] + cos(a) * w; p.y = y0 + tall * 0.9 * u; p.along = u * tall; p.across = a * r; p.thin = 0.1; p.upper = 1; p.open = 0.5; tint(p, colour, edge, 0.35);
+  g.grid(cuts(8, fine, 3), cuts(10, fine, 4), true, SKIN.bud, 0.5, (u, v, p) => {
+    const a = v * TURN, w = r * (fine < 0.2 ? 1 : 0.8) * sin(PI * pow(u, 0.8)) * mix(1, 0.75, u);
+    p.x = at[0] + sin(a) * w; p.z = at[2] + cos(a) * w; p.y = y0 + tall * (fine < 0.2 ? 1 : 0.9) * u; p.along = u * tall; p.across = a * r; p.thin = 0.1; p.upper = 1; p.open = 0.5; tint(p, colour, edge, 0.35);
   });
+  if (fine < 0.2) return;   // far away the body is the bud
   const scale = (i: number, azimuth: number, t: number, c: Dice, own: Partial<PetalShape>) => petal(g, {
     from: [at[0], y0 + tall * 0.02 * t, at[2]], azimuth, rise: mix(0.42, 0.95, t) - opening * 0.3 * (1 - t), bend: mix(1.55, 0.95, t) - opening * 1.5 * mix(1, 0.4, t), tip: opening * -0.7 + 0.12,
     length: tall * mix(0.98, 1.1, t), width: r * mix(0.92, 0.7, t) * c.between(0.92, 1.08), thick: r * 0.16, cup: 0.5, belly: 0.46, point: 0.7, wave: 0.05, waves: 1.5, swing: c() * TURN, bite: 0, biteSide: 1, biteDeep: 0,
-    foot: blend(collar, colour, 0.35), body: blend(colour, bright, c()), edge, under: colour, blush: 0.4, hollow: 0.45, thin: k.thin, phase: 0.5, skin: SKIN.bud, ...own }, fine, 9, 10);
+    foot: blend(collar, colour, 0.35), body: blend(colour, bright, c()), edge, under: colour, blush: 0.4, hollow: 0.45, thin: k.thin, phase: 0.5, skin: SKIN.bud, ...own }, fine, 10, 12);
   for (let i = 0; i < n; i++) scale(i, turn + i * GOLDEN, 1 - i / (n - 1), d.fork(i), {});
   for (let i = 0; i < 4; i++) { const c = d.fork(`c${i}`); scale(i, turn + 0.4 + (i * TURN) / 4 + c.between(-0.2, 0.2), 0, c, { length: tall * c.between(0.36, 0.5), width: r * 0.55, thick: r * 0.14, rise: 0.25, bend: c.between(0.6, 1.3), tip: -0.5, foot: collar, body: collar, under: collar, edge: blend(collar, edge, 0.6), point: 1, skin: SKIN.stem }); }
 }
@@ -130,135 +134,167 @@ export type StemLook = {
   ribs: number; rib: number; twist: number;
   /** Swellings along it: how strong, and radii between them. */
   knots: number; knotEvery: number;
-  /** The foot: how much wider at the ground, how high it reaches (radii), how many toes. */
+  /** The foot: how far its roots run out over the ground and how high it begins to spread (radii), and how many roots. */
   foot: number; footHigh: number; toes: number;
   /** Radii it may wander from its published line. */
   wander: number;
-  /** Colour low down, and how high that reaches (metres). */
-  low: string; lowHigh: number; furrow: string;
+  /** Colour low down, how much of it, and how high that reaches (metres); in the furrows. */
+  low: string; lowMuch: number; lowHigh: number; furrow: string;
+  /** Another colour over the published one, and how much of it. */
+  dye: string; dyed: number;
   thin: number;
   /** Uneven thickness along it, times the radius. */
   uneven: number;
-  /** Roots that leave the foot over the ground; side shoots with a leaf; strands that climb a trunk. */
-  roots: number; twigs: number; strands: number;
+  /** Side shoots with a leaf; strands that climb a trunk. */
+  twigs: number; strands: number;
 };
-export const STEM: StemLook = { taper: 0.55, ribs: 5, rib: 0.085, twist: 0.16, knots: 0.13, knotEvery: 8, foot: 1.1, footHigh: 3.2, toes: 4, wander: 1.2, low: '#6d5a3f', lowHigh: 0.8, furrow: '#6b6a4c', thin: 0.1, uneven: 0.12, roots: 0, twigs: 0, strands: 0 };
+export const STEM: StemLook = { taper: 0.55, ribs: 5, rib: 0.07, twist: 0.16, knots: 0.13, knotEvery: 9, foot: 4.2, footHigh: 3.6, toes: 4, wander: 1.2, low: '#9a8f6c', lowMuch: 0.4, lowHigh: 0.8, furrow: '#8f9474', dye: '#ffffff', dyed: 0, thin: 0.1, uneven: 0.12, twigs: 0, strands: 0 };
 const tangent = new THREE.Vector3(), here = new THREE.Vector3(), side = new THREE.Vector3(), over = new THREE.Vector3();
+/** How far a stem's finest level strays from the true curve (metres): by its cuts round, and by its rows along. */
+export const stemStrays = (radius: number, long: number) => max(radius * (radius > 0.3 ? 0.0065 : 0.012), long * 1.6e-4);
 
-/** A tube along the published line that swells, twists, wanders, and goes into the ground with toes. `widths` (0..1 along)
- *  replaces the even radius. An end nearer the ground than its own radius is a foot and is carried on into the earth. */
-export function stem(g: Growth, { path, radius, colour, widths, laid, collar = 0, born = 1 }: { path: readonly V3[]; radius: number; colour: Rgb; widths?: (y: number) => number; /** Its ends are where they should be: no foot is made. */ laid?: boolean; /** How much it widens at the far end, where it goes into a crown. */ collar?: number; /** Its width where it starts, times its own: a branch starts slim inside its stem, a root broad. */ born?: number }, k: StemLook, d: Dice, fine: number, phase: number) {
-  const line = path.map(([x, y, z]) => new THREE.Vector3(x, y, z)), low = rgb(k.low), furrow = blend(rgb(k.furrow), colour, 0.6), last = line.length - 1;
-  const near = (p: THREE.Vector3) => p.y < radius * 1.3 + 0.08, footed = !laid && near(line[0]), ends = !laid && near(line[last]);
-  const bury = (end: number, next: number, sign: number) => { const p = line[end], q = line[next]; here.subVectors(p, q).setY(0); if (here.length() > 1e-6) here.normalize(); return p.clone().addScaledVector(here, radius * 0.7).setY(-radius * 1.5 * sign); };
-  if (footed && !widths) line.unshift(bury(0, 1, 1));
-  if (ends) line.push(bury(line.length - 1, line.length - 2, 1));
-  const curve = new THREE.CatmullRomCurve3(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes'), toes = max(2, k.toes + round(lobes.between(-1, 1)));
-  const tip = 4, rows = max(9, round((laid ? Math.min(32, (long / radius) * 0.9 + 8) : Math.min(76, (long / radius) * 1.2 + (footed ? 14 : 8))) * fine)), around = cuts(laid ? 16 : footed && radius > 0.1 ? 40 : 24, fine, radius > 0.2 ? 12 : 6);
-  const cells = clamp(4 * round(TURN * radius * 4), 8, 252);   // about 16 a metre
-  let row = -1, r = radius, run = 0, h = 0, cap = 1, wide = 1;
+export type StemShape = {
+  path: readonly V3[]; radius: number; colour: Rgb;
+  /** A turned body's own radius for each height, in place of the even one. */
+  widths?: (y: number) => number;
+  /** Its ends are where they should be: no foot is made. */
+  laid?: boolean;
+  /** How much it widens at the far end, where it goes into a crown. */
+  collar?: number;
+  /** It grows out of another stem with this radius there: it leaves that one's side broad, as wood does. */
+  joint?: number;
+  /** That stem's colour, which runs a little way out along it. */
+  wood?: Rgb;
+};
+/** A tube along the published line that swells, twists and wanders. Its foot is no second body: the ribs spread into roots
+ *  that run out over the ground and sink into it, all one surface. An end that comes down to the ground goes into it. */
+export function stem(g: Growth, { path, radius, colour: own, widths, laid, collar = 0, joint = 0, wood }: StemShape, k: StemLook, d: Dice, fine: number, phase: number) {
+  const line = path.map(([x, y, z]) => new THREE.Vector3(x, y, z)), colour = blend(own, rgb(k.dye), k.dyed), low = rgb(k.low), furrow = blend(colour, rgb(k.furrow), 0.45), last = line.length - 1;
+  const near = (p: THREE.Vector3) => p.y < radius * 1.3 + 0.08, footed = !laid && !widths && near(line[0]), ends = !laid && !widths && near(line[last]), deep = 0.1 + radius * 0.9;
+  if (footed) { const [p, q] = line, away = here.subVectors(p, q).setY(0).multiplyScalar(0.15); line.unshift(p.clone().add(away).setY(-deep)); }
+  if (ends) { const p = line[line.length - 1], q = line[line.length - 2], away = here.subVectors(p, q).setY(0); if (away.length() > 1e-6) away.setLength(radius * 2.5); line.push(p.clone().add(away).setY(-radius * 1.4)); }
+  const curve = new THREE.CatmullRomCurve3(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes');
+  const toes = max(3, k.toes + round(lobes.between(-1, 1))), windA = lobes.between(-0.5, 0.5), windB = lobes() * TURN, high = k.footHigh * radius * lobes.between(0.85, 1.25);
+  // where the rows lie: close together over the foot, even along the stem, and the last few round its end off
+  const body = max(3, round((laid ? min(26, (long / radius) * 0.7 + 6) : min(76, (long / radius) * 1.15 + 8)) * fine)), tips = fine > 0.4 ? 3 : fine > 0.2 ? 2 : 1, feet = footed ? max(2, round(13 * fine)) : 0;
+  const tail = min(0.12, (1.3 * radius * (widths ? 1 : k.taper)) / long), start = footed ? min(0.6, (high + deep) / long) : 0, us: number[] = [0], caps: number[] = [1];
+  for (let n = 0; n < feet; n++) { us.push(min(0.6, (deep + high * (1 - pow(1 - n / feet, 0.62))) / long)); caps.push(1); }
+  for (let n = footed ? 0 : 1; n <= body; n++) { us.push(start + (1 - tail - start) * pow(n / body, joint ? 1.35 : 1)); caps.push(1); }
+  for (let n = 1; n <= tips; n++) { us.push(1 - tail + tail * sin((n * PI) / 2 / tips)); caps.push(n === tips ? 0 : cos((n * PI) / 2 / tips)); }
+  const rows = us.length - 1, around = footed ? toes * (fine > 0.7 ? (toes > 4 ? 6 : toes > 3 ? 7 : 9) : fine > 0.5 ? (toes > 4 ? 4 : 5) : fine > 0.3 ? 3 : 2) : cuts(radius > 0.6 ? 44 : radius > 0.3 ? 28 : laid ? 14 : 20, fine, radius > 0.2 ? 8 : fine > 0.2 ? 6 : 4);
+  const cells = clamp(4 * round(TURN * radius * 4), 8, 252), ribbed = around >= k.ribs * 2.5 ? 1 : 0, knotted = fine > 0.4 ? 1 : 0;   // cells: about 16 a metre
+  let row = -1, r = radius, run = 0, h = 0, spread = 0;
   over.set(1, 0, 0.0001);
-  // rows stand closer together at the foot, where the shape changes most
-  const crowd = footed ? 1.6 : 1;
   g.grid(rows, around, true, SKIN.stem, phase, (at, v, p) => {
-    // the last rows round the end off
-    const n = round(at * rows), q = max(0, n - rows + tip) / tip, tail = min(0.12, (1.3 * radius * (widths ? 1 : k.taper)) / long), u = q > 0 ? 1 - tail + tail * sin((q * PI) / 2) : pow(n / (rows - tip), crowd) * (1 - tail);
     if (v === 0) {
-      row++;
+      row++; const u = us[row];
       curve.getPoint(u, here); curve.getTangent(u, tangent).normalize();
       // carried along the line without turning
       over.addScaledVector(tangent, -over.dot(tangent)); if (over.lengthSq() < 1e-8) over.set(0, 0, 1).addScaledVector(tangent, -tangent.z); over.normalize(); side.crossVectors(over, tangent);
       run = u * long; h = here.y;
-      cap = q >= 1 ? 0 : cos((q * PI) / 2);
-      const down = footed && ends ? 0 : 1;
-      r = widths ? widths(h) * mix(1, 0.6, smooth(0.6, 1, u)) : radius * mix(1.04, k.taper, smooth(0.1, 1, u)) * (1 + k.knots * pow(0.5 + 0.5 * sin((run / (radius * k.knotEvery)) * TURN + knotAt), 6))
-        * (1 + k.uneven * (sin((run / radius) * 0.31 * lumps + lumpAt) * 0.6 + sin((run / radius) * 0.83 * lumps + 2 * lumpAt) * 0.4)) * (1 + collar * smooth(1 - (3 * radius) / long, 1, u));
-      r *= mix(born, 1, smooth(0, 0.22, u));
-      wide = footed || widths ? k.foot * exp(-pow(max(0, h) / (k.footHigh * radius), 1.3)) : 0;
-      if (ends && !widths) r *= mix(1, 0.34, pow(u, 1.5)) * down + (1 - down);
+      // swellings at uneven distances, each a place where a leaf has been
+      const knot = pow(0.5 + 0.5 * sin((run / (radius * k.knotEvery)) * TURN + knotAt + 1.7 * sin((run / (radius * k.knotEvery)) * 1.9 + lumpAt)), 2);
+      r = widths ? widths(h) * mix(1, 0.6, smooth(0.6, 1, u)) : radius * mix(1.04, k.taper, smooth(0.1, 1, u)) * (1 + knotted * k.knots * knot)
+        * (1 + k.uneven * (sin((run / radius) * 0.31 * lumps + lumpAt) * 0.6 + sin((run / radius) * 0.6 * lumps + 2 * lumpAt) * 0.4)) * (1 + collar * smooth(1 - (3 * radius) / long, 1, u));
+      if (joint) r *= (1 + max(0, min(1.9, (0.82 * joint) / radius) - 1) * exp(-max(0, run - joint * 0.9) / (radius * 1.6))) * mix(0.4, 1, clamp(run / (joint * 0.6)));
+      if (ends) r *= mix(1, 0.3, pow(u, 1.4));
+      r *= caps[row];
+      spread = footed ? pow(clamp(1 - h / high), 3) : 0;
     }
-    const a = v * TURN, rib = cos(a * k.ribs + ribTurn + (twist * run * TURN) / (radius * 10)), toe = 0.5 + 0.5 * cos(a * toes + toeTurn + 0.7 * sin(a + toeTurn));
-    const R = r * cap * (1 + k.rib * rib * (1 - 0.4 * abs(rib)) * (1 + 0.6 * sin(a + ribTurn + run / (radius * 7))) + k.uneven * 0.5 * sin(2 * a + lumpAt + run / (radius * 11)) + wide * mix(0.3, 1, toe * toe)), c = cos(a), s = sin(a);
-    p.x = here.x + (over.x * c + side.x * s) * R; p.y = here.y + (over.y * c + side.y * s) * R; p.z = here.z + (over.z * c + side.z * s) * R;
-    p.along = run; p.across = v * cells; p.cells = cells;
+    // the points crowd together on the backs of the roots, where the outline is
+    const crowd = 0.78 * min(1, spread * 5), a = v * TURN - (crowd * sin(v * TURN * toes)) / toes, rib = ribbed * cos(a * k.ribs + ribTurn + (twist * run * TURN) / (radius * 10));
+    const R = r * (1 + k.rib * rib * (1 - 0.4 * abs(rib)) * (1 + 0.6 * sin(a + ribTurn + run / (radius * 7))) + k.uneven * 0.5 * sin(2 * a + lumpAt + run / (radius * 11))), c = cos(a), s = sin(a);
+    p.x = here.x + (over.x * c + side.x * s) * R; p.y = here.y + (over.y * c + side.y * s) * R * (1 - spread); p.z = here.z + (over.z * c + side.z * s) * R;
+    let toe = 0;
+    if (spread > 0) {
+      // a root on each of `toes` sides: thinner the further out, winding, no two as long
+      toe = 0.5 + 0.5 * cos(a * toes);
+      const reach = radius * k.foot * spread * (0.1 + 0.9 * pow(toe, 1 + 7 * spread)) * (1 + 0.5 * sin(a + toeTurn)), turn = a + toeTurn + 0.3 * sin(a + windB) + windA * spread * spread * sin(a * 2 + windB), e = cos(turn), f = sin(turn);
+      p.x += (over.x * e + side.x * f) * reach; p.z += (over.z * e + side.z * f) * reach; p.y -= radius * 0.55 * pow(reach / (radius * k.foot), 1.5);   // its end goes under
+    }
+    p.along = run; p.across = (a / TURN) * cells; p.cells = cells;
     p.upper = 0.5; p.thin = k.thin;
-    tint(p, furrow, colour, smooth(-0.9, 0.5, rib)); toward(p, low, 0.8 * (1 - smooth(0, k.lowHigh * (1 + 0.35 * sin(a * 2 + lumpAt)), h)) * mix(1, 0.7, toe));
-    p.open = mix(0.55, 1, smooth(-0.05, radius * 3, h)) * mix(0.78, 1, smooth(-1, 0.2, rib));
+    tint(p, furrow, colour, ribbed ? smooth(-1, 0.3, rib) : 0.75); toward(p, low, k.lowMuch * (1 - smooth(0, k.lowHigh * (1 + 0.35 * sin(a * 2 + lumpAt)), h)));
+    const grown = joint ? 1 - smooth(joint * 0.9, joint * 0.9 + radius * 3.5, run) : 0; if (wood && grown) { const f = blend(wood, rgb(k.dye), k.dyed); toward(p, f, grown); }
+    p.open = (1 - 0.3 * grown * grown) * mix(0.6, 1, smooth(-0.05, radius * 3, h + toe * radius)) * (ribbed ? mix(0.86, 1, smooth(-1, 0.2, rib)) : 0.97);
   });
 }
 
 export type LeafShape = {
   from: V3; azimuth: number; /** Radians above level at its foot, and how far it arches over. */ rise: number; droop: number;
   length: number; /** half of it */ width: number; thick: number;
-  /** The two halves fold up from the middle rib (times the half width); the edge waves. */
+  /** Where it is broadest (0.6 low, 1.3 near its end), and how long a point it is drawn out to (0 round, 1 long). */
+  belly: number; point: number;
+  /** Radians its two halves stand up from the middle rib (1.4: still folded). The edge waves. */
   fold: number; wave: number; waves: number; swing: number;
   /** Radians it rolls over sideways from foot to tip. */
   roll: number;
-  /** Splits that run in from the edge: where along, side (-1, 1), how deep. */
-  splits: readonly (readonly [number, number, number])[];
-  colour: Rgb; heart: Rgb; under: Rgb; edge: Rgb; /** How far its edge and tip have turned to that colour, 0..1. */ dry: number;
+  colour: Rgb; heart: Rgb; under: Rgb; edge: Rgb; /** How far its tip and edge have turned to that colour, 0..1. */ dry: number;
   open: number; thin: number; phase: number;
 };
-/** One broad leaf: a thin blade on a short stalk, folded along its rib, waved and uneven at the edge, arching over. */
+/** One broad leaf: a thin blade on a short stalk, folded along its rib, waved at the edge, arching over. */
 export function leaf(g: Growth, s: LeafShape, fine: number) {
-  const da = cos(s.azimuth), db = sin(s.azimuth);
+  const da = cos(s.azimuth), db = sin(s.azimuth), up_ = sin(s.fold), flat = cos(s.fold), ending = mix(0.62, 1.15, s.point);
   rise[0] = s.rise; out[0] = up[0] = 0;
   for (let i = 1; i <= STEPS; i++) { const u = i / STEPS; rise[i] = s.rise - s.droop * pow(u, 1.5); const a = (rise[i] + rise[i - 1]) / 2; out[i] = out[i - 1] + (s.length / STEPS) * cos(a); up[i] = up[i - 1] + (s.length / STEPS) * sin(a); }
-  g.grid(cuts(s.length > 1.1 ? 30 : 22, fine, 6), cuts(s.length > 1.1 ? 20 : 16, fine, 6), true, SKIN.leaf, s.phase, (row, turn, p) => {
-    const u = 1 - pow(1 - row, 1.35), f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k, angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
+  g.grid(cuts(s.length > 1.6 ? 18 : 14, fine, 3), rim(12, fine), true, SKIN.leaf, s.phase, (row, turn, p) => {
+    const u = 1 - pow(1 - row, 1.3), f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k, angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     const c = cos(turn * TURN), lid = sin(turn * TURN), across = Math.sign(c) * pow(abs(c), 0.8), edge = abs(across), hand = across < 0 ? -1 : 1;
-    // the outline: a stalk, broadest before the middle, a long point; the two sides are not the same
-    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), mix(0.7, 1.2, smooth(0.45, 0.95, u))) * (1 + 0.05 * sin(u * 6 + s.swing * 2 + hand));
-    let wide = max(s.width * 0.055 * (1 - u), s.width * body * blade);
-    for (const [at, side, deep] of s.splits) if (side === hand) wide *= 1 - deep * exp(-(((u - at) / 0.055) ** 2)) * smooth(0.25, 0.8, edge);
-    const x = across * wide, rib = exp(-((across / 0.1) ** 2)), wavy = s.wave * s.width * pow(edge, 2.4) * blade * sin(s.waves * TURN * u + s.swing + hand * 1.3) * (1 - 0.6 * pow(u, 4));
+    // the outline: a stalk, broadest at the belly, a point; the two sides are not the same
+    const blade = smooth(0.05, 0.2, u), full = pow(sin(PI * pow(clamp((u - 0.05) / 0.95), s.belly)), mix(0.62, ending, smooth(0.45, 0.95, u))) * (1 + 0.05 * sin(u * 6 + s.swing * 2 + hand));
+    const wide = max(s.width * 0.06 * (1 - u), s.width * full * blade), rib = exp(-((across / 0.12) ** 2)), bent = Math.sqrt(across * across + 0.012) - 0.11;
     const thick = s.thick * mix(0.28, 1, 1 - edge) * mix(1, 0.4, u) * mix(2.2, 1, blade);
-    let y = s.fold * wide * pow(edge, 1.3) * (1 - 0.7 * u) + wavy + thick * 0.5 * lid; if (lid < 0) y -= s.thick * 1.5 * rib * (1 - 0.8 * u) * -lid;   // the rib stands out below
+    const x = across * wide * mix(1, flat, blade); let y = bent * wide * up_ * (1 - 0.35 * u) + s.wave * s.width * pow(edge, 2.4) * blade * sin(s.waves * TURN * u + s.swing + hand * 1.3) * (1 - pow(u, 4)) + thick * 0.5 * lid; if (lid < 0) y -= s.thick * 1.4 * rib * (1 - 0.8 * u) * -lid;   // the rib stands out below
     const r = s.roll * u, X = x * cos(r) - y * sin(r), Y = x * sin(r) + y * cos(r), m = o - Y * sin(angle);
     p.x = s.from[0] + da * m - db * X; p.y = s.from[1] + h + Y * cos(angle); p.z = s.from[2] + db * m + da * X;
-    p.along = u * s.length; p.across = x; p.upper = lid >= 0 ? 1 : 0;
+    p.along = u * s.length; p.across = across * wide; p.upper = lid >= 0 ? 1 : 0;
     tint(p, s.heart, s.colour, smooth(0.02, 0.45, u + 0.35 * edge * blade)); if (lid < 0) toward(p, s.under, 0.6);
-    // it turns from the tip and from places along the edge, never as an even rim
-    toward(p, s.edge, clamp(s.dry * (smooth(0.5, 1.02, u) * 0.85 + 0.6 * smooth(0.55, 1, edge) * smooth(-0.4, 0.9, sin(u * 5 + s.swing * 3 + hand)))));
-    p.open = s.open * mix(0.6, 1, smooth(0, 0.5, u)) * (lid < 0 ? 0.8 : 1); p.thin = s.thin * (1 - 0.75 * rib) * smooth(0.06, 0.22, u);
+    // it turns at the tip, and thinly along the edge in places
+    toward(p, s.edge, clamp(s.dry * (0.75 * smooth(0.78, 1.02, u) + 0.4 * smooth(0.82, 1, edge) * smooth(0, 0.9, sin(u * 5 + s.swing * 3 + hand)))));
+    p.open = s.open * mix(0.6, 1, smooth(0, 0.5, u)) * (lid < 0 ? 0.85 : 1); p.thin = s.thin * (1 - 0.75 * rib) * smooth(0.06, 0.22, u);
   });
 }
 
 export type CrownLook = {
   /** Fewest and most leaves on a crown a metre across; a wider one carries more. */
   leaves: readonly [number, number];
-  /** Half width and thickness, times the length. */
-  width: number; thick: number;
-  /** Radians above level: the lowest leaves, and those at the heart; how far they arch over. */
-  low: number; high: number; droop: number;
-  fold: number; wave: number; /** Chance of a split at each of four places of a leaf. */ split: number;
-  /** How different their colours are, 0..1; chance of an old leaf. */
-  mixed: number; old: number;
+  /** Shortest and longest leaf, times the crown's radius; half width and thickness, times the leaf's length. */
+  long: readonly [number, number]; width: readonly [number, number]; thick: number;
+  /** How far the rim of the umbrella hangs below its middle, times its published half height; how far a leaf arches over. */
+  dome: number; droop: number;
+  fold: number; wave: number;
+  /** Chance of a leaf that is still half folded, and of an old one. */
+  young: number; old: number;
+  /** How different their colours are, 0..1. */
+  mixed: number;
+  /** How fine the finest level is, 0..1: less for a crown that nobody comes near. */
+  fine: number;
   edge: string; under: string; heart: string; dry: string;
   thin: number;
 };
-export const CROWN: CrownLook = { leaves: [11, 15], width: 0.29, thick: 0.06, low: 0.0, high: 0.6, droop: 0.95, fold: 0.42, wave: 0.07, split: 0.02, mixed: 0.5, old: 0.08, edge: '#c07682', under: '#aebb9a', heart: '#bccaa8', dry: '#8f7350', thin: 0.95 };
-const OLIVE: Rgb = rgb('#93a87c'), DEEP: Rgb = rgb('#5f8a78');
+export const CROWN: CrownLook = { fine: 1, leaves: [23, 29], long: [0.34, 0.66], width: [0.33, 0.47], thick: 0.05, dome: 0.7, droop: 0.5, fold: 0.3, wave: 0.07, young: 0.14, old: 0.06, mixed: 0.35, edge: '#c9808a', under: '#b4c4a2', heart: '#c3d0ae', dry: '#a08a5e', thin: 0.95 };
+const OLIVE: Rgb = rgb('#9fb07f'), DEEP: Rgb = rgb('#6d977c');
 
-/** Leaves over leaves round the end of a stem, in the room of a published cap: long and hanging below, young and upright at
- *  the heart. The light comes through between and through them. */
-export function crown(g: Growth, { at, radius, half, colour, out: away }: { at: V3; radius: number; half: number; colour: Rgb; /** The plant's middle to this crown, level. */ out: readonly [number, number] }, k: CrownLook, d: Dice, fine: number) {
-  const n = round(d.between(k.leaves[0], k.leaves[1]) * mix(0.8, 1.6, smooth(0.4, 2.4, radius))), turn = d() * TURN, far = hypot(away[0], away[1]), lean = far > radius * 0.25 ? d.between(0.12, 0.34) : d.between(0, 0.1), to = Math.atan2(away[1], away[0]) + d.between(-0.5, 0.5);
-  const heart = rgb(k.heart), under = rgb(k.under), edge = rgb(k.edge), dry = rgb(k.dry), shade = d();
-  // the knot the stalks come from
-  g.grid(cuts(8, fine, 4), cuts(12, fine, 6), true, SKIN.stem, 0.5, (u, v, p) => {
-    const a = -v * TURN, w = radius * 0.1 * sin(PI * pow(u, 0.7)) * (1 + 0.12 * cos(a * 5)); p.x = at[0] + cos(a) * w; p.z = at[2] + sin(a) * w; p.y = at[1] + half * mix(0.35, -0.95, u);
-    p.along = u * half; p.across = a * w; p.thin = 0; p.upper = 0.5; p.open = 0.5; tint(p, heart, colour, u);
-  });
+/** An umbrella of leaves in the room of a published cap: as wide, flat above. Spokes spread from the stem's end, and the
+ *  leaves sit along them, so that their tips are spread evenly over the whole cap; sizes, ages and tilts differ. */
+export function crown(g: Growth, { at, radius: R, half: H, colour }: { at: V3; radius: number; half: number; colour: Rgb }, k: CrownLook, d: Dice, fine: number) {
+  const n = round(d.between(k.leaves[0], k.leaves[1]) * mix(0.8, 2.3, smooth(0.5, 3, R))), turn = d() * TURN, spokes = round(5 + R * 1.3), tilt = d.between(0, 0.1), to = d() * TURN;
+  const heart = rgb(k.heart), under = rgb(k.under), edge = rgb(k.edge), dry = rgb(k.dry), shade = d(), hub = at[1] - H * 0.8;
+  /** How high the umbrella's skin is, this far out, on this side. */
+  const skin = (x: number, z: number) => { const q = hypot(x, z) / R; return at[1] + H * (0.5 - k.dome * q * q * q) + tilt * (x * cos(to) + z * sin(to)); };
+  const lines = Array.from({ length: spokes }, (_, i) => { const c = d.fork(`s${i}`), a = turn + ((i + c.between(-0.22, 0.22)) * TURN) / spokes; return { a, bend: c.between(-0.35, 0.35), reach: R * c.between(0.5, 0.7), c }; });
+  /** A point of a spoke: it leaves the stem steeply and flattens out under the leaves. */
+  const along = (l: (typeof lines)[number], far: number): V3 => { const t = clamp(far / l.reach), a = l.a + l.bend * t * t, x = cos(a) * far, z = sin(a) * far; return [at[0] + x, mix(hub, skin(x, z) - H * 0.35, pow(t, 0.62)), at[2] + z]; };
+  for (const l of lines) stem(g, { path: [0, 0.2, 0.45, 0.72, 1].map((t) => along(l, l.reach * t)), radius: max(0.008, R * 0.017), colour: blend(colour, heart, 0.5), laid: true }, { ...STEM, ribs: 3, knots: 0.2, taper: 0.4 }, l.c.fork('grow'), fine, 0.5);
   for (let i = 0; i < n; i++) {
-    const c = d.fork(i), t = i / max(1, n - 1), azimuth = turn + i * GOLDEN + c.between(-0.25, 0.25), aged = t < 0.45 && c() < k.old, long = radius * mix(1.12, 0.5, pow(t, 1.4)) * c.between(0.8, 1.08);
-    const own = blend(blend(colour, OLIVE, k.mixed * c() * 0.7), DEEP, k.mixed * 0.7 * c() * mix(0.4, 1, shade)), young = blend(own, heart, 0.55 * t), splits: [number, number, number][] = [];
-    for (let j = 0; j < 4; j++) { const where = c.between(0.3, 0.85), side = c() < 0.5 ? -1 : 1, deep = c.between(0.2, 0.55); if (c() < k.split * (aged ? 2 : 1)) splits.push([where, side, deep]); }
+    const c = d.fork(i), q = Math.sqrt((i + 0.6) / n), a = turn + i * GOLDEN + c.between(-0.2, 0.2), tipX = cos(a) * R * q, tipZ = sin(a) * R * q, isYoung = q < 0.92 && c() < k.young, aged = !isYoung && c() < k.old;
+    const l = lines.reduce((x, y) => (abs(sin((x.a - a) / 2)) < abs(sin((y.a - a) / 2)) ? x : y)), sizes = pow(c(), 1.3), wants = R * mix(1, 0.72, smooth(0.9, 2.4, R)) * mix(k.long[0], k.long[1], sizes) * (isYoung ? 0.75 : 1), from = along(l, clamp(R * q - wants, 0.05 * R, l.reach));
+    const dx = at[0] + tipX - from[0], dz = at[2] + tipZ - from[2], level = max(hypot(dx, dz), wants * 0.75), lower = c() < 0.3 ? H * c.between(0.25, 0.6) : 0, climb = skin(tipX, tipZ) - lower - from[1], droop = k.droop * c.between(0.5, 1.5) * mix(0.7, 1.2, q) + (aged ? 0.5 : 0);
+    const own = blend(blend(colour, OLIVE, k.mixed * c()), DEEP, k.mixed * c() * mix(0.4, 1, shade)), light = blend(own, heart, isYoung ? 0.6 : 0.25 * c()), long = hypot(level, climb) * c.between(0.95, 1.1);
     leaf(g, {
-      from: [at[0] + cos(azimuth) * radius * 0.04, at[1] + half * mix(-0.35, 0.3, t), at[2] + sin(azimuth) * radius * 0.04], azimuth,
-      rise: mix(k.low, k.high, pow(t, 1.25)) + 0.35 + c.between(-0.16, 0.16) - lean * cos(azimuth - to) - (aged ? 0.3 : 0), droop: k.droop * mix(1, 0.7, t) * c.between(0.75, 1.35) + (aged ? 0.3 : 0),
-      length: long, width: long * k.width * c.between(0.84, 1.16), thick: max(0.006, long * k.thick), fold: k.fold * c.between(0.4, 1.5) * (aged ? 1.8 : 1), wave: k.wave * c.between(0.5, 1.5), waves: c.between(1.4, 2.8), swing: c() * TURN, roll: c.between(-0.45, 0.45), splits,
-      colour: aged ? blend(own, dry, 0.65) : young, heart: blend(heart, own, 0.3), under: blend(under, own, 0.45), edge, dry: aged ? 1 : c.between(0.25, 0.95), open: mix(0.72, 1, t), thin: k.thin, phase: c(),
+      from, azimuth: Math.atan2(dz, dx), rise: Math.atan2(climb, level) + droop * 0.42 + (isYoung ? c.between(0.35, 0.8) : c.between(-0.12, 0.16)), droop: isYoung ? droop * 0.4 : droop,
+      length: long, width: long * mix(k.width[0], k.width[1], c()) * mix(1.15, 0.92, sizes), thick: max(0.005, long * k.thick), belly: c.between(0.68, 1.15), point: c(), fold: isYoung ? c.between(0.9, 1.35) : k.fold * c.between(0.2, 1.7), wave: k.wave * c.between(0.5, 1.6), waves: c.between(1.2, 2.6), swing: c() * TURN, roll: c.between(-0.4, 0.4),
+      colour: aged ? blend(own, dry, 0.6) : light, heart: blend(heart, own, 0.4), under: blend(under, own, 0.45), edge: aged ? dry : edge, dry: aged ? 1 : c.between(0, 0.85), open: lower ? 0.72 : 1, thin: k.thin, phase: c(),
     }, fine);
   }
 }

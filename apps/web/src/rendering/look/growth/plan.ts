@@ -2,7 +2,7 @@
 // as what; no rule, no change. Pure: a kind's published arguments in, geometries out.
 import * as THREE from 'three';
 import { lookMatches } from '../groups/subjects.ts';
-import { BUD, bud, CROWN, crown as leaves, leaf, ROSETTE, rosette, STEM, stem, type BudLook, type CrownLook, type RosetteLook, type StemLook, type V3 } from './forms.ts';
+import { BUD, bud, CROWN, crown as leaves, leaf, ROSETTE, rosette, STEM, stem, stemStrays, type BudLook, type CrownLook, type RosetteLook, type StemLook, type StemShape, type V3 } from './forms.ts';
 import { blend, dice, Growth, rgb, type Dice, type Rgb } from './sheet.ts';
 
 /** Which published shapes a rule is for: the first rule that fits one takes it. */
@@ -17,6 +17,8 @@ export type GrownKind = {
   of: string;
   /** The parts of its drawing that are replaced, by material class as the page names them ('kit:ceramic:0*'). Others stay. */
   part: string;
+  /** Parts that are balls (a lamp among the petals): drawn with a round outline, in their own material. */
+  round?: string;
   /** How many different plants are grown; each placed one is one of them, by its id. */
   variants: number;
   /** Degrees it may lean. */
@@ -57,32 +59,28 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
   const mine = shapes.map((s) => ({ s, rule: lookMatches([kind.part], { name: partOf(s) } as THREE.Material, null) ? ruleFor(s, kind.rules) : null })), taken = new Set<Shape>();
   const moved = (at: V3, c: Dice, k = 1): V3 => [at[0] + c.between(-1, 1) * kind.stray * k, at[1], at[2] + c.between(-1, 1) * kind.stray * k];
   const put = (to: Group, size: number, share: number, job: Job) => { to.error = Math.max(to.error, size * share); to.jobs.push(job); };
-  const lines = layLines(mine, d), caps = mine.filter((m) => m.rule?.as === 'crown').map((m) => m.s);
-  /** A root from a stem's foot: over the ground, winding, and down into it. */
-  const root = (path: readonly V3[], r: number, colour: Rgb, k: StemLook, c: Dice, n: number) => {
-    const [x, , z] = path[0], away = Math.atan2(path[0][2] - path[1][2], path[0][0] - path[1][0]) + (n - (k.roots - 1) / 2) * 1.1 + c.between(-0.45, 0.45), long = r * c.between(5, 11), thick = r * c.between(0.36, 0.6), bend = c.between(-0.7, 0.7);
-    const line = [0, 0.3, 0.55, 0.8, 1].map((t, at): V3 => { const a = away + bend * t + c.between(-0.12, 0.12); return [x + Math.cos(a) * long * t, thick * [0.9, 0.35, 0, -0.3, -1.2][at], z + Math.sin(a) * long * t]; });
-    put(stems, thick, 0.01, (g, fine) => stem(g, { path: line, radius: thick, colour: colour, laid: true, born: 1.9 }, { ...k, ribs: 4, taper: 0.2, uneven: 0.16 }, c.fork('grow'), fine, 0));
-  };
+  const lines = layLines(mine, d), caps = mine.filter((m) => m.rule?.as === 'crown').map((m) => m.s), crownRule = kind.rules.find((q) => q.as === 'crown');
+  const long = (path: readonly V3[]) => path.reduce((sum, p, n) => (n ? sum + Math.hypot(p[0] - path[n - 1][0], p[1] - path[n - 1][1], p[2] - path[n - 1][2]) : 0), 0);
+  const rod = (shape: StemShape, k: StemLook, c: Dice, phase: number) => put(stems, 1, stemStrays(shape.radius, long(shape.path)), (g, fine) => stem(g, shape, k, c.fork('grow'), fine, phase));
   /** A side shoot with a leaf or two. */
   const twig = (path: readonly V3[], r: number, colour: Rgb, k: StemLook, c: Dice) => {
     if (c() < 0.3) return;   // not every one
-    const curve = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))), p = curve.getPointAt(c.between(0.3, 0.8)), a = c() * Math.PI * 2, long = r * c.between(5, 10), thick = r * c.between(0.2, 0.3), dx = Math.cos(a), dz = Math.sin(a);
+    const curve = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))), t = c.between(0.3, 0.8), p = curve.getPointAt(t), a = c() * Math.PI * 2, long = r * c.between(5, 10), thick = r * c.between(0.2, 0.3), dx = Math.cos(a), dz = Math.sin(a);
     if (p.y < 5 * r) return;   // none on what runs along the ground
     const line: V3[] = [[p.x, p.y, p.z], [p.x + dx * long * 0.55, p.y + long * 0.2, p.z + dz * long * 0.55], [p.x + dx * long, p.y + long * c.between(0.5, 0.9), p.z + dz * long]], length = Math.min(0.75, r * c.between(6, 10));
-    put(stems, thick, 0.01, (g, fine) => stem(g, { path: line, radius: thick, colour, laid: true, born: 1.7 }, { ...k, ribs: 3 }, c.fork('grow'), fine, c.fork('sway')()));
-    const cap = caps[0], own = blend(rgb(cap?.color ?? '#86a271'), colour, 0.3), look = CROWN, e = c.fork('leaf');
+    rod({ path: line, radius: thick, colour, laid: true, joint: thickAt(r, k.taper, t) }, { ...k, ribs: 3 }, c, c.fork('sway')());
+    const cap = caps[0], own = rgb(cap?.color ?? '#a3bd8e'), look = { ...CROWN, ...crownRule }, e = c.fork('leaf');
     for (let n = 0, many = e() < 0.5 ? 1 : 2; n < many; n++) {
-      const s = { from: line[2], azimuth: a + (n ? 2.4 : 0) + e.between(-0.5, 0.5), rise: e.between(0.2, 0.8), droop: e.between(0.9, 1.6), length: length * (n ? 0.7 : 1), width: length * 0.27, thick: Math.max(0.006, length * look.thick), fold: e.between(0.3, 0.6), wave: look.wave, waves: 2, swing: e() * 6.28, roll: e.between(-0.4, 0.4), splits: [], colour: own, heart: blend(own, rgb(look.heart), 0.5), under: rgb(look.under), edge: rgb(look.edge), dry: e.between(0, 0.8), open: 1, thin: look.thin, phase: e() };
-      put(crown, length, 0.0008, (g, fine) => leaf(g, s, fine));
+      const s = { from: line[2], azimuth: a + (n ? 2.4 : 0) + e.between(-0.5, 0.5), rise: e.between(0.2, 0.8), droop: e.between(0.8, 1.4), length: length * (n ? 0.7 : 1), width: length * e.between(0.27, 0.36), thick: Math.max(0.005, length * look.thick), belly: e.between(0.7, 1.05), point: e(), fold: e.between(0.2, 0.6), wave: look.wave, waves: 2, swing: e() * 6.28, roll: e.between(-0.4, 0.4), colour: own, heart: blend(own, rgb(look.heart), 0.5), under: blend(rgb(look.under), own, 0.45), edge: rgb(look.edge), dry: e.between(0, 0.8), open: 1, thin: look.thin, phase: e() };
+      put(crown, length, 0.0014, (g, fine) => leaf(g, s, fine));
     }
   };
   /** Strands that climb a turned body, each its own way; alone they are a tangle that stands in for it. */
   const strands = (at: V3, y0: number, y1: number, widths: (y: number) => number, usual: number, colour: Rgb, k: StemLook, c: Dice, alone: boolean) => {
     for (let n = 0; n < k.strands; n++) {
-      const e = c.fork(n), a0 = ((n + e.between(-0.3, 0.3)) / k.strands) * Math.PI * 2, wind = e.between(-1.6, 1.6), up = y0 + (y1 - y0) * (alone ? e.between(0.75, 1.35) : e.between(0.7, 1.12)), thick = usual * (alone ? e.between(0.24, 0.42) : e.between(0.08, 0.17)), inner = e.between(0.25, 0.7);
+      const e = c.fork(n), a0 = ((n + e.between(-0.3, 0.3)) / k.strands) * Math.PI * 2, wind = e.between(-1.6, 1.6), up = y0 + (y1 - y0) * (alone ? e.between(0.75, 1.35) : e.between(0.7, 1.12)), thick = usual * (alone ? e.between(0.24, 0.42) : e.between(0.1, 0.2)), inner = e.between(0.25, 0.7);
       const line = Array.from({ length: 6 }, (_, i): V3 => { const t = i / 5, y = y0 + (up - y0) * t, a = a0 + wind * t + e.between(-0.14, 0.14), w = widths(Math.min(y, y1)) * (alone ? 1.15 - (1.15 - inner) * t : 1.0) + (i === 0 ? thick * 1.5 : 0); return [at[0] + Math.cos(a) * w, i === 0 ? Math.max(0, y0) + thick * 0.4 : y, at[2] + Math.sin(a) * w]; });
-      put(stems, thick, 0.008, (g, fine) => stem(g, { path: line, radius: thick, colour: blend(colour, rgb(k.furrow), e() * 0.7) }, { ...k, taper: 0.3, ribs: 4, toes: 3 }, e.fork('grow'), fine, 0));
+      rod({ path: line, radius: thick, colour }, { ...k, taper: 0.3, ribs: 4, toes: 3, foot: Math.min(k.foot, 2.5), dyed: k.dyed * e.between(0.7, 1.15) }, e, 0);
     }
   };
   mine.forEach(({ s, rule }, i) => {
@@ -93,20 +91,20 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       const ring = mine.filter((o) => o.s !== s && !o.s.glow && o.s.kind === s.kind && Math.hypot(o.s.at[0] - s.at[0], o.s.at[2] - s.at[2]) < 1e-3).map((o) => o.s); for (const o of ring) taken.add(o);
       const reach = (o: Shape) => (o.radial?.r ?? 0) + (o.r ?? 0) * (o.radial ? 0.95 : 1), top = Math.max(...[s, ...ring].map((o) => o.at[1] + (o.r ?? 0) * (o.radial ? 0.5 : 1)));
       const radius = reach(s) * sizes, height = top, inner = ring.find((o) => o.radial), k = { ...ROSETTE, ...rule }, at = moved([s.at[0], 0, s.at[2]], c.fork('at'));
-      put(crown, radius, 0.0012, (g, fine) => rosette(g, { at, radius, height, outer: colour, inner: rgb((inner ?? s).color ?? '#ffffff') }, k, c.fork('grow'), fine));
+      put(crown, radius, 0.0016, (g, fine) => rosette(g, { at, radius, height, outer: colour, inner: rgb((inner ?? s).color ?? '#ffffff') }, k, c.fork('grow'), fine));
     } else if (rule.as === 'bud') {
       const span: V3 | null = s.from && s.to ? [(s.from[0] + s.to[0]) / 2, (s.from[1] + s.to[1]) / 2, (s.from[2] + s.to[2]) / 2] : null, k = { ...BUD, ...rule };
       const flat = s.scale ?? [1, 1, 1], radius = r * flat[0], height = ((s.h ?? 0) + 2 * r) * flat[1];
-      put(stems, radius, 0.004, (g, fine) => bud(g, { at: span ?? s.at, radius, height, colour }, k, c.fork('grow'), fine));
+      put(stems, radius, 0.006, (g, fine) => bud(g, { at: span ?? s.at, radius, height, colour }, k, c.fork('grow'), fine));
     } else if (rule.as === 'crown') {
-      const [sx, sy] = s.scale ?? [1, 1, 1], k = { ...CROWN, ...rule }, radius = r * sx * c.between(1 - kind.size, 1 + kind.size * 0.4), half = r * sy, at = moved(s.at, c.fork('at'), 0.6);
-      put(crown, radius, 0.0008, (g, fine) => leaves(g, { at, radius, half, colour, out: [s.at[0], s.at[2]] }, k, c.fork('grow'), fine));
+      const [sx, sy] = s.scale ?? [1, 1, 1], k = { ...CROWN, ...rule }, radius = r * sx * c.between(0.97, 1.05), half = r * sy, at = moved(s.at, c.fork('at'), 0.6);
+      put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, colour }, k, c.fork('grow'), fine * k.fine));
     } else {
-      const k = { ...STEM, ...rule }, path = lines.get(s);
-      if (path) {
+      const k = { ...STEM, ...rule }, laid = lines.get(s);
+      if (laid) {
+        const { path, joint, wood } = laid;
         const phase = c(), top = path[path.length - 1], collar = caps.some((o) => Math.hypot(o.at[0] - top[0], o.at[2] - top[2]) < (o.r ?? 1) * 0.35 && Math.abs(o.at[1] - top[1]) < (o.r ?? 1)) ? 0.25 : 0;
-        put(stems, r, 0.006, (g, fine) => stem(g, { path, radius: r, colour, collar, born: s.from ? 0.55 : 1 }, k, c.fork('grow'), fine, phase));
-        if (path[0][1] < r * 2 && path[path.length - 1][1] > r * 6) for (let n = 0; n < k.roots; n++) root(path, r, colour, k, c.fork(`root${n}`), n);
+        rod({ path, radius: r, colour, collar, joint, wood }, k, c, phase);
         if (path.length > 2) for (let n = 0; n < k.twigs; n++) twig(path, r, colour, k, c.fork(`twig${n}`));
         return;
       }
@@ -115,7 +113,7 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
       const y0 = s.at[1] + outline[0][1], y1 = s.at[1] + outline[outline.length - 1][1], line = Array.from({ length: 7 }, (_, n): V3 => [s.at[0], y0 + ((y1 - y0) * n) / 6 - (n === 0 && y0 < 0.1 ? 0.4 * r : 0), s.at[2]]);
       const widest = Math.max(...outline.map(([w]) => w)), usual = outline.map(([w]) => w).sort((a, b) => a - b)[outline.length >> 1], points = outline.filter(([w], n) => w > 0 || n > 0);
       const widths = (y: number) => { const h = y - s.at[1]; if (h <= points[0][1]) return points[0][0]; for (let n = 1; n < points.length; n++) if (h <= points[n][1]) { const [w0, h0] = points[n - 1], [w1, h1] = points[n], t = (h - h0) / (h1 - h0 || 1), e = t * t * (3 - 2 * t); return w0 + (w1 - w0) * e; } return points[points.length - 1][0]; };
-      if (rule.as === 'trunk') put(stems, widest, 0.004, (g, fine) => stem(g, { path: line, radius: usual, colour, widths }, k, c.fork('grow'), fine, 0.5));
+      if (rule.as === 'trunk') put(stems, usual, 0.0025, (g, fine) => stem(g, { path: line, radius: usual, colour, widths }, k, c.fork('grow'), fine, 0.5));
       strands(s.at, y0, y1, widths, usual, colour, k, c.fork('strands'), rule.as === 'tangle');
     }
   });
@@ -124,47 +122,71 @@ export function plan(shapes: readonly Shape[], kind: GrownKind, variant: number)
   if (tops.length) {
     const c = d.fork('extra'), k = { ...CROWN, ...tops[0].rule }, n = Math.round((k.extra ?? 0) * c.between(0.6, 1.4));
     for (let i = 0; i < n; i++) {
-      const a = tops[Math.floor(c() * tops.length)].s, b = tops[Math.floor(c() * tops.length)].s, e = c.fork(i), radius = Math.min(a.r ?? 1, b.r ?? 1) * 0.55 * e.between(0.7, 1.3), half = radius * 0.3, t = e.between(0.25, 0.75);
+      const a = tops[Math.floor(c() * tops.length)].s, b = tops[Math.floor(c() * tops.length)].s, e = c.fork(i), radius = Math.min(a.r ?? 1, b.r ?? 1) * 0.55 * e.between(0.7, 1.3), half = radius * 0.32, t = e.between(0.25, 0.75);
       const at: V3 = [a.at[0] + (b.at[0] - a.at[0]) * t, Math.min(a.at[1], b.at[1]) - half * e.between(0.6, 1.8), a.at[2] + (b.at[2] - a.at[2]) * t];
-      put(crown, radius, 0.0008, (g, fine) => leaves(g, { at, radius, half, colour: blend(rgb(a.color ?? '#ffffff'), rgb(b.color ?? '#ffffff'), e()), out: [at[0], at[2]] }, k, e.fork('grow'), fine));
+      put(crown, radius, 0.0006 / k.fine ** 2, (g, fine) => leaves(g, { at, radius, half, colour: blend(rgb(a.color ?? '#ffffff'), rgb(b.color ?? '#ffffff'), e()) }, k, e.fork('grow'), fine * k.fine));
     }
   }
   return [crown, stems].filter((g) => g.jobs.length);
 }
 const blendAt = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
+/** A stem's radius `u` of its length up, without its swellings. */
+const thickAt = (r: number, taper: number, u: number) => r * (1.04 + (taper - 1.04) * u * u * (3 - 2 * u));
 /** The line each stem follows: the published one, wandering a little. One that ends close under a crown goes on to its middle;
  *  a straight one is a branch, and starts inside the stem it stands nearest to. */
-function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dice): Map<Shape, V3[]> {
-  const out = new Map<Shape, V3[]>(), trunks: THREE.CatmullRomCurve3[] = [], of = (as: GrowthRule['as']) => mine.filter((m) => m.rule?.as === as).map((m) => m.s), pads = of('crown'), buds = of('bud');
+function layLines(mine: readonly { s: Shape; rule: GrowthRule | null }[], d: Dice): Map<Shape, { path: V3[]; /** how thick the stem is that it grows out of, there (0: none) */ joint: number; wood?: Rgb }> {
+  const out: ReturnType<typeof layLines> = new Map(), trunks: { curve: THREE.CatmullRomCurve3; r: number; taper: number; colour: Rgb }[] = [], of = (as: GrowthRule['as']) => mine.filter((m) => m.rule?.as === as).map((m) => m.s), pads = of('crown'), buds = of('bud');
   /** The bud a stem ends at. */ const budAt = (p: V3) => buds.find((b) => Math.hypot(b.at[0] - p[0], b.at[1] - p[1], b.at[2] - p[2]) < (b.r ?? 0) * 3);
   /** The end goes on into the bud's collar. */ const into = (b: Shape): V3 => [b.at[0], b.at[1] - ((b.h ?? 0) / 2 + (b.r ?? 0)) * (b.scale?.[1] ?? 1) * 0.8, b.at[2]];
-  /** Corners cut twice: no kink in the curve through them. */
-  const eased = (line: readonly V3[]): V3[] => { let l = [...line]; for (let pass = 0; pass < 2 && l.length > 2; pass++) l = l.flatMap((p, n) => n === 0 || n === l.length - 1 ? [p] : [blendAt(p, l[n - 1], n === 1 ? 0.4 : 0.25), blendAt(p, l[n + 1], n === l.length - 2 ? 0.4 : 0.25)]); return l; };
+  /** Points that crowd together (a line may even turn back on itself) made one; corners cut twice: no kink in the curve through them. */
+  const eased = (line: readonly V3[], r: number): V3[] => {
+    let l = [line[0]]; for (let n = 1; n < line.length; n++) { const p = line[n], q = l[l.length - 1], near = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 4.5 * r; if (!near) l.push(p); else if (n === line.length - 1) { if (l.length > 1) l.pop(); l.push(p); } else if (l.length > 1) l[l.length - 1] = blendAt(p, q, 0.5); }
+    for (let pass = 0; pass < 2 && l.length > 2; pass++) l = l.flatMap((p, n) => n === 0 || n === l.length - 1 ? [p] : [blendAt(p, l[n - 1], n === 1 ? 0.4 : 0.25), blendAt(p, l[n + 1], n === l.length - 2 ? 0.4 : 0.25)]);
+    return l;
+  };
   mine.forEach(({ s, rule }, i) => {
     if (!rule || !s.path || s.path.length < 2 || (rule.as !== 'stem')) return;
     const c = d.fork(`line${i}`), r = s.r ?? 0.05, stray = (rule.wander ?? STEM.wander) * r, last = s.path.length - 1;
     const line = s.path.map(([x, y, z], n): V3 => { const k = n === 0 || n === last ? 0 : stray; return [x + s.at[0] + c.between(-k, k), y + s.at[1] + c.between(-k, k) * 0.4, z + s.at[2] + c.between(-k, k)]; }), end = line[last];
     let over: Shape | null = null, near = 1.05; const bud = budAt(end); if (bud) line[last] = into(bud);
     if (!bud) for (const p of pads) { const far = Math.hypot(p.at[0] - end[0], p.at[2] - end[2]) / (p.r ?? 1); if (far < near && p.at[1] > line[Math.max(0, last - 2)][1] && Math.abs(p.at[1] - end[1]) < (p.r ?? 1)) { near = far; over = p; } }
-    if (over) { const from = line[last - 1]; line[last] = [mixed(over.at[0], end[0], 0.06), over.at[1] - (over.r ?? 1) * (over.scale?.[1] ?? 1) * 0.25, mixed(over.at[2], end[2], 0.06)]; if (last > 2) line[last - 1] = blendAt(from, blendAt(line[last - 2], line[last], 0.62), 0.7); }   // no elbow: it sweeps up into the crown
-    const path = eased(line); out.set(s, path); trunks.push(new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))));
+    if (over) { const from = line[last - 1]; line[last] = [mixed(over.at[0], end[0], 0.06), over.at[1] - (over.r ?? 1) * (over.scale?.[1] ?? 1) * 0.72, mixed(over.at[2], end[2], 0.06)]; if (last > 2) line[last - 1] = blendAt(from, blendAt(line[last - 2], line[last], 0.62), 0.7); }   // no elbow: it sweeps up into the crown
+    // a root that comes out of the foot of a trunk and runs along the ground begins well inside it
+    if (end[1] < r && line[0][1] > 1.5 * r) { const [a, b] = line, f = (5 * r) / (Math.hypot(b[0] - a[0], b[2] - a[2]) || 1); line.unshift([a[0] + (a[0] - b[0]) * f, a[1] + 2.5 * r, a[2] + (a[2] - b[2]) * f]); }
+    const path = eased(line, r); out.set(s, { path, joint: 0 }); trunks.push({ curve: new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p))), r, taper: rule.taper ?? STEM.taper, colour: rgb(s.color ?? '#ffffff') });
   });
   mine.forEach(({ s, rule }, i) => {
     if (!rule || !s.from || !s.to || (rule.as !== 'stem')) return;
-    const c = d.fork(`branch${i}`), start = new THREE.Vector3(...s.from), end = new THREE.Vector3(...s.to), best = new THREE.Vector3(), p = new THREE.Vector3(); let least = Infinity;
-    for (const t of trunks) for (let n = 0; n <= 60; n++) { const e = t.getPoint(n / 60, p).distanceTo(start); if (e < least && p.y < end.y - 0.1) { least = e; best.copy(p); } }
-    if (least < start.distanceTo(end) * 1.5) start.copy(best); const bud = budAt(s.to); if (bud) end.set(...into(bud));
+    const c = d.fork(`branch${i}`), start = new THREE.Vector3(...s.from), end = new THREE.Vector3(...s.to), best = new THREE.Vector3(), p = new THREE.Vector3(); let least = Infinity, joint = 0, wood: Rgb | undefined;
+    for (const t of trunks) for (let n = 0; n <= 60; n++) { const e = t.curve.getPoint(n / 60, p).distanceTo(start); if (e < least && p.y < end.y - 0.1) { least = e; best.copy(p); joint = thickAt(t.r, t.taper, n / 60); wood = t.colour; } }
+    if (least < start.distanceTo(end) * 1.5) start.copy(best); else joint = 0; const bud = budAt(s.to); if (bud) end.set(...into(bud));
     // it leaves the stem outward and turns up
     const knee = start.clone().lerp(end, 0.5); knee.y -= start.distanceTo(end) * c.between(0.06, 0.16);
-    out.set(s, eased([start, knee, end].map((q): V3 => [q.x, q.y, q.z])));
+    out.set(s, { path: eased([start, knee, end].map((q): V3 => [q.x, q.y, q.z]), 0), joint, wood });
   });
   return out;
 }
 const mixed = (a: number, b: number, t: number) => a + (b - a) * t;
 
+/** The balls of a part as round ones; `like` is the published shape, whose one colour they keep. Null: it has none. */
+export function balls(shapes: readonly Shape[], part: string, like: THREE.BufferGeometry): THREE.BufferGeometry | null {
+  const all = shapes.filter((s) => s.kind === 'sphere' && !s.radial && lookMatches([part], { name: partOf(s) } as THREE.Material, null)); if (!all.length) return null;
+  const own = like.getAttribute('color') as THREE.BufferAttribute | undefined, place: number[] = [], normal: number[] = [], color: number[] = [], index: number[] = [], v = new THREE.Vector3();
+  for (const s of all) {
+    const g = new THREE.SphereGeometry(1, 20, 12), p = g.attributes.position, first = place.length / 3, [x, y, z] = s.scale ?? [1, 1, 1], r = s.r ?? 0.5;
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); place.push(s.at[0] + v.x * r * x, s.at[1] + v.y * r * y, s.at[2] + v.z * r * z); v.set(v.x / x, v.y / y, v.z / z).normalize(); normal.push(v.x, v.y, v.z); if (own) for (let k = 0; k < own.itemSize; k++) color.push(own.getComponent(0, k)); }
+    for (const i of g.index!.array) index.push(first + i);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(place, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3)); if (own) g.setAttribute('color', new THREE.Float32BufferAttribute(color, own.itemSize)); g.setIndex(index);
+  return g;
+}
+/** Metres that hold every plant of a kind: its places are kept as fractions of it (sheet.ts). */
+export const unitOf = (shapes: readonly Shape[]) => 1.4 * Math.max(0.5, ...shapes.map((s) => { const r = (s.r ?? 0) * Math.max(...(s.scale ?? [1])) + (s.radial?.r ?? 0), h = (s.h ?? 0) / 2, far = (p: readonly number[], more: number) => Math.max(...p.map((x) => Math.abs(x) + more)); return Math.max(far(s.at, r + h), ...(s.path ?? []).map((p) => far(p, r) + Math.max(...s.at.map(Math.abs))), ...(s.profile ?? []).map((p) => far(p, 0) + Math.max(...s.at.map(Math.abs))), s.from ? far(s.from, r) : 0, s.to ? far(s.to, r) : 0); }));
+/** The room a group takes at a fineness, without growing it. */
+export function roomFor(group: Group, fine: number) { const g = new Growth(); for (const job of group.jobs) job(g, fine); return { points: g.points, corners: g.corners }; }
 /** A group's geometry, a form a step. */
-export function* grow(group: Group, fine: number): Generator<void, THREE.BufferGeometry> {
-  const g = new Growth(); for (const job of group.jobs) { job(g, fine); yield; }
+export function* grow(group: Group, fine: number, unit: number, room = roomFor(group, fine)): Generator<void, THREE.BufferGeometry> {
+  const g = new Growth(unit, room); for (const job of group.jobs) { job(g, fine); yield; }
   return g.geometry();
 }

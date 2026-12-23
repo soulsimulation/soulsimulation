@@ -16,7 +16,7 @@ export const plants = {
   /** Dust low down: how much, its colour, and how high it reaches (metres). */
   dust: 1, dustColour: '#a85f38', dustHigh: 0.45,
   /** A coarser level is drawn once its flat faces stray less than this many CSS pixels from the curve. */
-  strayPx: 0.7,
+  strayPx: 2.2,
 };
 registerLookPatch(plantSurface);
 registerLookFrame(grownPlants());

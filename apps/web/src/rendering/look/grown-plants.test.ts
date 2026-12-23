@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { EntityInstancer } from '../../EntityInstancer.ts';
-import type { GrownKind } from './growth/plan.ts';
+import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
 import type { LookFrameContext } from './registry.ts';
 
@@ -59,4 +59,20 @@ void test('a pool that grows stays covered, and finds room', () => {
 });
 void test('a kind nobody named, or one whose shapes cannot be read, is left as published', () => {
   for (const other of [null, { ...def, name: 'other' }, { name: 'made-up', make: { args: { shapes: [{ kind: 'sphere', at: [0, 0, 0], r: '$r' }] } } }]) { const v = view(2, other); v.run(); assert.equal(v.drawn(), undefined); assert.equal(copies(v.clay), 2); }
+});
+void test('shadows are cast by a coarse level, and the picture keeps its own', () => {
+  const v = view(1); v.run(); const m = v.drawn()!, ids = () => [m.getGeometryIdAt(0), m.getGeometryIdAt(1)], size = () => ids().map((i) => m.getGeometryRangeAt(i)!.count), own = ids(), fine = size();
+  const sun = new THREE.OrthographicCamera(-50, 50, 50, -50, 0.1, 100); sun.position.set(0, 40, 0); sun.lookAt(0, 0, 0); sun.updateMatrixWorld();
+  const pass = [{ getContext: () => ({}) }, m, sun, sun, m.geometry, m.material, null] as unknown as Parameters<THREE.Object3D['onBeforeShadow']>;
+  m.onBeforeShadow(...pass); const cast = size();
+  m.onAfterShadow(...pass);
+  assert.ok(cast.every((n, i) => n < fine[i] / 2), `${cast} ${fine}`); assert.deepEqual(ids(), own);
+});
+void test('a ball that is part of the kind is drawn round, in its own material and place, until the look goes', () => {
+  const ball = { kind: 'sphere', at: [0.3, 0.5, 0], r: 0.09, color: '#ffb35c', material: 'glass' }, shapes = [...def.make.args.shapes, ball];
+  const v = view(1, { ...def, make: { ...def.make, args: { v: 2, shapes } } }), old = v.glass.geometry, part = partOf(ball as never); v.glass.userData.part = `instances:${part}`;
+  (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants.kinds = [{ ...kind, round: part }];
+  v.run(); const g = v.glass.geometry; assert.notEqual(g, old); g.computeBoundingSphere(); const { center, radius } = g.boundingSphere!;
+  assert.ok(center.distanceTo(new THREE.Vector3(0.3, 0.5, 0)) < 1e-3 && Math.abs(radius - 0.09) < 1e-3); assert.equal(copies(v.glass), 1);
+  v.undo(); assert.equal(v.glass.geometry, old);
 });

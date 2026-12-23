@@ -9,22 +9,24 @@
  *  What does not change: where a thing stands, how large it is and what it is; picking, camera and cover rays, which still
  *  meet the published shapes (they stay in the scene, with no copies); and the world's own physical shape.
  *
- *  A kind is grown as `variants` different plants, a few forms a frame, and drawn once all are ready; a placed plant is one
- *  of them by its id, with a lean, a turn of size and a shade of its own, the same for every viewer. All of a kind is one
- *  draw (BatchedMesh); crown and stems pick their level by how far the flat faces stray from the curve, in pixels. */
+ *  A kind is grown as `variants` different plants, a few forms a frame, each given to the GPU as it is done; the published
+ *  plants are drawn until all are ready. A placed plant is one of them by its id, with a lean, a turn of size and a shade of
+ *  its own, the same for every viewer. All of a kind is one draw (BatchedMesh); crown and stems pick their level by how far
+ *  the flat faces stray from the curve, in pixels, and shadows are cast by a coarse level whatever is drawn. */
 import * as THREE from 'three';
 import type { EntityInstancer } from '../../EntityInstancer.ts';
 import { pickLevel } from './detail-levels.ts';
+import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
-import { grow, plan, shapesOf, type GrownKind } from './growth/plan.ts';
+import { balls, grow, plan, roomFor, shapesOf, unitOf, type GrownKind } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
 import { GROWN, surfaceUniforms } from './plant-surface.ts';
 import type { LookFrame, LookFrameContext } from './registry.ts';
 
 type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P : never;
 type Def = { name?: unknown; make?: { kind?: unknown; args?: unknown } };
-/** The three levels: how fine, and how far each strays against the finest. */
-const LEVELS = [1, 0.5, 0.25] as const, STRAYS = LEVELS.map((f) => 1 / (f * f));
+/** The levels: how fine, and how far each strays against the finest. The one that casts the shadows. */
+const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.15;
 type Grown = { error: number; levels: number[] };
 type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number };
@@ -48,53 +50,82 @@ class Kind {
   private steps: Generator<void, THREE.BatchedMesh | null> | null;
   private grown: Grown[][] = [];
   mesh: THREE.BatchedMesh | null = null;
+  /** All levels of all its plants are there, and it is drawn. */
+  ready = false;
+  /** For the probe: ms it took to grow, and the longest it kept a frame. */
+  took = 0; longest = 0;
+  private unit = 1;
   private readonly placed = new Map<string, Placed>();
   private hidden = new Map<THREE.InstancedMesh, () => void>();
+  /** Balls drawn round, and the published shape each had. */
+  private rounded = new Map<THREE.InstancedMesh, THREE.BufferGeometry>();
   constructor(pool: Pool, rule: GrownKind, material: THREE.Material) { this.pool = pool; this.rule = rule; this.steps = this.growAll(material); }
 
   private *growAll(material: THREE.Material): Generator<void, THREE.BatchedMesh | null> {
     const shapes = shapesOf((this.pool.def as Def).make?.args); if (!shapes) return null;
-    const made: { groups: { error: number; geometries: THREE.BufferGeometry[] }[] }[] = [];
-    let points = 0, corners = 0, count = 0;
+    this.unit = unitOf(shapes);
+    const plants = []; let points = 0, corners = 0, mesh: THREE.BatchedMesh | null = null;
     for (let v = 0; v < this.rule.variants; v++) {
       const groups = [];
       for (const group of plan(shapes, this.rule, v)) {
-        const geometries: THREE.BufferGeometry[] = [];
-        for (const fine of LEVELS) { const g = yield* grow(group, fine); geometries.push(g); points += g.attributes.position.count; corners += g.index!.count; count++; }
-        groups.push({ error: group.error, geometries });
+        const rooms = []; for (const fine of LEVELS) { const room = roomFor(group, fine); rooms.push(room); points += room.points; corners += room.corners; yield; }
+        groups.push({ group, rooms });
       }
       if (!groups.length) return null;
-      made.push({ groups });
+      plants.push(groups);
     }
-    const mesh = new THREE.BatchedMesh(Math.max(16, this.pool.slots.size * 2), points, corners, material);
-    mesh.name = 'grown forms'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
-    mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
-    for (const { groups } of made) {
+    for (const groups of plants) {
       const row: Grown[] = [];
-      for (const { error, geometries } of groups) { row.push({ error, levels: geometries.map((g) => { const id = mesh.addGeometry(g); g.dispose(); return id; }) }); yield; }
+      for (const { group, rooms } of groups) {
+        const levels: number[] = [];
+        for (const [n, fine] of LEVELS.entries()) {
+          const g = yield* grow(group, fine, this.unit, rooms[n]); yield;
+          mesh ??= this.start(points, corners, material);
+          levels.push(mesh.addGeometry(g)); g.dispose(); yield;
+        }
+        row.push({ error: group.error, levels });
+      }
       this.grown.push(row);
     }
     return mesh;
   }
+  private start(points: number, corners: number, material: THREE.Material) {
+    const mesh = new THREE.BatchedMesh(Math.max(16, this.pool.slots.size * 2), points, corners, material);
+    mesh.name = 'grown forms'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
+    mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
+    const as = (of: (p: Placed, k: number) => number) => { for (const p of this.placed.values()) p.ids.forEach((i, k) => mesh.setGeometryIdAt(i, this.grown[p.variant][k].levels[of(p, k)])); };
+    const before = mesh.onBeforeShadow as (...a: unknown[]) => void;
+    mesh.onBeforeShadow = ((...a: unknown[]) => { as(() => SHADOW); before.apply(mesh, a); }) as never; mesh.onAfterShadow = () => as((p, k) => p.level[k]);
+    return (this.mesh = mesh);
+  }
   /** Grows until `until` (ms). True when there is something new to draw. */
   step(until: number): boolean {
     if (!this.steps) return false;
-    do { const n = this.steps.next(); if (n.done) { this.steps = null; this.mesh = n.value; return !!n.value; } } while (performance.now() < until);
-    return false;
+    const from = performance.now(); let done = false;
+    do { const n = this.steps.next(); if (n.done) { this.steps = null; done = this.ready = !!n.value; break; } } while (performance.now() < until);
+    const ms = performance.now() - from; this.took += ms; this.longest = Math.max(this.longest, ms);
+    return done;
   }
   get growing() { return this.steps !== null; }
 
   /** The published parts: not drawn while this is. A pool that grew has new meshes. */
   cover() {
-    if (!this.mesh) return;
+    if (!this.ready) return;
     for (const m of this.pool.meshes) if (!this.hidden.has(m) && this.replaces(m)) this.hidden.set(m, undrawn(m));
+    const { round } = this.rule, shapes = round && this.pool.meshes.some((m) => !this.rounded.has(m)) ? shapesOf((this.pool.def as Def).make?.args) : null;
+    if (round && shapes) for (const m of this.pool.meshes) {
+      if (this.rounded.has(m)) continue;
+      const old = m.geometry, g = lookMatches([`instances:${round}`], null, m) ? balls(shapes, round, old) : null; this.rounded.set(m, old); if (g) m.geometry = g;
+    }
+    for (const m of this.rounded.keys()) if (!this.pool.meshes.includes(m)) { this.square(m); }
     for (const m of this.hidden.keys()) if (!this.pool.meshes.includes(m)) this.hidden.delete(m);
   }
+  private square(m: THREE.InstancedMesh) { const old = this.rounded.get(m); if (old && m.geometry !== old) { m.geometry.dispose(); m.geometry = old; } this.rounded.delete(m); }
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
 
   /** Every placed plant where the pool has it. */
   place(instancer: EntityInstancer) {
-    const { mesh, pool, rule } = this; if (!mesh) return;
+    const { mesh, pool, rule, unit } = this; if (!mesh || !this.ready) return;
     for (const [id, p] of this.placed) if (!pool.slots.has(id)) { for (const i of p.ids) mesh.deleteInstance(i); this.placed.delete(id); }
     const need = pool.slots.size * Math.max(...this.grown.map((g) => g.length)); if (need > mesh.maxInstanceCount) mesh.setInstanceCount(Math.ceil(need * 1.5));
     const at = new THREE.Matrix4(), own = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), axis = new THREE.Vector3(), shade = new THREE.Vector4();
@@ -103,14 +134,14 @@ class Kind {
       const d = dice(id); let p = this.placed.get(id);
       if (!p) {
         const variant = Math.min(rule.variants - 1, Math.floor(d.fork('variant')() * rule.variants)), row = this.grown[variant];
-        p = { variant, ids: row.map((g) => mesh.addInstance(g.levels[2])), spheres: row.map(() => new THREE.Sphere()), level: row.map(() => 2), scale: 1 };
+        p = { variant, ids: row.map((g) => mesh.addInstance(g.levels[COARSEST])), spheres: row.map(() => new THREE.Sphere()), level: row.map(() => COARSEST), scale: 1 };
         this.placed.set(id, p);
-        const light = d.between(0.86, 1.1), warm = d.between(-0.07, 0.07); shade.set(light * (1 + warm), light * (1 - Math.abs(warm) * 0.3), light * (1 - warm), 1);
+        const light = d.between(0.86, 1.1), warm = d.between(-0.07, 0.07); shade.set(Math.sqrt(light * (1 + warm)), Math.sqrt(light * (1 - Math.abs(warm) * 0.3)), Math.sqrt(light * (1 - warm)), 1);   // as the plants' own colours are kept
         for (const i of p.ids) mesh.setColorAt(i, shade as unknown as THREE.Color);
       }
       const e = d.fork('stand'), to = e() * Math.PI * 2, scale = e.between(1 - rule.size * 0.5, 1);
       at.multiply(own.compose(new THREE.Vector3(), turn.setFromAxisAngle(axis.set(Math.cos(to), 0, Math.sin(to)), THREE.MathUtils.degToRad(rule.lean) * Math.sqrt(e())), size.setScalar(scale)));
-      p.scale = at.getMaxScaleOnAxis();
+      p.scale = at.getMaxScaleOnAxis(); at.multiply(own.makeScale(unit, unit, unit));
       p.ids.forEach((i, k) => { mesh.setMatrixAt(i, at); mesh.setVisibleAt(i, p.scale > 1e-4); mesh.getBoundingSphereAt(this.grown[p.variant][k].levels[0], p.spheres[k])!.applyMatrix4(at); });
     }
     // where the plants stand, for whoever asks the geometry (what the glass mirrors)
@@ -118,21 +149,22 @@ class Kind {
   }
   /** Each group's level for this eye; `ppu`: pixels a metre fills one metre away. */
   levels(eye: THREE.Vector3, ppu: number, strayPx: number) {
-    const { mesh } = this; if (!mesh) return;
+    const { mesh } = this; if (!mesh || !this.ready) return;
     for (const p of this.placed.values()) this.grown[p.variant].forEach(({ error, levels }, k) => {
       const near = Math.max(0.2, p.spheres[k].center.distanceTo(eye) - p.spheres[k].radius), want = pickLevel(STRAYS.map((s) => (error * s * p.scale * ppu) / near), p.level[k], { edgePx: strayPx, hysteresis: HYSTERESIS });
       if (want !== p.level[k]) { p.level[k] = want; mesh.setGeometryIdAt(p.ids[k], levels[want]); }
     });
   }
-  /** For the probe: plants and triangles by level. */
-  get tally() {
-    const plants = [0, 0, 0], triangles = [0, 0, 0], { mesh } = this;
-    if (mesh) for (const p of this.placed.values()) p.ids.forEach((_, k) => { const l = p.level[k]; plants[l]++; triangles[l] += (mesh.getGeometryRangeAt(this.grown[p.variant][k].levels[l])?.count ?? 0) / 3; });
-    return { kind: this.rule.of, placed: this.placed.size, groups: plants, triangles, stored: (mesh?.geometry.index?.count ?? 0) / 3, bytes: mesh ? Object.values(mesh.geometry.attributes).reduce((n, a) => n + (a as THREE.BufferAttribute).array.byteLength, mesh.geometry.index!.array.byteLength) : 0 };
+  /** For the probe: triangles by level, of the plants in view, and what is stored. */
+  tally(view: THREE.Frustum) {
+    const plants = LEVELS.map(() => 0), triangles = LEVELS.map(() => 0), { mesh } = this;
+    if (mesh && this.ready) for (const p of this.placed.values()) p.ids.forEach((_, k) => { if (!view.intersectsSphere(p.spheres[k])) return; const l = p.level[k]; plants[l]++; triangles[l] += mesh.getGeometryRangeAt(this.grown[p.variant][k].levels[l])!.count / 3; });
+    const g = mesh?.geometry;
+    return { kind: this.rule.of, ready: this.ready, placed: this.placed.size, groups: plants, triangles, stored: (g?.index?.count ?? 0) / 3, bytes: g?.index ? Object.values(g.attributes).reduce((n, a) => n + (a as THREE.BufferAttribute).array.byteLength, g.index.array.byteLength) : 0, took: this.took, longest: this.longest };
   }
   dispose() {
-    for (const undo of this.hidden.values()) undo(); this.hidden.clear();
-    this.steps = null; this.mesh?.removeFromParent(); this.mesh?.dispose(); this.mesh = null;
+    for (const undo of this.hidden.values()) undo(); this.hidden.clear(); for (const m of [...this.rounded.keys()]) this.square(m);
+    this.steps = null; this.mesh?.removeFromParent(); this.mesh?.dispose(); this.mesh = null; this.ready = false;
   }
 }
 
@@ -140,19 +172,20 @@ class Kind {
 const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
-  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null;
+  let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null;
   const clear = () => { for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; };
   const instancerIn = (scene: THREE.Scene) => scene.getObjectByName('entity-instances')?.userData.instancer as EntityInstancer | undefined;
   return {
     id: 'grown-plants', order: -20,
     start({ scene }) {
-      (globalThis as { __grownPlants?: unknown }).__grownPlants = () => [...kinds.values()].map((k) => k.tally);   // probe
+      (globalThis as { __grownPlants?: unknown }).__grownPlants = () => { const view = new THREE.Frustum(); if (seer) view.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(seer.projectionMatrix, seer.matrixWorldInverse)); return [...kinds.values()].map((k) => k.tally(view)); };   // probe
       return () => { clear(); const i = instancerIn(scene); if (i) i.revision++; };   // the kept sun shadow is drawn again
     },
     frame(ctx: LookFrameContext) {
       const { record: { plants }, scene, camera, renderer, light, shot } = ctx;
       if (ctx.changed && wanted !== plants.kinds) { clear(); wanted = plants.kinds; }
       if (!plants.kinds.length) return;
+      seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
       material ??= Object.assign(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0 }), { name: 'grown', userData: { [GROWN]: true } });
       const moved = seen !== instancer.revision;
@@ -161,7 +194,7 @@ export function grownPlants(): LookFrame {
         const rule = plants.kinds.find((k) => lookMatches([k.of], { name } as THREE.Material, null)); if (rule) kinds.set(pool.key, new Kind(pool, rule, material));
       }
       let fresh = false; const until = performance.now() + (shot ? Infinity : GROW_MS);
-      for (const k of kinds.values()) { if (!k.growing) continue; if (k.step(until)) { instancer.group.add(k.mesh!); fresh = true; } if (performance.now() >= until) break; }
+      for (const k of kinds.values()) { if (!k.growing) continue; const had = k.mesh; if (k.step(until)) fresh = true; const { mesh } = k; if (mesh && !had) { instancer.group.add(mesh); if (!shot) { mesh.visible = false; void compileObject(mesh).then(() => { mesh.visible = true; }); } } if (performance.now() >= until) break; }
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;

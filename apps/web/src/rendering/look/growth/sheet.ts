@@ -44,73 +44,78 @@ export function toward(p: Point, c: Rgb, t: number) { p.r = mix(p.r, c[0], t); p
 export const blend = (a: Rgb, b: Rgb, t: number): Rgb => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 
 const fresh = (): Point => ({ x: 0, y: 0, z: 0, r: 1, g: 1, b: 1, open: 1, along: 0, across: 0, thin: 0, upper: 1, cells: 0 });
-const PER = 17;   // numbers kept for each point while growing
+const PER = 6;   // place and normal of each point of the grid in hand, before they are packed
 
-/** Grids gathered into one indexed geometry. */
+/** Grids gathered into one indexed geometry, packed as they come: 28 bytes a point. Places are kept as fractions of
+ *  `unit` metres, so whoever draws it scales it up by `unit`. Given no `room` it grows nothing and only counts the room. */
 export class Growth {
-  private at = new Float32Array(PER * 2048);
-  private corners = new Uint32Array(6 * 2048);
   points = 0;
-  private indices = 0;
+  corners = 0;
+  readonly unit: number;
+  private readonly to: { place: Int16Array; normal: Int8Array; color: Uint8Array; grain: Int16Array; leaf: Uint8Array; index: Uint32Array } | null;
+  private at = new Float32Array(0);
   private readonly p = fresh();
-  get triangles() { return this.indices / 3; }
+  constructor(unit = 1, room?: { points: number; corners: number }) {
+    this.unit = unit;
+    this.to = room ? { place: new Int16Array(room.points * 4), normal: new Int8Array(room.points * 4), color: new Uint8Array(room.points * 4), grain: new Int16Array(room.points * 4), leaf: new Uint8Array(room.points * 4), index: new Uint32Array(room.corners) } : null;
+  }
 
   /** `rows` x `around` cells. `at(u, v)`: u 0..1 along the rows, v 0..1 around. `closed`: v = 1 meets v = 0, and their
    *  normals agree. A row whose points all fall together is a tip. `phase`: 0..1, this part's own swing in the wind. */
   grid(rows: number, around: number, closed: boolean, skin: Skin, phase: number, at: (u: number, v: number, p: Point) => void) {
-    const first = this.points, wide = around + 1, count = (rows + 1) * wide;
-    this.room(count, rows * around * 6);
-    const { p, at: a } = this; p.cells = 0;
+    const first = this.points, wide = around + 1, count = (rows + 1) * wide, { to, p, unit } = this;
+    this.points += count;
+    if (!to) { this.corners += rows * around * 6; return; }
+    if (this.at.length < count * PER) this.at = new Float32Array(count * PER * 2);
+    const a = this.at; p.cells = 0;
+    const byte = (x: number) => Math.round(clamp(x) * 255), root = (x: number) => Math.round(Math.sqrt(clamp(x)) * 255), milli = (x: number) => Math.round(clamp(x, -32.767, 32.767) * 1000);
     for (let i = 0; i <= rows; i++) for (let j = 0; j <= around; j++) {
       at(i / rows, j / around, p);
-      const o = (first + i * wide + j) * PER;
+      const n = i * wide + j, o = n * PER, q = (first + n) * 4;
       a[o] = p.x; a[o + 1] = p.y; a[o + 2] = p.z; a[o + 3] = a[o + 4] = a[o + 5] = 0;
-      a[o + 6] = p.r; a[o + 7] = p.g; a[o + 8] = p.b; a[o + 9] = p.open; a[o + 10] = p.along; a[o + 11] = p.across; a[o + 12] = p.thin; a[o + 13] = p.upper; a[o + 14] = skin; a[o + 15] = phase; a[o + 16] = p.cells;
+      to.place[q] = Math.round(clamp(p.x / unit, -1, 1) * 32767); to.place[q + 1] = Math.round(clamp(p.y / unit, -1, 1) * 32767); to.place[q + 2] = Math.round(clamp(p.z / unit, -1, 1) * 32767);
+      to.color[q] = root(p.r); to.color[q + 1] = root(p.g); to.color[q + 2] = root(p.b); to.color[q + 3] = byte(p.open);
+      to.grain[q] = milli(p.along); to.grain[q + 1] = milli(p.cells ? p.across / 16 : p.across); to.grain[q + 2] = milli(p.y); to.grain[q + 3] = milli(phase);
+      to.leaf[q] = byte(p.thin); to.leaf[q + 1] = byte(p.upper); to.leaf[q + 2] = byte(skin / 3); to.leaf[q + 3] = p.cells;
     }
     for (let i = 0; i < rows; i++) for (let j = 0; j < around; j++) {
-      const q = first + i * wide + j;
-      this.face(q, q + wide, q + 1); this.face(q + 1, q + wide, q + wide + 1);
+      const q = i * wide + j;
+      this.face(to.index, first, q, q + wide, q + 1); this.face(to.index, first, q + 1, q + wide, q + wide + 1);
     }
-    this.points += count;
     // one normal where v closes, and one for a whole tip
     const same = (x: number, y: number) => { const ox = x * PER + 3, oy = y * PER + 3; for (let k = 0; k < 3; k++) a[ox + k] = a[oy + k] = a[ox + k] + a[oy + k]; };
-    if (closed) for (let i = 0; i <= rows; i++) same(first + i * wide, first + i * wide + around);
+    if (closed) for (let i = 0; i <= rows; i++) same(i * wide, i * wide + around);
     for (const i of [0, rows]) {
-      const o = (first + i * wide) * PER, half = o + (around >> 1) * PER;
+      const o = i * wide * PER, half = o + (around >> 1) * PER;
       if (Math.abs(a[o] - a[half]) + Math.abs(a[o + 1] - a[half + 1]) + Math.abs(a[o + 2] - a[half + 2]) > 1e-5) continue;
       for (let k = 3; k < 6; k++) { let sum = 0; for (let j = 0; j < around; j++) sum += a[o + j * PER + k]; for (let j = 0; j <= around; j++) a[o + j * PER + k] = sum; }
     }
+    for (let n = 0; n < count; n++) { const o = n * PER, q = (first + n) * 4, l = 127 / (Math.hypot(a[o + 3], a[o + 4], a[o + 5]) || 1); for (let k = 0; k < 3; k++) to.normal[q + k] = Math.round(a[o + 3 + k] * l); }
   }
   /** Adds the face, and its normal (as long as the face is large) to its corners. */
-  private face(i: number, j: number, k: number) {
+  private face(index: Uint32Array, first: number, i: number, j: number, k: number) {
     const { at: a } = this, x = i * PER, y = j * PER, z = k * PER;
     const ux = a[y] - a[x], uy = a[y + 1] - a[x + 1], uz = a[y + 2] - a[x + 2], vx = a[z] - a[x], vy = a[z + 1] - a[x + 1], vz = a[z + 2] - a[x + 2];
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     if (nx * nx + ny * ny + nz * nz < 1e-22) return;   // at a tip
     for (const o of [x, y, z]) { a[o + 3] += nx; a[o + 4] += ny; a[o + 5] += nz; }
-    this.corners[this.indices++] = i; this.corners[this.indices++] = j; this.corners[this.indices++] = k;
-  }
-  private room(points: number, indices: number) {
-    if ((this.points + points) * PER > this.at.length) { const n = new Float32Array(Math.max(this.at.length * 2, (this.points + points) * PER)); n.set(this.at); this.at = n; }
-    if (this.indices + indices > this.corners.length) { const n = new Uint32Array(Math.max(this.corners.length * 2, this.indices + indices)); n.set(this.corners); this.corners = n; }
+    index[this.corners++] = first + i; index[this.corners++] = first + j; index[this.corners++] = first + k;
   }
 
-  /** 48 bytes a point. `color`: linear colour and openness. `grain`: along, across, height above the ground and phase, in
-   *  metres and 0..1: the last two are what wind needs (#9946). `leaf`: thin, upper, skin / 3, cells round. */
+  /** `color`: the square root of linear light, and openness. `grain`: along, across, height above the ground and phase, in
+   *  thousandths: the last two are what wind needs (#9946). `leaf`: thin, upper, skin / 3, cells round (then `across` is in
+   *  sixteenths of them). Its bounds come with it: nobody need read the points again. */
   geometry(): THREE.BufferGeometry {
-    const n = this.points, { at: a } = this, position = new Float32Array(n * 3), normal = new Int16Array(n * 4), color = new Uint16Array(n * 4), grain = new Float32Array(n * 4), leaf = new Uint8Array(n * 4);
-    const word = (x: number) => Math.round(clamp(x) * 65535), byte = (x: number) => Math.round(clamp(x) * 255);
-    for (let i = 0; i < n; i++) {
-      const o = i * PER, l = 32767 / (Math.hypot(a[o + 3], a[o + 4], a[o + 5]) || 1);
-      for (let k = 0; k < 3; k++) { position[i * 3 + k] = a[o + k]; normal[i * 4 + k] = Math.round(a[o + 3 + k] * l); }
-      for (let k = 0; k < 4; k++) color[i * 4 + k] = word(a[o + 6 + k]);
-      grain[i * 4] = a[o + 10]; grain[i * 4 + 1] = a[o + 11]; grain[i * 4 + 2] = a[o + 1]; grain[i * 4 + 3] = a[o + 15];
-      leaf[i * 4] = byte(a[o + 12]); leaf[i * 4 + 1] = byte(a[o + 13]); leaf[i * 4 + 2] = byte(a[o + 14] / 3); leaf[i * 4 + 3] = a[o + 16];
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 4, true));
-    g.setAttribute('color', new THREE.BufferAttribute(color, 4, true)); g.setAttribute('grain', new THREE.BufferAttribute(grain, 4)); g.setAttribute('leaf', new THREE.BufferAttribute(leaf, 4, true));
-    g.setIndex(new THREE.BufferAttribute(this.corners.slice(0, this.indices), 1));
+    const { to, points: n } = this, g = new THREE.BufferGeometry(); if (!to) return g;
+    const { place } = to, box = new THREE.Box3(), v = new THREE.Vector3(), low = [1, 1, 1], high = [-1, -1, -1];
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = place[i * 4 + k] / 32767; if (x < low[k]) low[k] = x; if (x > high[k]) high[k] = x; }
+    box.set(new THREE.Vector3(...low), new THREE.Vector3(...high)); const c = box.getCenter(new THREE.Vector3()); let far = 0;
+    for (let i = 0; i < n; i++) far = Math.max(far, v.set(place[i * 4] / 32767, place[i * 4 + 1] / 32767, place[i * 4 + 2] / 32767).distanceToSquared(c));
+    const cut = <T extends Int16Array | Int8Array | Uint8Array>(x: T) => x.subarray(0, n * 4) as T;
+    g.setAttribute('position', new THREE.BufferAttribute(cut(place), 4, true)); g.setAttribute('normal', new THREE.BufferAttribute(cut(to.normal), 4, true));
+    g.setAttribute('color', new THREE.BufferAttribute(cut(to.color), 4, true)); g.setAttribute('grain', new THREE.BufferAttribute(cut(to.grain), 4)); g.setAttribute('leaf', new THREE.BufferAttribute(cut(to.leaf), 4, true));
+    g.setIndex(new THREE.BufferAttribute(to.index.subarray(0, this.corners), 1));
+    g.boundingBox = box; g.boundingSphere = new THREE.Sphere(c, Math.sqrt(far));
     return g;
   }
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type * as THREE from 'three';
-import { grow, partOf, plan, ruleFor, shapesOf, type GrownKind, type Shape } from './plan.ts';
+import * as THREE from 'three';
+import { grow, partOf, plan, roomFor, ruleFor, shapesOf, unitOf, type GrownKind, type Shape } from './plan.ts';
 
 /** A made-up kind: a flower of two rings and a heart, a stem with a bud, a cap on a trunk, and a glass ball. */
 const args = { v: 2, shapes: [
@@ -17,7 +17,10 @@ const args = { v: 2, shapes: [
 const kind: GrownKind = { of: 'made-up', part: 'kit:ceramic:0*', variants: 3, lean: 2, stray: 0.05, size: 0.1, rules: [
   { from: { kind: 'sphere', radial: true }, as: 'rosette' }, { from: { kind: 'sphere', r: [1, 9] }, as: 'crown' }, { from: { kind: 'sweep' }, as: 'stem' },
   { from: { kind: 'capsule' }, as: 'bud' }, { from: { kind: 'cyl' }, as: 'trunk' }, { from: { kind: 'sphere' }, as: 'none' } ] };
-const made = (variant: number, fine: number) => plan(shapesOf(args)!, kind, variant).map((g): [string, THREE.BufferGeometry] => { const s = grow(g, fine); let n = s.next(); while (!n.done) n = s.next(); return [g.name, n.value]; });
+const UNIT = unitOf(shapesOf(args)!);
+/** The places, kept as fractions of the unit, as metres. */
+const metres = (g: THREE.BufferGeometry) => { const p = g.attributes.position, a = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) for (let k = 0; k < 3; k++) a[i * 3 + k] = p.getComponent(i, k) * UNIT; g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.boundingBox = g.boundingSphere = null; };
+const made = (variant: number, fine: number) => plan(shapesOf(args)!, kind, variant).map((g): [string, THREE.BufferGeometry] => { const s = grow(g, fine, UNIT); let n = s.next(); while (!n.done) n = s.next(); assert.ok(n.value.index!.count <= roomFor(g, fine).corners); metres(n.value); return [g.name, n.value]; });
 const numbers = (g: THREE.BufferGeometry, name: string) => [...(g.attributes[name] as THREE.BufferAttribute).array];
 
 void test('a shape goes to the first rule that fits it, and its part has the name the page gives it', () => {
@@ -56,7 +59,7 @@ void test('what grows stays near what is published', () => {
 });
 void test('a stem that ends close under a crown goes on into it; a root that runs along the ground below one does not', () => {
   const pad = { kind: 'sphere', at: [0, 5, 0], r: 1.2, scale: [1, 0.3, 1], material: 'ceramic' }, sweep = (path: number[][]) => ({ kind: 'sweep', path, r: 0.1, material: 'ceramic' });
-  const top = (path: number[][]) => { const [stems] = plan(shapesOf({ shapes: [pad, sweep(path)] })!, { ...kind, rules: [{ from: { kind: 'sweep' }, as: 'stem' }, { from: { kind: 'sphere' }, as: 'crown', extra: 0 }] }, 0).filter((g) => g.name === 'stems'); const s = grow(stems, 1); let n = s.next(); while (!n.done) n = s.next(); n.value.computeBoundingBox(); return n.value.boundingBox!.max.y; };
+  const top = (path: number[][]) => { const [stems] = plan(shapesOf({ shapes: [pad, sweep(path)] })!, { ...kind, rules: [{ from: { kind: 'sweep' }, as: 'stem' }, { from: { kind: 'sphere' }, as: 'crown', extra: 0 }] }, 0).filter((g) => g.name === 'stems'); const unit = unitOf([pad as unknown as Shape]), s = grow(stems, 1, unit); let n = s.next(); while (!n.done) n = s.next(); return n.value.boundingBox!.max.y * unit; };
   assert.ok(top([[0.5, 0, 0], [0.6, 2, 0], [0.7, 4, 0], [0.8, 4.5, 0]]) > 4.7);
   assert.ok(top([[0.1, 0.6, 0], [0.4, 0.3, 0], [0.7, 0.1, 0], [1, 0.05, 0]]) < 1);
 });

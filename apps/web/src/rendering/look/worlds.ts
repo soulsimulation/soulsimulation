@@ -61,12 +61,12 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // plants, #9941
     plants: { kinds: tiered([
-      { of: 'eden-succulents', part: 'kit:ceramic:0*', variants: 8, lean: 3, stray: 0.09, size: 0.2, rules: [
-        { from: { kind: 'sphere', radial: true }, as: 'rosette' }, { from: { kind: 'sweep' }, as: 'stem', ribs: 4, foot: 0.7, lowHigh: 0.35 }, { from: { kind: 'capsule' }, as: 'bud' }, { from: { kind: 'sphere' }, as: 'none' } ] },
-      { of: 'eden-canopy-plant', part: 'kit:ceramic:0*', variants: 5, lean: 2.5, stray: 0.07, size: 0.16, rules: [
-        { from: { kind: 'sphere', r: [0.5, 9] }, as: 'crown', extra: 2 }, { from: { kind: 'sphere' }, as: 'bud', swell: 1.25 }, { from: { kind: 'sweep' }, as: 'stem', roots: 3, twigs: 2, lowHigh: 2.2 }, { from: { kind: 'capsule' }, as: 'stem', foot: 0, taper: 0.6 }, { from: { kind: 'cyl' }, as: 'tangle', strands: 9, lowHigh: 1.2 } ] },
+      { of: 'eden-succulents', part: 'kit:ceramic:0*', round: 'kit:paint:4*', variants: 5, lean: 3, stray: 0.09, size: 0.2, rules: [
+        { from: { kind: 'sphere', radial: true }, as: 'rosette' }, { from: { kind: 'sweep' }, as: 'stem', ribs: 4, foot: 2.2, lowHigh: 0.35 }, { from: { kind: 'capsule' }, as: 'bud' }, { from: { kind: 'sphere' }, as: 'none' } ] },
+      { of: 'eden-canopy-plant', part: 'kit:ceramic:0*', variants: 3, lean: 2.5, stray: 0.07, size: 0.16, rules: [
+        { from: { kind: 'sphere', r: [0.5, 9] }, as: 'crown', extra: 2 }, { from: { kind: 'sphere' }, as: 'bud', swell: 1.25 }, { from: { kind: 'sweep' }, as: 'stem', twigs: 2, lowHigh: 1.6 }, { from: { kind: 'capsule' }, as: 'stem', taper: 0.6 }, { from: { kind: 'cyl' }, as: 'tangle', strands: 9, lowHigh: 1.2, dye: '#c2c4a4', dyed: 0.8 } ] },
       { of: 'eden-ceramic-tree', part: 'kit:ceramic:0*', variants: 1, lean: 0, stray: 0.12, size: 0.14, rules: [
-        { from: { kind: 'sphere', r: [1, 9] }, as: 'crown', extra: 9, leaves: [6, 8] }, { from: { kind: 'sphere' }, as: 'bud' }, { from: { kind: 'lathe' }, as: 'trunk', ribs: 11, rib: 0.13, foot: 0, strands: 16 }, { from: { kind: 'sweep' }, as: 'stem', roots: 2, twigs: 2, lowHigh: 4, taper: 0.42 } ] },
+        { from: { kind: 'sphere', r: [1, 9] }, as: 'crown', extra: 6, leaves: [11, 14], fine: 0.7 }, { from: { kind: 'sphere' }, as: 'bud' }, { from: { kind: 'lathe' }, as: 'trunk', ribs: 13, rib: 0.1, strands: 26, dye: '#bfc1a2', dyed: 0.72 }, { from: { kind: 'sweep', r: [0.32, 0.5] }, as: 'stem', dye: '#bfc1a2', dyed: 0.8, lowHigh: 1 }, { from: { kind: 'sweep' }, as: 'stem', twigs: 2, lowHigh: 3, taper: 0.42 } ] },
     ], []) },
 
     // ground, #9942
