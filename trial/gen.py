@@ -123,6 +123,51 @@ fn speak() {
     let n = say(&mut s, body, ground, 101, -30, 30, &std::env::var("DRILL_WORDS").unwrap());
     println!("answer {n}");
 }
+
+/// Damages the backup's sealed copy at one record of HURT (`text` or `removed`), in every object that holds the file.
+#[test]
+#[ignore]
+fn hurt() {
+    use directoryd::backup::{Key, unpack};
+    let pack = |files: &Vec<(String, Vec<u8>)>| {
+        let mut out = Vec::new();
+        for (p, b) in files {
+            out.extend_from_slice(&(p.len() as u32).to_be_bytes());
+            out.extend_from_slice(p.as_bytes());
+            out.extend_from_slice(&(b.len() as u64).to_be_bytes());
+            out.extend_from_slice(b);
+        }
+        out
+    };
+    let (root, file) = (PathBuf::from(std::env::var("DRILL").unwrap()), std::env::var("HURT").unwrap());
+    let key = Key::from_env().expect("a key file").expect("a key");
+    let mut done = 0;
+    for name in ["text", "removals"] {
+        for e in std::fs::read_dir(root.join("store/worlds")).unwrap() {
+            let world = e.unwrap().file_name().into_string().unwrap();
+            let k = format!("store/worlds/{world}/{name}");
+            let Ok(sealed) = std::fs::read(root.join(&k)) else { continue };
+            let mut files = unpack(&key.open(&k, &sealed).expect("opens")).expect("unpacks");
+            for (p, b) in &mut files {
+                let is = if p.is_empty() { "removed" } else { p.rsplit('/').next().unwrap() };
+                if is != file { println!("hurt: {k}: {p:?} {} bytes, left", b.len()); continue; }
+                // The third sentence of `text`, the first entry of the list: two bytes of its body.
+                let mut at = 0;
+                let skip = if file == "text" { 2 } else { 0 };
+                for _ in 0..skip {
+                    at += 8 + u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+                }
+                let n = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+                b[at + 8 + n - 1] ^= 0x20;
+                b[at + 8 + n - 3] ^= 0x10;
+                println!("hurt: {k}: {p:?} {} bytes, the record at byte {at}", b.len());
+                done += 1;
+            }
+            std::fs::write(root.join(&k), key.seal(&k, &pack(&files)).expect("seals")).unwrap();
+        }
+    }
+    assert!(done > 0, "a copy was damaged");
+}
 '''
 out='#![allow(clippy::all, dead_code, unused_imports)]\n'+head+say+fn('references_in')+fn('born_body')+mine
 out=out.replace('use directoryd::directory::Directory;','use replica::audience::references;\nuse replica::effects::{Body, Change};\nuse replica::ids::Minter;\nuse sim::log::{FileStore, Log};\nuse sim::text::Grade;\nuse directoryd::directory::Directory;',1)

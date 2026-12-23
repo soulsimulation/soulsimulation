@@ -25,6 +25,9 @@
 // judges and times it (watch.mjs, standing()): `backup` {state, stores_behind, behind_s}, the world's own stores; `log`
 // {state, waiting, behind_s}, the pieces of its log; `archive` {state}, its history. Only states, counts and ages; null
 // for a build that says none of them.
+// `words_aside` (#9923): of how many Souls the kept words lie in a file the gateway set aside at its start
+// (`<name>.json.unread`, in the world's `inbox`), awake or asleep. Only the names in the folder are read, and only the
+// number is told; null where there is no such folder, `closed` where there is one that cannot be opened.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -79,7 +82,7 @@
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
 import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, readlinkSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AWAKE, healthFile, worlds } from '../health/read.mjs';
@@ -90,6 +93,7 @@ export const STALE_MS = 10_000;     // five missed writes of O4's 2 s health fil
 export const PAUSE_MS = 2_500;      // longer than one health write, so a living writer has written again
 export const LAG_BOUND_MS = 5_000;  // a queue's oldest item; a tick's budget is 50 ms
 export const STREAM_RECOVERING_MS = 5 * 60_000;  // #8431: a stream's first flush takes seconds
+export const NOT_UP_MS = 60_000;     // #9931: a start takes 10 s or so; the alarm daemon calls it lost after 30 s
 export const CGROUP = '/sys/fs/cgroup/souls.slice';
 export const ROUTES = '/var/lib/souls/routes/worlds.json';
 export const STARTS_WINDOW_MS = 15 * 60_000;
@@ -347,9 +351,17 @@ function keptOf(h) {
     stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
+/** Of how many Souls the gateway of `world` set a file of kept words aside (#9923), a Soul's several counted once; null
+ *  with no folder, `closed` for one that cannot be opened. */
+export function wordsAside(root, world) {
+  try {
+    return new Set(readdirSync(join(root, 'worlds', world, 'inbox')).flatMap((f) => /^(.+\.json)\.unread(?:\.\d+)?$/.exec(f)?.[1] ?? [])).size;
+  } catch (e) { return e.code === 'ENOENT' ? null : 'closed'; }
+}
+
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, routes, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
- *  unit, gateway, held_bytes, in_use_bytes, stream, kept, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
+ *  unit, gateway, held_bytes, in_use_bytes, stream, kept, words_aside, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
 export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs, prices = PRICES } = {}) {
   const sleeping = asleep(alarms);
@@ -357,6 +369,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
   await pause(PAUSE_MS);
   const t = now();
+  const notUp = json(join(root, 'not-up.json')) ?? {};  // #9931: the alarm daemon's word (supervisor's wake.rs)
   const named = names(routes), cost = costDay(root, t, prices);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
@@ -369,11 +382,16 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       // #8431: the public stream's state, for the watcher, which times how long it stays `degraded`.
       stream: live?.stream?.state ? { state: live.stream.state, fault: live.stream.fault ?? null, tries: live.stream.tries ?? null } : null,
       kept: keptOf(live),
+      words_aside: wordsAside(root, world),
       ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null,
       parts: Number.isFinite(live?.stream_named?.count) ? { count: live.stream_named.count, over_250: live.stream_named.over_250_ms ?? null, max_us: live.stream_named.max_us ?? null } : null,
       cost_usd_day: cost.usd?.[world] ?? null };
     // #7783: a world the launcher refused for good is not restarted; it is listed with the reason until an operator acts.
     if (state === 'held') return { ...row, trouble: 'held', detail: sup?.last_exit ?? 'no reason recorded' };
+    // Not one that serves: with the daemon away at its start, its word of being up was not heard and its line stays.
+    if (state === 'asleep' && sup?.state !== 'running' && t - notUp[world] > NOT_UP_MS) {
+      return { ...row, trouble: 'not-waking', detail: `asked for ${Math.round((t - notUp[world]) / 60_000)} min ago and still not up` };
+    }
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };
     const h = healthFile(root, world), before = first.get(world);

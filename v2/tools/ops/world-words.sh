@@ -44,6 +44,8 @@ AGAIN="words that were erased or hidden would be read again"
 # Root's alone, for it holds people's words; beside the worlds, so the last step is a rename.
 MEND=$(mktemp -d "${WORLDS_ROOT%/worlds}/words-mend.XXXXXX")
 stopped() { rm -rf "$MEND"; die "$* Nothing changed; the world stays stopped."; }
+# The places of lost words or lost entries in a file, which an `ops` that mends as it opens leaves (#10058).
+filled() { { LC_ALL=C grep -aobF 'souls/text/lost!' "$1" || true; } | sort; }
 bash "$HERE/world-stop.sh" "$WORLD" > /dev/null
 SIZE=0
 if [ -n "$COPY" ]; then
@@ -54,6 +56,9 @@ if [ -n "$COPY" ]; then
     grep -q text-corrupt "$MEND/said" && stopped "The copy does not read either."
     stopped "The world could not be read from the bucket."
   }
+  # A filled place that the world's own file doesn't have: the copy was damaged there.
+  [ -z "$(comm -23 <(filled "$MEND/copy/log.text/$FILE") <(filled "$AT/log.text/$FILE"))" ] ||
+    stopped "The copy does not read either."
   SIZE=$(stat -c %s "$MEND/copy/log.text/$FILE")
 fi
 cp -p "$AT/log.text/$FILE" "$MEND/damaged"

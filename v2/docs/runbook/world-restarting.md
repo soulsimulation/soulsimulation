@@ -197,18 +197,35 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   that only grows means the store refuses every delete; `generations` that only grows means the backup is not
   current. Nothing else waits on either. Before 0.139 one refused delete switched the clean-up off until the world
   restarted.
-- **A store that stalls after the archive opens.** A running history archiver never stops on a store that does not
-  answer: the write (or read) it is on is tried again after 1, 2, 4 … s, then every 60 s, until the store answers,
-  and the parts that come meanwhile wait in order: up to 64 MiB of them in memory, the rest in the log on the disk,
-  which the compactor keeps until they are archived and which the archiver reads on from once the store answers. An
-  outage of any length costs at most that memory, and nothing is dropped. The journal says `worldd: the archive is
-  behind, the world goes on: <fault>; try <n> unanswered, the next in <ms> ms`, then `the archive caught up`.
-  `health.json` has `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
+- **A store that stalls or refuses after the archive opens.** A running history archiver never stops on a store that
+  does not answer or refuses (`store-unreachable`; `store-error`, a 403 or a full disk): the write (or read) it is on
+  is tried again after 1, 2, 4 … s, then every 60 s, until the store answers, and the parts that come meanwhile wait
+  in order: up to 64 MiB of them in memory, the rest in the log on the disk, which the compactor keeps until they are
+  archived and which the archiver reads on from once the store answers. An outage of any length costs at most that
+  memory, and nothing is dropped. The journal says `worldd: the archive is behind, the world goes on: <fault>; try <n>
+  unanswered, the next in <ms> ms`, then `the archive caught up`. `health.json` has
+  `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
   "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
   state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been;
   `open_records` and `open_bytes`, also in every state, are the records of the archive's open object, kept in memory
-  until they make 64 MiB or a day ends). A write whose answer was lost is read back: these bytes there are this write's. A refusal of another kind ends the archiver with `"state":"stopped"` and its fault; a restart
-  starts it again from the log.
+  until they make 64 MiB or a day ends, and 0 while an archiver that ended waits to begin anew). A write whose answer
+  was lost is read back: these bytes there are this write's.
+- **An archiver that ends begins anew by itself, or says why not** (#9833). After a panic (`archiver-panicked`), a log
+  it could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of
+  what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the
+  place where it ended. An open the store refuses is tried again after 1, 2, 4 … s, then every 60 s. It goes on from
+  its closed objects and the log, as after a restart. Before each of these, and before a refused call is tried again,
+  it asks whether the world still holds its claim. It makes the public history again from its first part, and
+  publishes nothing of the day it is in until it has caught up, so the days' lists of minutes never get shorter for
+  viewers. Some things do for that time, as after a restart: the year's count of events, and a fork's list of events
+  since its last closed object and the minute that object ends in. The journal says `worldd: the archiver ended, the
+  world goes on: <fault>; …, it begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind`
+  meanwhile. Every other refusal says that the history does not fit together (`archive-gap`, `archive-missing`,
+  `archive-hash`, `archive-crc`, a record this build does not read, …) or that another process holds the claim
+  (`claim-taken`). It ends the archiver for good with `"state":"stopped"` and its fault, nothing is written past it,
+  and the log on the disk is no longer cut. A restart meets the same bytes, and a world that is no fork may end at its
+  start on them: look at the named object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in
+  `"archive"` count what held the archiver up since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.
@@ -358,8 +375,9 @@ and including 0.197, a start that finds one of the two damaged ends, exit 1. The
 (`restart-loop`), and no try can succeed: the file stays as it is. The last line of each try in
 `journalctl -u worldd@<world>` names the file and the byte: `worldd serve: the text store: text-corrupt: text: the
 record at byte 8421 does not check`; `removed:` in the place of `text:` for the list. A later release starts such a
-world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986). Where a record's length is what is
-damaged, 0.197 says nothing: it starts without the words from there on (#9956), and this section does not help.
+world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986). Where a record's length is
+damaged so that it points past the end of the file, 0.197 says nothing: it starts without the words from there on
+(#9956), and this section does not help.
 
 As root on its machine, from a checkout of `main` in which `cargo build --release -p ops` has run:
 
@@ -374,13 +392,22 @@ reads the world's whole log on the way, so an old world takes minutes and, meanw
 
 - **What is lost:** nothing, when the damaged byte lies within the copy. Past its end, the words from the damaged one
   on: they were said after the last copy, which is at most 270 s old while `backup` in `health.json` says `current`.
-  The next words said take the places of the lost ones, so an old event in the history can show a newer sentence.
-  What was erased or hidden stays so.
+  What was erased or hidden stays so. The next words said take the places of the lost ones: an old event in the history
+  can show a newer sentence. Where the lost one was hidden or erased, the new one in its place is not read either, and
+  an erased one's words are deleted at the next start.
 - **A second damaged place** is named by the next start: run it again.
+- **When it says that the world could not be read from the bucket,** nothing has changed and the world stays stopped. The
+  line above names the reason: mend that and run it again. At `backup-sealed`, check first that the file
+  `SOULS_BACKUP_KEY_FILE` names is the key the backups were made with: a wrong key gives the same line, `--no-copy` then
+  gives up words that the backup has, and the world's next save replaces that copy. With the right key it is a copy that
+  does not read:
 - **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
   it again with `--no-copy`: the world comes back without the words from the damaged one on, and the kept file still has
   them. For `removed:` it refuses that, and also a damaged place past the copy's end, because words that were erased or
   hidden would be read again: keep the world stopped and file an issue with the line.
+- **When the command is cut off** (a lost connection), the world may stand stopped, and a `words-mend.…` folder with
+  people's words is left in `/var/lib/souls`. Run it again: that is safe, for the file is replaced in one step. Once the
+  world runs, remove each such folder.
 - **Afterwards** remove the folder it names (`words-mend.…`, root's alone: people's words are in it), once the world has
   run for a day and `backup` in its `health.json` says `current`.
 

@@ -144,8 +144,10 @@ The launcher reads `cutover-binding.json` through `/etc/souls`, which the instal
 
 Today's launcher runs as `simworlds`, outside the Souls group, and reads `routesFile` on every Eden write: the install keeps `/var/lib/souls` at 751 and `routes/` at 755 so it can (check: `runuser -u simworlds -- test -r /var/lib/souls/routes/worlds.json`). Unreadable, Eden's writes answer `cutover.activation-unavailable`. Use the resolved old registry identity, including existing aliases, rather than assuming the public slug is the
 database identity. The installed client must be the release's matching served bundle. `SOULS_CUTOVER_BINDING` may
-name a different binding file; an invalid binding refuses launcher startup. An absent binding leaves ordinary old
-operation enabled until one is written (the launcher looks once a second); a binding damaged later keeps the last valid one. Once configured, missing or damaged activation
+name a different binding file. The launcher looks at it once a second and keeps a copy of the last valid one in its own
+data (`cutover-binding.json.kept`): a binding damaged or lost later is answered from that copy, also at the next start,
+until the file is good again (`docs/operations/runbook.md`, #9991). An invalid binding with no valid copy refuses launcher
+startup. With neither a file nor a copy, ordinary old operation stays enabled until a binding is written. Once configured, missing or damaged activation
 metadata refuses bound-world mutations by name; unrelated worlds and read-only sockets continue.
 
 `check` asks the actual launcher over its direct loopback operator endpoint, verifies its binding identifier and

@@ -1,5 +1,5 @@
 # The host agent (#6538, worlds on more than one machine): the one service on a world machine the directory talks to,
-# six verbs over the placement's own code (v2/tools/ops/host-agent/host.mjs). It runs with the placement's rights
+# a few verbs over the placement's own code (v2/tools/ops/host-agent/host.mjs). It runs with the placement's rights
 # (souls-place.service's: root in the group souls, the same writable paths) and adds none. It listens on loopback and
 # on this machine's listed private address (SOULS_MACHINE in /etc/souls/machines.json), port 7340, and takes a call
 # only with /etc/souls/host.key from loopback or the address of the machine SOULS_HOST_DIRECTORY names. The install

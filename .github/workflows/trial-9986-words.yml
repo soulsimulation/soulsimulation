@@ -41,6 +41,11 @@ jobs:
               echo "== $n"
               DRILL=$RUNNER_TEMP/made-$n "$bin" --ignored --exact make --nocapture --test-threads 1 | grep -a 'said \|test result' )
           done
+          git fetch -q origin f7970238f329d488104d742264ff9540a38b6ae0
+          git worktree add -q --detach "$RUNNER_TEMP/src-10058" f7970238f329d488104d742264ff9540a38b6ae0
+          ( cd "$RUNNER_TEMP/src-10058/v2"
+            channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+            CARGO_TARGET_DIR=$RUNNER_TEMP/target-10058 CARGO_BUILD_BUILD_DIR=$RUNNER_TEMP/target-10058 RUSTUP_TOOLCHAIN=$channel cargo build --locked -q -p ops )
           df -h / | tail -1
       - name: The runbook's command, on today's programs
         run: sudo RUNNER_TEMP="$RUNNER_TEMP" TRIAL_BIN="$(cat "$RUNNER_TEMP/bin-main")" bash trial/drill.sh "$RUNNER_TEMP/src-main" "$RUNNER_TEMP/target-main" main
