@@ -221,7 +221,6 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
 /// mark says who may use a thing, not who is seen.
 #[test]
 fn i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody() {
-    use super::table_leave::marks;
     for (says, house, shown) in [
         ("apart", None, false),
         ("a third's house", Some(id(62)), true),

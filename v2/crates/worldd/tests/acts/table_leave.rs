@@ -137,14 +137,6 @@ static OWNERS: [usize; 3] = [0, 1, 2];
 /// The closed node of a [`Shut`] world and the players who own it, if any.
 type Closing = Option<(Id, &'static [usize])>;
 
-/// The two marks of what `owner` owns: its access 1 public, 2 private.
-pub(super) fn marks(owner: Id, access: u64) -> [(u64, Value); 2] {
-    [
-        (replica::who_may::F_OWNER, owner.to_value()),
-        (replica::who_may::F_ACCESS, Value::Uint(access)),
-    ]
-}
-
 /// #8941: what of [`Game::standing`]'s world is a closed container ([`LOCKER`]), and which players own it (see into it).
 #[derive(Clone, Copy)]
 pub(super) enum Shut {
@@ -590,7 +582,7 @@ impl Game {
             Shut::House(k) => {
                 let mut house = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
                 if let Change::Create { fields, .. } = &mut house.1 {
-                    fields.extend(marks(member(k), 2));
+                    fields.extend(crate::marks(member(k), 2));
                 }
                 (vec![house], None)
             }
@@ -630,7 +622,7 @@ impl Game {
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
             if let Shut::House(k) = shut {
-                f.extend(marks(member(k), 1));
+                f.extend(crate::marks(member(k), 1));
             }
         }
         match more {
