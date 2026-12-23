@@ -230,7 +230,8 @@ export class V2Bridge {
     return p.quietUntil === null ? t : Math.max(p.quietUntil, t);
   }
   private readonly frame: Omit<Frame, 'datetime'>;
-  /** #9799: each newest time of the world it was told, and how far it had drawn by then (the end of its newest chunk), world µs. */
+  /** #9799: each newest time of the world it was told, and how far it had drawn by then, world µs: to the end of the chunks made
+   *  of what the world had said, or to the playhead where that was further (the chunks past them are made again). */
   private readonly told: [number, number][] = [];
   private readonly hour: string | undefined;
 
@@ -890,7 +891,7 @@ export class V2Bridge {
   private publish(why: 'part' | 'word' | 'state' | 'on' | 'heard'): void {
     const to = this.view.newestTo;
     if (to === null) return;
-    if (to > (this.told.at(-1)?.[0] ?? -Infinity)) this.told.push([to, this.view.takes.serverTick * TICK_US]);
+    if (to > (this.told.at(-1)?.[0] ?? -Infinity)) this.told.push([to, Math.max(this.whole, Math.ceil(this.head(performance.now()))) * TICK_US]);
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
     // end, so the sample after it is in and a walking body is not held at its last one.
     const whole = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things();
