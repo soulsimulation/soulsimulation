@@ -87,6 +87,8 @@ use supervisor::deploy::{
 use crate::held_entries::{Things, open, reads};
 use crate::serve;
 
+mod back;
+
 type R<T> = Result<T, String>;
 
 /// One entry the release changes: its file in the world's folder, the world's entry and the release's.
@@ -948,6 +950,12 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     let usage = "usage: worldd entries plan|stage|take --dir <world folder> --kinds <a folder of entries> \
                  [--start-within-s <n>, take's bound on the copy's start, 120]";
+    // A world going back to an older build (#9512).
+    match args.get(2).map(String::as_str) {
+        Some("back") => return back::run(args),
+        Some("unread") => return back::unread(args),
+        _ => {}
+    }
     let within = arg(args, "--start-within-s").map(|s| s.parse::<u64>());
     let (
         Some(act @ ("plan" | "stage" | "take")),

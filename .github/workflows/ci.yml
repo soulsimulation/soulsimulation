@@ -10,12 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-held, engine: held, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-chain, engine: chain, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
+          - { name: things, engine: mine, eden: 'things', cmd: 'true' }
+          - { name: buildings, engine: mine, eden: 'buildings', cmd: 'true' }
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,13 +41,13 @@ jobs:
           git diff | grep '^[-+]' || true
           [ "$ENGINE" = mine ] || ! git diff --quiet HEAD
           code=0; date
-          if [ "$EDEN" = yes ]; then
+          if [ -n "$EDEN" ]; then
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
             export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
             cp -r crates/sim/src /tmp/mine
             for e in base wide mine; do
               rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
-              if [ $e = base ]; then git checkout -q f8a607476cbf2121aaf6d0ada137c96720ff7f45 -- crates/sim/src; fi
+              if [ $e = base ]; then git checkout -q 1e88f515753a1a52dbb212bc978c5d4a4c7aa75d -- crates/sim/src; fi
               if [ $e = wide ]; then sed -i 's/beside.fills = \[was.1, is.1\].concat();/beside.fills = [was.0, is.0].concat();/' $T; ! git diff --quiet HEAD -- $T; fi
               cat ../.github/trial/things.rs >> crates/sim/src/walk/town_local_tests.rs
               find crates/sim/src -name '*.rs' -exec touch {} +
@@ -58,15 +56,19 @@ jobs:
             done
             sha256sum /tmp/bin-*
             cd crates/sim
-            for i in 1 2; do for e in base wide mine; do
-              echo "== $e $i"; [ $e$i != mine1 ] || export THINGS_CHECK=1
-              /tmp/bin-$e --ignored trial_small_things --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1; unset THINGS_CHECK
-              grep -aE 'THING|PLACES|CHECK|^test |panicked' /tmp/r.txt | cut -c1-220 || true
-            done; done
-            for e in base mine; do
-              echo "== buildings $e"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
-              grep -aE 'rebuilt in|^test |panicked' /tmp/r.txt | cut -c1-220 || true
-            done
+            if [ "$EDEN" = things ]; then
+              for i in 1 2 check; do for e in base wide mine; do
+                [ $i != check ] || [ $e = mine ] || continue
+                echo "== $e $i"; date; [ $i != check ] || export THINGS_CHECK=1
+                /tmp/bin-$e --ignored trial_small_things --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
+                grep -aE 'THING|PLACES|CHECK|^test |panicked' /tmp/r.txt | cut -c1-220 || true
+              done; done
+            else
+              for i in 1 2; do for e in base mine; do
+                echo "== $e $i"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
+                grep -aE 'rebuilt in|^test |panicked' /tmp/r.txt | cut -c1-220 || true
+              done; done
+            fi
           else
             bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
             grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5|what moves' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true

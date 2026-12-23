@@ -82,7 +82,7 @@ fn trial_small_things_on_edens_floors() {
         let (r, _) = rebuilt(&t, &p);
         let whole = r.whole();
         let ground = r.touched.contains(&t.ground);
-        let mut u = t.copy().unwrap();
+        let mut u = t.duplicate();
         let t0 = Instant::now();
         u.install(r, &p).unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
         let put = t0.elapsed().as_secs_f64() * 1e3;
