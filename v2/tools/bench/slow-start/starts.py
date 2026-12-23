@@ -5,7 +5,7 @@ WORLDD, TEMPLATES, SO, REPO, SCRATCH, WHAT, NAME = sys.argv[1:8]
 S = os.path.join(SCRATCH, NAME)
 shutil.rmtree(S, ignore_errors=True)
 os.makedirs(S)
-FILES = ["kind-bindings.json", "world.kinds", "activities.json", "no-reach.json", "slides.json", "place-classes.json"]
+FILES = ["kind-bindings.json", "world.kinds", "activities.json", "no-reach.json", "slides.json", "place-classes.json", "history/live"]
 
 def run(*a):
     r = subprocess.run(a, capture_output=True, text=True)
@@ -98,7 +98,7 @@ def table():
                     totals.append((world, which, arm, rep, round(ms), round(waited / 1000), round(six)))
                     for l in said:
                         if l.startswith("start-up:") and any(k in l for k in ("placed", "listening", "launch")): print("   ", l)
-    print("\nworld | start | disk | repeat | listening ms | main thread in its own writes ms | six files, first call to last ms")
+    print("\nworld | start | disk | repeat | listening ms | main thread in its own writes ms | the seven files, first call to last ms")
     for t in totals: print(" | ".join(map(str, t)))
 
 def kill():
@@ -143,7 +143,7 @@ def kill():
                 ms, _, said, _ = start(d, {})
                 if not ms: print(world, "does not start", said[-3:]); break
                 clean = digest(d)
-                env = dict(SD_KILL=point)
+                env = dict(SD_KILL=point, SD_SYNC_MS="40", SD_RENAME_MS="20")
                 if cut: env["SD_CUT"] = "1"
                 ms1, _, said1, code = start(d, env)
                 left = digest(d)
