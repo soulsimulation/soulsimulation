@@ -9,6 +9,7 @@ mod gateway_link;
 #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
 mod heap;
 mod held_entries;
+mod kept_ways;
 // A disk that stops answering, on a test box only: built with `log-stall`.
 #[cfg(feature = "log-stall")]
 mod log_stall;
