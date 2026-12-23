@@ -39,6 +39,8 @@ enum Layout {
     OnePlace,
     /// Its fourth joist and its second sheet are not there yet, and a body has an act of its own that takes a while.
     JoistLater,
+    /// Its stair stands already, so the loose part is the plan's last.
+    LastPart,
 }
 
 /// The act of [`Layout::JoistLater`], and how long it takes, s of world time.
@@ -166,6 +168,7 @@ fn prepare_in(
         "s2" => (13, &["j3", "j4", "j5"]),
         _ => panic!("unknown target"),
     };
+    let count = count + usize::from(layout == Layout::LastPart);
     let there = |name: &str| layout != Layout::JoistLater || !matches!(name, "j4" | "s2");
     for &(kind, name) in BUILT[..count].iter().filter(|(_, n)| there(n)) {
         let loose = name == target;
@@ -814,7 +817,15 @@ fn waits_said(parts: &[replica::effects::Part], parent: Id) -> bool {
 /// that and is not fetched back. A restart sends nobody anywhere.
 #[test]
 fn i6499_a_finished_build_waits_for_nobody_and_its_members_stand_back_once() {
-    let (mut y, site, stock, _) = prepared("i6499-end", "s2", 7_500, 2_707, 4, None, false);
+    let (mut y, site, stock, _) = prepare_in(
+        "i6499-end",
+        "s2",
+        (7_500, 2_707),
+        4,
+        None,
+        false,
+        Layout::LastPart,
+    );
     let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
     let from = world_tick(&y.w);
     while in_slot(served_copy(&y.w).0.tree(), site, y.slots["s2"]) != Some(stock) {
