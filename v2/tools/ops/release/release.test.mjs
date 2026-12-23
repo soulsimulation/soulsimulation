@@ -258,9 +258,9 @@ test('move: the directory and the origin go on the release once, after the world
   writeFileSync(join(older.units, 'souls-gateway@.service'), '# an older unit\n');
   writeFileSync(join(older.units, 'souls-agents.service'), '# an older unit\n');
   writeFileSync(join(older.units, 'worldd@.service'), readFileSync(join(unitsDir, 'worldd@.service')));
-  const named = run(['move', sha], older.env);
-  assert.equal(named.status, 0, named.stdout + named.stderr);
-  assert.match(named.stdout, /^warn: release\.units-older: this machine's souls-gateway@\.service souls-agents\.service are not this release's/m);
+  const lag = run(['move', sha], older.env);
+  assert.equal(lag.status, 0, lag.stdout + lag.stderr);
+  assert.match(lag.stdout, /^warn: release\.units-older: this machine's souls-gateway@\.service souls-agents\.service are not this release's/m);
   assert.equal(read(join(older.units, 'souls-gateway@.service')), '# an older unit\n');
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
