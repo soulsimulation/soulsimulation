@@ -67,6 +67,17 @@ use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
 type R<T> = Result<T, Refusal>;
 
+/// What an `out-of-range` refusal says of a field's amount: the field, its node, what it was to move by (none when
+/// it was only read) and which end it would pass, its least or its most. Never the amount it holds: one who may be
+/// told the field reads it there.
+pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String {
+    let end = if most { "most" } else { "least" };
+    match by {
+        Some(by) => format!("field {field} of {}: by {by}, past its {end}", show(node)),
+        None => format!("field {field} of {}: past its {end}", show(node)),
+    }
+}
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -838,10 +849,7 @@ impl Cx<'_> {
         })?;
         // A value below zero (a timed field with no least) holds no amount, as the reference refuses it.
         if has < 0 {
-            return refuse(
-                "out-of-range",
-                format!("field {n} of {}: {has}", show(node)),
-            );
+            return refuse("out-of-range", past(n, node, None, false));
         }
         Ok(Lands {
             n,
@@ -1058,10 +1066,13 @@ impl Cx<'_> {
                             }]),
                         )])
                     }
-                    _ => refuse(
-                        "out-of-range",
-                        format!("field {field} of {}: {has} by {by}", show(self.node)),
-                    ),
+                    over => {
+                        let most = match over {
+                            Some(to) => l.max.is_some_and(|m| to > m),
+                            None => *by > 0,
+                        };
+                        refuse("out-of-range", past(*field, self.node, Some(*by), most))
+                    }
                 }
             }
             Bound::Transfer {
