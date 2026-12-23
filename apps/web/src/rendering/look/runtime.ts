@@ -1,0 +1,132 @@
+import type * as THREE from 'three';
+import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
+import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
+import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
+import type { LookTier } from './tiered.ts';
+import { WORLD_LOOKS } from './worlds.ts';
+
+/** `?look=next` on, `?look=off` (or `flat`, which also drops today's look pass) off, whatever the world says; else its default. */
+export function lookNextWanted(search: string, worldDefault: boolean): boolean {
+  const ask = new URLSearchParams(search).get('look');
+  return ask === 'next' ? true : ask === 'off' || ask === 'flat' ? false : worldDefault;
+}
+
+export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
+  /** False: this view has no look pass at all (`?look=flat`, an old world), and the look cannot be turned on. */
+  available: boolean;
+  worlds?: Readonly<Record<string, WorldLookEntry>> };
+type Seen = { generation: number; undo: (() => void)[]; object: WeakRef<THREE.Object3D> | null };
+type Running = { feature: LookFrame; undo: (() => void) | void; fresh: boolean };
+
+/** The look of one live view. While `on` is false the page asks nothing else of it. */
+export class LookNext {
+  on = false;
+  record: LookRecord;
+  private readonly options: LookNextOptions;
+  private readonly world: WorldLookEntry;
+  private overrides: LookValues[] = [];
+  private patches: readonly LookPatch[] = [];
+  private features: readonly LookFrame[] = [];
+  private registry = -1;
+  private generation = 0;
+  private readonly seen = new WeakMap<THREE.Material, Seen>();
+  /** Every material looked at while on, so switching reaches those out of view; weak, for a view may outlive many. */
+  private refs: WeakRef<THREE.Material>[] = [];
+  private pruneAt = 1024;
+  private running = new Map<string, Running>();
+  private recordChanged = false;
+
+  constructor(options: LookNextOptions) {
+    this.options = options;
+    this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
+    this.record = resolveLook(options.tier, this.world);
+    this.set(lookNextWanted(options.search, this.world.on === true));
+  }
+
+  /** Turn the look on or off in the running page. */
+  set(on: boolean) {
+    on = on && this.options.available;
+    if (on === this.on) return;
+    this.on = on;
+    if (!on) this.stopFeatures();
+    this.reevaluate();
+    if (on) this.scan(this.options.scene);
+  }
+  /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
+  values(patch: LookValues | null): LookRecord {
+    const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, this.world, ...overrides);
+    this.overrides = overrides; this.record = record; this.recordChanged = true;
+    this.reevaluate();
+    return record;
+  }
+
+  /** Every material under `root`, now: before its programs are linked, so they are linked once, patched. */
+  scan(root: THREE.Object3D) {
+    if (!this.on) return;
+    root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.visit(one, o); else if (m) this.visit(m, o); });
+  }
+  /** After a draw: the renderer's own list of what it just drew names every material in use, whether it was loaded,
+   *  cloned, instanced or merged into a batch. New ones are patched for the next frame. */
+  collect() {
+    if (this.registry !== lookRegistryVersion()) this.reevaluate();
+    const list = this.options.renderer.renderLists.get(this.options.scene, 0);
+    let last: THREE.Material | null = null;
+    for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.visit(material, object); }
+  }
+  /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
+    if (this.registry !== lookRegistryVersion()) this.reevaluate();
+    for (const feature of this.features) {
+      let r = this.running.get(feature.id);
+      try {
+        if (!r) { this.running.set(feature.id, r = { feature, undo: undefined, fresh: true }); ctx.changed = true; r.undo = feature.start?.(ctx); }
+        else if (r.feature !== feature) continue;
+        ctx.changed = r.fresh || this.recordChanged; r.fresh = false;
+        r.feature.frame?.(ctx);
+      } catch (e) { lookWarn(feature.id, e); if (r) { undoAll([r.undo]); r.undo = undefined; r.feature = DROPPED; } }
+    }
+    this.recordChanged = false;
+  }
+  dispose() {
+    this.set(false);
+    for (const ref of this.refs) { const m = ref.deref(); if (m) releaseMaterial(m); }
+    this.refs = [];
+  }
+
+  private stopFeatures() { for (const r of [...this.running.values()].reverse()) undoAll([r.undo]); this.running.clear(); }
+  private reevaluate() {
+    this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++;
+    this.refs = this.refs.filter((ref) => { const m = ref.deref(); if (m) this.visit(m, null); return !!m; });
+  }
+  private visit(material: THREE.Material, object: THREE.Object3D | null) {
+    let seen = this.seen.get(material);
+    if (seen && seen.generation === this.generation && lookHookCurrent(material)) return;
+    if (!seen) {
+      this.seen.set(material, seen = { generation: 0, undo: [], object: object && new WeakRef(object) });
+      if (this.refs.length >= this.pruneAt) { this.refs = this.refs.filter((r) => r.deref()); this.pruneAt = Math.max(1024, this.refs.length * 2); }
+      this.refs.push(new WeakRef(material));
+    }
+    const { tier } = this.options, record = this.record, on = object ?? seen.object?.deref() ?? null, sameRecord = seen.generation === this.generation;
+    seen.generation = this.generation;
+    const mine = !this.on ? [] : this.patches.filter((p) => { try { return p.applies(material, on, record, tier); } catch (e) { lookWarn(p.id, e); return false; } });
+    if (!sameRecord) {
+      const had = seen.undo.length > 0;
+      undoAll(seen.undo.reverse()); seen.undo = [];
+      for (const p of mine) if (p.enter) try { const undo = p.enter(material, on, { material, record, tier }); if (undo) seen.undo.push(undo); } catch (e) { lookWarn(p.id, e); }
+      if (had || seen.undo.length) material.needsUpdate = true;
+    }
+    setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
+  }
+}
+const DROPPED: LookFrame = { id: 'dropped' };
+function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }
+
+/** What a `?shot` page offers the proof tool as `window.__soulsLookNext`: off against on, and value against value, in one page. */
+export const lookNextProbe = (look: LookNext) => ({ get on() { return look.on; }, get record() { return look.record; }, set: (on: boolean) => look.set(on), values: (patch: LookValues | null) => look.values(patch) });
+
+/** Hour of day of a naive world datetime ('2026-06-21T16:40:00' → 16.67), or null. */
+export function hourOfDay(clock: string | null): number | null {
+  const m = clock && /T(\d\d):(\d\d)(?::(\d\d))?/.exec(clock);
+  return m ? Number(m[1]) + Number(m[2]) / 60 + Number(m[3] ?? 0) / 3600 : null;
+}

@@ -16,6 +16,7 @@ import {join, relative} from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as F from './format.mjs';
 import {crewGripFault, reachFindings, seatFindings} from './reach.mjs';
+import {orderFindings, renumberedBefore} from './slot-order.mjs';
 import {KIT_ROLES} from '../../packages/generators/src/kit.ts';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -42,12 +43,14 @@ export const RULES = Object.freeze({
   refs: 'every kind it refers to is loaded, and kinds do not refer to each other in a circle',
   drawn: 'every part its shape gives a role has a role the page\'s kit draws (KIT_ROLES)',
   reach: 'a body reaches every place a hand puts at or takes from, from a stand point or seat of its kind',
+  'slot-order': 'a kind\'s slots keep the order worlds have them by number: a new one goes at the end',
 });
 
 /** What is worth a look in an entry that passes: printed beside its findings, never counted as one. */
 export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
+  'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
 /** What "cheap" means, counted at the maximum. A kind over any of these is refused before it runs. */
@@ -313,8 +316,9 @@ export function checkText(text) {
   const {entry, errors} = F.parseEntry(text);
   if (!entry) return {entry, findings: errors.map(finding), warnings: []};
   const findings = [...errors, ...F.validateEntry(entry)].map(finding);
-  if (!findings.length) findings.push(...rules(entry));
-  return {entry, findings, warnings: findings.length ? [] : warnings(entry)};
+  const slots = Object.keys(entry.slots ?? {});
+  if (!findings.length) findings.push(...rules(entry), ...orderFindings(entry.kind, slots));
+  return {entry, findings, warnings: findings.length ? [] : [...warnings(entry), ...renumberedBefore(entry.kind, slots)]};
 }
 
 /** A `create` that sets the made thing's fields: each is a field of the made kind, and each value (or each choice of a

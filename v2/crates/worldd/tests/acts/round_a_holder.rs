@@ -1,8 +1,9 @@
 //! #9252: a body stays by its order off the corner of a house, so near it that a walker keeping to the wall cannot pass
 //! between them. Every shortest way round the corner leads through that gap, while the ground beyond the body is open.
 //! In a served world, whose ways are looked for off its clock, the walker goes round the body and is past it within 4 s
-//! of coming near it, both ways along the house; before, one way, it paced to and fro there until the world's shoulder
-//! turn. `cargo test -p worldd --test acts round_a_holder -- --nocapture`.
+//! of coming near it, both ways along the house. Before, it paced to and fro there until the world's shoulder turn: 10.5
+//! and 12.6 s with the body 175 mm farther out than a walker's own way.
+//! `cargo test -p worldd --test acts round_a_holder -- --nocapture`.
 use super::*;
 
 const M: i64 = 1_000_000;
@@ -75,7 +76,7 @@ fn i9252_a_walker_is_past_a_body_that_closes_the_way_at_a_corner_within_4_s() {
         .unwrap();
     let l = dist(near, corner);
     let mut late = Vec::new();
-    for off in [100, 250] {
+    for off in [125, 150, 175, 200] {
         let holder = Vec3::new(
             near.x + (near.x - corner.x) * off * 1000 / l,
             0,

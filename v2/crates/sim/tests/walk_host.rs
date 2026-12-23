@@ -904,7 +904,8 @@ fn i9252_the_body_it_goes_round_walks_off() {
 }
 
 /// #9252: somebody told to stay at the foot of a stair, in the 0.7 m between it and the wall behind it: a walker along
-/// that wall, both ways, and one up the stair and one down it, in a world with its ladder. How each walk ends, and when.
+/// that wall, both ways, and one up the stair and one down it, in a world with its ladder. Each arrives, and the two
+/// along the wall walk round without a wait (six metres in 6 s; waiting for the ladder's shoulder turn it took 9 s).
 #[test]
 fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
     const MM: i64 = 1_000;
@@ -959,7 +960,7 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
                 })
                 .collect();
             println!(
-                "F9252 {x} {z} {walk} {n} {how:?} nearest {} {rungs:?}",
+                "I9252 stair's foot ({x}, {z}) {walk}: {how:?} at {n}, nearest {} mm, {rungs:?}",
                 w.nearest / 1000
             );
             // On the stair's foot itself, nobody comes down past it: that walk ends by name.
@@ -969,8 +970,8 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
             } else {
                 "Done"
             };
-            if how.as_deref() != Some(ends) {
-                late.push((x, z, walk, how));
+            if how.as_deref() != Some(ends) || (["along", "back"].contains(&walk) && n > 120) {
+                late.push((x, z, walk, n, how));
             }
         }
     }

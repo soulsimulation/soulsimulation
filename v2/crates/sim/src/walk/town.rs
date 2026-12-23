@@ -6562,6 +6562,7 @@ mod prepared_transport_tests {
                 door: None,
                 blocked: None,
                 holds: Vec::new(),
+                kept: None,
             }],
             floors: BTreeMap::from([(
                 floor,
@@ -6680,6 +6681,7 @@ mod passage_tests {
             door: None,
             blocked: None,
             holds: Vec::new(),
+            kept: None,
         }
     }
 
