@@ -1,0 +1,102 @@
+name: trial 8107 page, one job
+on:
+  push:
+    branches: [agent/8107-page-trial]
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  page-memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    # The pinned `soul` client's download, as smoke's (#7312).
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/../pw-browsers
+      GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same dest, store path and key as the qualify legs, so this job reads main's pnpm store entry (restore only).
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      # Restore only: this job pulls only web,runtime, and a save under the shared key would leave out the test set.
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - name: The people's character set, which the page's start asks for
+        run: pnpm build:viewer
+      - name: Install the pinned Rust toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      # No cargo cache: it holds debug builds only (the facts-worldd legs' finding, #7648).
+      - name: Build the engine's programs, release, and replica's WASM package
+        timeout-minutes: 30
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p driver
+          cargo build --release --locked -p supervisor
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      # run.sh's own page, which the local world's front door serves the client files beside
+      - name: Build the engine's page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Install Chromium and its system libraries
+        run: pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium
+      - name: Sixty-two minutes, twenty Souls, one page open
+        env:
+          BRAIN_MODE: fake
+        run: |
+          node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 62 --warm 5 --restart 0 \
+            --souls 20 --clients 0 --hosted 0 --page yes --snapshots 5,30,60 --slope-mb-h 300,world=25 --end-pct Infinity || true
+      - name: What grew in the page
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/memory-flat"; df -h . | tail -1; ls -la node | grep page
+          grep '"page: JS heap' samples.jsonl | awk 'NR%5==1' | cut -c1-420
+          M="$GITHUB_WORKSPACE/tools/bench/memory-flat"
+          for p in "5 30" "30 60" "5 60"; do set -- $p; echo "== allocators, minute $1 to $2"; node "$M/page-memory.mjs" node/page-minute-$1.memory.json node/page-minute-$2.memory.json; done
+          for p in "5 30" "30 60" "5 60"; do set -- $p; echo "== heap, minute $1 to $2"; node --max-old-space-size=13000 "$M/heap.mjs" node/page-minute-$2.heapsnapshot 45 --since node/page-minute-$1.heapsnapshot | cut -c1-330; done
+          gzip -k node/page-*.heapsnapshot || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: page-memory
+          path: |
+            ${{ runner.temp }}/memory-flat/samples.jsonl
+            ${{ runner.temp }}/memory-flat/run.log
+            ${{ runner.temp }}/memory-flat/node/page-*.memory.json
+            ${{ runner.temp }}/memory-flat/node/page-*.heapsnapshot.gz
+            ${{ runner.temp }}/memory-flat/page-*.png
+          if-no-files-found: warn
+          retention-days: 5
