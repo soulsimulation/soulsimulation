@@ -4239,6 +4239,8 @@ mod ground_palette;
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
+#[path = "edit_served/in_this.rs"]
+mod in_this;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
