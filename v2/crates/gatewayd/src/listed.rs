@@ -204,20 +204,24 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644)).unwrap();
-        // a free port, closed again: nothing listens there until the fifth bind
-        let at = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
+        // a port taken from now on by a socket that listens only once the fifth bind is given it: let go meanwhile, a
+        // test running beside this one could take it (#9548)
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let at = held.local_addr().unwrap();
+        let held = Mutex::new(Some(held));
+        let runtime = tokio::runtime::Handle::current();
         let tries = Arc::new(AtomicU64::new(0));
         let bind = {
             let tries = tries.clone();
             move |a: SocketAddr| {
+                assert_eq!(a, at);
                 if tries.fetch_add(1, Ordering::SeqCst) < 4 {
-                    Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable))
-                } else {
-                    std::net::TcpListener::bind(a)
+                    return Err(std::io::Error::from(std::io::ErrorKind::AddrNotAvailable));
                 }
+                let _in = runtime.enter();
+                let held = held.lock().unwrap().take().expect("bound once");
+                held.listen(1024)?.into_std()
             }
         };
         let said = Arc::new(Mutex::new(Vec::<String>::new()));

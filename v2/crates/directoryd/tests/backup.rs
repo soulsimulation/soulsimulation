@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
 use directoryd::backup::{
-    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Standing, URL_ENV, unpack, world_stores,
+    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Since, Standing, Supports, URL_ENV,
+    unpack, world_stores,
 };
 use directoryd::directory::folder::Folder;
 use directoryd::directory::store::{Memory, Object, R, Store, When, refuse};
@@ -598,4 +599,98 @@ fn a_copy_that_another_ships_while_ours_is_on_its_way_is_never_replaced() {
         assert_eq!(*shipper.bucket.puts.borrow(), Vec::<String>::new());
         assert_eq!(lies(&shipper).unwrap().bytes, b"theirs", "{tag}");
     }
+}
+
+/// #9580: each support a world has had is kept under where in its log it came into force, written once and never over
+/// another. The same one is not written again, not by a new start either; the newest is told by its claim and its record.
+#[test]
+fn every_support_a_world_has_had_is_kept_once() {
+    let dir = scratch("supports");
+    let mut shipper = world_shipper(&dir, "nothing", 0);
+    // With no log to place it in, only the newest is there.
+    shipper.due(&|| S);
+    let there = |s: &Shipper<Refuses>, g| Supports::of("w1", g).list(&s.bucket).unwrap();
+    assert!(there(&shipper, None).is_empty() && held(&shipper, "support").is_some());
+
+    let bench = dir.join("w1/entries/bench.json");
+    let since = Arc::new(Mutex::new(Since::default()));
+    let asked = Arc::clone(&since);
+    shipper.since = Some(Box::new(move || Ok(asked.lock().unwrap().clone())));
+    let mut now = S;
+    // A look with `entry` as the world's, in force from `record` of the claim `epoch`: where those kept came into force.
+    let mut run = |shipper: &mut Shipper<Refuses>, epoch, record, entry: &str| {
+        std::fs::write(&bench, entry).unwrap();
+        *since.lock().unwrap() = Since {
+            generation: None,
+            epoch,
+            record,
+        };
+        now += 1_000 * S;
+        let pass = shipper.due(&|| now);
+        assert!(pass.failed.is_empty());
+        let kept = there(shipper, None);
+        kept.iter().map(|k| (k.epoch, k.record)).collect::<Vec<_>>()
+    };
+    let (one, two) = (r#"{"kind":"eden:bench"}"#, r#"{"kind":"eden:bench","v":2}"#);
+    assert_eq!(run(&mut shipper, 1, 40, one), [(1, 40)]);
+    let first = shipper
+        .bucket
+        .inner
+        .list("store/worlds/w1/supports/")
+        .unwrap();
+    let bytes = shipper.bucket.inner.get(&first[0]).unwrap().unwrap().bytes;
+    assert_eq!(run(&mut shipper, 1, 90, one), [(1, 40)], "the same one");
+    // A shipper that knows nothing yet, as each start of the world has.
+    let mut again = world_shipper(&dir, "nothing", 0);
+    std::mem::swap(&mut again.bucket, &mut shipper.bucket);
+    std::mem::swap(&mut again.since, &mut shipper.since);
+    let mut shipper = again;
+    assert_eq!(
+        run(&mut shipper, 2, 95, one),
+        [(1, 40)],
+        "and by a new start"
+    );
+    assert_eq!(run(&mut shipper, 3, 120, two), [(3, 120), (1, 40)]);
+    // Restored from record 100, as if the hours after it were lost: the support of then is the newest again.
+    assert_eq!(
+        run(&mut shipper, 4, 100, one),
+        [(4, 100), (3, 120), (1, 40)]
+    );
+    // The one that was lost with those hours, in force again from later on.
+    assert_eq!(
+        run(&mut shipper, 5, 110, two),
+        [(5, 110), (4, 100), (3, 120), (1, 40)]
+    );
+    assert_eq!(
+        shipper.bucket.inner.get(&first[0]).unwrap().unwrap().bytes,
+        bytes,
+        "the first one is as it was written"
+    );
+    // Each opens under its own name, and holds what its name says.
+    let key = Key::from_passphrase(PASSPHRASE).unwrap();
+    for k in there(&shipper, None) {
+        let o = shipper.bucket.get(&k.key).unwrap().unwrap();
+        let plain = key.open(&k.key, &o.bytes).unwrap();
+        assert_eq!(replica::ids::sha256(&plain), k.hash);
+        assert_eq!(unpack(&plain).unwrap().len(), 2, "boot, an entry");
+    }
+    // A world begun again in a store generation of its own counts from the start: its supports lie apart.
+    assert!(there(&shipper, Some("two")).is_empty());
+    let kept = Supports::of("w1", Some("two"));
+    let place = Since {
+        generation: Some("two".into()),
+        epoch: 1,
+        record: 0,
+    };
+    let wrote = kept
+        .keep(&shipper.bucket, &key, &place, b"a support")
+        .unwrap();
+    assert!(
+        wrote
+            .unwrap()
+            .key
+            .starts_with("store/worlds/w1/supports/g/two/")
+    );
+    assert_eq!(there(&shipper, Some("two")).len(), 1);
+    assert_eq!(there(&shipper, None).len(), 4, "and not among the others");
 }
