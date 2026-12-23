@@ -1119,6 +1119,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Whether the open ground's fixed geometry was read once since the start (#9440).
+    ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
     /// down as before, its landing judged by its own guard as it lands.
     judges: bool,
@@ -3888,6 +3890,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
             kept_judged: BTreeSet::new(),
@@ -8043,6 +8046,13 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
+        // from then on read only what has changed.
+        if !std::mem::replace(&mut self.ground_read, true)
+            && let Err(e) = Fixed::of(live, town.ground())
+        {
+            eprintln!("worldd: the ground's fixed geometry was not read: {e}");
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
