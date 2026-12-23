@@ -4109,20 +4109,25 @@ impl Slots {
             return refuse(
                 "out-of-reach",
                 format!(
-                    "{} slot {}: on another floor than the place it sits in; rise and walk there",
+                    "{} slot {}: on another floor than the place it sits in; next: rise, walk there, then ask again",
                     show(r.thing),
                     at.place.slot,
                 ),
             );
         }
         if far > CLIMB_BOUND {
+            // Said in metres to a tenth, rounded up, so it never reads as within the step.
+            let tenths = far.saturating_add(99_999) / 100_000;
             return refuse(
                 "out-of-reach",
                 format!(
-                    "{} slot {}: {far} µm from the place it sits in, a step over reaches {CLIMB_BOUND} µm; rise and \
-                     walk there",
+                    "{} slot {}: {}.{} m from the place it sits in, and a step over reaches {} m; next: rise, walk \
+                     there, then ask again",
                     show(r.thing),
                     at.place.slot,
+                    tenths / 10,
+                    tenths % 10,
+                    CLIMB_BOUND / 1_000_000,
                 ),
             );
         }

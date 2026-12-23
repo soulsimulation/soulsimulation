@@ -5266,7 +5266,9 @@ fn i7265_a_place_of_the_thing_beyond_a_step_over_is_refused_and_the_body_stays_s
     );
     let e = out[0].1.as_ref().expect_err("refused");
     assert_eq!(e.name, "out-of-reach");
-    assert!(e.detail.contains("step over"), "says why: {e}");
+    // #9480: how far in metres, and the next step.
+    let words = "slot 2: 3.1 m from the place it sits in, and a step over reaches 3 m; next: rise, walk there, then ask again";
+    assert!(e.detail.ends_with(words), "says why: {e}");
     assert_eq!(w.slots.holder_in(w.chair, 1), Some(b), "still seated");
     assert!(w.due.is_empty() && w.moves.is_empty(), "nothing started");
 }
