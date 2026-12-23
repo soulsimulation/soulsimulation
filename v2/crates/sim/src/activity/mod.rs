@@ -1980,22 +1980,25 @@ impl Activities {
 
     /// The world's word that member `body` of Soul `soul` was taken out of `activity`, its Soul's client away since
     /// `since` (#5378, [`MEMBER_GONE`]), said to `audience` at the activity's node, or at the body when the node went
-    /// with the member.
+    /// with the member. Not `named`: one a member may not see, said as `souls:somebody` (#9552).
     #[allow(clippy::too_many_arguments)]
     pub fn member_gone(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         audience: Audience,
-        body: Id,
-        soul: Id,
+        (body, soul, named): (Id, Id, bool),
         since: Micros,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        let who = |id: Id| match named {
+            true => id.to_value(),
+            false => Value::Text(name("souls:somebody")),
+        };
         let fields = BTreeMap::from([
             (1, activity.to_value()),
-            (2, body.to_value()),
-            (3, soul.to_value()),
+            (2, who(body)),
+            (3, who(soul)),
             (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
         ]);
         let node = if tree.handle(activity).is_some() {

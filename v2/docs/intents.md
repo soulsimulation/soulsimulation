@@ -246,7 +246,8 @@ its own connection when a Soul's first socket signs in and its last one goes, an
 connects (`{33: {1: [[grant, 1 | 0], ...], 2: 1 whole | 0}}`, recorded as an input); a gateway connection that ends
 leaves nobody connected, and before its first whole word the world takes nobody out. The member leaves as its own leave
 would (a carry breaks off and its load is set down where it is), caused and acted by the world, and its members are
-told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}`; its body is not moved. A member of a
+told `souls:member-gone`, `{1: activity, 2: body, 3: Soul, 4: away since µs}` (2 and 3 are `souls:somebody` for a body a
+member may not see, #9552); its body is not moved. A member of a
 thing (not an activity) whose own leave passes a link on (a card table's turn, #6485) is taken out the same way: that
 leave's unlinks are written by the world, the turn going to the next member, with `souls:member-gone` `{1: the thing,
 2: body, 3: Soul, 4: away since µs, 5: 1 when the link it passed on found nobody left, the round over, 6: a refusal's name when the link could not be passed
