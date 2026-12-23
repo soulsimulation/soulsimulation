@@ -41,6 +41,8 @@ static ino_t synced[4096];
 static int nsynced;
 static unsigned seen[65536];
 
+static void said(const char *op, const char *path, long long from);
+static long long us(void);
 static long envl(const char *n) { const char *v = getenv(n); return v ? atol(v) : 0; }
 
 __attribute__((constructor)) static void begin(void) {
@@ -65,6 +67,9 @@ __attribute__((constructor)) static void begin(void) {
   if (getenv("SD_SIGMA")) sigma = atof(getenv("SD_SIGMA"));
   const char *l = getenv("SD_LOG");
   if (l) logfd = open(l, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+  // The folder it serves: `worldd serve --dir <folder>`.
+  const char *a2 = a1 + strlen(a1) + 1, *a3 = a2 + strlen(a2) + 1;
+  said("launch", a3, us());
 }
 
 static long long us(void) {
