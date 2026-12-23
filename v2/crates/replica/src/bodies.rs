@@ -318,10 +318,10 @@ impl Body {
                     .resources
                     .iter()
                     .find(|r| r.class == *class && i.holds.contains(&r.name));
-                if let Some(r) = held {
+                if held.is_some() {
                     let (part, is) = class.part();
                     let what = format!(
-                        "{} needs this body's {part} free, and {part} {is} held",
+                        "{} cannot start while this body's {part} {is} held",
                         plain(&shape.name),
                     );
                     give_way(*m, i, *class, "resource-blocked", &what)?;
