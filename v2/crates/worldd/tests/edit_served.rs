@@ -4235,6 +4235,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/heard.rs"]
+mod heard;
 #[path = "edit_served/held_entries.rs"]
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
@@ -5953,6 +5955,12 @@ fn a2_parts_rest_at_the_grounds_height() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+    // #9552: a word on a hold says whom it is for and never who acted: here the one that left.
+    let word = heard::in_log(&w, "souls:hold-kept");
+    assert!(
+        word.iter().all(|h| h.actor == Actor::World),
+        "acted by the world: {word:?}"
+    );
     assert_eq!(where_is(&w, fb).0, Some(bay), "frame B still in its slot");
     assert_eq!(
         waits_of(&w, bay),
@@ -13605,14 +13613,27 @@ fn a_holder_who_retires_leaves_its_crew_and_the_part_is_laid_down_and_the_crew_e
 /// says one member) with its share of the hold kept, so frame A stays standing in its slot, never laid down; the world
 /// says the hold is kept, naming Soul 1 (`souls:hold-kept`, why `souls:member-gone`), and tells the crew
 /// (`souls:member-gone`). Then Soul 2's client goes: it is frame A's only holder left, so it stays in the crew holding
-/// it, and the world names it missing too. Nobody is moved.
+/// it, and the world names it missing too. Nobody is moved. Each time the one that holds is told, in its own view, and
+/// nobody else is (#9552).
 #[test]
 fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
-    let d = scratch("gonecrew");
+    gone_holders("gonecrew", false);
+}
+
+/// #9552: the same, Soul 1's body private to its own Soul: once out of the crew it is somebody to the one that holds,
+/// in both words.
+#[test]
+fn i9552_a_hold_kept_for_one_its_holder_may_not_see_says_somebody() {
+    gone_holders("gonekept", true);
+}
+
+fn gone_holders(tag: &str, kept: bool) {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 4, (36, -20), Some(&d.join("entries")));
-    let socket = d.join("s");
-    let s = serve_env(&w, &socket, None, &[("WORLDD_GONE_AFTER_MS", "1500")]);
+    let mut socket = d.join("s");
+    let soon_gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+    let mut s = serve_env(&w, &socket, None, &soon_gone);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (bay, fa) = (im.nodes["site-bay"], im.nodes["yard-frame-1"]);
@@ -13649,6 +13670,25 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
             .1
     };
     both(&mut hands, frame_ends_of(&w, fa), "to frame A");
+    let first = body_of(&w, w.souls[0]);
+    if kept {
+        s.child.kill().unwrap();
+        s.child.wait().unwrap();
+        for (field, to) in [
+            (replica::who_may::F_OWNER, w.souls[0].to_value()),
+            (replica::who_may::F_ACCESS, Value::Uint(2)),
+        ] {
+            plant(&w, &[first], field, to);
+        }
+        socket = d.join("s2");
+        s = serve_env(&w, &socket, None, &soon_gone);
+        s.line("listening ", 120);
+        for h in &mut hands {
+            let mut again = Hand::new(&socket, &w, h.soul);
+            again.sequence = h.sequence;
+            *h = again;
+        }
+    }
     let got = hands[0].act(
         "activity:offer",
         g,
@@ -13663,7 +13703,8 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     assert_eq!(hands[1].act("activity:accept", c, BTreeMap::new()).kind, 1);
     let got = hands[0].act("part:take", c, BTreeMap::from([(1, fa.to_value())]));
     assert_eq!(got.kind, 1, "taken: {got:?}");
-    both(&mut hands, frame_ends(slot_at("upright_a")), "to upright_a");
+    let ends = frame_ends(slot_at("upright_a"));
+    both(&mut hands, ends, "to upright_a");
     let got = hands[0].act(
         "part:put",
         c,
@@ -13671,6 +13712,12 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     );
     assert_eq!(got.kind, 1, "put in upright_a: {got:?}");
     assert_eq!(tree_members(&w, c), Some(2), "two hold frame A");
+    // Soul 3 stands beside them, in no crew.
+    let beside = |dz: i64| v3(ends.0.x + 1_500_000, 0, ends.0.z + dz);
+    hands[2].walk_to(g, beside(0));
+    let got = socket_end(&mut hands[2].s);
+    assert_eq!(got.kind, 1, "Soul 3 beside them: {got:?}");
+    let views = heard::Views::of(&w, &socket, &[0, 1, 2]);
     let stood: Vec<Vec3> = (0..2)
         .map(|k| where_is(&w, body_of(&w, w.souls[k])).2)
         .collect();
@@ -13691,21 +13738,28 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     };
     tell(&mut gw, &[(0, true), (1, true), (2, true), (3, true)], true);
     tell(&mut gw, &[(0, false)], false);
-    let kept_naming = |soul: Id| {
-        logged(&w)
-            .iter()
-            .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .any(|ev| {
-                ev.name.as_str() == "souls:hold-kept"
-                    && ev.fields.get(&3)
-                        == Some(&Value::Text(Name::new("souls:member-gone").unwrap()))
-                    && ev
-                        .fields
-                        .get(&4)
-                        .and_then(|v| replica::effects::read_id(v).ok())
-                        == Some(soul)
-            })
+    let word = "souls:hold-kept";
+    // The `n`th word of it: heard by the one that holds alone, naming `who` as the one missing.
+    let holder = body_of(&w, w.souls[1]);
+    let mut told = |n: usize, who: Value| {
+        let written = heard::in_log(&w, word);
+        let last = written.last().unwrap();
+        hands[2].walk_to(g, beside(n as i64 * 400_000));
+        let got = socket_end(&mut hands[2].s);
+        assert_eq!(got.kind, 1, "Soul 3 steps aside: {got:?}");
+        let got = views.heard(last.at, word);
+        println!("K9552 {tag}: written {written:?}, heard {got:?}");
+        let count: Vec<usize> = got.iter().map(Vec::len).collect();
+        assert_eq!(
+            count,
+            [0, n, 0],
+            "told to the one that holds, not to the one gone nor to one beside"
+        );
+        assert_eq!(written.len(), n, "said once each time");
+        let gone = Value::Text(Name::new("souls:member-gone").unwrap());
+        let all = [c.to_value(), fa.to_value(), gone, who, holder.to_value()];
+        let fields: BTreeMap<u64, Value> = (1..).zip(all).collect();
+        assert_eq!(got[1][n - 1].fields, fields, "as the one that holds has it");
     };
     let wait = |what: &str, done: &dyn Fn() -> bool| {
         let end = Instant::now() + Duration::from_secs(30);
@@ -13714,26 +13768,52 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
             std::thread::sleep(Duration::from_millis(200));
         }
     };
-    wait("the hold kept, naming Soul 1", &|| kept_naming(w.souls[0]));
+    wait("the hold kept, Soul 1 missing", &|| {
+        heard::in_log(&w, word).len() == 1
+    });
+    let hidden = [first, w.souls[0]];
+    let [body, soul] = hidden.map(|id| match kept {
+        true => Value::Text(Name::new("souls:somebody").unwrap()),
+        false => id.to_value(),
+    });
+    told(1, soul.clone());
+    // That its mate is out of the crew it is told by the same rule.
+    let left = replica::activity::MEMBER_GONE;
+    let written = heard::in_log(&w, left);
+    let got = views.heard(written[0].at, left);
+    println!("K9552 {tag}: written {written:?}, heard {got:?}");
+    assert_eq!(
+        [written.len(), got[1].len()],
+        [1, 1],
+        "the one that holds is told once that its mate is gone"
+    );
+    for h in written.iter().chain(&got[1]) {
+        let said = [1, 2, 3].map(|k| h.fields[&k].clone());
+        assert_eq!(said, [c.to_value(), body.clone(), soul.clone()], "who left");
+    }
+    for name in [word, left].into_iter().filter(|_| kept) {
+        let written = heard::in_log(&w, name);
+        let public = heard::in_public(&w, written[0].at, name);
+        assert_eq!(public.len(), 1, "SETUP: the public is shown {name}");
+        let views = views.heard(written[0].at, name).concat();
+        for h in written.iter().chain(&public).chain(&views) {
+            assert!(!h.names(&hidden), "{name} holds the hidden one's id: {h:?}");
+        }
+    }
     assert_eq!(tree_members(&w, c), Some(1), "Soul 1 is out of the crew");
     assert_eq!(
         where_is(&w, fa).0,
         Some(bay),
         "frame A still stands in its bay"
     );
-    let gone: Vec<Id> = logged(&w)
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
-        .filter_map(|ev| replica::effects::read_id(&ev.fields[&3]).ok())
-        .collect();
-    assert_eq!(gone, vec![w.souls[0]], "the crew is told Soul 1 is gone");
     println!("t8.4: Soul 1 out of the crew, frame A held on by Soul 2 and the kept share");
 
     // Soul 2, the only holder left, goes too: it stays holding, named missing; frame A stays.
     tell(&mut gw, &[(1, false)], false);
-    wait("the hold kept, naming Soul 2", &|| kept_naming(w.souls[1]));
+    wait("the hold kept, Soul 2 missing", &|| {
+        heard::in_log(&w, word).len() == 2
+    });
+    told(2, w.souls[1].to_value());
     assert_eq!(tree_members(&w, c), Some(1), "Soul 2 still holds frame A");
     assert_eq!(
         where_is(&w, fa).0,
@@ -13751,6 +13831,107 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     println!("t8.4: Soul 2 stays holding frame A, named missing");
     drop(gw);
     drop(s);
+}
+
+/// #9552: the last member of an activity goes, and the activity with it. No mate is left to be told, but the log and
+/// the public stream hold the word: it names who went, and a body private to its own Soul nowhere, as "somebody".
+#[test]
+fn i9552_the_last_member_gone_is_somebody_when_its_body_may_not_be_seen() {
+    for kept in [false, true] {
+        let d = scratch(if kept { "gonelast-k" } else { "gonelast" });
+        let (facts, _) = yard_world(&d);
+        let w = seed_entries(&d, &facts, 2, (36, -20), Some(&d.join("entries")));
+        let im = import_eden::load(&facts).unwrap();
+        let soon_gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+        let mut socket = d.join("s");
+        let mut s = serve_env(&w, &socket, None, &soon_gone);
+        s.line("listening ", 120);
+        let (at, beside) = frame_ends_of(&w, im.nodes["yard-frame-1"]);
+        let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+        let walk = |h: &mut Hand, to: Vec3| {
+            h.walk_to(w.ground, to);
+            let got = socket_end(&mut h.s);
+            assert_eq!(got.kind, 1, "a walk: {got:?}");
+        };
+        walk(&mut hands[0], at);
+        walk(&mut hands[1], beside);
+        let bodies = [0, 1].map(|k| body_of(&w, w.souls[k]));
+        if kept {
+            s.child.kill().unwrap();
+            s.child.wait().unwrap();
+            plant(
+                &w,
+                &bodies[..1],
+                replica::who_may::F_OWNER,
+                w.souls[0].to_value(),
+            );
+            plant(&w, &bodies[..1], replica::who_may::F_ACCESS, Value::Uint(2));
+            socket = d.join("s2");
+            s = serve_env(&w, &socket, None, &soon_gone);
+            s.line("listening ", 120);
+            for h in &mut hands {
+                let mut again = Hand::new(&socket, &w, h.soul);
+                again.sequence = h.sequence;
+                *h = again;
+            }
+        }
+        let got = hands[0].act(
+            "activity:offer",
+            w.ground,
+            BTreeMap::from([
+                (1, pinned_activity(&w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![bodies[1].to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let c = created_by(&w, &got.entries, "mars:carry_activity@");
+        assert_eq!(tree_members(&w, c), Some(1), "SETUP: one member alone");
+        let mut gw = connect_socket(&socket);
+        for (rows, whole) in [
+            (&[(0, true), (1, true)][..], true),
+            (&[(0, false)][..], false),
+        ] {
+            let grant = |k: usize| {
+                let scope = replica::encode::to_hex(&w.souls[k].scope().0);
+                format!("soul-{scope}-{}", w.souls[k].counter())
+            };
+            let rows: Vec<(String, bool)> = rows.iter().map(|(k, h)| (grant(*k), *h)).collect();
+            let f = worldd::away::frame(&rows, whole);
+            gw.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+                .unwrap();
+            gw.write_all(&f).unwrap();
+        }
+        let name = replica::activity::MEMBER_GONE;
+        let end = Instant::now() + Duration::from_secs(60);
+        while heard::in_log(&w, name).is_empty() {
+            assert!(Instant::now() < end, "it is taken out");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (copy, _) = served_copy(&w);
+        assert!(copy.tree().handle(c).is_none(), "SETUP: the activity went");
+        let written = heard::in_log(&w, name);
+        // Somebody moves on: the public stream shows the world past the word.
+        walk(&mut hands[1], v3(beside.x, 0, beside.z + 500_000));
+        let public = heard::in_public(&w, written[0].at, name);
+        println!("K9552 last, private {kept}: written {written:?}, public {public:?}");
+        assert_eq!([written.len(), public.len()], [1, 1], "said once");
+        let who = [bodies[0], w.souls[0]];
+        for h in written.iter().chain(&public) {
+            let said = who.map(|id| match kept {
+                true => Value::Text(Name::new("souls:somebody").unwrap()),
+                false => id.to_value(),
+            });
+            assert_eq!(
+                [2, 3].map(|k| h.fields[&k].clone()),
+                said,
+                "the last one gone"
+            );
+            assert_eq!(h.names(&who), !kept, "its id in the entry: {h:?}");
+        }
+        drop(gw);
+        drop(s);
+    }
 }
 
 /// FOR-FABLE 10, a raise into a slot that declares a turn: the deck bay's `upright_b` declares a quarter turn (this
