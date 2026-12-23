@@ -316,7 +316,7 @@ type View = {
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
-  reaches?: SampledHuman['takenAt'];
+  reaches?: SampledHuman['reaches'];
   lows?: SampledHuman['lows'];
   lowDepths?: Map<string, number>;
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
@@ -500,8 +500,9 @@ export type SampledHuman = {
   otherAt?: [number, number, number];
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
-  /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
-  reaches?: SampledHuman['takenAt'];
+  /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`).
+   *  `begun`: how long ago the first of that hand's reaches in a row began, where it is on a later one. */
+  reaches?: { [hand in 'left' | 'right']?: { at: [number, number, number]; age: number; begun?: number } };
   /** #9788: what this body goes down for: the hand, where its thing is from the body at the world's moment (m ahead, to its right, up),
    *  how long ago that was, how long it has to go down, how much of that it stands, and how long after the moment it leaves, once it does (s). */
   lows?: readonly { hand: 'left' | 'right'; f: number; lat: number; up: number; t: number; has: number; stood: number; off?: number }[];
@@ -1376,11 +1377,14 @@ export class HumanViews {
       : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
       : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // #9685: hands that reach at once go each to its own place by its own clock. The arm that begins later comes in from what it
-    // did, and an empty one that is back first goes over to it, as an activity's frame does; one that holds a thing holds on.
+    // did, and an empty one that is back first goes over to it, as an activity's frame does (no sooner than the other sets out:
+    // almost back by then, it was there in one frame); one that holds a thing holds on.
     const act0 = act1?.reach === undefined || !v.reaches ? act1 : reachFrame(tSec, h.name, v.reaches, (hand, age, k) => {
-      const other = v.reaches![hand === 'left' ? 'right' : 'left'];
+      const other = v.reaches![hand === 'left' ? 'right' : 'left'], begun = v.reaches![hand]!.begun ?? age;
       if (heldProjections(v.heldEntries, v.nativeHands).some((p) => p.hand === hand)) return 1;
-      return (age < (v.since ?? 0) - .01 ? smooth(age / ACT_BLEND) : 1) * (other && other.age < age - .01 && age > REACH_TURN ? smooth(k / .3) : 1);
+      // A hand that goes on from one reach to its next is still that hand: neither eases again.
+      const from = age > REACH_TURN ? age : begun, out = other && (other.begun !== undefined && other.begun < from ? other.begun : other.age); // (one that sets out again rests until then as it did)
+      return (begun < (v.since ?? 0) - .01 ? smooth(begun / ACT_BLEND) : 1) * (other && other.age < from - .01 && from > REACH_TURN ? Math.max(smooth(k / .3), 1 - smooth(out! / ACT_BLEND)) : 1);
     });
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
