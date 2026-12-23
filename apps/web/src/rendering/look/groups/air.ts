@@ -134,8 +134,10 @@ registerLookPatch({
 #ifdef USE_FOG
 if ( uAirHaze.x > 0.0 && ! isOrthographic ) {
 	vec3 airTo = vEdenAtmosW - cameraPosition; float airAway = length( airTo );
-	airLeft = airComesThrough( airAway, cameraPosition.y, airTo.y );
-	gl_FragColor.rgb = mix( linearToOutputTexel( vec4( airSkyBehind( airTo / airAway ), 1.0 ) ).rgb, gl_FragColor.rgb, airLeft );
+	if ( airAway > uAirHaze.y ) { // what is nearer has nothing to work out
+		airLeft = airComesThrough( airAway, cameraPosition.y, airTo.y );
+		gl_FragColor.rgb = mix( linearToOutputTexel( vec4( airSkyBehind( airTo / airAway ), 1.0 ) ).rgb, gl_FragColor.rgb, airLeft );
+	}
 }
 #endif`, 'before')) return false;
     shader.fragmentShader = HAZE_GLSL + shader.fragmentShader.replace('gl_FragColor.a = 1.0 - lookPart;', 'gl_FragColor.a = 1.0 - lookPart * airLeft;');
