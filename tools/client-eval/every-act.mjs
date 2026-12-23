@@ -225,7 +225,7 @@ export async function catalog(seat) {
 }
 
 /** Back to standing, empty-handed, in nothing. */
-async function settle(seat) {
+export async function settle(seat) {
   await seat.cli('stop');
   const look = await seat.cli('look');
   if (!/^standing/.test(String(look.doing ?? 'standing'))) await seat.cli('act', 'rise', '--wait');

@@ -9,14 +9,19 @@
 //   the refusal's next step the answer's own next step (a `fix`, a `try`) is taken, then the act is asked again, and so
 //                           on for up to MAX_STEPS answers: `cured` in so many commands, `not-cured` (the step was done
 //                           and the same refusal came back), `step-refused` (the step itself was refused and named no
-//                           further one), `loop` (a step came round a third time), or no step at all: `none`,
-//                           `words` (a next step in words only), `wait`, `another` (only another Soul can)
+//                           further one), `loop` (a step came round a third time), `found-none` (the step was to find
+//                           a thing and `find` names none), `gave-up` (more than MAX_STEPS answers), `already` (refused
+//                           because it is so already: nothing to do), or no step at all: `none`,
+//                           `words` (a next step in words only), `wait`, `another` (only another Soul can), `other`
+//                           (the answer names something else to do and says it is no way to this act)
 //   receipt against state   an act the world ended as done whose own entry says what it sets (`set` to a value, the
 //                           thing into the hand, the body into the thing) and the Soul's reads do not show it two
 //                           seconds later (`effect-unseen`); an act never taken after which the thing or the Soul
 //                           reads differently (`changed-unasked`)
 //
 //   node tools/client-eval/legible.mjs run --dir .local/<fresh> [--seats 6] [--kinds a,b] [--template <t>] [--out t.json] [--md t.md]
+//   node tools/client-eval/legible.mjs run --provoke --dir .local/<fresh> [--only <words>] [--out t.json] [--md t.md]
+//     (in place of the sweep: the refusals of PROVOKED, by two Souls, each followed the same way; a few minutes)
 //   node tools/client-eval/legible.mjs table <t.json> [<t2.json>] [--md t.md]     (two files: before and after, side by side)
 //
 // Nightly-sized (a full Eden takes about half an hour with six Souls); never part of a pull request's check. Fake
@@ -26,7 +31,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join, resolve } from 'node:path';
 import { isMain } from '../lib/is-main.mjs';
 import { REPO_ROOT } from '../lib/paths.mjs';
-import { TEMPLATE, finish, heldIds, judge, run, summary } from './every-act.mjs';
+import { TEMPLATE, finish, heldIds, judge, run, settle, summary } from './every-act.mjs';
 
 const ID = /[0-9a-f]{32}-\d+/g;
 /** The most answers whose next step is taken for one act. */
@@ -98,6 +103,8 @@ export function stepOf(a, id) {
   }
   const t = a?.try ?? a?.receipt?.try ?? null, said = String(local?.detail ?? a?.detail ?? '');
   const line = t == null ? null : typeof t === 'string' ? t : t.act ? `act ${t.act}` : t.command ?? null;
+  // another act the answer offers in place of this one, and says so (`other`, soul#466): no way to the act refused
+  if (line && t?.other === true) return { kind: 'other', key: line };
   if (!line) return t?.next || /\bnext: /.test(said) ? { kind: 'words', key: scrub(t?.next ?? said.slice(said.lastIndexOf('next: '))) } : null;
   const w = words(line);
   if (w[0] === 'plan' || w[0] === 'wait') return { kind: 'wait', key: line };
@@ -105,6 +112,9 @@ export function stepOf(a, id) {
   if (w[0] === 'find') return { kind: 'find', cli: w, key: line };
   return { kind: 'act', cli: [...w, ...(w[0] === 'act' || w[0] === 'join' ? ['--wait'] : [])], key: line };
 }
+
+/** The refusals of a word the thing does not offer. */
+const WRONG_WORD = new Set(['bad_input', 'act-not-offered', 'form-unknown']);
 
 /** Takes step `s` for `seat` at thing `id`. A `find` is taken as its own words say: the nearest found thing that
  *  offers a take is taken, and the Soul walks back. → {ok, commands, answer} */
@@ -115,6 +125,7 @@ async function take(seat, s, id) {
     return { ok: v.result === 'done', commands: 1, answer: a, code: v.code ?? v.why ?? null };
   }
   const found = ((await seat.cli(...s.cli)).found ?? []).filter((r) => r.id && r.id !== id).slice(0, 4);
+  if (!found.length) return { ok: false, commands: 1, answer: null, code: 'found-none' };
   for (const r of found) {
     const take1 = ((await seat.cli('inspect', r.id)).offers ?? []).find((o) => o.name === 'take' || o.name === 'pick_up');
     if (!take1) continue;
@@ -123,17 +134,23 @@ async function take(seat, s, id) {
     await finish(seat, await seat.cli('act', `walk:${id}`, 'gait=run', '--wait'));
     return { ok: true, commands: 4, answer: a };
   }
-  return { ok: false, commands: 1, answer: null, code: 'found-none-to-take' };
+  // nothing found is taken in hand (a tap, a sink): the Soul goes near the first, as "find one, go near it" says
+  const near = await finish(seat, await seat.cli('act', `walk:${found[0].id}`, 'gait=run', '--wait'));
+  return judge(near).result === 'done' ? { ok: true, commands: 2, answer: near } : { ok: false, commands: 2, answer: near, code: judge(near).code ?? null };
 }
 
 /** Follows the next step of refused answer `a` to act `again` (the client's words) on thing `id`, answer after answer.
  *  → {end, commands, steps: [scrubbed words], code?} */
 export async function follow(seat, a, id, again, code) {
-  const steps = [], seenKeys = new Map();
-  let cur = a, commands = 0;
+  // a word the thing does not offer: what the answer names is another act or another thing, never a way to this one
+  if (WRONG_WORD.has(code)) return { end: stepOf(a, id) ? 'other' : 'none', commands: 0, steps: [] };
+  const steps = [], seenKeys = new Map(), said = (x) => { const v = judge(x); return { code: v.code ?? v.why ?? null, reason: scrub(v.reason ?? '').slice(0, 200) }; };
+  // refused because it is so already ("it is already not locked; nothing needs doing"): nothing to follow
+  if (/nothing needs doing/.test(String(a?.dropped?.[0]?.detail ?? a?.detail ?? ''))) return { end: 'already', commands: 0, steps: [] };
+  let cur = a, commands = 0, before = said(a).reason;
   for (let n = 0; n < MAX_STEPS; n++) {
     const s = stepOf(cur, id);
-    if (!s) return { end: n ? 'step-refused' : 'none', commands, steps };
+    if (!s) return { end: n ? 'step-refused' : 'none', commands, steps, ...(n ? { last: said(cur) } : {}) };
     if (s.kind !== 'act' && s.kind !== 'find') return { end: n ? `then-${s.kind}` : s.kind, commands, steps: [...steps, scrub(s.key)] };
     seenKeys.set(s.key, (seenKeys.get(s.key) ?? 0) + 1);
     if (seenKeys.get(s.key) > 2) return { end: 'loop', commands, steps: [...steps, scrub(s.key)] };
@@ -142,16 +159,19 @@ export async function follow(seat, a, id, again, code) {
     if (s.cli?.[1] === again[1]) return { end: t.ok ? 'cured' : 'not-cured', commands: commands + 1, steps: [...steps, 'the same again'], ...(t.ok ? {} : { code }) };
     commands += t.commands;
     steps.push(`${scrub(s.key)} → ${t.ok ? 'done' : `refused ${t.code ?? ''}`.trim()}`);
-    if (!t.ok) { if (!t.answer) return { end: 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
+    if (!t.ok) { if (!t.answer) return { end: t.code === 'found-none' ? 'found-none' : 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
     const b = await finish(seat, await seat.cli(...again));
     commands += 1;
     const v = judge(b);
     if (v.result === 'done') { if (b?.phase === 'running' || b?.ongoing) await seat.cli('stop'); return { end: 'cured', commands, steps }; }
-    // the step was done and the same refusal names it again: it does not cure
-    if ((v.code ?? v.why) === code && seenKeys.has(stepOf(b, id)?.key)) return { end: 'not-cured', commands, steps, code };
+    // the step was done and the same refusal comes back word for word: it does not cure (words that moved, a count
+    // one nearer, are a step on the way)
+    const now = said(b);
+    if (now.code === code && now.reason === before) return { end: 'not-cured', commands, steps, last: now };
+    before = now.reason;
     cur = b;
   }
-  return { end: 'gave-up', commands, steps };
+  return { end: 'gave-up', commands, steps, last: said(cur) };
 }
 
 /** The probe every-act's sweep calls around each act's first try. */
@@ -179,6 +199,112 @@ export function probe({ followSteps = true } = {}) {
   };
 }
 
+/** Refusals the sweep does not meet, each provoked on purpose by two Souls (`a` asks, `b` is in the way), in words an
+ *  agent might send: a taken seat, a walk while seated, full hands, a thing in another's hand, a wrong word, a thing
+ *  that is not there, a place out of reach. Each: `set` puts the world so and gives the command (`cli`) and the thing
+ *  its next step is about (`id`); null when the world here has not what it needs. */
+export const PROVOKED = {
+  'sit on a seat another Soul sits on': async (a, b, w) => {
+    const chair = await w.first(b, 'chair', (r) => /chair/.test(r.kind));
+    if (!chair || judge(await finish(b, await b.cli('act', `sit:${chair.id}`, '--wait'))).result !== 'done') return null;
+    await finish(a, await a.cli('act', `walk:${chair.id}`, 'gait=run', '--wait'));
+    return { id: chair.id, cli: ['act', `sit:${chair.id}`, '--wait'] };
+  },
+  'sit on a Soul': async (a, b, w) => { const id = await w.body(a, b); return id ? { id, cli: ['act', `sit:${id}`, '--wait'] } : null; },
+  'walk to a thing while seated': async (a, b, w) => {
+    const chair = await w.first(a, 'chair', (r) => /chair/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!chair || !lamp || judge(await finish(a, await a.cli('act', `sit:${chair.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
+  },
+  'sit on a second seat while seated': async (a, b, w) => {
+    const chairs = ((await a.cli('find', 'chair')).found ?? []).filter((r) => r.id && /chair/.test(r.kind));
+    if (chairs.length < 2 || judge(await finish(a, await a.cli('act', `sit:${chairs[0].id}`, '--wait'))).result !== 'done') return null;
+    return { id: chairs[1].id, cli: ['act', `sit:${chairs[1].id}`, '--wait'] };
+  },
+  'lie on a chair': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `lie:${c.id}`, '--wait'] } : null; },
+  'rise while standing': async () => ({ id: null, cli: ['act', 'rise', '--wait'] }),
+  'a word the thing does not offer': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `switch_on:${c.id}`, '--wait'] } : null; },
+  'a word no thing offers': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `levitate:${c.id}`, '--wait'] } : null; },
+  'an act with no thing named': async () => ({ id: null, cli: ['act', 'switch_on', '--wait'] }),
+  'an act on a thing that is not there': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: null, cli: ['act', `sit:${c.id.replace(/-\d+$/, '-99999999')}`, '--wait'] } : null; },
+  'take a third thing with both hands full': async (a, b, w) => {
+    const things = await w.takeable(a, 3);
+    if (things.length < 3) return null;
+    for (const t of things.slice(0, 2)) if (judge(await finish(a, await a.cli('act', t.take, '--wait'))).result !== 'done') return null;
+    return { id: things[2].id, cli: ['act', things[2].take, '--wait'] };
+  },
+  'take a thing another Soul holds': async (a, b, w) => {
+    const [t] = await w.takeable(b, 1);
+    if (!t || judge(await finish(b, await b.cli('act', t.take, '--wait'))).result !== 'done') return null;
+    await finish(a, await a.cli('act', `walk:${await w.body(a, b)}`, 'gait=run', '--wait'));
+    return { id: t.id, cli: ['act', t.take, '--wait'] };
+  },
+  'put a held thing down on a thing far away': async (a, b, w) => {
+    const [t] = await w.takeable(a, 1), far = ((await a.cli('find', 'table', '--limit', '8')).found ?? []).filter((r) => r.id).at(-1);
+    if (!t || !far || judge(await finish(a, await a.cli('act', t.take, '--wait'))).result !== 'done') return null;
+    return { id: far.id, cli: ['set-down', t.id, far.id, '--wait'] };
+  },
+  'give a thing to a Soul far away': async (a, b, w) => {
+    const [t] = await w.takeable(a, 1), lamp = await w.first(b, 'piano', () => true);
+    if (!t || !lamp || judge(await finish(a, await a.cli('act', t.take, '--wait'))).result !== 'done') return null;
+    await finish(b, await b.cli('act', `walk:${lamp.id}`, 'gait=run', '--wait'));
+    return { id: await w.body(a, b), cli: ['give', t.id, '--to', b.name, '--wait'] };
+  },
+  'give a thing not in hand': async (a, b, w) => { const [t] = await w.takeable(a, 1); return t ? { id: t.id, cli: ['give', t.id, '--to', b.name, '--wait'] } : null; },
+  'put down a thing not in hand': async (a, b, w) => { const [t] = await w.takeable(a, 1); return t ? { id: t.id, cli: ['set-down', t.id, 'here', '--wait'] } : null; },
+  'leave a thing the Soul is not in': async (a, b, w) => { const c = await w.first(a, 'piano', () => true); return c ? { id: c.id, cli: ['leave', c.id] } : null; },
+  'join a place another Soul has': async (a, b, w) => {
+    const p = await w.first(b, 'piano', (r) => /piano/.test(r.kind));
+    if (!p) return null;
+    const j = await finish(b, await b.cli('join', p.id, 'primo', '--wait'));
+    if (j?.ok === false) return null;
+    return { id: p.id, cli: ['join', p.id, 'primo', '--wait'] };
+  },
+  'stop with nothing going': async () => ({ id: null, cli: ['stop'] }),
+};
+
+/** In place of the sweep (`run`'s `instead`): each of PROVOKED by the first two Souls; → {rows} as the sweep's. */
+export const provoking = (only = null) => async ({ seats, log }) => {
+  const [a, b] = seats, rows = [];
+  const w = {
+    first: async (seat, said, ok) => ((await seat.cli('find', ...said.split(' '))).found ?? []).find((r) => r.id && ok(r)) ?? null,
+    body: async (seat, other) => ((await seat.cli('find', other.name)).found ?? []).find((r) => r.id && /body$/.test(String(r.kind ?? '').split('@')[0]))?.id ?? null,
+    // loose things nearby that offer a take, by the words an agent would look for
+    takeable: async (seat, n) => {
+      const out = [];
+      for (const said of ['book', 'cup', 'mug', 'apple']) {
+        for (const r of ((await seat.cli('find', said, '--limit', '6')).found ?? []).filter((x) => x.id)) {
+          if (out.length >= n) return out;
+          if (out.some((x) => x.id === r.id)) continue;
+          const l = await seat.cli('inspect', r.id), take = (l.offers ?? []).find((o) => o.name === 'take');
+          if (take && !l.parts?.length) out.push({ id: r.id, take: take.act });
+        }
+      }
+      return out;
+    },
+  };
+  for (const [name, set] of Object.entries(PROVOKED)) {
+    if (only && !only.some((o) => name.includes(o))) continue;
+    const base = { kind: '(provoked)', act: name };
+    try {
+      const c = await set(a, b, w);
+      if (!c) rows.push({ ...base, result: 'not-set-up', why: 'the world here has not what it needs' });
+      else {
+        const ans = await finish(a, await a.cli(...c.cli));
+        // a command that is no act answers `ok` and no phase
+        const v = ans?.phase === undefined && ans?.ok === true ? { result: 'done' } : ans?.phase === undefined && ans?.ok === false && !ans.dropped
+          ? { result: 'refused', code: ans.code ?? ans.refused ?? null, reason: [ans.detail ?? ans.say, ans.try ? `try: ${typeof ans.try === 'string' ? ans.try : ans.try.act ?? ans.try.command ?? ans.try.next}` : null].filter(Boolean).join('; ') } : judge(ans, undefined, { actor: a.name });
+        const t = taken(ans), probe1 = { result: v.result, code: v.code ?? v.why ?? null, reason: v.reason ?? null, sent: ans?.sent ?? t.sent, checked: t.checked, accepted: t.accepted };
+        if (v.result !== 'done' && !ans?.hang) probe1.follow = await follow(a, ans, c.id, c.cli, probe1.code);
+        rows.push({ ...base, result: v.result, code: v.code, why: v.why, reason: v.reason, said: scrub(c.cli.join(' ')), probe: probe1 });
+      }
+    } catch (e) { rows.push({ ...base, result: 'defect', why: 'sweep-error', reason: String(e?.message ?? e).slice(0, 160) }); }
+    log(`${name}: ${rows.at(-1).result} ${rows.at(-1).code ?? rows.at(-1).why ?? ''} ${rows.at(-1).probe?.follow?.end ?? ''}`);
+    await settle(a); await settle(b);
+  }
+  return { rows };
+};
+
 /** A row's offer-against-outcome class. */
 export function outcome(r) {
   if (r.result === 'done') return 'done';
@@ -189,6 +315,9 @@ export function outcome(r) {
   if (r.checked === true) return 'check-passed-refused';
   return 'refused-unchecked';
 }
+
+/** The ends that leave the agent with a true way on, or with nothing to do. */
+const GOOD = new Set(['cured', 'already', 'wait']);
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
 
@@ -203,7 +332,7 @@ export function readings(rows) {
     const b = byCode[c] ??= { n: 0, ends: {}, cured: [], example: null };
     b.n++; b.ends[r.follow.end] = (b.ends[r.follow.end] ?? 0) + 1;
     if (r.follow.end === 'cured') b.cured.push(r.follow.commands);
-    if (!b.example || (b.example.end === 'cured' && r.follow.end !== 'cured')) b.example = { end: r.follow.end, kind: r.kind, act: r.act, reason: scrub(r.reason), steps: r.follow.steps };
+    if (!b.example || (GOOD.has(b.example.end) && !GOOD.has(r.follow.end))) b.example = { end: r.follow.end, kind: r.kind, act: r.act, reason: scrub(r.reason).slice(0, 160), steps: r.follow.steps, last: r.follow.last };
   }
   for (const b of Object.values(byCode)) { b.curedIn = median(b.cured); delete b.cured; }
   const done = first.filter((r) => r.result === 'done');
@@ -233,7 +362,7 @@ export function markdown(now, was = null) {
   for (const c of codes) {
     const say = (x) => (x.byCode[c] ? `${x.byCode[c].n}: ${Object.entries(x.byCode[c].ends).map(([k, n]) => `${k} ${n}`).join(', ')}` : '0');
     const e = now.byCode[c]?.example ?? was?.byCode[c]?.example;
-    out.push(`| ${c} | ${was ? `${was.byCode[c]?.n ?? 0} → ${now.byCode[c]?.n ?? 0}` : now.byCode[c].n} | ${cell(was ? `${say(was)} → ${say(now)}` : say(now))} | ${cell(e && e.end !== 'cured' ? `${e.kind} ${e.act}: ${e.reason} ⇒ ${e.steps.join('; ') || 'no step'} (${e.end})` : '')} |`);
+    out.push(`| ${c} | ${was ? `${was.byCode[c]?.n ?? 0} → ${now.byCode[c]?.n ?? 0}` : now.byCode[c].n} | ${cell(was ? `${say(was)} → ${say(now)}` : say(now))} | ${cell(e && !GOOD.has(e.end) ? `${e.kind} ${e.act}: ${e.reason} ⇒ ${e.steps.join('; ') || 'no step'} (${e.end}${e.last ? `: ${e.last.code}: ${e.last.reason}` : ''})` : '')} |`);
   }
   out.push('', '### Receipt against state', '', head, rule, row('acts done whose entry names an effect a read shows', (c) => c.doneWithEffects), row('of those, the effect not seen', (c) => c.unseen.length), row('refused before the world took it, yet something read differently', (c) => c.changedUnasked.length), '');
   for (const u of now.unseen) out.push(`- effect unseen: ${u.kind} ${u.act}: ${cell(u.unseen.join(', '))}`);
@@ -253,8 +382,10 @@ if (isMain(import.meta.url)) {
     const dir = resolve(opt('dir'));
     if (existsSync(join(dir, 'world'))) { console.error('--dir: use a fresh folder'); process.exit(2); }
     mkdirSync(dir, { recursive: true });
-    const { rows, ms } = await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','),
-      probe: probe({ followSteps: !argv.includes('--no-follow') }), progress: (r) => appendFileSync(join(dir, 'rows.jsonl'), JSON.stringify(r) + '\n') });
+    const { rows, ms } = argv.includes('--provoke')
+      ? await run({ dir, template: opt('template') ?? TEMPLATE, seats: 2, instead: provoking(opt('only')?.split(',')) })
+      : await run({ dir, template: opt('template') ?? TEMPLATE, seats: Number(opt('seats') ?? 6), kinds: opt('kinds')?.split(','),
+        probe: probe({ followSteps: !argv.includes('--no-follow') }), progress: (r) => appendFileSync(join(dir, 'rows.jsonl'), JSON.stringify(r) + '\n') });
     const commit = execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', cwd: REPO_ROOT }).trim();
     const client = JSON.parse(readFileSync(process.env.SOUL_CLIENT_RELEASE ?? join(REPO_ROOT, 'v2/client/release.json'), 'utf8')).version;
     const r = readings(rows);

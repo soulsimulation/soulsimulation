@@ -15,6 +15,7 @@ test('the next step an answer names', () => {
   assert.equal(stepOf({ try: { command: 'say --to Bo "Please walk 1,2"' } }, ID).kind, 'another');
   assert.equal(stepOf({ detail: 'its bowl is full; next: empty it' }, ID).kind, 'words');
   assert.equal(stepOf({ detail: 'who may: its player' }, ID), null);
+  assert.equal(stepOf({ try: { act: `wave:${ID}`, other: true } }, ID).kind, 'other');
   assert.deepEqual(words('say --to "Bo Li" \'hi there\' x'), ['say', '--to', 'Bo Li', 'hi there', 'x']);
 });
 
