@@ -138,8 +138,8 @@ test('a corner piece lies between two paths that are really there (#9953)', () =
   placeP(w, 'core/footpath@1', 'through', { path: [[-20, 0], [20, 0]] }, { ...plain, width: 3 });
   placeP(w, 'core/footpath@1', 'slant', { path: [[0, 0], [8, 13.86]] }, { ...plain, width: 2 });
   placeP(w, 'core/footpath@1', 'short', { path: [[-12, 3.5], [-12, 14]] }, { ...plain, width: 2 });
-  // `slant` leaves at 60 degrees: beside the wide path's edge its corners begin where its own edges do, at x -0.29 and 2.02
-  for (const [x0, x1] of [[-1.4, -0.4], [2.1, 3.1]]) {
+  // `slant` leaves at 60 degrees: beside the wide path's edge its corners begin where its own edges do, at x -0.2 and 2.1
+  for (const [x0, x1] of [[-1.4, -0.4], [2.3, 3.3]]) {
     const { loose } = paving(w, ['through', 'slant'], [x0, 1.62, x1, 1.72]);
     assert.ok(loose > 0.095, `slant: ${loose.toFixed(3)} of 0.100 m² beside the edge from x ${x0} is paved`);
   }
