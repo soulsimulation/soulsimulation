@@ -50,6 +50,8 @@ export function summary({ arm, options, plan, window: [from, to], collectedAt, p
       unanswered: unanswered.map(({ i, q, verb }) => ({ i, q, verb })), notHeldByClient: intents.filter((r) => r.missing).length, underWay: sent.filter((r) => r.first !== null && !r.ended).length, stuck: stuck.map(({ i, q, verb }) => ({ i, q, verb })),
       refused: refused.length, notDesigned: refused.filter((r) => !designed(r)).length, replacedByOwnNext: refused.filter((r) => r.reason !== 'resource-held' && next(r)).length, refusals: tally(refused.map((r) => `${r.verb} ${r.reason}`)) },
     perMinute: Array.from({ length: Math.ceil((to - from) / 60_000) }, (_, m) => minute(m)),
+    // #8108: each Soul for itself
+    perSoul: souls.map((s) => { const own = sent.filter((r) => r.i === s.i), f = spread(own.map(answered)); return { i: s.i, sent: own.length, firstP50: f.p50, firstP95: f.p95, firstP99: f.p99, firstMax: f.max, refusals: tally(own.filter((r) => r.answer === 'refused').map((r) => `${r.verb} ${r.reason}`)), unanswered: unanswered.filter((r) => r.i === s.i).length, stuck: stuck.filter((r) => r.i === s.i).length, bytesIn: s.bytes ?? null, compares: sync(s, 'compares') }; }),
     party: { ...spread(sent.filter((r) => r.sent >= partyAt).map(answered)) },
     ticks: h1 && h0 ? { inWindow: h1.ticks.count - h0.ticks.count, onTimeShare: round(1 - (h1.over_budget - h0.over_budget) / Math.max(1, h1.ticks.count - h0.ticks.count), 5), meanMs: round((h1.ticks.mean_us * h1.ticks.count - h0.ticks.mean_us * h0.ticks.count) / Math.max(1, h1.ticks.count - h0.ticks.count) / 1000, 2),
       sampledMs: spread(tickMs, 2), sinceStart: { p50Ms: h1.ticks.p50_us / 1000, p99Ms: h1.ticks.p99_us / 1000, maxMs: h1.ticks.max_us / 1000 }, maxMsBefore: h0.ticks.max_us / 1000, lagP99Ms: h1.tick_lag.p99_us / 1000, lagMaxMs: h1.tick_lag.max_us / 1000, overruns: h1.tick_lag.overruns - h0.tick_lag.overruns,
@@ -57,6 +59,8 @@ export function summary({ arm, options, plan, window: [from, to], collectedAt, p
     parts: h1 ? Object.fromEntries(Object.entries(h1.parts).map(([k, v]) => [k, { p50Ms: v.p50_us / 1000, p99Ms: v.p99_us / 1000, maxMs: v.max_us / 1000 }])) : null,
     stream: h1 && h0 ? { named: h1.stream_named.count - h0.stream_named.count, over250Ms: h1.stream_named.over_250_ms - h0.stream_named.over_250_ms, over500Ms: h1.stream_named.over_500_ms - h0.stream_named.over_500_ms, behindMs: spread(healths.map((s) => s.h.stream_behind_ms)), viewers } : null,
     memory: h1 ? { inUseMb: [h0, h1].map((h) => round(h.memory.in_use_bytes / 1048576)), inUseMostMb: round(Math.max(...healths.map((s) => s.h.memory.in_use_bytes)) / 1048576), heldMostMb: round(Math.max(...healths.map((s) => s.h.memory.held_bytes)) / 1048576) } : null,
+    // the sync answers' kept reads of records, and about how many bytes they take (#8109); absent in an older engine
+    syncReads: h1?.syncs?.reads ?? null,
     programs: perProgram, threads,
     clients: { cores: spread(clientCores, 3), coresSum: round(sum(num(clientCores)), 2), mb: spread(clientMb), mbSum: sum(clientMb), bytesIn: spread(souls.map((s) => s.bytes)), beatLateMs: spread(souls.map((s) => s.status?.beatLateMs)),
       worstMs: spread(souls.map((s) => Math.max(0, ...Object.values(s.status?.busy?.sections ?? {}).map((x) => x.worstMs)))), wholeSyncMs: spread(souls.flatMap((s) => (s.status?.syncs ?? []).map((x) => x.ms))), compares: spread(souls.map((s) => sync(s, 'compares'))), repaired: spread(souls.map((s) => sync(s, 'repaired'))), applied: spread(souls.map((s) => sync(s, 'applied'))),

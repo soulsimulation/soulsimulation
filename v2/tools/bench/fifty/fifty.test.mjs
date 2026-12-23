@@ -69,6 +69,7 @@ test('the report counts the unanswered, the refused, the stuck and the late, and
       { i: 1, receipts: [r(1, { answer: 'refused', reason: 'claim-taken' }), r(2, { answer: 'accepted', end: null, ended: false, expected: new Date(20_000).toISOString() }), r(3, { sent: 70_000 })], status: { apply: {}, syncs: [] } }] });
   assert.deepEqual([s.intents.sent, s.intents.unanswered.length, s.intents.stuck.length, s.intents.refusals], [4, 1, 1, { 'dev:walk claim-taken': 1 }]);
   assert.deepEqual([s.intents.commandToFirstMs.p50, s.ticks.inWindow, s.stream.over250Ms], [150, 580, 2]);
+  assert.deepEqual(s.perSoul.map((x) => [x.sent, x.firstP50, x.unanswered, x.stuck, x.refusals]), [[2, 50, 1, 0, {}], [2, 50, 0, 1, { 'dev:walk claim-taken': 1 }]]);
   assert.match(table([{ arm: { n: 50, arm: 'uneven', repeat: 2 }, error: 'worldd ended' }]), /\| 50 uneven 2 \| failed: worldd ended \|/);
   assert.equal(table([{ ...s, programs: {} }]).split('\n')[2].split('|').length, 20);
 });
