@@ -171,3 +171,107 @@ fn i7636_a_pour_lands_in_a_creators_kinds_timed_field() {
     );
     drop(s);
 }
+
+/// #9836: the same with a plain whole number. The basin holds at most 300 g, a form of its own adds 50 g, another moves
+/// some back into the pitcher. Every act is done before any is judged, so a run shows all that are refused.
+#[test]
+fn i9836_an_amount_moves_in_and_out_of_a_creators_kinds_whole_number() {
+    use replica::kinds::defined;
+    let f = testworld::generate(1, 0).unwrap().text;
+    let d = scratch("i9836");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/water/pitcher.json"),
+        entries.join("pitcher.json"),
+    )
+    .unwrap();
+    let w = seed_entries(&d, &f, 1, (-40, 30), Some(&entries));
+    let (id, actor) = creator(0xc7);
+    static_creator(&w, id);
+    let socket = d.join("s");
+    let s = serve_with(&w, &socket, None);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let pinned = rules.kinds.keys().find(|k| k.starts_with("eden:pitcher@"));
+    let pitcher_kind = pinned.expect("the pitcher's kind").clone();
+    let mut world = connect_socket(&socket);
+    let (mut sequence, mut planned) = (0, 0);
+    let record = r#"{"format":"souls-entry/1","kind":"garden:basin","owner":"thing","state":{"water":{"n":28,"type":"int","unit":"g","default":0,"min":0,"max":300,"audience":{"rule":"everyone"}}},"geometry":{"bounds_mm":[600,300,600]},"text":{"name":"basin"},"forms":{"top_up":{"who":"anyone","starts":"act","needs":[],"steps":[],"effects":[{"change":"set","field":"water","by":50,"event":"topped_up"}]},"drain":{"who":"anyone","starts":"act","takes":{"into":{"type":"thing","select":{"of":"things","has":"water","in":"here","anchor":"me","order":"nearest","rank":1}},"amount":{"type":"count"}},"needs":[],"steps":[],"effects":[{"change":"transfer","field":"water","from":"this","into":{"arg":"into"},"amount":{"arg":"amount"},"event":"drained"}]}}}"#;
+    let basin_kind = defined::read(record.as_bytes(), &|_| false).unwrap().full;
+    let define = Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.root),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    };
+    let full = BTreeMap::from([(28, Value::Uint(500))]);
+    let things = vec![
+        on_ground(&w, 1, &pitcher_kind, -38_000, 30_000, full),
+        on_ground(&w, 2, &basin_kind, -37_300, 30_000, BTreeMap::new()),
+    ];
+    let mut placed = None;
+    for ops in [vec![define], things] {
+        let got = edit(&w, &mut world, actor, &mut sequence, &mut planned, ops);
+        assert_eq!(got.kind, 1, "defined, then placed: {got:?}");
+        placed = Some(got);
+    }
+    let names = placed.unwrap().names;
+    let (pitcher, basin) = (names[&1], names[&2]);
+    let mut hand = Hand::new(&socket, &w, w.souls[0]);
+    hand.walk_to(w.ground, v3(-38_000_000, 0, 29_300_000));
+    let got = socket_end(&mut hand.s);
+    assert_eq!(got.kind, 1, "the Soul is born and walks to them: {got:?}");
+    let got = hand.act("eden:take", pitcher, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the Soul takes the pitcher: {got:?}");
+
+    let row = |key: &str, v: Value| Value::Array(vec![Value::Bytes(key.as_bytes().to_vec()), v]);
+    let some = |into: Id, amount: u64| {
+        let rows = vec![
+            row("into", into.to_value()),
+            row("amount", Value::Uint(amount)),
+        ];
+        BTreeMap::from([(1, Value::Array(rows))])
+    };
+    let holds = |n: Id| {
+        let copy = served_copy(&w).0;
+        let node = copy.tree().node(copy.tree().handle(n).unwrap()).unwrap();
+        match node.fields().get(&28) {
+            Some(Value::Uint(g)) => *g,
+            None => 0,
+            v => panic!("no whole number: {v:?}"),
+        }
+    };
+    let acts = [
+        ("eden:pour", pitcher, some(basin, 200)),
+        ("garden:top_up", basin, BTreeMap::new()),
+        ("eden:pour", pitcher, some(basin, 100)),
+        ("garden:drain", basin, some(pitcher, 120)),
+    ];
+    let mut seen = Vec::new();
+    for (verb, on, asked) in acts {
+        let got = hand.act(verb, on, asked);
+        let now = (got.kind == 1, holds(pitcher), holds(basin));
+        println!("i9836: {verb}: {now:?} {:?} {:?}", got.reason, got.detail);
+        seen.push(now);
+    }
+    assert_eq!(
+        seen,
+        [
+            (true, 300, 200),
+            (true, 300, 250),
+            // (50 g of room for 100 g: refused, and nothing moves)
+            (false, 300, 250),
+            (true, 420, 130),
+        ],
+        "each act: whether it was done, and what the pitcher and the basin hold then"
+    );
+    drop(s);
+}
