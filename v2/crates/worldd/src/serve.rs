@@ -482,9 +482,10 @@ fn until_answered<T>(
 /// the stream's answer (`sleep.rs` STREAM_WITHIN), with room for the sleeping pointer's own write.
 const SLEEP_DRAIN: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// How long a start waits for its first `health.json` before it listens without it (#8398): a slow disk's sync and rename
-/// take a second or two; a write that takes longer may never return.
+/// How long a start waits for its first `health.json` before it listens without it (#8398): a slow disk's sync and
+/// rename take a second or two; a write that takes longer may never return.
 const HEALTH_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The stream writer's queue in the tier: deliveries it may fall behind by before it is handed a snapshot.
 #[cfg(test)]
 const BOUND: usize = 1 << 16;
