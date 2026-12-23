@@ -28,6 +28,8 @@ thread_local! {
     pub(super) static STATE_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many times the public writer has read a new generation's baseline into a player (#6012).
     pub(super) static BASELINE_STARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// What [`unnames_new`] answers in these tests: on, as #9226 and #9247 were written, unless a test turns it off.
+    pub(super) static UNNAMES_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -6500,12 +6502,12 @@ fn a_group_names_its_files_in_order_and_a_refused_one_leaves_no_temporary() {
     NO_THREADS.set(true);
     let d = scratch("group-order");
     let (a, b, c, p) = (d.join("a"), d.join("b"), d.join("c"), d.join("pointer"));
-    let mut g = Group::default();
-    g.whole(&a, b"a").unwrap();
-    g.immutable(&b, b"b").unwrap();
-    g.whole(&c, b"c").unwrap();
-    g.last(&p, b"p").unwrap();
-    g.sync().unwrap();
+    let (mut g, mut taking) = (Group::default(), Taking::new());
+    g.whole(&a, b"a", &mut taking).unwrap();
+    g.immutable(&b, b"b", &mut taking).unwrap();
+    g.whole(&c, b"c", &mut taking).unwrap();
+    g.last(&p, b"p", &mut taking).unwrap();
+    Group::sync(std::slice::from_mut(&mut g)).unwrap();
     for f in [&a, &b, &c, &p] {
         assert!(!f.exists(), "{f:?} named before the group is");
     }
@@ -6520,12 +6522,12 @@ fn a_group_names_its_files_in_order_and_a_refused_one_leaves_no_temporary() {
     // The second file's name is a folder holding a file, so its rename is refused.
     let (x, y, z, q) = (d.join("x"), d.join("y"), d.join("z"), d.join("q"));
     fs::create_dir_all(y.join("in")).unwrap();
-    let mut g = Group::default();
-    g.whole(&x, b"x").unwrap();
-    g.whole(&y, b"y").unwrap();
-    g.whole(&z, b"z").unwrap();
-    g.last(&q, b"q").unwrap();
-    g.sync().unwrap();
+    let (mut g, mut taking) = (Group::default(), Taking::new());
+    g.whole(&x, b"x", &mut taking).unwrap();
+    g.whole(&y, b"y", &mut taking).unwrap();
+    g.whole(&z, b"z", &mut taking).unwrap();
+    g.last(&q, b"q", &mut taking).unwrap();
+    Group::sync(std::slice::from_mut(&mut g)).unwrap();
     assert!(g.name().is_err(), "a folder is not renamed over");
     drop(g);
     NO_THREADS.set(false);
@@ -6585,7 +6587,9 @@ fn a_writer_opening_removes_what_a_killed_group_left() {
         base.join("objects")
             .join(format!("{}.tmp", "ab".repeat(32))),
         base.join("head.tmp"),
+        base.join("head.3.tmp"),
         stream_dir.join(format!("{POINTER}.tmp")),
+        stream_dir.join(format!("{POINTER}.12.tmp")),
         generation.join("7.tmp"),
         generation.join("7.text.tmp"),
     ];
@@ -6982,6 +6986,41 @@ fn beside_shown_is_written(views: &Path, at: &str) {
     }
 }
 
+/// What a viewer does: the pointer, then every file it names, each with the bytes a writer never killed gives it.
+fn beside_viewer_reads_whole(
+    views: &Path,
+    reference: &BTreeMap<String, Vec<(String, Vec<u8>)>>,
+    at: &str,
+) {
+    let pointer = fs::read(views.join(POINTER)).unwrap();
+    let Some(Value::Bytes(id)) = object_map(&pointer).unwrap().remove(&8) else {
+        panic!("{at}: the pointer names no generation");
+    };
+    let id = replica::encode::to_hex(&id);
+    let whole = &reference[&id];
+    let newest = stream::Pointer::read(&pointer).unwrap().newest;
+    let first = whole
+        .iter()
+        .filter_map(|(name, _)| name.parse::<u64>().ok())
+        .min();
+    let parts = first
+        .into_iter()
+        .flat_map(|first| (first..=newest.unwrap_or(0)).take(newest.map_or(0, |_| usize::MAX)))
+        .flat_map(|n| [n.to_string(), format!("{n}.text")]);
+    for name in ["baseline".to_owned(), "baseline.text".to_owned()]
+        .into_iter()
+        .chain(parts)
+    {
+        let read = fs::read(views.join("g").join(&id).join(&name))
+            .unwrap_or_else(|e| panic!("{at}: {name}, which the pointer names: {e}"));
+        let expected = whole.iter().find(|(n, _)| *n == name);
+        assert!(
+            expected.is_some_and(|(_, bytes)| *bytes == read),
+            "{at}: {name}, which the pointer names, is not whole"
+        );
+    }
+}
+
 fn beside_record(h: &Header, r: u64) -> Vec<u8> {
     let body = Id::new(Scope([74; 16]), 1).unwrap();
     let effect = if r == 0 {
@@ -7012,7 +7051,7 @@ fn beside_generations<S>(w: &PublicWriter<S>) -> BTreeMap<String, Vec<(String, V
 }
 
 /// A slow disk holds back the part writer's thread, never the stream's: with the part writer's own syncs taking 300 ms
-/// each (at least one a part), the stream's thread cuts eight parts in far less time than one such sync a part would
+/// each (at least one a wait), the stream's thread cuts eight parts in far less time than one such sync a part would
 /// take, while its parts are still being written; no record is acknowledged before its part is named; once written,
 /// every part is on the disk, in order, and the pointer names the last.
 #[test]
@@ -7055,8 +7094,8 @@ fn a_slow_disk_holds_the_part_writer_not_the_stream_thread() {
     );
     assert_eq!(out.public_player().next(), 8, "a part a record");
     assert!(
-        written >= Duration::from_millis(8 * 300),
-        "each part waited on a slow sync: {written:?}"
+        written >= Duration::from_millis(300),
+        "the parts waited on a slow sync: {written:?}"
     );
     assert!(
         cut < Duration::from_millis(4 * 300),
@@ -7239,38 +7278,45 @@ fn undone<S>(w: &PublicWriter<S>) -> u64 {
     files.undone.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// A disk that answers no sync of the part writer's thread, started after this, until the test lets it.
+fn held_disk() -> Arc<std::sync::atomic::AtomicBool> {
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    super::io::HELD.set(Some(Arc::clone(&held)));
+    held
+}
+
 /// #8092: on a disk whose sync takes longer than a still world's pointers are apart, they never queue ahead of the next
-/// part. Six still seconds, an idle every 20 ms as the stream's thread makes them: at most the one step at hand is ever
-/// undone, so the part after them waits for that one alone. Counted in steps, not seconds: a faster or a slower machine
-/// only has fewer to count. Before, 59 of them were written ahead of the part, 220 ms each.
+/// part. Six still seconds, an idle every 20 ms as the stream's thread makes them, on a disk that answers nothing in all
+/// that time: one step is undone, the first pointer, and the part after them waits for that one alone. Before, a
+/// pointer waited for each 100 ms.
 #[test]
 fn a_still_spell_on_a_slow_disk_never_queues_ahead_of_the_next_part() {
+    use std::sync::atomic::Ordering::Release;
     let real = 1_000_000_000_000;
     let h = header();
     let d = scratch("still-slow-disk");
     let store = directoryd::directory::store::Memory::default();
     let (mut out, _) = named_writer(&d, &store, &h, real);
-    // A sync on this disk takes its time, and is not a step of a test's clock.
-    super::io::TEST_WALL.set(None);
-    super::io::SLOW_SYNC_MS.set(220);
+    let held = held_disk();
+    held.store(false, Release);
     out.write_beside().unwrap();
     out.push(0, &still_record(&h, 0, 0)).unwrap();
     out.idle(real + 600_000).unwrap();
     assert_eq!(out.public_player().next(), 1, "the first part is cut");
     out.wait_written().unwrap();
+    held.store(true, Release);
     let mut most = 0;
     for ms in (600..6_600).step_by(20) {
         out.idle(real + ms * 1_000).unwrap();
         most = most.max(undone(&out));
     }
-    // A body moves: its half second is cut behind at most the step at hand.
+    assert_eq!(most, 1, "steps undone in a still spell");
+    // A body moves: its half second is cut behind the step at hand.
     out.push(1, &still_record(&h, 1, 6_550_000)).unwrap();
     out.idle(real + 7_200_000).unwrap();
     assert_eq!(out.public_player().next(), 2, "the next part is cut");
-    let ahead = undone(&out).saturating_sub(1);
-    println!("steps undone at most in the still spell: {most}; ahead of the part: {ahead}");
-    assert!(most <= 1, "{most} steps undone in a still spell");
-    assert!(ahead <= 1, "the part waits behind {ahead} steps");
+    assert_eq!(undone(&out), 2, "the part waits behind one step");
+    held.store(false, Release);
     out.wait_written().unwrap();
     let shown =
         |out: &PublicWriter<_>| Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
@@ -7282,6 +7328,105 @@ fn a_still_spell_on_a_slow_disk_never_queues_ahead_of_the_next_part() {
     assert_eq!(shown(&out).quiet_until, Some(9_100_000));
     drop(out);
     fs::remove_dir_all(&d).unwrap();
+}
+
+/// #8092: what waits for a slow disk is written in one wait. Eight parts are cut, a generation closed among them, while
+/// the disk holds the first; each wait for a sync then takes 300 ms. The first part, the parts behind it with the new
+/// generation's files, that generation's words and the rest are four waits. Before, each part and each of the
+/// generation's files waited for its own.
+#[test]
+fn what_waits_for_a_slow_disk_is_written_in_one_wait() {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    let real = 1_000_000_000_000;
+    let h = header();
+    let d = scratch("one-wait");
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, wall) = named_writer(&d, &store, &h, real);
+    out.generation_parts = 5;
+    let held = held_disk();
+    super::io::SLOW_SYNC_MS.set(300);
+    out.write_beside().unwrap();
+    for r in 0..8 {
+        named_part(&mut out, &wall, &h, real, r, 40_000);
+    }
+    assert!(undone(&out) > 8, "nothing is written yet");
+    let cut = wall.load(Acquire);
+    held.store(false, Release);
+    out.wait_written().unwrap();
+    let waits = (wall.load(Acquire) - cut) / 300_000;
+    println!("waits for the disk: {waits}");
+    assert!((1..=4).contains(&waits), "{waits} waits for the disk");
+    assert_eq!(named_says(&out)[0], 8, "every part is counted, once");
+    beside_shown_is_written(&out.dir, "written");
+    let pointer = Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
+    assert_eq!(
+        pointer.newest,
+        Some(2),
+        "the pointer names the eighth part, the new generation's third"
+    );
+    drop(out);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A large step, a new generation's seed say, is not written together with a part that waits before it: the part would be
+/// named only once all of it is on the disk. With other steps of its generation, or before a part, it is.
+#[test]
+fn a_part_does_not_wait_for_a_large_step_behind_it() {
+    let object = |n: u64| Op::Object("key".to_owned(), vec![0; n as usize]);
+    let part = || Op::Part(Box::default());
+    assert!(!object(LARGE + 1).joins(&[object(1), part()]));
+    assert!(object(LARGE).joins(&[object(1), part()]));
+    assert!(object(LARGE + 1).joins(&[object(LARGE + 1)]));
+    assert!(part().joins(&[object(LARGE + 1)]));
+    assert!(object(LARGE + 1).joins(&[]));
+}
+
+/// A file whose sync fails on a thread beside this one, while this one's own succeeds, fails the whole wait: no file of
+/// the groups synced together gets its name, not even one whose own sync succeeded.
+#[test]
+fn a_sync_that_fails_beside_leaves_every_file_unnamed() {
+    let d = scratch("group-sync-fails");
+    let (a, b, p) = (d.join("a"), d.join("b"), d.join("pointer"));
+    let mut taking = Taking::new();
+    let mut groups = [Group::default(), Group::default()];
+    groups[0].whole(&a, b"a", &mut taking).unwrap();
+    groups[1].whole(&b, b"b", &mut taking).unwrap();
+    groups[1].last(&p, b"p", &mut taking).unwrap();
+    // The machine syncs a file; it refuses to sync a device that holds none. The first file is this thread's.
+    groups[1].files[0].file = Some(fs::File::open("/dev/null").unwrap());
+    assert!(Group::sync(&mut groups).is_err());
+    for g in &mut groups {
+        assert_eq!(g.name().unwrap_err().name, "stream-write");
+    }
+    assert_eq!(groups[1].name_last().unwrap_err().name, "stream-write");
+    drop(groups);
+    assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "a file is left");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// A part writer's thread that ended in a panic has a step undone for good: it is not busy, so a still world's stream
+/// goes on to its next step and learns of the panic there, instead of waiting for it.
+#[test]
+fn a_part_writer_that_panicked_is_not_busy() {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Handed>(1);
+    let mut files = FilesThread {
+        tx: Some(tx),
+        undone: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+        refused: Arc::default(),
+        durable: Arc::default(),
+        thread: Some(std::thread::spawn(move || {
+            let _ = rx.recv();
+            panic!("staged (test)");
+        })),
+    };
+    assert!(files.busy(), "a step is at hand");
+    drop(files.tx.take());
+    while !files.thread.as_ref().unwrap().is_finished() {
+        std::thread::yield_now();
+    }
+    assert!(!files.busy(), "its thread has ended");
+    let refused = files.send(Op::Durable(1)).unwrap_err();
+    assert_eq!(refused.name, "stream-write");
 }
 
 /// #8092: a disk that keeps up sees no change: a still minute's pointers are one each 100 ms of world time, as before.
@@ -7383,7 +7528,10 @@ fn a_pointer_never_goes_back_on_a_slow_disk() {
 /// its head, its files and its pointer, inside a rollover) loses nothing it acknowledged: the records it said were in
 /// published parts ([`PublicWriter::durable_cursor`]) are in what a restart recovers from the disk, and once the
 /// restart has taken the log again from there, every generation's files are, byte for byte, those of a writer that
-/// was never killed (none lost, none twice, in the same order), and its public state is the same.
+/// was never killed (none lost, none twice, in the same order), and its public state is the same. A kill is staged at
+/// each file's writing (half of it on the disk), each sync and each naming, and each of them twice (#8092): with the disk
+/// keeping up, and with every step waiting when the disk first answers, so written together. A viewer reads all the
+/// while: whatever a pointer names is there, whole.
 #[test]
 fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
     use directoryd::directory::store::Memory;
@@ -7398,21 +7546,65 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
             w.push(r, &beside_record(&h, r)).unwrap();
             w.flush().unwrap();
         }
-        (
+        Arc::new((
             beside_generations(&w),
             w.public_player().hash().unwrap(),
             w.public_player().next(),
-        )
+        ))
     };
     assert!(reference.0.len() >= 3, "rollovers: {}", reference.0.len());
-    let mut kills = 0;
-    for at in 1..=120u64 {
-        let run = d.join(format!("kill-{at}"));
+    let mut kills = [[0; 2]; 3];
+    // Every naming with the disk keeping up, every sync, and of the others each third or fourth.
+    let staged = [
+        (2, 0, 1),
+        (2, 1, 3),
+        (1, 0, 1),
+        (1, 1, 1),
+        (0, 0, 4),
+        (0, 1, 4),
+    ]
+    .into_iter()
+    .flat_map(|(point, waiting, by)| (1..=120u64).step_by(by).map(move |at| (point, at, waiting)));
+    let mut none = None;
+    for (point, at, waiting) in staged {
+        // The steps are the same each time: past their last, no kill comes.
+        if none == Some((point, waiting)) {
+            continue;
+        }
+        let run = d.join(format!("kill-{point}-{at}-{waiting}"));
+        let (n, at) = (
+            at,
+            format!(
+                "{at} at {}, waiting {waiting}",
+                ["a writing", "a sync", "a name"][point]
+            ),
+        );
         let (views, spool) = (run.join("views"), run.join("spool"));
         let store = Memory::default();
         let mut out = beside_writer(&views, &spool, &store, &h, 3);
-        super::io::KILL_AT.set(at);
+        let held = (waiting == 1).then(held_disk);
+        [
+            &super::io::KILL_WRITE_AT,
+            &super::io::KILL_SYNC_AT,
+            &super::io::KILL_AT,
+        ][point]
+            .set(n);
         out.write_beside().unwrap();
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let viewer = {
+            let (dir, over, reference) =
+                (out.dir.clone(), Arc::clone(&over), Arc::clone(&reference));
+            let at = at.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let last = over.load(std::sync::atomic::Ordering::Acquire);
+                    beside_viewer_reads_whole(&dir, &reference.0, &at);
+                    if last {
+                        return;
+                    }
+                }
+            })
+        };
         let mut stopped = None;
         for r in 0..RECORDS {
             let step = out
@@ -7423,6 +7615,9 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
                 break;
             }
         }
+        if let Some(held) = held {
+            held.store(false, std::sync::atomic::Ordering::Release);
+        }
         if stopped.is_none()
             && let Err(e) = out.wait_written()
         {
@@ -7430,17 +7625,21 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
         }
         let acknowledged = out.durable_cursor();
         if let Some(e) = &stopped {
-            kills += 1;
+            kills[point][waiting] += 1;
             assert_eq!(e.name, "stream-write", "a kill stops the stream: {e:?}");
             assert!(acknowledged < RECORDS, "kill {at}: all acknowledged");
+        } else {
+            none = Some((point, waiting));
         }
+        over.store(true, std::sync::atomic::Ordering::Release);
+        viewer.join().expect("the viewer read only what is whole");
         // The disk at the kill, before a restart writes anything: what the pointer shows is there.
-        beside_shown_is_written(&out.dir, &format!("kill at name {at}"));
+        beside_shown_is_written(&out.dir, &format!("kill {at}"));
         drop(out);
         let mut again = beside_writer(&views, &spool, &store, &h, 3);
         assert!(
             again.source_cursor() >= acknowledged,
-            "kill at name {at}: {acknowledged} acknowledged, {} recovered",
+            "kill {at}: {acknowledged} acknowledged, {} recovered",
             again.source_cursor()
         );
         for r in again.source_cursor()..RECORDS {
@@ -7450,21 +7649,24 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
         assert_eq!(
             again.public_player().next(),
             reference.2,
-            "kill at name {at}: parts"
+            "kill {at}: parts"
         );
         assert_eq!(
             again.public_player().hash().unwrap(),
             reference.1,
-            "kill at name {at}: public state"
+            "kill {at}: public state"
         );
         assert_eq!(
             beside_generations(&again),
             reference.0,
-            "kill at name {at}: the files on the disk"
+            "kill {at}: the files on the disk"
         );
     }
-    println!("{kills} kills, each recovered to the reference");
-    assert!(kills >= 10, "kills staged: {kills}");
+    println!("{kills:?} kills (a writing, a sync, a name), each recovered to the reference");
+    assert!(
+        kills.iter().flatten().all(|n| *n >= 3) && kills[2][0] >= 80,
+        "kills staged: {kills:?}"
+    );
     fs::remove_dir_all(&d).unwrap();
 }
 
@@ -7860,4 +8062,93 @@ fn i9104_a_held_back_public_pointer_says_why_once() {
     // A quiet pointer written: the same.
     h.moved();
     assert_eq!(h.held(Hold::Open, 60_000_000, 8), None);
+}
+
+#[test]
+/// A generation that begins now begins by the rule the release before this one recovers ([`UNNAMES_NEW`] off): what a
+/// closed container holds is out of the public state, a field in the open still names it, and the seed's field 17 is
+/// 1, which that build reads as `hides`. A stream that goes by the later rule (field 17 = 2) keeps it until its next
+/// generation, which begins by the earlier one, with no hand-off.
+fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
+    let h = header();
+    let id = |n| Id::new(Scope([0x92; 16]), n).unwrap();
+    let (crate_, hidden, beside) = (id(1), id(2), id(3));
+    let name = |seq, field, to| {
+        let change = ChangeRec {
+            change: set(beside, field, to),
+            rest: Rest::new(),
+        };
+        w3e_effect(seq, beside, Audience::Everyone, Body::Changes(vec![change]))
+    };
+    // A world with a thing in a closed crate and a node in the open that names it, and its public stream opened.
+    let opened = |tag: &str, store| {
+        let views = scratch(tag).join("views");
+        let mut actual = Replica::start(h.stored()).unwrap();
+        let built = w3e_packet(
+            &h,
+            vec![
+                i3948_create(&h, 0, crate_, h.zone, 5),
+                i3948_create(&h, 1, hidden, crate_, 3),
+                i3948_create(&h, 2, beside, h.zone, 3),
+                name(3, 41, hidden.to_value()),
+            ],
+        );
+        actual.apply_bytes(&built).unwrap();
+        let start = PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        };
+        let out = PublicWriter::open_hiding(start, store, i3948_closed(&h)).unwrap();
+        let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+        (out, actual, header_bytes)
+    };
+    let seventeen = |out: &PublicWriter<_>| {
+        let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
+        seed.get(&17).cloned()
+    };
+    // Begun by the earlier rule: the thing is not held, the field in the open names it, the seed says 1.
+    let begun = |out: &PublicWriter<_>, header_bytes: &[u8], baseline: &[u8]| {
+        let p = PublicPlayer::start(header_bytes, baseline).unwrap();
+        assert!(!p.holds(hidden).unwrap() && p.holds(beside).unwrap());
+        assert!(
+            i3948_names(baseline, hidden),
+            "the field in the open names it"
+        );
+        assert!(out.hides && !out.unnames);
+        assert_eq!(seventeen(out), Some(Value::Uint(1)));
+    };
+    // What is shipped: the constant itself, and it is off.
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
+    assert!(!unnames_new(), "what is shipped");
+    let store = directoryd::directory::store::Memory::default();
+    let (out, _, header_bytes) = opened("unnames-off", &store);
+    begun(&out, &header_bytes, &out.baseline.clone());
+    drop(out);
+    // A stream begun by the later rule (field 17 = 2) keeps it until its next generation, which begins by the earlier.
+    UNNAMES_NEW.set(true);
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, mut actual, header_bytes) = opened("unnames-on", &store);
+    assert!(out.hides && out.unnames);
+    assert_eq!(seventeen(&out), Some(Value::Uint(2)));
+    assert!(!i3948_names(&out.baseline.clone(), hidden));
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
+    let old = out.generation_dir();
+    out.generation_parts = 1;
+    let both = Value::Array(vec![crate_.to_value(), hidden.to_value()]);
+    let p = w3e_packet(&h, vec![name(4, 42, both)]);
+    actual.apply_bytes(&p).unwrap();
+    out.push(0, &p).unwrap();
+    out.flush().unwrap();
+    assert_ne!(out.generation_dir(), old, "rolled over");
+    assert!(out.handoff.is_none(), "another rule: no hand-off");
+    let next = fs::read(out.generation_dir().join("baseline")).unwrap();
+    begun(&out, &header_bytes, &next);
 }
