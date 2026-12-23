@@ -352,7 +352,12 @@ fn run(args: &[String]) -> Result<i32, String> {
         Some("stopped") => {
             let name = world_arg(args)?.name();
             sleep::stopped(&root.join("alarms.sock"), &name)?;
-            health::stopped(&root, &name, now_ms()).map_err(|e| e.to_string())?;
+            // The daemon has the stop and wrote it: it holds. One missing here is only told later as `no-alarm`.
+            if let Err(e) = health::stopped(&root, &name, now_ms()) {
+                eprintln!(
+                    "supervisor: {name} is stopped, but its restart record was not written and may still say asleep: {e}"
+                );
+            }
             Ok(0)
         }
         Some("hash") => {

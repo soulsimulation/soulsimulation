@@ -99,7 +99,8 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   then begins an empty one. With a folder store: `mv $WORLDS_ROOT/directory/alarms/${SOULS_MACHINE:-local}{,.damaged}`; with a bucket, move
   the object `alarms/$SOULS_MACHINE` with the bucket's own tool. The daemon then knows of no sleeping world, so start each
   one that `supervisor health` calls `asleep` with `world-start.sh <world>`, a few at a time. Each sleeps again by itself;
-  the watcher tells `no-alarm` for those still to do.
+  the watcher tells `no-alarm` for those still to do. Not one you stopped on purpose: a world stopped in its sleep by an
+  install from before #10010 still says `asleep`, and for such a one run `world-stop.sh <world>` once more instead.
 - **A stop of a world asleep is written down** in its restart record by `supervisor stopped` itself, since it has no
   process whose end could: it reads `stopped`, no longer `asleep`. So a world that says `asleep` and has no line has lost
   it. The daemon looks for such worlds once a minute and lists them in `no-alarm.json` under the worlds root.

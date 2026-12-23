@@ -657,9 +657,9 @@ impl<S: Store> Daemon<S> {
     /// Runs until the socket's sender is gone: fires what is due, then waits for a message or the next wake time.
     pub fn run(&mut self, rx: &Receiver<Msg>, waker: &mut dyn Waker, mut now: impl FnMut() -> i64) {
         loop {
+            self.find_alone(now());
             let t = now();
             let next = self.fire(t, waker);
-            self.find_alone(t);
             let wait = next.map_or(RECHECK_US, |n| (n - t).clamp(0, RECHECK_US));
             match rx.recv_timeout(Duration::from_micros(wait as u64)) {
                 Ok(msg) => self.handle(msg, now(), waker),
