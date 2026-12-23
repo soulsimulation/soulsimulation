@@ -48,7 +48,7 @@ const failed = new Set<string>();
 export function loadAsset(sha: string): Promise<GLTF> { return load(sha, prepare); }
 /** Another level of detail of a file already shown (rendering/look/detail-levels.ts), by sha or address: loaded the same way, but its meshes stay as
  *  they are in the file (nothing merged, no shadow proxy, no pass over its vertices), and it is decoded off the main thread. */
-levelSource.load = (file) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); MeshoptDecoder.useWorkers(1); return load(file, dress); };
+const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); MeshoptDecoder.useWorkers(1); return load(file, dress); };
 function load(sha: string, prepare: (g: GLTF) => void): Promise<GLTF> {
   const l = loader();
   const hit = cache.get(sha);
@@ -179,7 +179,7 @@ export function instantiate(gltf: GLTF, opts: { height?: number; box?: [number, 
   const centre = src.getCenter(new THREE.Vector3());
   model.position.set(-centre.x, -src.min.y, -centre.z);
   const object = new THREE.Group(); object.name = 'asset'; object.scale.setScalar(k); object.add(model);
-  if (!gltf.animations.length) placeModel(placedOf(object, { gltf, object, model }));
+  if (!gltf.animations.length) { levelSource.load ??= loadLevel; placeModel(placedOf(object, { gltf, object, model })); }   // not at the top of the module: a bundle that only names an asset would then carry the loaders
   const clips = gltf.animations.map((a) => a.name);
   let mixer: THREE.AnimationMixer | null = null;
   const actions = new Map<string, THREE.AnimationAction>();
