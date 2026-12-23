@@ -389,9 +389,11 @@ fn exported(file: &str) -> Import {
 #[test]
 #[ignore = "needs Eden's exported facts file"]
 fn eden_keeps_every_floor_of_every_size() {
+    // One bridge meets its neighbour at a step with no room beside it: kept for all three sizes, a medium one too
+    // since the bridges' ends let it on (#9447).
     assert_eq!(
         kept_in("Eden", &exported("eden-2026.facts.json")),
-        [[1, 1, 0], [1, 1, 0], [69, 0, 0]]
+        [[1, 1, 0], [1, 1, 0], [70, 1, 0]]
     );
 }
 
