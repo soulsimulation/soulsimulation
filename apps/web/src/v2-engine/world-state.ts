@@ -300,7 +300,7 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   }
   const found = new Map<string, EntityLike>();
   for (const id of look ? new Set([...look, ...stash.keys()]) : new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
-    if (hidden.has(id) || (only && !only.has(id))) continue;
+    if (hidden.has(id) || (only && !only.has(id)) || (look && !things.has(id) && !moved.has(id) && !stash.has(id))) continue;
     const back = !m.entities.has(id), e = m.entities.get(id) ?? stash.get(id), to = moved.get(id);
     if (!e) continue;
     const want = asDrawn(things.get(id), e, m);

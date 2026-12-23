@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import type { WorldModel } from '@souls/world-compiler';
 import { CarriedParts } from './take-parts.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
-import { EdgeLog, setKindFields, WorldState } from './world-state.ts';
+import { EdgeLog, setKindFields, WorldState, worldDiff } from './world-state.ts';
 import { wireHands } from './picture-hands.ts';
 import { handStep, setHandStep } from './hand-step.ts';
 import { entryLooks } from './source/stream-scene.ts';
@@ -298,6 +298,29 @@ test('one of the world’s own things: its def is made anew under its name, and 
   assert.ok(m.entities.has(bench.origin!));
   m.delete(bench.origin!); draw();
   assert.ok(m.entities.has(bench.origin!), 'drawn again');
+});
+test('two of the world’s own lamps: one switched off while it was gone and another’s diff waited, one whose old record the layer puts back', () => {
+  const [a, b] = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/') && /:lamp_post@/.test(n.kind)), off = { ...a, fields: { 28: 0 } };
+  const p = page(plain.first, false), m = p.layer.model, lit = (n: typeof a) => m.entities.get(n.origin!)?.state?.on, put = (d: { seq: number } | null) => { if (d) p.layer.put(d as never, d.seq); return d; };
+  const next = () => p.world.next(p.layer as never, 0), tell = (n: object) => p.world.receive({ t: 'part', p: { nodes: [n], removed: [], to: 0 } } as never);
+  tell({ ...a, fields: { 28: 1 } }); tell({ ...b, fields: { 28: 1 } });
+  for (let i = 0; i < 4 && put(next()); i++);
+  assert.equal(next(), null);
+  const first = m.entities.get(a.origin!)!;
+  tell({ ...b, fields: { 28: 0 } });
+  const waits = next();
+  tell(off); p.world.frames([{ ...off, gone: true }] as never);
+  assert.equal(next(), null, 'the diff of the other lamp is not drawn yet');
+  p.world.frames([off] as never); put(waits);
+  for (let i = 0; i < 4 && put(next()); i++);
+  assert.deepEqual([lit(a), lit(b)], [false, false]);
+  m.entities.set(a.origin!, first); put(next());
+  assert.equal(lit(a), false, 'looked at again though the layer held this record once before');
+});
+test('a thing that has left the world and lies tilted in the layer once more is not looked at', () => {
+  const e = { id: 'e1', in: { parent: 'world' }, p: [0, 0, 0], r: [0, 0, 0] }, layer = { seq: 1, model: { entities: new Map([['e1', e]]) } }, tilted = new Set(['e1']);
+  assert.equal(worldDiff(layer as never, new Map(), null, 0, undefined, undefined, tilted, undefined, undefined, undefined, undefined, undefined, undefined, undefined, new Set(['e1'])), null);
+  assert.ok(tilted.has('e1'), 'so it is stood up when it comes back standing');
 });
 test('what is remembered grows with the things there are, not with time', () => {
   const long = stretch(town, SOULS, 90, 7), p = page(long.first, false), from = (long.parts[0] as Part).from, sizes: number[] = [];
