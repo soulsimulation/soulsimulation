@@ -913,6 +913,15 @@ pub fn turn(steps: &mut [Step], q: Quat) -> Result<(), Refusal> {
 pub enum Effect {
     /// Field `field` (its number in the kind's `state`) of the node the form is done at is set to `to`.
     Set { field: u64, to: encode::Value },
+    /// [`Effect::Set`] by the last holder of link `ty` alone (`"last": <link>`, #9535): while another end than the
+    /// actor's (its Soul's when `soul`, else its body's) holds that link of the node, nothing is set. One player's leave
+    /// says a piano is silent only when nobody plays on.
+    SetLast {
+        field: u64,
+        to: encode::Value,
+        ty: Name,
+        soul: bool,
+    },
     /// Field `field` of the node moved by `by` (`set ... by`, C22): refused when that leaves the kind's bounds.
     Add { field: u64, by: i64 },
     /// An amount of field `field` moved from `from` to `into` (F4): the least of what is asked and what the source has
@@ -1449,9 +1458,22 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
             ("set", _) if e.get("rate").is_some() => timed(entry, e)?,
             ("set", Some(to)) => {
                 let name = set_field(e, args)?;
-                Effect::Set {
-                    field: field_n(entry, name)?,
-                    to: set_to(entry, name, to, args)?,
+                let (field, to) = (field_n(entry, name)?, set_to(entry, name, to, args)?);
+                match e.get("last") {
+                    None => Effect::Set { field, to },
+                    Some(l) => {
+                        let l = text(Some(l), "set.last")?;
+                        let kind = text(entry.get("kind"), "kind")?;
+                        let Some(link) = entry.get("links").and_then(|ls| ls.get(l)) else {
+                            return refuse("link-unknown", l);
+                        };
+                        Effect::SetLast {
+                            field,
+                            to,
+                            ty: a_name(&replica::audience::link_type(kind, l))?,
+                            soul: link.get("from").and_then(Value::str) == Some("soul"),
+                        }
+                    }
                 }
             }
             ("set", None) if e.get("by").is_some() => Effect::Add {

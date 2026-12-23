@@ -105,7 +105,7 @@
       "needs": [],
       "steps": [{"step":"rise"}],
       "effects": [
-        {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
+        {"change":"set","field":"music","to":"silent","last":"player","event":"stopped_playing"},
         {"change":"unlink","link":"primo","from":"actor","event":"left_the_treble"},
         {"change":"unlink","link":"player","from":"actor","event":"stepped_away"},
         {"change":"reparent","what":"actor","into":"here","event":"rose"}
@@ -117,7 +117,7 @@
       "needs": [],
       "steps": [{"step":"rise"}],
       "effects": [
-        {"change":"set","field":"music","to":"silent","event":"stopped_playing"},
+        {"change":"set","field":"music","to":"silent","last":"player","event":"stopped_playing"},
         {"change":"unlink","link":"secondo","from":"actor","event":"left_the_bass"},
         {"change":"unlink","link":"player","from":"actor","event":"stepped_away"},
         {"change":"reparent","what":"actor","into":"here","event":"rose"}
@@ -171,7 +171,7 @@
     "keys": "keys",
     "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop.",
     "not_playing": "You are not playing it: sit at it to play first (play, or join a part of a duet).",
-    "howto_play_on": "Seated at it as a player, alone or in a duet: play on from your seat (play_on, play_on_happy or play_on_sad) to start the tune again or change its mood.",
+    "howto_play_on": "Seated at it as a player, alone or in a duet: play on from your seat (play_on, play_on_happy or play_on_sad) to change the tune's mood. A duet's tune goes on until its last player leaves.",
     "howto_duet": "Play a duet: one Soul takes the treble (play_primo), another the bass (play_secondo); each leaves by its own part (leave_primo, leave_secondo).",
     "upright_piano": "upright piano",
     "keyboard": "keyboard"

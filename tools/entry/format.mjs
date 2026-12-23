@@ -1540,6 +1540,11 @@ function form(f, path, ctx, err) {
     else if (s.step === 'wait') { only(s, ['step', 'us'], p, err); if (!(isInt(s.us) && s.us > 0)) err(`${p}.us`, 'a pause of a stated length, whole microseconds above zero; never a wait for a time or a condition'); }
     else only(s, ['step'], p, err);
   });
+  // #9535: `last` names a link this form takes from the actor: the set is made only when nobody else holds it.
+  const lastOf = (e, p) => {
+    linkName(e.last, `${p}.last`);
+    if (!f.effects.some(x => isObj(x) && x.change === 'unlink' && x.from === 'actor' && x.link === e.last)) err(`${p}.last`, 'a link this form unlinks from the actor: the field is set only when nobody else holds that link');
+  };
   list(f.effects, `${path}.effects`, 'change', CHANGES, err, (e, p) => {
     if (e.change === 'draw') { draw(e, p, ctx, value, fieldName, err); return; }
     if (typeof e.event !== 'string' || !IDENT.test(e.event)) err(`${p}.event`, 'every effect names its event, lower_snake_case');
@@ -1547,7 +1552,7 @@ function form(f, path, ctx, err) {
     if (e.change === 'set' && ctx.state[e.field]?.type === 'timed') { only(e, ['change', 'field', 'to', 'rate', 'event'], p, err); if (!isInt(e.rate)) err(`${p}.rate`, 'a whole number: the new rate, in the field\'s unit per second; its value is settled at the act\'s time'); if (e.to !== undefined && !isInt(e.to)) err(`${p}.to`, 'a whole number: the value from the act\'s time on (leave it out to settle the value where it is)'); }
     // `by` (signed, not zero) instead of `to` adds to an int field: a count, or an amount used up (a sip)
     else if (e.change === 'set' && 'by' in e) { only(e, ['change', 'field', 'by', 'event'], p, err); if (ctx.state[e.field]?.type !== 'int') err(`${p}.field`, 'names an int state field of this kind; by adds to it'); if (!(isInt(e.by) && e.by !== 0)) err(`${p}.by`, 'a whole number, not zero'); }
-    else if (e.change === 'set') { only(e, ['change', 'field', 'to', 'event'], p, err); fieldName(e.field, `${p}.field`, true); if (!('to' in e)) err(`${p}.to`, 'required'); else value(e.field, e.to, `${p}.to`, true); }
+    else if (e.change === 'set') { only(e, ['change', 'field', 'to', 'last', 'event'], p, err); if ('last' in e) lastOf(e, p); fieldName(e.field, `${p}.field`, true); if (!('to' in e)) err(`${p}.to`, 'required'); else value(e.field, e.to, `${p}.to`, true); }
     else if (e.change === 'reparent') {
       only(e, ['change', 'what', 'into', 'event'], p, err);
       subject(e.what, `${p}.what`);

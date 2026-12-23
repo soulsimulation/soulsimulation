@@ -242,6 +242,8 @@ export function effects(input: Omit<Input, 'asker'> & { receipt: string; draw?: 
         if (to === null || to < (def.min ?? 0) || (def.max !== undefined && to > def.max)) return refuse(i, 'bad_input', { what: 'out_of_range', field: field });
         out.push({ change: 'set', node: self, field: field, n: def.n, to });
       } else {
+      // #9535: a fact of all who hold the link stays while another holds it, and so does its event
+      if (typeof e.last === 'string' && ((work[self].links?.[e.last] ?? []) as string[]).some((x) => x !== actor)) continue;
       const to = stored(def, arg(e.to, args));
       out.push({ change: 'set', node: self, field: field, n: def.n, ...(to === undefined ? {} : { to }) });
       }

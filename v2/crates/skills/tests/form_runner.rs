@@ -509,11 +509,27 @@ fn c24_link_timer_timed_set_and_reparent_bind_or_are_refused_by_name() {
           "bad_keep":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"timer","form":"b","after_us":5,"keep_pending":1}]},
           "over":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"level","to":101,"rate":0}]},
           "too_many":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"count","to":10}]},
+          "last":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"count","to":0,"last":"user"}]},
+          "no_last":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"set","field":"count","to":0,"last":"friend"}]},
           "down":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"reparent","what":"this","into":"here"}]},
           "board":{"steps":[{"step":"wait","us":1}],"effects":[{"change":"reparent","what":"actor","into":"seat"}]}}}"#,
     )
     .expect("JSON");
     let name = |t: &str| Name::new(t).unwrap();
+    // #9535: a set by the last holder of a link carries that link, and one of no link of the kind is refused.
+    assert_eq!(
+        bind_effects(&entry, "last").expect("binds"),
+        vec![Effect::SetLast {
+            field: 2,
+            to: replica::encode::Value::Uint(0),
+            ty: name("t:user"),
+            soul: true,
+        }]
+    );
+    assert_eq!(
+        bind_effects(&entry, "no_last").unwrap_err().name,
+        "link-unknown"
+    );
     let three = replica::timed::Timed {
         value: 40,
         per_s: -5,

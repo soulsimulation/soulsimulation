@@ -4249,7 +4249,8 @@ fn leave_sets(entry: &Json, made: &[&str]) -> Vec<(u64, replica::encode::Value)>
             continue;
         }
         for e in skills::form_runner::bind_effects(entry, form).unwrap_or_default() {
-            if let skills::form_runner::Effect::Set { field, to } = e
+            use skills::form_runner::Effect as E;
+            if let E::Set { field, to } | E::SetLast { field, to, .. } = e
                 && !out.iter().any(|(f, _)| *f == field)
             {
                 out.push((field, to));

@@ -81,3 +81,15 @@ test('A3: a list declares its maximum, and the check gate counts state at that m
   assert.deepEqual(F.stateAtMax(ok), {values: 21, listValues: 20, children: 0});
   assert.deepEqual(F.stateAtMax(kind('signup/sheet')), {values: 26, listValues: 24, children: 20});
 });
+
+test('#9535: a set may be made only by the last holder of a link its form takes from the actor', () => {
+  const duet = kind('rest/piano'), leave = duet.forms.leave_primo.effects[0];
+  assert.deepEqual(F.validateEntry(duet), []);
+  assert.equal(leave.last, 'player');
+  leave.last = 'secondo'; rejects(duet, 'forms.leave_primo.effects.0.last', 'unlinks from the actor');
+  leave.last = 'nobody'; rejects(duet, 'forms.leave_primo.effects.0.last', 'names a link type');
+  // A count moved by `by` and a timed value's rate are not one fact of all who hold the link: no `last` there.
+  leave.last = 'player'; duet.state.plays = {n: 40, type: 'int', unit: 'count', default: 0, audience: everyone};
+  duet.forms.leave_primo.effects[0] = {change: 'set', field: 'plays', by: 1, last: 'player', event: 'counted'};
+  assert.ok(F.validateEntry(duet).some(e => e.path.startsWith('forms.leave_primo.effects.0')));
+});

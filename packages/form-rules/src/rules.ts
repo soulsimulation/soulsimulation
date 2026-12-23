@@ -117,6 +117,8 @@ export type Effect = {
   rate?: number;
   /** A set on an int field may add `by` (signed) to its value instead of naming `to`: a count, or an amount used up. */
   by?: number;
+  /** A plain set: made only when nobody but the actor holds this link of the thing (#9535: silent when the last player leaves). */
+  last?: string;
   /** A `create`'s fields of the made thing, each a value or a value argument (a candle's shape and colour). */
   set?: { field: string; to: unknown }[];
 };

@@ -169,6 +169,7 @@ impl Touch {
         let own = |o: &Of| matches!(o, Of::This) || *o == Of::Node(node);
         match e {
             Effect::Set { field: n, .. }
+            | Effect::SetLast { field: n, .. }
             | Effect::Add { field: n, .. }
             | Effect::Timed { field: n, .. } => {
                 self.writes.insert(field(*n)?);

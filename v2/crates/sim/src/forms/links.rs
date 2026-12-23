@@ -33,7 +33,7 @@ fn owning(ends: [Id; 2], owner: End) -> Id {
 
 /// The links of type `ty` that `node` owns, as the tree and the entries written since leave them: each as (link, its
 /// other end, its audience), oldest first.
-fn owned(view: &View, node: Id, ty: &Name) -> Vec<(Id, Id, Audience)> {
+pub(super) fn owned(view: &View, node: Id, ty: &Name) -> Vec<(Id, Id, Audience)> {
     let mut out: Vec<(Id, Id, Audience)> = view
         .tree
         .links_at(node)

@@ -534,6 +534,7 @@ fn things(e: &Bound, this: Id) -> Vec<Id> {
     };
     match e {
         Bound::Set { .. }
+        | Bound::SetLast { .. }
         | Bound::Add { .. }
         | Bound::Link { .. }
         | Bound::Unlink { .. }
@@ -1024,7 +1025,15 @@ impl Cx<'_> {
             return self.gone(self.node);
         }
         match e {
-            Bound::Set { field, to } => Ok(vec![(
+            // #9535: another holds the link still, by what this tick wrote too: its fact stays as it is.
+            Bound::SetLast { ty, soul, .. }
+                if super::links::owned(&self.view, self.node, ty)
+                    .iter()
+                    .any(|(_, end, _)| *end != if *soul { self.soul } else { self.body }) =>
+            {
+                Ok(Vec::new())
+            }
+            Bound::Set { field, to } | Bound::SetLast { field, to, .. } => Ok(vec![(
                 self.node,
                 Audience::Everyone,
                 Body::Changes(vec![ChangeRec {

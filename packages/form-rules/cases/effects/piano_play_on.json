@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:piano's play on (#8035) by the rules alone: a duet whose secondo leaves falls silent; the primo, still seated at the treble and a player, cannot play anew but plays on from its seat by mood; the Soul that left cannot.",
+ "about": "eden:piano's play on (#8035) by the rules alone: a duet whose secondo leaves plays on under the primo (#9535); the primo, still seated at the treble and a player, cannot play anew but changes the mood from its seat; the Soul that left cannot.",
  "cases": [
   {
    "name": "piano_play_on_after_the_partner_leaves",
@@ -75,8 +75,8 @@
      "receipt": "d3",
      "expect": {
       "verdict": "no",
-      "reason": "already_linked",
-      "need": 1
+      "reason": "field_differs",
+      "need": 0
      }
     },
     {

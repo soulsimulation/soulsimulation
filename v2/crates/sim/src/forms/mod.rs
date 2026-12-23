@@ -495,7 +495,8 @@ pub fn sets_of(effects: &[form_runner::Effect]) -> Vec<(u64, replica::encode::Va
     effects
         .iter()
         .filter_map(|e| match e {
-            form_runner::Effect::Set { field, to } => Some((*field, to.clone())),
+            form_runner::Effect::Set { field, to }
+            | form_runner::Effect::SetLast { field, to, .. } => Some((*field, to.clone())),
             _ => None,
         })
         .collect()
@@ -818,7 +819,7 @@ fn slots_taken(
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { next: None, .. } | E::Unlink { all: false, to: None, .. } | E::Set { .. } | E::End { .. }
+                E::Link { next: None, .. } | E::Unlink { all: false, to: None, .. } | E::Set { .. } | E::SetLast { .. } | E::End { .. }
             )
         });
     let mut taken: Vec<(Id, u64)> = steps
