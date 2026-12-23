@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
-import { compileUnderLook, keyValueUnderLook, versionUnderLook } from './material-hooks.ts';
+import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
@@ -24,7 +24,7 @@ const comment = (id: string, order: number) => registerLookPatch({ id, order, ap
 void test('the switch: next is on, off and flat beat a world whose default is on, and no world turns it on', () => {
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
-  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); resolveLook('phone', world); }
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', world); }
 });
 
 void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
@@ -99,6 +99,14 @@ void test('frame features start with the look, hear of a changed record and are 
   } finally { off(); }
 });
 
+void test('the sun and the fill take the record\'s numbers by day; the night\'s fill stays the page\'s own', () => {
+  const { look } = view('?look=next', { w: { light: { sun: 1.5, hemi: 0.7 } } }), got: number[][] = [];
+  const light = { setLookScale: (...k: number[]) => got.push(k.map((x) => Math.round(x * 100) / 100)) };
+  for (const daylight of [1, 0.5, 0, null]) look.frame({ light, daylight } as unknown as LookFrameContext);
+  look.set(false);
+  assert.deepEqual(got, [[1.5, 0.7, 1], [1.5, 0.85, 1], [1.5, 1, 1], [1.5, 0.7, 1], [1, 1, 1]]);
+});
+
 void test('a patched material stays in its merged batch through the switch', async () => {
   const off = comment('batch', 1);
   try {
@@ -121,5 +129,9 @@ void test('subjects match a material, the object or what it is part of; hours re
   const m = mesh(new THREE.MeshStandardMaterial({ name: 'clear-pane' })), entity = new THREE.Group(); entity.userData.entity = 'hall_1'; entity.name = 'entity Hall'; entity.add(m);
   const is = (...p: string[]) => lookMatches(p, m.material as THREE.Material, m);
   assert.deepEqual([is(), is('CLEAR-*'), is('clear'), is('entity hall'), is('hall_*')], [false, true, false, true, true]);
+  // the record changed and the thing is gone: the material is still what it was
+  assert.equal(lookMatches(['hall_*'], m.material as THREE.Material, null), true);
+  const pool = new THREE.Object3D(); pool.name = 'instances:4f9a:1'; pool.userData.part = 'instances:kit:glass:2';
+  assert.deepEqual(['*kit:glass:2', 'instances:kit:glass:*', 'kit:glass:2'].map((p) => lookMatches([p], null, pool)), [true, true, false]);
   assert.equal(hourOfDay('2026-06-21T16:30:00'), 16.5); assert.equal(hourOfDay(null), null);
 });
