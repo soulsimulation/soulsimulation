@@ -481,6 +481,10 @@ fn until_answered<T>(
 /// R15: how long a world going to sleep waits for its stream's backup, at most: under the sleep watch's 5 s wait for
 /// the stream's answer (`sleep.rs` STREAM_WITHIN), with room for the sleeping pointer's own write.
 const SLEEP_DRAIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long a start waits for its first `health.json` before it listens without it (#8398): a slow disk's sync and rename
+/// take a second or two; a write that takes longer may never return.
+const HEALTH_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 /// The stream writer's queue in the tier: deliveries it may fall behind by before it is handed a snapshot.
 #[cfg(test)]
 const BOUND: usize = 1 << 16;
@@ -5752,8 +5756,15 @@ fn serve(args: &[String]) -> R<()> {
     }
     // Whoever reads `health.json` once this world listens reads this run's: the run before's may say its stream serves,
     // with this one's still recovering (#8398). Written on its own thread since the engine started.
-    if let Some(m) = &world.measures {
-        m.health_begun();
+    // A disk that never answers does not keep the world from its people: it listens then, and says so.
+    if let Some(m) = &world.measures
+        && !m.health_begun(HEALTH_WITHIN)
+    {
+        eprintln!(
+            "worldd: health.json is late: not written within {} ms; listening all the same, and until it is written it \
+             may hold the run before's words",
+            HEALTH_WITHIN.as_millis()
+        );
     }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(io(&socket))?;

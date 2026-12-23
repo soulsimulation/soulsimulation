@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -396,11 +396,10 @@ impl Measures {
 
     /// Waits until this run's first `health.json` was written or could not be: from then on, unless the disk refused it,
     /// the file no longer holds the run before's words. At once when none is written ([`write_health`] never called).
-    pub fn health_begun(&self) {
+    /// At most `within`, for a write that never returns: false when it is still under way then.
+    pub fn health_begun(&self, within: Duration) -> bool {
         let told = self.begun.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(told) = told {
-            let _ = told.recv();
-        }
+        told.is_none_or(|t| t.recv_timeout(within) != Err(RecvTimeoutError::Timeout))
     }
 
     /// The health file's text at `now`.

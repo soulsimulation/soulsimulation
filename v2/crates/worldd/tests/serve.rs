@@ -870,9 +870,10 @@ fn i8398_a_world_listens_only_once_health_json_is_its_own() {
     // SAFETY: `name` is a path ending in NUL that lives through the call.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "a pipe");
     let w = serve(&dir, &socket);
-    w.line("restart: ");
+    w.line("worldd: started at tick");
+    // Less than the start waits for a write that never returns.
     assert!(
-        first_line(&w.lines, &w.early, "listening", Duration::from_secs(5)).is_none(),
+        first_line(&w.lines, &w.early, "listening", Duration::from_secs(2)).is_none(),
         "it listened with the run before's health.json"
     );
     let said = std::fs::read_to_string(&tmp).expect("this run's");
@@ -884,6 +885,29 @@ fn i8398_a_world_listens_only_once_health_json_is_its_own() {
             .len(),
         "the run before's".len() as u64
     );
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #8398: a `health.json` whose write never returns, here a pipe nobody reads, keeps no world from listening: it says
+/// the file is late, and listens.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i8398_a_health_json_that_never_gets_written_does_not_stop_a_start() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = scratch("i8398-stuck-health");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let tmp = dir.join("health.json.tmp");
+    let name = std::ffi::CString::new(tmp.as_os_str().as_bytes()).expect("a path");
+    // SAFETY: `name` is a path ending in NUL that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "a pipe");
+    let w = serve(&dir, &socket);
+    w.line("worldd: health.json is late: ");
+    w.line("listening");
+    std::os::unix::net::UnixStream::connect(&socket).expect("it takes a connection");
+    assert!(!dir.join("health.json").exists(), "still not written");
     w.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
