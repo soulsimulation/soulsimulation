@@ -64,7 +64,7 @@ use replica::pose::{Frame, Pose};
 use replica::sky;
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{Audience, End, plain};
+use replica::world_model::{Audience, End, plain, show};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -678,7 +678,11 @@ fn inverse(before: &Before, tree: &Tree, part: &Part) -> Result<Vec<Write>, Refu
                     .then(|| replica::sky::unset_on_world(*k))
             };
             let Some(to) = replica::edit::claims::neutral(*k).or_else(|| world().flatten()) else {
-                return no_inverse(format!("{id:?} field {k} was added, and T6 has no unset"));
+                return no_inverse(format!(
+                    "the edit gave {} its first value of field {k}, and the world can change a field but never take \
+                     one away: set it by hand to what it should be; this edit and those before it cannot be undone",
+                    show(*id)
+                ));
             };
             out.push(Write {
                 node: *id,

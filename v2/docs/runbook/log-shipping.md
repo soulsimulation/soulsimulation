@@ -54,6 +54,10 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   before the stop`, or `... are not in the store before the stop: <n> wait, from record <k>` (or that this start never
   held the world's claim). Those are in the world's folder alone until it starts again, and so is what the world wrote
   after that wait began. A crash, a kill or a lost machine still loses up to the 10 s.
+- **How far behind it is** (#9769): `health.json`'s `shipping` has `waiting`, the records on the disk that are not in the
+  store yet, and `behind_s`, how long the oldest known to has waited. Both go on counting while the store gives no answer
+  and before the claim is held. Up to about 20 s is a world that keeps up; the watcher tells it from 15 minutes on
+  ([alerts.md](alerts.md)).
 - **A piece is one object,** created only (`If-None-Match: *`), at T11's part name
   `part/<lineage>/<zone>/<epoch>/<token>/<record>`, its sequence the log record it starts at: `{1: format, 2: T6
   header bytes, 3: first record, 4: [record, ...]}`, then its CRC-32C, little-endian. A retry that finds its own bytes
