@@ -50,12 +50,12 @@ export function meets({ souls, tier }, { p50, p95 }) {
 export function table(rows) {
   const arms = new Map();
   for (const r of rows) { const k = [r.souls, r.tier, r.camera, r.variant ?? ''].join('|'); arms.set(k, [...(arms.get(k) ?? []), r]); }
-  const L = ['| Souls | page | view | in view | frame p50 / p95 / p99 / worst, ms | long tasks: count a minute / ms a second / worst | first move, s | draws | triangles, k | JS heap, MB | geometries / textures | KB/s read | bar |', '|---:|---|---|---:|---|---|---:|---:|---:|---:|---|---:|---|'];
+  const L = ['| Souls | page | view | in view | frame p50 / p95 / p99 / worst, ms | long tasks: count a minute / ms a second / worst | card lifts, s | last plain figure is a body, s after the card | first move, s | draws | triangles, k | JS heap, MB | geometries / textures | KB/s read | bar |', '|---:|---|---|---:|---|---|---|---:|---:|---:|---:|---:|---|---:|---|'];
   for (const g of arms.values()) {
     const ok = g.filter((r) => !r.error), x = ok[0];
     if (!x) { L.push(`| ${g[0].souls} | ${g[0].tier} | ${g[0].camera} | failed: ${String(g[0].error).slice(0, 80).replaceAll('|', '/')} |`); continue; }
     const m = (f) => median(ok.map(f)), max = (f) => Math.max(...ok.map(f)), bar = meets(x, { p50: m((r) => r.frame.p50), p95: m((r) => r.frame.p95) });
-    L.push(`| ${x.souls} | ${x.tier}${x.variant ? ` ${x.variant}` : ''} | ${x.camera} | ${Math.round(m((r) => r.inView) ?? 0)} | ${r1(m((r) => r.frame.p50))} / ${r1(m((r) => r.frame.p95))} / ${r1(m((r) => r.frame.p99))} / ${r1(max((r) => r.frame.worst))} | ${r1(m((r) => r.long.perMinute))} / ${r1(m((r) => r.long.msPerS))} / ${max((r) => r.long.worst)} | ${r1(m((r) => r.firstMoveS))} | ${Math.round(m((r) => r.draws.p50))} | ${Math.round(m((r) => r.draws.trisK))} | ${Math.round(m((r) => r.heapMb))} | ${m((r) => r.geometries)} / ${m((r) => r.textures)} | ${Math.round(m((r) => r.readKbS))} | ${bar === null ? '-' : bar ? 'met' : 'missed'} |`);
+    L.push(`| ${x.souls} | ${x.tier}${x.variant ? ` ${x.variant}` : ''} | ${x.camera} | ${Math.round(m((r) => r.inView) ?? 0)} | ${r1(m((r) => r.frame.p50))} / ${r1(m((r) => r.frame.p95))} / ${r1(m((r) => r.frame.p99))} / ${r1(max((r) => r.frame.worst))} | ${r1(m((r) => r.long.perMinute))} / ${r1(m((r) => r.long.msPerS))} / ${max((r) => r.long.worst)} | ${ok.map((r) => r.cardS ?? '-').join(', ')} | ${ok.map((r) => r.plainLeft ? `${r.plainLeft} left` : r.plainGoneAfterCardS ?? '-').join(', ')}${x.followedAfterCardS != null ? ` (followed: ${ok.map((r) => r.followedAfterCardS ?? '-').join(', ')})` : ''} | ${r1(m((r) => r.firstMoveS))} | ${Math.round(m((r) => r.draws.p50))} | ${Math.round(m((r) => r.draws.trisK))} | ${Math.round(m((r) => r.heapMb))} | ${m((r) => r.geometries)} / ${m((r) => r.textures)} | ${Math.round(m((r) => r.readKbS))} | ${bar === null ? '-' : bar ? 'met' : 'missed'} |`);
   }
   return L.join('\n');
 }

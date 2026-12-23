@@ -22,5 +22,6 @@ test('the bars, and a table row per arm', () => {
   assert.equal(meets({ souls: 500, tier: 'laptop' }, { p50: 99, p95: 99 }), null);
   const row = (p50) => ({ souls: 50, tier: 'phone', camera: 'free', inView: 40, frame: { p50, p95: 30, p99: 40, worst: 60 + p50 }, long: { perMinute: 1, msPerS: 2, worst: 60 }, firstMoveS: 4, draws: { p50: 100, trisK: 900 }, heapMb: 200, geometries: 10, textures: 5, readKbS: 20 });
   assert.match(table([row(20), row(30)]), /\| 50 \| phone \| free \| 40 \| 25 \/ 30 \/ 40 \/ 90 \|.*\| met \|$/);
+  assert.match(table([{ ...row(20), cardS: 9, plainLeft: 0, plainGoneAfterCardS: 12, followedAfterCardS: 0.4 }, { ...row(20), cardS: 11, plainLeft: 3 }]), /\| 9, 11 \| 12, 3 left \(followed: 0\.4, -\) \|/);
   assert.match(table([{ souls: 12, tier: 'desktop', camera: 'free', error: 'a|b' }]), /failed: a\/b/);
 });
