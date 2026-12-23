@@ -41,7 +41,8 @@
 //! - **Told to its creator (#8862).** With each batch it keeps when it was made and what it did to which thing
 //!   ([`replica::edit::kept`]), so the creator can be told what is still undoable, what an undo took back and what a redo
 //!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
-//!   as the rest of the history: a start has none.
+//!   as the rest of the history: a start has none. A creator who edited before the start and asks for an undo or a redo
+//!   when none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
 
@@ -72,6 +73,12 @@ use unset::{States, Unset};
 
 /// The most bytes of inverse effects a history keeps (the module's notes).
 pub const KEPT_MOST: usize = 64 << 20;
+
+/// The refusal of an undo or a redo by a creator whose edits are all from before the world's start (#10099): they
+/// stand, and the history a start begins with has none of them.
+pub const BEFORE_START: &str = "undo.before-start";
+const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
+     start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
 
 /// The named events of an undo's and a redo's effects (#5006 row 14).
 pub const EV_UNDONE: &str = "souls:undone";
@@ -816,6 +823,8 @@ pub struct History {
     /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
     /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
+    /// The creators an earlier run of the world took an edit of (#10099).
+    earlier: BTreeSet<Id>,
 }
 
 /// The first `first` an edit that wrote nothing is told by (#8380): 2^53 - 1, exact in a JavaScript number.
@@ -845,6 +854,33 @@ impl History {
             limit,
             states: States::default(),
             nothing: NOTHING_TOP,
+            earlier: BTreeSet::new(),
+        }
+    }
+
+    /// The history of a world that starts again: an earlier run took edits of `creators` (#10099).
+    pub fn after(self, creators: BTreeSet<Id>) -> History {
+        History {
+            earlier: creators,
+            ..self
+        }
+    }
+
+    /// The refusal of an undo (or, with `redo`, a redo) that `actor` asks for when there is none.
+    fn none(&self, redo: bool, actor: Actor) -> Refused {
+        let since = !self.done.is_empty() || !self.undone.is_empty();
+        let earlier = by(actor).is_some_and(|id| self.earlier.contains(&id));
+        let (name, detail) = match redo {
+            // Undone since the start or not: what an undo would go on to is from before it.
+            false if earlier => (BEFORE_START, BEFORE_START_SAYS),
+            true if earlier && !since => (BEFORE_START, BEFORE_START_SAYS),
+            false => ("undo.nothing", "no batch to undo"),
+            true => ("undo.nothing-to-redo", "no undo to redo"),
+        };
+        Refused {
+            op: None,
+            name,
+            detail: detail.to_owned(),
         }
     }
 
@@ -934,18 +970,11 @@ impl History {
         at: Micros,
     ) -> Result<Vec<Effect>, Refused> {
         let b = if redo {
-            self.undone.last().ok_or_else(|| Refused {
-                op: None,
-                name: "undo.nothing-to-redo",
-                detail: "no undo to redo".to_owned(),
-            })?
+            self.undone.last()
         } else {
-            self.done.back().ok_or_else(|| Refused {
-                op: None,
-                name: "undo.nothing",
-                detail: "no batch to undo".to_owned(),
-            })?
+            self.done.back()
         };
+        let b = b.ok_or_else(|| self.none(redo, actor))?;
         let (writes, _) = self.admit(b, live, world, actor, at)?;
         Ok(effects(
             &writes,
@@ -994,11 +1023,7 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let Some(b) = self.done.back() else {
-            return Err(Refused {
-                op: None,
-                name: "undo.nothing",
-                detail: "no batch to undo".to_owned(),
-            });
+            return Err(self.none(false, actor));
         };
         let (r, next) = self.reverse(b, live, world, actor, at, rule, named(false))?;
         self.done.pop_back();
@@ -1017,11 +1042,7 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let Some(u) = self.undone.last() else {
-            return Err(Refused {
-                op: None,
-                name: "undo.nothing-to-redo",
-                detail: "no undo to redo".to_owned(),
-            });
+            return Err(self.none(true, actor));
         };
         let (r, next) = self.reverse(u, live, world, actor, at, rule, named(true))?;
         self.undone.pop();

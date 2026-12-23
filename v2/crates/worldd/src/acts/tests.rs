@@ -4226,8 +4226,8 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None, None);
-    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None, None);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None, None).0;
+    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None, None).0;
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4289,6 +4289,281 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         at(&from_it("t:letter"), false),
         "k: no t:letter within 20 m of it; next: bring one within 20 m of it"
     );
+}
+
+/// #10067: every refusal of the sweep of Eden's acts that asked for a thing to be found, by the act content ships: the
+/// words as they were, and beside them the kinds to look for and where the act takes one from, exactly where the words
+/// name a kind to look for. None where they say that none is out anywhere, or name no kind; nor where they say another
+/// step (too far off to be told, or one of the two to be brought to the other).
+#[test]
+fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
+    use replica::intents::{FindIn, NextStep};
+    let select = |path: &str, form: &str, arg: &str| {
+        let entry = content_entry(path);
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form)?.get("takes")?.get(arg));
+        take.and_then(|t| t.get("select"))
+            .expect("a selector")
+            .clone()
+    };
+    let listed = |s: &Json| -> Vec<replica::encode::Name> {
+        let ids: Vec<&str> = match s.get("kind") {
+            Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+            k => k.and_then(Json::str).into_iter().collect(),
+        };
+        ids.into_iter()
+            .filter_map(replica::encode::Name::new)
+            .collect()
+    };
+    // The entries of the things looked for: whether one can be taken, and what it holds, is in the words.
+    let (kinds, _) = content_kinds();
+    let poured = listed(&select("kitchen/kettle", "pour", "into")).remove(0);
+    let poured = poured.as_str();
+    // (entry, its act, the argument, whether none is out anywhere, the words after the argument, the set)
+    let near = Some(FindIn::Here);
+    let hold = Some(FindIn::Held);
+    let inside = Some(FindIn::This);
+    let take = "next: take one, or stand within 20 m of one";
+    let other =
+        "is out anywhere in this world now, so walking finds none; next: choose another act";
+    let cases = [
+        (
+            "kitchen/pot",
+            "serve",
+            "bowl",
+            false,
+            format!("no eden:bowl in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "storage/bookshelf",
+            "put_back",
+            "book",
+            false,
+            format!("no eden:book in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "kitchen/kettle",
+            "pour",
+            "into",
+            false,
+            format!("no {poured} in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "storage/bin",
+            "put_in",
+            "thing",
+            false,
+            "no eden:wrapper or eden:litter in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "fibre/drying_line",
+            "hang",
+            "linen",
+            false,
+            "no eden:camp_linen in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/guitar_stand",
+            "put_back",
+            "guitar",
+            false,
+            "no eden:guitar in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/bass_stand",
+            "put_back",
+            "bass_guitar",
+            false,
+            "no eden:bass_guitar in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/guitar_stand",
+            "take",
+            "guitar",
+            false,
+            "no eden:guitar in it; next: put one in it first".into(),
+            inside,
+        ),
+        (
+            "music/bass_stand",
+            "take",
+            "bass_guitar",
+            false,
+            "no eden:bass_guitar in it; next: put one in it first".into(),
+            inside,
+        ),
+        (
+            "camp/campfire",
+            "add_fuel",
+            "log",
+            true,
+            format!("no eden:firewood_log {other}"),
+            None,
+        ),
+        (
+            "signage/postbox",
+            "post",
+            "letter",
+            true,
+            format!("no eden:letter {other}"),
+            None,
+        ),
+        (
+            "garden/compost_bin",
+            "fill",
+            "waste",
+            true,
+            format!("no eden:weed_bundle {other}"),
+            None,
+        ),
+        (
+            "garden/planter",
+            "pick",
+            "basket",
+            true,
+            format!("no eden:basket {other}"),
+            None,
+        ),
+        (
+            "water/rain_collector",
+            "draw",
+            "into",
+            true,
+            format!("no eden:pitcher {other}"),
+            None,
+        ),
+        (
+            "storage/chest",
+            "take_out",
+            "thing",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+        (
+            "storage/chest",
+            "put_in",
+            "thing",
+            false,
+            "nothing in hand; next: take something first".into(),
+            None,
+        ),
+        (
+            "fibre/drying_line",
+            "take_down",
+            "linen",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+        (
+            "garden/wheelbarrow",
+            "load",
+            "load",
+            false,
+            "nothing in hand; next: take something first".into(),
+            None,
+        ),
+        (
+            "garden/wheelbarrow",
+            "unload",
+            "load",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+    ];
+    for (path, form, arg, nowhere, words, set) in cases {
+        let s = select(path, form, arg);
+        let (said, step) = sought(arg, &s, &kinds, (false, nowhere), None, None);
+        println!("#10067 {path} {form}: {said} {step:?}");
+        assert_eq!(said, format!("{arg}: {words}"), "{path} {form}");
+        let want = set.map(|set| {
+            Box::new(NextStep::Find {
+                kinds: listed(&s),
+                set,
+            })
+        });
+        assert_eq!(step, want, "{path} {form}");
+        // Asked from too far off, nothing is told of what was sought.
+        let (said, step) = sought(arg, &s, &kinds, (true, nowhere), None, None);
+        assert!(
+            said.ends_with("; next: walk to it, then ask again"),
+            "{said}"
+        );
+        assert_eq!(step, None, "{path} {form} from afar");
+    }
+    // Water to fill from: taps and basins, none of which is taken.
+    let s = select("kitchen/kettle", "fill", "from");
+    let (said, step) = sought("from", &s, &kinds, (false, false), None, None);
+    assert!(
+        said.ends_with(" within 20 m; next: stand within 20 m of one"),
+        "{said}"
+    );
+    let (kinds_sought, set) = (listed(&s), FindIn::Here);
+    assert!(kinds_sought.contains(&name("eden:sink")));
+    assert_eq!(
+        step,
+        Some(Box::new(NextStep::Find {
+            kinds: kinds_sought,
+            set
+        }))
+    );
+    // Of the kinds a pour may go into, those that hold water, as the act asks of the thing: all of them, by the entries
+    // content ships, and one whose entry has nothing to hold it in is not told.
+    let s = select("water/pitcher", "pour", "into");
+    let mut may = listed(&s);
+    assert_eq!(s.get("has").and_then(Json::str), Some("water"));
+    let told = |kinds: &Json| match sought("into", &s, kinds, (false, false), None, None).1 {
+        Some(step) => match *step {
+            NextStep::Find { kinds, set } => (kinds, set),
+            step => panic!("{step:?}"),
+        },
+        None => panic!("no step"),
+    };
+    assert_eq!(told(&kinds), (may.clone(), FindIn::Here));
+    let dry = may.pop().expect("a kind");
+    let mut without = kinds.clone();
+    if let Json::Obj(all) = &mut without
+        && let Some((_, Json::Obj(entry))) = all.iter_mut().find(|(k, _)| k == dry.as_str())
+    {
+        entry.retain(|(k, _)| k != "state");
+    }
+    assert_eq!(told(&without), (may, FindIn::Here), "{dry:?} holds none");
+    // A place on a thing is another matter: a full board is of the kind too.
+    let s = select("collage/collage_paper", "mount", "patch");
+    let (said, step) = sought("patch", &s, &kinds, (false, false), None, None);
+    assert!(said.contains(" with a place free to you "), "{said}");
+    assert_eq!(step, None, "{said}");
+    // A list is told whole or not at all.
+    let many = |n: usize| {
+        let ids: Vec<String> = (0..n).map(|k| format!("\"t:k{k}\"")).collect();
+        let s = format!(
+            r#"{{"of": "things", "kind": [{}], "in": "held", "anchor": "me"}}"#,
+            ids.join(", ")
+        );
+        let s = replica::rules::json::parse(&s).unwrap();
+        sought("k", &s, &kinds, (false, false), None, None).1
+    };
+    let most = replica::intents::FIND_MOST;
+    let named = many(most).map(|s| match *s {
+        NextStep::Find { kinds, .. } => kinds.len(),
+        s => panic!("{s:?}"),
+    });
+    assert_eq!((named, many(most + 1)), (Some(most), None));
+    // One of the two brought to the other is no search: standing near one is no help.
+    let s = select("water/water_filter", "filter", "carafe");
+    let (said, step) = sought("carafe", &s, &kinds, (false, false), None, None);
+    assert!(said.contains(" within 20 m of it; next: bring "), "{said}");
+    assert_eq!(step, None, "{said}");
 }
 
 /// #8297: a cloakroom, a thing that is not a game: `hand_in` links a `guest` and gives it a ticket in its free hand;
@@ -4829,7 +5104,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, (false, false), None, None);
+    let (words, _) = sought("into", &has, &kinds, (false, false), None, None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"
@@ -5283,7 +5558,8 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             };
             told += 1;
             assert!(elsewhere.contains(&off.thing), "{kind}");
-            let words = sought("x", &select, &kinds, (false, false), None, Some(&off));
+            let (words, step) = sought("x", &select, &kinds, (false, false), None, Some(&off));
+            assert_eq!(step, None, "{words}");
             let it = replica::world_model::show(off.thing);
             assert!(
                 words.contains(&format!(
@@ -5296,7 +5572,8 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
                 carried: true,
                 ..off
             };
-            let words = sought("x", &select, &kinds, (false, false), None, Some(&mine));
+            let (words, step) = sought("x", &select, &kinds, (false, false), None, Some(&mine));
+            assert_eq!(step, None, "{words}");
             assert!(
                 words.starts_with(&format!("x: {it}, which you carry, is not on this floor")),
                 "{words}"
@@ -5316,7 +5593,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
 
 /// A thing in a place closed to the one who asks: what the world picks there by itself is taken, as the act is asked and
 /// as it lands; named, it is a thing that never was. One the world picked that is by then in another closed place is told
-/// so too, with nothing of where it is.
+/// as no longer there, without its id and with nothing of where it is.
 #[test]
 fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -5363,8 +5640,13 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     assert_eq!(ask(shut, AskedAt::Start(&none)), Ok(()), "picked");
     assert_eq!(ask(shut, AskedAt::Since(&since)), Ok(()), "still there");
     assert_eq!(ask(shut, AskedAt::Start(&named)), missing, "named");
-    assert_eq!(ask(other, AskedAt::Start(&none)), missing, "gone, picked");
-    assert_eq!(ask(other, AskedAt::Since(&since)), missing, "gone since");
+    for when in [AskedAt::Start(&none), AskedAt::Since(&since)] {
+        let gone = ask(other, when).expect_err("gone out of sight");
+        assert_eq!(gone.name, "thing-missing");
+        assert!(gone.detail.starts_with("x: the thing meant is"));
+        let its = replica::world_model::show(inside);
+        assert!(!gone.detail.contains(&its), "its id: {gone:?}");
+    }
 }
 
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
@@ -5499,6 +5781,24 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
         assert_eq!(under_way(who, never), Some(gone), "one that never was");
         assert_eq!(under_way(who, this), None);
     }
+    // What goes to everyone names only what everyone may see: an act, and where a body sits or lies.
+    let sits = replica::rules::json::parse(
+        r#"{"forms": {"sit": {"effects": [{"change": "reparent", "what": "actor"}]}}}"#,
+    )
+    .unwrap();
+    for (at, open) in [(this, true), (thing, false), (letter, false)] {
+        let told = |node: Id, with: Vec<Id>| ToldAct {
+            verb: "test:use".to_owned(),
+            node,
+            with,
+        };
+        assert_eq!(told(at, Vec::new()).open(&tree, closed), open);
+        assert_eq!(told(this, vec![at]).open(&tree, closed), open);
+        let none = skills::form_runner::Args::new();
+        let hidden = into_out_of_sight(&tree, closed, &sits, "sit", at, &none);
+        assert_eq!(hidden, (!open).then_some(at));
+    }
+    assert!(out_of_sight_words(thing, false).contains("not shown to everyone"));
     for who in [its, other] {
         let near = OnceLock::new();
         let (ranked, _) =

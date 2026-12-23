@@ -130,7 +130,9 @@ registerMesh({
     });
     // crisp inner zones (playing court over its apron) as their own draped polygons
     const zone = (a0: number, b0: number, a1: number, b1: number, col: RGB) => drapeArea(soup, [L(a0, b0), L(a1, b0), L(a1, b1), L(a0, b1)], 2, g, 0.045, () => col);
-    if (sport === 'tennis') zone(-Math.min(11.885, fr.hl), -Math.min(5.485, fr.hw), Math.min(11.885, fr.hl), Math.min(5.485, fr.hw), rgb('#3b6aa0'));
+    // a tennis court's half length and half width; on an area too small for it all is drawn smaller by one number, a metre inside the edge (#10013)
+    const tk = Math.max(0.1, Math.min(1, (fr.hl - 1) / 11.885, (fr.hw - 1) / 5.485)), ta = 11.885 * tk, tb = 5.485 * tk;
+    if (sport === 'tennis') zone(-ta, -tb, ta, tb, rgb('#3b6aa0'));
     if (sport === 'basketball') zone(-fr.hl + 1, -fr.hw + 1, fr.hl - 1, fr.hw - 1, base);
     const lw = sport === 'football' ? 0.12 : 0.06, lift = 0.06;
     const V = (p: [number, number]): V3 => [p[0], g(p[0], p[1]) + lift, p[1]];
@@ -141,27 +143,31 @@ registerMesh({
     const post = rgb('#f4f4f0'), net = rgb('#dcdcd8');
     const P3 = (a: number, b: number, dy: number): V3 => { const p = L(a, b); return [p[0], g(p[0], p[1]) + dy, p[1]]; };
     if (sport === 'football') {
-      const k = Math.min(1, hl / 52.5, hw / 34);
-      rect(-hl, -hw, hl, hw); seg(L(0, -hw), L(0, hw)); circle(0, 0, 9.15 * k); soup.cyl(P3(0, 0, 0.04), 0.2, 0.02, WHITE, 10);
+      // #10101: a goal stands where its maker's solid posts are, as wide and as high, on a goal line through them
+      const posts = ctx.baked.colliders.filter((c) => c.tag === 'goal-post').map((c) => { const x = c.c[0] - fr.c[0], z = c.c[1] - fr.c[1]; return { a: x * fr.u[0] + z * fr.u[1], b: x * fr.v[0] + z * fr.v[1], r: c.half[0], h: c.y1 - c.y0 }; });
+      const gl = posts.length ? Math.max(...posts.map((q) => Math.abs(q.a))) : hl, foot = fr.hl + 0.6;
+      const k = Math.min(1, gl / 52.5, hw / 34);
+      rect(-gl, -hw, gl, hw); seg(L(0, -hw), L(0, hw)); circle(0, 0, 9.15 * k); soup.cyl(P3(0, 0, 0.04), 0.2, 0.02, WHITE, 10);
       for (const e of [-1, 1]) {
-        rect(e * hl, -20.16 * k, e * (hl - 16.5 * k), 20.16 * k); rect(e * hl, -9.16 * k, e * (hl - 5.5 * k), 9.16 * k);
-        soup.cyl(P3(e * (hl - 11 * k), 0, 0.04), 0.15, 0.02, WHITE, 8);
-        circle(e * (hl - 11 * k), 0, 9.15 * k, e > 0 ? Math.PI - 0.93 : -0.93, e > 0 ? Math.PI + 0.93 : 0.93);
+        rect(e * gl, -20.16 * k, e * (gl - 16.5 * k), 20.16 * k); rect(e * gl, -9.16 * k, e * (gl - 5.5 * k), 9.16 * k);
+        soup.cyl(P3(e * (gl - 11 * k), 0, 0.04), 0.15, 0.02, WHITE, 8);
+        circle(e * (gl - 11 * k), 0, 9.15 * k, e > 0 ? Math.PI - 0.93 : -0.93, e > 0 ? Math.PI + 0.93 : 0.93);
         // goal: two posts, crossbar, a sloping net back
-        const gw = 7.32 * k / 2, gh = 2.44 * Math.max(0.7, k);
-        for (const s of [-1, 1]) { soup.cyl(P3(e * hl, s * gw, 0), 0.06, gh, post, 8); soup.rod(P3(e * hl, s * gw, gh), P3(e * (hl + 1.6), s * gw, 0.1), 0.025, net, 4); }
-        soup.rod(P3(e * hl, -gw, gh), P3(e * hl, gw, gh), 0.06, post, 8);
-        for (let j = 0; j <= 8; j++) { const b = -gw + (2 * gw * j) / 8; soup.rod(P3(e * hl, b, gh), P3(e * (hl + 1.6), b, 0.1), 0.012, net, 3); }
-        for (let j = 1; j <= 4; j++) { const t = j / 5; soup.rod(P3(e * (hl + 1.6 * t), -gw, gh * (1 - t) + 0.1 * t), P3(e * (hl + 1.6 * t), gw, gh * (1 - t) + 0.1 * t), 0.012, net, 3); }
+        const [p, q] = posts.filter((o) => o.a * e > 0).sort((m, n) => m.b - n.b); if (!p || !q) continue;
+        const gh = p.h, at = e * foot;
+        for (const o of [p, q]) { soup.cyl(P3(o.a, o.b, 0), o.r, gh, post, 8); soup.rod(P3(o.a, o.b, gh), P3(at, o.b, 0.1), 0.025, net, 4); }
+        soup.rod(P3(p.a, p.b, gh), P3(q.a, q.b, gh), p.r, post, 8);
+        for (let j = 0; j <= 8; j++) { const b = p.b + ((q.b - p.b) * j) / 8; soup.rod(P3(p.a, b, gh), P3(at, b, 0.1), 0.012, net, 3); }
+        for (let j = 1; j <= 4; j++) { const t = j / 5, a = p.a + (at - p.a) * t, y = gh * (1 - t) + 0.1 * t; soup.rod(P3(a, p.b, y), P3(a, q.b, y), 0.012, net, 3); }
       }
     } else if (sport === 'tennis') {
-      const a = Math.min(11.885, hl), b = Math.min(5.485, hw), bs = b * 4.115 / 5.485;
+      const a = ta, b = tb, bs = b * 4.115 / 5.485, sv = 6.4 * tk, np = b + 0.9 * tk; // service line; net post
       rect(-a, -b, a, b, 0.05); seg(L(-a, -bs), L(a, -bs), 0.05); seg(L(-a, bs), L(a, bs), 0.05);
-      for (const e of [-1, 1]) seg(L(e * 6.4, -bs), L(e * 6.4, bs), 0.05);
-      seg(L(-6.4, 0), L(6.4, 0), 0.05);
-      for (const s of [-1, 1]) soup.cyl(P3(0, s * (b + 0.9), 0), 0.05, 1.07, rgb('#3a3d40'), 8);
-      for (let j = 0; j <= 9; j++) soup.rod(P3(0, -(b + 0.9), 0.1 + j * 0.1), P3(0, b + 0.9, 0.1 + j * 0.1 - (j === 9 ? 0.15 : 0.12 * (1 - Math.abs(j - 9) / 9) * 0)), 0.006, rgb('#2a2d30'), 3);
-      soup.rod(P3(0, -(b + 0.9), 0.98), P3(0, b + 0.9, 0.98), 0.03, WHITE, 4);
+      for (const e of [-1, 1]) seg(L(e * sv, -bs), L(e * sv, bs), 0.05);
+      seg(L(-sv, 0), L(sv, 0), 0.05);
+      for (const s of [-1, 1]) soup.cyl(P3(0, s * np, 0), 0.05, 1.07, rgb('#3a3d40'), 8);
+      for (let j = 0; j <= 9; j++) soup.rod(P3(0, -np, 0.1 + j * 0.1), P3(0, np, 0.1 + j * 0.1 - (j === 9 ? 0.15 : 0.12 * (1 - Math.abs(j - 9) / 9) * 0)), 0.006, rgb('#2a2d30'), 3);
+      soup.rod(P3(0, -np, 0.98), P3(0, np, 0.98), 0.03, WHITE, 4);
     } else if (sport === 'basketball') {
       rect(-hl + 1, -hw + 1, hl - 1, hw - 1, 0.05); seg(L(0, -hw + 1), L(0, hw - 1), 0.05); circle(0, 0, 1.8, 0, Math.PI * 2, 0.05);
       for (const e of [-1, 1]) {

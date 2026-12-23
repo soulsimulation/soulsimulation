@@ -511,6 +511,10 @@ jobs:
               pnpm assets:pull --quiet --only "$media"
               node --test tools/set-down/*.test.mjs
               ;;
+            template-clear)
+              # #10061: nothing new lies where it can't in a template; what does today stands in tools/template-clear/known.json
+              node --test tools/template-clear/*.test.mjs
+              ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
               # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.

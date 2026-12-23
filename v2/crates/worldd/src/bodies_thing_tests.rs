@@ -324,10 +324,12 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     );
 }
 
-/// #3915: a thing shown to one Soul alone is walked to, sat and lain on by that Soul; to any other it is not there, as
-/// one that never was is not, and in the same words.
+/// #3915: a thing shown to one Soul alone is walked to by that Soul; to any other it is not there, as one that never was
+/// is not, and in the same words. What goes to everyone names only what everyone may see: a walk, a move, and where a
+/// body sits or lies.
 #[test]
-fn a_thing_shown_to_one_soul_is_walked_to_and_sat_on_by_no_other() {
+fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_may() {
+    use crate::unstick::{place_shown, thing_shown};
     use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
     use replica::world_model::Audience;
     let (mut b, mut live, closed) = bench();
@@ -397,9 +399,29 @@ fn a_thing_shown_to_one_soul_is_walked_to_and_sat_on_by_no_other() {
             point: None,
             gait: None,
         };
-        for ask in [Ask::Sit { thing }, Ask::Lie { thing }, walk] {
+        let rests = there && thing != its;
+        let asks = [
+            (walk, there),
+            (Ask::Sit { thing }, rests),
+            (Ask::Lie { thing }, rests),
+        ];
+        for (ask, may) in asks {
             let has = b.seen(Some(&world), who, &ask).has;
-            assert_eq!(has, there, "{ask:?} by {}", replica::world_model::show(who));
+            assert_eq!(has, may, "{ask:?} by {}", replica::world_model::show(who));
+        }
+    }
+    for (thing, named) in [(its, false), (table, true)] {
+        b.took.insert(never, (0, Some(thing)));
+        b.away_of.insert(never, (thing, 700));
+        let took = b.took_public(&live.tree, never);
+        assert_eq!(took, Some((0, named.then_some(thing))));
+        let away = b.away_public(&live.tree, never);
+        assert_eq!(away, named.then_some(700));
+        // An order's entries, and those that ask somebody to make way.
+        assert_eq!(thing_shown(&closed, &live.tree, thing), named);
+        for (floor, open) in [(ground, true), (its, false)] {
+            let place = place_shown(&closed, &live.tree, thing, Some((floor, Vec3::ZERO)));
+            assert_eq!(place, named && open);
         }
     }
     let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
@@ -1135,7 +1157,7 @@ fn i8812_the_places_round_the_projector_table() {
 /// place. A worker on the outside has none until the opposite wall is removed.
 #[test]
 fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
-    use crate::engine::steps::station_points;
+    use crate::engine::steps::{comes_to, station_points};
     let mut walls = vec![
         solid("north", (10_000, 20_900), (1_000, 50), 2_000),
         solid("east", (10_900, 20_000), (50, 1_000), 2_000),
@@ -1161,6 +1183,9 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
         } else {
             assert_eq!(from_outside, Some(dry));
         }
+        // #6499: whose turn it is comes to such a place too.
+        assert!(comes_to(&b, inside, node, at));
+        assert_eq!(comes_to(&b, worker, node, at), !shut);
         walls.pop();
     }
 }

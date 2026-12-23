@@ -159,6 +159,7 @@ fn tree_rules() -> TreeRules {
         fields: Default::default(),
     };
     TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (pinned(PLACE), k("place", &["body", "thing"], &[])),
             (pinned(OPEN_GROUND), k("place", &["body", "thing"], &[])),
@@ -1112,6 +1113,16 @@ fn p4d_a_served_sit_is_a_move_record_for_viewers() {
     }
 }
 
+/// Every entry of the world's log.
+fn entries(store: &Mem) -> Vec<Effect> {
+    let log = store.0.lock().unwrap().bytes.clone();
+    let records = recover(&log).unwrap().records.into_iter();
+    let parts = records.filter(|r| !sim::recorder::is_input(r));
+    parts
+        .flat_map(|r| Part::read(&r).unwrap().effects)
+        .collect()
+}
+
 /// The world's log replayed on the hall as built.
 fn replayed(store: &Mem, initial: &Replica) -> Replica {
     let log = store.0.lock().unwrap().bytes.clone();
@@ -1401,6 +1412,26 @@ fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Op
     let r = replayed(&store, &initial);
     world.stop();
     let _ = std::fs::remove_file(&path);
+    // What goes to everyone names only what everyone may see (#3915): neither an answer nor an order's entries name it.
+    let all = entries(&store);
+    let stool = encode(&booth_stool().to_value()).unwrap();
+    let named = |e: &&Effect| {
+        let e = encode(&e.to_value()).unwrap();
+        let has = |what: &[u8]| e.windows(what.len()).any(|w| w == what);
+        has(&stool) || has(show(booth_stool()).as_bytes())
+    };
+    let to_all = |e: &&Effect| e.envelope.audience == Audience::Everyone;
+    let told: Vec<&Effect> = all.iter().filter(to_all).filter(named).collect();
+    assert!(told.is_empty(), "{tag}: told to everyone: {told:?}");
+    // An order for it that was taken up is its body's own.
+    let is_order = |e: &&Effect| {
+        let mut events = e.events.iter().flatten();
+        events.any(|v| v.name.as_str() == sim::host::restart::ORDER)
+    };
+    let orders = all.iter().filter(is_order).filter(named);
+    let whose: Vec<Audience> = orders.map(|e| e.envelope.audience).collect();
+    let taken_up = usize::from(out[1].0 == "done");
+    assert_eq!(whose, vec![Audience::Of(w1()); taken_up], "{tag}");
     (out, parent(&r, w1()).0)
 }
 
