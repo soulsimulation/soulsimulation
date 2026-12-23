@@ -33,20 +33,20 @@ jobs:
           T=$(git rev-parse HEAD)
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
           git cat-file -e "$BEFORE" || git fetch -q --depth 1 origin 11cc96cc08
-          mkdir -p "$RUNNER_TEMP/bin"
+          mkdir -p "$RUNNER_TEMP"/bin/before "$RUNNER_TEMP"/bin/after
           gcc -O2 -shared -fPIC -o "$RUNNER_TEMP/bin/slowdisk.so" tools/bench/slow-start/slowdisk.c -ldl -lm -lpthread
           cp tools/bench/slow-start/starts.py "$RUNNER_TEMP/bin/"
-          git checkout -q "$BEFORE" && cargo build -q -p worldd -p templates --locked && cp target/debug/worldd "$RUNNER_TEMP/bin/worldd-before" && cp target/debug/templates "$RUNNER_TEMP/bin/"
-          git checkout -q "$AFTER" && cargo build -q -p worldd --locked && cp target/debug/worldd "$RUNNER_TEMP/bin/worldd-after"
+          git checkout -q "$BEFORE" && cargo build -q -p worldd -p templates --locked && cp target/debug/worldd "$RUNNER_TEMP/bin/before/worldd" && cp target/debug/templates "$RUNNER_TEMP/bin/"
+          git checkout -q "$AFTER" && cargo build -q -p worldd --locked && cp target/debug/worldd "$RUNNER_TEMP/bin/after/worldd"
           git checkout -q "$T"; df -h . | tail -1
       - name: The table, before and after
         run: |
           cd "$RUNNER_TEMP" && mkdir -p w && B=$RUNNER_TEMP/bin
-          for a in before after; do echo "######## $a"; python3 -I bin/starts.py $B/worldd-$a $B/templates $B/slowdisk.so "$GITHUB_WORKSPACE" $RUNNER_TEMP/w table $a; done
+          for a in before after; do echo "######## $a"; python3 -I bin/starts.py $B/$a/worldd $B/templates $B/slowdisk.so "$GITHUB_WORKSPACE" $RUNNER_TEMP/w table $a; done
       - name: Killed at each write
         run: |
           cd "$RUNNER_TEMP" && B=$RUNNER_TEMP/bin
-          for a in before after; do echo "######## $a"; python3 -I bin/starts.py $B/worldd-$a $B/templates $B/slowdisk.so "$GITHUB_WORKSPACE" $RUNNER_TEMP/w kill $a; done
+          for a in before after; do echo "######## $a"; python3 -I bin/starts.py $B/$a/worldd $B/templates $B/slowdisk.so "$GITHUB_WORKSPACE" $RUNNER_TEMP/w kill $a; done
       - name: The fix's own checks
         if: always()
         working-directory: v2
