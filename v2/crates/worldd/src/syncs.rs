@@ -818,7 +818,8 @@ mod tests {
         use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
         use replica::world_model::{Audience, End};
         let soul = |n| Id::new(Scope([9; 16]), n).unwrap();
-        let read = |things: usize| {
+        // The things the world is made with, and copies of one of them added to it.
+        let read = |things: usize, copies: u64| {
             let generated = testworld::generate(1, things).expect("the synthetic world");
             let mut im = import_eden::load(&generated.text).expect("the imported world");
             let root = im.tree.node(im.tree.root()).unwrap().id();
@@ -849,9 +850,28 @@ mod tests {
                 audience: Audience::Everyone,
             };
             let untie = |n| Change::Unlink { link: id(n) };
+            let like = im.tree.node(im.tree.handle(one).unwrap()).unwrap();
+            let at = like.place().unwrap();
+            let pose = replica::pose::Pose {
+                frame: replica::pose::Frame {
+                    node: like.parent().unwrap(),
+                    slot: like.slot(),
+                },
+                position: at.position,
+                orientation: at.orientation,
+                support: at.support,
+            };
+            let more = (0..copies).map(|n| Change::Create {
+                node: id(100 + n),
+                kind: like.kind().clone(),
+                pose,
+                audience: like.audience(),
+                fields: like.fields().clone(),
+            });
+            let more = more.collect();
             // Each step's changes at a node, and the bodies the first Soul and the second then have.
             let steps = [
-                (one, vec![], vec![], vec![]),
+                (one, more, vec![], vec![]),
                 (one, vec![tie(1, one, soul(1))], vec![one], vec![]),
                 (two, vec![tie(2, two, soul(1))], vec![one, two], vec![]),
                 (
@@ -963,7 +983,7 @@ mod tests {
                         .collect();
                     got.sort_by_key(|(id, _)| encode(id).unwrap());
                     // A whole copy of the larger world is no part of the case: it is too much to take at each step.
-                    if things < 1000 {
+                    if copies == 0 {
                         let whole = sync_as(&im.tree, &kept, &mut w, Some(Actor::Soul(soul(n))));
                         let mut named: Vec<(Value, Vec<u8>)> = (whole.reach().unwrap().iter())
                             .filter_map(|h| whole.record(h))
@@ -980,7 +1000,11 @@ mod tests {
             }
             cost
         };
-        assert_eq!(read(20), read(17_000), "no more is read in a larger world");
+        assert_eq!(
+            read(20, 0),
+            read(10_000, 7000),
+            "no more is read in a larger world"
+        );
     }
 
     fn kept_record(kept: &Records, tree: &Tree, h: &[u8]) -> Vec<u8> {
