@@ -1839,6 +1839,32 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if std::env::var("L2T").is_ok() {
+            let mm = |q: Vec3| (q.x / 1000, q.z / 1000);
+            eprintln!(
+                "T {} p{:?} aim{:?} det{:?} round{:?} rounded{:?} retry{:?} blocked {} exit{:?} giv{} yld{} step({},{}) near{:?}",
+                host.now() / 50_000,
+                mm(p),
+                mm(aim),
+                self.detour.map(|(s, _, k)| (mm(s), k)),
+                self.round
+                    .map(|r| (r.at.id.counter(), r.side, r.points, r.turned)),
+                self.rounded
+                    .iter()
+                    .map(|(i, _, k)| (i.counter(), *k))
+                    .collect::<Vec<_>>(),
+                self.retry.map(|b| b.id.counter()),
+                self.blocked,
+                self.exit.map(mm),
+                self.giving.is_some(),
+                self.yielding.is_some(),
+                step[0] / 1000,
+                step[1] / 1000,
+                near.iter()
+                    .map(|n| (n.id.counter(), dist(n) / 1000))
+                    .collect::<Vec<_>>(),
+            );
+        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
