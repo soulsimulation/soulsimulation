@@ -3,16 +3,17 @@
 // yardstick (tools/smooth/holds.mjs) and the bridge's tests use this one rule.
 import type { LiveClock } from './live-clock.ts';
 import type { PlayDelay } from './play-delay.ts';
+import { musicHeard, type FurtherBack } from './further-back.ts';
 
 /** What the rule reads of a source's takes (WorldGeometry.ts `LiveTakes`). `receivedAt` is performance.now(). */
-/** `quiet`: the newest chunk was completed by a still world's pointer, not by a part. */
-export type TargetTakes = { serverTick: number; receivedAt: number; playDelay?: number; follow?: PlayDelay; quiet?: boolean };
+/** `quiet`: the newest chunk was made by a still world's pointer, not by a part; `back`: how much further back it plays. */
+export type TargetTakes = { serverTick: number; receivedAt: number; playDelay?: number; follow?: PlayDelay; back?: FurtherBack; quiet?: boolean };
 
 /** Live playback sits this many ticks behind the server, so the next chunk has arrived before it is needed; a source
  *  with shorter chunks says how far (`playDelay`, the v2 bridge's, B3-4), or (#8093) has it follow the viewer's own
- *  connection (`follow`). What is drawn at the live moment reads it here, so a carried thing stays with its carrier. */
+ *  connection (`follow`), and (#9657) how much further back it is besides (`back`). What is drawn at the live moment reads it here, so a carried thing stays with its carrier. */
 export const LIVE_DELAY = 30;
-export const liveDelay = (t: TargetTakes | null): number => t?.follow?.ticks ?? t?.playDelay ?? LIVE_DELAY;
+export const liveDelay = (t: TargetTakes | null): number => (t?.follow?.ticks ?? t?.playDelay ?? LIVE_DELAY) + (t?.back?.ticks ?? 0);
 
 /** Best estimate of the server's tick at `now` (performance.now()), from the last chunk message: it runs on at `tps`
  *  ticks a second for at most 2 s. Null with no takes yet. */
@@ -25,11 +26,17 @@ export function serverTickAt(t: TargetTakes | null, tps: number, now: number): n
  *  delay, within the chunks held. `tick` is what to draw, `newest` the newest chunk's end. */
 export function stepLive(clock: LiveClock, realS: number, t: TargetTakes | null, chunks: readonly { fromTick: number; toTick: number }[], tps: number, now: number): { tick: number; target: number; newest: number | null } {
   const newest = chunks.at(-1)?.toTick ?? null;
-  const target = (serverTickAt(t, tps, now) ?? newest ?? 0) - liveDelay(t);
+  const live = serverTickAt(t, tps, now) ?? newest ?? 0, back = t?.back, heard = !!back && musicHeard.now;
+  const usual = live - liveDelay(t) + (back?.ticks ?? 0);
+  back?.aim(realS, clock.tick === null ? null : usual - clock.tick, !!t!.quiet, heard);
+  const target = live - liveDelay(t);
   // live-clock.ts: by real time, not by frames (a slow frame never leaves it behind); a late chunk or a stalled
   // frame is caught up at most MAX_RATE fast, never skipped; only far off (a hidden tab) is it one cut
   if (clock.tick === null) t?.follow?.start(now);
-  const tick = clock.step(realS, target, tps, chunks.length ? chunks[0].fromTick : null, newest);
-  if (t?.follow) t.follow.frame(now, tick, newest, t.receivedAt, t.quiet);
+  const tick = clock.step(realS, target, tps, chunks.length ? chunks[0].fromTick : null, newest, heard);
+  if (back) back.tick = tick;
+  // PlayDelay judges the connection as if the page were not further back, and a still world's chunks end ahead of the world
+  const known = newest !== null && t?.quiet ? Math.min(newest, t.serverTick) : newest;
+  if (t?.follow) t.follow.frame(now, back?.ticks ? Math.min(known ?? tick, tick + Math.max(0, Math.min(back.ticks, usual - tick))) : tick, known, t.receivedAt, t.quiet);
   return { tick, target, newest };
 }
