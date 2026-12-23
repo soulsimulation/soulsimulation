@@ -837,6 +837,10 @@ fn retire_setdown_answer(
     Ok(())
 }
 
+/// The format of what a checkpoint's seed holds ([`Carry`]), as `worldd schemas` names it to a rollback's check
+/// (#9726). Raised with any key or row shape that a build before it would refuse (`checkpoint-carry`).
+pub const CARRY_FORMAT: u64 = 1;
+
 /// What a restart needs besides the tree, kept in a checkpoint's seed (K5 keeps the seed opaque; K18c, #3176):
 /// `{1: [[actor, last sequence, [[sequence, answer frame], ...]], ...], 2: next intent counter, 3: [body row, ...]
 /// (`crate::bodies::row`), 4: the tick, 5: the active order starts, 6: the wind-down's state, one record of the rule
@@ -1002,6 +1006,7 @@ impl Carry {
         let Ok(Value::Map(m)) = decode(seed).map(|d| d.value) else {
             return Ok(None);
         };
+        // A key more raises [`CARRY_FORMAT`].
         if let Some(k) = m.keys().find(|k| !(1..=11).contains(*k)) {
             return Err(bad(format!(
                 "the carry holds key {k}, which this build does not read"
