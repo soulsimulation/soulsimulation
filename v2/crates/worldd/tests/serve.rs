@@ -1256,19 +1256,21 @@ fn newest_checkpoint(dir: &Path) -> (u64, u64) {
 
 /// #9916: the seeded world, served with `more` until it has its second checkpoint (and a cut log, where `more` asks for
 /// one), then killed and its log given to `lose` with the byte its newest checkpoint is read on from. Gives its folder,
-/// the Soul's body, the ground and the checkpoint's record.
+/// the Soul, the world's root, the ground, the Soul's body and the checkpoint's record.
 fn log_lost(
     d: &Path,
     more: &[&std::ffi::OsStr],
     lose: impl Fn(&Path, u64),
-) -> (PathBuf, Id, Id, Id, u64) {
-    let (dir, body, root, ground) = seeded(d);
+) -> (PathBuf, Id, Id, Id, Id, u64) {
+    // Each world of a test's own: its Soul's numbers begin again.
+    PROGRESSED.with(|p| p.borrow_mut().clear());
+    let (dir, soul, root, ground) = seeded(d);
     let socket = d.join("s");
     let w = serve_with(&dir, &socket, more);
     w.line("listening");
     let mut s = connect(&socket);
     if more.contains(&std::ffi::OsStr::new("--compact-after")) {
-        walk_until_compacted(&w, &mut s, body, root, ground);
+        walk_until_compacted(&w, &mut s, soul, root, ground);
     }
     let written = || std::fs::read_dir(dir.join("checkpoints")).map_or(0, Iterator::count);
     for seq in 61.. {
@@ -1276,14 +1278,45 @@ fn log_lost(
             break;
         }
         assert!(seq < 120, "two checkpoints");
-        walk(&mut s, body, root.scope(), ground, seq, -40 + (seq % 2) as i64 * 6, 30);
+        walk(&mut s, soul, root.scope(), ground, seq, -40 + (seq % 2) as i64 * 6, 30);
         assert_eq!(answer(&mut s).0, 1, "walk {seq} ends in a receipt");
     }
     std::thread::sleep(Duration::from_millis(500));
     w.kill();
+    // The seeded world has one body, so the last tick that says where a body is names it.
+    let body = sim::log::look(&dir.join("log"))
+        .expect("the log")
+        .records
+        .iter()
+        .rev()
+        .filter(|r| !sim::recorder::is_input(r))
+        .find_map(|r| match Part::read(r).unwrap().rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => rows.iter().find_map(worldd::bodies::read_row),
+            _ => None,
+        })
+        .expect("a body")
+        .0;
     let (record, offset) = newest_checkpoint(&dir);
     lose(&dir.join("log"), offset);
-    (dir, body, root, ground, record)
+    (dir, soul, root, ground, body, record)
+}
+
+/// Where `body` stands still in the running world, by two whole syncs over its socket that agree.
+#[allow(clippy::disallowed_methods)]
+fn stands(socket: &Path, body: Id) -> Option<replica::pose::Vec3> {
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut was = None;
+    while Instant::now() < end {
+        let at = live(socket, &[body]).get(&body).copied();
+        if let Some((p, false)) = at
+            && at == was
+        {
+            return Some(p);
+        }
+        was = at;
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    None
 }
 
 /// #9916: a world whose log is gone, empty or cut off before the place its newest checkpoint is read on from (a file
@@ -1313,7 +1346,7 @@ fn i9916_what_is_done_after_a_lost_log_is_there_at_every_later_start() {
     let mut failed = Vec::new();
     for (case, more, lose) in cases {
         let d = scratch(&format!("i9916-{case}"));
-        let (dir, body, root, ground, record) = log_lost(&d, more, lose);
+        let (dir, soul, root, ground, body, record) = log_lost(&d, more, lose);
         println!("{case}: its checkpoint holds records ..{record}");
         let socket = d.join("s");
         let health = dir.join("health.json");
@@ -1332,16 +1365,17 @@ fn i9916_what_is_done_after_a_lost_log_is_there_at_every_later_start() {
             if start == 1 {
                 let mut s = connect(&socket);
                 for (k, (x, z)) in [(-36, 33), (-38, 31), (-35, 34)].into_iter().enumerate() {
-                    walk(&mut s, body, root.scope(), ground, 201 + k as u64, x, z);
+                    walk(&mut s, soul, root.scope(), ground, 201 + k as u64, x, z);
                     assert_eq!(answer(&mut s).0, 1, "{case}: a walk after the loss");
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            let at = live(&socket, &[body])[&body].0;
-            let was = *put.get_or_insert(at);
+            let at = stands(&socket, body);
             println!("{case}, start {start}: the Soul stands at {at:?}");
-            if (at.x - was.x).abs().max((at.z - was.z).abs()) > 1_000 {
-                failed.push(format!("{case}, start {start}: at {at:?}, put at {was:?}"));
+            if at.is_none_or(|p| (p.x + 35_000_000).abs().max((p.z - 34_000_000).abs()) > 500_000)
+                || *put.get_or_insert(at) != at
+            {
+                failed.push(format!("{case}, start {start}: at {at:?}, put at {put:?}"));
             }
             let end = Instant::now() + Duration::from_secs(30);
             let said = loop {
