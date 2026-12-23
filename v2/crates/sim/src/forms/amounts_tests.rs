@@ -3297,12 +3297,36 @@ fn a_refusal_out_of_range_does_not_say_the_amount_held() {
 }
 
 /// What a `no-room` refusal says ([`super::amounts::no_room`], the words of both such refusals): the thing and the
-/// amount asked; it is given no room left to say.
+/// amount the act names, as it names it; it is given neither the room left nor what the source has. And as a form
+/// refuses: a pour of more than the source has, into a thing with room for less, says the form's own number.
 #[test]
-fn a_refusal_for_no_room_does_not_say_the_room_left() {
+fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
+    use super::amounts::{Amount, no_room};
     let node = replica::world_model::show(id(100));
     assert_eq!(
-        super::amounts::no_room(id(100), 20),
+        no_room(id(100), &Amount::Units(20)),
         format!("{node} has no room for the 20 asked")
     );
+    assert_eq!(
+        no_room(id(100), &Amount::Room),
+        format!("{node} has no room for it")
+    );
+    // A pitcher of 400 and a mug with room for 50: 5,000 asked is more than the pitcher has and than the mug takes.
+    let mut b = Bench::new(1, 2, &[400, 950]);
+    let entry = b.entry.clone();
+    let (pitcher, mug) = (id(100), id(101));
+    let args = [("n", Arg::Int(5000))];
+    start(&mut b, &entry, id(2), pitcher, "pour_by", mug, &args, 1).expect("binds");
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let ended = b.p.forms.ended.pop().expect("ended");
+    assert_eq!(ended.how.as_str(), "no-room");
+    let mug = replica::world_model::show(mug);
+    assert_eq!(
+        ended.why.as_deref(),
+        Some(format!("{mug} has no room for the 5000 asked").as_str())
+    );
+    assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
 }
