@@ -1034,6 +1034,8 @@ pub struct Engine {
     slow: BTreeMap<Id, lowering::Slow>,
     /// #9493: the loads that hang in the air with nobody at them.
     in_air: lowering::LeftInAir,
+    /// #9665: the loads somebody stops on their way down: when another place is looked for.
+    elsewhere: BTreeMap<Id, lowering::Elsewhere>,
     /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
     pub(crate) turn_notices: tilt::Notices,
@@ -1106,6 +1108,9 @@ pub struct Engine {
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
     /// ([`steps::StepClear`]).
     step_clears: BTreeMap<Id, steps::StepClear>,
+    /// The joined builds seen with a crew at work: the pass that finds one finished sends its members back from it once
+    /// ([`Engine::stand_back`]). In memory only: after a restart nobody is sent back from what stands finished.
+    unfinished: BTreeSet<Id>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -1612,6 +1617,16 @@ fn break_off(
         let_go(activities, tree, a, (now, actor, cause));
     }
     Ok(())
+}
+
+/// What a look for a place to put a load down found ([`Engine::place_beside`]).
+enum Beside {
+    /// It goes down there: straight down, or `aside` as the carry holds it.
+    Goes(Carry),
+    /// One place is being judged off the clock.
+    Judging(Carry),
+    /// None is clear, and whom each refused one would have harmed.
+    Nowhere(Carry, Vec<replica::edit::Unsafe>),
 }
 
 /// How long a landing's off-clock verdict is kept, µs (#7353): a place refused is asked again after it, as the bodies
@@ -3999,6 +4014,7 @@ impl Engine {
             work: Arc::default(),
             slow: BTreeMap::new(),
             in_air: lowering::LeftInAir::default(),
+            elsewhere: BTreeMap::new(),
             turn_origins: tilt::Turns::new(),
             turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
@@ -4033,6 +4049,7 @@ impl Engine {
             no_routes: cfg!(debug_assertions)
                 && std::env::var_os("WORLDD_TEST_NO_ROUTES").is_some(),
             step_clears: BTreeMap::new(),
+            unfinished: BTreeSet::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
@@ -7283,11 +7300,20 @@ impl Engine {
     }
 
     /// #9719: whether those in crew `a` can carry its load on from where it is held: as many as it takes, their
-    /// distance known. One left alone cannot, nor a crew a restart found not holding it ([`Engine::ready_to_walk`]).
+    /// distance known, and still at both its ends. One left alone cannot, nor a crew a restart found not holding it
+    /// ([`Engine::ready_to_walk`]), nor one whose front or back has left: a side would be read as that end, and the
+    /// carry break off at its first step.
     fn carries_on(&self, a: Id) -> bool {
-        let held = |m: usize, k: &Carry| k.span > 0 && m >= 2 && m as u64 >= k.load.crew;
-        let crew = self.activities.members(a).map_or(0, <[_]>::len);
-        self.carries.get(&a).is_some_and(|k| held(crew, k))
+        let Some([front, back, rest @ ..]) = self.activities.members(a) else {
+            return false;
+        };
+        self.carries.get(&a).is_some_and(|k| {
+            let side = |b: Id| k.sides.iter().any(|(s, _)| *s == b);
+            k.span > 0
+                && rest.len() as u64 + 2 >= k.load.crew
+                && !side(front.body)
+                && !side(back.body)
+        })
     }
 
     /// #9719: carry `k`, found at `here` by a restart and with no ground near, is made ready for its crew to walk it to
@@ -7325,19 +7351,107 @@ impl Engine {
         &mut self,
         c: &Controller,
         tree: &mut Tree,
-        mut carry: Carry,
+        carry: Carry,
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
         (fixed, borne): (Option<Fixed>, bool),
     ) -> Option<Carry> {
+        let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
+        let (activity, load) = (carry.activity, carry.board);
+        let straight = in_way.is_empty() && borne;
+        // Said once judged: where it goes down, or that nowhere is clear.
+        let rule = if !borne && in_way.is_empty() {
+            sim::activity::carry::UNBALANCED
+        } else {
+            replica::edit::BURIES
+        };
+        let (mut carry, refused) =
+            match self.place_beside(c, tree, carry, here, why, by, (fixed, straight)) {
+                Beside::Goes(carry) => {
+                    if let Some(d) = carry.aside {
+                        let to = (None, Some(d));
+                        self.say_waiting(tree, (activity, load), (rule, why), to, in_way, by);
+                    }
+                    return Some(carry);
+                }
+                Beside::Judging(carry) => {
+                    self.carries.insert(activity, carry);
+                    self.kept.insert(activity, (why, here));
+                    return None;
+                }
+                Beside::Nowhere(carry, refused) => (carry, refused),
+            };
+        let between = self.between.get(&activity).copied();
+        // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
+        // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
+        let all = if refused.is_empty() {
+            let looked = between.map_or(0, |n| n.saturating_add(1));
+            self.between.insert(activity, looked);
+            looked >= SHIFTS
+        } else {
+            self.between.remove(&activity);
+            true
+        };
+        // Only its crew can bring it to ground now: its walk is taken from here on ([`Engine::restart_holds`]).
+        if all
+            && why == RESTARTED
+            && carry.span == 0
+            && let Some((at, _)) = here
+        {
+            let _ = self.ready_to_walk(tree, c, &mut carry, at, by.0);
+        }
+        if all && self.no_ground.insert(activity) {
+            eprintln!(
+                "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
+                 within its own length is clear ({})",
+                show(load),
+                named(
+                    tree,
+                    &in_way
+                        .iter()
+                        .copied()
+                        .chain(refused.iter().map(|u| u.soul))
+                        .collect()
+                ),
+            );
+        }
+        self.carries.insert(activity, carry);
+        self.kept.insert(activity, (why, here));
+        if in_way.is_empty() && !refused.is_empty() {
+            self.say_refused(tree, (activity, load), why, &refused, by);
+        } else if all || !in_way.is_empty() {
+            self.say_waiting(
+                tree,
+                (activity, load),
+                (rule, why),
+                (None, None),
+                in_way,
+                by,
+            );
+        }
+        None
+    }
+
+    /// Where `carry`'s load goes down: straight down first when `straight`, then the nearest places beside, each judged
+    /// in turn by its landing's own guard off the clock. Says and keeps nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn place_beside(
+        &mut self,
+        c: &Controller,
+        tree: &Tree,
+        mut carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        (fixed, straight): (Option<Fixed>, bool),
+    ) -> Beside {
         let from = here.map(|h| h.0);
-        let in_way = self.release_onto(c, tree, &carry, from, by.0);
         let (activity, load, ground) = (carry.activity, carry.board, carry.ground);
         let level = level_of(&carry, from);
         // The places beside are judged for burying and contact as their landing will be (`landing_blockers`: a body's
         // contact and the walkers' ground cut round the load where it rests); unjudged, a place is not clear.
-        let t: &Tree = tree;
+        let t = tree;
         // Every body counts where it is set down, its own carriers' too; with no map of the ground, nowhere is clear.
         let points = self.slot_points();
         let places = carry_room::PlacesNow {
@@ -7354,14 +7468,9 @@ impl Engine {
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
         // first clear one is where it goes down; while one is out, the load is kept held.
-        let rule = if !borne && in_way.is_empty() {
-            sim::activity::carry::UNBALANCED
-        } else {
-            replica::edit::BURIES
-        };
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
-        if in_way.is_empty() && borne {
+        if straight {
             places.push(None);
         }
         let mut checked_offset = false;
@@ -7468,26 +7577,11 @@ impl Engine {
             });
             match judged {
                 Err(_) if carry.bend.is_some() => continue,
-                Ok(Judged::Clear) | Err(_) => {
-                    if let Some(d) = place {
-                        self.say_waiting(
-                            tree,
-                            (activity, load),
-                            (rule, why),
-                            (None, Some(d)),
-                            in_way.clone(),
-                            by,
-                        );
-                    }
-                    return Some(carry);
-                }
-                // Said once judged: where it goes down, or that nowhere is clear.
+                Ok(Judged::Clear) | Err(_) => return Beside::Goes(carry),
                 Ok(Judged::Pending) => {
                     carry.aside = None;
                     carry.bend = None;
-                    self.carries.insert(activity, carry);
-                    self.kept.insert(activity, (why, here));
-                    return None;
+                    return Beside::Judging(carry);
                 }
                 // Those of the rings are said: the looks between change from one judging to the next.
                 Ok(Judged::Refused(v)) if n < rings => refused.extend(v),
@@ -7496,54 +7590,7 @@ impl Engine {
         }
         carry.aside = None;
         carry.bend = None;
-        // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
-        // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
-        let all = if refused.is_empty() {
-            let looked = between.map_or(0, |n| n.saturating_add(1));
-            self.between.insert(activity, looked);
-            looked >= SHIFTS
-        } else {
-            self.between.remove(&activity);
-            true
-        };
-        // Only its crew can bring it to ground now: its walk is taken from here on ([`Engine::restart_holds`]).
-        if all
-            && why == RESTARTED
-            && carry.span == 0
-            && let Some((at, _)) = here
-        {
-            let _ = self.ready_to_walk(tree, c, &mut carry, at, now);
-        }
-        if all && self.no_ground.insert(activity) {
-            eprintln!(
-                "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
-                 within its own length is clear ({})",
-                show(load),
-                named(
-                    tree,
-                    &in_way
-                        .iter()
-                        .copied()
-                        .chain(refused.iter().map(|u| u.soul))
-                        .collect()
-                ),
-            );
-        }
-        self.carries.insert(activity, carry);
-        self.kept.insert(activity, (why, here));
-        if in_way.is_empty() && !refused.is_empty() {
-            self.say_refused(tree, (activity, load), why, &refused, by);
-        } else if all || !in_way.is_empty() {
-            self.say_waiting(
-                tree,
-                (activity, load),
-                (rule, why),
-                (None, None),
-                in_way,
-                by,
-            );
-        }
-        None
+        Beside::Nowhere(carry, refused)
     }
 
     /// The bodies `in_way` as the members of crew `activity` are told of them (#8109): None for one that any of them may
@@ -9160,6 +9207,8 @@ impl Engine {
             self.no_ground.retain(|a| kept.contains_key(a));
             self.between.retain(|a, _| kept.contains_key(a));
             self.slow.retain(|a, _| carries.contains_key(a));
+            self.elsewhere
+                .retain(|a, _| carries.contains_key(a) || self.carry_landings.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));
             self.refused.retain(|a| carries.contains_key(a));
             let kept = &self.kept;
@@ -9694,6 +9743,12 @@ impl Engine {
                             eprintln!("worldd: could not say why lowering waits: {e}");
                         }
                     }
+                    if self.elsewhere_due(tr, a, now) {
+                        if let Some(shift) = met.filter(|_| in_way.is_empty()) {
+                            in_way = self.in_way_of_release(tr, &self.carries[&a], c, now, shift);
+                        }
+                        self.look_elsewhere(c, tr, a, now, in_way.into_iter().collect());
+                    }
                     continue;
                 }
                 if renew && let Some(h) = carry.hoist {
@@ -9726,6 +9781,16 @@ impl Engine {
                     .hoist
                     .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
                     || !self.landings_unmapped.contains(&a);
+                // #9665: a landing refused for somebody who is still there looks for another place too.
+                let waits = self.landing_waits.get(&a);
+                let waits: BTreeSet<Id> = waits.into_iter().flatten().map(|u| u.soul).collect();
+                if !waits.is_empty()
+                    && self.elsewhere_due(tr, a, now)
+                    && (self.physical_descent_clear(tr, &self.carries[&a], c, now, 0)).is_err()
+                    && self.look_elsewhere(c, tr, a, now, waits)
+                {
+                    continue;
+                }
                 let end = self
                     .carries
                     .get(&a)
@@ -13893,6 +13958,8 @@ impl Engine {
         } else {
             if let Some(h) = carry.hoist.as_mut() {
                 h.by = None;
+                h.clock.held_off =
+                    (self.landing_waits.get(&r.activity)).is_some_and(|v| !v.is_empty());
             }
             self.carries.insert(r.activity, carry);
         }

@@ -136,6 +136,63 @@ test('a staged release carries the reseed, and its pre-check uses that release\'
   assert.equal(run(['reseed-undo', 'nope', 'check'], env).status, 2);
 });
 
+// #9982: a release carries the launcher and the unit files it does not lay, and never fails for them.
+test('the launcher goes with a release under its own list, and nothing about it stops one', () => {
+  const t = join(dir, 'launcher'), bins = join(t, 'bins'), page = join(t, 'page'), client = join(t, 'client'), pkg = join(t, 'pkg');
+  for (const d of [page, pkg]) mkdirSync(d, { recursive: true });
+  standInClient(client);
+  for (const b of ['worldd', 'gatewayd', 'directoryd', 'deploy', 'gateway-upgrade', 'world-aside', 'assets-check', 'store-copy', 'templates', 'ops']) exe(join(bins, b), 'exit 0');
+  writeFileSync(join(page, 'index.html'), '<!doctype html>');
+  writeFileSync(join(pkg, 'replica.js'), 'export function initSync() {}\n');
+  const files = ['souls-agents.service', 'souls-gateway@.service', 'supervisor', 'worldd@.service'];
+  // as the real one: `hash <file>` prints the file's hash as a build is named
+  const starts = 'if command -v sha256sum > /dev/null; then s=$(sha256sum "$2"); else s=$(shasum -a 256 "$2"); fi; echo "1220$(echo "$s" | cut -c1-64)"';
+  const bundle = (name, supervisor) => {
+    rmSync(join(bins, 'supervisor'), { force: true });
+    if (supervisor) exe(join(bins, 'supervisor'), supervisor);
+    const out = join(t, name), r = run(['bundle', out, sha, '0.198.0', bins, page, client, pkg]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return { out, said: r.stdout, manifest: readFileSync(join(out, 'manifest.json'), 'utf8') };
+  };
+  const data = join(t, 'data'), rel = join(data, 'releases', sha), env = { RELEASE_DATA: data, WORLDS_ROOT: join(data, 'worlds') };
+  const stage = (out) => {
+    const r = run(['stage', out], env);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!existsSync(join(rel, '.launcher.new')), 'nothing half copied is left');
+    return r.stdout;
+  };
+  const hashOf = (f) => `1220${createHash('sha256').update(readFileSync(f)).digest('hex')}`;
+
+  const whole = bundle('whole', starts);
+  assert.doesNotMatch(whole.said, /release\.launcher/);
+  assert.doesNotMatch(stage(whole.out), /release\.launcher/);
+  assert.deepEqual(readdirSync(join(rel, 'launcher')).sort(), ['files.json', ...files]);
+  const list = JSON.parse(readFileSync(join(rel, 'launcher/files.json'), 'utf8'));
+  assert.equal(list.commit, sha);
+  assert.deepEqual(list.artifacts.map((a) => a.name).sort(), files);
+  for (const a of list.artifacts) assert.equal(hashOf(join(rel, 'launcher', a.name)), a.hash, a.name);
+  for (const u of files.filter((f) => f !== 'supervisor')) assert.equal(readFileSync(join(rel, 'launcher', u), 'utf8'), readFileSync(join(here, '../units', u), 'utf8'), u);
+
+  // it was not built: the same release without it, and an earlier stage's copy goes
+  const without = bundle('without', null);
+  assert.match(without.said, /^warn: release\.launcher: the release goes on without/m);
+  assert.doesNotMatch(whole.manifest + without.manifest, /supervisor|launcher/, 'manifest.json says nothing of the launcher');
+  assert.ok(!existsSync(join(without.out, 'launcher')));
+  assert.match(stage(without.out), /^warn: release\.launcher: /m);
+  assert.ok(!existsSync(join(rel, 'launcher')), 'the copy of an earlier stage is not taken for this one\'s');
+
+  // it does not start on the machine; a file is not what the list names: a warning each
+  assert.doesNotMatch(stage(whole.out), /release\.launcher/);
+  const from = join(whole.out, 'launcher');
+  exe(join(from, 'supervisor'), 'exit 127');
+  writeFileSync(join(from, 'files.json'), readFileSync(join(from, 'files.json'), 'utf8').replace(/("name":"supervisor","hash":")[^"]*/, `$1${hashOf(join(from, 'supervisor'))}`));
+  assert.match(stage(whole.out), /the launcher does not start on this machine\nwarn: release\.launcher: /);
+  assert.ok(!existsSync(join(rel, 'launcher')));
+  writeFileSync(join(from, 'worldd@.service'), '# another\n');
+  assert.match(stage(whole.out), /the launcher's worldd@\.service is not what its list names\nwarn: release\.launcher: /);
+  assert.ok(!existsSync(join(rel, 'launcher')));
+});
+
 test('move: the directory and the origin go on the release once, after the worlds and the gateway, and go back when unhealthy', async () => {
   const t = join(dir, 'services'), bins = join(t, 'bins'), page = join(t, 'page'), pkg = join(t, 'pkg');
   const client = join(t, 'client'), out = join(t, 'bundle');
@@ -253,6 +310,15 @@ test('move: the directory and the origin go on the release once, after the world
   assert.equal(read(join(ok.lib, 'proxy/frontdoor-install.sh')), read(join(here, '../proxy/frontdoor-install.sh')));
   assert.match(moved.stdout, /front-door: no live front door here \(\S+caddy\/sites\/soul-game\.caddy\): nothing to compare\nmoved: /);
   assert.doesNotMatch(moved.stdout, /warn: /);
+  // Unit files a release does not lay: the older ones here are named, one that is the release's is not, and none changes.
+  const older = machine('older');
+  writeFileSync(join(older.units, 'souls-gateway@.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'souls-agents.service'), '# an older unit\n');
+  writeFileSync(join(older.units, 'worldd@.service'), readFileSync(join(unitsDir, 'worldd@.service')));
+  const lag = run(['move', sha], older.env);
+  assert.equal(lag.status, 0, lag.stdout + lag.stderr);
+  assert.match(lag.stdout, /^warn: release\.units-differ: this machine's souls-gateway@\.service souls-agents\.service differ from this release's/m);
+  assert.equal(read(join(older.units, 'souls-gateway@.service')), '# an older unit\n');
   assert.match(moved.stdout, /move: no \S+watch\.env: the watcher's look is not installed on this machine/);
   // #6198: the chat-app connector, installed by its first release: its unit, the pinned client release unpacked (#7361;
   // its modules load where they are), the daemon's library and the release's version; enabled once it answered its card
@@ -1048,7 +1114,9 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED$HOST_DOWN$HOST_ENDS" ] ;;
+  "is-active souls-host.service") if [ -n "$PATH_FAILED" ]; then echo failed; elif [ -n "$HOST_ENDS" ]; then echo activating; elif [ -n "$HOST_DOWN" ]; then echo inactive; else echo active; fi ;;
+  "is-active "souls-*) echo active ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet souls-usage.timer") [ -z "$USAGE_DOWN" ] ;;
   "is-active --quiet "*) exit 0 ;;
@@ -1129,6 +1197,17 @@ esac`);
   assert.match(down.stdout, /refused: release\.host-agent-missing: souls-host\.service does not start .*; nothing renamed/);
   unchanged('a host agent that does not start');
   assert.deepEqual(restarts(), ['enable --now souls-host.service']);
+  rmSync(log);
+
+  // One that ends at each start and waits for its next: it does not stop the release that may mend it, is stopped for the
+  // renames, started again after them, and named when it still does not run.
+  const ends = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', HOST_ENDS: '1' });
+  assert.equal(ends.status, 3, ends.stdout + ends.stderr);
+  assert.match(ends.stdout, /refused: release\.placement-busy/, 'not refused for the host agent');
+  unchanged('a host agent that ends at each start');
+  assert.match(ends.stdout, /^placement: souls-host\.service ended at each start .*: stopped, started again with the others$/m);
+  assert.match(ends.stdout, /^placement: warning: souls-host\.service is not active after its reset/m);
+  assert.deepEqual(restarts(), ['stop souls-host.service', 'start souls-host.service']);
   rmSync(log);
 
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.
@@ -1328,6 +1407,8 @@ case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
   "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
+  "is-active souls-host.service") [ -e ${hostDown} ] || echo active; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}
