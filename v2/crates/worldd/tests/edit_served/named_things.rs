@@ -80,6 +80,8 @@ async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
         "storage/chest.json",
         "containers/swap_shelf.json",
         "storage/barrel.json",
+        "containers/hollow_stump.json",
+        "containers/wall_niche.json",
     ] {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
@@ -287,6 +289,38 @@ async fn a_thing_named_is_taken_only_from_where_the_form_says() {
         r.holds(0, own);
         r.walk(0, -31, 31);
         r.done(0, "hands:set-down", own, &[]);
+    }
+}
+
+/// The hollow stump and the wall niche as they ship, closed to whoever searches them: a search finds what is in them,
+/// which the world picks, also when it was hidden there by another; with nothing in them it goes without a find. A thing
+/// in one, named, is a thing that never was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_of_a_place_closed_to_the_searcher_finds_what_is_in_it() {
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-search",
+        &[
+            ("stump", "eden:hollow_stump", At::Ground(-30, 27)),
+            ("niche", "eden:wall_niche", At::Ground(-34, 27)),
+            ("in_stump", mug, At::In("stump", 0)),
+            ("in_niche", mug, At::In("niche", 0)),
+        ],
+    )
+    .await;
+    for (on, thing) in [("stump", "in_stump"), ("niche", "in_niche")] {
+        let named = [("thing", thing)];
+        r.refused("eden:search", on, &named, "thing-missing", "");
+        r.done(0, "eden:search", on, &[]);
+        r.holds(0, thing);
+        // Hidden again, by its finder, and found by another.
+        r.done(0, "eden:hide", on, &[]);
+        r.walk(0, -32, 32);
+        r.done(1, "eden:search", on, &[]);
+        r.holds(1, thing);
+        r.walk(1, -28, 32);
+        r.done(1, "hands:set-down", thing, &[]);
+        r.refused("eden:search", on, &[], "thing.none-selected", "");
     }
 }
 

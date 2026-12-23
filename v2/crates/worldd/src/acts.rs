@@ -3095,8 +3095,17 @@ impl Reach for Sight<'_> {
                 let at = (me, node_where(self.tree, self.kinds, node, self.now));
                 let world = (self.tree, self.kinds, out);
                 let who = (node, body);
-                named_right(world, &entry, form, args, who, at, Some(moved), self.now)
-                    .map_err(|r| moved_away(r, "before you were done"))
+                named_right(
+                    world,
+                    &entry,
+                    form,
+                    args,
+                    who,
+                    at,
+                    AskedAt::Since(moved),
+                    self.now,
+                )
+                .map_err(|r| moved_away(r, "before you were done"))
             })
     }
 
@@ -5331,12 +5340,23 @@ impl<'a> Pickable<'a> {
     }
 }
 
+/// When [`named_right`] is asked.
+#[derive(Clone, Copy)]
+pub(crate) enum AskedAt<'a> {
+    /// As the act is asked, with the things the asker names; the world picked the others.
+    Start(&'a BTreeMap<String, Id>),
+    /// Later, of the things moved since: one named was in sight when the act was asked.
+    Since(&'a BTreeSet<Id>),
+}
+
 /// Whether each thing form `form` of `entry` takes from somewhere ([`sim::forms::touch::chosen`]) is one its selector
 /// may pick, whoever chose it: asked before anything of the act is done, so with two things named and the second wrong
 /// the first is not touched; and again, of those `moved` since, as a walk to a seat ends and as the effects land. The
 /// first that is not is refused by name, with the next step.
 ///
-/// - One the asker may not see is `thing-missing`, in the words of a thing that never was: nothing of where it is.
+/// - One the asker names and may not see is `thing-missing`, in the words of a thing that never was: nothing of where it
+///   is. What the world picked by itself is not held to that (a search of a place closed to whoever searches it finds
+///   what is in it); only when it is no longer to be had is one out of sight told so.
 /// - One in another body's hand that has to be in this thing, beside it or in the asker's hand is `held-by-another`.
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
@@ -5351,9 +5371,13 @@ pub(crate) fn named_right(
     args: &skills::form_runner::Args,
     (node, body): (Id, Id),
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
-    moved: Option<&BTreeSet<Id>>,
+    when: AskedAt<'_>,
     now: Micros,
 ) -> Result<(), Refusal> {
+    let moved = match when {
+        AskedAt::Start(_) => None,
+        AskedAt::Since(moved) => Some(moved),
+    };
     let Some(f) = entry.get("forms").and_then(|f| f.get(form)) else {
         return Ok(());
     };
@@ -5369,16 +5393,21 @@ pub(crate) fn named_right(
             continue;
         };
         let soul = soul_of(tree, body);
+        let missing = || refusal("thing-missing", gone_words(id));
+        if !shown_to(tree, n.audience(), (soul, body)) {
+            return Err(missing());
+        }
         let into = set
             .holds(&n)
             .filter(|p| Some(*p) != n.parent() && *p != body);
-        if !shown_to(tree, n.audience(), (soul, body))
-            || hidden_from(tree, kinds, id, body)
-            || into.is_some_and(|p| {
-                kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
-            })
-        {
-            return Err(refusal("thing-missing", gone_words(id)));
+        let unseen = || {
+            hidden_from(tree, kinds, id, body)
+                || into.is_some_and(|p| {
+                    kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
+                })
+        };
+        if matches!(when, AskedAt::Start(named) if named.contains_key(key)) && unseen() {
+            return Err(missing());
         }
         let me = body_measured(tree, body, body_at);
         let from = [me, node_at.or_else(|| world_at(tree, node))];
@@ -5391,6 +5420,9 @@ pub(crate) fn named_right(
         let Err(why) = set.takes(&n, from) else {
             continue;
         };
+        if unseen() {
+            return Err(missing());
+        }
         let by = set.holds(&n).filter(|p| *p != body);
         let by = by.filter(|p| soul_of(tree, *p) != *p);
         if let (NotOne::Elsewhere, Some(by)) = (why, by) {
@@ -8026,7 +8058,10 @@ impl Acts {
                         // A thing the asker names is held to what the world's own pick is, before anything is done.
                         let world = (tree, &*self.kinds, &self.forms.out[..]);
                         let at = (body_at, node_at);
-                        named_right(world, &entry, form, &all, (*node, body), at, None, now)
+                        // (what a Soul may see is asked of what that Soul names)
+                        let none = BTreeMap::new();
+                        let asked = AskedAt::Start(if by_soul { &args.things } else { &none });
+                        named_right(world, &entry, form, &all, (*node, body), at, asked, now)
                             .map_err(Told::from)
                     })
                     .and_then(|()| {
@@ -8514,8 +8549,8 @@ impl Acts {
                         let at = (me, node_where(tree, &self.kinds, a.node, now));
                         let world = (tree, &*self.kinds, &self.forms.out[..]);
                         let who = (a.node, a.body);
-                        let moved = Some(&a.moved);
-                        named_right(world, &entry, &a.form, &a.args, who, at, moved, now)
+                        let since = AskedAt::Since(&a.moved);
+                        named_right(world, &entry, &a.form, &a.args, who, at, since, now)
                             .map_err(|r| moved_away(r, "while you were on your way"))
                     });
                 (a, still)
