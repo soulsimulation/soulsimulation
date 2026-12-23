@@ -11,8 +11,8 @@ import { cameraOf, castErrors, castNames, quietMinutes, readCast, wordsOf, soon 
 import { runSteps, setOut, whereIs } from './steps.mjs';
 import { commandsOf, seatRow, tableOf } from './table.mjs';
 import { sleep } from '../lib/clock.mjs';
-import { clientsOf, servedRun } from '../lib/served-run.mjs';
-import { clearMade, endsWith, notCounted, thingsIn, turnFits } from './rehearse.mjs';
+import { clientsOf, processesNaming, servedRun } from '../lib/served-run.mjs';
+import { clearMade, endsWith, notCounted, shortOf, thingsIn, turnFits } from './rehearse.mjs';
 
 const T = 'cd5ce79e0e0cf90b312c5ba60b941f58-7';
 
@@ -164,13 +164,42 @@ test('no client is left running, though the kit asked one something every few ms
   quick.ask(); slow.ask();
   endsWith(run, { timers, chats });
   timers.push(setInterval(quick.ask, 5));
-  let closed = 0; chats.push({ close: () => { closed++; } });
+  let closed = 0; chats.push({ close: () => { closed++; }, ended: Promise.resolve(), kill: () => {} });
   await sleep(100);
   await run.stop();
   await sleep(50);
   assert.equal(closed, 1);
   assert.equal(started.length, 2, 'none was started again');
   assert.deepEqual([...clientsOf(quick.home), ...clientsOf(slow.home)], []);
+});
+
+test('a chat that leaves its listener running starts no client again in a home that goes', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'rehearsal-chat-')), home = join(dir, 'home'), runtime = join(home, 'souls/s/runtime'), lock = join(runtime, 'daemon.lock');
+  t.after(() => { for (const p of processesNaming(dir)) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } } rmSync(dir, { recursive: true, force: true }); });
+  mkdirSync(runtime, { recursive: true });
+  writeFileSync(join(dir, 'daemon.mjs'), 'setInterval(() => {}, 1000);');
+  // the listener: a second after its client has gone it starts one again, as `next` does
+  writeFileSync(join(dir, 'listener.mjs'), `import { spawn } from 'node:child_process'; import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+    const [home, lock] = process.argv.slice(2), up = () => { try { process.kill(JSON.parse(readFileSync(lock)).pid, 0); return true; } catch { return false; } };
+    const start = () => { const p = spawn(process.execPath, [${JSON.stringify(join(dir, 'daemon.mjs'))}, '--home', home], { stdio: 'ignore' }); mkdirSync(${JSON.stringify(runtime)}, { recursive: true }); writeFileSync(lock, JSON.stringify({ pid: p.pid })); };
+    start(); for (;;) { await new Promise((ok) => setTimeout(ok, 50)); if (!up()) { await new Promise((ok) => setTimeout(ok, 1000)); start(); } }`);
+  // the chat: it ends at once when it is told to, and its listener does not
+  writeFileSync(join(dir, 'chat.mjs'), `import { spawn } from 'node:child_process'; spawn(process.execPath, [${JSON.stringify(join(dir, 'listener.mjs'))}, ...process.argv.slice(2)], { stdio: 'ignore' }); setInterval(() => {}, 1000);`);
+  const chat = spawn(process.execPath, [join(dir, 'chat.mjs'), home, lock], { stdio: 'ignore' });
+  for (const until = Date.now() + 10_000; !clientsOf(home).length && Date.now() < until;) await sleep(50);
+  assert.equal(clientsOf(home).length, 1, 'the client runs');
+  const run = servedRun();
+  run.home(home, async () => { for (const pid of clientsOf(home)) process.kill(pid); });
+  endsWith(run, { timers: [], chats: [{ close: () => chat.kill(), ended: new Promise((ok) => chat.once('exit', ok)), kill: () => chat.kill('SIGKILL') }], made: [home] });
+  await run.stop();
+  await sleep(1500);
+  assert.deepEqual(processesNaming(home).map((p) => p.command), []);
+  assert.equal(existsSync(home), false);
+});
+
+test('an amount that may not carry one evening is said, with one that would', () => {
+  assert.equal(shortOf({ maxUsd: 5, seats: 6 }), null);
+  assert.match(shortOf({ maxUsd: 3, seats: 6 }), /--max-usd 3 is \$0\.50 a seat and may not carry one evening.*\$5 would carry 6 seats/);
 });
 
 test('what a run made goes by its own path; kept, it still loses its link to the sign-in', (t) => {
