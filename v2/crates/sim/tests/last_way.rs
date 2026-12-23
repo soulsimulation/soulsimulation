@@ -28,7 +28,7 @@ use sim::edit::safety::{Known, Who, guard_on};
 use sim::ground::HUMAN_RADIUS;
 use sim::links::last_way::{KEPT, KeptWay, kept_ways};
 use sim::links::{Building, Kind, Link, Open};
-use sim::routes::{ALL, Map};
+use sim::routes::{ALL, HANDS, Map};
 use sim::walk::water::WALKER;
 use std::collections::BTreeMap;
 
@@ -432,7 +432,7 @@ fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
 /// (`a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own`). An edit that touches neither shuts nobody off and
 /// buries nobody on that flight (#9127). One across the flight is in the way of who is on it. One that takes the
 /// neighbour's way, or leaves less than room on it, cuts off who is upstairs, and not who is on the flight, whose foot
-/// still leads out. Where the neighbour's way is a ladder, the flight is all there is for one who only walks.
+/// still leads out. Where the neighbour's way is a ladder, the flight is all there is for one who does not climb.
 #[test]
 fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
     let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
@@ -462,7 +462,7 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
         (
             "elsewhere, the neighbour's way a ladder",
             ladder(),
-            WALKER,
+            HANDS,
             sheet,
             elsewhere,
             1,
