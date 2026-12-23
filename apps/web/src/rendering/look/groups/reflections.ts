@@ -80,7 +80,7 @@ export function chooseSubjects(scene: THREE.Scene, record: LookRecord, at: THREE
       const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, orb = mesh.isMesh && isFilm('orbs', material, o, record);
       const px = mesh.isMesh ? across(mesh, at, step) * pixels : 0;
       // a body that moves would leave its likeness behind; glass that mirrors the picture would hide it
-      if (sky || any.isSkinnedMesh || o.userData.shadowProxy || px < (orb ? 0.25 : 1) * v.least || (material as THREE.MeshPhysicalMaterial).transmission > 0
+      if (sky || any.isSkinnedMesh || o.userData.shadowProxy || o.userData.undrawn /* another drawing stands in for it */ || px < (orb ? 0.25 : 1) * v.least || (material as THREE.MeshPhysicalMaterial).transmission > 0
         || (!orb && lookMatches(subjects.glass, material, o))) left.push(o);
       else {
         if (o.onBeforeRender !== plain) still.push(o);
