@@ -1,0 +1,83 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  the-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, the archiver's tests, the served tests, clippy
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          cargo test -p worldd --locked --bin worldd 2>&1 | grep -vE "$skip" | tail -n 150; a=${PIPESTATUS[0]}; echo "EXIT bin $a"
+          cargo test -p worldd --locked --lib -- measures 2>&1 | grep -vE "$skip" | tail -n 40; l=${PIPESTATUS[0]}; echo "EXIT measures $l"
+          cargo test -p supervisor --locked bucket 2>&1 | grep -vE "$skip" | tail -n 40; u=${PIPESTATUS[0]}; echo "EXIT supervisor $u"
+          cargo test -p worldd --locked --test serve -- i9833 r17 r18 r12 i1960 2>&1 | grep -vE "$skip" | tail -n 80; b=${PIPESTATUS[0]}; echo "EXIT serve $b"
+          cargo test -p worldd --locked --test stopped 2>&1 | grep -vE "$skip" | tail -n 40; d=${PIPESTATUS[0]}; echo "EXIT stopped $d"
+          cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 80; c=${PIPESTATUS[0]}; echo "EXIT clippy $c"
+          exit $((a | l | u | b | d | c))
+  broken-on-purpose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Each rule taken out; the tests named must fail, the others pass
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          f=crates/worldd/src/serve.rs; bad=0
+          # change <name> <old> <new>: one place, or the arm says nothing.
+          change() { python3 - "$f" "$1" "$2" <<'PY'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read()
+          assert s.count(a)==1,(s.count(a),a)
+          open(p,"w").write(s.replace(a,b))
+          PY
+          }
+          arm() { # <name> <tests that must fail, comma separated>
+            cargo test -p worldd --locked --bin worldd -- i9833 > /tmp/arm.log 2>&1; x=$?
+            failed=$(grep -E '^test .*i9833.* FAILED$' /tmp/arm.log | sed -E 's/^test tests::(i9833_[a-z0-9_]+).*/\1/' | sort | paste -sd, -)
+            want=$(echo "$2" | tr ',' '\n' | sort | paste -sd, -)
+            if [ "$failed" = "$want" ] && [ $x -ne 0 ]; then echo "ARM $1: as expected, failed: $failed"; else echo "ARM $1: NOT AS EXPECTED, exit $x, failed: [$failed], wanted: [$want]"; grep -E "panicked at|error(\[|:)|assert" /tmp/arm.log | grep -v 'staged' | tail -n 15; bad=1; fi
+            git checkout -q -- $f
+          }
+          refuses=i9833_a_store_that_refuses_for_a_while_is_written_whole_once_it_takes_them
+          panics=i9833_a_panic_at_any_store_call_leaves_nothing_out_and_nothing_twice
+          hole=i9833_a_history_with_a_hole_stays_stopped_and_nothing_is_written_past_it
+          names=i9833_only_what_may_pass_begins_anew
+          pauses=i9833_the_pauses_start_again_only_past_the_place_where_it_ended
+          change 'matches!(e.name, "store-unreachable" | "store-error")' 'e.name == "store-unreachable"' || bad=1
+          change '    store_refused(e)
+                  || matches!(' '    e.name == "store-unreachable"
+                  && matches!(' || bad=1
+          arm "as before: only a store that does not answer" "$refuses,$panics,$hole,$names"
+          change '.filter(|_| begins_anew(&e))' '.filter(|_| !e.name.is_empty())' || bad=1
+          arm "everything begins anew" "$hole"
+          change '            while self.rx.try_recv().is_ok() {}
+          ' '' || bad=1
+          arm "the channel is not emptied" "$panics,$refuses"
+          change '        if self.handover.again_from(record, number) {' '        if number == u64::MAX {' || bad=1
+          arm "the parts are not read from the log again" "$panics"
+          change '        if self.ended == 0 || self.at < self.furthest {' '        if self.ended == 0 {' || bad=1
+          arm "caught up before the place" "$pauses"
+          exit $bad
