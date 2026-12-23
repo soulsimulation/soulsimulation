@@ -59,13 +59,15 @@ export function services(list) {
 }
 
 const kb = (text, k) => { const m = new RegExp(`^${k}:\\s+(\\d+) kB`, 'm').exec(text); return m ? Number(m[1]) : null; };
-/** One process: proportional set size and its anonymous part (MB), open files, threads; null once it is gone. */
+/** One process: proportional set size with what of it is swapped out (MB), its anonymous part, the swapped part alone, open
+ *  files, threads; null once it is gone. Without the swapped part a loaded machine shows a growing process as shrinking. */
 export function sizeOf(pid, proc = '/proc') {
   try {
     const roll = readFileSync(`${proc}/${pid}/smaps_rollup`, 'utf8'), status = readFileSync(`${proc}/${pid}/status`, 'utf8');
     let files = null;
     try { files = readdirSync(`${proc}/${pid}/fd`).length; } catch { /* not ours to read */ }
-    return { mb: kb(roll, 'Pss') / 1024, anon: (kb(roll, 'Pss_Anon') ?? kb(roll, 'Anonymous')) / 1024, files, threads: Number(/^Threads:\s+(\d+)/m.exec(status)?.[1] ?? NaN) };
+    const swap = (kb(roll, 'SwapPss') ?? 0) / 1024;
+    return { mb: kb(roll, 'Pss') / 1024 + swap, anon: (kb(roll, 'Pss_Anon') ?? kb(roll, 'Anonymous')) / 1024, swap, files, threads: Number(/^Threads:\s+(\d+)/m.exec(status)?.[1] ?? NaN) };
   } catch { return null; }
 }
 /** A service's processes summed. */
@@ -73,5 +75,5 @@ export function sum(pids, size = sizeOf) {
   const xs = pids.map((p) => size(p)).filter(Boolean);
   if (!xs.length) return null;
   const add = (k) => Math.round(xs.reduce((a, x) => a + (x[k] ?? 0), 0) * 100) / 100;
-  return { mb: add('mb'), anon: add('anon'), files: add('files'), threads: add('threads'), n: xs.length };
+  return { mb: add('mb'), anon: add('anon'), swap: add('swap'), files: add('files'), threads: add('threads'), n: xs.length };
 }
