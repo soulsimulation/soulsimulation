@@ -1422,15 +1422,23 @@ impl Hub {
             Some(owners) if owners.len() == 1 => owners.values().next().copied(),
             _ => None,
         };
+        // Who says a line reads its own entry with the names it said (#8962), cut by the kept fields alone.
+        let said = e.events.iter().flatten().any(|ev| ev.name.as_str() == SAID);
+        let speaker = soul_of(&e.envelope.node).filter(|_| said);
         let mut souls: BTreeSet<Id> = named.iter().filter_map(soul_of).collect();
         souls.extend(self.inside.kept_told(e));
+        souls.extend(speaker);
         let mut own = Vec::new();
         // The creator whose entry it is reads what it wrote: a creator sees every field.
         if let replica::effects::Actor::Creator(c) = e.envelope.actor {
             own.push((c, encoded(Some(e.clone()))?));
         }
         for soul in souls {
-            own.push((soul, encoded(cut(Some(soul)))?));
+            let copy = match Some(soul) == speaker {
+                true => self.inside.told_kept(e, Some(soul)),
+                false => cut(Some(soul)),
+            };
+            own.push((soul, encoded(copy)?));
         }
         Ok(Copies {
             told: encoded(cut(None))?,
