@@ -23,9 +23,9 @@ for l in sys.stdin:
     [ -x "$BIN" ] || { echo "no test binary"; exit 1; }
     cd crates/worldd
     L=${FARM_DATA:-$OUT}/s-8398/$ARM-$REP; mkdir -p "$L"
-    pids=()
+    pids=() temps=()
     for i in $(seq 1 "$N"); do
-      T=$(mktemp -d /tmp/s8.XXXX) || exit 1
+      T=$(mktemp -d /tmp/s8.XXXX) || exit 1; temps+=("$T")
       SD_SYNC_MS=${SYNC_MS:-1400} SD_RENAME_MS=${RENAME_MS:-700} SD_TAIL=$REP-$i SD_SIGMA=${SIGMA:-1.3} SD_START_UNTIL=1 \
         LD_PRELOAD=$OUT/slowdisk.so TMPDIR=$T timeout 3300 "$BIN" --test-threads=${THREADS:-8} > "$L/$i.log" 2>&1 & pids+=($!)
     done
@@ -37,6 +37,7 @@ for l in sys.stdin:
       wait "${pids[$((i-1))]}"; echo "suite $i exit $? $(grep -a '^test result' "$L/$i.log")"
       echo "   ok $(grep -ac '\.\.\. ok$' "$L/$i.log") failed $(grep -ac '\.\.\. FAILED$' "$L/$i.log") no-listening $(grep -ac 'no line "listening' "$L/$i.log")"
     done
+    for t in "${temps[@]}"; do rm -rf "${t:?}"; done
     grep -ah '\.\.\. FAILED$' "$L"/*.log | sort | uniq -c
     grep -ah -A1 'panicked at' "$L"/*.log | grep -av 'panicked at\|^--' | cut -c1-160 | sort | uniq -c | sort -rn | head -20 ;;
 esac
