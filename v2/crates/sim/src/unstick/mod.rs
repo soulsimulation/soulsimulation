@@ -1847,7 +1847,10 @@ impl Ladder {
                 };
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
+<<<<<<< HEAD
                 eprintln!("DBG end here {here:?} aim {aim:?} raw {:?} line {:?} leg {end:?} near {:?}", town.next_corner_toward(who), self.line(town, who, node_of(&body)), runner.controller.near().bodies_within(node_of(&body), here, 3_000_000).iter().map(|(i, d)| (*i, *d, runner.controller.body(*i).map(|b| b.pose.position))).collect::<Vec<_>>());
+=======
+>>>>>>> agent/9344-same-check
                 if let Some(aim) = self.line(town, who, node_of(&body)).filter(|_| self.served) {
                     let by = crate::walk::stall::closers(
                         &runner.controller,

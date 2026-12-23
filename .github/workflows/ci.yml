@@ -19,4 +19,4 @@ jobs:
       - name: Where the walker stands as its walk ends
         run: |
           set -uo pipefail
-          cargo test -p worldd --locked --test acts -- --nocapture --test-threads 1 i9344 i8860 i8799 c6040 2>&1 | grep -E '^#9344|DBG|^test |^error|^ +-->|panicked|left:|right:|^#8860 kept' | cut -c1-1500 | head -160 || true
+          cargo test -p worldd --locked --test acts -- --nocapture --test-threads 1 i9344 i8941 i8860 i8799 c6040 2>&1 | grep -E '^#9344|^#8941 d|DBG|^test |^error|^ +-->|panicked|left:|right:|^#8860 kept' | cut -c1-1500 | head -190 || true
