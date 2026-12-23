@@ -464,6 +464,58 @@ fn own_town(c: &Case, when: &str) -> Vec<String> {
     said
 }
 
+/// Trial: what the Soul can do then, before a restart and after one.
+#[test]
+fn i9369_trial_after_a_restart() {
+    for restart in [false, true] {
+        let mut c = Case::new_with("map-owed-restart", |d, text| {
+            let boxes = [
+                ("post", p(-8 * M, 12 * M), [100, 100], 500),
+                ("west", p(-30 * M, -6 * M), [100, 100], 500),
+                ("east", p(100 * M, -6 * M), [100, 100], 500),
+                ("north", p(4 * M, 76 * M), [100, 100], 500),
+            ];
+            with_boxes(d, text, &boxes)
+        });
+        c.process.take();
+        Editor::named(&c.w);
+        let envs = [
+            ("WORLDD_GONE_AFTER_MS", "1500"),
+            ("WORLDD_TEST_OWED_HELD", "1"),
+        ];
+        restart_with(&mut c, &envs);
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(M, 0, 0));
+        let mut socket = connect_socket(&c.socket);
+        here(&c, &mut socket, true);
+        here(&c, &mut socket, false);
+        c.process.as_ref().unwrap().line("worldd: test-owed: the map of", 30);
+        all_let_go(&c, crew);
+        let (at, ..) = axes_of(&c.w, c.nodes["crate"]);
+        c.walk(2, Vec3::new(at.x - 1_200_000, 0, at.z));
+        let walls = [[0, 800, 850, 50], [0, -800, 850, 50], [-900, 0, 50, 850]];
+        let mut e = Editor::new(&c);
+        let got = e.place(&c.w, Vec3::new(at.x - 1_200_000, 0, at.z), &walls);
+        eprintln!("RESTART {restart}: the walls {got:?}");
+        if restart {
+            restart_with(&mut c, &[]);
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        for to in [
+            Vec3::new(at.x - 1_200_000, 0, at.z - 5 * M),
+            Vec3::new(at.x - 5 * M, 0, at.z),
+            Vec3::new(at.x + 3 * M, 0, at.z),
+        ] {
+            let from = c.at(2);
+            let got = c.aim(2, to);
+            c.settle();
+            eprintln!("RESTART {restart}: from {from:?} to {to:?}: {got:?}, now at {:?}", c.at(2));
+        }
+        let lines: Vec<String> = c.process.as_ref().unwrap().lines.try_iter().collect();
+        eprintln!("RESTART {restart}: said {lines:#?}");
+    }
+}
+
 #[test]
 fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
     for (lift, first, undo) in [

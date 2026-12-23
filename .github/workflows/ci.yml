@@ -18,4 +18,4 @@ jobs:
         env:
           BRAIN_MODE: fake
         run: |
-          cd v2 && cargo test -p worldd --test landing_stranger --locked -- i9369_trial --nocapture --test-threads=1 2>&1 | grep -aE '^CASE|^TOWN|^ +"|^\]|^BESIDE|^UNDONE|^SHUT|^test |panicked' -A1 | cut -c1-700
+          cd v2 && cargo test -p worldd --test landing_stranger --locked -- i9369_trial_after --nocapture --test-threads=1 2>&1 | grep -aE '^CASE|^RESTART|^TOWN|^ +"|^\]|^BESIDE|^UNDONE|^SHUT|^test |panicked' -A1 | cut -c1-700
