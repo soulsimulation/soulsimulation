@@ -493,7 +493,7 @@ impl Engine {
                 bodies,
                 unmapped,
             });
-            let alone = |m: &[sim::activity::Member]| m.len() == 1 && m[0].body == body;
+            let alone = |m: &[replica::activity::Member]| m.len() == 1 && m[0].body == body;
             self.riding.iter().any(|(a, _)| *a == activity)
                 && self.activities.everyone(activity).is_some_and(alone)
                 || self.landing_owed(c, live.tree(), activity, body, retiring, now)
