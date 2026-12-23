@@ -80,8 +80,8 @@ jobs:
             esac
             test $name = now || ! git diff --quiet -- $f || { echo "$name: nothing changed"; exit 1; }
             echo "THE CODE: $name"; git diff --stat -- $f
-            cargo test --locked -p sim --lib edit::undo 2>&1 | out
-            cargo test --locked -p worldd --lib -- i9771 a_creators_weather undo_twice_and_redo 2>&1 | out
+            { cargo test --locked -p sim --lib edit::undo 2>&1 | out; } || test $name != now
+            { cargo test --locked -p worldd --lib -- i9771 a_creators_weather undo_twice_and_redo 2>&1 | out; } || test $name != now
           done
           git checkout -q HEAD -- $f
           echo "THE CODE: now, all of replica and sim's edit tests, clippy"
