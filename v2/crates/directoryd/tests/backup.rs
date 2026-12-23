@@ -331,7 +331,10 @@ fn a_file_that_never_changes_ships_after_one_refusal() {
     assert_eq!(said.lines(&between), Vec::<String>::new());
     let again = shipper.due(2 * S);
     assert_eq!(shipped(&again), ["facts"]);
-    assert_eq!(said.lines(&again), ["backup: shipping again: facts (1 s behind)"]);
+    assert_eq!(
+        said.lines(&again),
+        ["backup: shipping again: facts (1 s behind)"]
+    );
     assert_eq!(
         held(&shipper, "facts").unwrap()[0].1,
         br#"{"world":"placed"}"#,
