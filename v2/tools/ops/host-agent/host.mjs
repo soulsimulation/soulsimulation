@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // souls-host (#6538, worlds on more than one machine): the one service on a world machine that the directory talks to.
-// It does, for one machine, the seven things the directory does today on its own disk, and nothing else:
+// It does, for one machine, the seven things the directory does today on its own disk, and nothing else but say whether
+// it is placing:
 //
 //   request   run one placement or archive request, in turn: a create's placement (placeRequest) from the records the
 //             call carries (`create`: the stored create, the name's record, the list's row; #7105), never from a store
@@ -13,6 +14,9 @@
 //   facts     the machine's facts line (machine-facts.sh) and the slice's four numbers (directoryd's worlds::list::fit)
 //   route     write the front's route of a world placed on another listed machine (#6540): its machine, its gateway
 //             at that machine's listed address, and the stream and history paths that machine's own route names
+//   placing   how many requests it runs or holds, and whether new worlds are paused here (#9694): a release's list of what
+//             it is replacing (`.placement.renaming` in the library) stands. While it does, a new `request` is refused
+//             `host-worlds-paused` and every other verb is answered as always
 //
 // `POST /v1/<verb>` with `authorization: Bearer <host key>` and a JSON body; the answer is JSON, a refusal
 // `{"refused": "<name>"}`. A call must come from loopback or from the directory's listed address, carry the machine's
@@ -28,7 +32,7 @@ import { isMain } from '../is-main.mjs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { lstat, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -38,7 +42,7 @@ import { archiveRequest } from '../archive-world.mjs';
 import { readMachines, readWorldRoutes } from '../../origin/world-routes.mjs';
 import { updateWorldRoute } from '../proxy/route-config.mjs';
 
-export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts', 'route'];
+export const VERBS = ['request', 'status', 'tokens', 'presence', 'souls', 'facts', 'route', 'placing'];
 export const PORT = 7340;
 const KEY_FILE = '/etc/souls/host.key', CONFIG = '/etc/souls/placement.json', SLICE = '/sys/fs/cgroup/souls.slice';
 const BODY = 64 << 10, TOKENS_BODY = 1 << 20, SEND_MS = 10_000, AT_ONCE = 16;
@@ -185,7 +189,7 @@ export async function sliceNumbers(slice) {
 }
 
 /**
- * The seven verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
+ * The verbs over one machine's placement settings. `run`, `now` and the rest are injected so a test needs no root:
  * `place` and `archive` with their own options (`placeOptions`, `archiveOptions`), `ask` the gateway, `facts` the facts
  * line, `slice` the slice's folder. → `{ answer(verb, body), idle() }`; `answer` throws Refused for a refusal.
  */
@@ -206,6 +210,7 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
     try { await beneath(config.worldsRoot, folder); if ((await lstat(folder)).isDirectory()) return folder; } catch { /* below */ }
     refuse('host-world-unknown', 404);
   };
+  const paused = () => existsSync(join(config.library, '.placement.renaming'));
   const text = value => value === undefined || (typeof value === 'string' && !value.includes('\0'));
 
   const answer = {
@@ -213,6 +218,8 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       if (typeof request !== 'string' || !REQUEST.test(request)) refuse('host-request-invalid');
       const last = refused.get(request);
       if (create !== undefined && (!records(create) || !Number.isInteger(holds) || holds < 1 || holds * 1000 > RECORDS_FOR_MS)) refuse('host-body-invalid');
+      // Asked and taken in one turn: a request taken before the list stood is counted by `placing` from then on.
+      if (!waiting.has(request) && paused()) refuse('host-worlds-paused', 503);
       // The newest records win: a click asked again while its placement waits sends them anew. One that comes after
       // the placement finished but before its job ends is dropped with the job's; the click after it asks again.
       if (create) given.set(request, { create, until: clock() + holds * 1000 });
@@ -291,6 +298,7 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list });
       return { name, machine, written: true };
     },
+    async placing() { return { placing: waiting.size, paused: paused() }; },
     async facts() {
       const line = (await facts()).split('\n')[0];
       return { facts: line, slice: await sliceNumbers(slice) };

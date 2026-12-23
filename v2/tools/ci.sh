@@ -390,7 +390,7 @@ step page-reuse node --test tools/dev/page-reuse.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
-step front-paths node --test tools/ops/proxy/front-paths.test.mjs
+step front-paths node --test tools/ops/proxy/front-paths.test.mjs tools/ops/proxy/route-config.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
 step front-check node --test tools/ops/front-check.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
@@ -402,7 +402,7 @@ step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/c
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
   tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/seed-captured-state.test.mjs \
   tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
-  tools/ops/world-limits.test.mjs tools/origin/upgrade-refusal.test.mjs
+  tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).

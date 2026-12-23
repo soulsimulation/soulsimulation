@@ -1057,8 +1057,9 @@ impl Pairing {
                 Some(_) => g,
             },
             None => {
+                // #9902: the request stays pending, so that the owner retires a Soul and approves the same code
                 if self.at_soul_cap(account).map_err(|e| (e, None))? {
-                    return refuse("too-many", None);
+                    return Err(("too-many", None));
                 }
                 let id = replica::ids::Id::new(replica::ids::Scope(random()), 0)
                     .expect("counter 0 is an id");

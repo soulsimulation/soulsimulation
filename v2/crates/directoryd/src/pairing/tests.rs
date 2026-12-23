@@ -1719,10 +1719,15 @@ fn n3720_a_new_soul_past_the_accounts_cap_is_refused_too_many_and_a_retire_makes
     pair_in(&p, "acct_other", "mars");
     let (_, again) = ask(&p, "new laptop", Some(&first), true, T0);
     assert_eq!(p.approve("acct_owner", &again, T0), Ok(first.clone()));
-    // A retired Soul no longer counts.
+    // #9902: the refused code still waits, and is refused the same way while the account is full.
+    assert_eq!(p.approve("acct_owner", &code, T0), Err(("too-many", None)));
+    // A retired Soul no longer counts: the same code is approved, once.
     p.retire("acct_owner", &first, T0).expect("retired");
-    let (_, code) = ask(&p, "studio laptop", None, false, T0);
     assert!(p.approve("acct_owner", &code, T0).is_ok());
+    assert_eq!(
+        p.approve("acct_owner", &code, T0),
+        Err(("already-approved", None))
+    );
 }
 
 #[test]
