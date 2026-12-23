@@ -28,6 +28,7 @@ use crate::answers::Reply;
 use crate::closed::MADE_MOST;
 use crate::closed::{Closed, Redaction, Withhold, actor_of_key};
 use crate::measures;
+use crate::record_read::{Reads, RecordRead};
 use crate::views::names::{self, PublicNames};
 use replica::apply::Replica;
 use replica::effects::Part;
@@ -94,6 +95,7 @@ pub(crate) fn start(
     thread::Builder::new().name("sync".into()).spawn(move || {
         let mut unsealed = false;
         let mut withhold = Withhold::new(closed);
+        let mut reads = Reads::default();
         // Parts not yet applied (#1960), and when the copy was last sealed (none: not since start).
         let mut held: Vec<Arc<Part>> = Vec::new();
         let mut sealed_at: Option<Instant> = None;
@@ -193,6 +195,8 @@ pub(crate) fn start(
                         withhold: &withhold,
                         redaction: withhold.redaction(asker),
                         asker,
+                        reads: &mut reads,
+                        given: Vec::new(),
                     };
                     let mut a = sync::answer(&mut src, &[place], &ask, now);
                     if matches!(a.get(&wire::REFUSED), Some(Value::Text(t)) if t.as_str() == "sync-unknown-hash")
@@ -200,9 +204,11 @@ pub(crate) fn start(
                         measures::SYNCS.unknown_hash();
                     }
                     a.insert(wire::ASK, n);
-                    names::attach(&mut a, &public_names);
+                    names::attach(&mut a, &src.given, &public_names);
                     // #3703: the public words of the text references these records hold.
-                    names::attach_words(&mut a, &|r| public_words(&library_words, &text, r));
+                    names::attach_words(&mut a, &src.given, &|r| {
+                        public_words(&library_words, &text, r)
+                    });
                     if let Ok(frame) = encode(&Value::Map(a)) {
                         let _ = reply.send(frame);
                     }
@@ -220,6 +226,21 @@ struct Withheld<'a> {
     withhold: &'a Withhold,
     redaction: Option<&'a Redaction>,
     asker: Option<Actor>,
+    reads: &'a mut Reads,
+    /// What was read of each record given with its bytes, for what goes beside it.
+    given: Vec<Arc<RecordRead>>,
+}
+
+impl Withheld<'_> {
+    /// The record `bytes`, of hash `h`, as the asker gets it now: empty where it is withheld.
+    fn give(&mut self, h: &[u8], bytes: Vec<u8>) -> Vec<u8> {
+        let read = self.reads.of(h, &bytes);
+        if (self.withhold).withholds_record(self.served.tree, self.asker, &read) {
+            return Vec::new();
+        }
+        self.given.push(read);
+        bytes
+    }
 }
 
 impl Source for Withheld<'_> {
@@ -237,13 +258,12 @@ impl Source for Withheld<'_> {
     }
 
     fn records(&mut self, hashes: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Refusal> {
-        let tree: &Tree = self.served.tree;
         hashes
             .iter()
             .map(|h| {
                 // A record rewritten for an asker is served from those made; the real one it replaces never is.
-                if let Some(b) = self.withhold.made(tree, self.asker, h) {
-                    return Ok(b);
+                if let Some(b) = self.withhold.made(self.asker, h) {
+                    return Ok(self.give(h, b));
                 }
                 if self.redaction.is_some_and(|r| r.replaced(h)) {
                     return Ok(Vec::new());
@@ -253,11 +273,7 @@ impl Source for Withheld<'_> {
                     .records(std::slice::from_ref(h))?
                     .pop()
                     .unwrap_or_default();
-                Ok(if self.withhold.withholds_record(tree, self.asker, &r) {
-                    Vec::new()
-                } else {
-                    r
-                })
+                Ok(self.give(h, r))
             })
             .collect()
     }
@@ -302,6 +318,17 @@ mod tests {
     }
 
     fn sync_as(tree: &Tree, kept: &Records, w: &mut Withhold, asker: Option<Actor>) -> sync::Copy {
+        sync_with(tree, kept, w, asker, &mut Reads::default())
+    }
+
+    /// [`sync_as`] with the thread's `reads` of records.
+    fn sync_with(
+        tree: &Tree,
+        kept: &Records,
+        w: &mut Withhold,
+        asker: Option<Actor>,
+        reads: &mut Reads,
+    ) -> sync::Copy {
         {
             let served = Served {
                 tree,
@@ -326,6 +353,8 @@ mod tests {
             withhold: w,
             redaction: w.redaction(asker),
             asker,
+            reads,
+            given: Vec::new(),
         };
         let root = tree.node(tree.root()).unwrap().id();
         let mut copy = sync::Copy::default();
@@ -588,6 +617,8 @@ mod tests {
                 withhold: w,
                 redaction: w.redaction(asker),
                 asker,
+                reads: &mut Reads::default(),
+                given: Vec::new(),
             };
             copy.sync(&[root], &mut src).expect("the sync finishes");
         };
@@ -698,6 +729,8 @@ mod tests {
                 withhold: w,
                 redaction: w.redaction(soul),
                 asker: soul,
+                reads: &mut Reads::default(),
+                given: Vec::new(),
             };
             let top = src.hashes(&[root]).unwrap();
             let top = top.into_iter().map(|h| h.map(Hash::to_bytes)).collect();
@@ -713,6 +746,8 @@ mod tests {
                     withhold: w,
                     redaction: w.redaction(soul),
                     asker: soul,
+                    reads: &mut Reads::default(),
+                    given: Vec::new(),
                 };
                 loop {
                     let asked = copy.ask(&mut half, usize::MAX);
@@ -817,8 +852,9 @@ mod tests {
             ),
         ])))
         .unwrap();
+        let given = [Arc::new(RecordRead::of(&record))];
         let mut a = BTreeMap::from([(wire::RECORDS, Value::Array(vec![Value::Bytes(record)]))]);
-        names::attach_words(&mut a, &|r| public_words(&library, &text, r));
+        names::attach_words(&mut a, &given, &|r| public_words(&library, &text, r));
         let Some(Value::Array(pairs)) = a.get(&names::PUBLIC_WORDS) else {
             panic!("public words beside the record: {a:?}")
         };
@@ -838,6 +874,98 @@ mod tests {
                 (title, b"How the Library Began".to_vec()),
                 (said, b"a Soul's sign".to_vec())
             ])
+        );
+    }
+
+    /// Whom a record was withheld from, and what went beside it, as each was read from its bytes before #8109.
+    fn as_before(
+        w: &Withhold,
+        tree: &Tree,
+        asker: Option<Actor>,
+        record: &[u8],
+    ) -> (bool, Option<[u8; 32]>, Vec<Id>) {
+        let value = decode(record).map(|d| d.value);
+        let (id, chunk, ties) = match &value {
+            Ok(Value::Map(m)) => {
+                let mut ties = m.get(&9).map(crate::closed::ends_of).unwrap_or_default();
+                if let Some(fields) = m.get(&6) {
+                    replica::unnamed::ids(fields, &mut |id| ties.push(id));
+                }
+                (
+                    m.get(&1).and_then(|v| replica::effects::read_id(v).ok()),
+                    !m.contains_key(&1) && m.contains_key(&10),
+                    ties,
+                )
+            }
+            _ => (None, false, Vec::new()),
+        };
+        let withheld = match id {
+            None => !chunk,
+            Some(id) if tree.handle(id).is_none() => true,
+            Some(id) => {
+                w.withheld(tree, asker, id) || ties.into_iter().any(|e| w.withheld(tree, asker, e))
+            }
+        };
+        let Ok(Value::Map(m)) = value else {
+            return (withheld, None, Vec::new());
+        };
+        let Some(Value::Map(audience)) = m.get(&5) else {
+            return (withheld, None, Vec::new());
+        };
+        let Some(Value::Map(fields)) = m.get(&6) else {
+            return (withheld, None, Vec::new());
+        };
+        if audience.get(&1) != Some(&Value::Uint(1)) {
+            return (withheld, None, Vec::new());
+        }
+        let name = match fields.get(&4) {
+            Some(Value::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice()).ok(),
+            _ => None,
+        };
+        let words = fields.values().filter_map(replica::audience::reference);
+        (withheld, name, words.collect())
+    }
+
+    /// #8109: a record is read from its bytes once, whoever asks and however often, and what is read says of every
+    /// record of a world, for every asker, what three readings of it said.
+    #[test]
+    fn a_record_is_read_once_and_says_what_three_readings_said() {
+        let (tree, kept, mut w, _) = world_of(400, true);
+        let soul = |n| Some(Actor::Soul(Id::new(Scope([9; 16]), n).unwrap()));
+        let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
+        let mut reads = Reads::default();
+        let full = sync_with(&tree, &kept, &mut w, creator, &mut reads);
+        let all = full.reach().unwrap();
+        assert!(all.len() > 400);
+        assert_eq!(reads.read, all.len(), "each record once");
+        for asker in [creator, creator, Some(Actor::World)] {
+            sync_with(&tree, &kept, &mut w, asker, &mut reads);
+        }
+        assert_eq!(reads.read, all.len(), "and never again");
+        // A Soul's copy has the records rewritten for it besides.
+        sync_with(&tree, &kept, &mut w, soul(1), &mut reads);
+        let made = reads.read - all.len();
+        assert!((1..20).contains(&made), "{made} rewritten");
+        sync_with(&tree, &kept, &mut w, soul(3), &mut reads);
+        sync_with(&tree, &kept, &mut w, None, &mut reads);
+        assert!(reads.read <= all.len() + 2 * made, "alike for both");
+
+        let (mut withheld, mut named) = (0, 0);
+        let odd: [&[u8]; 3] = [b"", b"\xff", &[0xa0]];
+        let records = all.iter().map(|h| full.record(h).unwrap()).chain(odd);
+        for record in records {
+            let read = RecordRead::of(record);
+            for asker in [None, creator, Some(Actor::World), soul(1)] {
+                let (kept_from, name, words) = as_before(&w, &tree, asker, record);
+                assert_eq!(w.withholds_record(&tree, asker, &read), kept_from);
+                assert_eq!((read.name, &read.words), (name, &words));
+                withheld += usize::from(kept_from);
+                named += usize::from(name.is_some());
+            }
+        }
+        assert!(
+            withheld > 12 && named > 0,
+            "{withheld} withheld, {named} named"
         );
     }
 }
