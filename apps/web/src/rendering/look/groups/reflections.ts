@@ -34,7 +34,7 @@ type Box = NonNullable<LookRecord['subjects']['box']>;
 
 const uniforms = {
   uMirrorAt: { value: new THREE.Vector3() },
-  /** Middle of the floor, and 1 while there is something to mirror. */
+  /** Middle of the floor; w is 1 while there is a picture and it is to be seen as near. */
   uMirrorMiddle: { value: new THREE.Vector4() },
   uMirrorSpan: { value: new THREE.Vector3(1, 1, 1) },
 };
@@ -110,7 +110,7 @@ function forget() {
 }
 function place(v: Values, box: Box) {
   const [x0, y0, z0, x1, y1, z1] = box, floor = v.floor ?? y0;
-  uniforms.uMirrorMiddle.value.set((x0 + x1) / 2, floor, (z0 + z1) / 2, v.near ? 1 : 0);
+  uniforms.uMirrorMiddle.value.set((x0 + x1) / 2, floor, (z0 + z1) / 2, 0);
   uniforms.uMirrorSpan.value.set(x1 - x0, 2 * (y1 - floor), z1 - z0).multiplyScalar(0.5);
   if (v.at) uniforms.uMirrorAt.value.fromArray(v.at); else uniforms.uMirrorAt.value.set((x0 + x1) / 2, floor + (y1 - floor) / 4, (z0 + z1) / 2);
 }
@@ -136,11 +136,13 @@ registerLookFrame({
       next = lightNow(ctx, seenKey);
       if (!still || (!shot && seconds - takenAt < v.every) || !mirrorStale(anew ? null : taken, next, v.turn)) return show(record);
       anew = false; mirror.begin(uniforms.uMirrorAt.value);
+      if (!shot) return show(record); // looking and drawing are not for one frame
     }
     do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
     show(record);
   },
 });
 function show(record: LookRecord) {
+  uniforms.uMirrorMiddle.value.w = taken && record.reflections.near ? 1 : 0; // until then the sky's light is looked up, and that has no place
   for (const g of ['orbs', 'glass'] as const) { const on = taken && wanted(g, record); setFilmReflection(g, on ? mirror!.texture : null, on ? record.reflections.strength : 1); }
 }
