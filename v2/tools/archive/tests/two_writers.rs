@@ -3,7 +3,7 @@
 //! what a rebuild from the store alone gives.
 
 use archive::{Archiver, Base, fetch, restore, script, state_hash};
-use directoryd::directory::store::Memory;
+use directoryd::directory::store::{Memory, Object, R, Store, When};
 use replica::effects::{Header, Refusal};
 use replica::encode::Name;
 use replica::ids::{Id, Version};
@@ -11,6 +11,30 @@ use sim::checkpoint::{Blobs, Checkpoints};
 
 /// The parts both have.
 const COMMON: u64 = 60;
+
+/// A store as a served world's archiver writes it: a public file that is there already is written over, an object of the
+/// archive never.
+struct Mirrored(Memory);
+impl Store for Mirrored {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        self.0.get(key)
+    }
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        self.0.list(prefix)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        match self.0.put(key, bytes, when) {
+            Err(e) if e.name == "precondition-failed" && when == When::Absent && !key.starts_with("archive/") => {
+                let old = self.0.get(key)?.expect("it is there");
+                self.0.put(key, bytes, When::Is(&old.etag))
+            }
+            out => out,
+        }
+    }
+    fn delete(&self, key: &str) -> R<()> {
+        self.0.delete(key)
+    }
+}
 
 struct Life {
     header: Header,
@@ -65,7 +89,7 @@ fn life(name: &str, fork: bool, movers: usize) -> Life {
     }
 }
 
-fn open<'a>(l: &Life, s: &'a Memory) -> Result<Archiver<&'a Memory>, Refusal> {
+fn open<'a>(l: &Life, s: &'a Mirrored) -> Result<Archiver<&'a Mirrored>, Refusal> {
     let mut a = match &l.base {
         Some(base) => Archiver::open_based(s, "", base)?,
         None => Archiver::open(s, "", &l.header, l.root, l.kind.clone())?,
@@ -77,14 +101,14 @@ fn open<'a>(l: &Life, s: &'a Memory) -> Result<Archiver<&'a Memory>, Refusal> {
 trait Small {
     fn set_small(&mut self);
 }
-impl Small for Archiver<&Memory> {
+impl Small for Archiver<&Mirrored> {
     fn set_small(&mut self) {
         self.packer.set_target(8 << 10);
     }
 }
 
 /// Parts `from..` of `l`, until one closes an object when `one`: the next part's number.
-fn feed(a: &mut Archiver<&Memory>, l: &Life, from: usize, one: bool) -> Result<usize, Refusal> {
+fn feed(a: &mut Archiver<&Mirrored>, l: &Life, from: usize, one: bool) -> Result<usize, Refusal> {
     let before = a.writes().objects;
     for (n, p) in l.parts.iter().enumerate().skip(from) {
         a.push(n as u64, p.clone())?;
@@ -104,7 +128,7 @@ fn said<T>(r: &Result<T, Refusal>) -> String {
 }
 
 /// What a rebuild from the store alone gives.
-fn rebuilt(s: &Memory, old: &Life, new: &Life) -> String {
+fn rebuilt(s: &Mirrored, old: &Life, new: &Life) -> String {
     let f = match fetch(&s, "") {
         Ok(f) => f,
         Err(e) => return format!("fetch refuses, {}: {}", e.name, e.detail),
@@ -131,7 +155,7 @@ fn what_two_writers_of_one_archive_leave() {
         assert_eq!(old.parts[..old.common], new.parts[..new.common]);
         assert_ne!(old.parts[old.common], new.parts[new.common]);
         for order in ["the old one closes an object after the new one opened", "the old one closes an object before the new one opens", "the new one closes first"] {
-            let s = Memory::default();
+            let s = Mirrored(Memory::default());
             let mut a = open(&old, &s).unwrap();
             // The common parts are in it, whole objects and the start of the next.
             let mut at = 0;
