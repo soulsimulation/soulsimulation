@@ -5093,9 +5093,12 @@ impl Engine {
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
-                // #9493: the last one's leave waits the same way while where its load may land is not known, or no place
-                // near can take it: the load is never left up with nobody.
-                if self.landing_owed(c, &tree, activity, a.body, None, now) {
+                // #9493: the last one's leave waits the same way while where its load may land is not known, or a body
+                // stands in the way of every place (one kept since a restart has no sample, so `in_way` misses it).
+                // Where the landing's guard refused them all, the load is left where it is held, as before (#7408).
+                let judged_out =
+                    self.landing_refused(activity) && self.no_ground.contains(&activity);
+                if !judged_out && self.landing_owed(c, &tree, activity, a.body, None, now) {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     self.leave_waits.insert(a.id, request);
                     self.say_owed(&mut tree, activity, now);
@@ -6836,9 +6839,7 @@ impl Engine {
         if !member || side_goes_on(carry, body).is_some() {
             return BTreeSet::new();
         }
-        // #9493: one found held at a restart has no sample of its own: it is judged from where it was found.
-        let found = self.kept.get(&activity).and_then(|k| k.1);
-        self.release_onto(c, tree, carry, found.map(|h| h.0), now)
+        self.release_onto(c, tree, carry, None, now)
     }
 
     /// The bodies outside `carry`'s crew standing where breaking it off now would rest its load (#7250, #7259): lowered
