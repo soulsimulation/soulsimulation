@@ -67,8 +67,9 @@ from the template:
   context a Soul sees for absent, distant and nearby objects), known limits.
 - **Docs touched**, and the **changelog**.
 
-The required minimum is the issue link, a one-line summary and the CI run link, which the author adds; everything
-else here is a fuller journal entry, welcome and advisory ([PR body](agent-workflow.md#pr-body)).
+The required minimum is the issue link, a one-line summary and the CI run link, which the author adds. The
+evidence for each acceptance criterion is asked for too ([AGENTS.md](../../AGENTS.md)), but no check stops a merge over
+it; everything else here is a fuller journal entry, welcome and advisory ([PR body](agent-workflow.md#pr-body)).
 `node tools/proof/acceptance.mjs check` reports the checklist and `proof.json` locally. The `journal` skill walks an
 agent through one milestone; the `epic` skill runs a bounded tranche with review stops only when requested. Add a
 fragment in
@@ -87,7 +88,7 @@ walks and the full gate stay with the release. Launcher test files take free por
 `tools/lib/test-port.ts`, so they can run beside other jobs and local processes on one host.
 `proof-ok` always passes and posts nothing ([PR body](agent-workflow.md#pr-body)): `node tools/proof/tier.mjs` prints
 the tier, and the reviewer checks the proof against it. No review comes by itself: the `claude-review` workflow is
-switched off in the repository's settings. An independent reviewer reads every PR under the same
+switched off in the repository's settings. An independent reviewer must read every PR under the same
 [review contract and required checks](agent-workflow.md#review), including whether the evidence supports each
 acceptance claim, with its source, reviewer and findings recorded explicitly. `@claude` in a PR review answers
 follow-ups, and the author answers each comment with a fix or a reason. Every engine-core change, consequential scope or contract change,

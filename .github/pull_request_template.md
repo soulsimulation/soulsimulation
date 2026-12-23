@@ -1,9 +1,10 @@
 <!--
 Required (docs/process/agent-workflow.md#pr-body): the issue link, a one-line summary (the first two lines below) and a
-link to the `ci` run, which you add yourself. Then the evidence for each acceptance criterion; the headings below are
-the usual way to give it. `proof-ok` always passes and reads none of this: the reviewer does. T3 and T4 still wait for
-their sign-off. `node tools/proof/acceptance.mjs check --body <file>` gives advice on the text. No check reads it for
-device details (paths, hosts, addresses), so run `node tools/proof/publication.mjs <file>` on it before you post it.
+link to the `ci` run, which you add yourself. Also asked for (AGENTS.md): the evidence for each acceptance criterion; the
+headings below are the usual way to give it. No check stops a merge over it: `proof-ok` always passes and reads none of
+this, the reviewer does. T3 and T4 still wait for their sign-off. `node tools/proof/acceptance.mjs check --body <file>`
+gives advice on the text. No check on GitHub reads it for device details (paths, hosts, addresses), so run
+`node tools/proof/publication.mjs <file>` on it before you post it.
 How to fill the rest: .claude/skills/journal/SKILL.md. Clips and images are links (tools/proof/upload.mjs), never
 files in the tree.
 -->
