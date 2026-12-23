@@ -4,12 +4,12 @@ import * as THREE from 'three';
 import { airLight, AIR_LIGHT_GLSL, VOLUME_GLSL, volumeUniforms } from './air-light.ts';
 
 /** Metres: the side of the cube. A speck that leaves it on one side comes back on the other, where it is faded out. */
-const CUBE = 26;
+const CUBE = 13;
 const VERT = /* glsl */`
 ${AIR_LIGHT_GLSL}
 ${VOLUME_GLSL}
 attribute float aSpeck; // 0..1: its size, its pace
-uniform float uDustTime, uDustScale; uniform vec2 uDustLight; uniform vec3 uDustTint, uDustMin, uDustMax;
+uniform float uDustTime, uDustScale; uniform vec2 uDustLight; uniform vec3 uDustTint;
 varying vec3 vLight;
 void main() {
 	float t = uDustTime * ( 0.6 + 0.8 * aSpeck ), turn = aSpeck * 40.0;
@@ -17,15 +17,15 @@ void main() {
 	vec3 at = cameraPosition + mod( home - cameraPosition, ${CUBE.toFixed(1)} ) - ${(CUBE / 2).toFixed(1)}, off = at - cameraPosition;
 	float away = length( off );
 	vec3 light = vec3( 0.0 );
-	if ( all( greaterThan( at, uDustMin ) ) && all( lessThan( at, uDustMax ) ) && away < ${(CUBE / 2).toFixed(1)} ) {
-		float known; if ( uAirSun.r > 0.0 ) light += uAirSun * ( uDustLight.x * airSunAt( at, known ) * known * ( 0.25 + 0.75 * airTowardsSun( off / away ) ) );
+	if ( all( greaterThan( at, uAirMin ) ) && all( lessThan( at, uAirMax ) ) && away < ${(CUBE / 2).toFixed(1)} ) {
+		float known; if ( uAirSun.r > 0.0 ) light += uAirSun * ( uDustLight.x * airSunAt( at, known ) * known * airTowardsSun( off / away ) );
 		if ( uVolumeLight.r > 0.0 ) light += uVolumeLight * ( uDustLight.y * airLampsAt( ( at - uVolumeMin ) / uVolumeSize ) );
 	}
-	float px = ( 0.012 + 0.024 * aSpeck * aSpeck ) * uDustScale / max( away, 0.01 ); // across, in pixels
+	float px = ( 0.007 + 0.021 * aSpeck * aSpeck * aSpeck ) * uDustScale / max( away, 0.01 ); // across, in pixels
 	// one smaller than two pixels is drawn that large and that much fainter: it never blinks on its way over the grid
-	vLight = light * uDustTint * min( 1.0, px * px / 4.0 ) * smoothstep( 0.6, 2.0, away ) * smoothstep( ${(CUBE / 2).toFixed(1)}, ${(CUBE * 0.3).toFixed(1)}, away );
+	vLight = light * uDustTint * min( 1.0, px * px / 4.0 ) * smoothstep( 0.5, 1.2, away ) * smoothstep( ${(CUBE / 2).toFixed(1)}, ${(CUBE * 0.25).toFixed(1)}, away );
 	gl_Position = vLight.r > 0.004 ? projectionMatrix * viewMatrix * vec4( at, 1.0 ) : vec4( 0.0, 0.0, 2.0, 1.0 );
-	gl_PointSize = clamp( px, 2.0, 9.0 ) + 1.0;
+	gl_PointSize = clamp( px, 2.0, 24.0 ) + 1.0;
 }`;
 const FRAG = /* glsl */`
 varying vec3 vLight;
@@ -36,7 +36,7 @@ void main() {
 
 export class AirDust {
   private points: THREE.Points | null = null;
-  readonly own = { uDustTime: { value: 0 }, uDustScale: { value: 1000 }, uDustLight: { value: new THREE.Vector2() }, uDustTint: { value: new THREE.Color() }, uDustMin: { value: new THREE.Vector3() }, uDustMax: { value: new THREE.Vector3() }, uAirClose: { value: 0.05 } };
+  readonly own = { uDustTime: { value: 0 }, uDustScale: { value: 1000 }, uDustLight: { value: new THREE.Vector2() }, uDustTint: { value: new THREE.Color() }, uAirClose: { value: 0.05 } };
   private readonly scene: THREE.Scene;
   private count = 0;
   constructor(scene: THREE.Scene) { this.scene = scene; }

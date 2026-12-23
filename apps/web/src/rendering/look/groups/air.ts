@@ -14,23 +14,27 @@ export const air = {
   tint: '#ffffff',
   /** Sunbeams: the share of the sun's light that 100 m of lit air send to an eye looking into the sun; 0: none. */
   beams: 0,
-  /** What is left of that looking across the sun or away from it, 0 to 1. */
-  aside: 0.3,
+  /** What is left of that looking across the sun, 0 to 1. With the sun behind there is none. */
+  aside: 0.15,
   /** How fast it falls from the one to the other: 0 evenly, towards 1 only close to the sun. */
   forward: 0.6,
   /** A beam is light between shade: this much of it is left in open light, with no shade within `shelter` metres. */
   open: 0.15,
   shelter: 14,
   /** How clearly shade cuts into it: 1 as it is, more: a ray with a little shade in it is a good deal darker. */
-  crisp: 3,
+  crisp: 5,
+  /** The same looking across the sun, where the air should show as beams and not as a veil. */
+  shaft: 8,
+  /** Metres before the eye that stay clear there: what is near keeps its darks. */
+  clear: 15,
   /** Metres into the air by which a third of it is left: with all of a long view added up, beams melt into a veil. */
   through: 50,
   /** Metres above the ground at which a third of the dust in the air is left. */
   height: 60,
   /** Glow in the air around the light volume's lamps: the share of their light that 100 m of air send on; 0: none. */
   glow: 0,
-  /** Air lit less than this (1/m², as the volume counts) hardly glows, so it stays dark between lamps. */
-  glowFrom: 0.2,
+  /** Air lit less than this (1/m², as the volume counts) does not glow, so it stays dark between lamps. */
+  glowFrom: 0.3,
   /** Specks of dust around the eye, within `subjects.box` where the record has one; 0: none. */
   specks: 0,
   /** How bright they are in the sun and in lamp light. */
@@ -39,10 +43,10 @@ export const air = {
   /** Distance: metres (after `hazeFrom`) at which things on the ground have taken two thirds of the sky's colour; 0: none. */
   haze: 0,
   hazeFrom: 60,
-  /** That air is thickest at the ground: metres up at which a third of it is left, so a far hill loses its foot first. */
-  hazeHeight: 100,
+  /** That air is thickest at the ground: metres up at which a third of it is left, so a hill loses its foot first. */
+  hazeHeight: 800,
   /** The most of the sky's colour that anything takes, however far: a range on the horizon keeps some of its own. */
-  hazeMost: 0.75,
+  hazeMost: 0.45,
   /** What the pass costs: samples along a ray, and rows of its map (never more than half the picture's). */
   steps: 16,
   rows: 540,
@@ -58,16 +62,16 @@ registerLookPass({
   start: ({ uniforms }) => {
     const none = { uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) } };
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
-    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 } });
-    blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirTint: { value: new THREE.Color() } });
+    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 } });
+    blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirTint: { value: new THREE.Color() } });
     return () => { march?.dispose(); blur?.dispose(); march = blur = null; };
   },
-  draw: ({ record: { air: k }, light, height, map, fill }) => {
+  draw: ({ record: { air: k, subjects: { box } }, light, height, map, fill }) => {
     if (!march || !blur) return null;
-    const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
+    const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
-    march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp;
+    march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp;
     const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), to = map('air', scale);
     fill(march, rough);
     blur.uniforms.tAir.value = rough.texture; (blur.uniforms.uAirSize.value as THREE.Vector2).set(rough.width, rough.height);
@@ -86,11 +90,10 @@ registerLookFrame({
     dust.resize(tier === 'full' ? k.specks : 0);
     if (!k.specks || tier !== 'full') return;
     const u = dust.own, lamps = volumeUniforms();
-    dust.show(readAirLight(light, k) || (!!lamps?.uVolume.value && lamps.uVolumeLight.value.r > 0));
+    dust.show(readAirLight(light, k, box) || (!!lamps?.uVolume.value && lamps.uVolumeLight.value.r > 0));
     u.uDustTime.value = dustTime(seconds, shot, still?.matches ?? false);
     u.uDustScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
-    u.uDustLight.value.set(k.speckSun, k.speckLamp); u.uDustTint.value.set(k.tint); u.uAirClose.value = k.glowFrom;
-    if (box) { u.uDustMin.value.set(box[0], box[1], box[2]); u.uDustMax.value.set(box[3], box[4], box[5]); } else { u.uDustMin.value.setScalar(-1e9); u.uDustMax.value.setScalar(1e9); }
+    u.uDustLight.value.set(k.speckSun, k.speckLamp); u.uDustTint.value.set(k.tint); u.uAirClose.value = k.glowFrom * 0.3;
   },
 });
 
