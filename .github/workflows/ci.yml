@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sha: ['5273d9e3da', 'e31fd2589f', 'c33b39c902', '56687740af', '7159bf7168', 'd9d4d94fc1', 'be043f1364', '89cc31a4ba', '8a1eec3196']
+        sha: ['fd6f465bb9', '024e43c2f1', 'f68765c10d', 'd1f20964c6', 'd0bb7493fa']
     # The pinned `soul` client's download, as smoke's (#7312).
     env:
       GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
@@ -83,6 +83,7 @@ jobs:
         env:
           BRAIN_MODE: fake
         run: |
+          (n=0; while sleep 60; do n=$((n+1)); for f in $(find "$RUNNER_TEMP" /tmp .local -path '*/world/health.json' -mmin -1 2>/dev/null | head -1); do jq -c --arg n $n '{minute:$n}+.' "$f"; done; done > "$RUNNER_TEMP/health.jsonl") &
           node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 14 --warm 8 --restart 0 \
             --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity || echo "its verdict: over"
           grep '"name":"world' "$RUNNER_TEMP/memory-flat/samples.jsonl" | jq -r '"WORLD ${{ matrix.sha }} \(.m) \(.mb)"'
@@ -94,6 +95,7 @@ jobs:
             ${{ runner.temp }}/memory-flat/samples.jsonl
             ${{ runner.temp }}/memory-flat/clients.jsonl
             ${{ runner.temp }}/memory-flat/run.log
+            ${{ runner.temp }}/health.jsonl
           if-no-files-found: warn
           retention-days: 14
 
