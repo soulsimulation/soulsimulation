@@ -79,6 +79,9 @@ pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String 
     }
 }
 
+/// What a `no-room` refusal says to do.
+const MAKE_ROOM: &str = "make room in it, or give it to one that has room";
+
 /// What a `no-room` refusal says: the thing and the amount the act itself names (`"room"` names none). Never the room
 /// the thing has left, which with its most is the amount it holds, nor the amount as cut down to what its source has:
 /// one who may be told either field reads it there.
@@ -730,10 +733,7 @@ pub(super) fn out_of_hands(
     if asked > room && !leave {
         return refuse(
             "no-room",
-            format!(
-                "{}; next: make room in it, or give it to one that has room",
-                no_room(node, &amount)
-            ),
+            format!("{}; next: {MAKE_ROOM}", no_room(node, &amount)),
         );
     }
     let moved = asked.min(room);
@@ -777,6 +777,22 @@ impl Cx<'_> {
         let before =
             || self.kinds.contains_key(&self.node) && self.view.tree.handle(self.node).is_none();
         self.view.removed(self.node) || before()
+    }
+
+    /// Whether what refuses effect `e` now may pass by itself (#9940): an amount moved into a timed field, whose room
+    /// comes and goes with time.
+    pub fn changes_by_itself(&self, e: &Bound) -> bool {
+        let Bound::Transfer {
+            field,
+            into,
+            into_field,
+            ..
+        } = e
+        else {
+            return false;
+        };
+        self.lands(self.of(*into), into_field.as_ref().unwrap_or(field))
+            .is_ok_and(|l| l.per_s.is_some_and(|p| p != 0))
     }
 
     /// Whether effect `e` writes on the run's own thing, or takes from it or puts into it.
@@ -977,12 +993,15 @@ impl Cx<'_> {
                 Some(on) => Err(hands_on_load(self.body, on)),
                 None if free.is_empty() => refuse(
                     "hands-full",
-                    format!("{} has no free hand", show(self.body)),
+                    format!(
+                        "{} has no free hand; next: put down what you hold, then ask again",
+                        show(self.body)
+                    ),
                 ),
                 None => refuse(
                     "hands-full",
                     format!(
-                        "{} has {} free of {need} needed",
+                        "{} has {} free of {need} needed; next: put down what you hold, then ask again",
                         show(self.body),
                         free.len()
                     ),
@@ -1200,7 +1219,10 @@ impl Cx<'_> {
                     Amount::Room => room.min(above),
                 };
                 if moved > room {
-                    return refuse("no-room", no_room(into, amount));
+                    return refuse(
+                        "no-room",
+                        format!("{}; next: {MAKE_ROOM}", no_room(into, amount)),
+                    );
                 }
                 // Nothing to move (an ask of 0, as a caddy's blend of no mint, or a source at its least, as a caddy's
                 // recover of an empty mint well) is never refused, as the reference never refuses it: both fields are
@@ -1656,7 +1678,7 @@ pub(crate) fn takes_there(
         return refuse(
             "solid-into-slot",
             format!(
-                "{} has solids and slot {slot} of {} is fixed ground: set it down instead, where it is judged",
+                "{} has solids and slot {slot} of {} is fixed ground, where nothing judges it; next: set it down instead",
                 show(thing),
                 show(into)
             ),

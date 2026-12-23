@@ -57,7 +57,7 @@ refused). Every call is an audit row.
 | `create-world --name <n> --template <t> (--owner <account> \| --owner-of <slug>) [--slug] [--unlisted]` | A world born owned by an existing account |
 | `set-unlisted --slug <s> --unlisted true\|false` | Hide from or show in the public list (still served at its URL) |
 | `set-claimable --slug <s> --claimable false` | A world without a god that nobody may claim |
-| `archive-world --slug <s> [--reason]` / `list-archive` / `restore-world --id <id>` | Stop and move a world to `<data>/archive/`, or put it back; nothing is deleted |
+| `archive-world --slug <s> [--reason]` / `list-archive` / `restore-world --id <id>` | Stop and move a world to `<data>/archive/`, or put it back; nothing is deleted. `unreadable: true` in the list: its record (`archived.json`) can't be read, and its data and name are kept |
 
 All take `--port <port>` and `--base /`.
 
