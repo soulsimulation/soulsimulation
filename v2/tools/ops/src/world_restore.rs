@@ -332,7 +332,7 @@ fn restore(args: &[String]) -> R<()> {
                 "restore-support-mismatch",
                 format!(
                     "the support in {} is not the one this world was made with ({why}), and the bucket holds no \
-                     support of the world's own: nothing is restored; the directory pins build {}",
+                     support of the world's own that fits: nothing is restored; the directory pins build {}",
                     f.display(),
                     pinned
                 ),

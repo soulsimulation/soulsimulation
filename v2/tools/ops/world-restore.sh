@@ -124,7 +124,7 @@ OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" ${FROM[@]+"${FROM[@]}"} --s
     USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
     [ -z "$PINNED" ] || [ "$PINNED" = "$USED" ] ||
       die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
-    die "the $TEMPLATE in $TEMPLATES is not the one $SLUG was made from, and the bucket holds no support of its own: nothing is restored. Give its support by hand: a fork of $TEMPLATE as its release made it, by that release's worldd (worldd fork --from <template>/ckpt --template <template> --to <folder> --through $CREATOR --scope $LINEAGE), then --instance $INSTANCE --support <folder>"
+    die "the $TEMPLATE in $TEMPLATES is not the one $SLUG was made from, and the bucket holds no support of its own that fits: nothing is restored. Give its support by hand: a fork of $TEMPLATE as its release made it, by that release's worldd (worldd fork --from <template>/ckpt --template <template> --to <folder> --through $CREATOR --scope $LINEAGE), then --instance $INSTANCE --support <folder>"
   fi
   die "ops world-restore refused"
 }

@@ -73,6 +73,8 @@ enough) and claims nothing:
    So an imported world (Eden) needs nothing from the lost machine: run `ops world-restore <instance> --to <scratch>`
    once with no `--from` to get its `facts.json` from the bucket, seed those facts on its build as the release's
    reseed does (`worldd seed --facts <scratch>/facts.json ...`) for the support, and restore with it.
+   That first run also writes the support the world last shipped, when the bucket holds one, and checks nothing of it
+   (only a fork's start checks its `boot`): the seed, given with `--support`, is the one to restore with.
 
 **Who claims is decided by how the folder is started.** `worldd serve --dir <folder>` with no store is a drill copy: it
 claims nothing, ships nothing, and production's world is untouched. Started by its unit with the store, it takes the
