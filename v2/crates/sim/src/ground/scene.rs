@@ -1149,7 +1149,7 @@ impl Xform {
     }
 }
 
-fn kind_of(tree: &Tree, h: Handle) -> String {
+pub(super) fn kind_of(tree: &Tree, h: Handle) -> String {
     tree.node(h)
         .map(|n| plain(n.kind().as_str()).to_owned())
         .unwrap_or_default()

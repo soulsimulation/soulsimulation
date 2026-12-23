@@ -3044,6 +3044,46 @@ fn crate_on(t: &Town, node: Id, floor: Id, (x, z, h): (i64, i64, i64)) -> Part {
     part_on(t, floor, vec![change])
 }
 
+/// A crate on one thing's floor beside another's treads. A platform 300 mm up has treads along its edges; a floor of
+/// 150 mm, no higher than those treads, stands 100 mm from it, and the tread along the edge they face runs onto it. A
+/// crate set on that floor beside the edge stands where the tread lies, so the tread is cut back there, and comes back
+/// once it is gone. The edit is of the low floor alone, but the treads are the other's, on the open ground.
+#[test]
+fn a_crate_on_a_floor_beside_anothers_treads_cuts_them_back_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let (kind, _, _) = building_kinds(&t);
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    let p = platform(&t, &kind, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    let beside = Vec3::new(at.x + (2000 + 100 + 2000) * 1000, 0, at.z);
+    let p = low_platform(&t, beside, (2000, 2000), 150, 210);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 40);
+    assert!(d.is_empty(), "the two placed: equals the whole: {d:?}");
+    let tall = new_id(&t, 201);
+    let before = treads(&t, tall, 300_000);
+    let crate_ = new_id(&t, 400);
+    let p = crate_on(&t, crate_, new_id(&t, 211), (-1500, 0, 400));
+    let (whole, why, _) = apply(&mut t, &p);
+    println!("a crate set beside treads: whole {whole} ({why:?})");
+    assert_ne!(treads(&t, tall, 300_000), before, "a tread is cut back");
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    assert_eq!(treads(&t, tall, 300_000), before, "and comes back");
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the crate set: equals the whole: {set:?}; taken: {taken:?}"
+    );
+}
+
 /// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
 /// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
 /// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor
@@ -3200,33 +3240,39 @@ fn flights_joined(t: &Town) -> usize {
         .count()
 }
 
-/// `d` ([`differences`] of `t` and the whole `w`) without what #9451 is: of `flights`, things whose one flight starts on
-/// the open ground, one that lands on nothing has no link's end there, so it is not read again when the ground at its
-/// foot changes, and is kept with the foot it had. Only that thing's own record may differ, and only where its flight
-/// lands on nothing in the whole build too: a flight that can be climbed differs in full.
-fn but_unread_feet(t: &mut Town, w: &mut Town, d: Vec<String>, flights: &[Id]) -> Vec<String> {
-    let mut out = d;
-    for size in std::iter::once(Size::Standard).chain(CLASSES) {
-        let (a, b) = (class_of(t, size), class_of(w, size));
-        let nowhere: BTreeSet<Id> = b
-            .buildings
-            .iter()
-            .filter(|b| flights.contains(&b.thing))
-            .filter(|b| b.links.iter().all(|l| l.ends.iter().all(Option::is_none)))
-            .map(|b| b.thing)
-            .collect();
-        let reach = |c: &Class<'_>| {
-            let mut r = (*c.basis.reach).clone();
-            r.retain(|id, _| !nowhere.contains(id));
-            r
-        };
-        let same_reach = reach(&a) == reach(&b);
-        out.retain(|d| {
-            let own = |id: &Id| *d == format!("{size:?}: building {id:?}");
-            !(nowhere.iter().any(own) || same_reach && *d == format!("{size:?}: reach"))
-        });
-    }
-    out
+/// #9451: a flight whose foot is on the open ground and whose top lands on nothing stands on the ground as it is: a
+/// hill made at its foot, and taken away again, leaves the town a whole build leaves.
+#[test]
+fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+    let p = with_way(&t, p, 200, 0, (0, 0, 1500, 900), (true, false));
+    apply(&mut t, &p);
+    let flight = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
+        format!("{:?}", b.expect("the flight's thing").loose)
+    };
+    let before = flight(&t);
+    let (_, rows) = tile_rows(&t);
+    let (p, _) = landform(&t, 300, (x + 6, z + 6), 4, 1_500, None);
+    apply(&mut t, &p);
+    assert_ne!(flight(&t), before, "its foot is on the hill");
+    let mut w = whole_of(&t);
+    let made = differences(&mut t, &mut w, 40);
+    let p = unlandform(&t, new_id(&t, 300), rows);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert!(
+        made.is_empty() && taken.is_empty(),
+        "the hill made: equals the whole: {made:?}; taken away: {taken:?}"
+    );
 }
 
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
@@ -3238,8 +3284,8 @@ fn but_unread_feet(t: &mut Town, w: &mut Town, d: Vec<String>, flights: &[Id]) -
 /// class: its joins, what the next edit reads, and 40 routes.
 ///
 /// Every other seed draws raised floors instead, with flights of stairs from one's floor up to another's and from the
-/// open ground onto one, and posts set on the ground between them. Two things differ from a whole build on their own
-/// account (#9451) and are left out: no crate is set on a raised floor, and see [`but_unread_feet`].
+/// open ground onto one, and posts set on the ground between them (#9451: a crate on one's floor cuts back the treads
+/// of the floor beside it, and a flight that lands on nothing has its foot on the ground all the same).
 /// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
 #[test]
 fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
@@ -3267,9 +3313,8 @@ fn random_edits(seed: u64) {
     let edits = number("RANDOM_EDITS", 40);
     let mut seed = number("RANDOM_SEED", seed);
     // An even seed draws floors a stride up at most, with crates on them; an odd one higher floors, which have treads,
-    // with flights and posts, without crates (or with `RANDOM_CRATES=1`).
+    // with flights and posts, and crates too.
     let tall = !seed.is_multiple_of(2);
-    let crated = !tall || number("RANDOM_CRATES", 0) == 1;
     let mut draw = move |n: i64| {
         seed = seed
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -3333,8 +3378,6 @@ fn random_edits(seed: u64) {
     let (mut begun, mut stopped, mut local, mut whole_builds) = (0, 0, 0, 0);
     // Edits after which another number of flights lands on another thing's floor.
     let mut flights = 0;
-    // Edits after which a flight that lands on nothing is kept with the foot it had (#9451).
-    let mut unread = 0;
     for n in 0..edits {
         let k = draw(slots) as usize;
         let (flight, post) = (
@@ -3417,7 +3460,7 @@ fn random_edits(seed: u64) {
                 there[k] = Some(spec);
                 ("placed", place(&t, k, spec), Box::new(|t| take(t, k)))
             }
-            (1..=4, Some(s)) if crated && k < PLATFORMS => match had {
+            (1..=4, Some(s)) if k < PLATFORMS => match had {
                 Some(c) => {
                     loaded[k] = None;
                     ("unloaded", unload(&t, k), Box::new(move |t| load(t, k, c)))
@@ -3473,12 +3516,6 @@ fn random_edits(seed: u64) {
             stopped += usize::from(before.iter().any(|j| !after.contains(j)));
             let mut w = whole_of(&t);
             let d = differences(&mut t, &mut w, 40);
-            let feet: Vec<Id> = (PLATFORMS..PLATFORMS + FLIGHTS)
-                .map(|k| node(&t, k))
-                .collect();
-            let all = d.len();
-            let d = but_unread_feet(&mut t, &mut w, d, &feet);
-            unread += usize::from(d.len() < all);
             assert!(
                 d.is_empty(),
                 "edit {n} ({what} {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}, crates {loaded:?}"
@@ -3491,11 +3528,11 @@ fn random_edits(seed: u64) {
         }
     }
     println!(
-        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}; a foot not read again after {unread}"
+        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}"
     );
     assert!(local > whole_builds, "most are cut alone");
     assert!(
-        by_crate > 0 || !crated || edits < 200,
+        by_crate > 0 || edits < 200,
         "a crate begins or stops a neighbour's step"
     );
     assert!(

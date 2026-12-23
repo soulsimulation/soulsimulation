@@ -658,6 +658,9 @@ const ENDS_REACH: i64 = (crate::links::APRON_MAX + 100 + END_ON_EDGE + 60) * 100
 /// The box, in the open ground's frame (µm), of the links of `b` with an end on the open ground `ground`, their ends
 /// and lines, grown by [`ENDS_REACH`] and `radius` (mm): where a change of the tops can move one of those ends. None
 /// when no link of it has an end there.
+///
+/// A flight from the open ground that lands on nothing has no end recorded, yet its foot stands there (#9451): one kept
+/// loose counts with its foot and its line, and for one with no room on it, whose line is not kept, the whole reach.
 fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
     let mut out: Option<[i64; 4]> = None;
     let mut add = |p: Vec3| {
@@ -684,6 +687,26 @@ fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
                 add(w);
             }
         }
+    }
+    for s in b.loose.iter().filter(|s| s.end.floor == ground) {
+        add(s.end.a);
+        add(s.end.b);
+        for p in s.stair.iter().flat_map(|t| &t.line) {
+            if let Ok(w) = b.place.point(*p) {
+                add(w);
+            }
+        }
+    }
+    let nowhere = |l: &crate::links::Link| {
+        matches!(l.kind, Kind::Stairs | Kind::Ramp | Kind::Ladder)
+            && l.ends.iter().all(Option::is_none)
+            && !b.loose.iter().any(|s| s.link == l.id)
+    };
+    if b.links.iter().any(nowhere)
+        && let Some(r) = reach(b)
+    {
+        add(Vec3::new(r[0], 0, r[1]));
+        add(Vec3::new(r[2], 0, r[3]));
     }
     let grow = ENDS_REACH + radius * 1000;
     out.map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
@@ -1765,6 +1788,8 @@ impl Town {
         let mut touched = BTreeSet::new();
         grounds(base, &ids, &mut touched);
         let kids = basis.index.children(base, &ids);
+        // How far what holds the change may reach, as it was and as it is (#9451).
+        let mut fills = basis.index.fills(base, &ids);
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
@@ -1774,6 +1799,17 @@ impl Town {
             .map_err(|e| format!("{}: {}", e.name, e.detail))?;
         grounds(base, &ids, &mut touched);
         ways = ways || part_ways(base);
+        // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
+        if !ways && !touched.contains(&ground) {
+            fills.extend(basis.index.fills(base, &ids));
+            let mut of = basis.index.children(base, &ids);
+            of.extend(kids.iter().copied());
+            if basis.index.seen_beside(base, &of, &fills) {
+                touched.insert(ground);
+            }
+        } else {
+            fills.extend(basis.index.fills(base, &ids));
+        }
         let mut versions = versions.clone();
         versions.bump(&touched);
         let (versions, base): (Versions, &Tree) = (versions, base);
@@ -1798,9 +1834,16 @@ impl Town {
                     .map(|&f| parent(base, f).or_else(|| parents.get(&f).copied()))
                     .collect();
                 let r = match things {
-                    Some(things) => {
-                        Town::recut(&kids, base, &cut_ids, terrain, basis, &things, &edge_scene)
-                    }
+                    Some(things) => Town::recut(
+                        &kids,
+                        &fills,
+                        base,
+                        &cut_ids,
+                        terrain,
+                        basis,
+                        &things,
+                        &edge_scene,
+                    ),
                     None => Err("a floor of no building"),
                 };
                 match r {
@@ -1945,8 +1988,10 @@ impl Town {
     /// with the basis as they leave it, and the buildings `things` (those whose floors the part touches, S13) read
     /// again on them; refused with why when the whole ground must be built (a change the index cannot cut alone, one
     /// that moves the open ground's edge, or a building that cannot be read alone).
+    #[allow(clippy::too_many_arguments)]
     fn recut(
         before: &BTreeSet<Id>,
+        fills: &[[i64; 4]],
         after: &Tree,
         ids: &[Id],
         terrain: bool,
@@ -1967,9 +2012,15 @@ impl Town {
                     .collect(),
             )
         };
-        let r = basis
-            .index
-            .recut(before, after, ids, basis.size.radius_mm(), terrain, &cut)?;
+        let r = basis.index.recut(
+            before,
+            fills,
+            after,
+            ids,
+            basis.size.radius_mm(),
+            terrain,
+            &cut,
+        )?;
         // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
         // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
         // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
