@@ -3934,8 +3934,8 @@ fn a_commit_that_fails_leaves_no_token_that_works() {
     let (secret, code) = ask(&p, "phone", None, false, T0);
     let grant = p.approve("acct_owner", &code, T0).expect("approved");
     // A row that points at nothing, which SQLite refuses only at the commit.
-    let sql = "PRAGMA foreign_keys = ON; CREATE TABLE nothing(id INTEGER PRIMARY KEY);
-        CREATE TABLE points(id INTEGER REFERENCES nothing(id) DEFERRABLE INITIALLY DEFERRED);
+    let sql = "PRAGMA foreign_keys = ON; CREATE TABLE absent(id INTEGER PRIMARY KEY);
+        CREATE TABLE points(id INTEGER REFERENCES absent(id) DEFERRABLE INITIALLY DEFERRED);
         CREATE TRIGGER at_the_commit AFTER INSERT ON pair_handed_v1 BEGIN INSERT INTO points VALUES (1); END;";
     p.db.lock().unwrap().execute_batch(sql).unwrap();
     let named = || -> Vec<String> {
