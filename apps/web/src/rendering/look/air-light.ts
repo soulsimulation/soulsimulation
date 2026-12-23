@@ -1,0 +1,135 @@
+/** Light that the air itself sends to the eye (#9944): sunbeams by day, a glow around lamps at night.
+ *
+ *  Both are read along the view: the sun through the page's own shadow maps, the lamps from the light volume (#9599), so a
+ *  thousand of them cost what one does. A ray takes few steps; its neighbours in a block of 4 by 4 take theirs in between,
+ *  and the blur over exactly such a block puts the 16 together: smooth, and without noise that could crawl.
+ *
+ *  A ray is followed only where there is something to read: from where it enters the shadow map's box (the volume's) to
+ *  where it leaves it or meets a surface. The light fades out towards the sides of that box, so its edge draws no line. */
+import * as THREE from 'three';
+import type { Daylight } from '../../daylight.ts';
+import type { LookRecord } from './record.ts';
+import { lookPatches } from './registry.ts';
+
+/** What the shaders below read; filled once a frame by `readAirLight`. */
+export const airLight = {
+  tAirSunStill: { value: null as THREE.Texture | null }, tAirSunMoving: { value: null as THREE.Texture | null },
+  uAirSunStill: { value: new THREE.Matrix4() }, uAirSunMoving: { value: new THREE.Matrix4() },
+  /** Towards the sun. */
+  uAirToSun: { value: new THREE.Vector3(0, 1, 0) },
+  /** The sun's colour times its strength on a white surface; 0 at night, and then no map is read. */
+  uAirSun: { value: new THREE.Color(0, 0, 0) },
+  /** x: how much stronger towards the sun than aside (Henyey and Greenstein's g), y: what is left aside, z: metres up at
+   *  which a third of the air's dust is left. */
+  uAirShape: { value: new THREE.Vector3(0.6, 0.1, 60) },
+};
+/** GLSL for a point of the air, in the world: how much sun gets there, and how it scatters towards the eye. */
+export const AIR_LIGHT_GLSL = /* glsl */`
+uniform highp sampler2DShadow tAirSunStill, tAirSunMoving;
+uniform mat4 uAirSunStill, uAirSunMoving; uniform vec3 uAirToSun, uAirSun, uAirShape;
+// 1 in the middle of a box of 0..1, 0 at its sides
+float airInside( vec3 at, vec3 soft ) { vec3 e = smoothstep( vec3( 0.0 ), soft, min( at, 1.0 - at ) ); return e.x * e.y * e.z; }
+// how much sun gets to a point, 0 to 1; known: how well the shadow maps know it, falling to 0 at the sides of their box
+float airSunAt( vec3 world, out float known ) {
+	vec3 a = ( uAirSunMoving * vec4( world, 1.0 ) ).xyz, b = ( uAirSunStill * vec4( world, 1.0 ) ).xyz;
+	known = airInside( a, vec3( 0.08, 0.08, 0.03 ) );
+	return known > 0.0 ? min( texture( tAirSunMoving, a ), texture( tAirSunStill, b ) ) : 0.0;
+}
+// 1 where something shades the spot that many metres next to this one (across the light). Both maps are read: which of them
+// holds a thing is the page's own affair, and one of them can be empty
+float airMetre( mat4 m ) { return length( vec3( m[ 0 ].x, m[ 1 ].x, m[ 2 ].x ) ); }
+float airShadeBeside( vec3 world, vec2 aside ) {
+	vec3 a = ( uAirSunMoving * vec4( world, 1.0 ) ).xyz, b = ( uAirSunStill * vec4( world, 1.0 ) ).xyz;
+	a.xy += aside * airMetre( uAirSunMoving ); b.xy += aside * airMetre( uAirSunStill );
+	return 1.0 - min( texture( tAirSunMoving, a ), texture( tAirSunStill, b ) );
+}
+float airTowardsSun( vec3 dir ) {
+	float g = uAirShape.x, k = ( 1.0 - g ) * ( 1.0 - g ) / ( 1.0 + g * g - 2.0 * g * dot( dir, uAirToSun ) );
+	return mix( uAirShape.y, 1.0, k * sqrt( k ) );
+}
+`;
+/** The two maps, their matrices and the sun, as this frame draws them. False: no sun or no shadow map. */
+export function readAirLight(light: Daylight, k: LookRecord['air']): boolean {
+  const u = airLight, { sun, baked } = light, map = sun.shadow.map?.depthTexture ?? null, still = baked?.shadow.map?.depthTexture ?? null;
+  u.uAirShape.value.set(k.forward, k.aside, k.height);
+  u.uAirToSun.value.copy(sun.position).sub(sun.target.position).normalize();
+  u.uAirSun.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
+  // the page keeps still things in a map of their own (SunShadowCache.ts); without it the one map holds everything
+  u.tAirSunMoving.value = map; u.tAirSunStill.value = still ?? map;
+  u.uAirSunMoving.value = sun.shadow.matrix; u.uAirSunStill.value = still ? baked!.shadow.matrix : sun.shadow.matrix;
+  if (map && sun.intensity > 0.01) return true;
+  u.uAirSun.value.setRGB(0, 0, 0);
+  return false;
+}
+/** The light volume's own uniforms (groups/volume.ts), shared by reference. */
+export const volumeUniforms = () => lookPatches().find((p) => p.id === 'volume')?.uniforms as undefined | {
+  uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } };
+export const VOLUME_GLSL = /* glsl */`
+uniform highp sampler3D uVolume; uniform vec3 uVolumeMin, uVolumeSize, uVolumeLight; uniform float uAirClose;
+// lamps' light at a point; where many weak ones add up between lamps, little of it is left: dark stays dark
+float airLampsAt( vec3 at ) { float w = textureLod( uVolume, at, 0.0 ).w; return w * w / ( w + uAirClose ); }
+`;
+
+/** Along each ray of a small map: r, how many metres of its air are lit by the sun; g, how many of those have shade beside
+ *  them; b, the lamps' light in its air; a, how many metres there are at all. Kept apart, for the blur has to come first. */
+export const MARCH_FRAG = /* glsl */`
+${AIR_LIGHT_GLSL}
+${VOLUME_GLSL}
+uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter;
+// where a ray is between 0 and 1 on all three axes
+vec2 airSpan( vec3 from, vec3 along, float far ) {
+	along = mix( along, vec3( 1e-6 ), vec3( lessThan( abs( along ), vec3( 1e-6 ) ) ) );
+	vec3 a = - from / along, b = ( 1.0 - from ) / along, near3 = min( a, b ), far3 = max( a, b );
+	return vec2( max( 0.0, max( near3.x, max( near3.y, near3.z ) ) ), min( far, min( far3.x, min( far3.y, far3.z ) ) ) );
+}
+void main() {
+	float depth = lookDepth( vUv );
+	vec3 view = lookView( vUv, depth ), eye = uLookToWorld[ 3 ].xyz, dir = normalize( mat3( uLookToWorld ) * view );
+	float far = lookIsSky( depth ) ? 1e4 : length( view );
+	// the 16 places of a 4 by 4 block, in an order that sets neighbours far apart
+	ivec2 cell = ivec2( mod( gl_FragCoord.xy, 4.0 ) );
+	float place = float( ( ( cell.x & 1 ) ^ ( cell.y & 1 ) ) * 8 + ( cell.y & 1 ) * 4 + ( ( cell.x >> 1 ) ^ ( cell.y >> 1 ) ) * 2 + ( cell.y >> 1 ) ), shift = ( place + 0.5 ) / 16.0;
+	vec4 sum = vec4( 0.0 );
+	if ( uAirBeams > 0.0 && uAirSun.r > 0.0 ) {
+		vec2 span = airSpan( ( uAirSunMoving * vec4( eye, 1.0 ) ).xyz, mat3( uAirSunMoving ) * dir, far );
+		span.y = min( span.y, span.x + 4.0 * uAirThrough );
+		float part = ( span.y - span.x ) / float( STEPS );
+		if ( part > 0.0 ) for ( int i = 0; i < STEPS; i ++ ) {
+			float way = ( float( i ) + shift ) * part, known; vec3 at = eye + dir * ( span.x + way );
+			float lit = airSunAt( at, known ), much = known * part * exp( - way / uAirThrough - max( at.y, 0.0 ) / uAirShape.z );
+			sum.ra += much * vec2( lit, 1.0 );
+			// one look aside a step, each step in another direction and at another distance; the same for all 16 rays of a
+			// block, or their steps would no longer lie evenly between one another and leave streaks
+			float turn = float( i ) * 2.3999632, out01 = sqrt( fract( float( i ) * 0.618034 + 0.5 ) );
+			if ( lit > 0.0 ) sum.g += much * lit * airShadeBeside( at, vec2( cos( turn ), sin( turn ) ) * out01 * uAirShelter );
+		}
+	}
+	if ( uAirGlow > 0.0 && uVolumeLight.r > 0.0 ) {
+		vec3 from = ( eye - uVolumeMin ) / uVolumeSize, along = dir / uVolumeSize;
+		vec2 span = airSpan( from, along, far );
+		float part = ( span.y - span.x ) / float( STEPS );
+		if ( part > 0.0 ) for ( int i = 0; i < STEPS; i ++ ) sum.b += part * airLampsAt( from + along * ( span.x + ( float( i ) + shift ) * part ) );
+	}
+	gl_FragColor = sum;
+}`;
+/** The mean of a 4 by 4 block, from texels about as far away (past an edge lies another length of air), then its light. A
+ *  ray with some shade in it counts for less than its share: a beam is seen by the shade beside it. */
+export const BLUR_FRAG = /* glsl */`
+${AIR_LIGHT_GLSL}
+uniform sampler2D tAir; uniform vec2 uAirSize; uniform vec3 uVolumeLight, uAirTint; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp;
+float airAway( vec2 uv ) { return min( - lookView( uv ).z, 600.0 ); }
+void main() {
+	float away = airAway( vUv ), weight = 0.0; vec4 sum = vec4( 0.0 );
+	for ( int j = - 2; j <= 1; j ++ ) for ( int i = - 2; i <= 1; i ++ ) {
+		vec2 uv = ( clamp( floor( vUv * uAirSize ) + vec2( i, j ), vec2( 0.0 ), uAirSize - 1.0 ) + 0.5 ) / uAirSize;
+		float w = 1.001 - smoothstep( 0.1, 0.35, abs( airAway( uv ) - away ) / away );
+		sum += texture2D( tAir, uv ) * w; weight += w;
+	}
+	sum /= weight;
+	vec3 light = uVolumeLight * ( uAirGlow * sum.b );
+	if ( sum.r > 1e-3 ) {
+		float beside = min( 1.0, 2.0 * sum.g / sum.r );
+		light += uAirSun * ( uAirBeams * airTowardsSun( normalize( mat3( uLookToWorld ) * lookView( vUv ) ) ) * sum.a * pow( min( 1.0, sum.r / sum.a ), uAirCrisp ) * mix( uAirOpen, 1.0, beside ) );
+	}
+	gl_FragColor = vec4( light * uAirTint, 1.0 );
+}`;

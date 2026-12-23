@@ -70,6 +70,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
 
     // air, #9944
+    air: { tint: '#ffe2c4', beams: 4, crisp: 5, open: 0.03, glow: 0.022, specks: 900, haze: 5000, hazeMost: 0.65 },
 
     // bounce, #9945
 
