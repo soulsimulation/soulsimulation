@@ -18,6 +18,7 @@ fn crew_guard_retains_every_exact_unsafe_finding() {
             thing: None,
             slot: None,
             place_unknown: false,
+            in_way: None,
         })
         .collect();
     let error = part_verdict(&findings).unwrap_err();

@@ -23,7 +23,7 @@ use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::tree::Tree;
-use replica::world_model::plain;
+use replica::world_model::{plain, show};
 use sim::edit::safety::{Known, Who, guard_on};
 use sim::ground::HUMAN_RADIUS;
 use sim::links::last_way::{KEPT, KeptWay, kept_ways};
@@ -330,7 +330,17 @@ fn an_edit_that_shuts_a_floors_last_way_is_refused_for_a_soul_up_there() {
         let part = moved(&t, sheet, standing(t.ground, to));
         let (tree, known) = (t.tree.frozen(), Known::of(&t));
         let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
-        let judged = |w: Who| guard.judge(&[w]).first().map(|u| u.name);
+        // One cut off is told what stands in its way.
+        if let [u] = guard.judge(std::slice::from_ref(&above)).as_slice() {
+            assert_eq!(u.in_way, Some(sheet), "{what}");
+            let said = format!("{} would stand in the only way out for Soul", show(sheet));
+            assert!(u.text().starts_with(&said), "{what}: {}", u.text());
+        }
+        let judged = |w: Who| {
+            let u = guard.judge(&[w]).pop()?;
+            assert_eq!(u.in_way.is_some(), Some(u.name) == cut, "{what}: {u:?}");
+            Some(u.name)
+        };
         assert_eq!([above, climbing].map(judged), want, "{what}");
         assert_eq!(judged(below), None, "{what}: a Soul on the ground");
     }
@@ -415,9 +425,11 @@ fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
         let part = moved(&t, post, standing(t.ground, to));
         let (tree, known) = (t.tree.frozen(), Known::of(&t));
         let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
-        let judged = guard.judge(&[above]).first().map(|u| u.name);
+        let judged = guard.judge(&[above]).pop();
         drop(known);
-        assert_eq!(judged, want, "{what}");
+        assert_eq!(judged.as_ref().map(|u| u.name), want, "{what}");
+        let by = judged.and_then(|u| u.in_way);
+        assert_eq!(by, want.map(|_| post), "{what}: what is in the way");
         // The flight kept once the edit is in is the one the case means.
         edit(&mut t, &part);
         let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
@@ -528,7 +540,12 @@ fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
         let part = moved(&t, thing, standing(t.ground, to));
         let (tree, known) = (t.tree.frozen(), Known::of(&t));
         let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
-        let judged = |w: Who| guard.judge(&[w]).first().map(|u| u.name);
+        let judged = |w: Who| {
+            let u = guard.judge(&[w]).pop()?;
+            let by = (Some(u.name) == cut).then_some(thing);
+            assert_eq!(u.in_way, by, "{what}: what is in the way");
+            Some(u.name)
+        };
         assert_eq!([above, climbing].map(judged), want, "{what}");
         drop(known);
         edit(&mut t, &part);

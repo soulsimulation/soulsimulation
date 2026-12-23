@@ -567,19 +567,14 @@ fn guarded(
         };
         unsafe_.extend(guard.judge(std::slice::from_ref(body)));
     }
-    if let Some(first) = unsafe_.first() {
-        let detail = unsafe_.iter().map(|u| u.text()).collect::<Vec<_>>();
-        return Err(refused(first.name, detail.join("\n")));
-    }
-    if let Some(o) = planned.overlaps.iter().find(|o| !o.joined_in(structure)) {
-        // A thing the edit places has no id until it commits: it is named by its op.
-        let new = |id: Id| planned.placed.get(&id).copied();
-        // The op that places one of the two, or else the first that moves one of them.
-        let ops = &planned.checked.edit.ops;
-        let pair = [o.thing, o.other];
-        let op = pair
-            .into_iter()
-            .find_map(new)
+    // A thing the edit places has no id until it commits: it is named by its op.
+    let new = |id: Id| planned.placed.get(&id).copied();
+    let named = |id: Id| new(id).map_or_else(|| show(id), |n| format!("the edit's place {n}"));
+    // The op that places one of `these`, or else the first that moves one of them.
+    let op_of = |these: &[Id]| {
+        let ops = &checked.edit.ops;
+        let placed = these.iter().find_map(|&id| new(id));
+        placed
             .and_then(|n| {
                 ops.iter().position(
                     |op| matches!(op, Op::Place { name, .. } | Op::Doorway { name, .. } if *name == n),
@@ -587,17 +582,25 @@ fn guarded(
             })
             .or_else(|| {
                 ops.iter().position(|op| match op {
-                    Op::Move { node: Ref::Node(id), .. } => pair.contains(id),
-                    Op::Move { node: Ref::New(n), .. } => pair.iter().any(|id| new(*id) == Some(*n)),
+                    Op::Move { node: Ref::Node(id), .. } => these.contains(id),
+                    Op::Move { node: Ref::New(n), .. } => these.iter().any(|id| new(*id) == Some(*n)),
                     _ => false,
                 })
-            });
+            })
+    };
+    if let Some(first) = unsafe_.first() {
+        let detail = unsafe_.iter().map(|u| u.text_as(named));
         return Err(Refused {
-            op,
+            op: first.in_way.and_then(|t| op_of(&[t])),
+            name: first.name,
+            detail: detail.collect::<Vec<_>>().join("\n"),
+        });
+    }
+    if let Some(o) = planned.overlaps.iter().find(|o| !o.joined_in(structure)) {
+        return Err(Refused {
+            op: op_of(&[o.thing, o.other]),
             name: safety::OVERLAPS,
-            detail: o.text_as(|id| {
-                new(id).map_or_else(|| show(id), |n| format!("the edit's place {n}"))
-            }),
+            detail: o.text_as(named),
         });
     }
     let names = names(checked, minter)?;

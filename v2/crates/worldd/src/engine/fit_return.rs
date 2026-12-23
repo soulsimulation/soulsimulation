@@ -1405,6 +1405,7 @@ mod tests {
             thing: None,
             slot: None,
             place_unknown: false,
+            in_way: None,
         };
         e.probe_answered(&first, Some(Err(vec![unsafe_exit])), None, 65_050_000);
         let start = e.activities.stream.len();

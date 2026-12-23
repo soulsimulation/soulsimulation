@@ -20676,6 +20676,7 @@ mod commit_verdict_tests {
             thing: None,
             slot: None,
             place_unknown: false,
+            in_way: None,
         }];
         assert!(
             !set_down_on_the_clock(&in_the_way),

@@ -77,6 +77,8 @@ async fn i9127_a_wall_across_the_one_flight_to_a_soul_is_refused_until_it_is_dow
     }
     let refused = (got.kind, got.reason.as_str());
     assert_eq!(refused, (2, "edit.would-cut-off"), "{got:?}");
+    let named = "the edit's place 1 would stand in the only way out for Soul";
+    assert!(got.detail.contains(named), "it names the wall: {got:?}");
     assert_eq!(listed(&w, false).await, None, "every crossing has room");
     hand.walk_to(w.ground, v3(x * M, 0, z * M));
     let down = socket_end(&mut hand.s);

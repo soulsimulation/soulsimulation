@@ -1574,6 +1574,7 @@ fn i9356_a_landing_refused_again_and_again_is_one_wait_said_once() {
         thing: None,
         slot: None,
         place_unknown: false,
+        in_way: None,
     };
     let start = e.activities.stream.len();
     let (mut sent, mut refused) = (0, 0);

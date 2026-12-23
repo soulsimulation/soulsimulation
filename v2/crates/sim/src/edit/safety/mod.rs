@@ -39,6 +39,8 @@
 //!   Soul already up there is not lost. A change that puts something there, or takes the other way, is judged with that
 //!   flight shut; one after which the way there has no more on it than before, by whichever flight, is judged as before.
 //!   So is a free place ([`Guard::stand_blocked`]): a floor with nobody on it may be shut off, one with a free place not.
+//!   A body cut off by a thing the change puts on such a flight or step is told which ([`Unsafe::in_way`]): it stands in
+//!   the only way out that was left.
 //! - **Seated, lying or held standing in a place** (#3280, #8000): a body in a slot is judged for what it uses, and
 //!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by its own rise: the world's rule
 //!   itself ([`crate::slots::find_rise`]: the step off, the climb down its holds, the climb out), asked of each side's
@@ -77,6 +79,7 @@ use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
+use crate::links::swept::no_room;
 use crate::links::{Building, Link};
 use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, SWIM, Spot, WADE};
 use crate::slots::{CLIMB_BOUND, Footing, Rise, find_rise, rise_bound};
@@ -149,6 +152,8 @@ struct Sides {
     /// The things whose origin lies within [`FREE_NEAR`] of a box the change newly stands (#8544): the ones whose free
     /// places' stand points are judged ([`Guard::stand_blocked`]).
     near: BTreeSet<Id>,
+    /// #9127: each crossing the change leaves no room on, with what it put there ([`put_in_way`]).
+    in_way: BTreeMap<Id, Id>,
 }
 
 /// The height a body on the open ground stands at, none on flat ground (`crate::walk::town::Basis::tops`).
@@ -523,18 +528,24 @@ pub fn guard_kept_classes(
     let g = known.ground;
     let mut after = before.frozen();
     let r = cut(&mut after, header, g, known.versions, &known.basis, part)?;
-    let side = |map: &Map, links: &BTreeMap<Id, &Link>, fresh: &Fresh| -> Result<Guard, String> {
+    let side = |size: Size,
+                map: &Map,
+                links: &BTreeMap<Id, &Link>,
+                fresh: &Fresh|
+     -> Result<Guard, String> {
         let a = map_after(g, &r.versions, map, links, fresh)?;
         let b = (map.clone(), known.basis.tops());
-        let sides = Sides::of((before, &after), part, header.zone, g, b, (a, r.tops()));
+        let trees = (before, &after);
+        let mut sides = Sides::of(trees, part, header.zone, g, b, (a, r.tops()));
+        sides.in_way = put_in_way(trees, part, g, &sides, links, size.radius_mm());
         Ok(Guard::of(before, part, Some(sides)))
     };
-    let standard = side(known.map, &known.links, &r.fresh)?;
+    let standard = side(Size::Standard, known.map, &known.links, &r.fresh)?;
     let sizes: BTreeSet<Size> = sizes.into_iter().filter(|&s| s != Size::Standard).collect();
     let mut classes = BTreeMap::new();
     for size in sizes {
         let guard = match (known.classes.get(&size), r.class(size)) {
-            (Some((map, links)), Some(fresh)) => side(map, links, fresh)?,
+            (Some((map, links)), Some(fresh)) => side(size, map, links, fresh)?,
             _ => guard_for(before, header, Some(g), part, size)?,
         };
         classes.insert(size, guard);
@@ -592,8 +603,50 @@ impl Sides {
             before: b,
             after: Side::of(a, a_tops),
             rises: Rises::default(),
+            in_way: BTreeMap::new(),
         }
     }
+}
+
+/// Each crossing the change `part` leaves no room on for a body of `radius` mm, with what it put there (#9127): of what
+/// it stands, moves or reshapes, the one a body on the crossing's line as it was (`links`) gets furthest into, then the
+/// least id. One shut as a better way went ([`LAST_NOW`]) has nothing new on it. Only words are made of it, never a
+/// verdict: what cannot be read is left out.
+fn put_in_way(
+    (before, after): (&Tree, &Tree),
+    part: &Part,
+    ground: Id,
+    sides: &Sides,
+    links: &BTreeMap<Id, &Link>,
+    radius: i64,
+) -> BTreeMap<Id, Id> {
+    let was_open = |id: &Id| matches!(sides.before.links.get(id), Some((None, _)));
+    let shut = sides.after.links.iter();
+    let mut shut = shut
+        .filter(|(id, (now, _))| *now == Some("link-no-room") && was_open(id))
+        .filter_map(|(id, _)| links.get(id).copied())
+        .peekable();
+    let Some(g) = after.handle(ground).filter(|_| shut.peek().is_some()) else {
+        return BTreeMap::new();
+    };
+    let ids: BTreeSet<Id> = crate::ground::changed_itself(before, part)
+        .into_iter()
+        .filter(|&id| id != ground)
+        .collect();
+    let boxes: Vec<(Id, Vec<Solid>)> = ids
+        .into_iter()
+        .filter_map(|id| Some((id, solids_under(after, after.handle(id)?, g).ok()?)))
+        .collect();
+    let named = |l: &Link| {
+        // Its line is in its building's frame, as one of its floors stands in it.
+        let of = [l.owner, l.nodes[0], l.nodes[1]];
+        let of = of.into_iter().find(|&n| n != ground)?;
+        let x = xform_to(after, after.handle(of)?, g).ok()?;
+        let line: Vec<Vec3> = l.line.iter().filter_map(|&p| x.point(p).ok()).collect();
+        let deep = |(id, s): &(Id, Vec<Solid>)| Some((no_room(&line, s, radius)?, Reverse(*id)));
+        boxes.iter().filter_map(deep).max().map(|(_, id)| id.0)
+    };
+    shut.filter_map(|l| Some((l.id, named(l)?))).collect()
 }
 
 /// #8844: what judges a body by where the world's seats hold it ([`Who::rise`]: its seat's point as the thing's entry
@@ -922,7 +975,35 @@ impl Guard {
     /// The verdict for `bodies` as they stand now: each body the change would leave unsafe, in the order given (see
     /// the module's notes). Empty: the change is safe for them.
     pub fn judge(&self, bodies: &[Who]) -> Vec<Unsafe> {
-        bodies.iter().filter_map(|w| self.one(w)).collect()
+        let one = |w: &Who| {
+            let mut u = self.one(w)?;
+            if u.name == CUTS_OFF {
+                u.in_way = self.in_way(&u, w);
+            }
+            Some(u)
+        };
+        bodies.iter().filter_map(one).collect()
+    }
+
+    /// What the change put in the way of `w`, a body it cuts off as `u` says (#9127): what stands on a crossing out of
+    /// where it is left, that led out before.
+    fn in_way(&self, u: &Unsafe, w: &Who) -> Option<Id> {
+        let s = self.sides.as_ref().filter(|s| !s.in_way.is_empty())?;
+        let part = |q: u32| s.after.parts[usize::from(w.has & ALL)][q as usize];
+        let left: BTreeSet<u32> = match w.crossing.and_then(|l| s.after.links.get(&l)) {
+            Some((_, ends)) => ends.iter().map(|&q| part(q)).collect(),
+            None => {
+                let spot = s.after.map.spot_near(u.node, u.at, REACH)?;
+                BTreeSet::from([part(spot.piece)])
+            }
+        };
+        let (_, by) = s.in_way.iter().find(|(l, _)| {
+            let out =
+                |(_, ends): &(_, Vec<u32>)| ends.iter().all(|&q| s.before.out_piece(q, w.has));
+            let here = |(_, ends): &(_, Vec<u32>)| ends.iter().any(|&q| left.contains(&part(q)));
+            s.before.links.get(*l).is_some_and(out) && s.after.links.get(*l).is_some_and(here)
+        })?;
+        Some(*by)
     }
 
     fn one(&self, w: &Who) -> Option<Unsafe> {
@@ -936,6 +1017,7 @@ impl Guard {
                 thing,
                 slot: None,
                 place_unknown: false,
+                in_way: None,
             })
         };
         if frame.slot.is_some() && self.touched.contains(&frame.node) {
@@ -970,6 +1052,7 @@ impl Guard {
                         thing: Some((frame.node, Use::In)),
                         slot: Some(slot),
                         place_unknown: false,
+                        in_way: None,
                     });
                 }
             } else if let Some(&(patch, p)) = s.places.get(&frame.node)
@@ -986,6 +1069,7 @@ impl Guard {
                         thing: None,
                         slot: None,
                         place_unknown: false,
+                        in_way: None,
                     });
                 }
             }
@@ -1016,6 +1100,7 @@ impl Guard {
                     thing: Some((frame.node, Use::In)),
                     slot: Some(slot),
                     place_unknown,
+                    in_way: None,
                 })
             };
             match on {
