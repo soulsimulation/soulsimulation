@@ -16,7 +16,7 @@ const until = async (p, name, re) => { for (let i = 0; i < 1800; i++) { const m 
 const stop = async (p, sig = 'SIGTERM') => { if (p.over) return; p.kill(sig); await Promise.race([p.gone, sleep(20_000)]); if (!p.over) p.kill('SIGKILL'); await p.gone; };
 
 cpSync(kinds, join(out, 'entries'), { recursive: true });
-execFileSync(join(old, 'worldd'), ['seed', '--facts', facts, '--dir', world, '--souls', '8', '--at', '0,0', '--entries', join(out, 'entries')], { stdio: ['ignore', 'ignore', 'inherit'] });
+execFileSync(join(old, 'worldd'), ['seed', '--facts', facts, '--dir', world, '--souls', '14', '--at', '0,0', '--entries', join(out, 'entries')], { stdio: ['ignore', 'ignore', 'inherit'] });
 
 // the stream's files, as an origin gives them; what each viewer reads is kept
 const reads = new Map(), HOST = 'stream.example.invalid';   // viewer -> generation -> what it read of it
@@ -61,7 +61,7 @@ const { decode, encode } = await import(pathToFileURL(join(root, 'apps/web/node_
 const wire = await import(pathToFileURL(join(pkg, 'replica.js')).href); wire.initSync({ module: readFileSync(join(pkg, 'replica_bg.wasm')) });
 const map = (b) => decode(b, { useMaps: true }), hex = (b) => Buffer.from(b).toString('hex'), text = ([a, c]) => `${hex(a)}-${c}`, same = (a, b) => Array.isArray(a) && text(a) === text(b);
 const tokens = readFileSync(join(world, 'souls.tokens'), 'utf8').trim().split('\n'), scope = Buffer.from(JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).souls_scope, 'hex');
-writeFileSync(join(out, 'others.tokens'), `${tokens.slice(2).join('\n')}\n`);
+writeFileSync(join(out, 'others.tokens'), `${tokens.slice(8).join('\n')}\n`);
 const streamDir = () => join(world, JSON.parse(readFileSync(join(world, 'views/world.json'), 'utf8')).stream);
 /** A generation's whole state after its parts up to `last`: its nodes. */
 const header = () => readFileSync(join(streamDir(), '../../../headers', JSON.parse(wire.readPointer(readFileSync(join(streamDir(), 'pointer')))).header));
@@ -91,11 +91,11 @@ function soulOf(token) {
     ask: (verb, target, params) => Promise.race([new Promise((ok) => { waits = ok; ws.send(wire.wireIntent(scope, counter, verb, ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), target, undefined, undefined, params ? JSON.stringify(params) : undefined)); }), sleep(150_000).then(() => ['no answer'])]),
   };
 }
-const hider = soulOf(tokens[0]), other = soulOf(tokens[1]);
+// a pair for each stage but the last: one hides at the stage's end and stays in, the other stays a member in the open
+const pairs = [0, 1, 2, 3].map((k) => [soulOf(tokens[2 * k]), soulOf(tokens[2 * k + 1])]), hid = []; let boxesLeft = null;
 const plain = (n) => String(n.get(2)).split('@')[0], bodyOf = (nodes, s) => nodes.find((n) => (n.get(9) ?? []).some((l) => String(l[1]).startsWith('souls:body-of') && same(l[2], [scope, Number(s.counter)])));
-let hidden = null, activity = null, hidAt = null;
 /** The hider becomes a member of a round of applause next to a wardrobe, and hides in the wardrobe; the other joins. */
-async function hide() {
+async function hide([hider, other]) {
   const nodes = await newest(); let body = null;   // a Soul's body is made when it first asks for something
   const place = new Map(JSON.parse(readFileSync(facts, 'utf8')).things.map((t) => [t.id, t.world]));
   const boxes = nodes.filter((n) => plain(n) === 'eden:wardrobe').map((n) => ({ n, at: place.get(Buffer.from(n.get(6)?.get(1) ?? []).toString('utf8')) })).filter((b) => b.at).sort((a, b) => Math.hypot(a.at[0], a.at[2]) + 5 * Math.abs(a.at[1]) - Math.hypot(b.at[0], b.at[2]) - 5 * Math.abs(b.at[1]));
@@ -104,7 +104,9 @@ async function hide() {
   const said = async (s, ...ask) => { const a = await s.ask(...ask); console.log(`  ${s === hider ? 'the hider' : 'the other'} ${ask[0]} ${String(ask[1]).slice(-8)}: ${a.join(' ').slice(0, 260)}`); return a[0] === '1'; };
   const ground = nodes.find((n) => n.get(6)?.get?.(25)?.[0]?.[2] instanceof Uint8Array);
   console.log(`${boxes.length} wardrobes; the nearest ${boxes.slice(0, 3).map((b) => b.at.slice(0, 3).join(',')).join(' ')}`);
-  for (const box of boxes.slice(0, 6)) {
+  boxesLeft ??= boxes.slice(0, 8);
+  while (boxesLeft.length) {
+    const box = boxesLeft.shift();
     const w = text(box.n.get(1));
     if (!await said(hider, 'world:walk', w) || !await said(hider, 'eden:open', w)) continue;
     await said(other, 'world:walk', w);
@@ -112,29 +114,28 @@ async function hide() {
     const parent = body.get(3);
     if (!await said(hider, 'activity:propose', text(ground.get(1)), { 1: kind }) && !(parent && await said(hider, 'activity:propose', text(parent), { 1: kind }))) continue;
     await sleep(2500);
-    const it = (await newest()).filter((n) => String(n.get(2)).startsWith('eden:round_of_applause_activity')).at(-1); if (!it) { console.log('  no activity in the open'); continue; }
+    const it = (await newest()).filter((n) => String(n.get(2)).startsWith('eden:round_of_applause_activity') && !hid.some((h) => same(n.get(1), h.activity))).at(-1); if (!it) { console.log('  no activity in the open'); continue; }
     if (!await said(hider, 'activity:join', text(it.get(1)), { 1: 'eden:one' })) continue;
     if (!await said(hider, 'eden:hide_in', w)) continue;
     await said(other, 'activity:join', text(it.get(1)), { 1: 'eden:other' });
     await sleep(2500);
-    [hidden, activity, hidAt] = [body.get(1), it.get(1), Date.now()];
-    return console.log(`the hider's body ${bodyOf(await newest(), hider) ? 'is STILL in the public state' : 'is out of the public state'}`);
+    hid.push({ hidden: body.get(1), activity: it.get(1), at: Date.now() });
+    return console.log(`  the hider's body ${bodyOf(await newest(), hider) ? 'is STILL in the public state' : 'is out of the public state'}`);
   }
   throw new Error('nobody hid');
 }
-const RULE = { SOULS_STREAM_UNNAMES: '1' }, stages = [['this build, by the rule', now, RULE], ['this build again, by the rule', now, RULE], ['0.197', old, {}], ['this build a third time, by the rule', now, RULE], ['0.197, after a kill', old, {}]], carried = [];
+const RULE = process.env.NAMES_SHIPPED ? {} : { SOULS_STREAM_UNNAMES: '1' }, stages = [['this build, by the rule', now, RULE], ['this build again, by the rule', now, RULE], ['0.197', old, {}], ['this build a third time, by the rule', now, RULE], ['0.197, after a kill', old, {}]], carried = [];
 const by = new Map(), begins = [];
 for (const [k, [name, bin, env]] of stages.entries()) {
   const had = k ? new Set(generations().map((g) => g.id)) : new Set(), sock = join(out, `w${k}.sock`), said = page?.parts.length ?? 0;
-  const w = start(`world${k}`, join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { SOULS_STREAM_GENERATION_PARTS: '30', SOULS_STREAM_PRUNE_GRACE_S: '86400', ...env });
+  const w = start(`world${k}`, join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { SOULS_STREAM_GENERATION_PARTS: '20', SOULS_STREAM_PRUNE_GRACE_S: '86400', ...env });
   await until(w, `world${k}`, /listening /);
   const g = start(`gateway${k}`, join(bin, 'gatewayd'), ['--listen', 'localhost:0', '--world', sock, '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
   const [, address] = await until(g, `gateway${k}`, /listening (\S+)/);
   begins.push([page?.parts.length ?? 0, name]);
   if (!page) page = await viewer('page');
   const last = k ? generations().at(-1) : null;
-  await hider.join(address); await other.join(address);
-  if (!k) await hide();
+  for (const p of pairs.flat()) await p.join(address);
   const what = [['walk', 'eden:walk'], ['say', 'eden:say'], ['walk', 'eden:walk'], ['sit-ground', 'eden:sit-ground'], ['gesture', 'eden:wave']], acts = [];
   for (let i = 0; i * 3 < 45; i++) for (let a = 0; a < 6; a++) { const [kind, verb] = what[(i + a) % what.length]; acts.push(`${Math.round((i * 3 + a * 0.3) * 1000)} ${a} ${kind} ${verb}`); }
   writeFileSync(join(out, `schedule${k}.txt`), `# mixed\n${acts.join('\n')}\n`); mkdirSync(join(out, `driver${k}`));
@@ -144,7 +145,8 @@ for (const [k, [name, bin, env]] of stages.entries()) {
   const before = polls.length, guest = await viewer(`guest${k}`); await sleep(12_000);
   for (const t of polls.splice(before)) clearInterval(t);
   const h = JSON.parse(readFileSync(join(world, 'health.json'), 'utf8')), peak = /VmHWM:\s+(\d+) kB/.exec(readFileSync(`/proc/${w.pid}/status`, 'utf8'))?.[1];
-  hider.leave(); other.leave();
+  if (pairs[k]) await hide(pairs[k]);
+  for (const p of pairs.flat()) p.leave();
   await stop(g);
   await stop(w, k === stages.length - 2 ? 'SIGKILL' : 'SIGTERM');
   const begun = generations().filter((x) => !had.has(x.id));
@@ -170,14 +172,21 @@ if (process.env.CARRY_ALL !== 'old') {
   check(turns.some((x) => x.by.startsWith('0.197')), '0.197 made the change back');
 }
 // which files name the hidden one: read from the files, from the generations begun after it hid
-const pat = Buffer.from(encode(hidden)), names = (b) => { if (b.includes(pat)) return true; const m = map(b); for (const v of m instanceof Map ? m.values() : []) if (v instanceof Uint8Array) { if (Buffer.from(v).includes(pat)) return true; try { if (Buffer.from(unpack(v)).includes(pat)) return true; } catch {} } return false; };
-for (const x of all.filter((g) => g.at > hidAt)) {
-  const at = join(streamDir(), 'g', x.id), base = names(readFileSync(join(at, 'baseline'))), parts = Array.from({ length: x.parts }, (_, n) => n).filter((n) => names(readFileSync(join(at, String(n))))), state = nodesOf(x.id), it = state.find((n) => same(n.get(1), activity)), rows = it?.get(6)?.get(4), c = carried.find((y) => y.id === x.id);
-  x.names = base; console.log(`  ${x.id.slice(0, 6)}, rule ${x.rule}, begun by ${x.by}${c ? `, carried on by ${c.by} from part ${c.from}` : ''}: ${x.parts} parts; the baseline ${base ? 'names' : 'does not name'} it, ${parts.length} parts name it; members told ${Array.isArray(rows) ? rows.length : it ? 'none' : 'no activity'}; the body ${state.some((n) => same(n.get(1), hidden)) ? 'IN' : 'not in'} the state`);
-  check(!state.some((n) => same(n.get(1), hidden)), 'the body is not in its state');
-  if (x.rule === 2) check(!base && !parts.length, 'by the rule of names: no file of it names the hidden one');
+const names = (b, id) => { const pat = Buffer.from(encode(id)); if (b.includes(pat)) return true; const m = map(b); for (const v of m instanceof Map ? m.values() : []) if (v instanceof Uint8Array) { if (Buffer.from(v).includes(pat)) return true; try { if (Buffer.from(unpack(v)).includes(pat)) return true; } catch {} } return false; };
+const toldIn = (state, a) => { const it = state.find((n) => same(n.get(1), a)), rows = it?.get(6)?.get(4); return !it ? 'the activity is over' : `${Array.isArray(rows) ? rows.length : 0} members told`; };
+for (const [k, h] of hid.entries()) for (const x of all) {
+  const at = join(streamDir(), 'g', x.id), when = (n) => statSync(join(at, String(n))).mtimeMs, base = readFileSync(join(at, 'baseline')), later = Array.from({ length: x.parts }, (_, n) => n).filter((n) => when(n) > h.at), baseLater = statSync(join(at, 'baseline')).mtimeMs > h.at;
+  if (!later.length && !baseLater) continue;
+  const parts = later.filter((n) => names(readFileSync(join(at, String(n))), h.hidden)), inBase = baseLater && names(base, h.hidden), c = carried.find((y) => y.id === x.id), first = c ? c.from : later[0] ?? 0, state = nodesOf(x.id, first), end = nodesOf(x.id), told = toldIn(state, h.activity);
+  if (x.rule === 1 && (inBase || parts.length)) x.names = true;
+  if (told === 'the activity is over' && !inBase && !parts.length) { check(!end.some((n) => same(n.get(1), h.hidden)), `${x.id.slice(0, 6)}, rule ${x.rule}: the hidden one of stage ${k + 1} is not in its state (its activity is over)`); continue; }
+  console.log(`  ${x.id.slice(0, 6)}, rule ${x.rule}, begun by ${x.by}${c ? `, carried on by ${c.by} from part ${c.from}` : ''}, and the hidden one of stage ${k + 1}: the baseline ${!baseLater ? 'is from before it hid' : inBase ? 'names it' : 'does not name it'}, ${parts.length} of the ${later.length} parts since name it; ${told} after part ${first}`);
+  if (c && x.rule === 2 && c.by.startsWith('0.197') && told === '1 members told') x.live = true;
+  check(!end.some((n) => same(n.get(1), h.hidden)), 'it is not in its state');
+  if (x.rule === 2) check(!inBase && !parts.length, 'by the rule of names: nothing written since it hid names it');
 }
-check(all.some((x) => x.rule === 1 && x.names), "by the rule before it, a generation's baseline does name it: the field in the open is there");
+check(all.some((x) => x.live), "0.197 took over a generation by the rule of names while a field in the open held the hidden one's name");
+check(all.some((x) => x.rule === 1 && x.names), "by the rule before it, a generation does name one: the field in the open is there");
 check(carried.some((c) => c.by.startsWith('0.197') && all.find((x) => x.id === c.id).rule === 2), "0.197's own program carried on a generation begun by the rule of names");
 check(carried.some((c) => c.by.startsWith('this build') && all.find((x) => x.id === c.id).rule === 1), 'and this build one begun by the rule before it');
 const apart = all.filter((x, i) => i && x.from !== all[i - 1].id);
