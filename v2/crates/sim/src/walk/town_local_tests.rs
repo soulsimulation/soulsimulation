@@ -3043,7 +3043,7 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
     let node = |t: &Town, k: usize| new_id(t, 200 + 10 * k as u64);
     let place = |t: &Town, k: usize, (at, half, y): Spec| {
         let n = 200 + 10 * k as u64;
-        let p = platform(t, &kind, at, half, y, n);
+        let mut p = platform(t, &kind, at, half, y, n);
         if tall {
             return p;
         }
@@ -3060,7 +3060,14 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
                 (F_OUTLINE, outline),
             ]),
         };
-        together(t, [p, part(t, vec![room])])
+        let Changes::Changes(made) = &mut p.effects[0].body else {
+            unreachable!()
+        };
+        made.push(ChangeRec {
+            change: room,
+            rest: Rest::new(),
+        });
+        p
     };
     let take = |t: &Town, k: usize| {
         let node = node(t, k);
