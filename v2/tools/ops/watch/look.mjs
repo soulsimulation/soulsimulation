@@ -317,11 +317,12 @@ export function names(routes) {
 
 /** #9769: how an awake world's copies off the machine stand, from its health file `h`. */
 function keptOf(h) {
-  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive;
-  if (!b?.state && !l?.state && !a?.state) return null;
-  return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s) } : null,
+  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup;
+  if (!b?.state && !l?.state && !a?.state && !s?.state) return null;
+  return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s), last_pass_s: num(b.last_pass_s) } : null,
     log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null,
-    archive: a?.state ? { state: a.state, behind_s: num(a.behind_s) } : null };
+    archive: a?.state ? { state: a.state, behind_s: num(a.behind_s) } : null,
+    stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
