@@ -137,7 +137,10 @@ fn what_this_build_cannot_read_is_said() {
         ),
     ] {
         let e = import_eden::load(&facts(&more)).err().expect("refused");
-        assert!(e.contains(said) && !e.contains("ab-") && !e.contains("cd-1"), "{e}");
+        assert!(
+            e.contains(said) && !e.contains("ab-") && !e.contains("cd-1"),
+            "{e}"
+        );
     }
     let e = import_eden::load(&facts("").replace("a mug", "another"))
         .err()

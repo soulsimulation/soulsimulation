@@ -40,8 +40,7 @@ pub fn given(facts: &str) -> R<bool> {
     if !facts.contains("\"nodes\"") {
         return Ok(false);
     }
-    let facts =
-        replica::rules::json::parse(facts).map_err(|e| format!("the facts: {e:?}"))?;
+    let facts = replica::rules::json::parse(facts).map_err(|e| format!("the facts: {e:?}"))?;
     Ok(facts.get("nodes").is_some())
 }
 
@@ -154,7 +153,10 @@ impl<'a> Given<'a> {
         let made: Vec<&Json> = self.made().collect();
         for n in made {
             if self.ids.insert(s(n, "id")?, id()?).is_some() {
-                return Err(format!("the file has two things of one id, the second a {}", kind_of(n)?));
+                return Err(format!(
+                    "the file has two things of one id, the second a {}",
+                    kind_of(n)?
+                ));
             }
         }
         for l in self.links() {
@@ -187,9 +189,7 @@ impl<'a> Given<'a> {
             Json::Str(t) => Value::Text(name(t).map_err(|_| "a name of no known form")?),
             Json::Arr(a) => Value::Array(a.iter().map(|x| self.value(x)).collect::<R<_>>()?),
             Json::Obj(_) => match (one("hex"), one("id"), one("int"), v.get("map")) {
-                (Some(h), ..) => {
-                    Value::Bytes(hex(h).map_err(|_| "bytes that are not hex digits")?)
-                }
+                (Some(h), ..) => Value::Bytes(hex(h).map_err(|_| "bytes that are not hex digits")?),
                 (_, Some(id), ..) => self.id(id)?.to_value(),
                 (_, _, Some(n), _) => match (n.parse::<u64>(), n.parse::<i64>()) {
                     (Ok(u), _) => Value::Uint(u),
@@ -241,13 +241,10 @@ impl<'a> Given<'a> {
         let some = pinned.get(plain(full)).map_or(&[][..], Vec::as_slice);
         let own = some.iter().find(|k| **k == full);
         let thing = || some.iter().find(|k| !parts.contains(k));
-        own.or_else(thing)
-            .or(some.first())
-            .copied()
-            .ok_or_else(|| {
-                let kind = plain(full);
-                format!("this build has no kind {kind}, which the file uses")
-            })
+        own.or_else(thing).or(some.first()).copied().ok_or_else(|| {
+            let kind = plain(full);
+            format!("this build has no kind {kind}, which the file uses")
+        })
     }
 
     /// The changes that make these nodes, each with the node it is told of, in the order they can be made: what holds
