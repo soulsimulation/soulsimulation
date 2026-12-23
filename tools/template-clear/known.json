@@ -105,8 +105,6 @@
   {"rule":"in a path","thing":"trees-set-147","by":"land-canal-west-quay","at":[127.5,-1.8],"m":1.6},
   {"rule":"in a path","thing":"trees-set-150","by":"land-abbey-approach","at":[-127.2,67.5],"m":0.62},
   {"rule":"in a path","thing":"trees-set-17","by":"land-south-avenue","at":[-35.8,89.8],"m":1.84},
-  {"rule":"in a path","thing":"trees-set-94","by":"land-north-avenue","at":[69.4,-71.9],"m":0.34},
-  {"rule":"in a path","thing":"trees-set-95","by":"land-north-avenue","at":[72.4,-71.9],"m":0.34},
   {"rule":"in a thing","thing":"market-pergola-stall-1","by":"market-stall-1","at":[66.5,29.5],"m":0.79},
   {"rule":"in a thing","thing":"market-pergola-stall-2","by":"market-stall-3","at":[71.5,29.5],"m":0.79},
   {"rule":"in a thing","thing":"street-barrel-1","by":"market-pergola-stall-1","at":[66,30],"m":0.46},
