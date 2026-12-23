@@ -1049,6 +1049,8 @@ pub struct Syncs {
     small_ms: AtomicU64,
     big_seals: AtomicU64,
     big_ms: AtomicU64,
+    reads: AtomicU64,
+    reads_bytes: AtomicU64,
 }
 
 /// This process's sync copy.
@@ -1060,6 +1062,8 @@ pub static SYNCS: Syncs = Syncs {
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
     big_ms: AtomicU64::new(0),
+    reads: AtomicU64::new(0),
+    reads_bytes: AtomicU64::new(0),
 };
 
 impl Syncs {
@@ -1073,6 +1077,12 @@ impl Syncs {
         self.big_ms.store(ms(big_ms), Ordering::Relaxed);
     }
 
+    /// How many records' reads the sync thread keeps, and about how many bytes they take (#8109).
+    pub fn reads(&self, (records, bytes): (u64, u64)) {
+        self.reads.store(records, Ordering::Relaxed);
+        self.reads_bytes.store(bytes, Ordering::Relaxed);
+    }
+
     /// A records request refused `sync-unknown-hash`.
     pub fn unknown_hash(&self) {
         self.unknown_hash.fetch_add(1, Ordering::Relaxed);
@@ -1083,19 +1093,21 @@ impl Syncs {
         self.unread_parts.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n},"reads":{"records":n,"bytes":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}},\"reads\":{{\"records\":{},\"bytes\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
             l(&self.unread_parts),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),
-            l(&self.big_ms)
+            l(&self.big_ms),
+            l(&self.reads),
+            l(&self.reads_bytes)
         );
     }
 }
