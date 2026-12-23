@@ -687,6 +687,8 @@ struct Noted {
     seen: touch::Seen,
     /// The things its form needs to move by push: these alone of what is only pushed may go into its hand.
     pushes: BTreeSet<Id>,
+    /// It is a leave ([`amounts::lets_go`], #9728).
+    leave: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -1339,7 +1341,8 @@ impl Forms {
     /// and not ended is ended `restart` now, in the order it started: its ending entry, which frees its thing, is in
     /// [`Forms::out`], and its end in [`Forms::ended`]. `gone` says whether the world, as the log leaves it, has a thing
     /// no more: a run on such a thing is ended at its body, with no link to take down (#9680), as [`Forms::finish`]
-    /// ends it. Else the world refuses the ending, and each restart writes it again.
+    /// ends it. Else the world refuses the ending, and each restart writes it again. With its body gone too, nothing is
+    /// written.
     pub fn recover<'a>(
         log: impl IntoIterator<Item = &'a Effect>,
         now: Micros,
@@ -1398,7 +1401,10 @@ impl Forms {
             if gone(o.node) {
                 (o.node, o.link) = (o.body, None);
             }
-            f.write_end(&o, now, name("restart"));
+            // Its body gone too, no node is left to write the ending at: the world would refuse it at each restart.
+            if !gone(o.node) {
+                f.write_end(&o, now, name("restart"));
+            }
             f.ended.push(Ended {
                 run: o.run,
                 body: o.body,
@@ -2962,9 +2968,9 @@ impl Forms {
 
     /// Keeps what act `intent`'s entry says of it, before [`Forms::start`]: whether its form needs a thing in the
     /// actor's hand (#5608: a `hand` need that `holds` a kind, or `held_by_actor`; its run's moves use what that hand
-    /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]), from its steps
-    /// and effects as `bound` (none for a long form), and what its needs read of the thing on `tree`, which they were
-    /// decided on. The run takes it as it opens; a start that does not open drops it.
+    /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]) and whether it
+    /// is a leave (#9728), from its steps and effects as `bound` (none for a long form), and what its needs read of the
+    /// thing on `tree`, which they were decided on. The run takes it as it opens; a start that does not open drops it.
     pub fn note(
         &mut self,
         tree: &Tree,
@@ -3007,6 +3013,7 @@ impl Forms {
             .is_some_and(touch::Touch::needs_state)
             .then(|| (act.form.to_owned(), act.args.clone()));
         let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
+        let leave = bound.is_some_and(|(s, e)| amounts::lets_go(act.entry, act.form, s, e));
         self.noted.insert(
             intent,
             Noted {
@@ -3015,6 +3022,7 @@ impl Forms {
                 asked,
                 seen: seen.unwrap_or_default(),
                 pushes,
+                leave,
             },
         );
     }
@@ -3393,6 +3401,8 @@ impl Forms {
                         detail: format!("no place planned for {}", kind.as_str()),
                     }),
                 },
+                // #9728: a leave stands when the thing left is gone, without what it would change on that thing.
+                _ if fr.noted.leave && cx.falls_away(e) => Ok(Vec::new()),
                 _ => cx.entries(mint, e),
             };
             let entries = match worked {
