@@ -1841,9 +1841,12 @@ impl Forms {
         true
     }
 
-    /// Node `node` was removed (its removal is logged, with every link that ends in it): a run on it as a body ends
-    /// `body-gone`, and a run that reserves it ends `thing-gone`. The removal took the reservation with it, so the
-    /// ending entry has no unlink.
+    /// Node `node` was removed (its removal is logged, with every link that ends in it), or is about to be by the caller,
+    /// in this tick and before what is written here (a Soul that leaves the world for good): a run on it as a body ends
+    /// `body-gone`, wherever in it the body is, and an act of its that waits never begins; a run that reserves it ends
+    /// `thing-gone`. The removal takes the reservation with it, so the ending entry has no unlink, and nothing is
+    /// written on a body that is gone. A Soul's leave of its act ([`Forms::leave`]) waits for the step it is in to end;
+    /// a body that is gone ends none, so its run would hold its thing and its seat until the world starts again.
     pub fn gone<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, node: Id, now: Micros) {
         if let Some(p) = self.waiting.remove(&node) {
             self.ended.push(Ended {
@@ -1883,7 +1886,13 @@ impl Forms {
                     self.unreserve(run, held, &taken);
                 }
             }
+            let written = self.out.len();
             self.finish(w, run, name(how), now);
+            if how == "body-gone" {
+                let ending = self.out.split_off(written);
+                let stands = |e: &Effect| e.envelope.node != node;
+                self.out.extend(ending.into_iter().filter(stands));
+            }
         }
     }
 
