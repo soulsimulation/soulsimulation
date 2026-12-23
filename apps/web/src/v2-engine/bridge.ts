@@ -216,6 +216,8 @@ export class V2Bridge {
     return p.quietUntil === null ? t : Math.max(p.quietUntil, t);
   }
   private readonly frame: Omit<Frame, 'datetime'>;
+  /** #9799: each newest time of the world it was told, and how far it had drawn by then (the end of its newest chunk), world µs. */
+  private readonly told: [number, number][] = [];
   private readonly hour: string | undefined;
 
   /** `hour` (HH:MM) shows the picture at that hour of the world's day; the world's clock is not changed. */
@@ -223,7 +225,7 @@ export class V2Bridge {
   private readonly chunk: number;
   private readonly keep: number;
   constructor(frame: Omit<Frame, 'datetime'>, hour?: string, chunk = CHUNK) {
-    this.frame = frame; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
+    this.frame = { ...frame, drawnTo: (t) => this.told.find(([to]) => to >= t)?.[1] ?? -Infinity }; this.hour = hour; this.chunk = chunk; this.keep = Math.round(KEEP_CHUNKS_US / (chunk * TICK_US));
   }
 
   start(stream: string, make: () => Worker): void {
@@ -851,6 +853,7 @@ export class V2Bridge {
   private publish(quiet = false): void {
     const to = this.view.newestTo;
     if (to === null) return;
+    if (to > (this.told.at(-1)?.[0] ?? -Infinity)) this.told.push([to, this.view.takes.serverTick * TICK_US]);
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
     // end, so the sample after it is in and a walking body is not held at its last one.
     const end = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things();
@@ -886,6 +889,7 @@ export class V2Bridge {
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
     keepPlaces(this.places, undefined, cut);
+    while (this.told.length && this.told[0][0] < cut) this.told.shift();
     for (const [id, t] of this.tracks) {
       if (t.gone !== null && t.gone < cut) { this.tracks.delete(id); continue; }
       let k = 0;

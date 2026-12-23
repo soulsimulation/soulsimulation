@@ -335,10 +335,18 @@ function turnedAt(turns: readonly Turn[], t: number, last: { heading: number; at
   return turnFrom(to, from, t);
 }
 
-/** A retarget starts from the heading already drawn, including an unfinished earlier turn. `by`: over by then at the latest. */
+/** A retarget starts from the heading already drawn, including an unfinished earlier turn. `by`: over by then at the latest.
+ *  #9799: one with less time than it takes keeps the page's top speed (that of its ease's middle, 1.5 times TURN_RATE) for longer,
+ *  up to it and down from it in a tick at the least; it goes faster only where that is not enough. */
 function turnFrom(to: Turn & { by?: number }, from: number, t: number): number {
   const d = ((to.to - from) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
-  const u = Math.min(1, Math.max((t - to.at) / 1e6 * TURN_RATE / Math.max(Math.abs(d), 1e-9), to.by === undefined ? 0 : (t - to.at) / Math.max(1, to.by - to.at)));
+  const takes = Math.abs(d) / TURN_RATE, has = to.by === undefined ? Infinity : (to.by - to.at) / 1e6, gone = (t - to.at) / 1e6;
+  if (has < takes) {
+    if (gone >= has) return from + d;
+    const ramp = Math.min(has / 2, Math.max(TICK_US / 1e6, has - takes / 1.5)), rise = (s: number) => s * s / (2 * ramp * (has - ramp));
+    return from + d * (gone < ramp ? rise(Math.max(0, gone)) : gone > has - ramp ? 1 - rise(has - gone) : (gone - ramp / 2) / (has - ramp));
+  }
+  const u = Math.min(1, gone * TURN_RATE / Math.max(Math.abs(d), 1e-9));
   return from + d * u * u * (3 - 2 * u);
 }
 
@@ -384,7 +392,8 @@ export function arrivals(b: Pick<Body, 'samples' | 'gestures' | 'seatMoves' | 't
 /** #9319: a body that stands and takes hold of a load with others: the world turns it to its hold in that very tick. Here the
  *  turn is over by then, so the hands go out to the load from a body that faces it. It begins as long before as it takes from the
  *  way the body is drawn (a step just taken may still be turning it), and no longer: a page in a still world may know 0.3 s past
- *  the chunk it makes and no more, and a turn begun before that chunk starts in it with a jump (one near half round still may).
+ *  the chunk it makes and no more. #9799: where it had drawn past that moment before it knew of the hold (`drawnTo`), the turn
+ *  begins where the drawn part ends, or it would start there with a jump, and is over by the hold all the same.
  *  #9733: a body that let go and stands there still does the same for its next hold, from the moment it let go on (where the
  *  world leaves it less time than the turn takes, the turn is over by the hold all the same).
  *  And where the world's carry says its facing no more, `held` is the one it was last drawn at: what comes next turns from there,
@@ -392,7 +401,7 @@ export function arrivals(b: Pick<Body, 'samples' | 'gestures' | 'seatMoves' | 't
  *  Read from the carry feed, for the holds that begin in or after the chunk [from, to] and those that ended up to a turn's length
  *  before it. */
 type LetGo = { at: number; held: number; stays: boolean };
-function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | 'standing' | 'seatMoves'>, carryHeading: ReturnType<typeof carryHeadings>, arriving: readonly Arrival[], from: number, to: number): { begun: Arrival[]; ended: LetGo[] } {
+function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | 'standing' | 'seatMoves'>, carryHeading: ReturnType<typeof carryHeadings>, arriving: readonly Arrival[], from: number, to: number, drawnTo: Frame['drawnTo']): { begun: Arrival[]; ended: LetGo[] } {
   const begun: Arrival[] = [], ended: LetGo[] = [];
   let before = carryHeading(b.entity, from - TURN_MOST), free = -Infinity;
   if (before !== null && typeof before !== 'number') ended.push({ at: from - TURN_MOST, held: before.stands, stays: true });
@@ -403,6 +412,7 @@ function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | '
       const faces = (at: number) => { const own = plan(at) ?? motionAt(b.samples, at, b.heading, b.turns, null, b.seatMoves).heading; return standingFacingAt(b.standing, at, own) ?? own; };
       let at = t; // the latest tick from which the turn still fits
       while (at > Math.max(free, t - TURN_MOST) && apart(faces(at), now) / TURN_RATE * 1e6 > t - at + 1) at -= TICK_US;
+      if (drawnTo) at = Math.max(at, Math.min(t - TICK_US, drawnTo(t)));
       begun.push({ from: t, stop: t, turn: { at, to: now, by: t } });
     }
     if (typeof before === 'number' && typeof now !== 'number') { ended.push({ at: t - TICK_US, held: before, stays: now !== null }); free = t; }
@@ -565,8 +575,10 @@ export function holdState(b: Body, byNode: ReadonlyMap<string, Body>, t: number)
 /** The last whole chunk's end tick at or before world time `t` µs. */
 export const chunkEnd = (t: number, ticks = TICKS) => Math.floor(t / TICK_US / ticks) * ticks;
 
-/** The static part of every chunk's final state: the world clock and anything else the page reads beside entities. */
-export type Frame = { rulesVersion: string; datetime: string | null; renderSceneRef?: unknown };
+/** The static part of every chunk's final state: the world clock and anything else the page reads beside entities.
+ *  `drawnTo` (#9799) is not in it: the live page's answer to how far (world µs) it had drawn when it first knew of moment t, so
+ *  that nothing drawn ahead of that moment begins in a chunk made without it. Unset: every chunk is made knowing all. */
+export type Frame = { rulesVersion: string; datetime: string | null; renderSceneRef?: unknown; drawnTo?: (t: number) => number };
 
 /**
  * The recorded chunk [fromTick, fromTick + ticks] (TICKS unless given) for these bodies, in the shape the old server streams (mars-take/4).
@@ -581,7 +593,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
-    const own = arrivals(b), carry = carryTurns(b, carryHeading, own, fromTick * TICK_US, endUs), arriving = carry.begun.length ? [...own, ...carry.begun] : own;
+    const own = arrivals(b), carry = carryTurns(b, carryHeading, own, fromTick * TICK_US, endUs, frame.drawnTo), arriving = carry.begun.length ? [...own, ...carry.begun] : own;
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, fromTick * TICK_US, arriving, carry.ended);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
