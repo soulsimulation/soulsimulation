@@ -1217,6 +1217,82 @@ mod tests {
         assert_eq!(e.return_blocker(&tree, a, &named), hidden);
     }
 
+    /// #9552: whose leave waits, who leaves a load held and who is walked clear after its leave are named by the one
+    /// judge of names: "somebody" for one that not everyone told may see, its id nowhere in the word.
+    #[test]
+    fn i9552_one_who_leaves_is_named_only_when_everyone_told_may_see_it() {
+        // Seen by all; in a container that shows nobody in it; one who has left, private to its own Soul.
+        for (container, private) in [(false, false), (true, false), (false, true)] {
+            let at = Some(Vec3::new(0, 0, 4_000_000));
+            let (mut e, mut tree, c, act) = fixture(at, 400_000);
+            let a = act.target.unwrap();
+            let load = holds_on(&tree, a).unwrap().load;
+            let of = act.body;
+            let left = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+            if private {
+                for (field, to) in [
+                    (replica::who_may::F_ACCESS, Value::Uint(2)),
+                    (replica::who_may::F_OWNER, act.soul.to_value()),
+                ] {
+                    mark(&e, &mut tree, left, field, to);
+                }
+            }
+            if container {
+                let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+                let within = node(node(of).parent().unwrap());
+                let kind = plain(within.kind().as_str()).to_owned();
+                e.closed.insert(kind);
+            }
+            let start = e.activities.stream.len();
+            let (now, by) = (5_000_000, (5_000_000, Actor::World, Cause::World));
+            let leaving = BTreeSet::from([of]);
+            e.say_wait(&mut tree, a, now, &Told::over(), &leaving, (false, None))
+                .unwrap();
+            let why = (replica::edit::BURIES, "souls:partner-left");
+            e.say_waiting(
+                &mut tree,
+                (a, load),
+                why,
+                (Some(of), None),
+                BTreeSet::new(),
+                by,
+            );
+            e.say_stepping_clear(&mut tree, a, left, (load, Vec3::ZERO, 1), by)
+                .unwrap();
+            let said: Vec<_> = e.activities.stream[start..]
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .collect();
+            let names: Vec<_> = said.iter().map(|ev| ev.name.as_str()).collect();
+            let words = [
+                "souls:member-waiting",
+                "souls:set-down-waiting",
+                "souls:stepping-clear",
+            ];
+            assert_eq!(names, words);
+            let shown = |id: Id, hidden: bool| match hidden {
+                true => Value::Text(replica::encode::Name::new("souls:somebody").unwrap()),
+                false => id.to_value(),
+            };
+            let bytes = |v: &Value| replica::encode::encode(v).unwrap();
+            for (ev, field, id, hidden) in [
+                (said[0], 9, of, container),
+                (said[1], 6, of, container),
+                (said[2], 2, left, container || private),
+            ] {
+                let who = match field {
+                    9 => Value::Array(vec![shown(id, hidden)]),
+                    _ => shown(id, hidden),
+                };
+                let word = ev.name.as_str();
+                assert_eq!(ev.fields[&field], who, "{word} {field}");
+                let (all, id) = (bytes(&Value::Map(ev.fields.clone())), bytes(&id.to_value()));
+                let holds = all.windows(id.len()).any(|w| w == id);
+                assert_eq!(holds, !hidden, "{word}: its id in the word");
+            }
+        }
+    }
+
     #[test]
     fn i9397_a_refused_egress_verdict_keeps_the_hands_and_retries_once() {
         let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
