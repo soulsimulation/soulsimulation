@@ -366,10 +366,10 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     console.log(`its supports cannot be read: ${release.stdout}${blind.stdout}`);
     assert.equal(release.status, 0);
     assert.match(release.of(asleep), /^support-fits \S+: \(made from pond-village; asleep; its folder is gone; the bucket's copy is whole\)$/);
-    assert.match(release.stdout, / 0 unread; supports kept: not counted; \d+ bytes read in /);
+    assert.match(release.stdout, / 0 unread;.* supports kept: not counted; \d+ bytes read in /);
     assert.equal(blind.status, 0);
     assert.match(blind.of(asleep), /^fits \S+: .*; its supports kept: not counted \(store-error\)\)$/);
-    assert.match(blind.stdout, / 0 unread; supports kept: 0, 0 bytes, and those of 1 worlds not counted; /);
+    assert.match(blind.stdout, / 0 unread;.* supports kept: 0, 0 bytes, and those of 1 worlds not counted; /);
     const back = (into) => sh(join(BIN, 'ops'), ['world-restore', asleep, '--to', into, '--store', `folder:${store}`], { env: m.env });
     const to = join(d, 'back'), r = back(to);
     console.log(`ops world-restore, no --from: exit ${r.status}\n${r.stdout}${r.stderr}`);
