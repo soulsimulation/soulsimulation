@@ -219,8 +219,8 @@ function placed(d, before, after, kinds, timeout) {
 
 /** `world-restore.sh` of the world in `world`, with the templates in `tpl`: the built worldd forks; `ops`, a stand-in
  *  for the bucket's part, brings back what the real one does of the world's own (its header, facts.json and world.json;
- *  no facts.json when `lost`) and copies the support beside it. Returns the run and the folder it restored to. */
-function restored(d, name, world, tpl, { lost = false, timeout = 120_000 } = {}) {
+ *  no facts.json when `lost`, the line it then prints for that store) and copies the support beside it. Returns the run and the folder it restored to. */
+function restored(d, name, world, tpl, { lost = null, timeout = 120_000 } = {}) {
   const root = join(d, name), ops = join(root, 'ops'), instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
   const [lineage, zone, counter] = instance.split('-');
   mkdirSync(join(root, 'directory'), { recursive: true });
@@ -231,8 +231,8 @@ function restored(d, name, world, tpl, { lost = false, timeout = 120_000 } = {})
 set -e
 to=$4 from=$6
 mkdir -p "$to"
-for f in header world.json${lost ? '' : ' facts.json'}; do cp "${world}/$f" "$to/$f"; done
-${lost ? '' : 'echo "store facts: 1 files, 1 bytes"'}
+for f in header world.json${lost === null ? ' facts.json' : ''}; do cp "${world}/$f" "$to/$f"; done
+echo "${lost ?? 'store facts: 1 files, 1 bytes'}"
 for f in "$from"/*; do case \${f##*/} in checkpoints) ;; *) [ -e "$to/\${f##*/}" ] || cp -R "$f" "$to/" ;; esac; done
 echo "world-restore: $2 records 0 to 1, checkpoint 1, 2 stores, header x, build ${build}"
 `);
@@ -274,10 +274,13 @@ test('a release that carries a template\'s facts changes what new worlds start w
     // a world made after it is a fork of the new one
     assert.match(restored(d, 'restore-new', next, tpl).r.stdout, /its support is a fork of .*\/templates\/eden-2026$/m);
     // no facts of the world's own in the bucket: never a guess
-    const lost = restored(d, 'restore-lost', old, tpl, { lost: true });
-    assert.equal(lost.r.status, 2);
-    assert.match(lost.r.stderr, /the bucket holds no facts\.json of made-before's own/);
-    assert.deepEqual(lost.left, []);
+    // (a copy with no file in it is none: the facts in the folder are then the fork's, which would fit itself)
+    for (const [k, line] of ['', 'store facts: 0 files, 0 bytes'].entries()) {
+      const lost = restored(d, `restore-lost-${k}`, old, tpl, { lost: line });
+      assert.equal(lost.r.status, 2, lost.r.stdout);
+      assert.match(lost.r.stderr, /the bucket holds no facts\.json of made-before's own/);
+      assert.deepEqual(lost.left, []);
+    }
     // The same facts with one kind more in the library, as each release makes the repository's own templates again: the
     // restore said `restored` and the world's start refused it (served-fork-support-mismatch).
     copyFileSync(join(KINDS, 'rides/balloon.json'), join(kinds, 'balloon.json'));

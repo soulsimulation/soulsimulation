@@ -138,7 +138,8 @@
 #                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
 #                                  #9562) takes its facts and kinds from the release and its entry point, moves and
 #                                  body catalogue from the catalogue's; what it first replaced stays for good under
-#                                  templates/.aside/<name>.own, made again on each release's build (world-restore.sh). No world's folder is read or written
+#                                  templates/.aside/<name>.own, made again on each release's build (world-restore.sh).
+#                                  No world's folder is read or written
 #   news <sha> <version> <link> <date>   one release entry in $DATA/news.jsonl, keyed by its link; refuses
 #                                  `release.not-live` unless this release moved every world
 # A refusal prints `refused: <name>: <why>` and exits 3; it changes nothing it has not already done.
@@ -1637,7 +1638,17 @@ placement() {
   for t in "${EXPORTED[@]}"; do
     t=${t%% *}
     s=$tpl/.aside/$t.own
+    # a release killed between the two renames that replace it left it under its previous name
+    if [ ! -e "$s" ] && [ -f "$tpl/.aside/.$t.own.prev/facts.json" ]; then
+      mv "$tpl/.aside/.$t.own.prev" "$s"
+      echo "placement: $t: the one kept was left half replaced by a stopped release: put back"
+    fi
     if [ ! -f "$s/facts.json" ]; then
+      # once the repository's has been placed, the catalogue's is no longer what it first replaced
+      if [ -e "$lib/.$t.exported" ]; then
+        echo "warn: release.template-own: $t: the one kept is gone, and the catalogue's is the repository's by now: none is kept in its place"
+        continue
+      fi
       if [ ! -f "$rel/templates/$t/facts.json" ] || [ ! -f "$tpl/$t/facts.json" ]; then continue; fi
       s=$tpl/$t
     fi
@@ -1717,6 +1728,12 @@ placement() {
   if [ -d "$lib/.ops.new" ]; then put "$lib/.ops.new" "$lib/ops" "$lib/.ops.prev"; fi
   if [ -f "$ETC/.placement.json.new" ]; then put "$ETC/.placement.json.new" "$cfg" "$ETC/.placement.json.prev"; fi
   for t in ${keep[@]+"${keep[@]}"}; do put "$next/$t.own" "$tpl/.aside/$t.own" "$tpl/.aside/.$t.own.prev"; done
+  for t in "${EXPORTED[@]}"; do
+    t=${t%% *}
+    if [ ! -f "$rel/templates/$t/facts.json" ] || [ -e "$lib/.$t.exported" ]; then continue; fi
+    echo "${sha:0:12} first placed the repository's $t (#9562)" > "$next/$t.exported"
+    put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"
+  done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"

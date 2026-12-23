@@ -1194,6 +1194,26 @@ esac`);
   assert.equal(back.status, 0, back.stdout + back.stderr);
   assert.equal(facts(join(tpl, 'eden-2026')), '{"name": "eden-2026"}');
   assert.match(readFileSync(join(tpl, 'eden-2026/template'), 'utf8'), /^pins new lineage \d+$/m);
+
+  // A release killed between the two renames that replace the kept one: the next puts it back before anything else.
+  const carries = () => { without(); cpSync(join(out, 'templates/eden-2026'), join(data, 'releases', sha, 'templates/eden-2026'), { recursive: true }); };
+  const prev = join(tpl, '.aside/.eden-2026.own.prev');
+  rmSync(prev, { recursive: true, force: true });
+  cpSync(own, prev, { recursive: true });
+  rmSync(own, { recursive: true });
+  carries();
+  const stranded = run(['placement', sha, 'run'], env);
+  assert.equal(stranded.status, 0, stranded.stdout + stranded.stderr);
+  assert.match(stranded.stdout, /^placement: eden-2026: the one kept was left half replaced by a stopped release: put back$/m);
+  assert.equal(facts(own), '{"name": "eden-2026"}');
+  assert.equal(facts(join(tpl, 'eden-2026')), repositorys);
+  // Gone altogether: the catalogue's, the repository's by now, is never kept in its place.
+  for (const p of [own, prev]) rmSync(p, { recursive: true, force: true });
+  carries();
+  const lost = run(['placement', sha, 'run'], env);
+  assert.equal(lost.status, 0, lost.stdout + lost.stderr);
+  assert.match(lost.stdout, /^warn: release\.template-own: eden-2026: the one kept is gone/m);
+  assert.equal(existsSync(own), false);
   assert.deepEqual(worldsNow(), worldsBefore);
 });
 

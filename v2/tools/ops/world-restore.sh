@@ -113,7 +113,8 @@ else
       continue
     fi
     restore "$SUPPORT"
-    if ! grep -q '^store facts: ' <<< "$OUT"; then
+    # a copy that held no file brought none back: the folder's facts.json is then the fork's own, which fits itself
+    if ! grep -Eq '^store facts: [1-9][0-9]* files' <<< "$OUT"; then
       rm -rf "$STAGE"
       die "the bucket holds no facts.json of $SLUG's own, so nothing says which $TEMPLATE it was made from: give its support by hand (--instance $INSTANCE --support <folder>)"
     fi
