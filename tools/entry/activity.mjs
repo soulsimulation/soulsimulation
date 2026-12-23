@@ -43,6 +43,18 @@ const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
 const EXTRA = ['events', 'needs', 'steps', 'effects'];
 const NAME = /^[a-z][a-z0-9_]*$/;
 
+// #9497: each kind's slots in the order worlds have them by number (slot-order.mjs, whose gate holds an entry to it). Read
+// as data and only where it is: the Soul client carries this file without the list, and writes only kinds of its owner's.
+const ORDER = join(ROOT, 'tools/entry/cases/slot-order.json');
+const LISTED = existsSync(ORDER) ? JSON.parse(readFileSync(ORDER, 'utf8')).slots : {};
+
+/** `slots` (a table, by name) in the order worlds know a kind's by: the listed ones first, then the new ones as they
+ *  come. As they are for a kind that is not listed, and where a listed one is gone: the gate names that where it is. */
+export function inListedOrder(kind, slots, was = LISTED[kind] ?? []) {
+  if (was.some((s) => !Object.hasOwn(slots, s))) return slots;
+  return {...Object.fromEntries(was.map((s) => [s, slots[s]])), ...slots};
+}
+
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isInt = (v) => Number.isInteger(v);
 
@@ -163,7 +175,8 @@ export function expand(s, {from} = {}) {
   // Two or more roles with places of their own (the activity's, or standing places near it) share the entry's slots.
   const shares = roles.filter(([, r]) => (r.places.slots ?? r.join?.slots) !== undefined).length > 1;
   // #8139: the places a role is walked to as it joins, when it may leave them and stay a member. Its places are not the
-  // role's (`places`: near the activity), so a client that reads only those takes the first free of the thing's: these come first.
+  // role's (`places`: near the activity), so a client that reads only those takes the first free of the thing's: these come first,
+  // in a kind worlds do not have yet. A kind they have keeps its listed order, whatever role a new place is for (#9497).
   const first = {};
   roles.forEach(([name, r], i) => {
     links[name] = {n: i + 1, from: 'body', most: r.most, audience: {rule: 'everyone'}};
@@ -242,7 +255,7 @@ export function expand(s, {from} = {}) {
     ...(s.state !== undefined && {state: s.state}),
     links: {...links, ...s.links},
     points: {...points, ...s.points},
-    slots: {...first, ...slots, ...s.slots},
+    slots: inListedOrder(s.kind, {...first, ...slots, ...s.slots}),
     geometry: s.geometry,
     roles: entryRoles,
     forms: {...forms, ...s.forms},

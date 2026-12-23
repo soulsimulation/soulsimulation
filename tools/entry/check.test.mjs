@@ -33,6 +33,8 @@ const FIX = {
   drawn: () => mk(0, 'drawn', e => { e.looks.shape.shapes.find(s => s.role === 'lid').role = 'cap'; }),
   // #8405: the sawhorse as it was before #8375, its one stand point at the middle, two of its places beyond an arm
   reach: () => { const e = JSON.parse(readFileSync(`${root}content/kinds/furniture/sawhorse.json`, 'utf8')); e.kind = 'fixture:reach'; e.points = {side: {role: 'stand', at_mm: [0, 0, 750], yaw_mdeg: 180000}}; return JSON.stringify(e, null, 2); },
+  // #9497: a listed kind (the bench) with a new place written before the two that worlds have
+  'slot-order': () => mk(1, 'slot-order', e => { e.kind = 'eden:bench'; e.slots = {middle: {...e.slots.left}, ...e.slots}; }),
   refs: () => mk(0, 'refs', e => { e.forms.pour.effects.push({change: 'remove', what: 'this', event: 'used_up'}, {change: 'create', kind: 'fixture:missing', into: 'actor_hand', event: 'made'}); }),
 };
 const dir = mkdtempSync(join(tmpdir(), 'entry-fixtures-'));
