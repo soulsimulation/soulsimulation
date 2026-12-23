@@ -1794,11 +1794,11 @@ fn i10060_who_opened_it_names_the_goal_and_a_take_during_a_set_down_does_not_tur
         .expect("the two take it out");
     let seen = after_the_take(&mut w, 200_000, 20, None);
     assert_eq!(seen.last().unwrap().1, crew, "SETUP: held");
-    let goal = BTreeMap::from([(1, id(6).to_value()), (2, Value::Uint(1))]);
-    let mut named = |who| w.run(who, Verb::Goal, crew, goal.clone()).unwrap_err().name;
-    assert_eq!(named(1), "goal.not-the-opener");
-    // The fixture's bay has no entry, so it is none: that is asked after who opened the crew.
-    assert_eq!(named(0), "goal.not-a-bay");
+    let to = BTreeMap::from([(1, id(6).to_value()), (2, Value::Uint(1))]);
+    let got = w.run(1, Verb::Goal, crew, to.clone());
+    assert_eq!(got.expect_err("the other").name, "goal.not-the-opener");
+    w.run(0, Verb::Goal, crew, to)
+        .expect("the opener names the goal");
 
     w.run(0, Verb::SetDown, crew, BTreeMap::new())
         .expect("the set-down");
