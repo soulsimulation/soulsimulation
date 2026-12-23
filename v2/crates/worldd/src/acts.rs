@@ -4826,31 +4826,32 @@ pub(crate) fn under_way(
     None
 }
 
-/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), next rests at a stop (`None` inside:
-/// never long enough to board), with `now`: `None` when it is not under way (then it is walked to).
+/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), next rests at a stop, world µs and
+/// the whole seconds until then (`None` inside: never long enough to board): `None` when it is not under way (then it is
+/// walked to).
 fn away_back(
     tree: &Tree,
     bodies: Option<&crate::bodies::Bodies>,
     node: Id,
     now: Micros,
-) -> Option<(Option<Micros>, Micros)> {
+) -> Option<Option<(Micros, Micros)>> {
     let slots = &bodies?.slots;
     let carrier = under_way(tree, Some(slots), node, now)?;
-    Some((slots.next_rest(carrier, now), now))
+    Some(slots.next_rest(carrier, now))
 }
 
 /// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it next rests at
-/// a stop long enough to board, and the next step; one that never does is said so, with another way.
-fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Refusal {
-    let back = slots.and_then(|s| s.next_rest(carrier, now)).map_or_else(
+/// a stop long enough to board, and the wait until then as its next step (#9480); one that never does is said so, with
+/// another way.
+fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Told {
+    let rest = slots.and_then(|s| s.next_rest(carrier, now));
+    let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
-        |t| {
-            let s = (t.saturating_sub(now) + 999_999) / 1_000_000;
-            format!("; at rest at a stop at {t} us, in {s} s; next: wait for it, then ask again")
-        },
+        |(t, s)| format!("; at rest at a stop at {t} us, in {s} s"),
     );
     let on = replica::world_model::show(carrier);
-    refusal("boarding-frame-away", format!("{on} is under way{back}"))
+    let words = format!("{on} is under way{back}");
+    sim::slots::wait_told("boarding-frame-away", words, rest.map(|(_, s)| s))
 }
 
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
@@ -6502,9 +6503,10 @@ impl Acts {
     /// N2 (0.133): the forms read back from the log at a restart at `now` (`Forms::recover`): every run the log shows
     /// started and not ended is ended `restart` now, its ending entry (which frees what it reserved) written with the
     /// first tick. Its intent is not answered here: the gateway sends it again and it starts afresh from where the
-    /// body stands. `log` is the restart's replayed entries of the Souls' acts, in order.
-    pub fn recover(&mut self, log: &[Effect], now: Micros) {
-        let mut forms = Forms::recover(log, now);
+    /// body stands. `log` is the restart's replayed entries of the Souls' acts, in order, and `tree` the world as the
+    /// whole log leaves it.
+    pub fn recover(&mut self, tree: &Tree, log: &[Effect], now: Micros) {
+        let mut forms = Forms::recover(log, now, &|id| tree.handle(id).is_none());
         forms.kinds(&loaded(&self.kinds));
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
@@ -6870,7 +6872,8 @@ impl Acts {
     ) -> Result<Asked, Told> {
         let mut bodies = bodies;
         let mut first = None;
-        // #9480: the step the first refusal states, when it is one of the rules', or the place it says to walk to.
+        // #9480: the step the first refusal states, when it is one of the rules' or a wait for a ride, or the place it
+        // says to walk to.
         let mut next = None;
         let mut place = None;
         // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
@@ -7084,19 +7087,25 @@ impl Acts {
                 continue;
             }
             if let Some(key) = none_free {
-                // N14: none free only because every free slot's cabin is away: say so, and when the next is back.
+                // N14: none free only because every free slot's cabin is away: say so, and when the next with a free place is
+                // back.
                 let away = bodies.as_deref().and_then(|b| {
+                    let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
                     let free = b
                         .slots
-                        .free_unless(&b.runner.controller, body, *node, &|s| {
-                            self.forms.seat_taken(&b.slots, *node, s, body)
-                        });
-                    free.and_then(|_| b.slots.boardable_seat(*node, now).err())
+                        .free_unless(&b.runner.controller, body, *node, &taken);
+                    free.and_then(|_| b.slots.boardable_seat_unless(*node, now, &taken).err())
                 });
                 // #8794: or because nobody can stand at those nobody holds.
-                let why =
-                    away.or_else(|| bodies.as_deref()?.slots.ground_refused(body, *node, None));
-                first.get_or_insert(why.unwrap_or_else(|| none_free_refusal(&key)));
+                let why = away.or_else(|| {
+                    let r = bodies.as_deref()?.slots.ground_refused(body, *node, None);
+                    r.map(Told::from)
+                });
+                let e = why.unwrap_or_else(|| none_free_refusal(&key).into());
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
                 continue;
             }
             if let Some(e) = other.take() {
@@ -7260,11 +7269,12 @@ impl Acts {
                         _ => None,
                     };
                     if let Some(carrier) = away {
-                        other = Some(under_way_refusal(
-                            bodies.as_deref().map(|b| &b.slots),
-                            carrier,
-                            now,
-                        ));
+                        let slots = bodies.as_deref().map(|b| &b.slots);
+                        let e = under_way_refusal(slots, carrier, now);
+                        if first.is_none() {
+                            next = e.next;
+                        }
+                        other = Some(e.refusal);
                         break;
                     }
                     match found {
@@ -7543,7 +7553,8 @@ impl Acts {
                     .iter()
                     .find_map(|t| under_way(tree, slots, *t, now).filter(|c| !riding(*c)))
             {
-                first = Some(under_way_refusal(slots, carrier, now));
+                let e = under_way_refusal(slots, carrier, now);
+                (first, next) = (Some(e.refusal), e.next);
                 continue;
             }
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
@@ -7604,7 +7615,7 @@ impl Acts {
                 // #9075: a thing on a course of its own away from its stop (a punt rowed out) is told so, and when it is
                 // back, as below: not a stand point on it to walk to.
                 if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
-                    first = Some(e);
+                    (first, next) = (Some(e.refusal), e.next);
                     continue;
                 }
                 // Asked of a thing in a closed container that keeps it from the Soul, neither how far its place is from
@@ -7664,7 +7675,10 @@ impl Acts {
             }
             // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it.
             if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
-                first.get_or_insert(e);
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
                 continue;
             }
             // A form that sits in a ride's seat that moves with its cabin (N14) is refused before any walk while no cabin
@@ -7678,11 +7692,15 @@ impl Acts {
                 .iter()
                 .any(|s| matches!(s.get("step").and_then(Json::str), Some("sit" | "lie")));
             if sits
-                && let Some(Err(e)) = bodies
-                    .as_deref()
-                    .map(|b| b.slots.boardable_seat(*node, now))
+                && let Some(Err(e)) = bodies.as_deref().map(|b| {
+                    let taken = |s| self.forms.seat_taken(&b.slots, *node, s, body);
+                    b.slots.boardable_seat_unless(*node, now, &taken)
+                })
             {
-                first.get_or_insert(e);
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
                 continue;
             }
             // The same complete arguments reach target resolution, step binding and effects.
@@ -7735,7 +7753,6 @@ impl Acts {
                             *node,
                             (more, away_back(tree, bodies.as_deref(), *node, now)),
                         )
-                        .map_err(Told::from)
                     })
                     .and_then(|()| {
                         // #8375: a put or a take at a place of the thing's slot that no point a body works from there

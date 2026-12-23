@@ -296,6 +296,7 @@ include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
 include!("landing_stranger/owed_landing.rs");
+include!("landing_stranger/left_in_air.rs");
 include!("landing_stranger/waiting_leave.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {

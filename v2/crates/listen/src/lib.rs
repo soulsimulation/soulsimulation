@@ -208,8 +208,8 @@ mod tests {
         let in_use =
             first(at).expect_err("a port another listener holds is not an address coming up");
         assert!(!not_up_yet(&in_use), "{in_use:?}");
-        drop(held);
-        let Private::Bound(l) = first(at).unwrap() else {
+        // any free port: the one just held could be taken by a test beside this one once let go (#9548)
+        let Private::Bound(l) = first((Ipv4Addr::LOCALHOST, 0).into()).unwrap() else {
             panic!("bound at once")
         };
         let (give, got) = mpsc::channel();
