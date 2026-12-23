@@ -38,6 +38,8 @@ enum Owner {
     Unanswered,
 }
 
+/// How many times in turn a capture that gets no further asks for the same words again (#9515).
+const TRIES: u32 = 5;
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
@@ -627,8 +629,9 @@ impl Runtime {
         // leaves a gap.
         let mut heard_to: Option<u64> = None;
         let mut owed = false;
-        // The second those were last asked from: a capture let go before it got any further is not asked for them again.
-        let mut asked = None;
+        // The second those were last asked from, and how many times in turn the capture was let go before it got any
+        // further: after [`TRIES`] they are not asked for again.
+        let (mut asked, mut stuck) = (None, 0);
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -750,7 +753,8 @@ impl Runtime {
                     // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
                     if ended {
                         subscription = None;
-                        if owed && heard_to == asked { heard_to = None; }
+                        stuck = if owed && heard_to == asked { stuck + 1 } else { 0 };
+                        if stuck == TRIES { (heard_to, stuck) = (None, 0); }
                         if heard_to.is_none() { self.gap(grant); }
                     }
                 }
