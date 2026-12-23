@@ -3041,8 +3041,27 @@ fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
             .collect()
     };
     let node = |t: &Town, k: usize| new_id(t, 200 + 10 * k as u64);
-    let place =
-        |t: &Town, k: usize, s: Spec| platform(t, &kind, s.0, s.1, s.2, 200 + 10 * k as u64);
+    let place = |t: &Town, k: usize, (at, half, y): Spec| {
+        let n = 200 + 10 * k as u64;
+        let p = platform(t, &kind, at, half, y, n);
+        if tall {
+            return p;
+        }
+        // A floor this low with no room is ground cover, not a floor of its own.
+        let outline = polygon(-half.0, half.0, -half.1, half.1);
+        let room = Change::Create {
+            node: new_id(t, n + 2),
+            kind: building_kinds(t).2,
+            pose: under(new_id(t, n + 1)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_HEIGHT, int(2500)),
+                (F_OUTLINE, outline),
+            ]),
+        };
+        together(t, [p, part(t, vec![room])])
+    };
     let take = |t: &Town, k: usize| {
         let node = node(t, k);
         part_on(t, node, vec![Change::Remove { node }])
