@@ -7571,7 +7571,10 @@ fn the_seed_says_hides_as_every_build_reads_it() {
         assert_eq!(earlier(&m), hides, "{hides} {unnames}");
         assert_eq!(rules_of(&m), (hides, unnames));
     }
-    assert!(said(false, true).is_empty(), "nothing is unnamed that is not hidden");
+    assert!(
+        said(false, true).is_empty(),
+        "nothing is unnamed that is not hidden"
+    );
     let old = BTreeMap::from([(17, Value::Uint(2))]);
     assert_eq!(rules_of(&old), (true, true));
     let stray = BTreeMap::from([(18, Value::Uint(1))]);
