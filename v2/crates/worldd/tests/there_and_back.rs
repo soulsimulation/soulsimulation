@@ -578,10 +578,16 @@ impl Place {
         left.map(|l| own_among(&l))
     }
 
-    /// The same on the new build's entries, only said: with none here, [`Place::leaves_none_out`] proves nothing.
-    fn would_leave_out(&self, stage: &str) {
+    /// The same on the new build's entries, before the way back: with none here, [`Place::leaves_none_out`] proves
+    /// nothing, so that is said as not asked.
+    fn would_leave_out(&self, stage: &str) -> bool {
         let n = self.left_out_of_a_copy();
         println!("SEEN {stage}: of its own library the earlier build would leave out {n:?} kinds");
+        let some = n.is_ok_and(|n| n > 0);
+        if !some {
+            println!("NOT ASKED {stage}: that the way back mends what the earlier build leaves out");
+        }
+        some
     }
 
     /// The earlier build leaves out no kind of its own library: by its last start's words, and asked on a copy.
@@ -1866,7 +1872,10 @@ fn sleeper(tag: &str, how: Sleeper) {
         "deploy --leave-asleep",
     );
     p.pinned_to(&stage("1 new, asleep"), &new);
-    p.would_leave_out(&stage("1 new, asleep"));
+    let some = p.would_leave_out(&stage("1 new, asleep"));
+    if how == Sleeper::NeverWoken {
+        p.ask(&stage("1 new, asleep: the earlier build would leave a kind out of these entries"), some, some);
+    }
     let given_new = p.digest() != own;
     p.ask(&stage("1 new: it has the new build's entries"), given_new, "entries");
     if how != Sleeper::NeverWoken {
