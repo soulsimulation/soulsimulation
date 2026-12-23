@@ -48,6 +48,8 @@ const HOLDER: &str = "{1: \"test:holder\", 2: \"thing\", 6: {1: [\"thing\"], 2: 
 const HOPSCOTCH: &str = "{1: \"test:hopscotch\", 2: \"thing\", 7: {1: [1000, 0, 3000]}}";
 /// A carry weight, its geometry as the catalog's (`content/kinds/exercise/carry_weight.json`, #6320).
 const WEIGHT: &str = "{1: \"test:weight\", 2: \"thing\", 7: {1: [380, 280, 240]}}";
+/// A small thing one hand holds: 90 by 84 mm, 90 mm high.
+const SMALL: &str = "{1: \"test:small\", 2: \"thing\", 7: {1: [90, 90, 84]}}";
 
 fn content(path: &str) -> String {
     let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
@@ -81,7 +83,7 @@ struct Eden {
     nodes: BTreeMap<String, Id>,
     ground: Id,
     holder: Name,
-    /// The test kinds' full names: the holder, the hopscotch, the tent, the weight.
+    /// The test kinds' full names: the holder, the hopscotch, the tent, the weight, the small thing.
     names: Vec<Name>,
     /// Today's def ref to its kind's full name.
     kinds_by_ref: BTreeMap<String, String>,
@@ -141,15 +143,16 @@ fn eden_of(text: &str) -> Eden {
     } = import_eden::load(text).expect("Eden loads");
     let [w, h, d] = bounds("containers/tent.json");
     let tent = format!("{{1: \"test:tent\", 2: \"thing\", 7: {{1: [{w}, {h}, {d}]}}}}");
-    let texts = [HOLDER, HOPSCOTCH, tent.as_str(), WEIGHT];
+    let texts = [HOLDER, HOPSCOTCH, tent.as_str(), WEIGHT, SMALL];
     let mut kinds = Kinds::default();
     let names = kinds.load(&[
         ("holder", HOLDER),
         ("hopscotch", HOPSCOTCH),
         ("tent", &tent),
         ("weight", WEIGHT),
+        ("small", SMALL),
     ]);
-    assert_eq!(names.len(), 4, "{:?}", kinds.refused());
+    assert_eq!(names.len(), 5, "{:?}", kinds.refused());
     rules
         .kinds
         .extend(parse_kinds(&texts.join("\n")).expect("the test kinds"));
@@ -2026,6 +2029,113 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     );
     let low = [top, b(-600, -600, 600, 600, 1000, 1030)];
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
+}
+
+/// The Mars campus's facts, with Chiba's projector table where it stood before #8413 when `old`.
+fn campus(old: bool) -> String {
+    use import_eden::json::{Json, parse};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/mars-two.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export the Mars campus's facts first");
+    if !old {
+        return text;
+    }
+    let mut all = parse(&text).expect("the campus's facts");
+    let Json::Obj(top) = &mut all else {
+        panic!("the facts are an object")
+    };
+    let things = top.iter_mut().find(|(k, _)| k == "things").expect("things");
+    let Json::Arr(things) = &mut things.1 else {
+        panic!("the things are a list")
+    };
+    let table = |t: &&mut Json| t.get("id").and_then(Json::str) == Some(PROJECTOR_TABLE);
+    let Some(Json::Obj(table)) = things.iter_mut().find(table) else {
+        panic!("the projector table")
+    };
+    for (_, at) in (table.iter_mut()).filter(|(k, _)| k == "pose" || k == "world") {
+        *at = Json::Arr([-13_445, 373, -18_459, 278_010].map(Json::Int).to_vec());
+    }
+    let mut out = String::new();
+    testworld::write(&all, &mut out);
+    out
+}
+
+const PROJECTOR_TABLE: &str = "e_d79f8ab5";
+
+/// #8497, #8503: what is set on Chiba's projector table rests on what is drawn there, the runner across its middle
+/// (782 mm) or the cloth on both sides of it (766 mm), wholly on the one or the other, and never in the projector or
+/// the laptop that stand on it, nor in what was set there before. The table was one box 975 mm high. Small things are
+/// set on it until it is full, with the table where it stands and where it stood before #8413.
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn i8497_things_set_on_the_projector_table_rest_on_its_runner_or_its_cloth() {
+    use replica::kinds::solid::Solid;
+    let mm = |v: i64| v * 1000;
+    let around = |ring: [[i64; 2]; 4], y0: i64, y1: i64| {
+        let s = Solid { ring, y0, y1 };
+        (s, super::ring_bounds(&ring))
+    };
+    // The projector, its lens, the laptop and its display, in the table's frame, mm: x0, z0, x1, z1, y0, y1.
+    let equipment = [
+        [-53, -380, 267, -100, 782, 897],
+        [269, -282, 305, -198, 802, 887],
+        [-238, 185, 12, 505, 766, 783],
+        [-10, 185, 34, 505, 769, 960],
+    ]
+    .map(|[x0, z0, x1, z1, y0, y1]| {
+        let ring = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(|p| p.map(mm));
+        around(ring, mm(y0), mm(y1))
+    });
+    let (cloth, runner, half, touch) = (mm(766), mm(782), mm(175), mm(10));
+    for old in [false, true] {
+        let mut e = eden_of(&campus(old));
+        let table = e.nodes[PROJECTOR_TABLE];
+        let holder = e.beside(table, 900_000);
+        let mut there = equipment.to_vec();
+        let mut levels = BTreeMap::new();
+        let ended = loop {
+            let n = there.len() - equipment.len() + 1;
+            assert!(n < 100, "it fills: {levels:?}");
+            let kind = e.names[4].clone();
+            let row = [0u64, 0, 45, 42, 0, 0, 90].map(Value::Uint).to_vec();
+            let solids = BTreeMap::from([(
+                crate::ground::scene::F_SOLIDS,
+                Value::Array(vec![Value::Array(row)]),
+            )]);
+            let (g, at) = (e.ground, e.pos(holder));
+            let thing = e.create_with(kind, g, Vec3::new(at.x, 0, at.z), g, solids);
+            e.take(holder, thing);
+            let what = What::Held(thing);
+            let (sd, p) = match e.plan(holder, what, Word::On, Some(table), Facing::AsItWas) {
+                Ok(planned) => planned,
+                Err(r) => break r,
+            };
+            let (foot, y) = (sd.outline[0], sd.chosen.pose.position.y);
+            println!("old place {old}, thing {n}: {} mm high, {foot:?}", y / 1000);
+            assert_eq!(sd.chosen.parent, table, "thing {n}: on the table");
+            assert!(y == cloth || y == runner, "thing {n}: at {} mm", y / 1000);
+            for [_, z] in foot {
+                let whole = if y == runner {
+                    z.abs() <= half + touch
+                } else {
+                    z.abs() >= half - touch
+                };
+                assert!(whole, "thing {n}: at {} mm, {foot:?}", y / 1000);
+            }
+            assert!(
+                !super::rests_in(&there, &foot, y, mm(90)),
+                "thing {n}: in what stands there: {foot:?}"
+            );
+            there.push(around(foot, y, y + mm(90)));
+            *levels.entry(y).or_insert(0usize) += 1;
+            e.commit(p);
+        };
+        println!("old place {old}: {levels:?}, then {}", ended.name);
+        assert_eq!(ended.name, "setdown.no-room", "{}", ended.detail);
+        assert_eq!(levels.len(), 2, "both levels hold some: {levels:?}");
+    }
 }
 
 /// The world's reach of a standard body for a put, µm (`worldd`'s `acts::reach_um`).

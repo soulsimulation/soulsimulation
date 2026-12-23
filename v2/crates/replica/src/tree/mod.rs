@@ -2000,6 +2000,12 @@ impl Tree {
         }
     }
 
+    /// Whether `id` is a node this zone holds, here or in flight. A link's end may be no node at all: a Soul's own id
+    /// is none, only its body is.
+    pub fn holds_node(&self, id: Id) -> bool {
+        self.by_id.contains_key(&id)
+    }
+
     /// The tree in T6's fixture form, so that its `souls/fixture/1` hash can be compared with the harness's
     /// (`effects.md` rule 11). Links are written once; the indexes are derived and appear nowhere.
     /// One live node as [`Tree::to_state`] holds it (#3799): what a reader of one row needs, without the whole state.
