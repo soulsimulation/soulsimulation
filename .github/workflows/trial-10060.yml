@@ -47,17 +47,24 @@ jobs:
             grep -a "^test result" /tmp/out/half-$PART.txt || true; red /tmp/out/half-$PART.txt; exit $x
           fi
           cargo fmt --all -- --check >/tmp/out/fmt.txt 2>&1 || { echo "format is off"; head -40 /tmp/out/fmt.txt; bad=1; }
-          arm() {
-            local n=$1; echo "ARM $n"
-            timeout 1500 cargo test --locked -p worldd --test edit_served i10060 -- --nocapture --test-threads=1 >/tmp/out/served-$n.txt 2>&1 && x=0 || x=$?; echo "the served test: $x"; red /tmp/out/served-$n.txt; grep -a "#10060" /tmp/out/served-$n.txt | cut -c1-200 | head -40 || true
+          t() { local n=$1; shift; timeout 1500 cargo test --locked "$@" -- --nocapture --test-threads=1 >/tmp/out/$n.txt 2>&1 && x=0 || x=$?; echo "$n: $x"; grep -a "^test result" /tmp/out/$n.txt || true; red /tmp/out/$n.txt; return $x; }
+          t engine-with -p worldd --test closed_held_admission || bad=1
+          grep -a "it lay turned\|taken up again" /tmp/out/engine-with.txt | cut -c1-200 | awk 'NR%5==1' || true
+          t lib-with -p worldd --lib i10060 || bad=1
+          t served-with -p worldd --test edit_served i10060 || bad=1
+          cargo clippy --locked -p sim -p worldd --all-targets >/tmp/out/clippy.txt 2>&1 || bad=1; grep -aE "^(warning|error)" -A5 /tmp/out/clippy.txt | head -60 || true
+          e=crates/worldd/src/engine.rs; cp $e /tmp/engine.rs
+          without() {
+            python3 - "$1" "$2" <<'P'
+          import sys; p='crates/worldd/src/engine.rs'; s=open(p).read()
+          a={'rerun':("        self.ends_over();\n        // #7250","        // #7250"),'goal':("e.joined(activity).first().copied()","e.members(activity).and_then(|m| m.first()).map(|m| m.body)")}[sys.argv[1]]
+          assert s.count(a[0])==1,s.count(a[0]); open(p,'w').write(s.replace(*a))
+          P
+            if t engine-without-$1 -p worldd --test closed_held_admission i10060; then echo "without $1 no test is red"; bad=1; fi
+            grep -a "it lay turned\|taken up again" /tmp/out/engine-without-$1.txt | cut -c1-200 | head -8 || true
+            cp /tmp/engine.rs $e
           }
-          arm with
-          grep -aq "^test result: ok. 1 passed" /tmp/out/served-with.txt || bad=1
-          cargo clippy --locked -p worldd --all-targets >/tmp/out/clippy.txt 2>&1 || bad=1; grep -aE "^(warning|error)" -A5 /tmp/out/clippy.txt | head -60 || true
-          git fetch -q --depth 1 origin $main
-          git checkout -q $main -- crates/sim/src/activity/mod.rs crates/sim/src/activity/tests.rs crates/worldd/src/engine.rs crates/worldd/src/engine/restored_claims.rs
-          arm without
-          grep -aq "turned from" /tmp/out/served-without.txt || { echo "without the change the frame does not turn"; bad=1; }
+          without rerun; without goal
           exit $bad
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
