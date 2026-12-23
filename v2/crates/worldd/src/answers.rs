@@ -11187,7 +11187,7 @@ impl Clock {
         self.helds(now);
         self.crews_parts(now);
         let t0 = std::time::Instant::now();
-        self.owed_maps(now);
+        if std::env::var_os("OWE_OFF").is_none() { self.owed_maps(now); }
         COST.with(|c| c.borrow_mut().0 += t0.elapsed().as_nanos() as u64);
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
         self.places_follow();
@@ -11343,7 +11343,7 @@ impl Clock {
         self.places_follow();
         self.places_followed = 0;
         let t0 = std::time::Instant::now();
-        self.owe_maps(now);
+        if std::env::var_os("OWE_OFF").is_none() { self.owe_maps(now); }
         COST.with(|c| c.borrow_mut().0 += t0.elapsed().as_nanos() as u64);
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
