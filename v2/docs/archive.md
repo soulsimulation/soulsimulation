@@ -75,9 +75,11 @@ archive stops the start.
 A served world places its copies on a thread of its own (#8031), so the archiver's next store write never waits for
 the last one's copy: a key written again before its copy is placed waits once, with its newest bytes, and stays in
 `history.pending` until they are placed. `health.json` says what waits (`history_copies`: `waiting`, `waiting_bytes`).
-Of an open window's bundles, each under its own hash, only the newest waits, in the older one's place. The waiting
-copies keep at most 64 MiB in memory (#9795): past it a key waits without its bytes, which the thread reads from the
-store at its turn, and `waiting_in_store` counts those: above 0, the directory does not keep up with the world.
+A day's index sorts its day's waiting bundles: one is dropped when a newer one it names waits too, and those it names
+are placed before it, so the directory's index never names a bundle whose copy still waits. The waiting copies keep at
+most 64 MiB in memory (#9795), the day indexes aside: past it a key waits without its bytes, which the thread reads
+from the store at its turn, and `waiting_in_store` counts those: above 0, the directory does not keep up with the
+world.
 The folder store (one machine, no object store) locks each key on its own, so a slow write of one key never holds
 up another's, as in an object store.
 
