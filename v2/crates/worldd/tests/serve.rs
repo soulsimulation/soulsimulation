@@ -2066,6 +2066,72 @@ fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9833: a world whose store answers its history's writes with 403, at its start and later as it runs, goes on, and so
+/// does its archive once the store takes them, with no restart: `health.json` says `behind` with the fault meanwhile, then `current`, and
+/// keeps the count of its faults and the last one.
+// A real process on the real clock: the archiver's publishes, its waits and the health file's writes are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9833_a_running_worlds_archive_outlives_a_store_that_refuses() {
+    use directoryd::directory::stand_in::{KEY_ID, StandIn};
+    use std::ffi::OsStr;
+    let d = scratch("i9833");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let s = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/i9833", s.url("souls"));
+    let args = [
+        OsStr::new("--store"),
+        OsStr::new(&spec),
+        OsStr::new("--machine"),
+        OsStr::new("test-machine"),
+    ];
+    // Reads `health.json` until its archive says `state`; the deadline only stops a hung test.
+    let archive_until = |state: &str| -> String {
+        let want = format!("\"archive\":{{\"state\":\"{state}\"");
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let h = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+            if let Some(at) = h.find(&want) {
+                let rest = &h[at..];
+                return rest[..rest.find('}').expect("its end")].to_owned();
+            }
+            assert!(Instant::now() < end, "no archive {state}: {h}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // Its history's first write is refused at the start: it serves meanwhile, and says so.
+    s.refuse_writes(usize::MAX, 403, "/header");
+    let mut w = serve_env(&dir, &socket, &args, &env);
+    w.line("listening");
+    let away = archive_until("behind");
+    assert!(away.contains("/header"), "{away}");
+    let mut c = connect(&socket);
+    walk(&mut c, body, root.scope(), ground, 1, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    s.refuse_writes(0, 403, "");
+    archive_until("current");
+    // Refused as it runs.
+    s.refuse_writes(usize::MAX, 403, "/bundles/");
+    walk(&mut c, body, root.scope(), ground, 2, -36, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    let behind = archive_until("behind");
+    assert!(behind.contains("\"fault\":\"store-error: "), "{behind}");
+    assert!(behind.contains("/bundles/"), "{behind}");
+    walk(&mut c, body, root.scope(), ground, 3, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the world goes on meanwhile");
+    s.refuse_writes(0, 403, "");
+    let again = archive_until("current");
+    assert!(again.contains("\"last_fault\":\"store-error: "), "{again}");
+    assert!(w.child.try_wait().expect("its state").is_none(), "still up");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// R12 (0.133): a world whose public stream cannot recover from its store (as production's did on 23 Nov, a read past
 /// the client's cap) never ends for it, which systemd would only repeat: it listens degraded, with no public pointer
 /// (no viewers) and `health.json` naming the fault, and tries again with back-off. Once the store answers, the stream
@@ -2730,6 +2796,10 @@ fn r15_a_store_stall_delays_only_the_backup_never_a_viewer_and_it_catches_up() {
     std::thread::sleep(STALL.saturating_sub(began.elapsed()));
     advances("at the stall's end");
     let h = health_says("\"stream_backup\":{\"state\":\"degraded\"");
+    // #9769: how long it has been so, counted by the health file's writer.
+    let stream_backup = h.split("\"stream_backup\":").nth(1).unwrap_or_default();
+    let stream_backup = stream_backup.split('}').next().unwrap_or_default();
+    assert!(stream_backup.contains("\"behind_s\":"), "{h}");
     let behind: u64 = h
         .split("\"behind\":")
         .nth(1)
@@ -3887,7 +3957,7 @@ fn o20b_a1_served_words_outlive_sigkill_and_erased_stay_refused() {
 /// O20b (#3523) A2, A3: `worldd serve` runs O20's shipper for the world's own stores. With no bucket set it serves as
 /// before and says so once (A3). With a folder standing in for the offsite bucket it ships its words under the world's
 /// lineage, and O12's restore step (`backup::restore`, the world's lines) brings a sentence said while it ran back into
-/// a fresh folder, where it reads (A2).
+/// a fresh folder, where it reads (A2); also when its record was damaged on the disk since, with one said after that.
 // A real process on the real clock: the wait for its copy is real time.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -3943,6 +4013,26 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     walk_with_words(&mut s, body, root.scope(), ground, 1, line);
     assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
     wait("the copy with the sentence", &|| etag(&text_key) != first);
+    // The first record's length, damaged under the running world; what is saved from now on is mended from that copy.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("log.text/text"))
+        .unwrap();
+    let mut byte = [0];
+    std::os::unix::fs::FileExt::read_exact_at(&file, &mut byte, 2).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&file, &[byte[0] ^ 1], 2).unwrap();
+    let after = "and the rope is short";
+    walk_with_words(&mut s, body, root.scope(), ground, 2, after);
+    assert_eq!(answer(&mut s), (1, String::new()), "a receipt");
+    println!("{}", w.line("worldd: backup: text: 1 damaged place"));
+    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
+    wait("the copy with the sentence after it", &|| {
+        use directoryd::directory::store::Store as _;
+        let copy = folder.get(&text_key).unwrap().expect("a copy");
+        let plain = key.open(&text_key, &copy.bytes).unwrap();
+        plain.windows(after.len()).any(|w| w == after.as_bytes())
+    });
     w.kill();
 
     // Machine-b: a fresh folder, the bucket and the passphrase alone.
@@ -3955,7 +4045,6 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         .into_iter()
         .filter(|e| e.path.starts_with(&prefix))
         .collect();
-    let key = backup::Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
     let restored = backup::restore(&folder, Some(&key), &stores, &b, &prefix).expect("restores");
     println!(
         "A2: restored {:?}; keys {:?}",
@@ -3977,8 +4066,8 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     t.close();
     assert_eq!(
         back,
-        vec![line.as_bytes().to_vec()],
-        "the sentence reads on machine-b"
+        vec![line.as_bytes().to_vec(), after.as_bytes().to_vec()],
+        "both sentences read on machine-b"
     );
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -4098,6 +4187,33 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
         !said(&b, "backup: not shipped", ""),
         "a start is no failure"
     );
+
+    // #9769: its thread hangs in a read (a pipe nobody writes to). The state stays its last word, and the age of its last
+    // pass goes on, until a pass ends again.
+    let last_pass = || {
+        let text = std::fs::read_to_string(copy.join("health.json")).unwrap_or_default();
+        let after = text.split("\"last_pass_s\":").nth(1)?;
+        after.split([',', '}']).next()?.parse::<u64>().ok()
+    };
+    wait("a pass each second", &|| {
+        last_pass().is_some_and(|s| s <= 2)
+    });
+    let (at, pipe) = (copy.join("facts.json"), d.join("pipe"));
+    let text = std::fs::read_to_string(&at).unwrap();
+    std::fs::remove_file(&at).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&at)
+            .status()
+            .is_ok_and(|s| s.success())
+    );
+    wait("no pass for 8 s", &|| last_pass().is_some_and(|s| s >= 8));
+    assert!(state(&copy, "current"), "the thread's last word");
+    std::fs::rename(&at, &pipe).unwrap();
+    std::fs::write(&at, &text).unwrap();
+    std::fs::write(&pipe, &text).unwrap();
+    wait("a pass again", &|| last_pass().is_some_and(|s| s <= 2));
+    assert!(state(&copy, "current"));
     b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -4485,6 +4601,26 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
+/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it.
+#[test]
+fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
+    use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
+    let said = worldd().arg("schemas").output().expect("worldd").stdout;
+    let said = String::from_utf8(said).unwrap();
+    let kept = |l: &&str| l.starts_with("kept-");
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    let this = schemas_said(&said);
+    assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
+    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(first, FIRST_KEPT);
+    // 0.197's answer: this build's without the lines it did not have.
+    let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
+    let old = schemas_said(&before.join("\n"));
+    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+}
+
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
 /// it. It was refused (`rehearsal.log-unread: log-corrupt`), which left the world on its old build. The rehearsal
 /// changes nothing in the served folder, and the deploy's restart after it serves the world.
@@ -4691,11 +4827,13 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     live.kill();
     assert_eq!(of_its_creator(&dir), (one.clone(), 2));
     let before = files(&dir);
-    for window in [200, 0] {
+    // Both of its edits are fed, or none.
+    for (window, edits) in [(200, 2), (0, 0)] {
         let copy = d.join("r");
         let r = rehearsed(&dir, &copy, window);
         println!("the last {window} records: {r:?}");
         assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(r.fed >= edits, "{r:?}");
         assert_eq!(of_its_creator(&copy).0, one, "the copy's");
     }
     // The way back, by this build and by one that has no `entries unread` and is started on the copy.

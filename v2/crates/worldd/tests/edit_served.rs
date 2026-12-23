@@ -4274,6 +4274,8 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/room_in_a_place.rs"]
+mod room_in_a_place;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4300,6 +4302,8 @@ mod slow_edit;
 
 #[path = "edit_served/held_unstuck.rs"]
 mod held_unstuck;
+#[path = "edit_served/last_way_shut.rs"]
+mod last_way_shut;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
@@ -4345,6 +4349,8 @@ mod member_unloaded;
 mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
+#[path = "edit_served/panel_stage.rs"]
+mod panel_stage;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]
@@ -4357,6 +4363,8 @@ mod step_out;
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/undo_first.rs"]
+mod undo_first;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use crate::sleep::EXIT_ASLEEP;
 use crate::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, RESTART_MAX_MS,
-    RESTART_SEC_MS, RESTART_STEPS,
+    EXIT_ARCHIVE_UNREAD, EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING,
+    RESTART_MAX_MS, RESTART_SEC_MS, RESTART_STEPS,
 };
 
 /// Starts within [`LOOP_WINDOW_MS`] that make a world not serving a `restart-loop`.
@@ -171,6 +171,7 @@ pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
         ("exited", Some(EXIT_HELD)) => "held",
         ("exited", Some(EXIT_BUILD_MISSING)) => "build.missing",
         ("exited", Some(EXIT_BUILD_MISMATCH)) => "build.mismatch",
+        ("exited", Some(EXIT_ARCHIVE_UNREAD)) => "archive.unread",
         ("exited", Some(86)) => "tick-stalled",
         ("exited", Some(87)) => "disk-failed",
         ("exited", Some(88)) => "clock-panicked",

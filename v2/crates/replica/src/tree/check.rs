@@ -31,6 +31,65 @@ pub struct Rules {
     /// [`Rules::lend_as_built`] from the kinds a world's writes read, so a pin added after (a resumed world's, a fork's
     /// kept revision) never changes which entry lends its places. Empty, [`Rules::borrowed`] finds the entry as before.
     pub lends: BTreeMap<String, String>,
+    /// How large each entry's things are, and what its places have room for, by its plain name ([`Sizes::of`]): what the
+    /// kinds do not carry, filled from the entries they were made from. Empty, no size is asked of a put.
+    pub sizes: BTreeMap<String, Sizes>,
+}
+
+/// An entry's sizes, mm: width, height and depth.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sizes {
+    /// Its thing (`geometry.bounds_mm`).
+    pub thing: Option<[i64; 3]>,
+    /// The room of each of its places for things, by the slot's number (`fits_mm`): only of one that names no kinds. A
+    /// place that names its kinds takes them whatever their size: that is its author's word.
+    pub places: BTreeMap<u64, [i64; 3]>,
+}
+
+impl Sizes {
+    /// The sizes entry `e` states. Its slots are numbered from 1 in its own order, as its kind's are.
+    pub fn of(e: &crate::rules::json::Value) -> Sizes {
+        use crate::rules::json::Value as Json;
+        let three = |v: Option<&Json>| -> Option<[i64; 3]> {
+            let whole = |x: &Json| match x {
+                Json::Int(n) => i64::try_from(*n).ok(),
+                _ => None,
+            };
+            let all: Vec<i64> = v?.arr()?.iter().filter_map(whole).collect();
+            all.try_into().ok()
+        };
+        let slots = e.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        let places = (1u64..).zip(slots).filter_map(|(n, (_, s))| {
+            let things = s.get("admits").and_then(Json::str) == Some("thing");
+            let named = s.get("kinds").and_then(Json::arr);
+            (things && named.is_none_or(|k| k.is_empty()))
+                .then(|| three(s.get("fits_mm")))
+                .flatten()
+                .map(|room| (n, room))
+        });
+        Sizes {
+            thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
+            places: places.collect(),
+        }
+    }
+
+    /// The sizes of one placed at `ppm` parts per million of its own size: itself and the room of its places.
+    pub fn scaled(mut self, ppm: u64) -> Sizes {
+        let of =
+            |v: i64| i64::try_from(i128::from(v) * i128::from(ppm) / 1_000_000).unwrap_or(i64::MAX);
+        self.thing = self.thing.map(|s| s.map(of));
+        for room in self.places.values_mut() {
+            *room = room.map(of);
+        }
+        self
+    }
+
+    /// Whether a thing of `size` stands in `room` upright: no higher, and its floor within the room's as it is or turned
+    /// a quarter. Laid on its side it is not asked.
+    pub fn stands(size: [i64; 3], room: [i64; 3]) -> bool {
+        let ([w, h, d], [rw, rh, rd]) = (size, room);
+        h <= rh && ((w <= rw && d <= rd) || (d <= rw && w <= rd))
+    }
 }
 
 /// #9050: the kind among `kinds` (by full name, no index) that the entry named `entry` (field 27: a plain name, or a
@@ -236,6 +295,27 @@ impl Rules {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Whether a thing of `size` has room in slot `slot` of a thing whose entry states `holder`: refused
+    /// `child-not-admitted`, its words the two sizes alone. A place that states no size, or names its kinds, is not
+    /// asked, nor is a thing that states none.
+    pub fn room_in(holder: &Sizes, size: Option<[i64; 3]>, slot: u64) -> R<()> {
+        let (Some(size), Some(&room)) = (size, holder.places.get(&slot)) else {
+            return Ok(());
+        };
+        if Sizes::stands(size, room) {
+            return Ok(());
+        }
+        let mm = |[w, h, d]: [i64; 3]| format!("{w} wide, {h} high and {d} deep");
+        refuse(
+            "child-not-admitted",
+            format!(
+                "it is {} mm, and there is room for {} mm",
+                mm(size),
+                mm(room)
+            ),
+        )
     }
 
     /// The name `kind` is held under here: its own, else the one kind of the same plain name (the index [`Rules::of_kinds`] built). A running world's kinds
@@ -563,6 +643,7 @@ impl Tree {
             audiences: draft.audiences.clone(),
             plain: BTreeMap::new(),
             lends: BTreeMap::new(),
+            sizes: BTreeMap::new(),
         };
         let mut roots = draft.nodes.iter().filter(|n| n.parent.is_none());
         let (Some(root), None) = (roots.next(), roots.next()) else {
@@ -1271,5 +1352,45 @@ mod admission_tests {
         assert_eq!(two.shared(), vec!["t:tray"]);
         assert!(!two.plain.contains_key("t:tray"), "not indexed");
         assert!(two.plain.contains_key("t:tag"), "one kind's name is");
+    }
+
+    /// A place that states its room and names no kinds takes what stands in it upright, as it is or turned a quarter;
+    /// one that names its kinds takes them whatever their size; one that states no room is not asked.
+    #[test]
+    fn a_place_has_room_for_what_stands_in_it() {
+        let entry = crate::rules::json::parse(
+            r#"{"geometry": {"bounds_mm": [900, 800, 500]}, "slots": {
+              "rest": {"admits": "body", "fits_mm": [10, 10, 10]},
+              "shelf": {"admits": "thing", "fits_mm": [400, 300, 200]},
+              "hook": {"admits": "thing", "kinds": ["eden:coat"], "fits_mm": [10, 10, 10]},
+              "any": {"admits": "thing", "kinds": [], "fits_mm": [50, 60, 70]},
+              "open": {"admits": "thing"}}}"#,
+        )
+        .unwrap();
+        let s = Sizes::of(&entry);
+        assert_eq!(s.thing, Some([900, 800, 500]));
+        assert_eq!(
+            s.places,
+            BTreeMap::from([(2, [400, 300, 200]), (4, [50, 60, 70])])
+        );
+        // One placed at half its size has half the room.
+        let half = s.clone().scaled(500_000);
+        assert_eq!(half.thing, Some([450, 400, 250]));
+        assert_eq!(half.places[&2], [200, 150, 100]);
+        let ask = |size, slot| Rules::room_in(&s, size, slot).map_err(|r| r.name);
+        let no = Err("child-not-admitted");
+        for (size, want) in [
+            ([400, 300, 200], Ok(())),
+            ([200, 300, 400], Ok(())),
+            ([401, 300, 200], no),
+            ([300, 300, 300], no),
+            ([200, 400, 200], no),
+        ] {
+            assert_eq!(ask(Some(size), 2), want, "{size:?}");
+        }
+        for slot in [1, 3, 5, 6] {
+            assert_eq!(ask(Some([5_000; 3]), slot), Ok(()), "slot {slot}");
+        }
+        assert_eq!(ask(None, 2), Ok(()), "a thing that states no size");
     }
 }

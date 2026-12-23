@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-23 #9535 a panel tells no stage: new revisions of eden:panel_table and eden:hall_panel (content/kinds/hall). take_a_place no longer sets `phase` to speaking (event panel_began), which no form took back, so a panel everybody had left said speaking for good; roles.now keeps floor and loses stage. The field `phase` (n 28) stays declared and is told to the world's creator alone, so a world that has the kind takes the new revision; a value written before stays on its thing, unread. Who speaks and who has the floor is told by the links, as before. No link, slot, point, shape or other form changes. Each kind's reference changes with its bytes, and the activity pins of the two change with their roles. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

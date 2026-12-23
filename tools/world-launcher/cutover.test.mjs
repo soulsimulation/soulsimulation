@@ -124,9 +124,15 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
   assert.equal((await (await fetch(base + '/w/eden/v1/config')).json()).soulClient.version, '3.0.0');
   assert.equal((await post('/w/other/v1/edge/act')).status, 200, 'unrelated world still acts');
   writeFileSync(routesFile, '{damaged');
-  const damaged = await post('/w/eden/v1/edge/act'); assert.equal(damaged.status, 503); assert.equal((await damaged.json()).code, 'cutover.activation-unavailable');
-  for (const value of [null, { schema: 'wrong', worlds: {} }, { schema: 'souls/world-routes/1', worlds: [] },
-    { schema: 'souls/world-routes/1', worlds: {} }, { schema: 'souls/world-routes/1', worlds: { eden: [] } },
+  const reached = readFileSync(hits, 'utf8');
+  const damaged = await post('/w/eden/v1/edge/act'); assert.equal(damaged.status, 409, 'cut after it had moved: the kept table keeps it moved'); assert.equal((await damaged.json()).code, 'world.new-engine');
+  assert.equal(readFileSync(hits, 'utf8'), reached, 'and nothing reaches the old world');
+  for (const value of [null, { schema: 'wrong', worlds: {} }, { schema: 'souls/world-routes/1', worlds: [] }]) {
+    writeFileSync(routesFile, JSON.stringify(value));
+    assert.equal((await post('/w/eden/v1/edge/act')).status, 409, 'no table: still moved, by the kept one');
+  }
+  // a table that reads rules, and a kept row never stands in for a missing or a bad one
+  for (const value of [{ schema: 'souls/world-routes/1', worlds: {} }, { schema: 'souls/world-routes/1', worlds: { eden: [] } },
     { schema: 'souls/world-routes/1', worlds: { eden: { canonical: 'true' } } }]) {
     writeFileSync(routesFile, JSON.stringify(value));
     const r = await post('/w/eden/v1/edge/act'); assert.equal(r.status, 503); assert.equal((await r.json()).code, 'cutover.activation-unavailable');
@@ -143,6 +149,9 @@ test('actual launcher fences stable identity and aliases, preserves reads/other 
   assert.equal((await old.json()).worldId, 'eden-1', 'rollback returns the actual old world config with its engine header');
   writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: {}, unrelated: 'not this reader\'s route' } }));
   assert.equal((await post('/w/eden/v1/edge/act')).status, 200, 'omitted canonical defaults false; old guard does not route or validate unrelated placements');
+  writeFileSync(routesFile, '{damaged');
+  const shut = await post('/w/eden/v1/edge/act'); assert.equal(shut.status, 503, 'a kept table never opens the old world: it may have moved since');
+  assert.equal((await shut.json()).code, 'cutover.activation-unavailable');
 });
 
 test('a mutation waiting for actual child boot is fenced again after activation changes', async t => {
@@ -360,7 +369,7 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const route = (stream, more = {}) => ({ gateway: 'http://127.0.0.1:1', stream, history: stream.replace('/s/', '/s/h-'), ...more });
   table.worlds.fresh = route('/s/fresh/', { canonical: true }); table.worlds.quiet = route('/s/quiet/', { canonical: true });
   table.worlds.draft = route('/s/draft/', { canonical: false }); table.worlds.gone = route('/s/gone/', { canonical: true, archived: true });
-  writeFileSync(routes, JSON.stringify(table));
+  writeFileSync(routes, JSON.stringify(table).slice(0, 60)); // cut, and never read whole yet by the launcher that starts below
   // the directory's world list names them; quiet is unlisted
   const { createServer } = await import('node:http');
   const directory = createServer((req, res) => res.writeHead(req.url.split('?')[0] === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' })
@@ -373,6 +382,13 @@ test('D2: a world with only a new-engine route is served at /w/<slug>/ by the ol
   const get = (path, headers = {}) => fetch(`${base}${path}`, { headers: { accept: 'text/html', ...headers } });
   const config = (html) => JSON.parse(/<script>window\.__simConfig=(\{.*?\})<\/script>/.exec(html)[1]);
 
+  // with no table ever read: neither an empty list nor `no such world`; an old world is where it was
+  for (const path of ['/__sim/worlds.json', '/w/fresh/', '/__sim/worlds/fresh']) { const r = await get(path); assert.equal(r.status, 503, path); assert.equal((await r.json()).code, 'cutover.activation-unavailable'); }
+  writeFileSync(routes, JSON.stringify(table));
+  assert.equal((await get('/w/fresh/')).status, 200);
+  writeFileSync(routes, JSON.stringify(table).slice(0, 60));
+
+  // and cut again: the list and the page go on from the last good table, all the way to the next change of it
   const list = await (await get('/__sim/worlds.json', { accept: 'application/json' })).json();
   const fresh = list.worlds.find(w => w.slug === 'fresh');
   assert.equal(fresh?.name, 'Fresh Fields', 'listed under its directory label'); assert.equal(fresh.engine, 'new'); assert.equal(fresh.url, '/w/fresh/?dev=1');
