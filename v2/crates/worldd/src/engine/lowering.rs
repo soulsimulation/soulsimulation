@@ -948,7 +948,8 @@ impl Engine {
 
     /// #9665: whether another place is to be looked for now for crew `a`'s load, which somebody stops on its way down:
     /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds:
-    /// two who hold it, or the one who asked for it to be put here, can act themselves.
+    /// two who hold it, or the one who asked for it to be put here, can act themselves. One load looks at a tick: the
+    /// others look at the next ones, since each that looked waits a second or more.
     pub(super) fn elsewhere_due(&mut self, tree: &Tree, a: Id, now: Micros) -> bool {
         use sim::activity::carry::Phase;
         let Some(carry) = self.carries.get(&a) else {
@@ -980,7 +981,8 @@ impl Engine {
         if e.to != to {
             *e = anew();
         }
-        if e.judging { !out } else { now >= e.next }
+        let due = if e.judging { !out } else { now >= e.next };
+        due && self.looked_elsewhere != Some(now)
     }
 
     /// #9665: looks for another place for crew `a`'s load from where it hangs, as `in_way` keep it from the one it goes
@@ -1014,6 +1016,7 @@ impl Engine {
         let found = match in_way.is_empty() {
             true => None,
             false => {
+                self.looked_elsewhere = Some(now);
                 let fixed = (Fixed::of(tree, ground).ok(), false);
                 match self.place_beside(c, tree, plan, Some(here), why, world, fixed) {
                     Beside::Goes(plan) => Some(plan),
@@ -1199,10 +1202,10 @@ mod tests {
     use super::super::turning::support_tests::{fixture, town};
     use super::*;
 
-    /// #9665: a load whose first landing could not be prepared, and that another place is found for, is landed there
-    /// through the walkers' maps as any other, not on the clock.
-    #[test]
-    fn i9665_a_load_that_goes_elsewhere_is_landed_through_the_maps_again() {
+    const NOW: Micros = 6_000_000;
+
+    /// A crew's load on its way straight down since [`NOW`], and one of no crew.
+    fn on_its_way() -> (Engine, Tree, Controller, Id, Id) {
         use super::super::turning::support_tests::board_fixture;
         use replica::pose::Quat;
         let under = Some(Vec3::ZERO);
@@ -1210,22 +1213,56 @@ mod tests {
         let a = act.target.unwrap();
         let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
         let mut carry = e.carries.remove(&a).unwrap();
-        let (now, ground) = (6_000_000, carry.ground);
+        let ground = carry.ground;
         // As thick as its box says, as in `a_lowering_that_waits_for_somebody_under_it_says_who`.
         carry.load.middle.y = 20_000;
         carry.load.half.y = 20_000;
         carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
         carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
         carry
-            .release(&tree, now, ground, None, "souls:partner-left")
+            .release(&tree, NOW, ground, None, "souls:partner-left")
             .unwrap();
         assert_eq!(carry.aside, None, "SETUP: it goes straight down");
         e.carries.insert(a, carry);
+        (e, tree, c, a, who)
+    }
+
+    /// #9665: a load whose first landing could not be prepared, and that another place is found for, is landed there
+    /// through the walkers' maps as any other, not on the clock.
+    #[test]
+    fn i9665_a_load_that_goes_elsewhere_is_landed_through_the_maps_again() {
+        let (mut e, mut tree, c, a, who) = on_its_way();
         e.landing_unmapped(a);
         assert!(e.landings_unmapped.contains(&a));
-        let found = e.look_elsewhere(&c, &mut tree, a, now, BTreeSet::from([who]));
+        let found = e.look_elsewhere(&c, &mut tree, a, NOW, BTreeSet::from([who]));
         assert!(found, "SETUP: another place is found");
         assert!(!e.landings_unmapped.contains(&a));
+    }
+
+    /// #9665: however many loads are stopped on their way down, one looks for another place at a tick, and one that was
+    /// due then looks at the next.
+    #[test]
+    fn i9665_one_load_looks_for_another_place_at_a_tick() {
+        let (mut e, mut tree, c, a, who) = on_its_way();
+        let found = e.look_elsewhere(&c, &mut tree, a, NOW, BTreeSet::from([who]));
+        assert!(found, "SETUP: a load looks at this tick");
+        // One that is due at the same tick, held by one.
+        let mut held = super::super::holds_on(&tree, a).unwrap();
+        held.holds.truncate(1);
+        e.activities.next = tree.next();
+        let world = (NOW, Actor::World, Cause::World);
+        (e.activities.carry_grips(&mut tree, a, &held, world)).unwrap();
+        let to = e.carries[&a].hoist.unwrap().to.0;
+        let stopped = Elsewhere {
+            to: [to.x, to.z],
+            next: NOW,
+            pace: ELSEWHERE_FROM,
+            judging: false,
+        };
+        e.elsewhere.insert(a, stopped);
+        assert!(!e.elsewhere_due(&tree, a, NOW), "one has looked");
+        let next = NOW + sim::activity::carry::HOIST_TICK;
+        assert!(e.elsewhere_due(&tree, a, next), "its turn");
     }
 
     #[test]
