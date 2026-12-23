@@ -724,18 +724,7 @@ for (const name of words('DRILL')) test(`drill: a world made from ${name} comes 
       rmSync(a.d, { recursive: true });
       if (shipped) continue;
 
-      const c = again(was, `${release}-c`), ship = again(was, `${release}-s`);
-      lost(c);
-      const no = back(c, 'refused');
-      assert.equal(no.r.status, 2, `refused: ${no.r.stdout}${no.r.stderr}`);
-      assert.match(no.r.stderr, NO_SUPPORT);
-      assert.doesNotMatch(no.r.stdout, /restored to/);
-      assert.deepEqual(no.left, [], 'nothing is left');
-      step(`C: never started here, no template: refused: ${no.r.stderr.trim().split('\n').at(-1)}`);
-      await same(c, back(c, 'kept', was.catalogue, old), `C: with the template of ${release}`, old, c.own, true);
-      rmSync(c.d, { recursive: true });
-
-      const now = Date.now();
+      const ship = again(was, `${release}-s`), now = Date.now();
       writeFileSync(join(ship.root, 'health', `${ship.instance}.log`), `${now - 60_000} start\n${now - 50_000} ready\n${now - 40_000} asleep\n`);
       const r = sh(join(BIN, 'ops'), ['support-ship'], { env: ship.env });
       // Its log may end a few records after the last piece that was shipped, as after any hard stop: that is said, with exit 1.
@@ -745,8 +734,19 @@ for (const name of words('DRILL')) test(`drill: a world made from ${name} comes 
       lost(ship);
       const s = back(ship, 'shipped');
       assert.match(s.r.stdout, OWN);
-      await same(ship, s, 'C: with no template, after support-ship');
+      await same(ship, s, `C: never started here, no template, after support-ship; started by ${release}`, old);
       rmSync(ship.d, { recursive: true });
+
+      const c = again(was, `${release}-c`);
+      lost(c);
+      const no = back(c, 'refused');
+      assert.equal(no.r.status, 2, `refused: ${no.r.stdout}${no.r.stderr}`);
+      assert.match(no.r.stderr, NO_SUPPORT);
+      assert.doesNotMatch(no.r.stdout, /restored to/);
+      assert.deepEqual(no.left, [], 'nothing is left');
+      step(`C: never started here, no template: refused: ${no.r.stderr.trim().split('\n').at(-1)}`);
+      await same(c, back(c, 'kept', was.catalogue, old), `C: with the template of ${release}`, old, c.own, true);
+      rmSync(c.d, { recursive: true });
     }
 
     // B: this build's release, then one with a kind more. Its program is the same one under another hash.
