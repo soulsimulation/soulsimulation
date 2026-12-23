@@ -5096,7 +5096,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             &args,
             who,
             (None, None),
-            None,
+            AskedAt::Start(&BTreeMap::from([("x".to_owned(), x)])),
             0,
         )
     };
@@ -5219,6 +5219,58 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     assert!(told > 0 && kept > 0, "{told} and {kept}");
 }
 
+/// A thing in a place closed to the one who asks: what the world picks there by itself is taken, as the act is asked and
+/// as it lands; named, it is a thing that never was. One the world picked that is by then in another closed place is told
+/// so too, with nothing of where it is.
+#[test]
+fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+    let first_in = |id: Id| {
+        let below = tree.children(tree.handle(id).unwrap()).unwrap_or(&[]);
+        below.first().map(|h| tree.node(*h).unwrap().id())
+    };
+    let (shut, inside) = imported
+        .nodes
+        .values()
+        .filter(|id| node(**id).place().is_some())
+        .find_map(|id| Some((*id, first_in(*id)?)))
+        .expect("a thing that holds another");
+    let kind = plain(node(shut).kind()).to_owned();
+    let other =
+        imported.nodes.values().copied().find(|id| {
+            node(*id).place().is_some() && plain(node(*id).kind()) != kind && *id != inside
+        });
+    let other = other.expect("a thing of another kind");
+    let kinds = replica::rules::json::parse(&format!(
+        r#"{{"{kind}": {{"closed": {{"audience": {{"rule": "creator"}}, "fields": []}}}}}}"#
+    ))
+    .unwrap();
+    assert!(hidden_from(tree, &kinds, inside, nobody), "out of sight");
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(inside))]);
+    let ask = |this: Id, when: AskedAt<'_>| {
+        let world = (tree, &kinds, &[][..]);
+        let who = (this, nobody);
+        named_right(world, &entry, "use", &args, who, (None, None), when, 0)
+    };
+    let (none, named) = (BTreeMap::new(), BTreeMap::from([("x".to_owned(), inside)]));
+    let since = BTreeSet::from([inside]);
+    let missing = Err(refusal("thing-missing", gone_words(inside)));
+    assert_eq!(ask(shut, AskedAt::Start(&none)), Ok(()), "picked");
+    assert_eq!(ask(shut, AskedAt::Since(&since)), Ok(()), "still there");
+    assert_eq!(ask(shut, AskedAt::Start(&named)), missing, "named");
+    assert_eq!(ask(other, AskedAt::Start(&none)), missing, "gone, picked");
+    assert_eq!(ask(other, AskedAt::Since(&since)), missing, "gone since");
+}
+
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
 /// the world, in the words of a thing that never was.
 #[test]
@@ -5304,7 +5356,7 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
             &args,
             (this, who),
             (None, None),
-            None,
+            AskedAt::Start(&BTreeMap::from([("x".to_owned(), thing)])),
             0,
         )
     };

@@ -8,7 +8,7 @@
 // runs (ci.yml only takes pushes to main) stay scoped to their paths (a merge group's diff is every PR in it).
 // A diff confined to the low-risk paths (LOW_RISK: entry, content, form-rules, docs, changelog fragments) runs only
 // their own tests; any other diff goes through the path map, where paths no rule names (root files, the lockfile, mars/,
-// worlds/, vendor/, .github/ ...) run every job; docs and tools-only changes run none (ci-ok still reports). A changelog
+// worlds/, vendor/, .github/ ...) run every job (mars/: every job but the v2 legs that never read it, KNOWN_READERS); docs and tools-only changes run none (ci-ok still reports). A changelog
 // fragment beside other files selects nothing itself. The v2 legs each run on their own inputs (V2_PATHS).
 // No diff, an unreadable one or an empty one runs every job. Writes `matrix`, `any`, `scope` and `smoke` to $GITHUB_OUTPUT.
 // `smoke` (the browser local smoke, e2e/local-smoke.mjs) runs when apps/web, e2e, v2/ (the world's programs and page) or
@@ -49,7 +49,8 @@ import { TEST_LEGS, legDurations, legTestFiles } from './test-legs.mjs';
  * showcase plans and the entries runner, which took the client and rust legs to 22 and 21 minutes). */
 export const V2_LEGS = ['rust', 'sim', 'worldd', 'worldd-long', 'worldd-slow', 'worldd-edit-0', 'worldd-edit-1', 'wasm', 'client', 'optimised'];
 
-/** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg).
+/** What each v2 leg reads, so a change runs only the legs it can affect (when in doubt, a path runs the leg); KNOWN_READERS
+ * below narrows three folders of it.
  * Every leg: the Rust workspace (v2/crates, v2/tools, the files at v2/'s root, any v2 folder not named below) and the
  * content the Rust tests and the served world load (content/kinds, moves, worlds). On top of that:
  * rust: its node steps import the pinned client and the page (tools/origin, web/src/home); sim: whatever runs rust, whose
@@ -84,6 +85,31 @@ export const V2_PATHS = {
   // v2-runner.test.mjs; #7672).
   optimised: v2Paths(String.raw`v2/(?:client/|web/)|worlds/(?:templates/eden-2026\.json$|patches/eden-2026-showcase-)|${FORM_CASES}|tools/entry/v2`),
 };
+const WORLDD_LEGS = V2_LEGS.filter(leg => leg.startsWith('worldd'));
+/** Folders whose readers among the v2 legs are known (#9723): a file here runs those legs. A file in none of them runs the
+ * legs V2_PATHS names, or every job when the path map does not name it. ci-scope.test.mjs finds each reader in the code, and
+ * fails on one that no line of its table accounts for: a new reader's leg goes in here, or its file comes off the list.
+ * mars/: the page and the prepared bodies are built from it; every other job of a full scope still runs. The one file the rust
+ *   leg looks for (tools/dev/page-reuse.test.mjs) is off the list.
+ * worldd's tests: worldd's own legs, and Clippy and the format check on the sim leg. Off the list: the files that the
+ *   crowd gate's check (rust), gatewayd's tests (rust) and the prepared bodies (optimised) read.
+ * tools/ops: the small Node checks and the crate's tests (rust), Clippy (sim), and the served checks (client). Off the list:
+ *   the backup crate and stores.json, which worldd is built with, and the crate's manifest. */
+export const KNOWN_READERS = [
+  { path: /^mars\/(?!viewer\/engine\/bodies\/models\.ts$)/, legs: ['client', 'optimised'] },
+  { path: /^v2\/crates\/worldd\/tests\/(?!acts\/crowd_gate\.rs$|end_group\/|wear\.rs$)/, legs: ['sim', ...WORLDD_LEGS] },
+  { path: /^v2\/tools\/ops\/(?!backup\/|stores\.json$|Cargo\.toml$)/, legs: ['rust', 'sim', 'client'] },
+];
+const knownLegs = file => KNOWN_READERS.find(k => k.path.test(file))?.legs;
+/** Whether v2 leg `job` runs for `files`: a known folder's file by its readers, the rest together as any other change. */
+const legRuns = files => {
+  const rest = files.filter(f => !knownLegs(f)), all = rest.length > 0 && scopeFor(rest).resolved === 'full';
+  return job => all || rest.some(f => job.paths.test(f)) || files.some(f => knownLegs(f)?.includes(job.leg));
+};
+/** What the sim crate's tests and the hatch step, which reads what they write, never read (#9723). When every changed file
+ * lies here the sim leg leaves those two steps out (`skip`, ci.sh V2_SKIP) and keeps the rest: Clippy, the format check, the
+ * form rules in WASM. A full run has no list of files, so it skips nothing. */
+export const NOT_SIM = /^(?:v2\/crates\/(?:worldd|gatewayd|directoryd|supervisor|assets|machines|listen)\/|v2\/tools\/ops\/|v2\/web\/(?!src\/hatch\/)|v2\/client\/|v2\/docs\/|apps\/|mars\/|docs\/)/;
 /** What the pick-up job reads: the pin, the pick-up, K43's switch and the served addresses it uses, and the
  * compatibility tests against released clients (docs/design/soul-repository.md, section 6). */
 /** The modules the world kit carries, from the kit's own list (tools/kit/pack.mjs SHARE): the kit's test, which
@@ -197,8 +223,10 @@ export const fullOnly = (include, event) => FULL_EVENTS.includes(event) ? includ
 const relevant = (job, steps) => job.steps.some(s => steps.some(step => s.endsWith('-') ? step.startsWith(s) : step === s));
 
 const strip = ({ steps, paths, pathsOnly, ...job }) => job;
-/** launcher-fast's matrix entry carries its files (`tests`, space-separated), picked from the change. */
-const withTests = files => job => job.kind === 'launcher-fast' ? { ...job, tests: launcherFastFiles(files).join(' ') } : job;
+/** launcher-fast's matrix entry carries its files (`tests`, space-separated), picked from the change; the sim leg's, the
+ * steps it leaves out (`skip`). */
+const withTests = files => job => job.kind === 'launcher-fast' ? { ...job, tests: launcherFastFiles(files).join(' ') }
+  : job.leg === 'sim' && files?.length && files.every(f => NOT_SIM.test(f)) ? { ...job, skip: 'sim-tests' } : job;
 
 /** The low-risk paths: a change confined to them (every file) needs no browser smoke, walk or bundle job. Exact
  * prefixes, plus Markdown at the root other than the agent rules. Nothing in the packages the walk audits or the e2e
@@ -217,7 +245,8 @@ export const FRAGMENT = /^changes\//;
 /** The jobs a diff needs. No diff (null: no usable base, or an unreadable one) and an empty diff run every job. A diff
  * confined to the low-risk paths runs only the jobs their own `paths` pick (soul-tools, the v2 legs for
  * content/kinds and moves) and, for form-rules source, the web jobs; any other diff is picked by the release gate's path
- * map, where an unmapped path (the lockfile, .github, content/ outside the low-risk folders ...) runs every job. */
+ * map, where an unmapped path (the lockfile, .github, content/ outside the low-risk folders ...) runs every job. A v2 leg
+ * is left out of that only for a folder whose readers are known (KNOWN_READERS). */
 export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empty diff') {
   if (!all?.length) return { scope: 'full', steps: [...REQUIRED_STEPS], include: JOBS.map(strip).map(withTests(all)), diff: { reason } };
   // A changelog fragment beside code selects nothing itself (the repo job checks fragments on every run); left in, the
@@ -229,8 +258,8 @@ export function jobsFor(all, reason = all === null ? 'no usable base' : 'an empt
     return { scope: include.length ? 'low-risk' : 'none', steps: [], include, diff: { files: files.length, lowRisk: true } };
   }
   const scope = scopeFor(files);
-  const byPaths = job => files.some(f => job.paths?.test(f));
-  const include = JOBS.filter(job => job.pathsOnly ? byPaths(job) : !job.fullOnly && (scope.resolved === 'full' || relevant(job, scope.steps) || byPaths(job)));
+  const byPaths = job => files.some(f => job.paths?.test(f)), v2Leg = legRuns(files);
+  const include = JOBS.filter(job => job.pathsOnly ? byPaths(job) : V2_LEGS.includes(job.leg) ? v2Leg(job) : !job.fullOnly && (scope.resolved === 'full' || relevant(job, scope.steps) || byPaths(job)));
   return { scope: scope.resolved, steps: scope.steps, include: include.map(strip).map(withTests(files)), diff: scope.diff };
 }
 
@@ -430,14 +459,14 @@ export function groupChecks(files) {
 const ZERO = /^0+$/;
 export function changedFiles(base, head = 'HEAD', git = (...a) => execFileSync('git', a, { encoding: 'utf8' })) {
   if (!base || ZERO.test(base)) return null; // a new branch or a missing base: run everything
-  try { return git('diff', '--name-only', `${base}...${head}`).split('\n').filter(Boolean); }
+  try { return git('diff', '--name-only', '--no-renames', `${base}...${head}`).split('\n').filter(Boolean); }
   catch { return null; }
 }
 
 /** The files the diff deletes (found on PR 7163): nothing is left of them to check, so `unscopedFiles` leaves them out. */
 export function deletedFiles(base, head = 'HEAD', git = (...a) => execFileSync('git', a, { encoding: 'utf8' })) {
   if (!base || ZERO.test(base)) return [];
-  try { return git('diff', '--name-only', '--diff-filter=D', `${base}...${head}`).split('\n').filter(Boolean); }
+  try { return git('diff', '--name-only', '--no-renames', '--diff-filter=D', `${base}...${head}`).split('\n').filter(Boolean); }
   catch { return []; }
 }
 

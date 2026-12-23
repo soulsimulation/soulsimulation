@@ -8,8 +8,8 @@ type From = { kind: string; body?: string; look?: string; soul?: string | null }
 type Catalogue = ReadonlyMap<string, CatalogueBody> | null;
 /** The body's ids on the page: its take entity's (before its default look is worked into it) and its Soul's. */
 type Ids = { entity: string; soul: string };
-/** How a body is drawn. Every part gets this same object until it changes, so whoever gets it only reads it (a chunk
- *  holds a copy of its own: owned-live-chunks.ts). */
+/** How a body is drawn. Every part gets this same object until it changes, a frozen copy nobody else has: a chunk
+ *  holds it as it is (owned-live-chunks.ts), and what it was made from (catalogue rows, constants) stays as it was. */
 export type DrawnLook = Ids & { look?: Record<string, unknown>; /** Its size class, when not standard. */ size?: string };
 export type KeptLook = From & { family: DefaultFamily | undefined; catalogue: Catalogue; drawn: Readonly<DrawnLook> };
 
@@ -26,12 +26,14 @@ function lookOf(id: string, n: From, family: DefaultFamily | undefined, catalogu
     ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(typeof size === 'string' && size !== 'standard' ? { size } : {}) } };
 }
 
+const frozen = <T>(v: T): T => { if (v && typeof v === 'object') { Object.values(v).forEach(frozen); Object.freeze(v); } return v; };
+
 /** Body `id`'s look: the one kept on its track `t` while all it was read from is the same, else made anew. It goes with
  *  the track, so nothing is kept for a body that has gone. */
 export function keptLook(t: { drawn?: KeptLook }, id: string, n: From, family: DefaultFamily | undefined, catalogue: Catalogue, ids: () => Ids): Readonly<DrawnLook> {
   const k = t.drawn;
   if (k && k.kind === n.kind && k.body === n.body && k.look === n.look && k.soul === n.soul && k.family === family && k.catalogue === catalogue) return k.drawn;
-  const { drawn, whole } = lookOf(id, n, family, catalogue, ids());
+  const { drawn: made, whole } = lookOf(id, n, family, catalogue, ids()), drawn = frozen(structuredClone(made));
   t.drawn = whole ? { kind: n.kind, body: n.body, look: n.look, soul: n.soul, family, catalogue, drawn } : undefined;
   return drawn;
 }

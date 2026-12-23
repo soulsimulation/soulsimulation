@@ -35,6 +35,10 @@ export const RULES = {
     contract: 'tranche #2635 (Engine v2 is written from nothing: v2/crates never use today\'s packages)',
     fix: 'port what you need into v2/, or read it as data a tool exports into .local/',
   },
+  'second-weather-field': {
+    contract: 'E6 A4 (the weather is replica::sky\'s fields alone)',
+    fix: 'read and write the weather through replica::sky; a field that is not the weather needs a name without weather, rain, cloud, wind or snow',
+  },
   't1-check-wired': {
     contract: 'TRUNK T1, v2/docs/zones.md rule 3 (the runner\'s check, run by v2/crates/replica/tests/zones.rs)',
     fix: 'keep the planted systems of zones.rs a2 and the two fault names; K14 wires that test in, not a second one',
@@ -149,6 +153,13 @@ export function today(file, src) {
   return out;
 }
 
+/** No crate but replica's sky defines a field (`const F_…`) for weather, rain, cloud, wind or snow. */
+export function weather(file, src) {
+  if (file.endsWith('replica/src/sky.rs')) return [];
+  return src.split('\n').map(l => l.trimStart()).filter(l => /^(?:pub )?const F_/.test(l) && /WEATHER|RAIN|CLOUD|WIND|SNOW/.test(l.toUpperCase().split(':')[0]))
+    .map(l => problem('second-weather-field', file, l));
+}
+
 /** T1's test still plants both bad systems and asserts both names. */
 export function t1Wired(file, src) {
   const need = ['fn a2_each_planted_bad_system_fails_by_name', '"write-outside-own"', '"read-same-tick"'];
@@ -174,6 +185,7 @@ async function selfTest() {
     ...DEV_ALLOWED.worldd.map(name =>
       ['crate-dependency', `sim gains worldd's test dependency ${name}`, dependencies([{ name: 'sim', dependencies: [{ name, kind: 'dev' }] }])]),
     ['v2-imports-today', 'a v2 crate imports today\'s packages', today('crates/sim/src/ground/legacy.rs', read('imports_today.rs'))],
+    ['second-weather-field', 'worldd gains a rain field', weather('crates/worldd/src/steps.rs', read('weather_field.rs'))],
     ['t1-check-wired', 'T1\'s planted systems removed', t1Wired('crates/replica/tests/zones.rs', 'fn a1_only() {}')],
     ['import from v2/', 'a file outside v2/ imports from it', scrubLine(read('outside_v2.ts').trim(), 'apps/web/src/seeded.ts')],
   ];
@@ -197,7 +209,8 @@ async function main() {
   }
   problems.push(...dependencies(crates()));
   for (const f of readdirSync(join(V2, 'crates'), { recursive: true }).filter(f => /\.(rs|toml)$/.test(f))) {
-    problems.push(...today(join('crates', f), readFileSync(join(V2, 'crates', f), 'utf8')));
+    const src = readFileSync(join(V2, 'crates', f), 'utf8');
+    problems.push(...today(join('crates', f), src), ...(f.endsWith('.rs') ? weather(join('crates', f), src) : []));
   }
   const zones = join(V2, 'crates/replica/tests/zones.rs');
   problems.push(...t1Wired('crates/replica/tests/zones.rs', existsSync(zones) ? readFileSync(zones, 'utf8') : ''));

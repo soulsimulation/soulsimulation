@@ -2746,10 +2746,11 @@ impl<'a> About<'a> {
 
     /// Round each box of the nodes `ids` and what they hold, as [`About::boxes`] reads them: where a change to them may
     /// put something by a crossing or take it away. Box by box: an orchard fills its trees' places, not all between.
+    /// What rests on something carried, or is not on the ground, fills nothing ([`fixed`]).
     pub fn filled(tree: &Tree, ground: Handle, ids: &[Id]) -> Result<Vec<[i64; 4]>, String> {
         let mut out = Vec::new();
         for h in ids.iter().filter_map(|&n| tree.handle(n)) {
-            if h != ground {
+            if h != ground && fixed(tree, ground, h) {
                 standing(tree, ground, h, None, &mut |b| out.push(bounds_of(&b.ring)))?;
             }
         }
@@ -2788,6 +2789,20 @@ fn standing(
         stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
     }
     Ok(())
+}
+
+/// Whether node `h` stands on `ground`, and neither it nor anything that holds it is [`carried`]: what a reading down
+/// from the ground comes to.
+fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
+    let mut at = h;
+    while at != ground {
+        let up = tree.node(at).and_then(|n| n.parent());
+        match up.and_then(|p| tree.handle(p)) {
+            Some(p) if !carried(tree, at) => at = p,
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is

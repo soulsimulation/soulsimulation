@@ -3095,8 +3095,17 @@ impl Reach for Sight<'_> {
                 let at = (me, node_where(self.tree, self.kinds, node, self.now));
                 let world = (self.tree, self.kinds, out);
                 let who = (node, body);
-                named_right(world, &entry, form, args, who, at, Some(moved), self.now)
-                    .map_err(|r| moved_away(r, "before you were done"))
+                named_right(
+                    world,
+                    &entry,
+                    form,
+                    args,
+                    who,
+                    at,
+                    AskedAt::Since(moved),
+                    self.now,
+                )
+                .map_err(|r| moved_away(r, "before you were done"))
             })
     }
 
@@ -4868,31 +4877,32 @@ pub(crate) fn under_way(
     None
 }
 
-/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), next rests at a stop (`None` inside:
-/// never long enough to board), with `now`: `None` when it is not under way (then it is walked to).
+/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), next rests at a stop, world µs and
+/// the whole seconds until then (`None` inside: never long enough to board): `None` when it is not under way (then it is
+/// walked to).
 fn away_back(
     tree: &Tree,
     bodies: Option<&crate::bodies::Bodies>,
     node: Id,
     now: Micros,
-) -> Option<(Option<Micros>, Micros)> {
+) -> Option<Option<(Micros, Micros)>> {
     let slots = &bodies?.slots;
     let carrier = under_way(tree, Some(slots), node, now)?;
-    Some((slots.next_rest(carrier, now), now))
+    Some(slots.next_rest(carrier, now))
 }
 
 /// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it next rests at
-/// a stop long enough to board, and the next step; one that never does is said so, with another way.
-fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Refusal {
-    let back = slots.and_then(|s| s.next_rest(carrier, now)).map_or_else(
+/// a stop long enough to board, and the wait until then as its next step (#9480); one that never does is said so, with
+/// another way.
+fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Told {
+    let rest = slots.and_then(|s| s.next_rest(carrier, now));
+    let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
-        |t| {
-            let s = (t.saturating_sub(now) + 999_999) / 1_000_000;
-            format!("; at rest at a stop at {t} us, in {s} s; next: wait for it, then ask again")
-        },
+        |(t, s)| format!("; at rest at a stop at {t} us, in {s} s"),
     );
     let on = replica::world_model::show(carrier);
-    refusal("boarding-frame-away", format!("{on} is under way{back}"))
+    let words = format!("{on} is under way{back}");
+    sim::slots::wait_told("boarding-frame-away", words, rest.map(|(_, s)| s))
 }
 
 /// A position in node `frame`'s frame carried into the zone's: through each node's place up the tree, turns included,
@@ -5344,12 +5354,23 @@ impl<'a> Pickable<'a> {
     }
 }
 
+/// When [`named_right`] is asked.
+#[derive(Clone, Copy)]
+pub(crate) enum AskedAt<'a> {
+    /// As the act is asked, with the things the asker names; the world picked the others.
+    Start(&'a BTreeMap<String, Id>),
+    /// Later, of the things moved since: one named was in sight when the act was asked.
+    Since(&'a BTreeSet<Id>),
+}
+
 /// Whether each thing form `form` of `entry` takes from somewhere ([`sim::forms::touch::chosen`]) is one its selector
 /// may pick, whoever chose it: asked before anything of the act is done, so with two things named and the second wrong
 /// the first is not touched; and again, of those `moved` since, as a walk to a seat ends and as the effects land. The
 /// first that is not is refused by name, with the next step.
 ///
-/// - One the asker may not see is `thing-missing`, in the words of a thing that never was: nothing of where it is.
+/// - One the asker names and may not see is `thing-missing`, in the words of a thing that never was: nothing of where it
+///   is. What the world picked by itself is not held to that (a search of a place closed to whoever searches it finds
+///   what is in it); only when it is no longer to be had is one out of sight told so.
 /// - One in another body's hand that has to be in this thing, beside it or in the asker's hand is `held-by-another`.
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
@@ -5364,9 +5385,13 @@ pub(crate) fn named_right(
     args: &skills::form_runner::Args,
     (node, body): (Id, Id),
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
-    moved: Option<&BTreeSet<Id>>,
+    when: AskedAt<'_>,
     now: Micros,
 ) -> Result<(), Refusal> {
+    let moved = match when {
+        AskedAt::Start(_) => None,
+        AskedAt::Since(moved) => Some(moved),
+    };
     let Some(f) = entry.get("forms").and_then(|f| f.get(form)) else {
         return Ok(());
     };
@@ -5382,16 +5407,21 @@ pub(crate) fn named_right(
             continue;
         };
         let soul = soul_of(tree, body);
+        let missing = || refusal("thing-missing", gone_words(id));
+        if !shown_to(tree, n.audience(), (soul, body)) {
+            return Err(missing());
+        }
         let into = set
             .holds(&n)
             .filter(|p| Some(*p) != n.parent() && *p != body);
-        if !shown_to(tree, n.audience(), (soul, body))
-            || hidden_from(tree, kinds, id, body)
-            || into.is_some_and(|p| {
-                kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
-            })
-        {
-            return Err(refusal("thing-missing", gone_words(id)));
+        let unseen = || {
+            hidden_from(tree, kinds, id, body)
+                || into.is_some_and(|p| {
+                    kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
+                })
+        };
+        if matches!(when, AskedAt::Start(named) if named.contains_key(key)) && unseen() {
+            return Err(missing());
         }
         let me = body_measured(tree, body, body_at);
         let from = [me, node_at.or_else(|| world_at(tree, node))];
@@ -5404,6 +5434,9 @@ pub(crate) fn named_right(
         let Err(why) = set.takes(&n, from) else {
             continue;
         };
+        if unseen() {
+            return Err(missing());
+        }
         let by = set.holds(&n).filter(|p| *p != body);
         let by = by.filter(|p| soul_of(tree, *p) != *p);
         if let (NotOne::Elsewhere, Some(by)) = (why, by) {
@@ -7235,7 +7268,8 @@ impl Acts {
     ) -> Result<Asked, Told> {
         let mut bodies = bodies;
         let mut first = None;
-        // #9480: the step the first refusal states, when it is one of the rules', or the place it says to walk to.
+        // #9480: the step the first refusal states, when it is one of the rules' or a wait for a ride, or the place it
+        // says to walk to.
         let mut next = None;
         let mut place = None;
         // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
@@ -7459,9 +7493,15 @@ impl Acts {
                     free.and_then(|_| b.slots.boardable_seat(*node, now).err())
                 });
                 // #8794: or because nobody can stand at those nobody holds.
-                let why =
-                    away.or_else(|| bodies.as_deref()?.slots.ground_refused(body, *node, None));
-                first.get_or_insert(why.unwrap_or_else(|| none_free_refusal(&key)));
+                let why = away.or_else(|| {
+                    let r = bodies.as_deref()?.slots.ground_refused(body, *node, None);
+                    r.map(Told::from)
+                });
+                let e = why.unwrap_or_else(|| none_free_refusal(&key).into());
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
                 continue;
             }
             if let Some(e) = other.take() {
@@ -7625,11 +7665,12 @@ impl Acts {
                         _ => None,
                     };
                     if let Some(carrier) = away {
-                        other = Some(under_way_refusal(
-                            bodies.as_deref().map(|b| &b.slots),
-                            carrier,
-                            now,
-                        ));
+                        let slots = bodies.as_deref().map(|b| &b.slots);
+                        let e = under_way_refusal(slots, carrier, now);
+                        if first.is_none() {
+                            next = e.next;
+                        }
+                        other = Some(e.refusal);
                         break;
                     }
                     match found {
@@ -7918,7 +7959,8 @@ impl Acts {
                     .iter()
                     .find_map(|t| under_way(tree, slots, *t, now).filter(|c| !riding(*c)))
             {
-                first = Some(under_way_refusal(slots, carrier, now));
+                let e = under_way_refusal(slots, carrier, now);
+                (first, next) = (Some(e.refusal), e.next);
                 continue;
             }
             let far_off = entry.get("forms").and_then(|f| f.get(form)).and_then(|f| {
@@ -7979,7 +8021,7 @@ impl Acts {
                 // #9075: a thing on a course of its own away from its stop (a punt rowed out) is told so, and when it is
                 // back, as below: not a stand point on it to walk to.
                 if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
-                    first = Some(e);
+                    (first, next) = (Some(e.refusal), e.next);
                     continue;
                 }
                 // Asked of a thing in a closed container that keeps it from the Soul, neither how far its place is from
@@ -8039,7 +8081,10 @@ impl Acts {
             }
             // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it.
             if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
-                first.get_or_insert(e);
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
                 continue;
             }
             // A form that sits in a ride's seat that moves with its cabin (N14) is refused before any walk while no cabin
@@ -8057,7 +8102,10 @@ impl Acts {
                     .as_deref()
                     .map(|b| b.slots.boardable_seat(*node, now))
             {
-                first.get_or_insert(e);
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
                 continue;
             }
             // The same complete arguments reach target resolution, step binding and effects.
@@ -8110,13 +8158,15 @@ impl Acts {
                             *node,
                             (more, away_back(tree, bodies.as_deref(), *node, now)),
                         )
-                        .map_err(Told::from)
                     })
                     .and_then(|()| {
                         // A thing the asker names is held to what the world's own pick is, before anything is done.
                         let world = (tree, &*self.kinds, &self.forms.out[..]);
                         let at = (body_at, node_at);
-                        named_right(world, &entry, form, &all, (*node, body), at, None, now)
+                        // (what a Soul may see is asked of what that Soul names)
+                        let none = BTreeMap::new();
+                        let asked = AskedAt::Start(if by_soul { &args.things } else { &none });
+                        named_right(world, &entry, form, &all, (*node, body), at, asked, now)
                             .map_err(Told::from)
                     })
                     .and_then(|()| {
@@ -8604,8 +8654,8 @@ impl Acts {
                         let at = (me, node_where(tree, &self.kinds, a.node, now));
                         let world = (tree, &*self.kinds, &self.forms.out[..]);
                         let who = (a.node, a.body);
-                        let moved = Some(&a.moved);
-                        named_right(world, &entry, &a.form, &a.args, who, at, moved, now)
+                        let since = AskedAt::Since(&a.moved);
+                        named_right(world, &entry, &a.form, &a.args, who, at, since, now)
                             .map_err(|r| moved_away(r, "while you were on your way"))
                     });
                 (a, still)
