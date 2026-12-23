@@ -13614,7 +13614,8 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     gone_holders("gonecrew", false);
 }
 
-/// #9552: the same, Soul 1's body private to its own Soul: once out of the crew it is somebody to the one that holds.
+/// #9552: the same, Soul 1's body private to its own Soul: once out of the crew it is somebody to the one that holds,
+/// in both words.
 #[test]
 fn i9552_a_hold_kept_for_one_its_holder_may_not_see_says_somebody() {
     gone_holders("gonekept", true);
@@ -13764,18 +13765,33 @@ fn gone_holders(tag: &str, kept: bool) {
     wait("the hold kept, Soul 1 missing", &|| {
         heard::in_log(&w, word).len() == 1
     });
-    let who = match kept {
+    let hidden = [first, w.souls[0]];
+    let [body, soul] = hidden.map(|id| match kept {
         true => Value::Text(Name::new("souls:somebody").unwrap()),
-        false => w.souls[0].to_value(),
-    };
-    told(1, who);
-    if kept {
-        let hidden = [first, w.souls[0]];
-        let written = heard::in_log(&w, word);
-        let public = heard::in_public(&w, written[0].at, word);
-        assert_eq!(public.len(), 1, "SETUP: the public is shown it");
-        for h in written.iter().chain(&public) {
-            assert!(!h.names(&hidden), "it holds the hidden one's id: {h:?}");
+        false => id.to_value(),
+    });
+    told(1, soul.clone());
+    // That its mate is out of the crew it is told by the same rule.
+    let left = replica::activity::MEMBER_GONE;
+    let written = heard::in_log(&w, left);
+    let got = views.heard(written[0].at, left);
+    println!("K9552 {tag}: written {written:?}, heard {got:?}");
+    assert_eq!(
+        [written.len(), got[1].len()],
+        [1, 1],
+        "the one that holds is told once that its mate is gone"
+    );
+    for h in written.iter().chain(&got[1]) {
+        let said = [1, 2, 3].map(|k| h.fields[&k].clone());
+        assert_eq!(said, [c.to_value(), body.clone(), soul.clone()], "who left");
+    }
+    for name in [word, left].into_iter().filter(|_| kept) {
+        let written = heard::in_log(&w, name);
+        let public = heard::in_public(&w, written[0].at, name);
+        assert_eq!(public.len(), 1, "SETUP: the public is shown {name}");
+        let views = views.heard(written[0].at, name).concat();
+        for h in written.iter().chain(&public).chain(&views) {
+            assert!(!h.names(&hidden), "{name} holds the hidden one's id: {h:?}");
         }
     }
     assert_eq!(tree_members(&w, c), Some(1), "Soul 1 is out of the crew");
@@ -13784,14 +13800,6 @@ fn gone_holders(tag: &str, kept: bool) {
         Some(bay),
         "frame A still stands in its bay"
     );
-    let gone: Vec<Id> = logged(&w)
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
-        .filter_map(|ev| replica::effects::read_id(&ev.fields[&3]).ok())
-        .collect();
-    assert_eq!(gone, vec![w.souls[0]], "the crew is told Soul 1 is gone");
     println!("t8.4: Soul 1 out of the crew, frame A held on by Soul 2 and the kept share");
 
     // Soul 2, the only holder left, goes too: it stays holding, named missing; frame A stays.

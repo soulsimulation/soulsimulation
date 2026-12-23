@@ -10703,10 +10703,13 @@ impl Engine {
                     self.drop_grip(tree, activity, m.body, now, world);
                 }
                 self.activities.next = tree.next();
+                // #9552: told of as any body is; said at the body itself, to no mate, when it was the last.
+                let named = tree.handle(activity).is_none() || self.told_of(tree, activity, m.body);
+                let who = (m.body, soul, named);
                 match why {
                     WorldLeave::Gone(since) => self
                         .activities
-                        .member_gone(tree, activity, audience, m.body, soul, since, world),
+                        .member_gone(tree, activity, audience, who, since, world),
                     WorldLeave::Withdrawn(_) => Ok(()),
                 }
             }

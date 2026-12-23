@@ -822,7 +822,8 @@ pub const GONE_AFTER: Micros = 120_000_000;
 
 /// A member taken out because its Soul's client was away [`GONE_AFTER`] (#5378):
 /// `souls:member-gone {1: activity, 2: body, 3: Soul, 4: away since µs}`, at the activity's node (at the body when
-/// the node went with it), acted and caused by the world. A membership change only: the body is not moved.
+/// the node went with it), acted and caused by the world. A membership change only: the body is not moved. 2 and 3 are
+/// `souls:somebody` when a member left in the activity may not see the body (#9552).
 pub const MEMBER_GONE: &str = "souls:member-gone";
 
 /// Whether an event named `name` is one an activity's members are told ([`TO_MEMBERS`]).
