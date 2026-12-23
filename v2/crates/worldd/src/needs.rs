@@ -2018,6 +2018,11 @@ fn words(
         "bad_input" if text("what") == "argument_missing" => {
             format!("it needs its {} argument", text("arg"))
         }
+        // #9211: a body or a place, where the act ties this thing to another thing.
+        "bad_input" if text("what") == "not_a_thing" => {
+            way = Some("ask again with a thing".to_owned().into());
+            format!("its {} is a thing, never a body or a place", text("arg"))
+        }
         // An argument's own list names what fits (a `field`, a `value`, a listed slot or part).
         "bad_input" => {
             let what = text("what");
@@ -3780,5 +3785,100 @@ mod tests {
         );
         let low = asked(id(2), "tick", 40, false, true).expect_err("too low");
         assert!(low.1.contains("40"), "in the open it is told: {low:?}");
+    }
+
+    /// #9211: a need with a `side` counts the ties this thing made, or those made to it, and says which; and a thing the
+    /// act ties this one to is asked about again as the act lands, so one put out of the Soul's sight meanwhile is
+    /// answered as one that is gone, in words that tell nothing of it, while one who sees into the box is not refused.
+    #[test]
+    fn i9211_a_need_counts_the_ties_of_the_side_it_names_and_a_hidden_source_is_gone() {
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:sign\", 2: \"thing\"}}\n{{1: \"test:box\", 2: \"thing\", 11: [\"thing\"]}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let form = |side: &str| {
+            format!(
+                r#"{{"who": "anyone", "starts": "act", "steps": [],
+                    "needs": [{{"need": "unlinked", "link": "follows"{side}}}]}}"#
+            )
+        };
+        let sign = replica::rules::json::parse(&format!(
+            r#"{{"kind": "test:sign", "owner": "thing",
+                "links": {{"follows": {{"n": 1, "from": "thing", "most": 1, "audience": {{"rule": "everyone"}}}}}},
+                "forms": {{"either": {}, "own": {}, "other": {},
+                  "follow": {{"who": "anyone", "starts": "act", "steps": [], "takes": {{"source": {{"type": "thing"}}}}, "needs": [],
+                    "effects": [{{"change": "link", "link": "follows", "from": {{"arg": "source"}}}}]}}}}}}"#,
+            form(""),
+            form(r#", "side": "own""#),
+            form(r#", "side": "other""#),
+        ))
+        .expect("the sign's entry");
+        let shut = replica::rules::json::parse(
+            r#"{"kind": "test:box", "closed": {"audience": {"rule": "owner"}, "fields": []}}"#,
+        )
+        .expect("the box's entry");
+        let entries = Value::object([("test:sign", sign.clone()), ("test:box", shut)]);
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        let (owner, other) = (id(3), id(4));
+        // The sign 2 follows the sign 6, which is in the box or on the floor.
+        let world = |in_the_box: bool| {
+            let up = if in_the_box { 5 } else { 1 };
+            let draft = replica::world_model::parse_world(
+                &kinds,
+                &format!(
+                    r#"{{1: [100, 101], 2: {{}}, 3: [
+                    {{1: 1, 2: "souls:place"}},
+                    {{1: 2, 2: "test:sign", 3: 1}},
+                    {{1: 3, 2: "souls:body", 3: 1}},
+                    {{1: 4, 2: "souls:body", 3: 1}},
+                    {{1: 5, 2: "test:box", 3: 1}},
+                    {{1: 6, 2: "test:sign", 3: {up}}}
+                ], 4: [
+                    {{1: 10, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
+                    {{1: 11, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
+                    {{1: 12, 2: "souls:owns", 3: [100, 5], 4: 1, 5: "everyone"}},
+                    {{1: 13, 2: "test:follows", 3: [6, 2], 4: 1, 5: "everyone"}}
+                ]}}"#
+                ),
+            )
+            .expect("the world");
+            Tree::load(&draft).expect("loads").0
+        };
+        let tree = world(false);
+        let asked = |node: Id, form: &str| {
+            let none = Args::new();
+            let r = check(&tree, None, &entries, &[], other, node, &sign, form, &none, 0)
+                .map_err(|t| (t.refusal.name, t.refusal.detail));
+            println!("#9211 {node:?} {form}: {r:?}");
+            r
+        };
+        for node in [2, 6] {
+            let either = asked(id(node), "either").expect_err("an end of a tie");
+            assert_eq!(either.0, "already_linked");
+        }
+        let own = asked(id(2), "own").expect_err("it made the tie");
+        assert!(own.0 == "already_linked" && own.1.contains("already tied to"), "{own:?}");
+        assert_eq!(asked(id(2), "other"), Ok(()), "nothing is tied to it");
+        assert_eq!(asked(id(6), "own"), Ok(()), "it made no tie");
+        let made = asked(id(6), "other").expect_err("another is tied to it");
+        assert!(made.0 == "already_linked" && made.1.contains("another thing is tied to it"), "{made:?}");
+
+        let lands = |in_the_box: bool, by: Id| {
+            let tree = world(in_the_box);
+            let args = Args::from([("source".to_owned(), Arg::Node(id(6)))]);
+            landing(
+                (&tree, None, &entries, &[], None),
+                by,
+                id(2),
+                (&sign, "follow", &args),
+                0,
+            )
+            .map_err(|t| (t.refusal.name, t.refusal.detail))
+        };
+        assert_eq!(lands(false, other), Ok(()));
+        assert_eq!(lands(true, owner), Ok(()), "the box's owner sees into it");
+        let gone = lands(true, other).expect_err("out of sight");
+        assert_eq!(gone, ("thing-missing", crate::acts::gone_words(id(6))));
     }
 }

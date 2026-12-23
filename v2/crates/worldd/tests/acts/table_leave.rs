@@ -604,6 +604,12 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
     }
 
+    /// #9211: [`Game::with_one`], and a thing ([`question_stand`]) in a closed container the players `owners` own.
+    pub(super) fn with_one_shut(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        let shut = Shut::StandIn(owners);
+        Game::built(false, BTreeMap::new(), starts, shut, More::One(one))
+    }
+
     /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
     pub(super) fn with_stand(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Stand)
@@ -678,6 +684,10 @@ impl Game {
                 Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
                 _ => create(question_stand(), PLANTER, on, stand_at()),
             }),
+        }
+        // #9211: beside one thing of a test's own, a thing in the closed container.
+        if let (More::One(_), Shut::StandIn(_)) = (more, shut) {
+            built.push(create(question_stand(), PLANTER, locker(), Vec3::ZERO));
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
