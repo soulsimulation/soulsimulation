@@ -167,7 +167,7 @@ impl W {
     }
 
     /// One effect from the world itself, written by `node`: what a Soul or a rule might do between edits.
-    fn foreign(&mut self, node: Id, change: Change) {
+    fn foreign(&mut self, node: Id, change: Change) -> Arc<Part> {
         self.at += 1_000;
         let e = Effect {
             envelope: Envelope {
@@ -187,6 +187,7 @@ impl W {
         };
         let part = write(&mut self.live, &[e]).expect("written");
         self.append(&part);
+        part
     }
 
     fn hashes(&self, ids: &[Id]) -> Vec<Option<Hash>> {
@@ -519,6 +520,80 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
     );
 }
 
+/// #9804: every field the engine keeps on the world's own node, a node's words and the world's words for its kinds, set
+/// there for the first time: the edit is undone, the root is as before by the undo's own measure ([`settled`], which
+/// leaves out a field at its unset value; that its readers take that value as none is not asked here), the edit before it
+/// is undone too, and both are redone. Before, the first `time HH:MM` of a world, its first palette or its first title
+/// ended undo for good. Not so for the calendar's and the clock's settings and what the sky's timers write, which a world
+/// with a sky holds from its start: there the undo is refused in plain words. Nor for the two fields only the world
+/// writes, which no edit sets.
+#[test]
+fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time() {
+    use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_KIND_WORDS, F_ZONES};
+    use replica::fields::{On, WORDS, reserved, world_only};
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let others = [
+        F_DISTRICTS,
+        F_CLAIMS,
+        F_ZONES,
+        F_OWNER,
+        F_ACCESS,
+        F_KIND_WORDS,
+    ];
+    let words = WORDS.into_iter().filter(|n| *n != 108);
+    let fields: BTreeSet<u64> = (reserved().iter().filter(|f| f.on == On::World))
+        .map(|f| f.n)
+        .chain(others)
+        .chain(words)
+        .collect();
+    let mut from_the_start = Vec::new();
+    for field in fields {
+        if world_only(field).is_some() {
+            continue;
+        }
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        let root = w.root;
+        let now = |w: &W| settled(w.live.tree(), root);
+        let blank = now(&w);
+        // Kept as an edit is, past the checks of each field's value: what is asked here is what undo does with it.
+        let before = Before::of(w.live.tree(), [root]);
+        let (node, to) = (root, Value::Array(vec![Value::Uint(7)]));
+        let by = None;
+        let part = w.foreign(
+            root,
+            Change::Set {
+                node,
+                field,
+                to,
+                by,
+            },
+        );
+        let (at, actor) = (w.at, w.creator());
+        (w.history).record(&before, &w.live, &part, None, When { at, actor });
+        let set = now(&w);
+        match w.undo(&mut ok()) {
+            Ok(_) => {
+                assert_ne!(set, blank, "field {field} counts");
+                assert_eq!(now(&w), blank, "field {field}: the root reads as before");
+                let r = w.undo(&mut ok());
+                assert_eq!(r.err().map(|e| e.name), None, "field {field}: before it");
+                w.redo().expect("the edit before it is redone");
+                w.redo().expect("and the field");
+                assert_eq!(now(&w), set, "field {field} is redone");
+            }
+            Err(e) => {
+                assert_eq!(e.name, "undo.no-inverse", "field {field}");
+                let says = format!("its first value of field {field}, and the world can change");
+                assert!(e.detail.contains(&says), "field {field}: {}", e.detail);
+                from_the_start.push(field);
+            }
+        }
+    }
+    let settings = (60..=64).chain(66..=68).chain(70..=79);
+    assert_eq!(from_the_start, settings.collect::<Vec<u64>>());
+}
+
 /// Two edits on the world's root, the newest a weather with Lightning (fields 65 and 69 added): undoing it leaves
 /// their unset values, and those are never a later change. So the older edit is undone too, and both are redone in
 /// order (#5177's review). Each step's root hash is the one before or after its batch, unset values counted as absent.
@@ -574,18 +649,19 @@ fn a4_an_unset_value_an_undo_left_does_not_block_the_next_undo_or_the_redos() {
 }
 
 /// A real change since the batch is still a conflict by name, an unset value included: another writer's strike on
-/// the field the first undo left unset, its weather kind, or its clearing of the claim (a real value to unset).
+/// the field the first undo left unset, its palette, or its clearing of the claim (a real value to unset). The weather
+/// itself is the timer's to change (#9771).
 #[test]
 fn a4_another_writers_change_after_an_unset_is_still_a_conflict() {
     use replica::edit::claims::F_CLAIMS;
-    use replica::sky::{F_STRIKE, F_WEATHER};
+    use replica::sky::{F_PALETTE, F_STRIKE};
     for (field, to) in [
         (F_CLAIMS, Value::Array(Vec::new())),
         (
             F_STRIKE,
             Value::Array(vec![Value::Uint(5), Value::Uint(5), Value::Uint(0)]),
         ),
-        (F_WEATHER, Value::Uint(7)),
+        (F_PALETTE, Value::Uint(7)),
     ] {
         let mut w = W::new(KEPT_MOST);
         w.furnish(None);
@@ -671,6 +747,292 @@ fn a4_what_the_world_says_of_a_load_left_up_does_not_block_an_undo() {
         let r = w.undo(&mut ok());
         assert_eq!(r.err().map(|e| e.name), None, "field {field}");
         assert_eq!(at(&w), was, "field {field}");
+    }
+}
+
+/// The facts of the sky a fire of each timer writes on the root, with its next one at `next`.
+fn light_facts(light: u64, next: u64) -> Vec<(u64, Value)> {
+    use replica::sky::{F_LIGHT, F_LIGHT_NEXT};
+    vec![
+        (F_LIGHT, Value::Uint(light)),
+        (F_LIGHT_NEXT, Value::Uint(next)),
+    ]
+}
+fn day_facts(day: u64, next: u64) -> Vec<(u64, Value)> {
+    use replica::sky::{F_DATE, F_DAY_NEXT, F_WEEKDAY};
+    vec![
+        (F_DATE, Value::Uint(day)),
+        (F_WEEKDAY, Value::Uint(day)),
+        (F_DAY_NEXT, Value::Uint(next)),
+    ]
+}
+fn weather_facts(kind: u64, next: u64) -> Vec<(u64, Value)> {
+    use replica::sky::{F_CLOUD, F_RAIN, F_WEATHER, F_WEATHER_NEXT, F_WIND};
+    let levels = [F_WEATHER, F_CLOUD, F_RAIN, F_WIND].map(|k| (k, Value::Uint(kind)));
+    let next = (F_WEATHER_NEXT, Value::Uint(next));
+    levels.into_iter().chain([next]).collect()
+}
+
+/// A creator's weather `kind` until `until`, as the world commits it: its facts, the next change at its end.
+fn weather(root: Id, kind: u64, until: u64) -> Vec<Op> {
+    let end = (replica::sky::F_WEATHER_UNTIL, Value::Uint(until));
+    (weather_facts(kind, until).into_iter().chain([end]))
+        .map(|(field, to)| Op::Set {
+            node: Ref::Node(root),
+            field,
+            to,
+        })
+        .collect()
+}
+
+impl W {
+    /// A timer of the sky fires: the world writes `facts` on its root.
+    fn fires(&mut self, facts: Vec<(u64, Value)>) {
+        let node = self.root;
+        for (field, to) in facts {
+            let by = None;
+            self.foreign(
+                node,
+                Change::Set {
+                    node,
+                    field,
+                    to,
+                    by,
+                },
+            );
+        }
+    }
+
+    /// The field `k` of the root.
+    fn on_root(&self, k: u64) -> Option<Value> {
+        let tree = self.live.tree();
+        tree.node(tree.root())?.fields().get(&k).cloned()
+    }
+
+    /// Whether the root holds `facts`.
+    fn holds(&self, facts: Vec<(u64, Value)>) -> bool {
+        facts.into_iter().all(|(k, v)| self.on_root(k) == Some(v))
+    }
+}
+
+/// #9771: a claim is a field of the world's root, where the light, the day and the weather are written each time they
+/// change. Its undo and its redo go through after any of them, and leave the sky as it is.
+#[test]
+fn i9771_the_skys_timers_do_not_block_the_undo_of_an_edit_on_the_root() {
+    use replica::edit::claims::F_CLAIMS;
+    for facts in [light_facts, day_facts, weather_facts] {
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        let root = w.root;
+        for of in [light_facts, day_facts, weather_facts] {
+            w.fires(of(1, 5_000));
+        }
+        w.edit(vec![root_claim(root)], None);
+        let claimed = w.on_root(F_CLAIMS);
+        w.fires(facts(2, 900_000));
+        let r = w.undo(&mut ok()).expect("the claim is undone");
+        assert!(!r.weather_stays, "the claim set no weather");
+        assert_eq!(w.on_root(F_CLAIMS), Some(Value::Array(Vec::new())));
+        assert!(
+            w.holds(facts(2, 900_000)),
+            "the sky is as the timer left it"
+        );
+        w.fires(facts(3, 1_800_000));
+        w.redo().expect("and redone");
+        assert_eq!(w.on_root(F_CLAIMS), claimed);
+        assert!(w.holds(facts(3, 1_800_000)));
+    }
+}
+
+/// #9771: a creator's weather ends by itself. While it holds, its undo gives back the weather before it. Once it has
+/// ended and the timer has written the world's own, an undo takes back the rest of the edit (its strike), leaves the
+/// weather of now and says so, and the edits before it are undone and redone as ever.
+#[test]
+fn i9771_a_creators_weather_that_ended_stays_and_the_edits_before_it_are_undone() {
+    use replica::edit::claims::F_CLAIMS;
+    use replica::sky::{F_STRIKE, F_WEATHER_UNTIL};
+    let unset = || Some(Value::Array(Vec::new()));
+    let start = || {
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        let root = w.root;
+        w.fires(weather_facts(1, 900_000));
+        w.edit(vec![root_claim(root)], None);
+        let mut storm = weather(root, 9, 100_000);
+        storm.push(lightning(root).remove(1));
+        w.edit(storm, None);
+        assert!(w.holds(weather_facts(9, 100_000)));
+        w
+    };
+    // while it holds, though the light has changed meanwhile
+    let mut w = start();
+    w.fires(light_facts(2, 900_000));
+    let r = w.undo(&mut ok()).expect("the storm is undone");
+    assert!(!r.weather_stays);
+    assert!(
+        w.holds(weather_facts(1, 900_000)),
+        "the weather before the storm is back"
+    );
+    assert_eq!(w.on_root(F_STRIKE), unset());
+    // and the redo gives it back while it still has time, though the timer has changed the weather since the undo
+    w.at = 50_000;
+    w.fires(weather_facts(2, 900_000));
+    assert!(!w.redo().expect("the storm is redone").weather_stays);
+    assert!(w.holds(weather_facts(9, 100_000)), "the storm is back");
+    // ended by itself
+    let mut w = start();
+    let claimed = w.on_root(F_CLAIMS);
+    w.at = 200_000;
+    w.fires(weather_facts(2, 900_000));
+    let r = w.undo(&mut ok()).expect("the storm's edit is undone");
+    assert!(r.weather_stays, "and says that the weather stays");
+    assert!(w.holds(weather_facts(2, 900_000)), "the weather of now");
+    assert_eq!(w.on_root(F_STRIKE), unset(), "its strike is taken back");
+    assert_eq!(w.on_root(F_WEATHER_UNTIL), Some(Value::Uint(0)));
+    let r = w.undo(&mut ok()).expect("then the claim before it");
+    assert!(!r.weather_stays);
+    assert_eq!(w.on_root(F_CLAIMS), unset());
+    w.redo().expect("the claim is redone");
+    assert_eq!(w.on_root(F_CLAIMS), claimed);
+    w.redo().expect("and the storm's edit, its end long past");
+    assert!(w.holds(weather_facts(2, 900_000)), "the weather of now");
+    assert_ne!(w.on_root(F_STRIKE), unset());
+    w.undo(&mut ok()).expect("which is undone again");
+    assert_eq!(w.on_root(F_STRIKE), unset());
+}
+
+/// #9771: two weathers in a row, both ended: each is undone, and so is the claim before them. And one that ended while
+/// the longer one before it still has time: its undo gives that one back.
+#[test]
+fn i9771_undo_twice_across_weathers_that_ended() {
+    use replica::edit::claims::F_CLAIMS;
+    use replica::sky::F_WEATHER_UNTIL;
+    for (first, now, back) in [
+        (100_000, 700_000, None),
+        (500_000, 400_000, Some(weather_facts(8, 500_000))),
+    ] {
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        let root = w.root;
+        w.fires(weather_facts(1, 900_000));
+        w.edit(vec![root_claim(root)], None);
+        w.edit(weather(root, 8, first), None);
+        w.edit(weather(root, 9, 300_000), None);
+        w.at = now;
+        w.fires(weather_facts(2, 900_000));
+        let r = w.undo(&mut ok()).expect("the newer weather");
+        assert_eq!(r.weather_stays, back.is_none());
+        assert!(w.holds(back.clone().unwrap_or(weather_facts(2, 900_000))));
+        assert_eq!(w.on_root(F_WEATHER_UNTIL), Some(Value::Uint(first)));
+        let r = w.undo(&mut ok()).expect("the older weather");
+        assert_eq!(r.weather_stays, back.is_none());
+        w.undo(&mut ok()).expect("and the claim before them");
+        assert_eq!(w.on_root(F_CLAIMS), Some(Value::Array(Vec::new())));
+    }
+}
+
+/// #9771: a creator's weather that comes back comes back whole, also the facts it shares with the weather it replaced,
+/// which the timer has written since: a fog redone after the weather has turned to rain has no rain; an hour's storm is
+/// back after a short one over it has ended, and is undone in turn; and a weather held by its end alone (Lightning).
+#[test]
+fn i9771_a_creators_weather_that_comes_back_comes_back_whole() {
+    use replica::sky::{F_CLOUD, F_RAIN, F_WEATHER, F_WEATHER_NEXT, F_WEATHER_UNTIL, F_WIND};
+    let facts = |[kind, cloud, rain, wind, next]: [u64; 5]| -> Vec<(u64, Value)> {
+        [F_WEATHER, F_CLOUD, F_RAIN, F_WIND, F_WEATHER_NEXT]
+            .into_iter()
+            .zip([kind, cloud, rain, wind, next].map(Value::Uint))
+            .collect()
+    };
+    let clear = facts([1, 10, 0, 10, 900_000]);
+    let rain = facts([3, 90, 60, 30, 9_000_000]);
+    let set = |w: &mut W, [kind, cloud, rain, wind]: [u64; 4], until: u64| {
+        let node = Ref::Node(w.root);
+        let end = (F_WEATHER_UNTIL, Value::Uint(until));
+        let all = facts([kind, cloud, rain, wind, until]);
+        let ops = all
+            .into_iter()
+            .chain([end])
+            .map(|(field, to)| Op::Set { node, field, to });
+        w.edit(ops.collect(), None);
+    };
+    let start = || {
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        w.fires(clear.clone());
+        w
+    };
+    // a fog over a clear sky, neither with rain
+    let mut w = start();
+    set(&mut w, [2, 60, 0, 5], 300_000);
+    w.undo(&mut ok()).expect("the fog is undone");
+    w.at = 50_000;
+    w.fires(rain.clone());
+    assert!(!w.redo().expect("and redone").weather_stays);
+    assert!(w.holds(facts([2, 60, 0, 5, 300_000])), "a fog with no rain");
+    w.undo(&mut ok()).expect("and undone again");
+    assert!(w.holds(rain.clone()), "the weather before it was redone");
+    // the same storm twice, the shorter one last
+    let mut w = start();
+    set(&mut w, [4, 95, 80, 70], 3_600_000);
+    set(&mut w, [4, 95, 80, 70], 300_000);
+    w.at = 400_000;
+    w.fires(rain.clone());
+    assert!(!w.undo(&mut ok()).expect("the short storm").weather_stays);
+    assert!(w.holds(facts([4, 95, 80, 70, 3_600_000])), "the long one");
+    assert_eq!(w.on_root(F_WEATHER_UNTIL), Some(Value::Uint(3_600_000)));
+    w.undo(&mut ok()).expect("the long storm is undone");
+    assert!(w.holds(clear.clone()));
+    // the end alone, over a clear sky
+    let mut w = start();
+    let root = w.root;
+    w.edit(lightning(root), None);
+    w.undo(&mut ok()).expect("the lightning is undone");
+    w.at = 50_000;
+    w.fires(rain.clone());
+    w.redo().expect("and redone");
+    assert!(w.holds(clear.clone()), "the weather it held");
+    w.fires(rain.clone());
+    let r = w
+        .undo(&mut ok())
+        .expect_err("the weather, while it is held");
+    assert_eq!(r.name, "undo.conflict");
+}
+
+/// #9771: a weather somebody else set since is no timer's: the undo is refused as before and changes nothing, whether
+/// that weather holds or has ended, and whether or not the creator's own has.
+#[test]
+fn i9771_a_weather_somebody_else_set_since_is_still_a_conflict() {
+    use replica::sky::F_WEATHER_UNTIL;
+    let ends = |until| vec![(F_WEATHER_UNTIL, Value::Uint(until))];
+    for (what, facts, now) in [
+        (
+            "another's, which holds",
+            [weather_facts(7, 800_000), ends(800_000)].concat(),
+            200_000,
+        ),
+        (
+            "another's, which has ended",
+            [weather_facts(2, 900_000), ends(150_000)].concat(),
+            200_000,
+        ),
+        (
+            "the weather alone, while the creator's holds",
+            weather_facts(7, 800_000),
+            50_000,
+        ),
+    ] {
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        let root = w.root;
+        w.fires(weather_facts(1, 900_000));
+        w.edit(weather(root, 9, 100_000), None);
+        w.at = now;
+        w.fires(facts);
+        let unchanged = |w: &W| (w.state(), w.disk(), w.live.version(), w.history.depth());
+        let was = unchanged(&w);
+        let r = w.undo(&mut ok()).expect_err(what);
+        assert_eq!(r.name, "undo.conflict", "{what}");
+        assert_eq!(unchanged(&w), was, "{what}: a refused undo changes nothing");
     }
 }
 

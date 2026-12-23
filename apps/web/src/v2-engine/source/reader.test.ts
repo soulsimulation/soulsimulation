@@ -13,7 +13,7 @@ import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { decode, encode } from 'cborg';
 import { PERIOD_US } from './clock.ts';
-import type { PartRec, SnapshotRec } from './source.ts';
+import type { NodeRec, PartRec, SnapshotRec } from './source.ts';
 import { V2Bridge } from '../bridge.ts';
 import { STREAM_NOTICE, STREAM_SILENCE_MS, StreamLife, streamNotice } from '../stream-health.ts';
 
@@ -54,12 +54,13 @@ const HEX = '11'.repeat(16);
 const idv = (n: number) => [SCOPE, n];
 const keyOf = (n: number) => `${HEX}.${n}`;
 const numOf = (v: unknown) => Number((v as [Uint8Array, number | bigint])[1]);
-type Step = { set?: [number, number | null][]; remove?: number[] };
+type Step = { set?: [number, number | null][]; remove?: number[]; fields?: [number, [number, unknown][]][] };
 
 /** The world the stand-in plays: nodes by id with their frame, each one's version, and part n's step. */
 class World {
   readonly nodes = new Map<number, number | null>();
   readonly changed = new Map<number, number>();
+  readonly fields = new Map<number, [number, unknown][]>();
   version = 0;
   asked7 = 0;
   eventBytes?: Uint8Array;
@@ -74,6 +75,7 @@ class World {
     const s = this.steps[k] ?? {};
     this.version++;
     for (const [id, parent] of s.set ?? []) { this.nodes.set(id, parent); this.changed.set(id, this.version); }
+    for (const [id, f] of s.fields ?? []) { this.fields.set(id, f); this.changed.set(id, this.version); }
     for (const id of s.remove ?? []) { this.nodes.delete(id); this.changed.set(id, this.version); }
     this.drawableAfter[k] = this.drawable();
   }
@@ -94,7 +96,7 @@ class World {
   }
   rec(id: number) {
     const p = this.nodes.get(id);
-    return new Map<number, unknown>([[1, idv(id)], [2, 'test:thing'], ...(p != null ? [[3, idv(p)] as [number, unknown]] : [])]);
+    return new Map<number, unknown>([[1, idv(id)], [2, 'test:thing'], ...(p != null ? [[3, idv(p)] as [number, unknown]] : []), ...(this.fields.has(id) ? [[6, new Map(this.fields.get(id))] as [number, unknown]] : [])]);
   }
   query(bytes: Uint8Array): Uint8Array {
     const q = decode(bytes, { useMaps: true }) as Map<number, unknown>, arg = q.get(2);
@@ -215,6 +217,48 @@ for (const refuse7 of [false, true]) {
     assert.equal(world.asked7, refuse7 ? 1 : STEPS.length);
   });
 }
+
+// The open ground (2) with two tiles of terrain: a body put on it makes the world name it as changed, as it is
+const ground = (first: number[], palette = 'souls:green'): [number, [number, unknown][]] => [2, [[24, 64_000], [25, [[0, 0, Uint8Array.from(first), Uint8Array.of(1, 1, 1, 1, 1)], [0, 1, Uint8Array.of(5, 6, 7), Uint8Array.of(2)]]], [103, palette]]];
+test('the open ground is handed over when something in it is new to the page, and only then', async () => {
+  const FLAT = [0, 0, 0, 0, 0, 0], DUG = [0, 0, 0, 0, 0, 9];
+  const steps: [Step, string[], string[]][] = [ // a part's step, the nodes the page is given, those it is told are gone
+    [{ fields: [ground(FLAT)], set: [[10, 2]] }, ['10'], []],
+    [{ fields: [ground(DUG)] }, ['2'], []], // a creator shapes one tile
+    [{ fields: [ground(DUG)], set: [[10, 1]] }, ['10'], []],
+    [{ fields: [ground(DUG, 'souls:snow')] }, ['2'], []],
+    [{ fields: [ground(DUG, 'souls:snow')], set: [[2, 1], [10, 2]] }, ['10'], []],
+    [{ remove: [1] }, [], ['1', '2', '10']],
+    [{ set: [[1, null]], fields: [ground(DUG, 'souls:snow')] }, ['1', '2', '10'], []], // it was not drawn: the page has let go of it
+    [{ fields: [ground(DUG, 'souls:snow')] }, [], []],
+    [{ remove: [2] }, [], ['2', '10']],
+    [{ set: [[2, 1]] }, ['2', '10'], []],
+    [{ fields: [ground(DUG, 'souls:snow')], set: [[2, 10]] }, [], ['2', '10']], // a cycle
+  ];
+  const LAST = steps.length - 1, short = (ids: string[]) => ids.map((id) => id.split('.')[1]).sort((a, b) => Number(a) - Number(b));
+  for (const [what, behind] of [['a page', 0], ['a second one, far behind', 100]] as const) { // that one catches up: two whole copies, then parts
+    const world = new World(START, [...Array.from({ length: behind }, () => ({})), ...steps.map(([s]) => s)]);
+    world.fields.set(...ground(FLAT));
+    const copies: NodeRec[][] = [];
+    let parts = 0;
+    await run(world, behind + LAST, behind + LAST, 1, (msgs) => {
+      for (const m of msgs) {
+        assert.notEqual(m.t, 'error', JSON.stringify(m));
+        if (m.t === 'snapshot') copies.push((m as { s: SnapshotRec }).s.nodes);
+        if (m.t !== 'part') continue;
+        const p = (m as { p: PartRec }).p, k = p.number - behind;
+        if (k < 0) { assert.deepEqual(p.nodes, []); continue; }
+        parts++;
+        assert.deepEqual([short(p.nodes.map((n) => n.id)), short(p.removed)], steps[k]!.slice(1), `${what}, part ${k}`);
+        const g = p.nodes.find((n) => n.id === keyOf(2));
+        if (g) assert.deepEqual([g.tiles, g.groundPalette], [[[0, 0, Uint8Array.from(DUG), Uint8Array.of(1, 1, 1, 1, 1)], [0, 1, Uint8Array.of(5, 6, 7), Uint8Array.of(2)]], k < 3 ? 'souls:green' : 'souls:snow'], `${what}, part ${k}: all of it`);
+      }
+    }, `ground-${behind}`);
+    assert.equal(copies.length, behind ? 2 : 1, what);
+    for (const c of copies) assert.deepEqual(c.find((n) => n.id === keyOf(2))?.tiles?.map((t) => [...t[2]]), [FLAT, [5, 6, 7]], 'a whole copy holds the ground, said before or not');
+    assert.equal(parts, steps.length);
+  }
+});
 
 test('a reader whose parts stop coming in a catch-up says nothing more, and the page shows the notice after 15 s', async () => {
   const PARTS = 1000, SERVED = 59, POLL_MS = 250;

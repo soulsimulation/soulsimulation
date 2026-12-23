@@ -130,11 +130,12 @@ const REACH_ARM = 0.97, REACH_TURN = 30 * DEG, REACH_TURN_FULL = 25 * DEG;
 export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, more / REACH_TURN_FULL)); return REACH_TURN * k * k * (3 - 2 * k); };
 /** #8856: how far a body on its feet bends at the hips for one hand to reach `t`, rad: the least bend, from `least` on,
  *  that brings the thing within the arm's reach, or, where none up to `most` does, the one that brings the shoulder
- *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. */
-export function reachBend(d: Dims, t: Target, least: number, most: number): number {
+ *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. `turns`: how much of its turn
+ *  the chest has for this hand, 0 with the other hand out as far (#9685). */
+export function reachBend(d: Dims, t: Target, least: number, most: number, turns = 1): number {
   const side = t.lat >= 0 ? 1 : -1;
   const far = (bend: number) => {
-    const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
+    const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = turns * reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
     return Math.hypot(t.f - s.f - on * Math.cos(bend), t.up - s.up + on * Math.sin(bend), t.lat - side * d.shHalf * Math.cos(turn)) - REACH_ARM * d.armLen;
   };
   const n = Math.max(1, Math.ceil((most - least) / DEG)), step = (most - least) / n;
