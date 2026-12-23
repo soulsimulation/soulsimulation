@@ -121,11 +121,15 @@ for (const k of ['cheer_together', 'dance_together', 'group_chorus', 'group_jump
   const accepted = offered.ok ? await waitFor(() => { const r = soul(b, 'together', 'accept', w); return r.ok ? r : null; }, 15_000) ?? { ok: false, code: 'not-accepted' } : { ok: false, code: '-' };
   await sleep(8000);
   const said = [await lines(a), await lines(b)]; console.log('   lines', JSON.stringify(said).slice(0, 1200));
-  const mine = [a, b].map((s) => { const st = soul(s, 'status'); return JSON.stringify(st.together ?? st.doing ?? st.activity ?? null).slice(0, 200); }); console.log('   status', mine.join(' // '));
+  // Is each body doing its role's move, as the world holds it and as the other Soul's look tells it?
+  const moves = Object.values(held.get(`eden:${k}`).roles).map((x) => x.move); quiet = true;
+  const world_ = [a, b].map((s) => JSON.stringify(cli(GOD, god.home, ['describe', s.body]))), seen = [soul(b, 'inspect', a.body), soul(a, 'inspect', b.body)].map((x) => JSON.stringify(x)), looks = [a, b].map((s) => JSON.stringify(soul(s, 'look'))); quiet = false;
+  console.log(`   moves ${moves.join(' ')}\n   world a ${world_[0].slice(0, 1800)}\n   world b ${world_[1].slice(0, 700)}\n   seen a ${seen[0].slice(0, 900)}\n   look a ${looks[0].slice(0, 1500)}`);
+  const does = [0, 1].map((i) => { const m = moves[i] ?? moves[0], w = new RegExp(m.replaceAll('_', '[ _-]'), 'i'); return `${w.test(world_[i]) ? 'world' : '-'}+${w.test(seen[i]) || w.test(looks[1 - i]) ? 'seen' : '-'}`; });
   const la = await first(a, ['leave'], ['together', 'leave', w]); await sleep(1500); const lb = await first(b, ['leave'], ['together', 'leave', w]);
   await sleep(1500);
   const free = [soul(a, 'act', 'wave', '--wait'), soul(b, 'act', 'wave', '--wait')];
-  row(k, { offer: say(offered), accept: say(accepted), started: said.map((l) => (/"started"/.test(JSON.stringify(l)) ? 'yes' : 'no')).join('/'), leave: `${say(la)}/${say(lb)}`, 'own act after': free.map(say).join('/') });
+  row(k, { offer: say(offered), accept: say(accepted), moves: does.join('/'), leave: `${say(la)}/${say(lb)}`, 'own act after': free.map(say).join('/') });
 }
 const T = (k) => thing[`eden:${k}`];
 const after = async () => { await sleep(1000); return [soul(a, 'walk', '5,5', '--wait'), soul(b, 'walk', '6.4,5', '--wait')].map(say).join('/'); };
@@ -139,7 +143,8 @@ for (const k of ['hall_lecture', 'screen_lecture']) await at(k, async (id) => {
   await sleep(2000); const act = k === 'screen_lecture' ? soul(a, 'act', `show_slide:${id}`, 'slide=Hello', '--wait') : soul(a, 'say', 'Good evening, and welcome.'); soul(b, 'inspect', id);
   const l = [soul(b, 'leave', id), soul(a, 'leave', id)]; row(k, { start: say(j), join: say(d), act: say(act), leave: l.map(say).join('/'), 'walks after': await after() }); });
 await at('petanque_piste', async (id) => {
-  const j = await first(a, ['join', id], ['act', `play:${id}`, '--wait']), d = await first(b, ['join', id], ['act', `play:${id}`, '--wait']);
+  const j = await first(a, ['join', id, 'player'], ['act', `play:${id}`, '--wait']), d = await first(b, ['join', id, 'player'], ['act', `play:${id}`, '--wait']);
+  await sleep(12_000);
   const act = [soul(a, 'act', `throw_jack:${id}`, '--wait'), soul(b, 'act', `throw_boule:${id}`, '--wait'), soul(a, 'act', `gather:${id}`, '--wait')];
   const l = [await first(b, ['leave', id], ['act', `leave:${id}`, '--wait']), await first(a, ['leave', id], ['act', `leave:${id}`, '--wait'])]; row('petanque_piste', { start: say(j), join: say(d), act: act.map(say).join('/'), leave: l.map(say).join('/'), 'walks after': await after() }); });
 await at('shared_meal', async (id) => {
@@ -148,8 +153,9 @@ await at('shared_meal', async (id) => {
   const l = [soul(b, 'leave', id), soul(a, 'leave', id)]; row('shared_meal', { start: say(j), join: say(d), act: act.map(say).join('/'), leave: l.map(say).join('/'), 'walks after': await after() }); });
 await at('sailboat', async (id) => {
   const j = await first(a, ['act', `board:${id}`, '--wait']), d = await first(b, ['act', `sail:${id}`, '--wait']);
-  await sleep(5000); soul(a, 'inspect', id);
-  const l = [soul(b, 'act', 'rise', '--wait'), soul(a, 'act', 'rise', '--wait')]; row('sailboat', { board: say(j), sail: say(d), leave: l.map(say).join('/'), 'walks after': await after() }); });
+  const seats = await waitFor(() => { quiet = true; const p = soul(a, 'inspect', id).parts ?? []; quiet = false; const n = p.filter((x) => x.state && x.state !== 'free').length; return n >= 2 && n; }, 90_000);
+  console.log('   seated', seats); await sleep(20_000); soul(a, 'inspect', id);
+  const l = [soul(b, 'act', 'rise', '--wait'), soul(a, 'act', 'rise', '--wait')]; row('sailboat', { board: say(j), sail: say(d), 'both seated': seats ? 'yes' : 'no', leave: l.map(say).join('/'), 'walks after': await after() }); });
 
 await sleep(12_000);
 console.log('health', existsSync(join(world, 'health.json')) ? readFileSync(join(world, 'health.json'), 'utf8').replace(/\s+/g, ' ').slice(0, 2500) : 'no health.json');
