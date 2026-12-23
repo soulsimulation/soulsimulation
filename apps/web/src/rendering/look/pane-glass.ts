@@ -12,7 +12,7 @@
 //  - what is mirrored, from the same faces, by the material itself, with every light and patch it has.
 // The colour is drawn in two halves: panes the eye is within first of all see-through things, panes it is outside of last,
 // so a lamp in the hall is tinted by the pane in front of it and not by the pane behind it.
-// On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light without its hue.
+// On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import { filmMirror, isFilm, wearFilm } from './glass-film.ts';
 import { insertShaderText } from './material-hooks.ts';
@@ -40,7 +40,8 @@ export const paneGlass = {
   dust: 0,
   dustWidth: 0.2,
   dustColour: '#b98d63',
-  /** Share of the light falling on the pane that the glass itself gives back in its own colour. Little: more is milk. */
+  /** Share of the sky's light on the pane that the glass itself gives back in its own colour. Little: more is milk. The sun
+   *  has no part in it: a shadow's edge lying on clear glass makes a sheet of it. */
   body: 0,
 };
 
@@ -110,12 +111,12 @@ const ROUGH = 'roughnessFactor = uPane.w;';
 const LIGHT = (phone: boolean) => /* glsl */`
 	float paneCos = clamp( abs( dot( ${phone ? 'normal' : 'paneFlat'}, geometryViewDir ) ), 0.0, 1.0 ), paneShown = min( diffuseColor.a * uPaneWhole, 1.0 );
 	vec3 paneLeft = paneThrough( diffuseColor.rgb, vPane.xyz, paneCos, ${phone ? 'max( fwidth( vPane.z ), 1e-5 )' : 'panePx'} );
-	vec3 paneFall = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( diffuseColor.rgb, vec3( 0.02 ) );
 	vec3 paneLight = ( reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
 	${phone ? '' : 'paneLight *= paneSound( vPaneAt, paneN );'}
-	paneLight += paneFall * paneLeft * uPaneMore.y;
-	${phone ? '' : 'paneLight = mix( paneLight, paneFall * uPaneDust.rgb * ( vPane.w > 0.0 ? vec3( 1.0 ) : paneLeft * 0.6 ), paneDusty );'}
+	paneLight += reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.02 ) ) * paneLeft * uPaneMore.y;
+	${phone ? '' : `vec3 paneFall = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( diffuseColor.rgb, vec3( 0.02 ) );
+	paneLight = mix( paneLight, paneFall * uPaneDust.rgb * ( vPane.w > 0.0 ? vec3( 1.0 ) : paneLeft * 0.6 ), paneDusty );`}
 	float paneBright = max( paneLight.r, max( paneLight.g, paneLight.b ) );
 	#ifdef TONE_MAPPING
 		paneBright *= toneMappingExposure;
@@ -134,9 +135,9 @@ const AFTER_FOG_PHONE = `{
 	#ifdef USE_FOG
 	clear -= fogFactor;
 	#endif
-	const vec3 weigh = vec3( 0.2126, 0.7152, 0.0722 );
-	vec3 light = paneSeen.rgb * clear, less = 1.0 - mix( vec3( 1.0 ), paneShows( paneLeft ), paneShown * clear ) * ( 1.0 - light );
-	gl_FragColor = vec4( less, clamp( dot( light, weigh ) / max( dot( less, weigh ), 1e-3 ), 0.0, 1.0 ) );
+	vec3 light = paneSeen.rgb * clear; float shine = min( max( light.r, max( light.g, light.b ) ), 1.0 );
+	vec3 left = mix( mix( vec3( 1.0 ), paneShows( paneLeft ), paneShown * clear ), vec3( 1.0 ), shine * shine );
+	gl_FragColor = vec4( left, min( dot( light, vec3( 0.2126, 0.7152, 0.0722 ) ) / max( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-3 ), 1.0 ) );
 }`;
 
 type Glass = THREE.MeshStandardMaterial;
@@ -168,9 +169,9 @@ for (const phone of [false, true]) registerLookPatch({
     const had = Object.fromEntries(BLEND.map((k) => [k, material[k]])), takeOff = wearFilm('glass', material as Glass);
     whole.value = 1 / Math.max(material.opacity, 0.01);
     wears.add(material);
-    // the phone's colour factors do both at once: alpha 0 multiplies by 1 - rgb, more of it gives light as well
+    // the phone's do both at once: what is behind times rgb, plus rgb times alpha, so mirrored light has the glass's hue
     Object.assign(material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, premultipliedAlpha: false, blendEquationAlpha: null,
-      blendSrc: phone ? THREE.SrcAlphaFactor : THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor,
+      blendSrc: phone ? THREE.SrcAlphaFactor : THREE.OneFactor, blendDst: phone ? THREE.SrcColorFactor : THREE.OneMinusSrcColorFactor,
       blendSrcAlpha: phone ? THREE.ZeroFactor : THREE.OneFactor, blendDstAlpha: phone ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor });
     if (!phone && (object as THREE.Mesh | null)?.isMesh) found.add(object as THREE.Mesh);
     return () => { takeOff(); wears.delete(material); Object.assign(material, had); };

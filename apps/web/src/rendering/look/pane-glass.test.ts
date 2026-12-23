@@ -60,7 +60,7 @@ void test('the colour follows its panes: hidden with what they are part of, fade
 
 void test('a phone draws them once, with the colour in the blend; no second mesh', () => {
   const thick = pane('pane-1', true), { look, colours } = view('phone', thick), m = thick.material as THREE.Material, text = compile(thick).fragmentShader;
-  assert.equal(colours().length, 0); assert.deepEqual([m.blendSrc, m.blendDst, m.side], [THREE.SrcAlphaFactor, THREE.OneMinusSrcColorFactor, THREE.FrontSide]);
+  assert.equal(colours().length, 0); assert.deepEqual([m.blendSrc, m.blendDst, m.side], [THREE.SrcAlphaFactor, THREE.SrcColorFactor, THREE.FrontSide]);
   assert.ok(text.includes('paneThrough( diffuseColor.rgb') && !text.includes('paneFlat'), 'no waves there');
   look.dispose();
 });
