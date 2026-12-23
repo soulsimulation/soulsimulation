@@ -8026,12 +8026,14 @@ impl Engine {
     }
 
     /// The ground crew `activity`'s holds are read on: its carry's own (#8784: its carriers' floor, whose frame its
-    /// node's pose is read in), else its node's, as on a set-in (its carry ends where its part's track starts).
+    /// node's pose is read in), its set-in's own (its carry ends where its part's track starts; #9963: on a building's
+    /// floor too, while its node lives on the open ground), else its node's.
     fn crew_ground(&self, tree: &Tree, activity: Id) -> Option<Id> {
         self.carries
             .get(&activity)
             .or_else(|| self.carry_landings.get(&activity).map(|(carry, _)| carry))
             .map(|k| k.ground)
+            .or_else(|| self.asm.as_ref()?.set_in_ground(activity))
             .or_else(|| {
                 tree.handle(activity)
                     .and_then(|n| tree.node(n))
