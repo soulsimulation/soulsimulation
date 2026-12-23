@@ -8232,7 +8232,7 @@ impl Engine {
     /// The second half of [`Engine::resume_rider`] (#9464): sets the load of `activity`, held since the restart, down.
     fn rider_down(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         self.owed.remove(&activity);
-        // Its crew walked on with it since: a carry as any other, never taken from their hands here.
+        // Set down otherwise since.
         let Some((why, here)) = self.kept.remove(&activity) else {
             return;
         };
@@ -8493,6 +8493,32 @@ impl Engine {
         !self.riding.is_empty() || !self.owed.is_empty()
     }
 
+    /// #9464: why crew `a` walks nowhere with the load a restart found in its hands, if it does not: its set-down is
+    /// still to come, waits for a load held under it, or was left out as too slow. A carry rebuilt at a restart has no
+    /// carriers' span, so a walk would break it off at once: its landing would be worked out beside another crew's in
+    /// one tick, or again where it ended the world before.
+    fn restart_holds(&self, a: Id) -> Option<String> {
+        if self.owed.contains(&a) {
+            return Some("held since a restart; next: wait, the world sets it down in its turn".into());
+        }
+        if let Some(left) = self.left.get(&a) {
+            let next = if left.asked {
+                "wait, only another build of the world tries again"
+            } else {
+                "carry:set-down tries it once more"
+            };
+            return Some(format!(
+                "left held, as setting it down after a restart took too long; next: {next}"
+            ));
+        }
+        let over = self.kept.get(&a).is_some_and(|k| k.0 == RESTARTED);
+        let under = self.held_below(a).filter(|_| over)?;
+        Some(format!(
+            "held since a restart above the load of crew {}; next: wait, it is set down once that one is out of the way",
+            show(under)
+        ))
+    }
+
     /// #9464: whether crew `a`'s load is held whatever its crew asks, until another build starts the world.
     pub(crate) fn held_for_good(&self, a: Id) -> bool {
         self.left.get(&a).is_some_and(|l| l.asked)
@@ -8656,7 +8682,7 @@ impl Engine {
         if !self.left.is_empty() {
             self.left_over(tree.get_or_insert_with(|| live.frozen()), now);
         }
-        // One set down otherwise, or walked on with by its crew ([`Engine::walked`]), is owed nothing more.
+        // One set down otherwise is owed nothing more.
         let (held, kept) = (&self.carries, &self.kept);
         self.owed
             .retain(|a| held.contains_key(a) && kept.contains_key(a));
@@ -13692,6 +13718,13 @@ impl Engine {
                 "a walk with the crew names it (walk parameter {CREW_WALK}: `carry to {}`)",
                 show(a)
             )));
+        }
+        if let Some(why) = self.restart_holds(a) {
+            let (who, crew) = (show(body), show(a));
+            return Some(refusal(
+                "in-a-crew",
+                format!("{who} carries {what} with crew {crew}: {why}"),
+            ));
         }
         if self.carries.get(&a).is_none_or(Carry::lowering) {
             // #5665: a load the world is setting down is said so; a part on another track (an assembly's step) keeps

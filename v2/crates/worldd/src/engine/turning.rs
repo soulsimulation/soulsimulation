@@ -2828,32 +2828,47 @@ pub(crate) mod support_tests {
         assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
     }
 
-    /// #9464: a crew that walks on with its load before the restart's turn for it keeps it: the turn never takes it out
-    /// of their hands.
+    /// #9464: a crew walks nowhere with a load the restart still holds: its walk would break the carry off, so that the
+    /// landing of every crew that walks is worked out in one tick, or one that ended the world is worked out again.
     #[test]
-    fn i9464_a_crew_that_walks_on_first_keeps_its_load() {
-        for walked in [false, true] {
-            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
-            let town = town(&e, &tree, &act);
-            let key = act.target.unwrap();
-            let load = e.carries.remove(&key).unwrap().board;
-            e.activities.next = tree.next();
-            assert!(e.rider_held(&mut tree, &c, key, load, 6_000_000));
-            assert!(e.restart_owes());
-            if walked {
-                // As [`Engine::walked`] does.
-                assert!(e.no_break_off(key));
-                e.kept.remove(&key);
-                e.rider_down(&mut tree, &c, key, 6_000_000);
-                assert!(e.carries.contains_key(&key), "not by the turn itself");
-                e.owed.insert(key);
-            }
-            let mut slots = sim::slots::Slots::new();
-            e.tick(&tree, &mut c, &mut slots, &town, 6_050_000);
-            assert!(!e.restart_owes());
-            let in_hand = e.carries.get(&key).is_some_and(|c| !c.lowering());
-            assert_eq!(in_hand, walked, "set down only when it stayed");
+    fn i9464_no_walk_breaks_off_a_load_the_restart_still_holds() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let load = e.carries.remove(&key).unwrap().board;
+        let front = e.activities.members(key).unwrap()[0].body;
+        e.activities.next = tree.next();
+        assert!(e.rider_held(&mut tree, &c, key, load, 6_000_000));
+        let walk = |e: &Engine, tree: &Tree| {
+            let named = BTreeMap::from([(CREW_WALK, key.to_value())]);
+            e.bound(tree, front, "eden:walk", None, &named)
+                .map(|r| (r.name, r.detail.to_string()))
+        };
+        let refused = |said: Option<(&'static str, String)>, why: &str| {
+            let (name, detail) = said.expect("refused");
+            assert_eq!(name, "in-a-crew");
+            assert!(detail.contains(why), "{detail}");
+        };
+        refused(walk(&e, &tree), "the world sets it down in its turn");
+        e.owed.clear();
+        for (asked, next) in [(false, "carry:set-down tries"), (true, "another build")] {
+            let left = crate::stalled::Left {
+                load: Some(load),
+                build: "b".into(),
+                asked,
+                at: 1,
+            };
+            e.left.insert(key, left);
+            refused(walk(&e, &tree), next);
         }
+        // Owed again, it is set down in its turn.
+        e.left.clear();
+        e.owed.insert(key);
+        assert!(e.restart_owes());
+        let town = town(&e, &tree, &act);
+        let mut slots = sim::slots::Slots::new();
+        e.tick(&tree, &mut c, &mut slots, &town, 6_050_000);
+        assert!(!e.restart_owes());
+        assert!(e.carries.get(&key).is_none_or(Carry::lowering));
     }
 
     /// #9464: of loads held one above another the lowest is set down first; the one above waits while that one is still
