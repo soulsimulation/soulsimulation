@@ -89,14 +89,17 @@ the machine is gone.
 2. **Restore with it:** `world-restore.sh <name> --to <data root> --instance <instance> --support <scratch>`. The
    world comes back with the entries it had, byte for byte. That matters: at a release a world keeps its own entry of a
    kind when the library's change would not fit its state (`kept: entries...`).
-3. **Keep the scratch folder until the restored world has run well.** The bucket holds only the newest copy of a
-   world's support (a bucket with versions off, and R2 has none), and the world ships its folder's support over that
-   copy at its first start. The scratch folder is then the only other one: if the support turns out to be wrong, stop
-   the world, move its folder away and do step 2 again, and its next start ships the right one again. **Do not run step
-   1 again, and never empty or start this folder:** the bucket may already hold the wrong support. A refusal
-   `restore-folder-not-empty` means an earlier step 1 wrote here and ended; the folder is good if that run said `support:
-   the world's own, from its stores`. If it is needed again, give it another folder. The folder holds the world's words
-   and tokens: keep it on the machine, readable by root only, and remove it afterwards.
+3. **Keep the scratch folder until the restored world has run well:** it has run for a day; its Souls came back where
+   they were, and act; and it has shipped its own support, whole (in its log since the start no `backup: not shipped`
+   line without a later `backup: shipping again` for the same store). Not the same night. The bucket holds only the
+   newest copy of a world's support (a bucket with versions off, and R2 has none), and the world ships its folder's
+   support over that copy at its first start. The scratch folder is then the only other one: if the support turns out to
+   be wrong, stop the world, move its folder away and do step 2 again, and its next start ships the right one again.
+   **Do not run step 1 again, and never empty or start this folder:** the bucket may already hold the wrong support. A
+   refusal `restore-folder-not-empty` means an earlier step 1 wrote here and ended; the folder is good if that run said
+   `support: the world's own, from its stores`. If it is needed again, give it another folder. The folder holds the
+   world's words and tokens: keep it on the machine, readable by root only, and remove it when the three things above
+   are seen.
 
 A step 1 that was cut off leaves the file `restore-unfinished` in its folder, and that folder may lack files. Step 2,
 `worldd serve` and the backup refuse it by that name, and say how it stands: the restore still writes into it, a world
