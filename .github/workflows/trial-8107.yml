@@ -1,7 +1,7 @@
 name: trial 8107, one job
 on:
   push:
-    branches: [agent/8107-world-profile-trial]
+    branches: [agent/8107-view-end-trial]
 permissions:
   contents: read
 env:
@@ -10,7 +10,7 @@ jobs:
   world-profile:
     strategy:
       fail-fast: false
-      matrix: { minutes: [70, 190] }
+      matrix: { minutes: [70] }
     runs-on: ubuntu-24.04
     timeout-minutes: 280
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -83,6 +83,7 @@ jobs:
           export _RJEM_MALLOC_CONF="prof:true,lg_prof_sample:15,lg_prof_interval:33,prof_prefix:$RUNNER_TEMP/prof/w"
           node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes ${{ matrix.minutes }} --warm 20 --restart 0 \
             --souls 20 --clients 0 --hosted 0 --page no --slope-mb-h 300,world=5 --end-pct Infinity || true
+          echo "let go: $(find "$RUNNER_TEMP/memory-flat" -name gatewayd.log -exec cat {} + | grep -c 'it was let go')"
           cd "$RUNNER_TEMP/prof"; pid=$(ls | cut -d. -f2 | sort | uniq -c | sort -rn | awk 'NR==1{print $2}')
           last=$(ls -tr w.$pid.* | tail -1); from=$(( $(stat -c %Y "$last") - (${{ matrix.minutes }} - 21) * 60 )); mkdir -p ../kept
           for f in $(ls -tr w.$pid.*); do [ "$(stat -c %Y "$f")" -ge "$from" ] && echo "$f"; done > ../after; n=$(wc -l < ../after); echo "$n dumps after the warm-up"
