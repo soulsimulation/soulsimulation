@@ -22,17 +22,17 @@ if [[ $1 == crowd ]]; then
   exit 0
 fi
 if [[ $1 == cases ]]; then
-  for v in 0 1 2; do
+  for v in 0 1 2 3 4 5 6; do
     echo "== form $v"
-    L2V=$v cargo test --release --locked -q -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "9252\|test result\|panicked"
+    L2V=$v cargo test --release --locked -q -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "9252\|test result\|panicked" | grep -v F9252
     L2T=1 L2V=$v cargo test --release --locked -q -p sim --test walk_host i9252_a_walker_goes_round_bodies -- --nocapture --test-threads 1 >"out/side-$v.txt" 2>&1
   done
-  for v in 0 1 2; do for s in 0 1 2 3; do for p in 0 1; do for l in "" 1; do
+  for v in 0 1 2 3 4 5 6; do for s in 0 1 2 3; do for p in 0 1; do for l in "" 1; do
     if [[ -n $l ]]; then export L2LAD=1; else unset L2LAD; fi
     L2V=$v L2SEED=$s L2PLACE=$p cargo test --release --locked -q -p sim --test walk_host trial_walks -- --nocapture >"out/w-$v-$s-$p-${l:-0}.txt" 2>&1
   done; done; done; done
   echo "== 1 beside main"; python3 ../.github/scripts/trial-9252.py 0 1
-  echo "== 2 beside main"; python3 ../.github/scripts/trial-9252.py 0 2
+  for b in 2 3 4 5 6; do echo "== $b beside main"; python3 ../.github/scripts/trial-9252.py 0 $b; done
   exit 0
 fi
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -2)

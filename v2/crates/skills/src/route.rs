@@ -1257,10 +1257,19 @@ impl Skill for Route {
         }
         // On a way round a body at rest (A2-2): its point, checked straight when it was found, until reached. A way out
         // through an opening (#7456) walks on to its second point once the first is reached.
+        // TRIAL: a body come into sight stands in the way to the next point round: another from here.
+        let shut = match std::env::var("L2V").as_deref() {
+            Ok("5") => self.round.is_some_and(|r| r.points > 0),
+            Ok("6") => self.round.is_some(),
+            _ => false,
+        } && self
+            .detour
+            .is_some_and(|(s, ..)| !clear_by(p, s, &near, space));
         let detour = match self.detour {
             Some((s, l, left))
                 if l == self.leg
                     && left > 0
+                    && !shut
                     && (len([s.x - p.x, s.z - p.z]) > AT_DETOUR || (self.out && inside)) =>
             {
                 self.detour = Some((s, l, left - 1));
@@ -1319,7 +1328,7 @@ impl Skill for Route {
             Some((s, l, left))
                 if l == self.leg
                     && !self.out
-                    && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
+                    && (shut || len([s.x - p.x, s.z - p.z]) <= AT_DETOUR)
                     && self.round.is_some() =>
             {
                 let on = self.on_round(host, (p, leg.to), (s, left), &near, space);
@@ -1840,6 +1849,11 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
+                        } else if !wait {
+                            // #9252: nothing from here, not even a step back: close round the body itself.
+                            self.detour = self
+                                .close_round(host, (p, aim), *b, &near, space)
+                                .map(|s| (s, self.leg, DETOUR_TICKS));
                         }
                     }
                 }
@@ -2074,7 +2088,7 @@ impl Route {
             self.round = Some(r);
             return left.checked_sub(1).map(|left| (s, left));
         }
-        let b2 = std::env::var("L2V").as_deref() == Ok("2");
+        let b2 = matches!(std::env::var("L2V").as_deref(), Ok("2" | "4" | "5" | "6"));
         let clear = if b2 {
             let gone: Vec<Near> = (near.iter())
                 .filter(|n| n.id == r.at.id || self.rounded.iter().any(|(id, _)| *id == n.id))
@@ -2133,6 +2147,38 @@ impl Route {
             (r.side, r.turned) = (-r.side, true);
         }
         None
+    }
+
+    /// The first point of a way close round `b` for a walker at `p` that finds no other way past it (#9252): of the
+    /// two ways round, the one whose point lies nearer `aim`.
+    fn close_round(
+        &mut self,
+        host: &mut dyn Host,
+        (p, aim): (Vec3, Vec3),
+        b: Near,
+        near: &[Near],
+        spacing: impl Fn(&Near) -> i64 + Copy,
+    ) -> Option<Vec3> {
+        if !matches!(std::env::var("L2V").as_deref(), Ok("3" | "4" | "5" | "6")) {
+            return None;
+        }
+        // Any point beside it names the way; the point itself is asked for below.
+        let r = self.begin_round(b, spacing(&b), (p, p), false)?;
+        let (s, side) = [1, -1]
+            .into_iter()
+            .filter_map(|side| {
+                let s = self.point_round(host, p, &Round { side, ..r }, near, spacing)?;
+                Some((s, side))
+            })
+            .min_by_key(|(s, _)| len([aim.x - s.x, aim.z - s.z]))?;
+        count(3);
+        self.rounded.push((b.id, b.position));
+        self.round = Some(Round {
+            side,
+            points: 1,
+            ..r
+        });
+        Some(s)
     }
 
     /// The next point of the way round `r` for a walker at `p` (#9252): the farthest round the body that a straight walk
