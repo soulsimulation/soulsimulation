@@ -422,6 +422,7 @@ make until it is reseeded, and those with no definition here. A start that refus
 | `header-missing` | no `header` file, and the log names another header than this build's: restore the folder's `header` and `header.kinds` from its backup, or reseed the world |
 | `header-mismatch` | the `header` file is not the header the log names: restore it from the backup (never hand-edit it), or reseed |
 | `world-identity-mismatch` | the `header` (or the folder) is another world's: the folder holds files of two worlds; restore it from this world's backup |
+| `text-corrupt` | 0.197 and before: the file of its words is damaged; [one command](#words-that-do-not-read-text-corrupt) brings the world back |
 
 ## The runs (O1's proof)
 

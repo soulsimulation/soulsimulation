@@ -86,7 +86,7 @@ fresh; python3 "$here/damage.py" "$at/log.text/removed" 1 byte; refused; no "$W"
 [ "$sum" != "$(sha256sum < "$at/log.text/removed")" ] && [ -z "$(ls -d $data/words-mend.* 2> /dev/null)" ] && echo "AS EXPECTED: no folder is left" || { echo "NOT AS EXPECTED: a folder is left"; bad=1; }
 echo "########## $name G: the copy in the bucket does not read"
 fresh; python3 "$here/damage.py" "$at/log.text/text" "3 the well" byte; refused; sum=$(sha256sum < "$at/log.text/text")
-k=$(find "$data/bucket/backup" -name text -type f | head -1); mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" "${ops[@]}"
+k=$(find "$data/bucket/backup" -name text -type f | head -1); echo "the words' copy: ${k#$data/}"; mv "$k" "$k.away"; head -c 40 "$k.away" > "$k"; no "$W" "${ops[@]}"
 [ "$sum" = "$(sha256sum < "$at/log.text/text")" ] && echo "AS EXPECTED: the file is untouched" || bad=1
 systemctl stop "worldd@$W"
 echo "########## $name: $([ "$bad" = 0 ] && echo "all as expected" || echo "SOMETHING IS NOT AS EXPECTED")"
