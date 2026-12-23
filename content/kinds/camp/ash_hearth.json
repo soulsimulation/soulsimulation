@@ -63,6 +63,17 @@
         { "step": "move", "move": "press", "at": "grate" }
       ],
       "effects": [{ "change": "set", "field": "lit", "to": false, "event": "put_out" }]
+    },
+    "set_bucket": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "bucket": { "type": "thing", "select": { "of": "things", "kind": "eden:ash_bucket", "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [
+        { "need": "held_by_actor", "thing": { "arg": "bucket" } },
+        { "need": "slot_free", "slot": "bucket", "says": "bucket_there" }
+      ],
+      "steps": [{ "step": "walk_to", "point": "stand" }, { "step": "put", "slot": "bucket" }],
+      "effects": [{ "change": "reparent", "what": { "arg": "bucket" }, "into": "bucket", "event": "bucket_set" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -81,7 +92,8 @@
     "put_out_first": "Put out the hearth before clearing its ash.",
     "no_ash": "The hearth has no supported ash to clear.",
     "put_down_first": "Put down what you hold before clearing ash.",
-    "bucket_full": "The ash bucket is full or has unsupported contents.",
+    "bucket_full": "The ash bucket has no room for that: take it, empty it, and set it back with set_bucket.",
+    "bucket_there": "A bucket stands on the hearth already.",
     "already_lit": "The hearth is already lit; put it out before cleaning.",
     "clear_first": "Clear the hearth ash into a supported bucket before lighting it.",
     "already_out": "The hearth is already out; clear ash before lighting it.",
