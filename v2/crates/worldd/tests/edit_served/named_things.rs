@@ -54,6 +54,9 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
+/// Where a thing is: what holds it, in which place, and how much water it has.
+type Where = (Option<Id>, Option<u64>, Option<Value>);
+
 struct Room {
     w: Seeded,
     _s: Served,
@@ -61,7 +64,7 @@ struct Room {
     made: BTreeMap<&'static str, Id>,
 }
 
-/// What is asked for a thing: its name, its kind, and where it is: on the ground (x and z, m) or in another's place.
+/// What is asked for a thing: its name (`my_`: shown to Soul 0 alone), its kind, and where it is: on the ground (x and z, m) or in another's place.
 enum At {
     Ground(i64, i64),
     In(&'static str, usize),
@@ -127,7 +130,10 @@ async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
                 orientation: Quat::IDENTITY,
                 support,
             },
-            audience: Audience::Everyone,
+            audience: match name.starts_with("my_") {
+                true => Audience::Of(w.souls[0]),
+                false => Audience::Everyone,
+            },
             fields: BTreeMap::new(),
         };
         let (got, _) = send(&mut ws, edit_intent(&w, god, n as u64 + 1, version, op)).await;
@@ -193,8 +199,8 @@ impl Room {
         assert_eq!(got.kind, 1, "walks: {got:?}");
     }
 
-    /// Where each thing is, and how much water it holds.
-    fn places(&self) -> BTreeMap<&'static str, (Option<Id>, Option<u64>, Option<Value>)> {
+    /// Each thing's [`Where`].
+    fn places(&self) -> BTreeMap<&'static str, Where> {
         let copy = served_copy(&self.w).0;
         let tree = copy.tree();
         self.made
@@ -241,6 +247,7 @@ async fn a_thing_named_is_taken_only_from_where_the_form_says() {
             ("in_chest", mug, At::In("chest", 0)),
             ("on_shelf", mug, At::In("shelf", 0)),
             ("on_stand", mug, At::In("stand", 0)),
+            ("my_own", mug, At::In("stand", 1)),
         ],
     )
     .await;
@@ -291,6 +298,13 @@ async fn a_thing_named_is_taken_only_from_where_the_form_says() {
         r.walk(0, -31, 31);
         r.done(0, "hands:set-down", own, &[]);
     }
+    // One shown to a single Soul: no other can name it, the world picks it for nobody, and that Soul names it.
+    r.done(1, "hands:set-down", "hers", &[]);
+    let got = r.act(1, "test:take_off", "stand", &[("thing", "my_own")]);
+    assert_eq!(got.reason, "thing-missing", "{got:?}");
+    r.refused("test:take_off", "stand", &[], "thing.none-selected", "");
+    r.done(0, "test:take_off", "stand", &[("thing", "my_own")]);
+    r.holds(0, "my_own");
 }
 
 /// Two things named, the second of them wrong: nothing of the act is done. A thing near: one across the ground is too
