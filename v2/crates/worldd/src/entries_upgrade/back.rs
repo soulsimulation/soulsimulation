@@ -23,17 +23,22 @@
 //! 3. The world's state must fit the earlier entry, by the rules of an upgrade the other way round
 //!    ([`super::unfit`], from the release's entry to the earlier one): a state field, slot or role only the release's
 //!    entry has, a narrowed range and the rest hold the kind, by the same names. A kind with no earlier entry is
-//!    named with the number of its things. A kind held keeps the release's entry, and the old build goes on leaving
-//!    it out.
+//!    named with the number of its things. A kind the old build reads as it is (the last case of 2) is held too while
+//!    the world uses what only the release's entry has ([`in_use`]): a link of a type the earlier one lacks
+//!    (`entries.link-removed`), or a thing in a slot that only the release's forms take things out of
+//!    (`entries.slot-unopened`). A kind held keeps the release's entry; one the old build leaves out it goes on
+//!    leaving out.
 //! 4. The mix is tried once: the old build is asked again on the scratch copy with it, and must leave out none of
 //!    the kinds put back.
 //! 5. The mix is written whole as `<world>/entries.back` (built beside it, renamed last). The rollback gives it the
 //!    name `entries.before` and swaps it in, in one step each, between the pin and the restart.
 //!
 //! One line for each kind put back (`entries: <world>: put back <kind> <release's>..<earlier> (<from>)`), one for each
-//! held (`kept: entries.<name>: <world>: <kind>: <why>`). Nothing here stops a rollback: whatever fails, or is late,
-//! is said (`entries: <world>: not put back: <why>`) and the entries stay as they are. Exits 0 (a mix is staged when
-//! `entries.back` is there), 3 when nothing could be put back for a failure, 2 for its arguments.
+//! held (`kept: entries.<name>: <world>: <kind>: <why>`), one for each such use of a kind that goes back all the same,
+//! since the old build does not read the release's entry of it (`unserved: entries.<name>: <world>: <kind>: ...`).
+//! Nothing here stops a rollback: whatever fails, or is late, is said (`entries: <world>: not put back: <why>`) and the
+//! entries stay as they are. Exits 0 (a mix is staged when `entries.back` is there), 3 when nothing could be put back
+//! for a failure, 2 for its arguments.
 //!
 //! `worldd entries unread --dir <a folder with entries/>` prints `unread <kind>: <why>` for each entry this build
 //! leaves out of the kinds its acts read fields from, then `entries-unread <n>`.
@@ -53,7 +58,7 @@ use supervisor::deploy::{
     left_out, settle_entries,
 };
 
-use super::{R, World, arg, copy_owned, io, rev, sync_all, unfit};
+use super::{R, World, arg, copy_owned, io, obj, rev, sync_all, unfit};
 use crate::held_entries::Things;
 use crate::serve;
 
@@ -144,12 +149,78 @@ fn keys<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
     }
 }
 
+/// Whether a form of `entry` moves what is in its slot `slot` out of it: into a hand, or anywhere but a slot of the
+/// thing. A form that takes from no slot by name takes from every one; one that moves the thing itself, from none.
+fn takes_out(entry: &Json, slot: &str) -> bool {
+    let list = |f: &Json, key: &str| f.get(key).and_then(Json::arr).unwrap_or(&[]).to_vec();
+    let is = |v: &Json, key: &str, word: &str| v.get(key).and_then(Json::str) == Some(word);
+    obj(entry, "forms").iter().any(|(_, f)| {
+        let out = list(f, "effects").iter().any(|e| {
+            let into = e.get("into").and_then(Json::str);
+            is(e, "change", "reparent")
+                && !is(e, "what", "this")
+                && into.is_some_and(|i| obj(entry, "slots").iter().all(|(s, _)| s != i))
+        });
+        let mut from = list(f, "steps")
+            .into_iter()
+            .filter(|s| is(s, "step", "take"));
+        let named = |s: Json| s.get("slot").and_then(Json::str).map(str::to_owned);
+        out && from.all(|s| named(s).is_none_or(|s| s == slot))
+    })
+}
+
+/// What the world's things of `kind` use of the release's entry `now` that the earlier one has not: each a reason to
+/// keep `now` where the old build reads it, and something to say where it does not, since nobody could use a thing of
+/// the kind at all with an entry left out. Asked of a kind going back only, never of one a release changes.
+fn in_use<'a>(
+    kind: &str,
+    now: &Json,
+    earlier: &Json,
+    things: &'a dyn Fn() -> &'a R<Things>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut ask = |name: &str, what: String, count: &dyn Fn(&Things) -> usize| {
+        let held = match things() {
+            Ok(t) => match count(t) {
+                0 => return,
+                n => n.to_string(),
+            },
+            Err(e) => format!("an unknown number (the world was not read: {e})"),
+        };
+        out.push(format!("entries.{name}: {kind}: {what}: {held}"));
+    };
+    for (link, _) in obj(now, "links") {
+        if obj(earlier, "links").iter().all(|(l, _)| l != link) {
+            let ty = replica::audience::link_type(kind, link);
+            ask(
+                "link-removed",
+                format!("link {link} is gone, and things of this kind have it"),
+                &|t| t.linked(kind, &ty),
+            );
+        }
+    }
+    // Slots are numbered in the entry's order, from 1.
+    for (number, (slot, _)) in (1..).zip(obj(now, "slots")) {
+        if takes_out(now, slot) && !takes_out(earlier, slot) {
+            ask(
+                "slot-unopened",
+                format!("no form takes out of slot {slot} any more, and things are in it"),
+                &|t| t.filling(kind, number),
+            );
+        }
+    }
+    out
+}
+
 /// What [`mix`] decided.
 #[derive(Default)]
 struct Mixed {
     back: BTreeMap<String, Earlier>,
     /// `entries.<name>: <kind>: <why>` each: the kind keeps the release's entry.
     held: Vec<String>,
+    /// `entries.<name>: <kind>: <why>` each, of a kind that goes back though the world uses what only the release's
+    /// entry has: the old build does not read that entry, so nothing of the kind could be used with it.
+    lost: Vec<String>,
 }
 
 /// Which of the kinds `left` (the old build's own list, each with its reason) get their earlier entry, and which are
@@ -285,7 +356,10 @@ fn mix(
         };
         let mut more = Vec::new();
         for (kind, e) in &out.back {
-            let why = unfit(kind, &e.now, &e.entry, &of, &mut Vec::new());
+            let mut why = unfit(kind, &e.now, &e.entry, &of, &mut Vec::new());
+            if e.lacks.is_some() {
+                why.extend(in_use(kind, &e.now, &e.entry, &things));
+            }
             if !why.is_empty() {
                 more.push((kind.clone(), why));
             }
@@ -297,6 +371,9 @@ fn mix(
             out.back.remove(&kind);
             out.held.extend(why);
         }
+    }
+    for (kind, e) in out.back.iter().filter(|(_, e)| e.lacks.is_none()) {
+        out.lost.extend(in_use(kind, &e.now, &e.entry, &things));
     }
     if out.back.is_empty() {
         return Ok(out);
@@ -486,6 +563,13 @@ pub(super) fn run(args: &[String]) -> i32 {
             e.from
         );
     }
+    for l in &mixed.lost {
+        let (name, rest) = l.split_once(": ").unwrap_or((l, ""));
+        let (kind, why) = rest.split_once(": ").unwrap_or((rest, ""));
+        if mixed.back.contains_key(kind) {
+            println!("unserved: {name}: {world}: {kind}: put back all the same: {why}");
+        }
+    }
     held(&mixed);
     println!(
         "entries: {world}: {} put back for the old build, {} kept as the release has them",
@@ -493,4 +577,71 @@ pub(super) fn run(args: &[String]) -> i32 {
         kept.len()
     );
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #9512: which forms take a thing out of a slot, on entries as the library writes them.
+    #[test]
+    fn i9512_a_form_that_takes_out_of_a_slot_is_known() {
+        let of = |forms: &str| {
+            json::parse(&format!(
+                r#"{{"slots": {{"inside": {{}}, "top": {{}}}}, "forms": {{"f": {forms}}}}}"#
+            ))
+            .unwrap()
+        };
+        let hand = r#"{"steps": [{"step": "take", "slot": "inside"}],
+            "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand"}]}"#;
+        assert!(takes_out(&of(hand), "inside"));
+        assert!(!takes_out(&of(hand), "top"), "from the other slot");
+        assert!(takes_out(
+            &of(&hand.replace(r#", "slot": "inside""#, "")),
+            "top"
+        ));
+        let put = hand.replace("actor_hand", "inside").replace("take", "put");
+        assert!(!takes_out(&of(&put), "inside"), "into it");
+        let itself = hand.replace(r#"{"arg": "thing"}"#, r#""this""#);
+        assert!(!takes_out(&of(&itself), "inside"), "the thing itself");
+        assert!(!takes_out(&of("{}"), "inside"));
+    }
+
+    /// #9512: a kind keeps the release's entry while a thing has a link, or is in a slot, that the earlier one could not
+    /// serve; with none, or a world that uses neither, it goes back.
+    #[test]
+    fn i9512_what_the_world_uses_of_the_release_keeps_its_entry() {
+        let of = |text: &str| json::parse(text).unwrap();
+        let earlier = of(r#"{"slots": {"inside": {}}}"#);
+        let now = of(
+            r#"{"slots": {"inside": {}}, "links": {"user": {"n": 1}}, "forms": {"out": {
+            "steps": [{"step": "take", "slot": "inside"}],
+            "effects": [{"change": "reparent", "what": {"arg": "thing"}, "into": "actor_hand"}]}}}"#,
+        );
+        let why =
+            |things: R<Things>, now: &Json, then: &Json| in_use("test:box", now, then, &|| &things);
+        assert!(
+            why(Ok(Things::default()), &now, &earlier).is_empty(),
+            "unused"
+        );
+        let unread = why(Err("no log".into()), &now, &earlier);
+        assert_eq!(unread.len(), 2, "{unread:?}");
+        assert!(
+            unread[0].starts_with("entries.link-removed: test:box: link user is gone"),
+            "{unread:?}"
+        );
+        assert!(
+            unread[1].starts_with("entries.slot-unopened: test:box: "),
+            "{unread:?}"
+        );
+        assert!(unread[1].contains("not read: no log"), "{unread:?}");
+        assert!(
+            why(Err("no log".into()), &now, &now).is_empty(),
+            "nothing gone"
+        );
+        assert!(
+            why(Err("no log".into()), &earlier, &now).is_empty(),
+            "nothing gone the other way"
+        );
+    }
 }

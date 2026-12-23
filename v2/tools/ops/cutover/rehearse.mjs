@@ -67,7 +67,7 @@ const todayServer = createServer((req, res) => {
 }).listen(port.today, '127.0.0.1');
 // The directory: W3's list, with Eden (and only Eden) on the new system.
 const directory = createServer((req, res) => {
-  if (req.url === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'rehearsal', template: 'eden', lineage, zone: world.slice(33), creator: 'c', made: 0, awake: true, picture: null }], templates: ['eden'] }));
+  if (req.url.split('?')[0] === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'rehearsal', template: 'eden', lineage, zone: world.slice(33), creator: 'c', made: 0, awake: true, picture: null }], templates: ['eden'] }));
   res.writeHead(404).end();
 }).listen(port.directory, '127.0.0.1');
 stops.push(() => todayServer.close(), () => directory.close());

@@ -609,14 +609,21 @@ pub(super) fn route(
     let (status, body, note) = match result {
         Ok(value) => (200, value, "account-connection"),
         Err((e, device)) => (
-            if e == "method" {
+            if let Some(status) = crate::accounts::session::fault(e) {
+                status
+            } else if e == "method" {
                 405
             } else if e.starts_with("account.") || matches!(e, "signed-out" | "poll-secret") {
                 401
             } else {
                 409
             },
-            json!({"refused":e,"device":device}),
+            match crate::accounts::session::fault(e) {
+                Some(_) => {
+                    json!({"refused":e,"device":device,"detail":crate::accounts::session::FAULT_SAID})
+                }
+                None => json!({"refused":e,"device":device}),
+            },
             e,
         ),
     };
