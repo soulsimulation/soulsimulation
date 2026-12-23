@@ -2396,3 +2396,90 @@ fn m20_records_sent_again_over_several_objects_are_checked_against_the_store() {
         state_hash(&mut fork.tree).unwrap()
     );
 }
+
+/// A field its kind keeps to some is in no bundle of a fork's when the archiver is given the kept fields: not as the
+/// thing is made, nor as it is set; a field beside it is in them. Given none, the bundles are as a build from before
+/// makes them.
+#[test]
+fn a_forks_bundles_tell_nothing_of_a_kept_field() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::encode::Value;
+    use replica::history::events::{ClosedKinds, KeptFields};
+    use replica::views::Redactions;
+    use replica::world_model::Audience;
+    let run = |tag: &str, kept: Option<KeptFields>| {
+        let (_scratch, mut fork, base) = w3c_fork(tag);
+        let h = fork.header.clone();
+        let kind = h
+            .kinds
+            .iter()
+            .find(|k| k.as_str().starts_with("souls:cup@"));
+        let cup = fork.minter.mint().unwrap();
+        let word = |w: &str| Value::Bytes(w.as_bytes().to_vec());
+        let make = Change::Create {
+            node: cup,
+            kind: kind.expect("a cup").clone(),
+            pose: script::world::pose(h.zone, None, 0),
+            audience: Audience::Everyone,
+            fields: [(41, word("kept-as-made")), (42, word("open-as-made"))].into(),
+        };
+        let set = |field, to: &str| Change::Set {
+            node: cup,
+            field,
+            to: word(to),
+            by: None,
+        };
+        let mut raws = vec![fork.head.clone()];
+        let changes = [make, set(41, "kept-when-set"), set(42, "open-when-set")];
+        for (at, change) in (60..).zip(changes) {
+            let body = Body::Changes(vec![ChangeRec {
+                change,
+                rest: Default::default(),
+            }]);
+            let (node, all) = (h.zone, Audience::Everyone);
+            raws.push(w3c_fork_effect(&mut fork, at * 1_000_000, node, all, body));
+        }
+        let store = Memory::default();
+        let closed = ClosedKinds::default();
+        let mut a = Archiver::open_based_keeping(
+            &store,
+            PREFIX,
+            &base,
+            Redactions::default(),
+            closed.clone(),
+            kept.clone(),
+        )
+        .unwrap();
+        for (n, raw) in raws.iter().enumerate() {
+            a.push(n as u64, raw.clone()).unwrap();
+        }
+        a.flush().unwrap();
+        let f = fetch(&store, PREFIX).unwrap();
+        let stored = stored_bundles(&store, PREFIX, &f).unwrap();
+        let again = archive::rebuild_bundles_keeping(&f, Redactions::default(), closed, kept);
+        assert_eq!(stored, again.unwrap(), "made again the same");
+        move |w: &str| {
+            let has = |b: &replica::history::Bundle| {
+                b.bytes().windows(w.len()).any(|x| x == w.as_bytes())
+            };
+            stored.iter().filter(|b| has(b)).count()
+        }
+    };
+    let kept: KeptFields = std::sync::Arc::new([("souls:cup".to_owned(), [41].into())].into());
+    let with = run("kept-fields", Some(kept));
+    assert!(
+        with("open-as-made") > 0 && with("open-when-set") > 0,
+        "a field beside it is told"
+    );
+    assert_eq!(
+        with("kept-as-made"),
+        0,
+        "the kept field as the thing is made"
+    );
+    assert_eq!(with("kept-when-set"), 0, "the kept field as it is set");
+    let without = run("kept-fields-off", None);
+    assert!(
+        without("kept-as-made") > 0 && without("kept-when-set") > 0,
+        "as a build from before makes them"
+    );
+}
