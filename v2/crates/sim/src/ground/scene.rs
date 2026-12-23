@@ -1852,7 +1852,7 @@ fn xz_bounds(pts: &[Xz]) -> [i64; 4] {
 }
 
 /// Whether bounds `a` and `b` meet (edges included).
-fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
+pub(crate) fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
 }
 
@@ -2015,7 +2015,7 @@ fn span_of(tree: &Tree, h: Handle) -> i64 {
 
 /// A box on the open ground `ground`'s plan that holds all the geometry of its child `c` (x and z, µm: least, then
 /// most), wider than it is: what lies outside it need not be read (its boxes, its floors and all it holds).
-fn may_fill(tree: &Tree, ground: Handle, c: Handle) -> [i64; 4] {
+pub(crate) fn may_fill(tree: &Tree, ground: Handle, c: Handle) -> [i64; 4] {
     let Some(n) = tree.node(c) else {
         return [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
     };
@@ -2048,6 +2048,10 @@ enum Near {
     Landing,
 }
 
+/// Who of the open ground's children may reach a box (x and z, µm: least, then most), in their order, for a reader that
+/// keeps how far each reaches ([`may_fill`]); with none, each is asked.
+pub(crate) type Among<'a> = Option<&'a dyn Fn([i64; 4]) -> Vec<Handle>>;
+
 /// Another thing's geometry about a floor's treads: its points, the lowest and highest it reaches, and what it is.
 type Nearby = (Vec<Xz>, i64, i64, Near);
 
@@ -2062,6 +2066,7 @@ fn near_of(
     floor: Handle,
     to_ground: &Xform,
     own: &[Surface],
+    among: Among,
 ) -> Result<Vec<Nearby>, String> {
     let thing = tree
         .node(floor)
@@ -2091,13 +2096,15 @@ fn near_of(
     };
     let mut out = Vec::new();
     // Only what may reach that far is read: every raised floor once read every box of the whole ground.
-    let mut stack: Vec<Handle> = tree
-        .children(ground)
-        .ok_or("a node that is gone")?
-        .iter()
-        .copied()
-        .filter(|&c| meets(may_fill(tree, ground, c), bb))
-        .collect();
+    let mut stack: Vec<Handle> = match among {
+        Some(among) => among(bb),
+        None => {
+            let kids = tree.children(ground).ok_or("a node that is gone")?.iter();
+            kids.copied()
+                .filter(|&c| meets(may_fill(tree, ground, c), bb))
+                .collect()
+        }
+    };
     while let Some(h) = stack.pop() {
         if h == thing || carried(tree, h) {
             continue;
@@ -2330,6 +2337,7 @@ fn treads_of(
     ground: Handle,
     to_ground: &Xform,
     t: Option<&Terrain>,
+    among: Among,
 ) -> Result<Vec<Surface>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
     if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
@@ -2383,7 +2391,7 @@ fn treads_of(
                 continue;
             }
             if near.is_none() {
-                let all = near_of(tree, ground, floor, to_ground, &own)?;
+                let all = near_of(tree, ground, floor, to_ground, &own, among)?;
                 let boxes = Boxes::of(all.iter().map(|o| bounds_of(&o.0)).collect());
                 near = Some((all, boxes));
             }
@@ -2626,7 +2634,7 @@ fn things_below_on(
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
                     f.extend(surfaces_of(tree, h, &x)?);
-                    let treads = treads_of(tree, h, frame, &x, t)?;
+                    let treads = treads_of(tree, h, frame, &x, t, None)?;
                     for s in &treads {
                         f.push(moved(&x, s)?);
                     }
@@ -3192,6 +3200,11 @@ impl Scene {
     /// has no ground, and nor has a floor that is ground cover on the open ground (`ground-cover`): it is walked as the
     /// open ground, so a body on it stays on the open ground and crossing its edge is no transfer.
     pub fn of(tree: &Tree, id: Id) -> Result<Scene, String> {
+        Scene::of_among(tree, id, None)
+    }
+
+    /// [`Scene::of`] for a reader that keeps how far each of the open ground's children reaches.
+    pub(crate) fn of_among(tree: &Tree, id: Id, among: Among) -> Result<Scene, String> {
         let h = tree.handle(id).ok_or("no such node")?;
         let mut s = Scene::default();
         match kind_of(tree, h).as_str() {
@@ -3245,7 +3258,7 @@ impl Scene {
                 let mut treads = Vec::new();
                 if let Some(g) = on_ground {
                     let to_ground = xform_to(tree, thing, g)?;
-                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref())?;
+                    treads = treads_of(tree, h, g, &to_ground, s.terrain.as_ref(), among)?;
                     s.surfaces.extend(treads.iter().cloned());
                 }
                 s.seams = seams_of(tree, h);

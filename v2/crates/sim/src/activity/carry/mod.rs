@@ -1906,7 +1906,7 @@ impl Fixed {
             }
         }
         for &(_, h) in lowest.values() {
-            for (q, band) in whole::on_lowest(tree, gh, h)? {
+            for (q, band) in whole::on_lowest(tree, gh, h, None)? {
                 quads.push(q);
                 heights.push(band);
             }

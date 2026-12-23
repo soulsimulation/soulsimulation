@@ -4,8 +4,8 @@
 //! reading goes over the nodes, reads again the children where one is not as it was, and gives what a reading afresh
 //! gives ([`Fixed::afresh`], held to it in every debug build). Nothing has to say what changed, so nothing can forget to.
 //!
-//! One part looks past its own child: a floor's treads keep clear of what stands about them. The floors that may have
-//! some are read again whenever anything with a box or a floor has changed anywhere.
+//! One part looks past its own child: a floor's treads keep clear of what stands about them. A floor that may have some is
+//! read again when anything that may reach it has changed, as it was or as it is ([`may_fill`]).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -19,8 +19,8 @@ use replica::world_model::plain;
 
 use super::{Fixed, Quad, floor_band};
 use crate::ground::scene::{
-    Doorway, F_SLOTS, F_SOLIDS, FLOOR, GROUND, ROOM, Scene, Solid, Terrain, carried, looks_about,
-    solids_on, xform_to,
+    Among, Doorway, F_SLOTS, F_SOLIDS, FLOOR, GROUND, ROOM, Scene, Solid, TREAD_DEPTH, Terrain,
+    carried, looks_about, may_fill, meets, solids_on, xform_to,
 };
 
 type Fields = Arc<BTreeMap<u64, Value>>;
@@ -83,14 +83,16 @@ fn as_read<'a>(tree: &Tree, h: Handle, read: &mut impl Iterator<Item = &'a Read>
 struct Lowest {
     of: Handle,
     floor: Handle,
-    boxes: Boxes,
+    /// None until read, and again once what it depends on has changed.
+    boxes: Option<Boxes>,
     about: bool,
 }
 
-/// One child of the ground: what was read, its boxes that stand on the ground, its buildings' lowest floors, and
-/// whether it has any box or floor at all.
+/// One child of the ground: what was read, how far it may reach, its boxes that stand on the ground, its buildings'
+/// lowest floors, and whether it has any box or floor at all.
 struct Child {
     read: Vec<Read>,
+    fill: [i64; 4],
     solids: Vec<Solid>,
     lowest: Vec<Lowest>,
     shaped: bool,
@@ -104,6 +106,7 @@ impl Child {
         solids_on(tree, c, ground, &mut solids)?;
         let mut out = Child {
             read,
+            fill: may_fill(tree, ground, c),
             lowest: Vec::new(),
             shaped: !solids.is_empty(),
             solids,
@@ -131,7 +134,7 @@ impl Child {
             out.lowest.push(Lowest {
                 of,
                 floor,
-                boxes: on_lowest(tree, ground, floor)?,
+                boxes: None,
                 about: looks_about(tree, floor, ground),
             });
         }
@@ -198,6 +201,8 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
     };
     let kids = tree.children(gh).ok_or("the ground")?;
     let mut old = std::mem::take(&mut kept.children);
+    // How far what has changed may have reached, and may reach now.
+    let mut about: Vec<[i64; 4]> = Vec::new();
     for &c in kids {
         let child = match old.remove(&c) {
             Some(k) if k.unchanged(tree, c) => k,
@@ -206,18 +211,38 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
                     return Err("a floor of the ground's own".into());
                 }
                 let new = Child::of(tree, gh, c)?;
-                changed |= new.shaped || was.is_some_and(|w| w.shaped);
+                about.extend(
+                    was.iter()
+                        .chain([&new])
+                        .filter(|k| k.shaped)
+                        .map(|k| k.fill),
+                );
                 new
             }
         };
         kept.children.insert(c, child);
     }
-    changed |= old.values().any(|k| k.shaped);
+    about.extend(old.values().filter(|k| k.shaped).map(|k| k.fill));
     let doorways = Scene::ground_doorways(tree, gh)?;
-    if changed || doorways != kept.doorways {
+    let everywhere = changed || doorways != kept.doorways;
+    changed = everywhere || !about.is_empty();
+    if changed {
+        let d = 2 * TREAD_DEPTH;
+        for k in kept.children.values_mut() {
+            let b = [k.fill[0] - d, k.fill[1] - d, k.fill[2] + d, k.fill[3] + d];
+            if everywhere || about.iter().any(|a| meets(*a, b)) {
+                (k.lowest.iter_mut().filter(|l| l.about)).for_each(|l| l.boxes = None);
+            }
+        }
+        let fills: Vec<(Handle, [i64; 4])> =
+            kids.iter().map(|c| (*c, kept.children[c].fill)).collect();
+        let among = |b: [i64; 4]| -> Vec<Handle> {
+            let near = fills.iter().filter(|(_, f)| meets(*f, b));
+            near.map(|(c, _)| *c).collect()
+        };
         for l in kept.children.values_mut().flat_map(|k| &mut k.lowest) {
-            if l.about {
-                l.boxes = on_lowest(tree, gh, l.floor)?;
+            if l.boxes.is_none() {
+                l.boxes = Some(on_lowest(tree, gh, l.floor, Some(&among))?);
             }
         }
         // As a reading afresh has them: each child's own, in their order, then the lowest floors' by who holds them.
@@ -226,7 +251,10 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         let t = kept.terrain.as_ref();
         let own = kids.iter().flat_map(|c| &kept.children[c].solids);
         let own = own.filter_map(|s| over_ground(t, s));
-        let on_floors = lowest.into_iter().flat_map(|l| &l.boxes).copied();
+        let on_floors = lowest
+            .into_iter()
+            .flat_map(|l| l.boxes.iter().flatten())
+            .copied();
         let (quads, heights) = own.chain(on_floors).unzip();
         kept.fixed = Fixed::with_heights(quads, heights);
         kept.doorways = doorways;
@@ -252,12 +280,12 @@ pub(super) fn over_ground(t: Option<&Terrain>, s: &Solid) -> Option<(Quad, [i64;
 }
 
 /// The boxes on the lowest floor `h` of a building, on the plan of the ground `gh` it stands on.
-pub(super) fn on_lowest(tree: &Tree, gh: Handle, h: Handle) -> Result<Boxes, String> {
+pub(super) fn on_lowest(tree: &Tree, gh: Handle, h: Handle, among: Among) -> Result<Boxes, String> {
     let id = tree.node(h).ok_or("a node that is gone")?.id();
     let x = xform_to(tree, h, gh)?;
     let mut out = Vec::new();
     // Ground cover (a footpath, a lawn) is walked as the open ground and has no scene of its own.
-    let Ok(s) = Scene::of(tree, id) else {
+    let Ok(s) = Scene::of_among(tree, id, among) else {
         return Ok(out);
     };
     for b in &s.solids {
