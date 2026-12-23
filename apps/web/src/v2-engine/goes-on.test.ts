@@ -46,6 +46,13 @@ function page(o: { stops: number; wakes?: number; seconds: number; trip?: number
   }
   out.push(...(o.more ?? []));
   out.sort((a, b) => a.at - b.at);
+  // a part says the rides' places as far as they were posted ahead of the still world (source/worker.ts)
+  let ahead = -Infinity;
+  for (const { m } of out) {
+    const p = (m as unknown as { p?: { from: number; to: number; quietUntil?: number; stands?: boolean; courses?: object } }).p;
+    if (m.t === 'pointer' && p!.courses) ahead = Math.max(ahead, p!.stands ? p!.quietUntil! + GO_ON_US : p!.quietUntil!);
+    if (m.t === 'part' && p!.courses) { ahead = Math.max(p!.to, Math.min(ahead, p!.to + GO_ON_US)); p!.courses = o.places!(p!.from, ahead); }
+  }
   const bridge = new V2Bridge({ rulesVersion: 'test/1' }), clock = new LiveClock(), life = new StreamLife(), frames: Frame[] = [], notices: { at: number; says: string | null }[] = [], words: number[] = [];
   if (o.back !== false) bridge.view.back = o.back ?? new FurtherBack();
   const real = performance.now;
@@ -156,6 +163,28 @@ test('#9792 a walker whose parts only come late is where the world has her in ev
     const r = page({ stops: 40, seconds: 26, late: (end) => (end > 15 && end < 17 ? Math.max(0, by - (end - 15.5) * 1000) : 0) }), F = r.frames.filter((f) => f.now > 5000);
     assert.ok(by < 1400 || F.some(r.held), `${by} ms late: the picture stood`);
     for (const f of F) assert.ok(Math.abs(f.x! - r.pos(r.sec(f))) < 0.02, `${by} ms late: at ${r.sec(f).toFixed(2)} s she is drawn at ${f.x!.toFixed(2)} m, and was at ${r.pos(r.sec(f)).toFixed(2)}`);
+  }
+});
+
+test('#9657 the world read anew while it stands is drawn at once: the chunks drawn ahead are made again from it', () => {
+  // at each tenth of the half second a chunk is; the new state has her elsewhere, and she leaves where she stood
+  for (let k = 0; k < 5; k++) {
+    const at = 15_000 + k * 100, r = page({ stops: 11.9, seconds: 20, more: [{ at, m: { t: 'snapshot', s: { nodes: [world, { ...walker, pos: [30 * S, 0, 0] }], removed: [] } } as unknown as M }] });
+    const seen = r.frames.find((f) => f.now > 14_000 && Math.abs(f.x! - r.pos(20)) > 0.5)!;
+    assert.ok(seen.now >= at && seen.now - at <= 40, `read at ${at}, seen ${seen.now - at} ms later`);
+    assert.equal(r.frames.filter((f) => f.now > 5000 && r.held(f)).length, 0, 'and the picture never stands');
+  }
+});
+
+test('#9657 a ride never steps back, however late what wakes the world comes', () => {
+  // every part from the waking on is late: until they come the picture has the ride's places ahead from the pointer alone
+  for (const by of [0, 1200, 1700, 2000, 2300, 2600]) for (const wakes of [15.3, 16.05, 17.3]) {
+    const r = page({ stops: 11.9, wakes, seconds: 30, late: (end) => (end > wakes ? by : 0), nodes: [cableCar], places: (from, to) => coursePlaces(seatAt, [cableCar] as never, from, to) });
+    const F = r.frames.filter((f) => f.now > 5000), steps = F.map((f, i) => (i ? f.z! - F[i - 1]!.z! : 0)), what = `${by} ms late, awake at ${wakes} s`;
+    assert.ok(Math.min(...steps) > -1e-3, `${what}: ${(-Math.min(...steps)).toFixed(2)} s of its way back`);
+    // (1 m a second, frames of 20 ms.) Later than that the picture comes to where the ride has no places yet: it stands,
+    // and catches up when the next part is there
+    if (by <= 2000) assert.ok(Math.max(...steps) < 0.05, `${what}: ${Math.max(...steps).toFixed(2)} s of its way in one frame`);
   }
 });
 

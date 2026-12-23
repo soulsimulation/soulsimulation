@@ -7,14 +7,18 @@ import { FurtherBack, MUSIC_BACK, STILL_BACK, musicHeard } from './further-back.
 import { HEARD_LAG_S, HEARD_RATE, LiveClock } from './live-clock.ts';
 import { stepLive, type TargetTakes } from './live-target.ts';
 import { PlayDelay } from './play-delay.ts';
+import { framesAt } from './v2-engine/hand-over.ts';
+import { TICK_US } from './v2-engine/tick.ts';
+import type { LiveTakes } from './WorldGeometry.ts';
 
 const TPS = 20, FRAME = 1000 / 60;
 afterEach(() => { musicHeard.now = false; });
 /** Keeps what it is told is the newest chunk's end. */
 class Told extends PlayDelay { told = 0; override frame(now: number, tick: number, newest: number | null, at: number, quiet = false) { this.told = newest ?? 0; super.frame(now, tick, newest, at, quiet); } }
-type Row = { told: number;  s: number; lag: number; rate: number; far: number; delay: number };
+type Row = { told: number;  s: number; lag: number; rate: number; far: number; trail: number; delay: number };
 /** `seconds` of a page at 60 frames a second whose parts arrive in time, every half second; `still` and `heard` by the
- *  second. `lag`: s behind the world's time; `far`: ticks between the picture and the target a carried thing is placed by. */
+ *  second. `lag`: s behind the world's time; `far`: ticks between the picture and its target; `trail`: ticks that a carried
+ *  thing, placed just before the frame (hand-over.ts `framesAt`), is behind the picture. */
 function play(seconds: number, how: { still?: (s: number) => boolean; heard?: (s: number) => boolean; back?: boolean; hidden?: [number, number]; late?: (part: number) => number }) {
   const clock = new LiveClock(), follow = new Told(12), takes: TargetTakes = { serverTick: 0, receivedAt: 0, follow, ...(how.back === false ? {} : { back: new FurtherBack() }) }, rows: Row[] = [];
   let part = 0, held = 0, last = 0;
@@ -25,13 +29,14 @@ function play(seconds: number, how: { still?: (s: number) => boolean; heard?: (s
     while ((part + 1) * 500 + 150 + (how.late?.(part) ?? 0) <= now) { part++; held = AT + part * 10; takes.serverTick = held; takes.receivedAt = now; takes.quiet = !!how.still?.(s); }
     if (!held) { last = now; continue; }
     musicHeard.now = !!how.heard?.(s);
+    const placed = framesAt(takes as LiveTakes, now) / TICK_US;
     const at = stepLive(clock, (now - last) / 1000, takes, [{ fromTick: 0, toTick: held + (takes.quiet && how.back !== false ? 50 : 0) }], TPS, now);
     last = now;
-    rows.push({ s, lag: s - (at.tick - AT) / TPS, rate: clock.rate, far: Math.abs(at.target - at.tick), delay: follow.ticks, told: follow.told });
+    rows.push({ s, lag: s - (at.tick - AT) / TPS, rate: clock.rate, far: Math.abs(at.target - at.tick), trail: at.tick - placed, delay: follow.ticks, told: follow.told });
   }
   return rows;
 }
-type Num = 's' | 'lag' | 'rate' | 'far' | 'delay';
+type Num = 's' | 'lag' | 'rate' | 'far' | 'trail' | 'delay';
 const during = (rows: Row[], a: number, b: number) => rows.filter((r) => r.s >= a && r.s < b), most = (rows: Row[], k: Num) => Math.max(...rows.map((r) => r[k])), least = (rows: Row[], k: Num) => Math.min(...rows.map((r) => r[k]));
 const near = (a: number, b: number, by: number, what: string) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a.toFixed(3)}, not ${b.toFixed(3)}`);
 
@@ -72,10 +77,14 @@ test('#9657 a tab hidden for 10 s while music plays is caught up as ever, not at
   near(during(R, 78, 79)[0].lag, during(R, 19, 20)[0].lag, 0.1, 'and all of it at the tempo');
 });
 
-test('#9657 a carried thing stays with its carrier: with music, and on the way home, at most two ticks from the picture', () => {
-  for (const how of [{ heard: (s: number) => s >= 15 && s < 60 }, { still: (s: number) => s >= 15 && s < 30 }]) {
-    const R = play(90, how), moving = R.filter((r) => r.s > 5 && !(how.still?.(r.s - 0.7) || how.still?.(r.s)));
-    assert.ok(most(moving, 'far') <= 2.2, `${most(moving, 'far')} ticks`);
+test('#9657 a carried thing stays with its carrier: never more than a frame behind the picture, nor two ticks ahead of it', () => {
+  // as a still time begins its last steps are still shown; and when parts come late the delay grows at once
+  for (const [what, how] of [['music', { heard: (s: number) => s >= 15 && s < 60 }], ['a still time', { still: (s: number) => s >= 15 && s < 30 }],
+    ['many short ones', { still: (s: number) => s >= 15 && s < 75 && s % 4 < 2 }], ['late parts', { late: (part: number) => (part % 13 === 0 ? 250 : 0) }]] as const) {
+    const R = play(90, how).filter((r) => r.s > 5);
+    assert.ok(most(R, 'trail') <= 0.4, `${what}: ${most(R, 'trail').toFixed(2)} ticks behind`);
+    // (while a late part is awaited the picture stands, and what is placed goes on)
+    if (what !== 'late parts') assert.ok(least(R, 'trail') >= -2.2, `${what}: ${(-least(R, 'trail')).toFixed(2)} ticks ahead`);
   }
 });
 
