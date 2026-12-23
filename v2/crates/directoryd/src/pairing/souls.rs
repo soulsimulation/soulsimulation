@@ -215,7 +215,7 @@ impl Pairing {
     }
 
     /// The creator grant a paired creator's `token` is for (`creator-<scope hex>-<n>`), or none.
-    pub fn creator_by_token(&self, token: &str) -> Option<String> {
+    pub fn creator_by_token(&self, token: &str) -> Result<Option<String>, &'static str> {
         let hash = to_hex(&sha256(token.as_bytes()));
         let db = self.db.lock().expect("the store");
         let grant = db
@@ -226,13 +226,12 @@ impl Pairing {
                 |r| r.get::<_, String>(0),
             )
             .optional()
-            .ok()
-            .flatten()
+            .map_err(|_| "store")?
             .filter(|g: &String| g.starts_with("creator-"));
         if grant.is_some() {
             Pairing::token_used(&db, &hash);
         }
-        grant
+        Ok(grant)
     }
 
     /// Notes the address a pending request (by its code) was asked from (first day, 25 Nov: the approval card comes
