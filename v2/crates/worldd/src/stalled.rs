@@ -6,8 +6,7 @@
 //! longer held, or one that does not read changes nothing: it is said once and removed. No other end writes one.
 
 use crate::measures::steady_us;
-use replica::effects::Name;
-use replica::encode::{Value, from_hex, to_hex};
+use replica::encode::{Name, Value, from_hex, to_hex};
 use replica::ids::{Id, Scope};
 use replica::rules::json;
 use replica::tree::Tree;
@@ -305,7 +304,13 @@ mod tests {
         w.tick();
         assert_eq!(w.longest(steady_us()), None);
         let whole = std::fs::read(d.join(FILE)).unwrap();
-        for bad in [&b""[..], b"{", b"{}", b"\xff\xfe", &whole[..whole.len() / 2]] {
+        for bad in [
+            &b""[..],
+            b"{",
+            b"{}",
+            b"\xff\xfe",
+            &whole[..whole.len() / 2],
+        ] {
             std::fs::write(d.join(FILE), bad).unwrap();
             assert_eq!(read(&d), None, "{bad:?}");
             assert!(!d.join(FILE).exists(), "removed, so said once");
@@ -324,6 +329,10 @@ mod tests {
         assert_eq!(w.longest(9_000_000), Some((id(5), id(6))));
         w.tick();
         w.spells().push((id(1), id(2), 0, Some(10)));
-        assert_eq!(w.longest(9_000_000), None, "the tick hung on something else");
+        assert_eq!(
+            w.longest(9_000_000),
+            None,
+            "the tick hung on something else"
+        );
     }
 }

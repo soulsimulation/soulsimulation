@@ -2785,9 +2785,18 @@ pub(crate) mod support_tests {
                 at: 7,
             });
             let mut e = e.with_note(build.into(), note, given, Default::default());
-            e.tick(&tree, &mut c, &mut sim::slots::Slots::new(), &town, 6_000_000);
+            e.tick(
+                &tree,
+                &mut c,
+                &mut sim::slots::Slots::new(),
+                &town,
+                6_000_000,
+            );
             let owed = e.owed.contains(&key);
-            assert!(e.kept.contains_key(&key), "held at the first tick either way");
+            assert!(
+                e.kept.contains_key(&key),
+                "held at the first tick either way"
+            );
             (e.out.clone(), std::mem::take(&mut e.left_now), owed)
         };
         let (live, recorded, owed) = run("b1", Some("b1"), None);
@@ -2802,7 +2811,10 @@ pub(crate) mod support_tests {
         assert_eq!(again, recorded);
         let (plain, none, owed) = run("b1", None, None);
         assert!(owed && none.is_empty() && plain != live);
-        assert_eq!(run("b1", Some("b0"), None), (plain.clone(), Vec::new(), true));
+        assert_eq!(
+            run("b1", Some("b0"), None),
+            (plain.clone(), Vec::new(), true)
+        );
         assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
     }
 

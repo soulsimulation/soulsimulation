@@ -107,9 +107,18 @@ impl Held {
     fn new(tag: &str) -> Held {
         let d = scratch(tag);
         let text = facts(&d);
-        let nodes: BTreeMap<String, Id> =
-            import_eden::load(&text).unwrap().nodes.into_iter().collect();
-        let w = seed_entries(&d, &text, 2 * CRATES as u64 + 1, (-42, 35), Some(&d.join("entries")));
+        let nodes: BTreeMap<String, Id> = import_eden::load(&text)
+            .unwrap()
+            .nodes
+            .into_iter()
+            .collect();
+        let w = seed_entries(
+            &d,
+            &text,
+            2 * CRATES as u64 + 1,
+            (-42, 35),
+            Some(&d.join("entries")),
+        );
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let mut h = Held {
             sequences: vec![0; w.souls.len()],
@@ -120,7 +129,9 @@ impl Held {
             crews: Vec::new(),
         };
         h.start(&[]);
-        let [back, front] = sim::activity::carry::Load::of(&crate_entry()).unwrap().places();
+        let [back, front] = sim::activity::carry::Load::of(&crate_entry())
+            .unwrap()
+            .places();
         for (n, x) in AT.iter().enumerate() {
             for (i, z) in [(2 * n, front), (2 * n + 1, back)] {
                 for dx in [-2, 0] {
@@ -303,7 +314,11 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
     let env = [("WORLDD_TEST_SET_DOWN_MS", &*slow), ("WORLDD_BUILD", "one")];
     let ended = End::Ended(Some(86));
     h.start(&env);
-    assert_eq!(h.ends(60), ended, "the watchdog still ends a tick that hangs");
+    assert_eq!(
+        h.ends(60),
+        ended,
+        "the watchdog still ends a tick that hangs"
+    );
     assert!(h.note().exists(), "and it says on which load");
 
     h.start(&env);
@@ -311,19 +326,26 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
     h.until("the other two come down", |h| h.held() == 1);
     assert!(h.is_held(1));
     h.until("the note is on the log, and gone", |h| !h.note().exists());
-    let left = h.left(1).expect("the crew's node says its load is left held");
-    assert_eq!((left.load, &*left.build, left.asked), (Some(h.loads[1]), "one", false));
+    let left = h
+        .left(1)
+        .expect("the crew's node says its load is left held");
+    assert_eq!(
+        (left.load, &*left.build, left.asked),
+        (Some(h.loads[1]), "one", false)
+    );
     h.until("health.json says so", |h| h.health_left() == Some(1));
     // A replay reads it from the inputs, not from the note.
-    let records = sim::log::recover(&std::fs::read(h.w.dir.join("log")).unwrap()).unwrap().records;
+    let records = sim::log::recover(&std::fs::read(h.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
     let input = sim::recorder::inputs(&records)
         .unwrap()
         .into_iter()
         .flat_map(|(_, i)| i)
         .filter_map(|i| match i {
-            sim::recorder::Input::Edit { node, field, to, .. }
-                if field == sim::activity::carry::F_LEFT_HELD =>
-            {
+            sim::recorder::Input::Edit {
+                node, field, to, ..
+            } if field == sim::activity::carry::F_LEFT_HELD => {
                 Some((node, worldd::stalled::Left::read(&to)))
             }
             _ => None,
@@ -366,7 +388,13 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
 #[test]
 fn i9464_a_damaged_or_stale_note_stops_nothing() {
     let mut h = Held::new("notes");
-    let id = |id: Id| format!("{}-{}", replica::encode::to_hex(&id.scope().0), id.counter());
+    let id = |id: Id| {
+        format!(
+            "{}-{}",
+            replica::encode::to_hex(&id.scope().0),
+            id.counter()
+        )
+    };
     let note = |build: &str, crew: Id, load: Id| {
         format!(
             r#"{{"format":"souls/tick-stalled/1","build":"{build}","crew":"{}","load":"{}","at_unix_ms":7}}"#,
@@ -377,10 +405,16 @@ fn i9464_a_damaged_or_stale_note_stops_nothing() {
     let env = [("WORLDD_BUILD", "one")];
     std::fs::write(h.note(), &note("one", h.crews[0], h.loads[0])[..40]).unwrap();
     h.start(&env);
-    h.process.as_ref().unwrap().line("worldd: tick-stalled.json is damaged", 60);
+    h.process
+        .as_ref()
+        .unwrap()
+        .line("worldd: tick-stalled.json is damaged", 60);
     h.all_down_and_free();
     h.stop();
-    for text in [note("one", h.crews[0], h.loads[0]), note("zero", h.crews[1], h.loads[1])] {
+    for text in [
+        note("one", h.crews[0], h.loads[0]),
+        note("zero", h.crews[1], h.loads[1]),
+    ] {
         std::fs::write(h.note(), text).unwrap();
         h.start(&env);
         h.process.as_ref().unwrap().line("worldd: the note of ", 60);

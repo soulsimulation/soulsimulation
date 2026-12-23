@@ -8184,7 +8184,9 @@ impl Engine {
                 .as_ref()
                 .filter(|n| (n.crew, n.load) == (activity, load))
                 .filter(|n| before.as_ref().is_none_or(|b| b.at != n.at));
-            let held = before.clone().filter(|b| b.load == Some(load) && b.build == self.build);
+            let held = before
+                .clone()
+                .filter(|b| b.load == Some(load) && b.build == self.build);
             let replayed = self.replayed.as_ref().map(|r| r.get(&activity).cloned());
             let left = replayed.unwrap_or_else(|| match (told, held) {
                 (Some(n), held) => Some(crate::stalled::Left {
@@ -8221,7 +8223,14 @@ impl Engine {
             );
             let world = (now, Actor::World, Cause::World);
             let rule = (crate::stalled::TOO_LONG, RESTARTED);
-            self.say_waiting(tr, (activity, load), rule, (None, None), BTreeSet::new(), world);
+            self.say_waiting(
+                tr,
+                (activity, load),
+                rule,
+                (None, None),
+                BTreeSet::new(),
+                world,
+            );
             self.left.insert(activity, left);
         }
         crate::stalled::LEFT.store(self.left.len() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -8297,7 +8306,10 @@ impl Engine {
     /// still has to move.
     fn held_below(&self, a: Id) -> Option<Id> {
         let at = |a: Id| {
-            let k = self.carries.get(&a).or_else(|| self.carry_landings.get(&a).map(|l| &l.0))?;
+            let k = self
+                .carries
+                .get(&a)
+                .or_else(|| self.carry_landings.get(&a).map(|l| &l.0))?;
             let p = match (k.hoist, k.track.last()) {
                 (Some(h), _) => h.at,
                 (None, Some(t)) => (t.1, t.2),
@@ -8325,7 +8337,9 @@ impl Engine {
         let gone: Vec<Id> = self
             .left
             .iter()
-            .filter(|(a, l)| crate::assembly::in_slot(tr, **a, sim::activity::carry::SLOT) != l.load)
+            .filter(|(a, l)| {
+                crate::assembly::in_slot(tr, **a, sim::activity::carry::SLOT) != l.load
+            })
             .map(|(a, _)| *a)
             .collect();
         for a in gone {
