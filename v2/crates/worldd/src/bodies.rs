@@ -3914,10 +3914,7 @@ impl Bodies {
     pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
         let m = self.runner.controller.body(body)?;
         let (node, p) = (sim::walk::node_of(m), m.pose.position);
-        let (_, aim, _) = self
-            .town
-            .next_corner_toward(body)
-            .filter(|(n, ..)| *n == node)?;
+        let aim = self.unstuck.ladder.line(&self.town, body, node)?;
         let by = sim::walk::stall::closers(&self.runner.controller, body, node, [p.x, p.z], aim);
         crate::acts::way_closed(&self.closed, tree, body, by)
     }

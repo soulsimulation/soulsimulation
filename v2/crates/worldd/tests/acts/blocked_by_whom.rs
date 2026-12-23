@@ -551,13 +551,13 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
 }
 
 /// One layout of the closed way: who stands where (east of the pen's gap, mm; 0 in it, below 0 inside), how many of
-/// them, the nearest first, are private to their own Souls, whether they stay where they are when the world would step
+/// them, the nearest first, are shown to their own Souls alone, whether they stay where they are when the world would step
 /// them aside, and whether a wall closes the gap.
 #[derive(Clone, Copy)]
 struct Layout {
     says: &'static str,
     stand: &'static [i64],
-    private: usize,
+    apart: usize,
     stay: bool,
     walled: bool,
 }
@@ -566,7 +566,7 @@ const LAYOUTS: [Layout; 9] = {
     let both = Layout {
         says: "both in line",
         stand: &[0, -560],
-        private: 0,
+        apart: 0,
         stay: true,
         walled: false,
     };
@@ -588,13 +588,13 @@ const LAYOUTS: [Layout; 9] = {
             ..both
         },
         Layout {
-            says: "both, the nearer private",
-            private: 1,
+            says: "both, the nearer not shown",
+            apart: 1,
             ..both
         },
         Layout {
-            says: "both private",
-            private: 2,
+            says: "neither shown",
+            apart: 2,
             ..both
         },
         Layout {
@@ -668,11 +668,10 @@ fn world_as(l: &Layout) -> Replica {
     changes.push(create(pen_rack(), RACK, ground(), at));
     for (k, (who, p)) in standers(l).into_iter().enumerate() {
         let mut made = create(who, WALKER, ground(), p);
-        if let Change::Create { fields, .. } = &mut made.1
-            && k < l.private
+        if let Change::Create { audience, .. } = &mut made.1
+            && k < l.apart
         {
-            fields.insert(replica::who_may::F_OWNER, who.to_value());
-            fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+            *audience = Audience::Of(who);
         }
         changes.push(made);
     }
@@ -730,11 +729,9 @@ fn i9344_an_act_and_a_walk_are_told_the_same_of_a_closed_way() {
                     && words.contains(" in the way")
                     && words.contains("; next: ")
                     && !words.contains("stand at")
-                    && (0..l.private).all(|k| !says(k))
-                    && (l.private == 0 && says(0) && words.contains(" m away")
-                        || l.private > 0
-                            && words.contains("somebody")
-                            && !words.contains(" m away"))
+                    && (0..l.apart).all(|k| !says(k))
+                    && (l.apart == 0 && says(0) && words.contains(" m away")
+                        || l.apart > 0 && words.contains("somebody") && !words.contains(" m away"))
             };
             if !fine {
                 wrong.push(row);
