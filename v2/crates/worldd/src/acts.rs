@@ -6350,7 +6350,7 @@ impl Acts {
     }
 
     /// Reads the ties of the world as it stands, once ([`Acts::tie_from_state`]). The world asks it before anything
-    /// moves a body in its first tick (#9940): a body whose thing's own form takes it out in that tick (a duet's
+    /// moves a body in its first tick (#9535): a body whose thing's own form takes it out in that tick (a duet's
     /// `leave_primo`) is in no seat when the tick ends, so its tie would be missed then, and a link that leave does not
     /// take down itself would stay.
     pub fn read_ties(&mut self, tree: &Tree, b: &Bodies) {
