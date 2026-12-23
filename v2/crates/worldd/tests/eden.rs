@@ -9765,6 +9765,49 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
         .collect()
 }
 
+/// #9525, a look only: who can hide in which wardrobe, with the world's whole words. One Soul opens and hides; then two,
+/// as [`i7375_a_soul_hides_in_a_wardrobe_out_of_another_souls_copy_and_steps_out`] has them.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i9525_look_who_hides_in_a_wardrobe() {
+    let facts = facts_path();
+    let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
+    let lineage = im.nodes["world"].scope();
+    for (k, (thing, at)) in [("e_3ef3bd87", "33.5,30.0"), ("e_032cfe40", "178.8,39.2")]
+        .into_iter()
+        .enumerate()
+    {
+        let wardrobe = im.nodes[thing];
+        for two in [false, true] {
+            let tag = format!("i9525-{k}-{}", u8::from(two));
+            let (_served, mut hider, dir) = serve(&facts, at, &tag, lineage);
+            let said = |r: Result<Vec<u64>, String>| match r {
+                Ok(_) => "done".to_owned(),
+                Err(e) => e,
+            };
+            let opened = if two {
+                let mut seeker = join(&dir, 2, lineage);
+                said(seeker.act("eden:open", Some(wardrobe), BTreeMap::new()))
+            } else {
+                said(hider.act("eden:open", Some(wardrobe), BTreeMap::new()))
+            };
+            let hid = said(hider.act("eden:hide_in", Some(wardrobe), BTreeMap::new()));
+            let out = said(hider.act("eden:step_out", Some(wardrobe), BTreeMap::new()));
+            println!(
+                "I9525 | {thing} | opener is {} | open: {opened} | hide_in: {hid} | step_out: {out}",
+                if two { "another" } else { "the hider" }
+            );
+            for l in std::fs::read_to_string(dir.join("worldd.log"))
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.contains("no route") || l.contains("no-way"))
+            {
+                println!("I9525 log | {l}");
+            }
+        }
+    }
+}
+
 /// #7375 (Eden request 28, "hide in the wardrobe"): on a seeded Eden, Soul 2 opens the upstairs bedroom's wardrobe
 /// (e_032cfe40), so it is the wardrobe's opener, and Soul 1 hides in it by its own form; Soul 1's body stands in the
 /// wardrobe's `inside` place and the doors are shut, every opener's link dropped. Soul 2 syncs a copy that does not
