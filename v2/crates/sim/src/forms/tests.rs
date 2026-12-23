@@ -6312,12 +6312,14 @@ fn i3915_a_sit_ends_when_what_was_named_goes_out_of_sight_before_the_body_is_in_
         };
         let steps = vec![Step::Wait(200_000), sit, Step::Wait(500_000)];
         let intent = intent(body, 0);
-        if named {
-            b.forms.named(intent.id, [chair].into());
-        }
         let from = b.c.body(body).expect("a body").pose;
-        b.steps(body, chair, steps, intent, Limits::default())
-            .expect("started");
+        let asked = b.steps(body, chair, steps, intent, Limits::default());
+        let Ok(Asked::Started(run)) = asked else {
+            panic!("{when}: {asked:?}");
+        };
+        if named {
+            b.forms.named(run, [chair].into());
+        }
         let there = |b: &Bench| match when {
             "before" => true,
             "lowering" => !b.moves.is_empty(),

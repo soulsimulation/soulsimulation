@@ -90,3 +90,228 @@ fn i8083_the_archive_line_answers_a_refusal_by_name() {
     }
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A machine of its own for the built `supervisor launch`: a folder store, one pinned world whose build says it started,
+/// and a folder of fences.
+struct Machine {
+    root: std::path::PathBuf,
+    world: World,
+}
+
+impl Machine {
+    fn new(case: &str) -> Machine {
+        let root = std::env::temp_dir().join(format!("supervisor-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let bytes = b"#!/bin/sh\necho started\n";
+        let build = supervisor::build_hash(bytes);
+        let path = supervisor::build_path(&root, &build);
+        std::fs::create_dir_all(root.join("fences")).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Copied by another program: a file this process had open for writing could not be run while another test
+        // starts one ("text file busy").
+        let script = root.join("script");
+        std::fs::write(&script, bytes).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let copied = std::process::Command::new("cp")
+            .args([&script, &path])
+            .status();
+        assert!(copied.unwrap().success());
+        let m = Machine { root, world };
+        std::fs::create_dir_all(supervisor::world_folder(&m.root, &world)).unwrap();
+        set_pin(m.store(), &world, &build).unwrap();
+        m
+    }
+
+    fn store(&self) -> supervisor::folder::Folder {
+        supervisor::folder::Folder::new(self.root.join("directory"))
+    }
+
+    fn list(&self, bytes: &[u8]) {
+        let was = self.store().get("world-list").unwrap().map(|o| o.etag);
+        let when = was.as_deref().map_or(When::Absent, When::Is);
+        self.store().put("world-list", bytes, when).unwrap();
+    }
+
+    /// The world's own row in the list, with `more` fields, and its name record.
+    fn row(&self, more: &str) {
+        use directoryd::accounts::principal_text;
+        use replica::encode::to_hex;
+        let creator = Id::new(Scope([9; 16]), 0).unwrap();
+        let record = directoryd::worlds::create::NameRecord {
+            name: "garden".into(),
+            lineage: self.world.lineage,
+            zone: self.world.zone,
+            creator,
+            source: [1; 16],
+        };
+        let key = directoryd::worlds::create::NameRecord::key("garden");
+        if self.store().get(&key).unwrap().is_none() {
+            let bytes = record.to_bytes().unwrap();
+            self.store().put(&key, &bytes, When::Absent).unwrap();
+        }
+        let (lineage, zone) = (to_hex(&self.world.lineage), principal_text(self.world.zone));
+        let creator = principal_text(creator);
+        self.list(
+            format!(
+                r#"{{"worlds":[{{"name":"garden","lineage":"{lineage}","zone":"{zone}","creator":"{creator}"{more}}}]}}"#
+            )
+            .as_bytes(),
+        );
+    }
+
+    /// `launch <world>`: its exit code, whether the world's build ran, and what the journal has.
+    fn launch(&self, env: &[(&str, &str)]) -> (Option<i32>, bool, String) {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_supervisor"))
+            .args(["launch", &self.world.name()])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("WORLDS_ROOT", &self.root)
+            .env("SOULS_ARCHIVE_FENCES", self.root.join("fences"))
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let ran = String::from_utf8_lossy(&out.stdout).contains("started");
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), ran, said)
+    }
+
+    fn starts(&self) {
+        let (code, ran, said) = self.launch(&[]);
+        assert_eq!((code, ran), (Some(0), true), "{said}");
+    }
+
+    /// Nothing ran, the unit tries again (any code but 75 and 76), and the journal names the `reason`.
+    fn waits(&self, env: &[(&str, &str)], reason: &str) {
+        let (code, ran, said) = self.launch(env);
+        assert!(!ran, "{said}");
+        assert!(
+            code.is_some_and(|c| ![0, 75, 76].contains(&c)),
+            "exit {code:?}: {said}"
+        );
+        assert!(said.contains(reason), "{said}");
+    }
+
+    /// Nothing ran and the unit does not try again.
+    fn held(&self, env: &[(&str, &str)], reason: &str) {
+        let (code, ran, said) = self.launch(env);
+        assert_eq!((code, ran), (Some(76), false), "{said}");
+        assert!(said.contains(&format!("held: archive: {reason}")), "{said}");
+    }
+
+    fn fence(&self) -> std::path::PathBuf {
+        self.root.join("fences").join(self.world.name())
+    }
+}
+
+impl Drop for Machine {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+const ARCHIVED: &str = r#","_archive":{"state":"archived"}"#;
+
+#[test]
+fn a_start_outlasts_a_world_list_that_does_not_read() {
+    let m = Machine::new("list");
+    m.starts();
+    for bad in [&b"not a list"[..], b"{}", b""] {
+        m.list(bad);
+        m.waits(&[], "list-not-a-list");
+    }
+    m.row("");
+    m.starts();
+}
+
+/// The row of a world whose accepted handoff is being finished names no owner yet; it still says whether it is archived.
+#[test]
+fn a_start_goes_on_while_the_world_is_handed_over() {
+    use directoryd::accounts::principal_text;
+    let m = Machine::new("handover");
+    let (from, to) = (
+        principal_text(Id::new(Scope([9; 16]), 0).unwrap()),
+        principal_text(Id::new(Scope([10; 16]), 0).unwrap()),
+    );
+    let hash = "a".repeat(64);
+    let pending = format!(
+        r#","_handoff_pending":{{"hash":"{hash}","account":"recipient","creator":"{to}","from":"{from}","generation":1}}"#
+    );
+    m.row(&pending);
+    let listed = directoryd::worlds::list::archive::get(&m.store(), "garden");
+    assert_eq!(listed.unwrap_err().name, "archive-handoff-pending");
+    m.starts();
+    // The guard still names it: a release leaves a world whose handover is pending as it is.
+    let guard = || archive_guard(m.store(), &m.root.join("fences"), &m.world);
+    assert_eq!(guard(), Err("archive-handoff-pending".into()));
+    m.row(&format!("{pending}{ARCHIVED}"));
+    assert_eq!(guard(), Err("world-archived".into()));
+    m.held(&[], "world-archived");
+    m.row("");
+    m.starts();
+}
+
+#[test]
+fn a_start_outlasts_wrong_settings_of_the_store() {
+    let m = Machine::new("settings");
+    let wrong = [("DIRECTORY_STORE_ENDPOINT", "nowhere")];
+    m.waits(&wrong, "store-settings");
+    m.starts();
+    // This machine's fence needs no store.
+    std::fs::write(m.fence(), b"not a valid fence").unwrap();
+    m.held(&wrong, "archive-fence-invalid");
+}
+
+#[test]
+fn a_start_outlasts_a_generation_file_that_cannot_be_read() {
+    let m = Machine::new("generation");
+    // A folder in its place: no user can read it as a file.
+    let file = supervisor::world_folder(&m.root, &m.world).join(supervisor::GENERATION_FILE);
+    std::fs::create_dir(&file).unwrap();
+    m.waits(&[], "generation-unreadable");
+    std::fs::remove_dir(&file).unwrap();
+    m.starts();
+}
+
+/// What must stay: an archived world is held whatever else is wrong, and starts under no trouble.
+#[test]
+fn an_archived_world_never_starts() {
+    let m = Machine::new("archived");
+    let generation = supervisor::world_folder(&m.root, &m.world).join(supervisor::GENERATION_FILE);
+    // By its row alone, before any fence is set (#7677).
+    for state in ["archiving", "archived"] {
+        let request = "b".repeat(64);
+        let creator = directoryd::accounts::principal_text(Id::new(Scope([9; 16]), 0).unwrap());
+        m.row(&format!(
+            r#","_archive":{{"state":"{state}","action":"archive","request":"{request}","generation":1,"creator":"{creator}","creator_generation":0}}"#
+        ));
+        m.held(&[], "world-archived");
+        std::fs::create_dir(&generation).unwrap();
+        m.held(&[], "world-archived");
+        std::fs::remove_dir(&generation).unwrap();
+    }
+    // By a row that does not read whole: not known, so nothing starts.
+    m.row(ARCHIVED);
+    m.waits(&[], "archive-state-invalid");
+    // By its fence alone, whatever the list and the settings.
+    let fence = format!(
+        r#"{{"format":"souls/archive-fence/1","instance":"{}","request":"{}"}}"#,
+        m.world.name(),
+        "a".repeat(64)
+    );
+    std::fs::write(m.fence(), fence).unwrap();
+    m.row("");
+    m.held(&[], "world-archived");
+    m.list(b"not a list");
+    m.held(&[], "world-archived");
+    m.held(&[("DIRECTORY_STORE_ENDPOINT", "nowhere")], "world-archived");
+    // Fences that cannot be looked at: not known, so nothing starts.
+    m.row("");
+    std::fs::remove_dir_all(m.root.join("fences")).unwrap();
+    std::fs::write(m.root.join("fences"), b"no folder").unwrap();
+    m.waits(&[], "archive-fence-unreadable");
+}
