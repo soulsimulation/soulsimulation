@@ -95,3 +95,15 @@ test('what stands there after the move', () => {
   for (const n of nodes) if (/card|band/i.test(JSON.stringify([n.name, n.kind]))) console.log(JSON.stringify(n).slice(0, 400));
   assert.ok(nodes.some((n) => /card_game/.test(JSON.stringify(n))), 'the card game stands');
 });
+
+test('its creator places a kind that came with the release', () => {
+  const file = join(dir, 'batch.json');
+  writeFileSync(file, JSON.stringify({ schema: 'souls-named-batch/1', world: 'eden-2026', note: 'trial', ops: [{ op: 'place', name: 'trial-lit-sign', kind: 'eden:lit_sign', in: 'ground', at: [70, 0, 26], title: 'Lit sign' }] }));
+  const lines = god('apply-batch', file);
+  for (const l of lines) console.log(JSON.stringify(l).slice(0, 600));
+  const nodes = god('describe').at(-1)?.nodes ?? [];
+  const count = {};
+  for (const n of nodes) if (/deck_beam|plywood_sheet|rack_upright_12ft|stair_flight|two_by_four/.test(n.kind)) count[n.kind] = (count[n.kind] ?? 0) + 1;
+  console.log(`things of the five held kinds: ${JSON.stringify(count)}`);
+  assert.ok(nodes.some((n) => n.kind === 'eden:lit_sign'), 'the lit sign stands');
+});
