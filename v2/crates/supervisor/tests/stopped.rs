@@ -37,7 +37,11 @@ fn a_stop_holds_though_the_restart_record_cannot_be_written() {
             .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(0), "{err}");
-        assert_eq!(err.contains("its restart record was not written"), said, "{err}");
+        assert_eq!(
+            err.contains("its restart record was not written"),
+            said,
+            "{err}"
+        );
         let log = std::fs::read_to_string(health.join(format!("{}.log", world(n)))).unwrap();
         assert_eq!(log.lines().last().unwrap().split(' ').nth(1), Some(last));
     }
