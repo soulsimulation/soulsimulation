@@ -1,0 +1,35 @@
+# Trial, never merged (#10094): the directory's tests, and the new one with a part of the mend taken out.
+name: trial-10094-ended-token
+on: { push: { branches: [trial/10094-ended-token] } }
+permissions: { contents: read }
+jobs:
+  directory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: format
+        if: always()
+        run: cd v2 && cargo fmt -p directoryd -- --check
+      - name: the whole suite
+        if: always()
+        run: cd v2 && cargo test --locked -q -p directoryd
+      - name: clippy
+        if: always()
+        run: cd v2 && cargo clippy --locked -q -p directoryd --all-targets -- -D warnings
+      - name: arms (each must turn a test red)
+        if: always()
+        run: |
+          cd v2; A=crates/directoryd/src/pairing/authority.rs; P=crates/directoryd/src/pairing/mod.rs
+          arm() {
+            git diff --quiet && { echo "ARM $1: changed nothing"; exit 1; }
+            cargo test --locked -q -p directoryd i10094 > arm.log 2>&1 && echo "ARM $1: still green" || echo "ARM $1: red"
+            grep -E "FAILED|panicked|left:|right:|test result|^error" arm.log | cut -c1-260 || true
+            git checkout -q -- crates
+          }
+          sed -i 's/ t WHERE t.grant_text=?1 AND t.token_hash=paired_souls_v1.token_hash)/ WHERE grant_text=?1)/' $A; arm "as main has it"
+          sed -i 's/device=NULL,token_hash=NULL WHERE grant_text=?1 AND NOT EXISTS([^)]*)/device=NULL,token_hash=NULL WHERE grant_text=?1/' $A; arm "always cleared"
