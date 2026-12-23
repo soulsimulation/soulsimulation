@@ -19,13 +19,13 @@ const page = createServer((q, r) => { if (q.url.startsWith('/__sim/healthz')) { 
 await new Promise((y) => page.listen(0, '127.0.0.1', y));
 let bad = 0;
 const expect = (what, ok) => { say(`${ok ? 'OK  ' : 'BAD '} ${what}`); if (!ok) bad++; };
-async function probe(name, script, cli, release) {
+async function probe(name, script, cli, release, { every = '1', before = 20_000 } = {}) {
   const out = join(dir, `probe-${name}`);
   const p = spawn(process.execPath, [`tools/world-launcher/deploy/${script}`, '--origin', `http://127.0.0.1:${page.address().port}`, '--pages', '/w/eden/', '--phone-pages', '/w/eden/', '--expect-build', B,
-    '--out', out, '--settle-s', '1', '--after-s', '20', '--cli', cli, '--cli-every', '1', '--max-min', '6'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    '--out', out, '--settle-s', '1', '--after-s', '20', '--cli', cli, '--cli-every', every, '--max-min', '6'], { stdio: ['ignore', 'ignore', 'inherit'] });
   const done = new Promise((y) => p.on('exit', y));
   while (!existsSync(join(out, 'ready')) && p.exitCode === null) await new Promise((y) => setTimeout(y, 200));
-  await new Promise((y) => setTimeout(y, 20_000)); await release?.(); writeFileSync(join(out, 'released'), '');
+  await new Promise((y) => setTimeout(y, before)); await release?.(); writeFileSync(join(out, 'released'), '');
   const code = await done, rep = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')), b = rep.bar;
   say(`== ${name}: exit ${code}, pass ${b.pass}; ` + JSON.stringify(Object.fromEntries(['cliCalls', 'cliPlaced', 'cliFailures', 'cliFailureCodes', 'cliRetries', 'lost', 'duplicates', 'unclean', 'editsNotMeasured', 'cliLeftAfterCleanup', 'cliSlowestMs', 'watchedAfterReleaseMs'].map((k) => [k, b[k]]))));
   for (const c of rep.cli) say(`   first failures: ${JSON.stringify(c.failures.slice(0, 2).map((f) => ({ code: f.code, out: String(f.out).slice(-260) })))}; first placed: ${JSON.stringify(c.placed.slice(0, 1))}; in the world ${c.inWorld}; cleanup ${JSON.stringify(c.cleanup)}`);
@@ -42,12 +42,14 @@ try {
   expect('main: 0 placed, and it passes', before.b.cliPlaced === 0 && before.b.pass === true && before.code === 0);
   const after = await probe('after', 'release-probe.mjs', folder);
   expect('now: edits placed before and after the release, none lost, none twice, none left', after.code === 0 && after.b.cliPlaced >= 10 && after.b.lost === 0 && after.b.duplicates === 0 && after.b.cliLeftAfterCleanup === 0 && !after.b.editsNotMeasured.length);
+  const long = await probe('long', 'release-probe.mjs', folder, null, { every: '0.1', before: 150_000 });
+  expect('a long wait: more edits than spots, none lost, none twice, none left, none refused', long.code === 0 && long.b.cliPlaced > 196 && long.b.lost === 0 && long.b.duplicates === 0 && long.b.cliLeftAfterCleanup === 0 && long.b.cliFailures === 0);
   // fault 1: a token the world does not take
   const revoked = join(dir, 'revoked'); cpSync(folder, revoked, { recursive: true }); const cred = join(revoked, '.souls/credentials.json');
   const was = readFileSync(cred, 'utf8'), now = was.replace(/[0-9a-f]{8}"/g, '00000000"'); if (was === now) throw new Error('the token was not changed');
   writeFileSync(cred, now, { mode: 0o600 });
   const f1 = await probe('fault-token', 'release-probe.mjs', revoked);
-  expect('fault, a token the world does not take: red, not measured', f1.code === 1 && f1.b.cliPlaced === 0 && f1.b.editsNotMeasured.length === 1);
+  expect('fault, a token the world does not take: red, not measured', f1.code === 1 && f1.b.cliPlaced === 0 && f1.b.editsNotMeasured.length === 1 && !f1.b.cliFailureCodes['relation-unknown']);
   // fault 2: the edits work until the release and stop there
   const cut = join(dir, 'cut'); cpSync(folder, cut, { recursive: true });
   const f2 = await probe('fault-at-release', 'release-probe.mjs', cut, () => writeFileSync(join(cut, 'eden.mjs'), 'console.log(JSON.stringify({ ok: false, code: "planted" })); process.exit(1);'));

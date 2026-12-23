@@ -22,8 +22,6 @@ jobs:
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @souls/web exec playwright install --with-deps chromium 2>&1 | grep -v "%" | tail -3
-      - name: The tests
-        run: node --test --test-concurrency=1 tools/world-launcher/deploy/probe-edits.test.mjs tools/world-launcher/deploy/release-probe.test.mjs tools/release/probe-creator.test.mjs tools/world-launcher/ship-eyes.test.mjs tools/world-launcher/ship-root.test.mjs tools/world-launcher/release-order.test.mjs .github/scripts/workflow-pipes.test.mjs
       - name: This release's programs (kit 2.48)
         if: ${{ !cancelled() }}
         run: |
@@ -35,5 +33,8 @@ jobs:
       - name: Before, after, and with planted faults
         if: ${{ !cancelled() }}
         run: node trial/run.mjs
+      - name: The tests
+        if: ${{ !cancelled() }}
+        run: node --test --test-concurrency=1 tools/world-launcher/deploy/probe-edits.test.mjs tools/world-launcher/deploy/release-probe.test.mjs tools/release/probe-creator.test.mjs tools/world-launcher/ship-eyes.test.mjs tools/world-launcher/ship-root.test.mjs tools/world-launcher/release-order.test.mjs .github/scripts/workflow-pipes.test.mjs
       - if: failure()
         run: tail -n 20 "$RUNNER_TEMP"/trial-9551/world/run.log "$RUNNER_TEMP"/trial-9551/world/logs/*.log | cut -c1-400 || true
