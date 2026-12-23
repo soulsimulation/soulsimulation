@@ -233,7 +233,7 @@ impl Site {
 
     /// Whether every sheet of the deck is reached from the yard, by a body that walks and climbs.
     fn decks_reached(&self) -> bool {
-        let sheets = self.places.iter().filter(|p| p.part == "plywood_sheet");
+        let mut sheets = self.places.iter().filter(|p| p.part == "plywood_sheet");
         sheets.all(|p| reached(&self.town, self.nodes[&p.name], [0, 19, 0]))
     }
 
