@@ -359,7 +359,7 @@ export function lostLogs(bodies, known) {
   }
   return { down, lost };
 }
-const lostText = (m) => `log: at its start of ${when(m.at_ms)} it had lost the records from ${m.from} on, and its checkpoint holds those before ${m.to}: it went on from there with a new log. `
+const lostText = (m) => `log: at its start of ${when(m.at_ms)} it had lost ${m.from == null ? 'records' : `the records from ${m.from} on`}, and its checkpoint holds those before ${m.to}: it went on from there with a new log. `
   + 'What was done after the checkpoint is gone; the old log is kept beside it (log.lost-*)';
 
 /** The lines of transitions(`before`) for a public sink. What is wrong with a world's copies off the machine is for its

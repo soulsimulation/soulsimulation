@@ -325,8 +325,9 @@ function keptOf(h) {
     stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
-/** #9916: the records an awake world's log had lost at a start, which its checkpoint holds, and when it went on without them. */
-const lostOf = ({ log_missing: m } = {}) => ([m?.from, m?.to, m?.at_ms].every(Number.isFinite) ? { from: m.from, to: m.to, at_ms: m.at_ms } : null);
+/** #9916: the records an awake world's log had lost at a start, which its checkpoint holds, and when it went on without
+ *  them; `from` null where the old log could not be read. */
+const lostOf = ({ log_missing: m } = {}) => ([m?.to, m?.at_ms].every(Number.isFinite) ? { from: Number.isFinite(m.from) ? m.from : null, to: m.to, at_ms: m.at_ms } : null);
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,

@@ -612,9 +612,9 @@ test('#9916 a world that went on without the records its log had lost is told at
   m.a.set(W(2), { log_missing: { from: 0 } });
   assert.equal(await m.go(), 2, 'the next loss, and nothing of a record that is not whole');
   // One that could not be sent is told at the next run.
-  m.a.set(W(3), { log_missing: { from: 1, to: 2, at_ms: at } });
+  m.a.set(W(3), { log_missing: { from: null, to: 2, at_ms: at } });
   const io = { sleep: async () => {}, env }, failed = await run([m.inst], m.state(), async () => false, io), again = [];
-  assert.match(JSON.stringify(failed.last.sent), new RegExp(`log of world ${W(3)} on a`));
+  assert.match(JSON.stringify(failed.last.sent), new RegExp(`log of world ${W(3)} on a: log: at its start of .* it had lost records, and`));
   await run([m.inst], failed, async (text) => (again.push(text), true), io);
   assert.deepEqual(again.map((s) => s.match(/log of world \S+/)[0]), [`log of world ${W(3)}`]);
 });
