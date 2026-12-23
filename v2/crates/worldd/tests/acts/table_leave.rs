@@ -105,6 +105,8 @@ pub(super) struct Game {
 /// What stands beside the table.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum More {
+    /// #9298: nothing, and the table and its hand have only the forms content gives them.
+    Shipped,
     Nothing,
     /// #8934: a second table ([`Game::two_tables`]).
     Table,
@@ -250,11 +252,14 @@ fn opened(
             .replace("\"eden:table_hand\"", "\"test:can\"")
             .replace(
                 "    \"draw_a_hand\": {",
-                &format!(
-                    "{}{}    \"draw_a_hand\": {{",
-                    sit_and_count(),
-                    walkers_forms()
-                ),
+                &match more {
+                    More::Shipped => "    \"draw_a_hand\": {".to_owned(),
+                    _ => format!(
+                        "{}{}    \"draw_a_hand\": {{",
+                        sit_and_count(),
+                        walkers_forms()
+                    ),
+                },
             ),
     )
     .unwrap();
@@ -262,9 +267,13 @@ fn opened(
     const TAKEN: &str = r#""forms": { "pick_it_up": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
       "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "picked_up" }] } }"#;
     let held = parse(
-        &HAND
-            .replace("\"eden:table_hand\"", "\"test:can\"")
-            .replace("\"forms\": {}", TAKEN),
+        &HAND.replace("\"eden:table_hand\"", "\"test:can\"").replace(
+            "\"forms\": {}",
+            match more {
+                More::Shipped => "\"forms\": {}",
+                _ => TAKEN,
+            },
+        ),
     )
     .unwrap();
     let Json::Obj(mut rules) = entries() else {
@@ -497,6 +506,16 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Nothing)
     }
 
+    /// #9298: [`Game::new`] at the table as shipped: content's entries under these tests' names, with no form added.
+    pub(super) fn shipped() -> Game {
+        let starts = vec![start_of(0), start_of(1), start_of(2)];
+        let mut game = Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Shipped);
+        for k in 0..3 {
+            game.sit(k, 200);
+        }
+        game
+    }
+
     /// #9214: [`Game::from`] with content's band beside the table ([`band`]).
     pub(super) fn band(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Band)
@@ -572,7 +591,7 @@ impl Game {
             *f = fields;
         }
         match more {
-            More::Nothing => {}
+            More::Nothing | More::Shipped => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
             More::Band | More::Bed => built.push(create(band(), CIRCLE, on, band_at())),
             More::Stand => built.push(match shut {
@@ -1130,8 +1149,8 @@ fn private_link(r: &mut Replica) {
         .expect("the card on top");
 }
 
-/// Four cards go 0, 1, 2, 0, so the first player's is on top, the pile is full and the turn with the second. The first
-/// then goes: in the tick it leaves its seat its hand is gone and `top` is the second's, who takes the pile; a new round
+/// Four cards go 0, 1, 2, 0, so the first player's is on top, the pile is full and the turn is still its own (#9298). It
+/// then goes: in the tick it leaves its seat its hand is gone and `top` and the turn are the second's, who takes the pile; a new round
 /// is dealt, and the one who left sits in again and draws a new hand. Before, it kept its hand, `top` was only taken down
 /// and the round stuck: `play_card` refused (the pile full) and `deal` refused (the turn held).
 #[test]
@@ -1140,14 +1159,15 @@ fn i8297_a_player_who_rises_or_takes_a_thing_elsewhere_gives_its_hand_back_and_p
     for how in ["rise", "take"] {
         let mut g = Game::new(false);
         g.ok(0, "test:deal", 20);
-        for k in [0, 1, 2, 0] {
+        for k in [0, 1, 2] {
             g.ok(k, "test:play_card", 60);
         }
+        g.ok(0, "test:play_fourth_card", 60);
         let r = g.now();
         assert_eq!(holders(&r, ":top"), vec![0], "{how}: 0's card on top");
-        assert_eq!(holders(&r, ":turn"), vec![1], "{how}: the turn with 1");
+        assert_eq!(holders(&r, ":turn"), vec![0], "{how}: and its turn");
         let full = g.all(
-            vec![(1, "test:play_card", Some(wheel()), BTreeMap::new())],
+            vec![(0, "test:play_card", Some(wheel()), BTreeMap::new())],
             20,
         );
         assert!(full[0].is_err(), "{how}: the pile is full: {full:?}");
@@ -1169,6 +1189,7 @@ fn i8297_a_player_who_rises_or_takes_a_thing_elsewhere_gives_its_hand_back_and_p
         }
         assert_eq!(holders(&r, ":player"), vec![1, 2], "{how}");
         assert_eq!(holders(&r, ":top"), vec![1], "{how}: on top is 1's");
+        assert_eq!(holders(&r, ":turn"), vec![1], "{how}: and the turn");
         let off = g.when(|r| !seated(r, member(0)));
         let back = g.when(|r| !seated(r, member(0)) && held_by(r, member(0)).is_empty());
         let passed = g.when(|r| !seated(r, member(0)) && holders(r, ":top") == vec![1]);

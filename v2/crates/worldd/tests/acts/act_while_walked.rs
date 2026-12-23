@@ -102,7 +102,7 @@ fn i9214_a_round_goes_on_while_a_guest_walks_up() {
             (20, at(0, "test:play_card")),
             (80, at(1, "test:play_card")),
             (140, at(0, "test:play_card")),
-            (200, at(1, "test:play_card")),
+            (200, at(1, "test:play_fourth_card")),
         ],
         800,
     );

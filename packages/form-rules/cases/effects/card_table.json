@@ -1,9 +1,9 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` puts the pile back in the pack and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) moves one card from the hand to the pile and puts the player's card on top (`top`, most 1, taken over); after four cards `play_card` is refused and the player whose card is on top takes the pile: `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open. Sitting in takes the seat and nothing else (#9210), so several sit in at once; `draw_a_hand` then takes a new table hand (eden:table_hand, five cards from the pack) into the player's free hand (refused with a reason when both hands are full, one is held already or the pack has fewer than five). The last card played takes the emptied hand away, and `draw_a_hand` takes five more. `leave` gives back whatever table hand the Soul holds (#8219); holding none, the leave takes nothing, and a hand of cards the table did not make (eden:card_hand) is never taken. A player whose card is on top who leaves before taking the pile (#8297) passes `top` on to the next player, as the turn is passed, so the round can still be won and a new one dealt. Every card is in one place (#8854): pack, pile and hands add up to 52 after every step; a leaver's cards go back to the pack, and what does not fit stays in its hand.",
+ "about": "eden:card_table's turn (#6485): a turn link of most 1 passed to the next player in joining order with `from: {\"next\": \"player\"}`, wrapping to the first; a player who left is not in the order. A player who leaves holding the turn passes it on (`leave` unlinks it with `to: {\"next\": \"player\"}`); the last one leaving holding it only takes it down, and the round is over. The engine runs the same rule on the story circle's shared cases (turns.json, v2/crates/sim/src/forms/links_tests.rs, from the replica's form-rules snapshot). A round (#8132): `deal` puts the pile back in the pack and the phase to playing, clears the last winner and takes the turn; `play_card` (a move drawn holding cards) moves one card from the hand to the pile and puts the player's card on top (`top`, most 1, taken over); with three cards down `play_card` is refused and the fourth is played with `play_fourth_card` (#9298), which moves the same card and keeps the turn where it is, so after four cards the turn and the top card are the same player's, and only it can act: it takes the pile, `winner` is linked and the phase is over, with nobody holding the turn, so the next deal is open. Sitting in takes the seat and nothing else (#9210), so several sit in at once; `draw_a_hand` then takes a new table hand (eden:table_hand, five cards from the pack) into the player's free hand (refused with a reason when both hands are full, one is held already or the pack has fewer than five). The last card played takes the emptied hand away, and `draw_a_hand` takes five more. `leave` gives back whatever table hand the Soul holds (#8219); holding none, the leave takes nothing, and a hand of cards the table did not make (eden:card_hand) is never taken. A player whose card is on top who leaves before taking the pile (#8297) passes `top` and the turn on to the next player, so the round can still be won and a new one dealt. Every card is in one place (#8854): pack, pile and hands add up to 52 after every step; a leaver's cards go back to the pack, and what does not fit stays in its hand.",
  "cases": [
   {
-   "name": "a1_four_play_one_card_each_in_joining_order_and_the_turn_comes_back_to_the_first",
+   "name": "a1_four_play_one_card_each_in_joining_order_and_the_turn_stays_with_the_fourth",
    "state": {
     "actor": "b1",
     "nodes": {
@@ -865,7 +865,7 @@
      "actor": "b2",
      "act": {
       "this": "t1",
-      "form": "play_card"
+      "form": "play_fourth_card"
      },
      "receipt": "ct9",
      "expect": {
@@ -916,20 +916,6 @@
         "link": "top",
         "n": 3,
         "end": "b2"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b2"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b3"
        }
       ],
       "events": [
@@ -967,20 +953,6 @@
         "changes": [
          5
         ]
-       },
-       {
-        "event": "eden:turn_ended",
-        "node": "t1",
-        "changes": [
-         6
-        ]
-       },
-       {
-        "event": "eden:turn_passed",
-        "node": "t1",
-        "changes": [
-         7
-        ]
        }
       ]
      }
@@ -997,7 +969,7 @@
        "b2"
       ],
       "turn": [
-       "b3"
+       "b2"
       ],
       "top": [
        "b2"
@@ -2081,7 +2053,7 @@
      "actor": "b1",
      "act": {
       "this": "t1",
-      "form": "play_card"
+      "form": "play_fourth_card"
      },
      "receipt": "ct-a2-11",
      "expect": {
@@ -2132,20 +2104,6 @@
         "link": "top",
         "n": 3,
         "end": "b1"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b1"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b3"
        }
       ],
       "events": [
@@ -2183,20 +2141,6 @@
         "changes": [
          5
         ]
-       },
-       {
-        "event": "eden:turn_ended",
-        "node": "t1",
-        "changes": [
-         6
-        ]
-       },
-       {
-        "event": "eden:turn_passed",
-        "node": "t1",
-        "changes": [
-         7
-        ]
        }
       ]
      }
@@ -2223,7 +2167,7 @@
        "b1"
       ],
       "turn": [
-       "b3"
+       "b1"
       ],
       "top": [
        "b1"
@@ -4178,7 +4122,7 @@
      "actor": "b2",
      "act": {
       "this": "t1",
-      "form": "play_card"
+      "form": "play_fourth_card"
      },
      "receipt": "cr9",
      "expect": {
@@ -4229,20 +4173,6 @@
         "link": "top",
         "n": 3,
         "end": "b2"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b2"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b3"
        }
       ],
       "events": [
@@ -4279,20 +4209,6 @@
         "node": "t1",
         "changes": [
          5
-        ]
-       },
-       {
-        "event": "eden:turn_ended",
-        "node": "t1",
-        "changes": [
-         6
-        ]
-       },
-       {
-        "event": "eden:turn_passed",
-        "node": "t1",
-        "changes": [
-         7
         ]
        }
       ]
@@ -4354,7 +4270,7 @@
         "node": "t1",
         "link": "turn",
         "n": 2,
-        "end": "b3"
+        "end": "b2"
        }
       ],
       "events": [
@@ -8273,7 +8189,7 @@
      "actor": "b2",
      "act": {
       "this": "t1",
-      "form": "play_card"
+      "form": "play_fourth_card"
      },
      "receipt": "cr9",
      "expect": {
@@ -8324,20 +8240,6 @@
         "link": "top",
         "n": 3,
         "end": "b2"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b2"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b3"
        }
       ],
       "events": [
@@ -8375,20 +8277,6 @@
         "changes": [
          5
         ]
-       },
-       {
-        "event": "eden:turn_ended",
-        "node": "t1",
-        "changes": [
-         6
-        ]
-       },
-       {
-        "event": "eden:turn_passed",
-        "node": "t1",
-        "changes": [
-         7
-        ]
        }
       ]
      }
@@ -8403,6 +8291,20 @@
      "expect": {
       "verdict": "yes",
       "changes": [
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b2"
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "turn",
+        "n": 2,
+        "end": "b3"
+       },
        {
         "change": "unlink",
         "node": "t1",
@@ -8456,43 +8358,46 @@
        {
         "event": "eden:passed_the_turn",
         "node": "t1",
-        "changes": []
-       },
-       {
-        "event": "eden:passed_the_pile",
-        "node": "t1",
         "changes": [
          0,
          1
         ]
        },
        {
+        "event": "eden:passed_the_pile",
+        "node": "t1",
+        "changes": [
+         2,
+         3
+        ]
+       },
+       {
         "event": "eden:left_the_game",
         "node": "t1",
         "changes": [
-         2
+         4
         ]
        },
        {
         "event": "eden:stood_up",
         "node": "t1",
         "changes": [
-         3
+         5
         ]
        },
        {
         "event": "eden:put_the_cards_back",
         "node": "t1",
         "changes": [
-         4,
-         5
+         6,
+         7
         ]
        },
        {
         "event": "eden:gave_the_hand_back",
         "node": "t1",
         "changes": [
-         6
+         8
         ]
        }
       ]
@@ -11820,7 +11725,7 @@
      "actor": "b2",
      "act": {
       "this": "t1",
-      "form": "play_card"
+      "form": "play_fourth_card"
      },
      "receipt": "e16",
      "expect": {
@@ -11871,20 +11776,6 @@
         "link": "top",
         "n": 3,
         "end": "b2"
-       },
-       {
-        "change": "unlink",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b2"
-       },
-       {
-        "change": "link",
-        "node": "t1",
-        "link": "turn",
-        "n": 2,
-        "end": "b2"
        }
       ],
       "events": [
@@ -11921,20 +11812,6 @@
         "node": "t1",
         "changes": [
          5
-        ]
-       },
-       {
-        "event": "eden:turn_ended",
-        "node": "t1",
-        "changes": [
-         6
-        ]
-       },
-       {
-        "event": "eden:turn_passed",
-        "node": "t1",
-        "changes": [
-         7
         ]
        }
       ]
