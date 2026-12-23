@@ -101,7 +101,9 @@ void main() {
 	vec3 light = lookToLight( shown ), was = lookToScreen( light ), left = vec3( 1.0 ); vec4 over;
 ${of('shade', (v) => `left = min( left, ${v}.rgb );`)}	light *= 1.0 - ( 1.0 - drawn.a ) * ( 1.0 - clamp( left, 0.0, 1.0 ) );
 ${of('light', (v) => `over = ${v}; light = light * over.a + over.rgb;`)}	shown += lookToScreen( light ) - was;` : ''}
-	gl_FragColor = vec4( shown, 1.0 );
+	// the canvas has 8 bits: less than one step of fixed, even grain, another in each colour, so that no gradient shows its steps
+	vec3 grain = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vec3( 0.0, 0.333, 0.667 ) );
+	gl_FragColor = vec4( shown + ( grain - 0.5 ) / 255.0, 1.0 );
 }`;
 }
 
