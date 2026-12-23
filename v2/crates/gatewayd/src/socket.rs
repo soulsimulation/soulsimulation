@@ -420,7 +420,7 @@ async fn send_ready<S: Sink<Message> + Unpin>(
 ) -> Result<(), S::Error> {
     socket.feed(binary(first)).await?;
     if let Some(more) = &mut more {
-        for _ in 0..more.queue.len() {
+        for _ in 0..more.queued() {
             if !may() {
                 break;
             }
@@ -1116,12 +1116,12 @@ mod tests {
         assert_eq!(of_a_client(asked), hashes);
     }
 
-    /// A socket that keeps what it is given, and at each write how much that is and how many items still count as
-    /// waiting.
+    /// A socket that keeps what it is given, and at each write how much that is and how many of the queue's items
+    /// still count as waiting.
     struct Kept {
         given: Vec<Message>,
         writes: Vec<(usize, usize)>,
-        taken: Arc<AtomicUsize>,
+        left: Arc<AtomicUsize>,
     }
 
     impl Sink<Message> for Kept {
@@ -1137,7 +1137,7 @@ mod tests {
             mut self: Pin<&mut Self>,
             _: &mut Context<'_>,
         ) -> Poll<Result<(), axum::Error>> {
-            let at = (self.given.len(), self.taken.load(Ordering::Relaxed));
+            let at = (self.given.len(), self.left.load(Ordering::Relaxed));
             self.writes.push(at);
             Poll::Ready(Ok(()))
         }
@@ -1150,15 +1150,12 @@ mod tests {
     #[tokio::test]
     async fn items_that_wait_together_go_in_one_write_each_while_it_may_be_seen() {
         let (tx, queue) = tokio::sync::mpsc::channel(8);
-        let taken = Arc::new(AtomicUsize::new(0));
-        let mut waiting = Items {
-            queue,
-            taken: taken.clone(),
-        };
+        let left = Arc::new(AtomicUsize::new(5));
+        let mut waiting = Items::new(queue, left.clone());
         let kept = || Kept {
             given: Vec::new(),
             writes: Vec::new(),
-            taken: taken.clone(),
+            left: left.clone(),
         };
         for n in 1..=5u8 {
             tx.try_send(vec![n]).unwrap();
@@ -1171,7 +1168,7 @@ mod tests {
         send_ready(&mut socket, vec![0], Some(&mut waiting), may)
             .await
             .unwrap();
-        assert_eq!((socket.given, socket.writes), (items(0..=2), vec![(3, 2)]));
+        assert_eq!((socket.given, socket.writes), (items(0..=2), vec![(3, 5)]));
         // The rest goes with the next, and one item with none behind it goes at once.
         let mut socket = kept();
         send_ready(&mut socket, vec![2], Some(&mut waiting), || true)
@@ -1184,6 +1181,6 @@ mod tests {
             (socket.given, socket.writes),
             (items(2..=6), vec![(4, 3), (5, 0)])
         );
-        assert_eq!(taken.load(Ordering::Relaxed), 0);
+        assert_eq!(left.load(Ordering::Relaxed), 0);
     }
 }

@@ -79,8 +79,8 @@ pub struct Views {
 
 /// A subscription: its subscribe frame to the world, its socket's item queue, how an agent's socket is told at once
 /// that its queue was full (#4979), its largest item, whose it is, for the log when it is let go (#7045), and the world
-/// second of a capture's newest counts, from which it is caught up after the world's link was down (#9515), and the
-/// items of a write not done yet ([`Items`]).
+/// second of a capture's newest counts, from which it is caught up after the world's link was down (#9515), and how
+/// many items wait for its socket ([`Items`]).
 type Sub = (
     Vec<u8>,
     mpsc::Sender<Vec<u8>>,
@@ -91,29 +91,46 @@ type Sub = (
     Arc<AtomicUsize>,
 );
 
-/// A socket's items: its queue, and how many more were taken from it to go in the write under way (#10045). Those still
-/// count against the queue's bound until they are written, so no more waits for a socket that reads slowly than its
-/// queue holds.
+/// A socket's items: its queue, and how many wait for the socket (#10045). Those taken from the queue to go in the
+/// write under way wait until it is done, so no more waits for a socket that reads slowly than its queue holds.
 pub struct Items {
-    pub(crate) queue: mpsc::Receiver<Vec<u8>>,
-    pub(crate) taken: Arc<AtomicUsize>,
+    queue: mpsc::Receiver<Vec<u8>>,
+    waiting: Arc<AtomicUsize>,
+    joined: usize,
 }
 
 impl Items {
-    /// The next item, once there is one; `None` once the subscription is let go.
-    pub async fn recv(&mut self) -> Option<Vec<u8>> {
-        self.queue.recv().await
+    pub(crate) fn new(queue: mpsc::Receiver<Vec<u8>>, waiting: Arc<AtomicUsize>) -> Self {
+        Self {
+            queue,
+            waiting,
+            joined: 0,
+        }
     }
 
-    /// The next item if one waits, for the write under way.
+    /// The next item, once there is one; `None` once the subscription is let go.
+    pub async fn recv(&mut self) -> Option<Vec<u8>> {
+        let item = self.queue.recv().await?;
+        self.waiting.fetch_sub(1, Ordering::Relaxed);
+        Some(item)
+    }
+
+    /// How many are in the queue now.
+    pub(crate) fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// The next item if one is in the queue, for the write under way.
     pub(crate) fn join(&mut self) -> Option<Vec<u8>> {
-        self.taken.fetch_add(1, Ordering::Relaxed);
-        self.queue.try_recv().ok()
+        let item = self.queue.try_recv().ok()?;
+        self.joined += 1;
+        Some(item)
     }
 
     /// The write under way is done.
     pub(crate) fn written(&mut self) {
-        self.taken.store(0, Ordering::Relaxed);
+        self.waiting.fetch_sub(self.joined, Ordering::Relaxed);
+        self.joined = 0;
     }
 }
 
@@ -192,7 +209,7 @@ impl Views {
     ) -> (u64, Items) {
         let (capacity, most) = queue;
         let (tx, queue) = mpsc::channel(capacity);
-        let taken = Arc::new(AtomicUsize::new(0));
+        let waiting = Arc::new(AtomicUsize::new(0));
         let mut s = self.state();
         s.next += 1;
         let n = s.next;
@@ -211,9 +228,9 @@ impl Views {
         if let Some(out) = &s.out {
             let _ = out.send(frame.clone());
         }
-        let sub = (frame, tx, behind, most, whose, since, taken.clone());
+        let sub = (frame, tx, behind, most, whose, since, waiting.clone());
         s.subs.insert(n, sub);
-        (n, Items { queue, taken })
+        (n, Items::new(queue, waiting))
     }
 
     /// Ends a subscription.
@@ -297,7 +314,7 @@ impl Views {
         };
         let mut bytes = encode(&Value::Map([to_client].into())).unwrap_or_default();
         let mut s = self.state();
-        let (_, tx, behind, most, whose, since, taken) = s.subs.get_mut(&n)?;
+        let (_, tx, behind, most, whose, since, waiting) = s.subs.get_mut(&n)?;
         let whose = *whose;
         if whose == A_CAPTURE && second.is_some() {
             *since = second;
@@ -310,7 +327,9 @@ impl Views {
             s.end(n);
             return Some(whose);
         }
-        let sent = if tx.capacity() > taken.load(Ordering::Relaxed) || tx.is_closed() {
+        // A capture's reader takes from the queue itself, and joins nothing: its queue alone is its bound.
+        let before = waiting.fetch_add(1, Ordering::Relaxed);
+        let sent = if whose == A_CAPTURE || before < tx.max_capacity() || tx.is_closed() {
             tx.try_send(bytes)
         } else {
             Err(mpsc::error::TrySendError::Full(bytes))
