@@ -3625,6 +3625,10 @@ pub struct Acts {
     own: Controller,
     /// Each run's intent.
     runs: BTreeMap<RunId, Id>,
+    /// #8122: each run's act, by its intent, that its end may name to everyone ([`Acts::tellable`]).
+    told: BTreeMap<Id, ToldAct>,
+    /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
+    everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
     toward: BTreeMap<Id, Id>,
     /// The forms' timers (C24) pending on the due list, by id: each starts its form on its node when it fires.
@@ -3697,6 +3701,64 @@ pub struct Acts {
     /// #9046: the things whose place classes the edit checker judges again ([`Acts::places_sent`]), one set a job:
     /// until its job is back, a listing of one of them proved for every class may be stale.
     places_out: PlacesOut,
+}
+
+/// #8122: an act whose end may say which it was ([`Acts::tellable`]).
+struct ToldAct {
+    /// `namespace:form`, as an intent names it.
+    verb: String,
+    node: Id,
+    /// The things its arguments name.
+    with: Vec<Id>,
+}
+
+impl ToldAct {
+    /// Form `form` of `entry`, a kind all of whose acts are everyone's, on `node`.
+    fn of(entry: &Json, form: &str, node: Id, args: &skills::form_runner::Args) -> Option<ToldAct> {
+        let ns = entry.get("kind")?.str()?.split(':').next()?;
+        Some(ToldAct {
+            verb: format!("{ns}:{form}"),
+            node,
+            with: args
+                .values()
+                .filter_map(|a| match a {
+                    skills::form_runner::Arg::Node(id) | skills::form_runner::Arg::Slot(id, _) => {
+                        Some(*id)
+                    }
+                    _ => None,
+                })
+                .collect(),
+        })
+    }
+
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
+    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
+    /// first, and a missing name would tell that the act took it.
+    fn open(&self, tree: &Tree, kinds: &Json) -> bool {
+        let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+        std::iter::once(&self.node).chain(&self.with).all(|id| {
+            tree.handle(*id).is_none()
+                || !closed.holds(tree, *id)
+                    && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
+        })
+    }
+}
+
+/// #8122: whether all the acts of `node`'s kind are everyone's (`replica::rules::open_to_all`), worked out once for each
+/// kind: a world's entries do not change while it runs, and a creator's kind has its record's hash in its full name.
+fn everyones(
+    known: &mut BTreeMap<(String, String), bool>,
+    kinds: &Json,
+    tree: &Tree,
+    node: Id,
+    entry: &Json,
+) -> bool {
+    let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+        return false;
+    };
+    *known
+        .entry((n.kind().as_str().to_owned(), entry_of(&n).to_owned()))
+        .or_insert_with(|| replica::rules::open_to_all(kinds, entry))
 }
 
 /// #9046: the place-classes jobs out on the edit checker, oldest first, each the things it judges again. The checker
@@ -5782,6 +5844,8 @@ impl Acts {
             library,
             own: Controller::new(),
             runs: BTreeMap::new(),
+            told: BTreeMap::new(),
+            everyones: BTreeMap::new(),
             toward: BTreeMap::new(),
             timers: BTreeMap::new(),
             fired: Vec::new(),
@@ -7732,6 +7796,14 @@ impl Acts {
                         self.runs.insert(run, intent.id);
                     }
                     if let Asked::Started(_) = a {
+                        let told = everyones(&mut self.everyones, &self.kinds, tree, *node, &entry)
+                            .then(|| ToldAct::of(&entry, form, *node, &all))
+                            .flatten()
+                            .filter(|t| t.open(tree, &self.kinds));
+                        match told {
+                            Some(t) => self.told.insert(intent.id, t),
+                            None => self.told.remove(&intent.id),
+                        };
                         match bodies.as_deref().and_then(|b| walk_driver(b, body)) {
                             Some(d) => self.beside.insert(body, d),
                             None => self.beside.remove(&body),
@@ -8394,6 +8466,14 @@ impl Acts {
                 Some((id, e.how.as_str().to_owned(), why))
             })
             .collect()
+    }
+
+    /// #8122: the act of `intent` (`namespace:form`) and the thing it was done at, for the entry that ends it and that
+    /// everyone gets: only an act all of which is everyone's ([`replica::rules::open_to_all`]), at a thing and with
+    /// things kept from nobody as it began and as it is asked now ([`ToldAct::open`]). Asked once, as the act ends.
+    pub(crate) fn tellable(&mut self, tree: &Tree, intent: Id) -> Option<(String, Id)> {
+        let t = self.told.remove(&intent)?;
+        t.open(tree, &self.kinds).then_some((t.verb, t.node))
     }
 
     /// Whether `intent`'s run, one of those the last [`Acts::ended`] gave, was cut short on its way: its approach walk
