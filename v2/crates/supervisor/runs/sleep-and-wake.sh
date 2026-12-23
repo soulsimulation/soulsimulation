@@ -11,6 +11,9 @@
 #   sleep-and-wake.sh intent   A4, the world's half: 10 asleep with nothing due, each asked to wake, until it serves
 #   sleep-and-wake.sh stopped  #6377 A3 + A4: 3 asleep; one stopped by world-stop.sh is not started by an intent,
 #                              world-start.sh starts it; an intent still wakes a sleeper; each sleep is written `asleep`
+#   sleep-and-wake.sh away     #9931: an act comes for a sleeping world while the daemon is away for 1 s: the world is
+#                              started once it is back; one stopped by world-stop.sh, asked for as often, never is
+#                              (needs release/examples/held_act, gatewayd's)
 #   sleep-and-wake.sh arm      A3 reboot, first half: 100 asleep, due 180 s on; then reboot the machine
 #   sleep-and-wake.sh check    A3 reboot, second half: waits for the due times and reports
 #
@@ -152,6 +155,34 @@ case "${1:-}" in
       [ "${answer##*: }" = no\ not-asleep ] && [ $((after - starts)) = 0 ] && [ "$procs" = 0 ] && [ "$listed" = 0 ] && [ "$woke" = 1 ] && [ "$started" = 1 ] || exit 1
     done
     ;;
+  away)
+    # #9931: the daemon is away as the first act comes for each world, so the first request is heard by nobody. The
+    # gateway's half is its own code (gatewayd's example `held_act`).
+    N=2
+    OPS=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../tools/ops" && pwd)
+    count() { grep -c " $1" "$O1_ROOT/health/$2.log"; }
+    for rep in $(seq "$O1_REPEATS"); do
+      arm $(( $(now_us) + 3600000000 )) 10000
+      stopped=$(name 0) asleep=$(name 1)
+      # A start of a world still going down waits up to 20 s (#5487): not what this measures.
+      sleep 21
+      WORLDS_ROOT=$O1_ROOT bash "$OPS/world-stop.sh" "$stopped" > /dev/null
+      starts=$(count start "$stopped") before=$(count ready "$asleep")
+      systemctl stop souls-alarms.service
+      for w in "$stopped" "$asleep"; do "$O1_BIN/release/examples/held_act" "$O1_ROOT/alarms.sock" "$w" 50 & done
+      sleep 1
+      systemctl start souls-alarms.service
+      t0=$(( $(now_us) / 1000 ))
+      until [ "$(count ready "$asleep")" -gt "$before" ] || [ $(( $(now_us) / 1000 - t0 )) -gt 10000 ]; do sleep 0.05; done
+      took=$(( $(now_us) / 1000 - t0 )) woke=$(( $(count ready "$asleep") - before ))
+      # Until both have asked again after an answer (30 to 45 s on): the agent is still there.
+      wait
+      after=$(( $(count start "$stopped") - starts ))
+      printf '| away %d | the daemon away 1 s as the act came | asleep: started %d, serving %d ms after it was back | stopped: started %d |\n' \
+        "$rep" "$woke" "$took" "$after"
+      [ "$woke" = 1 ] && [ "$took" -lt 5000 ] && [ "$after" = 0 ] || exit 1
+    done
+    ;;
   arm)
     arm $(( $(now_us) + 180000000 )) 10000
     echo "armed: 100 asleep, due 180 s on; reboot the machine now, then run: $0 check"
@@ -160,7 +191,7 @@ case "${1:-}" in
     report "after reboot" fired
     ;;
   *)
-    echo "usage: $0 quiet|burst|kill|intent|stopped|arm|check" >&2
+    echo "usage: $0 quiet|burst|kill|intent|stopped|away|arm|check" >&2
     exit 2
     ;;
 esac
