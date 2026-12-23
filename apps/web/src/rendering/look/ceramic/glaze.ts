@@ -72,7 +72,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	cColour *= 1.0 + 0.14 * smoothstep( 0.15, 0.5, cStand );                                            // thin and pale, then stained, then gone
 	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.45 * cThin );
 	// crackle: a wide net where the glaze is thin, finer cracks between where it is thick
-	float cNet = mix( 0.62, 0.0, smoothstep( 0.24, 0.62, cThick + 0.25 * ( cSlow.y - 0.5 ) ) ), cHair = 1.0 - smoothstep( 0.6, 1.5, cPixel / uCeramicMore.z );
+	float cNet = mix( 0.62, 0.0, smoothstep( 0.24, 0.62, cThick + 0.30 * cRun + 0.25 * ( cSlow.y - 0.5 ) ) ), cHair = 1.0 - smoothstep( 0.6, 1.5, cPixel / uCeramicMore.z );
 	float cLine = saturate( ( cMarks.x - cNet ) / ( 1.0 - cNet ) ) * cHair * uCeramicWear.z;
 	cColour *= mix( vec3( 1.0 ), uCeramicStain * 1.1, 0.8 * cLine );
 	cColour = mix( cColour, uCeramicIron, 0.85 * cSpeck * uCeramicWear.w );
