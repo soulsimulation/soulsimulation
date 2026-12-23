@@ -5037,7 +5037,11 @@ fn serve(args: &[String]) -> R<()> {
     let classes: Vec<_> = catalogue.classes().collect();
     let facts = dir.join("facts.json");
     let mut kinds = Vec::new();
-    let read = crate::missing_entries::put_back(&dir);
+    let mut read = crate::missing_entries::put_back(&dir);
+    // #10024: before a fork's entries are read and its support is checked, one that was changed is put back by its hash.
+    if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
+        read = supervisor::deploy::entries_digest(&dir.join("entries"));
+    }
     if dir.join("entries").is_dir() {
         entries(&dir.join("entries"), &mut kinds)?;
     }
