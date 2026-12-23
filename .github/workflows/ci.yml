@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           export CARGO_TARGET_DIR="$RUNNER_TEMP/t"
           case "$RUN" in
-            named) cargo test -p worldd --locked --test edit_served named_things -- --nocapture --test-threads 1 2>&1 | tail -150 ;;
+            named) cargo test -p worldd --locked --test edit_served a_thing_named_is_taken -- --nocapture --test-threads 1 2>&1 | tail -150 ;;
             lib) cargo test -p sim --locked 2>&1 | grep -v "\.\.\. ok$" | tail -60; cargo test -p worldd --lib --locked 2>&1 | grep -v "\.\.\. ok$" | tail -80 ;;
             acts) cargo test -p worldd --locked --test acts 2>&1 | grep -v "\.\.\. ok$" | tail -80 ;;
             lint) cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tail -60 ;;
