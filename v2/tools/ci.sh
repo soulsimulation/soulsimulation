@@ -94,7 +94,7 @@ step no-dead-paths node tools/ci/no-dead-paths.mjs
 # runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the worldd leg with no edit
 # here) and the doc tests. A file moves to a list by its time in the worldd job's log (`finished in`).
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
-WORLDD_SLOW=(setdown walk_to_moved_thing moved_places stage_restart landing_stranger walk_map)
+WORLDD_SLOW=(setdown stage_restart moved_places landing_stranger walk_to_moved_thing walk_map)
 # The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
 # (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
 # in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
@@ -104,11 +104,13 @@ tests_rest() {
   step tests cargo test --workspace --exclude sim --exclude worldd --locked --all-targets
 }
 tests_sim() { step tests-sim cargo test -p sim --locked; }
-# worldd's served tests wait on the wall clock far more than they compute (#9490: carry_served took 681 s with 18% of one
-# core busy), so a file runs WORLDD_THREADS tests at a time, whatever the cores, and side_by_side runs WORLDD_FILES files
-# at a time, each in its own `cargo test` once all are built. A file's output (kept in target/side-by-side) is printed
-# whole as it ends. Every file runs, also after one failed; one failure fails the step.
-WORLDD_THREADS=${RUST_TEST_THREADS:-16} WORLDD_FILES=8
+# worldd's served tests wait on the wall clock far more than they compute (#9490: with optimised crates carry_served took
+# 681 s with 18% of one core busy), so a file runs WORLDD_THREADS tests at a time, whatever the cores, and side_by_side
+# runs WORLDD_FILES files at a time, in the order given (the longest first), each in its own `cargo test` once all are
+# built. No more than that: 96 worlds started at once loaded for 15 s each, and the watchdog ended six. A file's output
+# (kept in target/side-by-side) is printed whole as it ends. Every file runs, also after one failed; one failure fails
+# the step.
+WORLDD_THREADS=${RUST_TEST_THREADS:-8} WORLDD_FILES=4
 side_by_side() {
   local out=${CARGO_TARGET_DIR:-target}/side-by-side f
   mkdir -p "$out"

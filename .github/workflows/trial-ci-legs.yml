@@ -14,9 +14,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # o1: every crate optimised; pkg: only replica, sim and the crates.io packages
-        leg: [worldd-slow, worldd-long, worldd-edit-0, worldd, rust, client]
-        v: [o1, pkg]
+        # the change as it is, repeated; f3: three files at a time; o1: every crate optimised
+        include:
+          - { leg: worldd-slow, v: a }
+          - { leg: worldd-slow, v: b }
+          - { leg: worldd-slow, v: c }
+          - { leg: worldd-slow, v: f3 }
+          - { leg: worldd-slow, v: o1 }
+          - { leg: worldd-long, v: a }
+          - { leg: worldd-long, v: b }
+          - { leg: worldd-edit-0, v: a }
+          - { leg: worldd-edit-1, v: a }
+          - { leg: worldd, v: a }
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -58,7 +67,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/timed"
           case "$LEG" in worldd*) export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$RUNNER_TEMP/timed;; esac
           case "$V" in *o1*) export CARGO_PROFILE_DEV_OPT_LEVEL=1;; esac
-          if [ "$V" = pkg ]; then printf '\n[profile.dev.package."*"]\nopt-level = 1\n[profile.dev.package.replica]\nopt-level = 1\n[profile.dev.package.sim]\nopt-level = 1\n' >> v2/Cargo.toml; fi
+          if [ "$V" = f3 ]; then sed -i "s/WORLDD_FILES=4/WORLDD_FILES=3/" v2/tools/ci.sh; fi
           bash v2/tools/ci.sh "$LEG"
       - if: always()
         run: df -h /; du -sh v2/target || true
