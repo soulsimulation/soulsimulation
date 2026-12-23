@@ -1,3 +1,58 @@
 // #9591: the sky and the ground light the scene.
-// Fields with neutral defaults go here; this file also registers the feature (../registry.ts) or imports the file that does.
-export const environment = {};
+import type * as THREE from 'three';
+import type { SkyDome } from '../../../atmosphere/sky.ts';
+import { registerLookFrame, registerLookPatch } from '../registry.ts';
+import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
+import { readSky, skyColours } from '../environment/sky-colours.ts';
+import { SkyLight } from '../environment/sky-light.ts';
+
+export const environment = {
+  /** Light the scene from the page's own sky and ground. */
+  on: false,
+  /** Strength of all of it. */
+  strength: 1,
+  /** What is left of the page's hemisphere light meanwhile. */
+  hemi: 0.12,
+  /** The sky's light, times the drawn sky. */
+  sky: 1,
+  /** How much of the drawn sky's colour its light keeps: 1 all, 0 grey of the same brightness. */
+  skyHue: 1,
+  /** The night sky's light, times the drawn night sky. */
+  nightSky: 1,
+  /** Colour of the ground, as it throws light back up. */
+  ground: '#5b5040',
+  /** How much of that light gets through, where nothing knows yet which places see the ground (#9608). */
+  bounce: 0.62,
+  /** Anisotropic filtering of colour textures; 0 leaves them as they are. */
+  anisotropy: 0,
+};
+
+type Lit = { map: SkyLight; environment: THREE.Texture | null; intensity: number };
+const lit = new WeakMap<THREE.Scene, Lit>(), colours = skyColours();
+
+registerLookFrame({
+  id: 'environment', order: -50,
+  start: ({ scene, light, renderer }) => () => { off(scene, light); queueMicrotask(() => applyAnisotropy(renderer)); },   // after the materials gave theirs back
+  frame: ({ renderer, scene, light, record: { environment: k }, daylight, changed, shot }) => {
+    applyAnisotropy(renderer);
+    if (!k.on) { off(scene, light); return; }
+    let mine = lit.get(scene); const first = !mine;
+    if (!mine) lit.set(scene, mine = { map: new SkyLight(renderer), environment: scene.environment, intensity: scene.environmentIntensity });
+    light.setSkyShare(k.hemi);
+    const dome = (scene.userData.skyNow as (() => SkyDome['uniforms'] | null) | undefined)?.() ?? null;
+    mine.map.update(renderer, readSky({ dome, background: scene.background as THREE.Color, sun: light.sun, daylight: daylight ?? 1 }, k, colours), first || changed || shot);
+    scene.environment = mine.map.texture; scene.environmentIntensity = k.strength;
+  },
+});
+function off(scene: THREE.Scene, light: { setSkyShare(k: number): void }) {
+  const mine = lit.get(scene); if (!mine) return;
+  lit.delete(scene); light.setSkyShare(1);
+  scene.environment = mine.environment; scene.environmentIntensity = mine.intensity;
+  mine.map.dispose();
+}
+
+registerLookPatch({
+  id: 'anisotropy', order: 0,
+  applies: (_material, _object, { environment: k }) => k.anisotropy > 1,
+  enter: (material, _object, { record }) => raiseAnisotropy(material, record.environment.anisotropy),
+});
