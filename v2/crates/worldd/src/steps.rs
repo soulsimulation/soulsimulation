@@ -1478,6 +1478,12 @@ impl Engine {
             .collect()
     }
 
+    /// An act of its Soul's own ends a step clear ([`StepClear`]), a held dance too, since the step's walk would end the
+    /// act or go on after it. `acts`: whether a body's Soul has one begun.
+    pub fn step_clears_give_way(&mut self, acts: impl Fn(Id) -> bool) {
+        self.step_clears.retain(|&id, _| !acts(id));
+    }
+
     /// #9201: the places of the Souls stepping clear ([`StepClear`]), added to the build's place walks, each under
     /// its join. One whose Soul's body does anything else is dropped.
     fn step_clear_places(
@@ -1564,11 +1570,8 @@ impl Engine {
         todo: &mut Vec<Place>,
         joins: &mut BTreeMap<(Id, Id), Id>,
         busy: impl Fn(Id, Id) -> bool,
-        acts: impl Fn(Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
-        // An act of its Soul's own ends a step clear, a held dance too: the step's walk would end the act.
-        self.step_clears.retain(|&id, _| !acts(id));
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities

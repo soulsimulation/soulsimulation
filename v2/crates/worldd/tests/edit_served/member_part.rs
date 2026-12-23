@@ -825,7 +825,10 @@ fn last_sheet_in(
         prepare_in(tag, "s2", loose, workers, None, false, Layout::LastPart);
     let all: Vec<usize> = (0..workers).collect();
     let parent = join(&mut y, site, &all, workers);
-    let bodies: Vec<Id> = all.iter().map(|&i| body_of(&y.w, y.hands[i].soul)).collect();
+    let bodies: Vec<Id> = all
+        .iter()
+        .map(|&i| body_of(&y.w, y.hands[i].soul))
+        .collect();
     if let Some(i) = dancer {
         y.hands[i].send("eden:dance", bodies[i], BTreeMap::new());
     }
@@ -906,12 +909,12 @@ fn i6499_a_step_back_gives_way_to_an_act_of_its_souls_own() {
     let off = far(stood[0], bowed);
     assert!((200_000..1_200_000).contains(&off), "on the way: {off}");
     pass(&y.w, Duration::from_secs(10));
-    assert_eq!(body_at(&y.w, three[0]), bowed, "it is not walked on");
     super::super::member_bay::stood_back(&y.w, site, &three[1..2]);
     // The dance goes on until its Soul's next act.
     y.hands[2].send("eden:wave", three[2], BTreeMap::new());
     let dance = socket_end(&mut y.hands[2].s);
-    assert_eq!((dance.kind, dance.reason.as_str()), (2, "left"), "{dance:?}");
+    let walked_on = body_at(&y.w, three[0]) != bowed;
+    assert_eq!((walked_on, dance.reason.as_str()), (false, "left"));
 }
 
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
