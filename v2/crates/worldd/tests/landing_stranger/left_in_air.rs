@@ -58,14 +58,19 @@ fn hangs(tag: &str) -> (Case, Vec3, Vec3) {
 
 /// The world's creator moves the crate to `to`, resting on the ground by its record, as the creator's client writes it.
 fn creator_moves(c: &Case, creator: Id, sequence: u64, to: Vec3) {
+    creator_puts(c, creator, sequence, "crate", to);
+}
+
+/// As [`creator_moves`], the thing `name`.
+fn creator_puts(c: &Case, creator: Id, sequence: u64, name: &str, to: Vec3) {
     use replica::edit::{Op, Ref, Spot, wire};
     let (copy, _) = served_copy(&c.w);
     let t = copy.tree();
-    let at = (t.handle(c.nodes["crate"]).and_then(|h| t.node(h)))
+    let at = (t.handle(c.nodes[name]).and_then(|h| t.node(h)))
         .and_then(|n| n.place())
         .unwrap();
     let op = Op::Move {
-        node: Ref::Node(c.nodes["crate"]),
+        node: Ref::Node(c.nodes[name]),
         at: Spot {
             slot: None,
             position: to,
@@ -95,12 +100,17 @@ fn creator_moves(c: &Case, creator: Id, sequence: u64, to: Vec3) {
     s.write_all(&bytes).unwrap();
     let got = socket_end(&mut s);
     assert_eq!(got.kind, 1, "the creator's move: {got:?}");
-    let now = where_is(&c.w, c.nodes["crate"]);
+    let now = where_is(&c.w, c.nodes[name]);
     assert_eq!(now, (Some(c.w.ground), None, to));
 }
 
 /// Names `creator` in the world's own file and starts it again.
 fn with_a_creator(c: &mut Case) -> Id {
+    with_a_creator_and(c, &[])
+}
+
+/// As [`with_a_creator`], `envs` set for the run.
+fn with_a_creator_and(c: &mut Case, envs: &[(&str, &str)]) -> Id {
     let creator = Id::new(Scope([0xc7; 16]), 1).unwrap();
     let path = c.w.dir.join("world.json");
     let text = std::fs::read_to_string(&path).unwrap();
@@ -109,7 +119,7 @@ fn with_a_creator(c: &mut Case) -> Id {
     let named = format!("{fields}, \"creator\": \"{name}-{}\"}}", creator.counter());
     c.process.take();
     std::fs::write(path, named).unwrap();
-    restart_with(c, &[]);
+    restart_with(c, envs);
     creator
 }
 
@@ -198,4 +208,197 @@ fn i9493_a_load_left_in_the_air_can_be_taken_up_again() {
     assert_eq!(parent, Some(crew), "it is in the crew's hands");
     says_in_the_air(&c, 0);
     assert_eq!(left_there(&c), Some(Value::Array(Vec::new())));
+}
+
+/// `text`'s world with a crate more for each of `more`, lying there.
+fn with_crates(text: &str, more: &[(String, Vec3)]) -> String {
+    let mut f = json::parse(text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let (_, json::Value::Arr(things)) = top.iter_mut().find(|(k, _)| k == "things").unwrap() else {
+        panic!("things")
+    };
+    let id = |t: &json::Value| t.get("id").and_then(json::Value::str).map(str::to_owned);
+    let first = things.iter().find(|t| id(t).as_deref() == Some("crate"));
+    let json::Value::Obj(first) = first.unwrap().clone() else {
+        panic!("the crate")
+    };
+    let num = |n: i64| json::Value::Int(i128::from(n));
+    for (name, at) in more {
+        let row = first.iter().map(|(k, v)| {
+            let v = match k.as_str() {
+                "id" | "name" => json::Value::s(name),
+                "pose" => json::Value::Arr([at.x / 1000, 0, at.z / 1000, 0].map(num).to_vec()),
+                _ => v.clone(),
+            };
+            (k.clone(), v)
+        });
+        things.push(json::Value::Obj(row.collect()));
+    }
+    f.to_json()
+}
+
+/// Appends to the stopped world's log that each of `loads` was let go in the air just now with nobody left at it, so
+/// far above where it lies and turned so, as the engine writes it (field 167).
+fn left_hanging(c: &mut Case, loads: &[(&str, i64, replica::pose::Quat)]) {
+    use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::pose::{Frame, Pose};
+    c.process.take();
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    let parts = logged(&c.w);
+    let at = (parts.iter().flat_map(|p| p.effects.iter()))
+        .map(|e| e.envelope.at)
+        .max()
+        .unwrap();
+    let on = Frame {
+        node: c.w.ground,
+        slot: None,
+    };
+    let rows = loads.iter().zip(copy.version()..);
+    let effects = rows.map(|((name, up, turn), sequence)| {
+        let node = c.nodes[*name];
+        let n = t.node(t.handle(node).unwrap()).unwrap();
+        let lies = n.place().unwrap();
+        let pose = Pose {
+            frame: on,
+            position: Vec3::new(lies.position.x, lies.position.y + up, lies.position.z),
+            orientation: *turn,
+            support: lies.support,
+        };
+        let since = Value::Uint(u64::try_from(at).unwrap());
+        let said = Change::Set {
+            node,
+            field: 167,
+            to: Value::Array(vec![pose.to_value(), since]),
+            by: None,
+        };
+        let raised = Change::Reparent {
+            node,
+            from: on,
+            pose,
+        };
+        Effect {
+            envelope: Envelope {
+                sequence,
+                at,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: n.audience(),
+                node,
+            },
+            body: Body::Changes(
+                [raised, said]
+                    .map(|change| ChangeRec {
+                        change,
+                        rest: Rest::new(),
+                    })
+                    .into(),
+            ),
+            events: None,
+            rest: Rest::new(),
+        }
+    });
+    let effects = effects.collect();
+    let part = Part::of_effects(copy.header().hash().to_bytes().to_vec(), effects).unwrap();
+    let store = sim::log::FileStore::open(&c.w.dir.join("log")).unwrap();
+    let (mut log, _) = sim::log::Log::open(store, 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+}
+
+/// #9493: found again after a restart, the load hangs while somebody stands under it, and once nobody does it comes down
+/// by itself: nobody holds it, it is counted no more, its node no longer says so, and a restart leaves it lying.
+#[test]
+fn i9493_a_load_left_in_the_air_comes_down_after_a_restart_once_nobody_is_under_it() {
+    let (mut c, at, stood) = hangs("in-air-down");
+    restart_with(&mut c, &[]);
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(
+        where_is(&c.w, c.nodes["crate"]),
+        (Some(c.w.ground), None, at),
+        "it stays up over somebody"
+    );
+    assert_eq!(c.at(2), stood);
+    c.walk(2, Vec3::new(stood.x, 0, stood.z + 1_600_000));
+    let out = c.at(2);
+    comes_down(&c, "crate", 20);
+    says_in_the_air(&c, 0);
+    assert_eq!(left_there(&c), Some(Value::Array(Vec::new())));
+    let lies = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(c.at(2), out, "nobody was moved");
+    restart_with(&mut c, &[]);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(where_is(&c.w, c.nodes["crate"]), lies);
+    assert_eq!(in_the_air(&c), Some(0));
+}
+
+/// The search for a place takes long: the world goes on meanwhile. What a creator puts under the load in that time is
+/// seen before it comes down: it lies on that or beside it, never in it.
+#[test]
+fn i9493_what_is_put_under_a_load_in_the_air_while_its_place_is_looked_for_is_seen() {
+    let slab = ("slab", p(4 * M, 8 * M), [400, 500], 300);
+    let mut c = Case::new_with("in-air-slab", |d, text| with_boxes(d, text, &[slab]));
+    let under = where_is(&c.w, c.nodes["crate"]).2;
+    left_hanging(&mut c, &[("crate", 900_000, replica::pose::Quat::IDENTITY)]);
+    let creator = with_a_creator_and(&mut c, &[("WORLDD_TEST_SEARCH_MS", "8000")]);
+    says_in_the_air(&c, 1);
+    std::thread::sleep(Duration::from_secs(2));
+    creator_puts(&c, creator, 1, "slab", Vec3::new(under.x, 0, under.z));
+    let asked = Instant::now();
+    c.walk(0, p(-6 * M, 6 * M));
+    assert!(
+        asked.elapsed() < Duration::from_secs(5),
+        "a walk of a metre took {:?}",
+        asked.elapsed()
+    );
+    assert_eq!(in_the_air(&c), Some(1), "its place is still looked for");
+    let end = Instant::now() + Duration::from_secs(40);
+    while in_the_air(&c) != Some(0) {
+        assert!(Instant::now() < end, "it stays up");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let (_, _, lies) = where_is(&c.w, c.nodes["crate"]);
+    let (dx, dz) = ((lies.x - under.x).abs(), (lies.z - under.z).abs());
+    assert!(
+        (lies.y - under.y - 300_000).abs() <= 1_000
+            || ((lies.y - under.y).abs() <= 1_000 && (dx >= 700_000 || dz >= 1_500_000)),
+        "on the slab or beside it: {lies:?}, the slab at {under:?}"
+    );
+}
+
+/// One load's search never comes back: the world goes on, and the next load is brought down all the same.
+#[test]
+fn i9493_a_search_that_never_comes_back_keeps_no_other_load_up() {
+    let second = ("second".to_owned(), p(6 * M, 8 * M));
+    let mut c = Case::new_with("in-air-lost", |_, text| with_crates(&text, &[second]));
+    let level = replica::pose::Quat::IDENTITY;
+    left_hanging(&mut c, &[("crate", 900_000, level), ("second", 900_000, level)]);
+    let never = format!("600000@{}", replica::world_model::show(c.nodes["crate"]));
+    restart_with(&mut c, &[("WORLDD_TEST_SEARCH_MS", &never)]);
+    says_in_the_air(&c, 2);
+    comes_down(&c, "second", 40);
+    c.walk(0, p(-6 * M, 6 * M));
+    let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert!(at.y > 800_000, "its own place was never found: {at:?}");
+    says_in_the_air(&c, 1);
+}
+
+/// A load that leans is counted and named as one that needs a crew, and nothing moves it.
+#[test]
+fn i9493_a_leaning_load_left_in_the_air_is_counted_and_stays() {
+    let mut c = Case::new("in-air-leans");
+    // 20 degrees about its long side.
+    let [w, _, half, _] = replica::pose::Quat::from_yaw_mdeg(20_000).unwrap().parts();
+    let turn = replica::pose::Quat::new(w, 0, 0, half).unwrap();
+    left_hanging(&mut c, &[("crate", 900_000, turn)]);
+    restart_with(&mut c, &[]);
+    says_in_the_air(&c, 1);
+    let at = where_is(&c.w, c.nodes["crate"]);
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(in_the_air_of(&c, "leaning_needs_crew"), Some(1));
+    assert_eq!(in_the_air_of(&c, "not_looked_yet"), Some(0));
+    assert_eq!(where_is(&c.w, c.nodes["crate"]), at);
 }
