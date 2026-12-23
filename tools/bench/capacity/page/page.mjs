@@ -15,11 +15,12 @@
 // At --profile-at Souls the first repeat also takes a processor profile of 10 s, by source file and function.
 // The renderer is recorded; a software renderer ends the run, since its times say nothing.
 //
-//   node tools/bench/capacity/page/page.mjs [--souls 12,50,200,500] [--tiers desktop,laptop,phone] [--cameras free,live]
+//   node tools/bench/capacity/page/page.mjs [--souls 12,50,200,500] [--tiers desktop,laptop,phone] [--cameras free,live,follow]
 //        [--repeats 2] [--measure-sec 30] [--warm-sec 15] [--radius 30] [--profile-at 12,50,200,500] [--out <dir>]
 //        [--ab 'before=;after=x=1'] [--browser-cpus 0-7] [--hour 12:00] [--gather-sec 900] [--allow-software]
 // Needs what old-page.mjs needs (a built apps/web, `pnpm build:viewer`, caddy, the engine's release programs or V2_BIN).
 // --ab: every arm once per variant (its query added to the page's address), in ABBA order over the repeats.
+// follow: the page opened on one Soul's own link, the last of the list; it needs another camera before it in --cameras.
 // --hour: the picture's time of day (lamps cost at night). --browser-cpus (Linux): the browser's own cores; run the whole command under `taskset` for the world's.
 // Writes <out>/{results.json, REPORT.md}, a picture per arm and the profiles. Loopback only, never a live world.
 import { execFileSync } from 'node:child_process';
@@ -109,12 +110,24 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null };
+  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
   const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([P.draws, P.tris]); } P.draws = 0; P.tris = 0;
     if (P.moved === null) for (const r of window.__soulsEntity?.residents?.() ?? []) { const a = first.get(r.id); if (!a) first.set(r.id, r.p); else if (Math.hypot(r.p[0] - a[0], r.p[2] - a[2]) > 0.25) { P.moved = t; break; } }
+    if (t - P.looked > 200) { P.looked = t; stands(performance.now()); }
     requestAnimationFrame(tick); };
+  // a body not built yet stands as a plain capsule named after it: how many there are, and when the followed Soul has none
+  const stands = (now) => {
+    const w = window.__soulsEntity, plain = (g) => g.isGroup && g.children.length > 0 && g.children[0].geometry?.type === 'CapsuleGeometry' && !!g.children[0].name;
+    P.group ??= w?.scene?.children.find(plain) ?? null;
+    const n = P.group?.children.length ?? 0, last = P.plain.at(-1);
+    if (last ? last[1] !== n : n > 0) P.plain.push([now, n]);
+    const eye = w?.camera?.position;   // the last moment one stood within 15 m of the camera
+    if (eye && P.group?.children.some((c) => Math.hypot(c.position.x - eye.x, c.position.y - eye.y, c.position.z - eye.z) < 15)) P.near = now;
+    const id = location.hash.startsWith('#soul/') ? decodeURIComponent(location.hash.slice(6)) : null;
+    if (id && P.followed === null && performance.getEntriesByName('sim:card-done').length) { const r = w?.residents?.().find((x) => x.id === id); if (r && !P.group?.children.some((c) => c.name === r.body)) P.followed = now; }
+  };
   requestAnimationFrame(tick);
   const W = window.Worker; window.Worker = class extends W { constructor(...a) { super(...a); this.addEventListener('message', (e) => { if (P.on && e.data?.t === 'part') P.parts.push(performance.now()); }); } };
   const p = WebGL2RenderingContext.prototype, wrap = (o, name, f) => { const orig = o[name]; if (orig) o[name] = function (...a) { f(a); return orig.apply(this, a); }; };
@@ -176,12 +189,16 @@ async function arm(browser, url, tier, { shot, profile }) {
       const P = window.__pageBench, to = performance.now(), w = window.__soulsEntity, s = w?.stats?.() ?? {}, all = w?.residents?.() ?? []; P.on = false;
       const cam = w?.camera, V = cam?.position?.constructor, inView = V ? all.filter((r) => { const v = new V(r.p[0], r.p[1] + 1, r.p[2]).project(cam); return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1; }).length : null;
       return { frames: P.frames, perFrame: P.perFrame, parts: P.parts, secs: (to - P.from) / 1000, long: P.long.filter(([a]) => a >= P.from && a < to).map(([, x]) => x), moved: P.moved, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
-        geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, inView, camera: document.querySelector('canvas[data-camera-mode]')?.dataset.cameraMode ?? null };
+        geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, lastSoul: all.at(-1)?.id ?? null, inView, camera: document.querySelector('canvas[data-camera-mode]')?.dataset.cameraMode ?? null };
     });
     measuring = false;
     const row = { marks: await marks(), arrivedS: +arrivedS.toFixed(1), firstMoveS: d.moved === null ? null : +(d.moved / 1000).toFixed(1), frame: frameStats(d.frames, d.parts), long: { perMinute: d.long.length * 60 / d.secs, msPerS: d.long.reduce((a, b) => a + b, 0) / d.secs, worst: Math.round(Math.max(0, ...d.long)) },
-      draws: { p50: quantile(d.perFrame.map(([n]) => n), 0.5), trisK: (quantile(d.perFrame.map(([, t]) => t), 0.5) ?? 0) / 1000 }, heapMb: d.heapMb, geometries: d.geometries, textures: d.textures, readKbS: read / 1024 / d.secs, soulsInPage: d.souls, inView: d.inView, cameraMode: d.camera, errors: errors.slice(0, 5) };
+      draws: { p50: quantile(d.perFrame.map(([n]) => n), 0.5), trisK: (quantile(d.perFrame.map(([, t]) => t), 0.5) ?? 0) / 1000 }, heapMb: d.heapMb, geometries: d.geometries, textures: d.textures, readKbS: read / 1024 / d.secs, soulsInPage: d.souls, lastSoul: d.lastSoul, inView: d.inView, cameraMode: d.camera, errors: errors.slice(0, 5) };
     if (shot) await page.screenshot({ path: shot }).catch(() => {});
+    // the plain figures: until the last one is a body, at most two minutes more
+    await page.waitForFunction(() => !window.__pageBench.plain.length || window.__pageBench.plain.at(-1)[1] === 0, null, { timeout: 120_000, polling: 250 }).catch(() => {});
+    const st = await page.evaluate(() => { const P = window.__pageBench; return { plain: P.plain, followed: P.followed, near: P.near }; }), card = row.marks?.find(([n]) => n === 'card-done')?.[1] ?? null, after = (ms) => ms === null || card === null ? null : +Math.max(0, ms / 1000 - card).toFixed(1);
+    Object.assign(row, { cardS: card, plainMost: Math.max(0, ...st.plain.map(([, n]) => n)), plainLeft: st.plain.at(-1)?.[1] ?? 0, plainGoneAfterCardS: !st.plain.length ? 0 : st.plain.at(-1)[1] ? null : after(st.plain.at(-1)[0]), followedAfterCardS: after(st.followed), nearAfterCardS: st.near === null ? 0 : after(st.near) });
     if (profile) {
       const p = await profiled(10_000);
       writeFileSync(profile, JSON.stringify(p));
@@ -240,13 +257,15 @@ try {
     await sleep(10_000);
     log(`walks: ${JSON.stringify(walk.counts)}`);
     if (walk.counts.signedIn < souls) throw new Error(`${walk.counts.signedIn} of ${souls} Souls signed in`);
-    const free = 'eye=0,16,36&at=0,0,0', never = new Map(); // per variant, the least slowed page that did not arrive: a page slowed as much or more is not waited for again
+    const free = 'eye=0,16,36&at=0,0,0', never = new Map(); let someone = null; // per variant, the least slowed page that did not arrive: a page slowed as much or more is not waited for again
     for (let repeat = 1; repeat <= REPEATS; repeat++) for (const tier of TIERS) for (const camera of CAMERAS) for (const v of repeat % 2 ? VARIANTS : [...VARIANTS].reverse()) {
-      const q = [`hour=${o.hour}`, TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1), card = cardUse();
+      const q = [`hour=${o.hour}`, TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), link = camera === 'follow' ? `#soul/${encodeURIComponent(someone ?? '')}` : '', name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1), card = cardUse();
       let row;
-      if (never.get(v.name) <= TIER[tier].slow) row = { error: `not waited for again: at this size a page slowed ${never.get(v.name)} times did not arrive in 300 s` };
-      else try { row = await arm(browser, `${page.page}${q ? `?${q}` : ''}`, tier, { shot: repeat === 1 ? join(OUT, `${name}.png`) : null, profile: repeat === 1 && PROFILE_AT.has(souls) && tier !== 'desktop' ? join(OUT, `${name}.cpuprofile`) : null }); }
+      if (camera === 'follow' && !someone) row = { error: 'no Soul to follow: no arm before this one saw any' };
+      else if (never.get(v.name) <= TIER[tier].slow) row = { error: `not waited for again: at this size a page slowed ${never.get(v.name)} times did not arrive in 300 s` };
+      else try { row = await arm(browser, `${page.page}${q ? `?${q}` : ''}${link}`, tier, { shot: repeat === 1 ? join(OUT, `${name}.png`) : null, profile: repeat === 1 && PROFILE_AT.has(souls) && tier !== 'desktop' ? join(OUT, `${name}.cpuprofile`) : null }); }
       catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 600) }; if (/did not arrive/.test(row.error)) never.set(v.name, Math.min(never.get(v.name) ?? Infinity, TIER[tier].slow)); }
+      someone = row.lastSoul ?? someone;
       res.rows.push({ souls, tier, camera, variant: v.name, repeat, load, card, ...row });
       log(`${name} r${repeat}: ${row.error ?? `p50 ${row.frame.p50} p95 ${row.frame.p95} worst ${row.frame.worst} ms, ${row.inView} in view of ${row.soulsInPage}, ${row.cameraMode}, load ${load}, card ${card ?? '-'} %`}`);
       save();

@@ -87,6 +87,17 @@ struct State {
     out: Option<mpsc::UnboundedSender<Vec<u8>>>,
 }
 
+impl State {
+    /// Takes a subscription off, and tells the world to end it: one let go here only is served there for good (#8107).
+    fn end(&mut self, n: u64) {
+        if self.subs.remove(&n).is_some()
+            && let Some(out) = &self.out
+        {
+            let _ = out.send(encode(&Value::Map([(1, Value::Uint(n))].into())).unwrap_or_default());
+        }
+    }
+}
+
 impl Views {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -152,12 +163,7 @@ impl Views {
 
     /// Ends a subscription.
     pub fn end(&self, n: u64) {
-        let mut s = self.state();
-        if s.subs.remove(&n).is_some()
-            && let Some(out) = &s.out
-        {
-            let _ = out.send(encode(&Value::Map([(1, Value::Uint(n))].into())).unwrap_or_default());
-        }
+        self.state().end(n);
     }
 
     /// Subscriptions held now.
@@ -198,13 +204,13 @@ impl Views {
         let (_, tx, behind, most, whose) = s.subs.get(&n)?;
         let whose = *whose;
         if bytes.len() > *most {
-            s.subs.remove(&n);
+            s.end(n);
             return Some(whose);
         }
         match tx.try_send(bytes) {
             Ok(()) => None,
             Err(mpsc::error::TrySendError::Closed(_)) => {
-                s.subs.remove(&n);
+                s.end(n);
                 None
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -212,7 +218,7 @@ impl Views {
                 if let Some(b) = behind {
                     b.notify_one();
                 }
-                s.subs.remove(&n);
+                s.end(n);
                 Some(whose)
             }
         }
@@ -256,5 +262,60 @@ pub async fn run(gw: Arc<Gateway>, path: PathBuf) {
         }
         gw.views.disconnected();
         writer.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers of the subscriptions the world was told to end, from the frames sent it so far.
+    fn ended(sent: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Vec<u64> {
+        let mut ns = Vec::new();
+        while let Ok(frame) = sent.try_recv() {
+            let Ok(Value::Map(m)) = decode(&frame).map(|d| d.value) else {
+                panic!("a frame to the world")
+            };
+            if let (Some(Value::Uint(n)), None) = (m.get(&1), m.get(&2)) {
+                ns.push(*n);
+            }
+        }
+        ns
+    }
+
+    fn item(n: u64, len: usize) -> Vec<u8> {
+        encode(&Value::Map(
+            [(1, Value::Uint(n)), (2, Value::Bytes(vec![0; len]))].into(),
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn i8107_a_subscription_the_gateway_lets_go_of_is_ended_at_the_world() {
+        let views = Views::default();
+        let mut sent = views.connected();
+        // Its queue is full.
+        let (full, _rx) = views.subscribe_inbox(Value::Uint(1), &[]);
+        for _ in 0..8 {
+            assert_eq!(views.route(&item(full, 1)), None);
+        }
+        assert!(ended(&mut sent).is_empty(), "a queue with room is kept");
+        assert_eq!(views.route(&item(full, 1)), Some(A_CAPTURE));
+        assert_eq!(ended(&mut sent), [full]);
+        // An item is too long for it.
+        let (long, _rx) = views.subscribe_inbox(Value::Uint(1), &[]);
+        assert_eq!(views.route(&item(long, 17 * 1024)), Some(A_CAPTURE));
+        assert_eq!(ended(&mut sent), [long]);
+        // Its reader is gone.
+        let (gone, rx) = views.subscribe_inbox(Value::Uint(1), &[]);
+        drop(rx);
+        assert_eq!(views.route(&item(gone, 1)), None);
+        assert_eq!(ended(&mut sent), [gone]);
+        // Each is told once, though its owner ends it too.
+        for n in [full, long, gone] {
+            views.end(n);
+        }
+        assert!(ended(&mut sent).is_empty());
+        assert_eq!(views.held(), 0);
     }
 }

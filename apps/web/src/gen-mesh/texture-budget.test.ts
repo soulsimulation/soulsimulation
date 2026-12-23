@@ -205,6 +205,16 @@ test('metadata: one distinct ready program per task, no attribute second pass or
   assert.ok(tasks.closed.every(ports => ports.every(Boolean)));
 });
 
+for (const [what, wait, turns] of [['quiet: a task each', 1, 30], ['each waited 50 ms and goes on for 50 ms', 50, 6], ['never more than 100 ms at once', 900, 3]] as const)
+  test(`metadata, #8116: a task that waited its turn goes on with the next programs (${what})`, async t => {
+    const tasks = metadataTasks(t), log: number[] = [];
+    let clock = 0; t.mock.method(performance, 'now', () => clock);
+    const r = metadataRenderer(Array.from({ length: 30 }, () => ({ program: {}, isReady: () => true, getUniforms: () => { log.push(tasks.task); clock += 10; } })));
+    const work = warmReadyProgramMetadata(r, () => true);
+    for (let i = 0; i < turns; i++) { clock += wait; await tasks.flush(); for (let k = 0; k < 100; k++) await Promise.resolve(); }
+    assert.equal(log.length, 30); assert.equal(tasks.task, turns); await work;
+  });
+
 test('metadata: lack of KHR cannot turn an unconditional isReady into a synchronous native link', async t => {
   const tasks = metadataTasks(t), r = metadataRenderer([], false);
   Object.defineProperty(r.info, 'programs', { get: () => assert.fail('must not inspect or force programs without KHR') });
