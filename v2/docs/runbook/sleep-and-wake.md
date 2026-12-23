@@ -57,7 +57,9 @@ starts nothing. So a world an operator stops stays stopped while agents at its g
 `world-start.sh` starts it again. The record outlives the daemon, so a stop it did not hear would leave the line, and an
 act would start the world later (#9931): the script waits up to 10 s for a daemon that is away, and `stopped` is `ok`
 only once the record is written. If the daemon does not take it, `stop.daemon-away` stops nothing and says what to do;
-if it went away after the first word, `stop.not-final` says the world may be started again. Both end with exit 1. On a
+if it went away after the first word, `stop.not-final` says the world may be started again. A daemon that has the stop
+but cannot write it yet is `stop.not-written`: leave the daemon running, and run the script again once the store answers.
+All three end with exit 1. On a
 machine with no alarm daemon installed the unit is stopped as before. Any other script that stops a world and leaves
 its gateway up must send `stopped` too, or a wake between its stop and its start starts the world. A stale line for
 a world that is up does no harm: starting a running unit does nothing, and its next `awake` removes it.
@@ -93,6 +95,11 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   again by itself. A record of which no line can be read still ends the daemon, and the watcher tells its service as
   down. A line that names no world is left out; a world lost that way stays asleep until
   `world-start.sh <world>`.
+- **A record of which no line can be read** is put aside by hand, and the daemon, which its unit starts again and again,
+  then begins an empty one. With a folder store: `mv $WORLDS_ROOT/directory/alarms/local{,.damaged}`; with a bucket, move
+  the object `alarms/$SOULS_MACHINE` with the bucket's own tool. The daemon then knows of no sleeping world, so start each
+  one that `supervisor health` calls `asleep` with `world-start.sh <world>`, a few at a time, but for those you stopped on
+  purpose. Each sleeps again by itself.
 - **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
   world's quiet spell, and only once that due change has committed.
