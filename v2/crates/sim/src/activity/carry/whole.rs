@@ -252,9 +252,10 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
             .collect();
         about.extend(over);
         for k in kept.children.values_mut() {
-            let fill = k.fill;
+            // Such a sheet asked about nothing if it was no floor when it was read.
+            let sheet = k.lies.then_some(k.fill);
             for l in k.lowest.iter_mut().filter(|l| l.about) {
-                let mut within = [Some(fill), l.asked].into_iter().flatten();
+                let mut within = [sheet, l.asked].into_iter().flatten();
                 if everywhere || within.any(|b| about.iter().any(|a| meets(*a, b))) {
                     l.boxes = None;
                 }
