@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ['6824', '8095', 'others']
+        what: ['8095']
     steps:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { version: 10.27.0 }
@@ -24,7 +24,7 @@ jobs:
         env:
           WHAT: ${{ matrix.what }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           unset CI
           N="$RUNNER_TEMP/newcomer"; mkdir "$N" && cd "$N" || exit 9
           export CARGO_HOME="$N/cargo-home" npm_config_store_dir="$N/pnpm-store" CARGO_TERM_COLOR=never
@@ -52,7 +52,10 @@ jobs:
           8095)
             step node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -4
             F=.local/import-eden/eden-2026.facts.json
+            ( cd v2 && ls ~/.rustup/toolchains && step rustup toolchain install 2>&1 | tail -12; du -sm ~/.rustup/toolchains/* )
             step node v2/tools/dev/engine-build.mjs 2> "$N/build.log" || bad=1
+            du -sm v2/target "$CARGO_HOME" node_modules .git
+            ( cd v2 && step cargo build --release -p worldd 2>&1 | tail -3 )
             tail -4 "$N/build.log"; ls -d v2/target/debug v2/target/release v2/target/wasm-load/pkg
             echo '### the line as first posted'
             step node tools/bench/capacity/viewers/v2.mjs --facts $F --bin v2/target/debug --souls 8 --steps 1 --drivers 1 2>&1 | grep -v '^    at' | tail -6
