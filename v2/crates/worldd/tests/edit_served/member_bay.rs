@@ -229,6 +229,28 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
     run_build(tag, file, hash, n, joints, false);
 }
 
+/// #6499: once the frames are braced all four are free, and the crews take turns: nobody who brought one of the last
+/// seven parts brings the next.
+fn crews_took_turns(w: &Seeded) {
+    let mut crews: Vec<(Id, BTreeSet<Id>)> = Vec::new();
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() != grips::GRIPS {
+                continue;
+            }
+            let h = grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
+            if h.phase == grips::LIFT && crews.last().is_none_or(|(load, _)| *load != h.load) {
+                crews.push((h.load, h.holds.iter().map(|g| g.body).collect()));
+            }
+        }
+    }
+    let last = &crews[crews.len() - 7..];
+    assert!(
+        last.windows(2).all(|two| two[0].1.is_disjoint(&two[1].1)),
+        "the same ones again: {last:?}"
+    );
+}
+
 fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
     run_build_joined(tag, file, hash, (n, joints), handoff, Duration::ZERO);
 }
@@ -794,6 +816,9 @@ pub(super) fn run_build_joined(
         ms
     );
     holders_were_there(&w);
+    if n == 13 {
+        crews_took_turns(&w);
+    }
     let (replay, _) = served_copy(&w);
     assert_eq!(copy.version(), replay.version());
     assert_eq!(
