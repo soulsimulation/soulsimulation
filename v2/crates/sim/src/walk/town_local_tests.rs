@@ -3029,11 +3029,16 @@ fn low_platform(t: &Town, at: Vec3, half: (i64, i64), y: i64, n: u64) -> Part {
 
 /// A crate, `node`, 2 m tall on `floor`: its middle (x, z) on the floor and its half size, mm.
 fn crate_on(t: &Town, node: Id, floor: Id, (x, z, h): (i64, i64, i64)) -> Part {
+    crate_held(t, node, floor, (x, 0, z, h))
+}
+
+/// [`crate_on`], its foot `y` mm over the origin of the floor's thing.
+fn crate_held(t: &Town, node: Id, floor: Id, (x, y, z, h): (i64, i64, i64, i64)) -> Part {
     let change = Change::Create {
         node,
         kind: box_kind(t),
         pose: Pose {
-            position: Vec3::new(x * 1000, 0, z * 1000),
+            position: Vec3::new(x * 1000, y * 1000, z * 1000),
             ..under(floor)
         },
         audience: Audience::Everyone,
@@ -3241,6 +3246,203 @@ fn flights_joined(t: &Town) -> usize {
         .count()
 }
 
+/// #9451: a crate hung over the edge of its own platform stands where the platform's own tread lies. The edit is of the
+/// platform's floor alone, and nobody stands beside it.
+#[test]
+fn a_crate_over_the_edge_of_its_own_platform_cuts_its_treads_back_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    let (floor, crate_) = (new_id(&t, 201), new_id(&t, 400));
+    let before = treads(&t, floor, 300_000);
+    let p = crate_held(&t, crate_, floor, (2000, 100, 0, 400));
+    apply(&mut t, &p);
+    assert_ne!(treads(&t, floor, 300_000), before, "a tread is cut back");
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the crate set: equals the whole: {set:?}; taken: {taken:?}"
+    );
+}
+
+/// A sheet, a floor that is one only while a part seated under it bears it and nothing lies over it, at `at` on the
+/// open ground: 300 mm up, `half` mm each side; its nodes and its bearer's numbered from `n`. The bearer is seated in a
+/// place of the ground's own, given it here.
+fn sheet_on_a_bearer(t: &mut Town, at: Vec3, half: (i64, i64), n: u64) {
+    let (ground, mm) = (t.ground, |v: i64| v / 1000);
+    let slots = Value::Array(vec![row(&[1, mm(at.x), 0, mm(at.z), 0, 1])]);
+    let set = Change::Set {
+        node: ground,
+        field: crate::ground::scene::F_SLOTS,
+        to: slots,
+        by: None,
+    };
+    let p = part(t, vec![set]);
+    apply(t, &p);
+    let mut pose = under(ground);
+    (pose.frame.slot, pose.support) = (Some(1), Support::Slot);
+    let bearer = Change::Create {
+        node: new_id(t, n + 5),
+        kind: box_kind(t),
+        pose,
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[0, 0, 300, 300, 0, 0, 300, 1, 0])]),
+        )]),
+    };
+    let p = part(t, vec![bearer]);
+    apply(t, &p);
+    let kind = building_kinds(t).0;
+    let mut p = platform(t, &kind, at, half, 300, n);
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    for c in made.iter_mut() {
+        if let Change::Create { node, fields, .. } = &mut c.change
+            && *node == new_id(t, n + 1)
+        {
+            fields.insert(crate::ground::scene::F_WHILE_JOINED, int(1));
+        }
+    }
+    apply(t, &p);
+}
+
+/// Whether the sheet numbered from `n` ([`sheet_on_a_bearer`]) is ground now.
+fn sheet_is_ground(t: &Town, n: u64) -> bool {
+    let floor = t.tree.handle(new_id(t, n + 1));
+    floor.is_some_and(|h| crate::ground::scene::braced(&t.tree, h))
+}
+
+/// #9451: a sheet beside a platform is no ground while a crate on that platform's floor hangs over it, and is ground
+/// again once the crate is gone: an edit of the platform's floor alone. A deck stands on the sheet's other side, whose
+/// tread keeps clear of the sheet only while that is a floor.
+#[test]
+fn a_sheet_under_a_crate_on_anothers_floor_is_ground_once_it_is_gone_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (x, z) = clear_row(&t);
+    let at = Vec3::new((x + 8) * M, 0, (z + 5) * M);
+    sheet_on_a_bearer(&mut t, at, (1500, 1500), 200);
+    assert!(sheet_is_ground(&t, 200), "borne, and nothing over it");
+    let beside = Vec3::new(at.x + 3_200_000, 0, at.z);
+    let p = low_platform(&t, beside, (1500, 1500), 150, 210);
+    apply(&mut t, &p);
+    let kind = building_kinds(&t).0;
+    let deck = Vec3::new(at.x - 3_500_000, 0, at.z);
+    let p = platform(&t, &kind, deck, (1500, 1500), 250, 220);
+    apply(&mut t, &p);
+    // Read whole: the edits below are judged alone.
+    let mut t = whole_of(&t);
+    t.prepare_classes(CLASSES).unwrap();
+    let (floor, crate_) = (new_id(&t, 211), new_id(&t, 400));
+    let before = treads(&t, new_id(&t, 221), 250_000);
+    let mut wrong = Vec::new();
+    for turn in 0..2 {
+        let p = crate_held(&t, crate_, floor, (-1700, 700, 0, 400));
+        apply(&mut t, &p);
+        assert!(!sheet_is_ground(&t, 200), "a crate hangs over it");
+        assert_ne!(
+            treads(&t, new_id(&t, 221), 250_000),
+            before,
+            "the deck beyond it has its tread there"
+        );
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        if !d.is_empty() {
+            wrong.push(format!("hung, turn {turn}: {d:?}"));
+        }
+        // From the town as a start reads it with the crate there, then from the town the edits left.
+        if turn == 0 {
+            t = whole_of(&t);
+        }
+        let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+        apply(&mut t, &p);
+        assert!(sheet_is_ground(&t, 200), "nothing over it again");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        if !d.is_empty() {
+            wrong.push(format!("gone, turn {turn}: {d:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
+}
+
+/// #9451: what may move the foot of a flight that lands on nothing. A low box a body walks onto and a post are set in
+/// turn along a 6 m flight, from 1.8 m before its foot to past its top, with the foot where the flight starts and with
+/// it carried out by a post there: the town equals the whole each time, and nothing under the flight itself moves it.
+#[test]
+fn nothing_under_a_flight_that_lands_on_nothing_moves_its_foot() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 5) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+    let p = with_way(&t, p, 200, 0, (0, 0, 6000, 2400), (true, false));
+    apply(&mut t, &p);
+    let foot = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
+        let b = b.expect("the flight's thing");
+        assert_eq!(b.loose.len(), 1, "it lands on nothing");
+        (b.loose[0].end.middle().x - at.x) / 1000
+    };
+    let (mut wrong, mut moved) = (Vec::new(), Vec::new());
+    for carried in [false, true] {
+        if carried {
+            let p = boxes_at(&t, 300, &[(at, 150, 150)]);
+            apply(&mut t, &p);
+        }
+        let stood = foot(&t);
+        for (k, (dx, high)) in (-3..=11)
+            .flat_map(|s| [(s * 600, 150), (s * 600, 2500)])
+            .enumerate()
+        {
+            let set = new_id(&t, 310 + 40 * u64::from(carried) + k as u64);
+            let n = 310 + 40 * u64::from(carried) + k as u64;
+            let mut p = boxes_at(&t, n, &[(Vec3::new(at.x + dx * 1000, 0, at.z), 500, 500)]);
+            let Changes::Changes(made) = &mut p.effects[0].body else {
+                unreachable!()
+            };
+            if let Change::Create { fields, .. } = &mut made[0].change {
+                let solid = row(&[0, 0, 500, 500, 0, 0, high, 1, 0]);
+                fields.insert(F_SOLIDS, Value::Array(vec![solid]));
+            }
+            apply(&mut t, &p);
+            if foot(&t) != stood {
+                moved.push((dx, high, stood, foot(&t)));
+            }
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 20);
+            if foot(&w) != foot(&t) || !d.is_empty() {
+                wrong.push(format!("{high} mm at {dx}, foot {stood}: {d:?}"));
+            }
+            let p = part_on(&t, set, vec![Change::Remove { node: set }]);
+            apply(&mut t, &p);
+            assert_eq!(foot(&t), stood, "back once it is gone");
+        }
+    }
+    println!("what moves the foot (at, height, from, to; mm): {moved:?}");
+    assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
+    assert!(!moved.is_empty(), "something at the foot moves it");
+    let edge = 500 + 280 + crate::ground::MARGIN;
+    assert!(
+        moved.iter().all(|m| m.0 <= edge),
+        "nothing further up the flight does: {moved:?}"
+    );
+}
+
 /// #9451: a flight whose foot is on the open ground and whose top lands on nothing stands on the ground as it is: a
 /// post set at its foot, and taken away again, leaves the town a whole build leaves.
 #[test]
@@ -3443,20 +3645,28 @@ fn random_edits(seed: u64) {
     };
     let crates = |t: &Town, k: usize| new_id(t, 400 + k as u64);
     let floor = |t: &Town, k: usize| new_id(t, 201 + 10 * k as u64);
-    // A crate on platform `k`'s floor: its middle (mm, on the floor) and its half size.
-    let load = |t: &Town, k: usize, c: (i64, i64, i64)| crate_on(t, crates(t, k), floor(t, k), c);
+    // A crate on platform `k`'s floor: its middle (mm, from the thing's), its foot's height among it, and its half size.
+    let load =
+        |t: &Town, k: usize, c: (i64, i64, i64, i64)| crate_held(t, crates(t, k), floor(t, k), c);
     let unload = |t: &Town, k: usize| {
         let node = crates(t, k);
         part_on(t, node, vec![Change::Remove { node }])
     };
     let mut there: [Option<Spec>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
-    let mut loaded: [Option<(i64, i64, i64)>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
+    let mut loaded: [Option<(i64, i64, i64, i64)>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
     let slots = if tall { there.len() } else { PLATFORMS } as i64;
     // Edits of a floor alone after which steps join otherwise.
     let mut by_crate = 0;
     let (mut begun, mut stopped, mut local, mut whole_builds) = (0, 0, 0, 0);
     // Edits after which another number of flights lands on another thing's floor.
     let mut flights = 0;
+    // With higher floors a sheet lies among them, ground only while no crate hangs over it, and the edits that make it
+    // ground or stop it.
+    let sheet = Vec3::new((x0 + 11) * M, 0, (z0 + 6) * M);
+    let mut sheets = 0;
+    if tall {
+        sheet_on_a_bearer(&mut t, sheet, (1200, 1200), 500);
+    }
     for n in 0..edits {
         let k = draw(slots) as usize;
         let (flight, post) = (
@@ -3548,12 +3758,16 @@ fn random_edits(seed: u64) {
                     // By one of its four edges, where a neighbour's step may land.
                     let (h, sign) = (150 + draw(4) * 100, if draw(2) == 0 { 1 } else { -1 });
                     let edge = |half: i64, by: i64| sign * (half - h - by).max(0);
-                    let c = if draw(2) == 0 {
+                    let c = if tall && draw(3) == 0 {
+                        // Hung over the sheet, wherever the platform stands.
+                        let mut mm = |a: i64, b: i64| (a - b) / 1000 + (draw(21) - 10) * 100;
+                        (mm(sheet.x, s.0.x), 700, mm(sheet.z, s.0.z), h)
+                    } else if draw(2) == 0 {
                         let x = edge(s.1.0, draw(6) * 100);
-                        (x, (draw(21) - 10) * (s.1.1 - h).max(0) / 10, h)
+                        (x, 0, (draw(21) - 10) * (s.1.1 - h).max(0) / 10, h)
                     } else {
                         let z = edge(s.1.1, draw(6) * 100);
-                        ((draw(21) - 10) * (s.1.0 - h).max(0) / 10, z, h)
+                        ((draw(21) - 10) * (s.1.0 - h).max(0) / 10, 0, z, h)
                     };
                     loaded[k] = Some(c);
                     ("loaded", load(&t, k, c), Box::new(|t| unload(t, k)))
@@ -3580,6 +3794,7 @@ fn random_edits(seed: u64) {
             }
             let before = joined(&t);
             let before_flights = flights_joined(&t);
+            let before_sheet = sheet_is_ground(&t, 500);
             let p = if back { undo(&t) } else { p.clone() };
             let (whole, why, _) = apply(&mut t, &p);
             if whole {
@@ -3591,6 +3806,7 @@ fn random_edits(seed: u64) {
             let after = joined(&t);
             by_crate += usize::from(what.ends_with("loaded") && before != after);
             flights += usize::from(flights_joined(&t) != before_flights);
+            sheets += usize::from(sheet_is_ground(&t, 500) != before_sheet);
             begun += usize::from(after.iter().any(|j| !before.contains(j)));
             stopped += usize::from(before.iter().any(|j| !after.contains(j)));
             let mut w = whole_of(&t);
@@ -3607,7 +3823,7 @@ fn random_edits(seed: u64) {
         }
     }
     println!(
-        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}"
+        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}; the sheet comes or goes in {sheets}"
     );
     assert!(local > whole_builds, "most are cut alone");
     assert!(
@@ -3617,6 +3833,10 @@ fn random_edits(seed: u64) {
     assert!(
         flights > 0 || !tall || edits < 200,
         "a flight begins or stops landing on another's floor"
+    );
+    assert!(
+        sheets > 1 || !tall || edits < 200,
+        "a crate over the sheet stops it being ground, and one gone lets it be"
     );
     assert!(
         begun > 0 && stopped > 0,

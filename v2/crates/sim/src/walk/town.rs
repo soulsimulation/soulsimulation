@@ -1776,7 +1776,8 @@ impl Town {
         let kids = basis.index.children(base, &ids);
         // How far what holds the change may reach, as it was and as it is (#9451).
         let mut beside = Beside::default();
-        beside.fills = basis.index.fills(base, &ids);
+        let reaches = |t: &Tree| (basis.index.fills(t, &ids), basis.index.fills_alone(t, &ids));
+        let was = reaches(base);
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
@@ -1787,11 +1788,12 @@ impl Town {
         grounds(base, &ids, &mut touched);
         ways = ways || part_ways(base);
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
-        beside.fills.extend(basis.index.fills(base, &ids));
-        if !ways && !touched.contains(&ground) {
-            let mut of = basis.index.children(base, &ids);
-            of.extend(kids.iter().copied());
-            beside.only = basis.index.seen_beside(base, &of, &beside);
+        let is = reaches(base);
+        if ways || touched.contains(&ground) {
+            beside.fills = [was.0, is.0].concat();
+        } else {
+            beside.fills = [was.1, is.1].concat();
+            beside.only = basis.index.seen_beside(base, &beside);
             if beside.only {
                 touched.insert(ground);
             }
