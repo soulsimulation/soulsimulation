@@ -65,18 +65,6 @@ price are the owner's (C4 on #2636).
    says quiet for the whole of the next half second, gets none. **Each time a world stops moving
    every viewer asks for a part that is not written: up to five requests each, within about a second, all at the
    origin** (1,000 viewers: up to 5,000).
-   **From the second "not there" for one part the page also reads the pointer** (#9657), beside the asks, at most every
-   250 ms and through the same cache, never past it. A still world says so there every 100 ms, and the asks end with that
-   word. A page that reads the origin itself hears it in time and asks twice, not up to five times. Behind a cache every
-   viewer is answered from its one copy, up to a second old, which costs the origin the usual read a second for each cache;
-   there the word mostly comes too late to end the asks sooner. So the page does not wait for it with its picture: once
-   the world has said that it stands (0.3 s after its last movement, `apps/web/src/v2-engine/still-time.ts`), the page
-   draws on with everything as it last was and rides along their courses, up to 2.5 s past the world's newest word. A
-   world that says nothing for longer stops the picture there, and the notice of a lost stream comes as before. No file and
-   no request is added by it.
-   When the part that wakes the world comes late, the picture can be past a body's first step already. The body then takes
-   its own steps from where it is drawn, half as fast again, until it is level, and is level at once where the world says
-   that it touches something (#9792, `apps/web/src/v2-engine/late-step.ts`).
    **At a new generation the page reads the pointer from the site's own origin, past the cache** (#8096). The pointer
    says how many parts the generation before had (`legacyNext`). When the next part's number is that count, the page
    asks the origin for the pointer instead of the part, at a random moment in the 200 ms that end a quarter second
