@@ -143,6 +143,32 @@ test('--cpus on a registered, running instance: one drop-in and a restart; run a
   } finally { rmSync(h.d, { recursive: true, force: true }); }
 });
 
+test('Playwright\'s packages are those of the version the lock file names: the checkout\'s, or main\'s when the script is piped to a host', () => {
+  const h = fakeHost(), lock = readFileSync(new URL('../../pnpm-lock.yaml', import.meta.url), 'utf8');
+  try {
+    writeFileSync(join(h.sys, 'etc/os-release'), 'ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n');
+    stub(join(h.d, 'bin'), 'npx', 'exit 1'); stub(join(h.d, 'bin'), 'node', 'echo 24');
+    const served = join(h.d, 'main-lock.yaml');
+    stub(join(h.d, 'bin'), 'curl', `echo "curl $*" >> ${JSON.stringify(h.log)}; cat ${JSON.stringify(served)}`);
+    const args = [...WIDE, '--root', h.root, '--dry-run'], piped = () => spawnSync('bash', ['-s', '--', ...args], { encoding: 'utf8', env: h.env, input: readFileSync(script), cwd: h.d });
+    const here = spawnSync('bash', [script, ...args], { encoding: 'utf8', env: h.env });
+    assert.equal(here.status, 0, here.stderr);
+    const version = /would run: npx -y playwright@(\S+) install-deps chromium/.exec(here.stdout)?.[1];
+    assert.ok(lock.includes(`\n  playwright@${version}:\n`), `${version} is not what the lock file names`);
+    assert.ok(!h.calls().includes('curl'), 'the checkout\'s own file is read');
+    writeFileSync(served, "packages:\n\n  '@playwright/test@9.8.7':\n  playwright-core@9.8.7:\n  playwright@9.8.7:\n    hasBin: true\n");
+    const there = piped();
+    assert.equal(there.status, 0, there.stderr);
+    assert.match(there.stdout, /would run: npx -y playwright@9\.8\.7 install-deps chromium/);
+    assert.match(h.calls(), /curl -fsSL https:\/\/raw\.githubusercontent\.com\/soulsimulation\/soulsimulation\/main\/pnpm-lock\.yaml/);
+    writeFileSync(served, '');
+    const none = piped();
+    assert.notEqual(none.status, 0);
+    assert.match(none.stderr, /could not read Playwright's version/);
+    assert.ok(!none.stdout.includes('install-deps'));
+  } finally { rmSync(h.d, { recursive: true, force: true }); }
+});
+
 /** The arguments of the dry run in the PR's command for the host; the real run is the same without --dry-run. */
 export const GENE_DRY = '--token $TOKEN --count 1 --prefix souls-wide --label souls-wide --user <runner user> --cpus-from souls-timed-3,souls-timed-4,souls-timed-5,souls-timed-6 --dry-run';
 

@@ -8,7 +8,8 @@
 # relay job only dispatches the default branch's copy with the PR's number (#1597: pull_request_target is blocked by
 # GitHub's default policy from 2026-12-02), or workflow_dispatch with the merged PR's number to redo one by hand. The
 # work always runs the default branch's copy and never executes PR code: it only fetches, merges and pushes git
-# objects. A fork PR's token can't dispatch, so its children are restacked by hand (gh workflow run restack.yml -f pr=<n>).
+# objects. A fork PR's token can't dispatch, so its relay is skipped and its children are restacked by hand
+# (gh workflow run restack.yml -f pr=<n>).
 #
 # Secrets
 #   MERGE_TRAIN_TOKEN  pushes made with it start CI on the child; with the default token they would not
@@ -25,7 +26,9 @@ permissions:
   contents: read
 jobs:
   relay:
-    if: github.event_name == 'pull_request' && github.event.pull_request.merged == true
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged == true &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
