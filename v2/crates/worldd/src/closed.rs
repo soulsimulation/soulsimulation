@@ -520,9 +520,14 @@ impl Closed {
         std::sync::Arc::new(kept.collect())
     }
 
-    /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801).
-    pub fn names(&self) -> replica::history::events::ClosedKinds {
-        std::sync::Arc::new(self.kinds.keys().cloned().collect())
+    /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801); with `tops`,
+    /// what stands on one told from what is in it.
+    pub fn names(&self, tops: bool) -> replica::history::events::ClosedKinds {
+        let shut: replica::history::events::Shut = self.kinds.keys().cloned().collect();
+        std::sync::Arc::new(match tops {
+            true => shut.with_tops(self.tops.clone()),
+            false => shut,
+        })
     }
 
     /// Whether `entry`'s kind is a closed container, as [`Closed::of`] reads it: what is in it is kept from the public.

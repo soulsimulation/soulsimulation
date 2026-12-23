@@ -536,8 +536,9 @@ pub fn keeps_new() -> bool {
 const TOPS_NEW: bool = false;
 
 /// [`TOPS_NEW`], or what `SOULS_STREAM_TOPS` says. In this file's own tests it is on unless a test turns it off. The
-/// public's saved history has the earlier rule and needs no reader first: each start makes it again by its own rules.
-fn tops_new() -> bool {
+/// public's saved history goes by it too, so that a visitor is shown one world, live and later; it needs no reader
+/// first, as each start makes it again by its own rules.
+pub fn tops_new() -> bool {
     #[cfg(test)]
     {
         tests::TOPS_NEW.get()
