@@ -196,7 +196,8 @@ A slow or stalled store never stops the directory or refuses an approval. Each r
 world's owner record, then uses the owner last read (after a restart, the one in that world's tokens file) and says so
 in the journal (`degraded: world-owner-unavailable <world>`). Only a store out of reach or too slow is covered that
 way: a world the store answers is missing, or whose record differs from the map, is refused by name
-(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`). A tokens file is never written with
+(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`), and so is one whose read the store
+fails (`store-error`; a client waiting for its pairing asks again). A tokens file is never written with
 an owner older than the one it names, so a handoff is never undone by a slow read. A revoke or retire rewrites the
 world's tokens file at once with the owner it already names, reading no owner. A write that fails is tried twice more
 within about 150 ms; if it still fails, the world is retried in the background as below, a revoke is refused

@@ -1127,6 +1127,9 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
+    /// The turns of the joined builds' members at their work, by body: whose is next ([`steps::by_turn`]). In memory
+    /// only: after a restart nobody has worked yet.
+    turns: BTreeMap<Id, steps::Turn>,
     /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
@@ -3688,6 +3691,7 @@ impl Engine {
         self.closed = crate::assembly::closed_kinds(entries);
         // #5434: the roles apart from their activity's crew, as the entries state them.
         self.activities.set_apart(apart_roles(entries));
+        self.activities.set_worked(steps::worked_kinds(entries));
         self.loads = stated.loads;
         self.grips = stated.grips;
         self.raise_specs = stated.raises;
@@ -4059,6 +4063,7 @@ impl Engine {
             build_waits: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
+            turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
@@ -4537,6 +4542,8 @@ impl Engine {
         // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
         self.held_filled[1] = self.held_filled[0].clone();
         self.activities.set_apart(apart_roles(&self.entries));
+        self.activities
+            .set_worked(steps::worked_kinds(&self.entries));
         // #6370: an activity that could not take its claims again ends alone at the first tick (#7773: of a crew, only
         // the members without theirs are taken out, [`Engine::withdraw_members`]); a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,

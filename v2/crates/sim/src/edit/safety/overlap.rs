@@ -794,7 +794,7 @@ fn plan_bounds(ring: &[[i64; 2]; 4]) -> [i64; 4] {
 
 /// Where boxes `a` and `b` overlap by more than [`TOUCH`] in height and in plan (the separating axes of their two
 /// rings), the middle of the overlap's bounds; None when they only touch or are apart.
-fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
+pub(crate) fn through(a: &Solid, b: &Solid) -> Option<[i64; 3]> {
     let (y0, y1) = (a.y0.max(b.y0), a.y1.min(b.y1));
     if y1 - y0 <= TOUCH {
         return None;
