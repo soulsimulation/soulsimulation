@@ -58,6 +58,8 @@ function recordedHandFields(state: Readonly<Record<string, unknown>>, time: numb
   for (const [source, field] of HAND_RECORDS) if (state[source]) Object.assign(out, { [field]: state[source], [field + 'Time']: time });
   return out;
 }
+/** Between these, s into a reach, its hand is at its thing (activity-poses.ts `reach`; to a hundredth). */
+const REACH_AT=[.39,.71] as const;
 /** #9685: where hand `hand` of a reaching body reaches for, and since when (s): by its own reach where both are on one, else by the body's one. */
 const reachOf=(s:SampledHuman,hand:'left'|'right')=>s.activity!=='reach'?undefined:s.reaches?s.reaches[hand]:s.handAt&&hand===(s.gestureHand??'right')?{at:s.handAt,age:s.activityAge??0}:undefined;
 const holds=(s:SampledHuman,hand:'left'|'right')=>JSON.stringify(heldProjections(s.heldEntries,s.nativeHands).filter(p=>p.hand===hand).map(({entry})=>[entry.id,entry.pos,entry.rot]));
@@ -643,8 +645,9 @@ export class TakePeople {
       const hands=(before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at))?['left','right'] as const:heldArmHands(before,after))
         // #9637: at the end of a walk the reaching hand is on the thing's place just before and just after it is handed over, and the
         // body still goes its last step: eased from its pose on the body it went on with it, 12 cm past the thing
-        // #9685: nor is a hand on a reach of its own given up for what only the other one takes or lays down: it came late to its own thing
-        .filter(hand=>{const was=reachOf(before,hand),now=reachOf(after,hand);return !(was&&now&&samePlace(was.at,now.at)&&Math.abs(now.age-was.age)<.01&&(before.walk>=.5||holds(before,hand)===holds(after,hand)));});
+        // #9685: nor is a hand on a reach of its own given up for what only the other one takes or lays down: it came late to its own thing;
+        // and one that is at its thing when that changes hands is there before and after
+        .filter(hand=>{const was=reachOf(before,hand),now=reachOf(after,hand);return !(was&&now&&samePlace(was.at,now.at)&&Math.abs(now.age-was.age)<.01&&(before.walk>=.5||after.reaches&&now.age>REACH_AT[0]&&now.age<REACH_AT[1]||holds(before,hand)===holds(after,hand)));});
       const changed=a!==b||before.activity!==after.activity||before.baseActivity!==after.baseActivity||before.seatHeight!==after.seatHeight||placeAt.has(at);
       if(!changed||!hands.length)continue;
       // #8653: the same thing held the same way on both sides is no pickup: a change of what the body does is eased from
