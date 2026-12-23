@@ -402,13 +402,18 @@ fn refused_at_start(e: Refusal) -> ! {
 /// marks would freeze, the log would grow for ever and acts with stakes would wait for ever. The process ends by name,
 /// `worldd serve: shipping-panicked: <message>`, exit 1, and the unit restarts it.
 fn shipping_panicked(panic: &(dyn std::any::Any + Send)) -> ! {
-    let said = panic
+    let said = panic_said(panic);
+    let _ = writeln!(std::io::stderr(), "worldd serve: shipping-panicked: {said}");
+    std::process::exit(1)
+}
+
+/// What a caught panic said; empty when it said no words.
+fn panic_said(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
         .downcast_ref::<&str>()
         .map(|s| (*s).to_owned())
         .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_default();
-    let _ = writeln!(std::io::stderr(), "worldd serve: shipping-panicked: {said}");
-    std::process::exit(1)
+        .unwrap_or_default()
 }
 
 /// R17: waits until the world's claim is held (`claimed`, set by the shipping thread), so the archive publishes
@@ -2766,6 +2771,8 @@ struct Again {
     pending: Arc<Pending>,
     /// The thread that places the copies, once [`Again::copying`]; else each is placed in its write.
     copier: Option<Arc<Copier>>,
+    /// Asks whether this world still holds its claim ([`Again::still_ours`]); none in tests that have no claim.
+    ours: Option<Arc<std::sync::Mutex<directoryd::backup::May>>>,
 }
 impl Again {
     fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
@@ -2778,7 +2785,13 @@ impl Again {
             header,
             pending,
             copier: None,
+            ours: None,
         }
+    }
+    /// One that asks `ours` ([`Again::still_ours`]).
+    fn claimed(mut self, ours: directoryd::backup::May) -> Again {
+        self.ours = Some(Arc::new(std::sync::Mutex::new(ours)));
+        self
     }
     /// #8031: the public copies placed on a thread of their own ([`Copier`]), so the archiver's next store write never
     /// waits for the last one's copy (one concern, one thread: `docs/architecture/scaling.md`). Under a busy disk a
@@ -3291,34 +3304,99 @@ std::thread_local! {
     static PERSIST: std::cell::Cell<Option<&'static [u64]>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `f` with this thread's [`Again`] calls tried until the store answers them, after each of `waits` ms (the last
-/// repeats): a running archiver's write is never given up on, so the archiver never stops on a store out of reach,
-/// and the parts that come meanwhile wait in its queue, in order. The archive's open is not run so: it is tried whole
-/// ([`until_answered`]).
+/// Runs `f` with this thread's [`Again`] calls tried until the store takes them, after each of `waits` ms (the last
+/// repeats): a running archiver's write is never given up on, so the archiver never stops on a store that is out of
+/// reach or refuses ([`store_refused`]), and the parts that come meanwhile wait in its queue, in order. The archive's
+/// open is not run so: it is tried whole ([`until_answered`], [`archiving`]).
 fn persistently<T>(waits: &'static [u64], f: impl FnOnce() -> T) -> T {
-    let before = PERSIST.with(|p| p.replace(Some(waits)));
-    let out = f();
-    PERSIST.with(|p| p.set(before));
-    out
+    /// Put back when `f` panics too (#9833): the archiver begins anew on the same thread.
+    struct Back(Option<&'static [u64]>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            PERSIST.with(|p| p.set(self.0));
+        }
+    }
+    let _back = Back(PERSIST.with(|p| p.replace(Some(waits))));
+    f()
+}
+
+/// Whether the store itself refused the call, so that the same call may be taken later (#9833): no answer, or any
+/// answer that says nothing of what the store holds (a 403, a full disk, too many open files).
+fn store_refused(e: &Refusal) -> bool {
+    matches!(e.name, "store-unreachable" | "store-error")
+}
+
+/// What an archiver's panic is called ([`archiving`]).
+const ARCHIVER_PANICKED: &str = "archiver-panicked";
+/// The refusal of a write over a key that is written once and holds other bytes ([`Again::put`]).
+const WRITTEN_OTHERWISE: &str = "archive-written-otherwise";
+
+/// #9833: whether an archiver that ended on `e` begins anew after a pause ([`archiving`]): the store, the disk or a
+/// panic ended it, or a write's condition failed, and none of these says that the history does not fit together. Any
+/// other name, one nobody has thought of here too, says that the same bytes would be refused again (an object missing or
+/// damaged, a hole, another world's archive, a record this build does not read) or that the archive is another
+/// process's now (`claim-taken`): the archiver stays stopped, with that name in `health.json`.
+fn begins_anew(e: &Refusal) -> bool {
+    store_refused(e)
+        || matches!(
+            e.name,
+            // The log on the disk: not opened, not read, or cut further while it was read.
+            "log-read" | "log-io"
+            // The head, a day's manifest or an index is not the one this archiver last wrote. It asks for the world's
+            // claim before it begins anew ([`Again::still_ours`]), so no other process writes them.
+            | "precondition-failed"
+            | ARCHIVER_PANICKED
+        )
 }
 
 impl Again {
-    /// `call`, tried again while it answers `store-unreachable` when this thread runs [`persistently`] (else once):
-    /// `archive` in `health.json` says `behind` with the fault and the next try meanwhile, and `current` once answered.
+    /// #9833: whether this world still holds its claim, asked of the store before an archiver begins anew and before a
+    /// refused call is tried again: once another process holds it (`claim-taken`) the archive is that one's to write, and
+    /// this archiver ends for good. A store that does not say is `store-unreachable`, so nothing is written then either.
+    fn still_ours(&self) -> Result<(), Refusal> {
+        let Some(ours) = &self.ours else {
+            return Ok(());
+        };
+        let ours = ours.lock().unwrap_or_else(|e| e.into_inner());
+        ours().map_err(|e| match e.name {
+            worldd::backup_claim::TAKEN => e,
+            _ => Refusal {
+                name: "store-unreachable",
+                detail: e.detail,
+            },
+        })
+    }
+
+    /// `call`, tried again while the store refuses it ([`store_refused`]) when this thread runs [`persistently`] (else
+    /// once): `archive` in `health.json` says `behind` with the fault and the next try meanwhile, and what it said
+    /// before (`current`) once the store took it.
     fn answered<T>(&self, mut call: impl FnMut() -> Result<T, Refusal>) -> Result<T, Refusal> {
+        #[cfg(test)]
+        staged_panic(&self.public);
         let Some(waits) = PERSIST.with(std::cell::Cell::get) else {
             return call();
         };
         let mut tries = 0u64;
+        let mut before = String::new();
         loop {
-            match call() {
-                Err(e) if e.name == "store-unreachable" && !waits.is_empty() => {
+            // The store may have refused for hours: another process may hold the claim by now.
+            let ours = if tries == 0 {
+                Ok(())
+            } else {
+                self.still_ours()
+            };
+            match ours.and_then(|()| call()) {
+                Err(e) if store_refused(&e) && !waits.is_empty() => {
                     tries += 1;
                     // A rate-limited store's `Retry-After`, when longer, bounded (R18).
                     let after = directoryd::directory::store::retry_after(&e)
                         .map_or(0, |d| d.as_millis() as u64);
                     let wait = waits[(tries as usize - 1).min(waits.len() - 1)].max(after);
                     let fault = refusal(e);
+                    if tries == 1 {
+                        before = measures::ARCHIVE.said();
+                        measures::ARCHIVE_FAULTS.count(&fault);
+                    }
                     measures::ARCHIVE.behind(&fault, tries, wait);
                     let _ = writeln!(
                         std::io::stderr(),
@@ -3327,8 +3405,10 @@ impl Again {
                     std::thread::sleep(std::time::Duration::from_millis(wait));
                 }
                 answer => {
+                    #[cfg(test)]
+                    staged_panic(&self.public);
                     if tries > 0 && answer.is_ok() {
-                        measures::ARCHIVE.current();
+                        measures::ARCHIVE.set_json(std::mem::take(&mut before));
                         let _ = writeln!(
                             std::io::stderr(),
                             "worldd: the archive caught up: the store answered after {tries} unanswered tries"
@@ -3355,6 +3435,13 @@ impl Store for Again {
         } else {
             0
         };
+        #[cfg(test)]
+        if key.starts_with("bundles/") && key.ends_with("/index") {
+            let index = replica::history::DayIndex::read(bytes)?;
+            let last = index.bundles.iter().map(|b| b.0).max().unwrap_or(-1);
+            let wrote = (self.public.clone(), key.to_owned(), last);
+            INDEXES.lock().unwrap().push(wrote);
+        }
         // A try the store did not answer may have been done: a later try refused on its condition is then read back,
         // and these bytes there are this write's.
         let mut unanswered = false;
@@ -3370,12 +3457,16 @@ impl Store for Again {
                             Some(old) if when == When::Absent && history_mutable_key(key) => {
                                 self.store.put(key, bytes, When::Is(&old.etag))
                             }
+                            Some(_) if when == When::Absent => Err(Refusal {
+                                name: WRITTEN_OTHERWISE,
+                                detail: format!("{key}: written once, and it holds other bytes"),
+                            }),
                             _ => Err(e),
                         }
                     }
                     other => other,
                 };
-                if tried.as_ref().is_err_and(|e| e.name == "store-unreachable") {
+                if tried.as_ref().is_err_and(store_refused) {
                     unanswered = true;
                 }
                 tried
@@ -3424,6 +3515,31 @@ thread_local! {
     /// (tests only; the test then drops its `Again`, and what it held in memory with it).
     static KILLED_AFTER_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// Staged panics (#9833), by the export directory of the archiver they are for: how many places are passed before one
+/// panics: one right before each of its store calls and, once it is open, one right after.
+#[cfg(test)]
+static STAGED_PANICS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+fn staged_panic(public: &Path) {
+    let mut staged = STAGED_PANICS.lock().unwrap();
+    match staged.get_mut(public) {
+        Some(0) => {
+            staged.remove(public);
+            drop(staged);
+            panic!("staged at a store call");
+        }
+        Some(left) => *left -= 1,
+        None => {}
+    }
+}
+
+/// Each write of a day's bundle index in the tests, in order: the archiver's export directory, the key and the start of
+/// its last window (#9833).
+#[cfg(test)]
+static INDEXES: std::sync::Mutex<Vec<(PathBuf, String, i64)>> = std::sync::Mutex::new(Vec::new());
 
 /// Where each record on the disk goes off the machine: the shipper, and the archiver (parts only, numbered among
 /// the parts).
@@ -3543,6 +3659,20 @@ impl Handover {
         h.left
             .filter(|_| h.queued == 0)
             .map(|(from, number)| (from, number, h.end))
+    }
+
+    /// #9833: the reader begins again at `record`, its number `number`: every record from there is left in the log, those
+    /// in the channel too, which the caller then empties (none is sent while any is left). False when nothing handed yet
+    /// is at or after `record`: then the channel stands as it is. Held for no longer than a hand of one record.
+    fn again_from(&self, record: u64, number: u64) -> bool {
+        let mut h = self.lock();
+        if record >= h.end {
+            return false;
+        }
+        h.left = Some((record, number));
+        (h.queued, h.queued_bytes) = (0, 0);
+        self.gauge(&h);
+        true
     }
 
     /// The reader read the log up to `reached` (its next number `number`): the rest is left, or, once it reached
@@ -3704,6 +3834,12 @@ pub(crate) fn on_disk(dir: &Path) -> Result<Replica, String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The bytes one batch reads on this thread, so that a test's small log is read in several.
+    static BATCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(LogReader::BATCH) };
+}
+
 impl LogReader {
     /// The bytes one batch reads; a record longer than that is read whole.
     const BATCH: usize = 8 << 20;
@@ -3742,7 +3878,10 @@ impl LogReader {
                 at.record
             )));
         }
+        #[cfg(not(test))]
         let mut chunk = Self::BATCH;
+        #[cfg(test)]
+        let mut chunk = BATCH_BYTES.get();
         loop {
             file.seek(SeekFrom::Start(at.offset)).map_err(io)?;
             let mut tail = Vec::new();
@@ -3888,14 +4027,21 @@ fn report<T: Send + 'static>(
 /// running world's day (R16b, #3480). `open` runs first, on the same thread: a fork's archive re-derives its public
 /// history from its base, which takes a full-Eden world tens of seconds, and the world serves meanwhile; parts wait
 /// in `feed` in order (#3746): at most [`ARCHIVE_WINDOW`] of them in memory, the rest read from the log ([`Handover`]). An open the store does not answer is tried again until it does (R17, `archive` in
-/// `health.json`); once open, each call the store does not answer is tried again after each of `waits` ms until it
-/// does ([`persistently`]), so a store out of reach never stops the archiver (`archive` says `behind` meanwhile).
+/// `health.json`); once open, each call the store refuses is tried again after each of `waits` ms until it is taken
+/// ([`persistently`]), so a store out of reach never stops the archiver (`archive` says `behind` meanwhile).
+///
+/// #9833: an archiver that ends otherwise, by a panic too, begins anew after each of `pauses` ms (of `waits`, when the
+/// store refused its open) when [`begins_anew`] says so: what it held in memory is let go, `open` runs again as at a
+/// start, and the parts its closed objects do not hold are read from the log ([`Feed::read_again`]). So what it writes
+/// then is what a restart of the world would have it write, and the world never waits for it. The pauses grow until it
+/// has passed the place where it ended.
 fn archiving(
     mut open: impl FnMut() -> Result<Archiver<Again>, Refusal> + Send + 'static,
     mut feed: Feed,
     text: Arc<sim::text::Store>,
     closed: impl Fn(u64) + Send + 'static,
     waits: &'static [u64],
+    pauses: &'static [u64],
 ) -> std::thread::JoinHandle<Result<(), Refusal>> {
     measures::ARCHIVE.recovering();
     // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
@@ -3930,17 +4076,107 @@ fn archiving(
         });
     }
     std::thread::spawn(move || {
-        // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
-        // A refused open is named in health.json too: the archiver is stopped, not still starting.
-        let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))
-            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))?;
-        // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
-        // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        let ended = persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
-            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())));
-        measures::ARCHIVE_OPEN.set((0, 0)); // it went with the archiver
-        ended
+        loop {
+            let life = std::panic::AssertUnwindSafe(|| {
+                let a = if feed.place.ended == 0 {
+                    // The open is the world's start too: its reads are patient (#1960), and tried again until answered
+                    // (R17).
+                    until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?
+                } else {
+                    let a = patiently(&mut open)?;
+                    feed.read_again(&a)?;
+                    a
+                };
+                // Once open, each of its calls is tried until the store takes it, and parts wait in `rx` meanwhile, in
+                // order.
+                persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
+            });
+            // Nothing the panic left half done is used again: the archiver is gone with it, and `feed` is set anew.
+            let ended = std::panic::catch_unwind(life).unwrap_or_else(|panic| {
+                Err(Refusal {
+                    name: ARCHIVER_PANICKED,
+                    detail: panic_said(panic.as_ref()),
+                })
+            });
+            // Its open object went with it, however it ended; the next one counts its own.
+            measures::ARCHIVE_OPEN.set((0, 0));
+            let Err(e) = ended else { return Ok(()) };
+            let fault = refusal(e.clone());
+            measures::ARCHIVE_FAULTS.count(&fault);
+            // An open the store refused is tried again as soon as a call is: it costs little, and the store may answer.
+            let ladder = if store_refused(&e) { waits } else { pauses };
+            // A refused open is named in health.json too: the archiver is stopped, not still starting.
+            let Some(&pause) = ladder
+                .get(feed.place.ended as usize)
+                .or(ladder.last())
+                .filter(|_| begins_anew(&e))
+            else {
+                measures::ARCHIVE.stopped(&fault);
+                return Err(e);
+            };
+            feed.place.ended += 1;
+            let ended = feed.place.ended;
+            measures::ARCHIVE.behind(&fault, ended, pause);
+            let _ = writeln!(
+                std::io::stderr(),
+                "worldd: the archiver ended, the world goes on: {fault}; time {ended} at this place, it begins anew in {pause} ms"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            measures::ARCHIVE.behind(&fault, ended, 0);
+        }
     })
+}
+
+/// #9833: `open` for [`archiving`], asked each time but the first whether the world still holds its claim
+/// ([`Again::still_ours`]): the first comes right after the claim.
+fn asking<T>(
+    again: Again,
+    mut open: impl FnMut() -> Result<T, Refusal>,
+) -> impl FnMut() -> Result<T, Refusal> {
+    let mut tried = false;
+    move || {
+        if std::mem::replace(&mut tried, true) {
+            again.still_ours()?;
+        }
+        open()
+    }
+}
+
+/// #9833: the pauses before an archiver that ended begins anew ([`archiving`]), ms; the last repeats. Longer than those
+/// between tries of one store call: a world that is no fork makes its public history again from its first part each time.
+const ARCHIVE_ANEW_MS: [u64; 6] = [1_000, 5_000, 15_000, 60_000, 300_000, 900_000];
+
+/// #9833: how far an archiver has come, over every time it began ([`archiving`]).
+#[derive(Default)]
+struct Place {
+    /// How many times in a row it ended without passing the place where it ended first.
+    ended: u64,
+    /// The number after the last part it took since it began, and the furthest it ever took one.
+    at: u64,
+    furthest: u64,
+}
+
+impl Place {
+    /// It takes part `number` now: a part that ends it counts as taken, so the next time has to pass it.
+    fn takes(&mut self, number: u64) {
+        self.at = number + 1;
+        self.furthest = self.furthest.max(self.at);
+    }
+
+    /// The open window is published with every part so far. One that began anew has caught up once that is every part it
+    /// ever took: `health.json` says `current` again, and the next pause is the first one.
+    fn published(&mut self) {
+        if self.ended == 0 || self.at < self.furthest {
+            return;
+        }
+        measures::ARCHIVE.current();
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: the archive caught up: the archiver passed the place where it ended {} times",
+            self.ended
+        );
+        self.ended = 0;
+    }
 }
 
 /// #9732: a stop (SIGTERM, SIGINT) ships what waits of the log, up to ten seconds of it otherwise. The shipper is asked
@@ -4005,7 +4241,9 @@ fn archive_parts(
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
         a.resume_public(feed.cut)?;
-        a.shelf.flush()?;
+        if feed.place.ended == 0 {
+            a.shelf.flush()?;
+        }
         // Written so that a closed stdout cannot panic the archiver's thread (R18).
         let _ = writeln!(
             std::io::stdout(),
@@ -4020,9 +4258,13 @@ fn archive_parts(
     };
     publish(&a);
     let mut indexed = a.shelf.writes.bundles;
-    let (mut fresh, mut viewed) = (false, std::time::Instant::now());
-    // Whether the last batch read from the log moved on: the next is read at once.
-    let mut reading = false;
+    // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
+    // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
+    // ([`Place::published`]).
+    let (mut fresh, mut viewed) = (feed.place.ended > 0, std::time::Instant::now());
+    // Whether the last batch read from the log moved on: the next is read at once, and so is the first of one that began
+    // anew.
+    let mut reading = feed.place.ended > 0;
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4030,6 +4272,7 @@ fn archive_parts(
         if last.asked.load(std::sync::atomic::Ordering::Acquire) {
             while let Ok((n, bytes)) = feed.rx.try_recv() {
                 feed.handover.took(bytes.len());
+                feed.place.takes(n);
                 if a.is_based() {
                     a.refresh_redactions(text.redactions())?;
                 }
@@ -4058,6 +4301,7 @@ fn archive_parts(
         match feed.rx.recv_timeout(wait) {
             Ok((n, bytes)) => {
                 feed.handover.took(bytes.len());
+                feed.place.takes(n);
                 if a.is_based() {
                     a.refresh_redactions(text.redactions())?;
                 }
@@ -4074,16 +4318,23 @@ fn archive_parts(
                 if a.is_based() {
                     a.refresh_redactions(text.redactions())?;
                 }
-                return a.flush();
+                a.flush()?;
+                feed.place.published();
+                return Ok(());
             }
         }
-        if a.shelf.writes.bundles != indexed {
+        if feed.place.ended == 0 && a.shelf.writes.bundles != indexed {
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
         publish(&a);
-        if fresh && viewed.elapsed() >= VIEWS_EVERY {
+        let due = match feed.place.ended {
+            0 => viewed.elapsed() >= VIEWS_EVERY,
+            _ => feed.place.at >= feed.place.furthest,
+        };
+        if fresh && due {
             a.publish_open()?;
+            feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
         }
     }
@@ -4100,6 +4351,41 @@ struct Feed {
     base: u64,
     /// A placed world's first part in its log: the cut's note, 0 for a log never cut (#6761).
     cut: u64,
+    place: Place,
+}
+
+impl Feed {
+    /// #9833: for an archiver that began anew as `a`: every part it needs is read from the log again, before any the
+    /// world hands on from here. A fork's needs those its closed objects do not hold. Any other makes its public history
+    /// again, so it needs every part from the log's cut as that is now, and takes those before it from its closed objects
+    /// ([`Archiver::resume_public`], which refuses a log that starts after they end). The channel's parts are let go: each
+    /// is in the log.
+    fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
+        let cut =
+            sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
+        let (record, number) = if self.based {
+            let at = a.source_cursor();
+            if cut.0 > at {
+                return Err(Refusal {
+                    name: "archive-gap",
+                    detail: format!(
+                        "the log starts at record {}; the closed objects reach record {at}",
+                        cut.0
+                    ),
+                });
+            }
+            (at, at)
+        } else {
+            self.cut = cut.1;
+            cut
+        };
+        self.log.at = None;
+        self.place.at = number;
+        if self.handover.again_from(record, number) {
+            while self.rx.try_recv().is_ok() {}
+        }
+        Ok(())
+    }
 }
 
 /// One batch of the parts left in the log, pushed in order; whether the read moved on.
@@ -4119,10 +4405,12 @@ fn from_log(
             if record < feed.base {
                 continue;
             }
+            feed.place.takes(record);
             a.refresh_redactions(text.redactions())?;
             a.push(record, bytes)?;
             next = record + 1;
         } else if !recorder::is_input(&bytes) {
+            feed.place.takes(next);
             a.push(next, bytes)?;
             next += 1;
         }
@@ -4368,6 +4656,13 @@ fn off_machine(
         zone,
         Arc::clone(&own),
     );
+    let still_ours = worldd::backup_claim::may(
+        store.clone(),
+        machine.clone(),
+        lineage,
+        zone,
+        Arc::clone(&own),
+    );
     // The support it starts with is in force from the log's end as it was then; one that changes while it runs, from what
     // has been shipped by the time it is.
     let shipped = mark.clone();
@@ -4476,6 +4771,7 @@ fn off_machine(
         dir.join("history"),
         built.header.stored().to_vec(),
     )
+    .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
@@ -4489,6 +4785,7 @@ fn off_machine(
         based,
         base,
         cut,
+        place: Place::default(),
     };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
@@ -4496,8 +4793,7 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
-        let open = move || {
-            held(&claimed);
+        let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
@@ -4516,6 +4812,10 @@ fn off_machine(
             again.put("header", header.stored(), When::Absent)?;
             again.restore_public()?;
             Ok(a)
+        });
+        let open = move || {
+            held(&claimed);
+            opens()
         };
         let (tx, rx) = channel();
         let closed = Arc::new(std::sync::atomic::AtomicU64::new(archive_base));
@@ -4530,6 +4830,7 @@ fn off_machine(
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
+                &ARCHIVE_ANEW_MS,
             ),
         );
         Some(tx)
@@ -4542,21 +4843,26 @@ fn off_machine(
     {
         // R17: its open reads the store (the header, the bundle index, the public history), so it runs on the
         // archiver's thread as a fork's does; parts wait in `rx` meanwhile, in order.
-        // It writes nothing before the world's claim is held. As with the claim, only a store that does not answer
-        // is waited for; any other refusal ends the process by name, as before R17.
+        // It writes nothing before the world's claim is held. At the world's start a history that does not fit together
+        // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
+        // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
+        let mut opens = asking(again.clone(), move || {
+            again.put("header", header.stored(), When::Absent)?;
+            let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
+                .keeping_fields(closed_kinds.clone(), kept.clone());
+            again.restore_public()?;
+            Ok(a)
+        });
+        let mut opened = false;
         let open = move || {
             held(&claimed);
-            let opened = (|| -> Result<Archiver<Again>, Refusal> {
-                again.put("header", header.stored(), When::Absent)?;
-                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
-                    .keeping_fields(closed_kinds.clone(), kept.clone());
-                again.restore_public()?;
-                Ok(a)
-            })();
-            match opened {
-                Err(e) if e.name != "store-unreachable" => refused_at_start(e),
-                opened => opened,
+            match opens() {
+                Err(e) if !opened && !begins_anew(&e) => refused_at_start(e),
+                a => {
+                    opened |= a.is_ok();
+                    a
+                }
             }
         };
         let (tx, rx) = channel();
@@ -4573,6 +4879,7 @@ fn off_machine(
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
+                &ARCHIVE_ANEW_MS,
             ),
         );
         Some(tx)
@@ -7354,6 +7661,7 @@ mod tests {
         use archive::script;
         use directoryd::directory::stand_in::{Fail, KEY_ID, StandIn};
         use directoryd::directory::store::Memory;
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("archiver-persists-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -7435,6 +7743,7 @@ mod tests {
             based: false,
             base: 0,
             cut: 0,
+            place: Place::default(),
         };
         let (ship, _shipped) = channel();
         let mut off = Off {
@@ -7449,7 +7758,7 @@ mod tests {
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
-        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40]);
+        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40], &[10]);
         let largest = parts.iter().map(Vec::len).max().unwrap() as u64;
         let (mut most, mut in_log) = (0, 0);
         for (n, p) in parts.iter().enumerate() {
@@ -7498,6 +7807,682 @@ mod tests {
             assert_eq!(got.map(|o| o.bytes), Some(want), "{key} lands");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The archivers of these tests share their one state in `health.json`, so one runs at a time.
+    static ONE_ARCHIVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// #9833: a small world for its archiver: its parts, its log on the disk and, for a fork, its archive's base.
+    struct Staged {
+        dir: PathBuf,
+        header: Header,
+        root: Id,
+        kind: Name,
+        base: Option<ArchiveBase>,
+        parts: Vec<Vec<u8>>,
+        log: Log<FileStore>,
+    }
+
+    /// Its archiver at work over a store: what hands it the parts, its store, how often it was opened, its thread.
+    struct AtWork {
+        off: Off,
+        again: Again,
+        opens: Arc<std::sync::atomic::AtomicU64>,
+        thread: std::thread::JoinHandle<Result<(), Refusal>>,
+    }
+
+    impl AtWork {
+        fn opens(&self) -> u64 {
+            self.opens.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        /// Waits until `health.json` would say `behind` with a fault that holds `words`.
+        fn behind(&self, words: &str) {
+            until(&format!("the archiver is behind: {words}"), || {
+                let said = measures::ARCHIVE.said();
+                said.starts_with("{\"state\":\"behind\"") && said.contains(words)
+            });
+        }
+
+        /// The world ends: the archiver takes what is left and closes, or has ended on its refusal.
+        fn ends(self) -> (Again, Result<(), Refusal>) {
+            drop(self.off);
+            (
+                self.again,
+                self.thread.join().expect("no panic ends its thread"),
+            )
+        }
+    }
+
+    /// The deadline only stops a hung test.
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            let said = measures::ARCHIVE.said();
+            assert!(std::time::Instant::now() < end, "{what}; it says {said}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    impl Staged {
+        /// Small objects, so that a few minutes of the world close several.
+        const TARGET: usize = 8 << 10;
+        /// What of the parts waits in memory; the rest is left in the log.
+        const WINDOW: u64 = 16 << 10;
+
+        /// Nine minutes of world time, a tick each 3 s, all in its log.
+        fn new(name: &str, fork: bool) -> Staged {
+            Self::logging(name, fork, usize::MAX)
+        }
+
+        /// [`Staged::new`], only its first `most` parts in its log yet.
+        fn logging(name: &str, fork: bool, most: usize) -> Staged {
+            use archive::script;
+            use sim::checkpoint::{Blobs, Checkpoints};
+            let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Vec<u8>>::new()));
+            let logged = std::rc::Rc::clone(&made);
+            let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
+            let mut w = script::world(1, 2, Some(logger));
+            let base = fork.then(|| {
+                let folder = dir.join("checkpoint");
+                let mut kept = Checkpoints::open(&folder, 1 << 20, Blobs::default()).unwrap();
+                let version = replica::ids::Version {
+                    lineage: w.header.lineage,
+                    zone: w.header.zone,
+                    epoch: w.header.epoch,
+                    sequence: w.tree.next(),
+                };
+                kept.take(&mut w.tree, version, 0, b"a fork").unwrap();
+                kept.wait().unwrap();
+                made.borrow_mut().clear();
+                let bytes = std::fs::read(folder.join("ckpt-00000000000000000000")).unwrap();
+                ArchiveBase::read(w.header.stored(), &bytes).unwrap()
+            });
+            for t in 0..180u64 {
+                script::tick(&mut w, t * 60, 2, 30 * 20);
+            }
+            let parts = made.borrow().clone();
+            let most = most.min(parts.len());
+            let (mut log, _) =
+                Log::open(FileStore::open(&dir.join("log")).unwrap(), EPOCH).unwrap();
+            for p in &parts[..most] {
+                log.append(p.clone()).unwrap();
+            }
+            log.wait_durable(most as u64).unwrap();
+            let node = w.tree.node(w.tree.root()).unwrap();
+            Staged {
+                root: node.id(),
+                kind: node.kind().clone(),
+                header: w.header.clone(),
+                dir,
+                base,
+                parts,
+                log,
+            }
+        }
+
+        fn open<S: Store + Clone>(&self, store: S) -> Result<Archiver<S>, Refusal> {
+            Self::opened(&self.base, &self.header, self.root, &self.kind, store)
+        }
+
+        fn opened<S: Store + Clone>(
+            base: &Option<ArchiveBase>,
+            header: &Header,
+            root: Id,
+            kind: &Name,
+            store: S,
+        ) -> Result<Archiver<S>, Refusal> {
+            let mut a = match base {
+                Some(base) => Archiver::open_based(store, "", base)?,
+                None => Archiver::open(store, "", header, root, kind.clone())?,
+            };
+            a.packer.set_target(Self::TARGET);
+            Ok(a)
+        }
+
+        /// Every key, with its bytes, that a store that always answers holds of the first `parts` parts.
+        fn history(&self, parts: usize) -> BTreeMap<String, Vec<u8>> {
+            let memory = directoryd::directory::store::Memory::default();
+            let mut a = self.open(&memory).unwrap();
+            for (n, p) in self.parts[..parts].iter().enumerate() {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.flush().unwrap();
+            let held = |key: String| {
+                let bytes = memory.get(&key).unwrap().unwrap().bytes;
+                (key, bytes)
+            };
+            memory.list("").unwrap().into_iter().map(held).collect()
+        }
+
+        /// The records, and their bytes, in the open object of an archiver that has taken every part.
+        fn open_object(&self) -> (u64, u64) {
+            let memory = directoryd::directory::store::Memory::default();
+            let mut a = self.open(&memory).unwrap();
+            for (n, p) in self.parts.iter().enumerate() {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.packer.open_records()
+        }
+
+        /// The log cut at record `n` as the compactor cuts it: its writer gives the bytes back after its next sync.
+        fn cut(&self, n: u64) {
+            let mut reader = LogReader {
+                path: self.dir.join("log"),
+                at: None,
+            };
+            reader.batch(0, n).unwrap();
+            let at = reader.at.unwrap();
+            assert_eq!(at.record, n);
+            let cut = sim::log::compact::Cut { at, note: n };
+            let durable = self.log.durable_mark();
+            let cut = sim::log::compact::prepare(&self.dir.join("log"), cut, durable.at());
+            durable.compact(cut.unwrap().expect("a cut"));
+        }
+
+        /// The archiver's part of the store `s` under `name`.
+        fn store(s: &directoryd::directory::stand_in::StandIn, name: &str) -> Under<Bucket> {
+            let keys = |k: &str| match k {
+                "AWS_ACCESS_KEY_ID" => directoryd::directory::stand_in::KEY_ID.to_owned(),
+                "AWS_SECRET_ACCESS_KEY" => "stand-in-secret".to_owned(),
+                _ => String::new(),
+            };
+            let bucket =
+                supervisor::bucket::Bucket::parse(&format!("{}/{name}", s.url("souls")), keys)
+                    .unwrap()
+                    .for_world();
+            Under {
+                store: Shared(Arc::new(Patient::new(bucket.into()))),
+                prefix: "h/w/".into(),
+            }
+        }
+
+        /// The archiver at work under `name` in the store `s`, opened as a served world opens it.
+        fn at_work(&self, s: &directoryd::directory::stand_in::StandIn, name: &str) -> AtWork {
+            self.at_work_with(s, name, Box::new(|| Ok(())), |_| {})
+        }
+
+        /// [`Staged::at_work`], asking `ours` for the world's claim and telling `closed` how far its closed objects reach.
+        fn at_work_with(
+            &self,
+            s: &directoryd::directory::stand_in::StandIn,
+            name: &str,
+            ours: directoryd::backup::May,
+            closed: impl Fn(u64) + Send + 'static,
+        ) -> AtWork {
+            let again = Again::new(
+                Self::store(s, name),
+                self.dir.join(name).join("history"),
+                self.header.stored().to_vec(),
+            )
+            .claimed(ours);
+            std::fs::create_dir_all(self.dir.join(name)).unwrap();
+            let opens = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let open = {
+                let (again, opens) = (again.clone(), Arc::clone(&opens));
+                let (base, header) = (self.base.clone(), self.header.clone());
+                let (root, kind) = (self.root, self.kind.clone());
+                let mut open = asking(again.clone(), move || {
+                    let a = Self::opened(&base, &header, root, &kind, again.clone())?;
+                    again.put("header", header.stored(), When::Absent)?;
+                    again.restore_public()?;
+                    Ok(a)
+                });
+                move || {
+                    opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    BATCH_BYTES.set(4 << 10);
+                    match measures::ARCHIVE_OPEN.now() {
+                        (0, 0) => open(),
+                        left => Err(Refusal {
+                            name: "test-open-object-left",
+                            detail: format!("{left:?} counted between two archivers"),
+                        }),
+                    }
+                }
+            };
+            let minter = replica::ids::Minter::new(Scope([7; 16]));
+            let words = self.dir.join(name).join("log.text");
+            let text = Arc::new(sim::text::Store::open_dir(&words, minter).unwrap());
+            let (tx, rx) = channel();
+            let handover = Handover::new(Self::WINDOW);
+            let feed = Feed {
+                rx,
+                handover: Arc::clone(&handover),
+                log: LogReader {
+                    path: self.dir.join("log"),
+                    at: None,
+                },
+                based: self.base.is_some(),
+                base: 0,
+                cut: 0,
+                place: Place::default(),
+            };
+            let off = Off {
+                ship: channel().0,
+                archive: Some(tx),
+                handover,
+                parts: 0,
+                based: self.base.is_some(),
+                archive_base: 0,
+                mark: shipping::Mark::default(),
+                floor: None,
+            };
+            AtWork {
+                off,
+                again,
+                opens,
+                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]),
+            }
+        }
+
+        /// The store under `again` holds the history of every part, byte for byte, and of the private archive no key
+        /// more.
+        fn is_whole(&self, again: &Again, what: &str) {
+            let expected = self.history(self.parts.len());
+            for (key, bytes) in &expected {
+                let got = again.store.get(key).unwrap().map(|o| o.bytes);
+                assert!(got.as_ref() == Some(bytes), "{what}: {key} differs");
+            }
+            let private = |k: &String| k.starts_with("archive/");
+            let held = again.store.list("").unwrap().into_iter().filter(private);
+            let want = expected.into_keys().filter(private);
+            assert_eq!(
+                held.collect::<Vec<_>>(),
+                want.collect::<Vec<_>>(),
+                "{what}: the archive's keys"
+            );
+        }
+    }
+
+    /// #9833: a store that answers every call with 403 ends no archiver. While its open is refused it opens again after
+    /// a pause; once open, the refused write itself is tried again. The world hands its parts on meanwhile, and what
+    /// waits in memory stays in the window. `health.json` counts the faults and names the last. Once the store takes
+    /// them, it holds what one that always answered holds.
+    #[test]
+    fn i9833_a_store_that_refuses_for_a_while_is_written_whole_once_it_takes_them() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let world = Staged::new("archiver-refused", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            s.refuse_reads(usize::MAX, 403, "");
+            let mut work = world.at_work(&s, "w");
+            until("it opens again", || work.opens() >= 3);
+            work.behind("store-error");
+            let largest = world.parts.iter().map(Vec::len).max().unwrap() as u64;
+            let mut most = 0;
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+                most = most.max(work.off.handover.lock().queued_bytes);
+            }
+            assert!(most <= Staged::WINDOW + largest, "in memory: {most}");
+            // Reads are answered now, and no object of the log is taken.
+            s.refuse_writes(usize::MAX, 403, "/archive/obj");
+            work.behind("/archive/obj");
+            let opens = work.opens();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(
+                work.opens(),
+                opens,
+                "the refused write alone is tried again"
+            );
+            s.refuse_writes(0, 403, "");
+            let (again, ended) = work.ends();
+            ended.expect("no refusal of the store ends it");
+            world.is_whole(&again, "after the refusals");
+            assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
+            let faults = measures::ARCHIVE_FAULTS.fields();
+            assert!(faults.starts_with(",\"faults\":"), "{faults}");
+            assert!(
+                faults.contains("\"last_fault\":\"store-error: "),
+                "{faults}"
+            );
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: an archiver that panics begins anew, wherever it was: right before or right after any of its store calls,
+    /// with parts in its channel and others left in the log, and as it closes its history. The store holds what one
+    /// without a panic holds, byte for byte: no part is left out and none is there twice. What viewers read of a day never
+    /// ends sooner than it did, also while the archiver catches up.
+    #[test]
+    fn i9833_a_panic_at_any_store_call_leaves_nothing_out_and_nothing_twice() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let world = Staged::new("archiver-panics", fork);
+            // The fork's last part closes its last object, so there is none left open.
+            let open_object = world.open_object();
+            assert_eq!(open_object.0 > 0, !fork, "open: {open_object:?}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            // The world's parts handed on, half of them while the archiver is at the first ones, with a panic staged at
+            // the `early`th place from its start and at the `late`th once it has taken every part. How often it was
+            // opened, and what was left of each count: none once it panicked there.
+            let run = |name: &str, early: u64, late: u64| {
+                let public = world.dir.join(name).join("history");
+                let stage = |at| STAGED_PANICS.lock().unwrap().insert(public.clone(), at);
+                stage(early);
+                let mut work = world.at_work(&s, name);
+                let half = world.parts.len() / 2;
+                for (n, p) in world.parts.iter().enumerate() {
+                    if n == half {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    work.off.take(n as u64, p, false);
+                }
+                until("it has taken every part", || {
+                    let waits = work.off.handover.lock();
+                    let none = waits.queued == 0 && waits.left.is_none();
+                    none && measures::ARCHIVE.said() == "{\"state\":\"current\"}"
+                });
+                until("it counts its open object anew", || {
+                    measures::ARCHIVE_OPEN.now() == open_object
+                });
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let early = stage(late);
+                let opens = Arc::clone(&work.opens);
+                let (again, ended) = work.ends();
+                ended.expect("no panic ends it");
+                assert_eq!(measures::ARCHIVE_OPEN.now(), (0, 0), "it went with it");
+                world.is_whole(&again, &format!("fork {fork}, {name}"));
+                let mut reached = BTreeMap::new();
+                for (_, day, last) in INDEXES.lock().unwrap().iter().filter(|w| w.0 == public) {
+                    let before = reached.insert(day.clone(), *last).unwrap_or(-1);
+                    assert!(
+                        *last >= before,
+                        "{name}: {day} ends at {last}, after {before}"
+                    );
+                }
+                assert!(reached.values().any(|l| *l >= 420_000_000), "{reached:?}");
+                assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
+                let late = STAGED_PANICS.lock().unwrap().remove(&public);
+                (opens.load(std::sync::atomic::Ordering::SeqCst), early, late)
+            };
+            let (opens, early, late) = run("none", u64::MAX, u64::MAX);
+            assert_eq!(opens, 1);
+            let early = u64::MAX - early.expect("no panic");
+            let late = u64::MAX - late.expect("no panic");
+            println!("fork {fork}: {early} places before it has every part, {late} after");
+            assert!(early > 20 && late > 8, "places: {early}, {late}");
+            // How many parts come in one batch from the log varies, and with it a few of the first count's places: its
+            // last quarter is left out.
+            for k in 0..3 {
+                let at = k * (early * 3 / 4) / 2;
+                let (opens, left, _) = run(&format!("early-{at}"), at, u64::MAX);
+                assert_eq!((opens, left), (2, None), "a panic at {at} of {early}");
+            }
+            for k in 0..2 {
+                let at = k * (late * 3 / 4);
+                let (opens, _, left) = run(&format!("late-{at}"), u64::MAX, at);
+                assert_eq!((opens, left), (2, None), "a panic at {at} of {late}");
+            }
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a world that starts with its store away and lives on meanwhile loses nothing. The real compactor looks at
+    /// its log every 2 s and cuts what every reader has passed: nothing while the archiver has closed no object. Once the
+    /// store is back it cuts only what closed objects hold, and the archive holds every part.
+    #[test]
+    fn i9833_a_start_with_the_store_away_keeps_the_whole_log_until_it_is_archived() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut world = Staged::logging("archiver-away", false, 0);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        // It takes no write: first it does not answer them (503), then it refuses them.
+        s.refuse_writes(usize::MAX, 503, "");
+        let parts = Arc::new(crate::compactor::Parts::new(0));
+        let reach = Arc::clone(&parts);
+        let closed = move |n| reach.durable.store(n, std::sync::atomic::Ordering::Relaxed);
+        let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+        work.off.floor = Some(crate::compactor::Archive::Parts(Arc::clone(&parts)));
+        let all = world.parts.clone();
+        let checkpoints = world.dir.join("checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let newest = checkpoints.join(format!("ckpt-{:020}", all.len()));
+        std::fs::write(newest, b"").unwrap();
+        let floors = crate::compactor::Floors {
+            checkpoints,
+            stream: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            shipped: None,
+            archive: Some(crate::compactor::Archive::Parts(Arc::clone(&parts))),
+        };
+        let log = world.dir.join("log");
+        crate::compactor::spawn(log.clone(), world.log.durable_mark(), floors, 1);
+        let cut = || sim::log::compact::read_cut(&log).unwrap();
+        let mut lives = |n: usize| {
+            world.log.append(all[n].clone()).unwrap();
+            world.log.wait_durable(n as u64 + 1).unwrap();
+            work.off.take(n as u64, &all[n], false);
+        };
+        // A place in the log the compactor may cut at, after each third.
+        let look = crate::compactor::EVERY + std::time::Duration::from_millis(500);
+        let third = all.len() / 3;
+        (0..third).for_each(&mut lives);
+        std::thread::sleep(look);
+        s.refuse_writes(usize::MAX, 403, "");
+        (third..2 * third).for_each(&mut lives);
+        std::thread::sleep(look);
+        assert!(cut().is_none(), "the log is cut, and nothing is archived");
+        assert_eq!(parts.durable.load(std::sync::atomic::Ordering::Relaxed), 0);
+        until("health.json says so", || {
+            let said = measures::ARCHIVE.said();
+            said.starts_with("{\"state\":\"behind\"") && said.contains("store-error: ")
+        });
+        s.refuse_writes(0, 403, "");
+        until("its closed objects hold the first third", || {
+            parts.durable.load(std::sync::atomic::Ordering::Relaxed) > third as u64
+        });
+        // The log's writer finishes a cut after its next sync.
+        for n in 2 * third..all.len() {
+            lives(n);
+            std::thread::sleep(crate::compactor::EVERY / 25);
+        }
+        let at = cut().expect("the log is cut once it is archived");
+        let held = parts.durable.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(at.note >= third as u64 && at.note <= held, "{at:?}: {held}");
+        let (again, ended) = work.ends();
+        ended.expect("the store is back");
+        world.is_whole(&again, "after the store was away");
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #9833: a world that has run for long has a cut log. An archiver that begins anew over one takes what the log no
+    /// longer has from its closed objects, and the store holds the whole history.
+    #[test]
+    fn i9833_an_archiver_begins_anew_over_a_cut_log_and_ends_whole() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let all = Staged::new("archiver-cut", fork).parts;
+            let (half, most) = (all.len() / 2, all.len() * 3 / 4);
+            let mut world = Staged::logging("archiver-cut", fork, most);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let reach = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let durable = Arc::clone(&reach);
+            let closed = move |n| durable.store(n, std::sync::atomic::Ordering::SeqCst);
+            let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in all[..most].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("its closed objects hold the first half", || {
+                reach.load(std::sync::atomic::Ordering::SeqCst) > half as u64
+            });
+            world.cut(half as u64);
+            let public = world.dir.join("w").join("history");
+            STAGED_PANICS.lock().unwrap().insert(public, 0);
+            for (n, p) in all.iter().enumerate().skip(most) {
+                world.log.append(p.clone()).unwrap();
+                world.log.wait_durable(n as u64 + 1).unwrap();
+                work.off.take(n as u64, p, false);
+            }
+            let given_back = world.log.durable_mark().compacted();
+            assert!(matches!(given_back, Some(Ok(_))), "{given_back:?}");
+            until("it begins anew", || work.opens() == 2);
+            let opens = Arc::clone(&work.opens);
+            let (again, ended) = work.ends();
+            ended.expect("no panic ends it");
+            assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 2);
+            world.is_whole(&again, &format!("fork {fork}, over a cut log"));
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: once another process holds the world's claim, this archiver never writes again: not the call the store
+    /// refused, and not after a pause as it begins anew. It stays stopped and says so.
+    #[test]
+    fn i9833_an_archiver_whose_claim_was_taken_meanwhile_never_writes_again() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        // Refused as it writes an object, once open; refused as it opens.
+        for refused in ["/archive/obj", "/header"] {
+            let world = Staged::new("archiver-claim", false);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            s.refuse_writes(usize::MAX, 403, refused);
+            let taken = Arc::new(AtomicBool::new(false));
+            let asked = Arc::clone(&taken);
+            let ours = move || match asked.load(std::sync::atomic::Ordering::SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                }),
+            };
+            let mut work = world.at_work_with(&s, "w", Box::new(ours), |_| {});
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.behind(refused);
+            taken.store(true, std::sync::atomic::Ordering::SeqCst);
+            // It ends as it asks for the claim, before the store takes a write of it again.
+            until(refused, || work.thread.is_finished());
+            let left = s.paths();
+            s.refuse_writes(0, 403, "");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(
+                s.paths(),
+                left,
+                "{refused}: nothing is written after the claim went"
+            );
+            let (_, ended) = work.ends();
+            assert_eq!(ended.expect_err("it ends").name, "claim-taken", "{refused}");
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"claim-taken: ";
+            assert!(said.starts_with(want), "{refused}: {said}");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a history that does not fit together stays stopped, also when the archiver finds it as it begins anew
+    /// after a fault that passes: a closed object is missing, or the log starts after the closed objects end. It is not
+    /// opened again, `health.json` says why, and nothing is written past the hole.
+    #[test]
+    fn i9833_a_history_with_a_hole_stays_stopped_and_nothing_is_written_past_it() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for (fork, lost, name) in [
+            (false, "an object", "archive-missing"),
+            (true, "an object", "archive-missing"),
+            (false, "parts", "archive-gap"),
+            (true, "parts", "archive-gap"),
+        ] {
+            let what = format!("fork {fork}, {lost}");
+            let world = Staged::new("archiver-hole", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let all = world.parts.len();
+            world.cut(all as u64 / 2);
+            // The archive of a run before this one: every part, or a quarter of them, where the log has the last half.
+            let before = world.history(if lost == "parts" { all / 4 } else { all });
+            s.refuse_reads(1, 403, "/archive/head");
+            let store = {
+                // Only its store, to write what the run before left there.
+                let idle = Staged::store(&s, "w");
+                for (key, bytes) in &before {
+                    idle.put(key, bytes, When::Absent).unwrap();
+                }
+                idle
+            };
+            if lost == "an object" {
+                let first = before.keys().find(|k| k.starts_with("archive/obj/"));
+                store.delete(first.expect("an object")).unwrap();
+            }
+            let held = || -> Vec<String> {
+                let keys = store.list("").unwrap().into_iter();
+                keys.filter(|k| k.starts_with("archive/")).collect()
+            };
+            let left = held();
+            let mut work = world.at_work(&s, "w");
+            work.off.parts = all as u64 / 2;
+            for (n, p) in world.parts.iter().enumerate().skip(all / 2) {
+                work.off.take(n as u64, p, false);
+            }
+            until(&what, || work.thread.is_finished());
+            assert_eq!(work.opens(), 2, "{what}: once refused, once with the hole");
+            let (_, ended) = work.ends();
+            let e = ended.expect_err("it stays stopped");
+            assert_eq!(e.name, name, "{what}: {}", e.detail);
+            let said = measures::ARCHIVE.said();
+            let want = format!("{{\"state\":\"stopped\",\"fault\":\"{name}: ");
+            assert!(said.starts_with(&want), "{what}: {said}");
+            assert_eq!(held(), left, "{what}: nothing is written past the hole");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: the pauses grow while an archiver ends at the same place, and start again at the first one only once it has
+    /// published with the part that ended it: what it takes again before that place says nothing yet.
+    #[test]
+    fn i9833_the_pauses_start_again_only_past_the_place_where_it_ended() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut place = Place::default();
+        (0..=4).for_each(|part| place.takes(part));
+        // It ended twice as it took part 4, and began anew from part 0.
+        (place.ended, place.at) = (2, 0);
+        measures::ARCHIVE.behind("store-error: staged", 2, 0);
+        place.published();
+        (0..=3).for_each(|part| place.takes(part));
+        place.published();
+        assert_eq!(place.ended, 2, "part 4 is not passed");
+        assert!(measures::ARCHIVE.is_behind());
+        place.takes(4);
+        place.published();
+        assert_eq!(place.ended, 0);
+        assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
+    }
+
+    /// #9833: what begins anew and what stays stopped, by name; a name nobody has put here stays stopped.
+    #[test]
+    fn i9833_only_what_may_pass_begins_anew() {
+        let anew = |name| {
+            begins_anew(&Refusal {
+                name,
+                detail: String::new(),
+            })
+        };
+        for name in [
+            "store-unreachable",
+            "store-error",
+            "log-read",
+            "log-io",
+            "precondition-failed",
+            "archiver-panicked",
+        ] {
+            assert!(anew(name), "{name}");
+        }
+        for name in [
+            "archive-gap",
+            "archive-missing",
+            "archive-hash",
+            "archive-crc",
+            "archive-bad",
+            "archive-base-mismatch",
+            "archive-source-mismatch",
+            "archive-written-otherwise",
+            "archive-handover",
+            "history-export",
+            "log-cut-bad",
+            "claim-taken",
+            "a name nobody has thought of",
+        ] {
+            assert!(!anew(name), "{name}");
+        }
     }
 
     /// #9769: a helper that panics is told of, and one that ends as it should, or on a refusal, is not.

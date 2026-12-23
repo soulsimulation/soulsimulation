@@ -5582,7 +5582,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
 
 /// A thing in a place closed to the one who asks: what the world picks there by itself is taken, as the act is asked and
 /// as it lands; named, it is a thing that never was. One the world picked that is by then in another closed place is told
-/// so too, with nothing of where it is.
+/// as no longer there, without its id and with nothing of where it is.
 #[test]
 fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -5628,8 +5628,13 @@ fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
     assert_eq!(ask(shut, AskedAt::Start(&none)), Ok(()), "picked");
     assert_eq!(ask(shut, AskedAt::Since(&since)), Ok(()), "still there");
     assert_eq!(ask(shut, AskedAt::Start(&named)), missing, "named");
-    assert_eq!(ask(other, AskedAt::Start(&none)), missing, "gone, picked");
-    assert_eq!(ask(other, AskedAt::Since(&since)), missing, "gone since");
+    for when in [AskedAt::Start(&none), AskedAt::Since(&since)] {
+        let gone = ask(other, when).expect_err("gone out of sight");
+        assert_eq!(gone.name, "thing-missing");
+        assert!(gone.detail.starts_with("x: the thing meant is"));
+        let its = replica::world_model::show(inside);
+        assert!(!gone.detail.contains(&its), "its id: {gone:?}");
+    }
 }
 
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in

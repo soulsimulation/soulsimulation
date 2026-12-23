@@ -4,6 +4,9 @@
 //! timber shade's two bents (not a rack) and on a rack bay's two frames, each needing two holders here.
 use super::*;
 
+#[path = "laid_alone.rs"]
+mod laid_alone;
+
 /// Soul 1 has gone for good and walked off, Soul 2 holds the first part with the share kept for it. Soul 3 comes to
 /// help; Soul 4 stands aside.
 struct Kept {
@@ -22,6 +25,11 @@ struct Kept {
 
 impl Kept {
     fn new(tag: &str, shade: bool) -> Kept {
+        Kept::with(tag, shade, |_, _| ())
+    }
+
+    /// [`Kept::new`] in a world whose facts and entries' folder `more` adds to.
+    fn with(tag: &str, shade: bool, more: impl Fn(&mut json::Value, &Path)) -> Kept {
         let d = scratch(tag);
         let (facts, slots) = match shade {
             true => crate::shade::shade_world(&d, true),
@@ -62,9 +70,10 @@ impl Kept {
                     .iter()
                     .any(|p| id.starts_with(p))
         });
-        let facts = facts.to_json();
         // Each part needs two to hold it.
         let entries = d.join("entries");
+        more(&mut facts, &entries);
+        let facts = facts.to_json();
         let path = entries.join(entry);
         let mut kind = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut state = kind.get("state").unwrap().clone();
@@ -126,6 +135,22 @@ impl Kept {
 
     fn body(&self, k: usize) -> Id {
         body_of(&self.y.w, self.y.w.souls[k])
+    }
+
+    /// The crew's members and the shares it keeps, whether it holds a part or not.
+    fn in_crew(&self) -> (std::collections::BTreeSet<Id>, u64) {
+        let (copy, _) = served_copy(&self.y.w);
+        let t = copy.tree();
+        let fields = t.node(t.handle(self.crew).expect("the crew")).unwrap();
+        let kept = match fields.fields().get(&sim::structure::F_KEPT) {
+            Some(Value::Uint(k)) => *k,
+            _ => 0,
+        };
+        let links = t.links_at(self.crew);
+        let members = links
+            .iter()
+            .filter(|e| t.ty(e).as_str() == replica::activity::MEMBER);
+        (members.map(|e| e.other).collect(), kept)
     }
 
     /// Whether part `n` is in its place.
@@ -312,9 +337,9 @@ fn i9776_a_part_laid_down_alone_has_no_share_kept() {
     let part = Yard::part(first);
     k.y.ok(1, "part:unseat", crew, part, "Soul 2 lays it down");
     assert_eq!(where_is(&k.y.w, first).0, Some(k.y.w.ground), "it lies");
-    let left = hold(&k.y.w, crew).expect("Soul 2 is in its crew");
-    assert_eq!(left.linked, [k.body(1)].into(), "Soul 2 alone");
-    assert_eq!(left.kept, 0, "the share ended with the hold it was of");
+    let (members, kept) = k.in_crew();
+    assert_eq!(members, [k.body(1)].into(), "Soul 2 alone is in its crew");
+    assert_eq!(kept, 0, "the share ended with the hold it was of");
     k.nobody_missing();
 }
 
