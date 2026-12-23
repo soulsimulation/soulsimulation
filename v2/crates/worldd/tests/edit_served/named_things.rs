@@ -71,8 +71,7 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
-/// A kind the world's creator defines: a pot that holds water (a timed field: the only sort of a creator's kind an amount
-/// lands in). No form lists it.
+/// A kind the world's creator defines: a pot that holds water, in a timed field. No form lists it.
 const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "timed", "unit": "count", "default": { "value": 5, "per_s": 0, "set_us": 0 },
@@ -118,6 +117,8 @@ async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
     }
     std::fs::write(shipped.join("stand.json"), STAND).unwrap();
     std::fs::write(shipped.join("jug.json"), JUG).unwrap();
+    let bowl = JUG.replace("test:jug", "test:bowl");
+    std::fs::write(shipped.join("bowl.json"), bowl).unwrap();
     let w = seed_entries(&d, &facts, 2, (-40, 30), Some(&shipped));
     let bucket = d.join("bucket");
     let (c, god) = creator(0xc9);
@@ -506,6 +507,44 @@ async fn a_creators_kind_is_right_by_name_where_the_act_tells_what_it_needs() {
     // As the refusal says: it borrows the jug's entry, and counts as one.
     r.borrows("pot", "test:jug").await;
     r.done(0, "test:smash", "stand", &[("jug", "pot")]);
+}
+
+/// An amount is drawn only from a thing of a kind the act lists: a bowl holds the same water and is on no list, so the
+/// stand draws none from it, in its holder's hand or on the ground. Into the bowl it pours: there the field it declares
+/// is enough.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_amount_is_drawn_only_from_a_kind_the_act_lists() {
+    let mut r = room(
+        "named-drawn",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("jug", "test:jug", At::Ground(-31, 31)),
+            ("bowl", "test:bowl", At::Ground(-28, 31)),
+        ],
+    )
+    .await;
+    let none = "thing.none-selected";
+    r.done(1, "test:take", "bowl", &[]);
+    r.refused(
+        "test:draw",
+        "stand",
+        &[("jug", "bowl")],
+        none,
+        "is no test:jug",
+    );
+    r.done(0, "test:fill", "stand", &[("jug", "bowl")]);
+    assert_eq!(r.places()["bowl"].2, Some(int(6)), "poured into the bowl");
+    r.holds(1, "bowl");
+    r.done(1, "hands:set-down", "bowl", &[]);
+    r.refused(
+        "test:draw",
+        "stand",
+        &[("jug", "bowl")],
+        none,
+        "is no test:jug",
+    );
+    r.done(0, "test:draw", "stand", &[("jug", "jug")]);
+    assert_eq!(r.places()["jug"].2, Some(int(4)), "drawn from the jug");
 }
 
 /// The thing named was there as the act was asked, and is taken away before it lands: refused then, and it stays where

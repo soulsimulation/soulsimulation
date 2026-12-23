@@ -36,16 +36,25 @@
 // or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
 // both tests use the same table and each names the other.
 //
+// The table the worlds are reached by, judged here from the look's `routes` (routesFile()), each a state: `routes` when the
+// file cannot be read or has a row no reader can use; `routes lock` when a writer's lock is ROUTES_LOCK_MS old. A writer holds
+// it for a moment, and the next one takes over from one that surely died, so an old lock is one nobody may take by itself.
+//
 // A world's copies off the machine (#9769), judged here from the look's `kept` (copies()), each a state: `backup` when its
-// backup, its log or its history has been behind, or its store has given no answer, for KEPT_MS (15 min); it heals by
-// itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
+// backup, its log, its history or its public stream's copy has been behind, its store has given no answer, or its backup
+// has not looked at its stores, for KEPT_MS (15 min); only the last does not heal by itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
 // store, an older build) the time since the run that first saw it, begun again once a look has seen it well. `claim` at
-// once: another process holds the world's claim. `archive` at once: the thread that writes its history ended, for good,
+// once: another process holds the world's claim, or writes its public stream's copy. `archive` at once: the thread that writes its history ended, for good,
 // and the log on the disk is never cut again. `backup setting` at once: a world that had a bucket has none; one that never
 // had one has chosen so. When half of the machine's worlds or more say the same at once (two at least), the cause is not
 // one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `backup settings`) and none for
 // each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
+//
+// `words` (#9923), a state, from the look's `words_aside`: the gateway set files of kept words aside at its start. It says
+// how many Souls' words that is, whether the world is awake or asleep, once and again when the number is twice the one
+// told or more, and is over when a look finds none: a file is taken back once it can be read, or goes with its words, and
+// the watcher cannot tell which. A folder that is there and cannot be opened is told in words of its own (`closed`).
 //
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
@@ -62,6 +71,7 @@
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
 //   node watch.mjs --instances <file> --daily [--world-list <url>]           the day's table, markdown; sends nothing
+//   node watch.mjs --copies [--root <worlds root>] [--routes <file>]   on a world machine: its copies off it, in full (below)
 //   node watch.mjs --test --sink <sink>               the one test line through the sink; 1 when not delivered
 //   node watch.mjs --instances <file> --facts [--world-list <url>]                      the look's numbers, markdown
 //   node watch.mjs --instances <file> --report-since <ISO time> [--world-list <url>]    unplanned restarts, markdown
@@ -77,10 +87,13 @@
 // DISCORD_USER_ID from the environment), `github-issue` (a comment on this repository's open issue titled ISSUE_TITLE,
 // the issue opened by the first message; GH_TOKEN and GITHUB_REPOSITORY from the environment). An issue is public, so
 // that sink is `public`: a run names each world as publicNames() does (`--world-list`), and every message it sends
-// loses world ids, addresses and absolute paths (publicText(), scrubAddresses()).
+// loses world ids, addresses and absolute paths (publicText(), scrubAddresses()). Of a world's copies off the machine it
+// says only that they need a look (publicLines()): what is wrong with them goes to a sink that is not public, and
+// `--copies`, run on the world machine, prints it in full from the files the look reads; it opens no port and writes nothing.
 import { isMain } from '../is-main.mjs';   // the ops folder's copy: the release installs this file too, for beat.mjs's sinks
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { KEPT_LINES, STARTS_WINDOW_MS } from './look.mjs';
+import { KEPT_LINES, STARTS_WINDOW_MS, look } from './look.mjs';
 import { money } from '../cost/cost.mjs';
 
 export const LOOKS = 3;
@@ -93,6 +106,7 @@ export const DISK_PCT = 10;
 export const DEGRADED_MS = 15 * 60_000;
 /** #9769: how long a world's copies off the machine may be behind before it is trouble. */
 export const KEPT_MS = 15 * 60_000;
+export const ROUTES_LOCK_MS = 3 * 60_000;  // a writer holds it for a moment; the next one waits 5 s
 const SHIPPED_MS = 60_000;   // a log whose oldest record waits no longer than this is shipped: a piece is at most 10 s old when it is sent
 export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
 export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
@@ -162,6 +176,11 @@ function checksOf(inst, body, { memoryPct = MEMORY_PCT, diskPct = DISK_PCT, newW
   if (d?.total_bytes > 0) {
     const pct = (100 * d.free_bytes) / d.total_bytes;
     out[`disk on ${inst.name}`] = pct < diskPct ? `disk: ${Math.round(pct)} % free (${gb(d.free_bytes)} of ${gb(d.total_bytes)} GB), alert under ${diskPct} %` : null;
+  }
+  const r = body.routes;
+  if (r) {
+    out[`routes on ${inst.name}`] = r.file ? `routes: the table the worlds are reached by is ${r.file}` : r.bad_rows > 0 ? `routes: ${r.bad_rows} row${r.bad_rows === 1 ? '' : 's'} of the table cannot be used` : null;
+    out[`routes lock on ${inst.name}`] = r.lock?.age_ms >= ROUTES_LOCK_MS ? `routes lock: held for ${span(r.lock.age_ms)}: no world can be made, archived or restored` : null;
   }
   const n = room(body, { newWorldGb, reserveGb });
   if (n != null) out[`full on ${inst.name}`] = n < 1 ? 'full: no room for one more world (new worlds are refused)' : null;
@@ -301,30 +320,97 @@ export async function looks(instances, { sleep = (ms) => new Promise((r) => setT
   return { seen, bodies, each };
 }
 
-/** Edge-trigger: `{down, up, checks}`, `checks` the new {name: {since, reason}} of what is down. */
+/** Edge-trigger: `{down, up, checks}`, the first two `[{name, line}]` (`gone`: no longer watched), `checks` the new {name:
+ *  {since, reason}} of what is down. */
 export function transitions(prev, seen, instances, now) {
   const checks = { ...prev }, down = [], up = [];
   const reachable = (inst) => seen[`instance ${inst}`]?.every((v) => v === null);
   const held = (v) => typeof v === 'string' && v.startsWith('held: ');
+  // #9923: twice as many Souls' words as were told, or the other of the two things it can say.
+  const words = (v) => Number(/^kept words of (\d+) /.exec(v)?.[1] ?? NaN);
+  const more = (name, v) => name.startsWith('words ') && v !== checks[name].reason && !(words(v) < 2 * words(checks[name].reason));
   for (const [name, vals] of Object.entries(seen)) {
-    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
-      checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push(`- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
+    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)) || more(name, vals[LOOKS - 1]))) {
+      checks[name] = { since: name.startsWith('words ') ? checks[name]?.since ?? now : now, reason: vals[LOOKS - 1] };
+      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
-      up.push(`- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)`);
+      const none = name.startsWith('words ') ? ': no file stands aside any more, each taken back or let go' : '';
+      up.push({ name, line: `- ${name}${none} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
       delete checks[name];
     }
   }
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |words of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|routes|routes lock|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
-      up.push(`- ${name} (no longer on the machine)`);
+      up.push({ name, gone: true, line: `- ${name} (no longer on the machine)` });
       delete checks[name];
     }
   }
   return { down, up, checks };
+}
+
+/** Whose saved copies a check is about (#9769), or null for any other check. One for a machine is told, and ends, by half
+ *  of its worlds (copies()), so its words say no more. */
+const MOST = 'half or more of the worlds on ';
+const copiesOf = (name) => {
+  const m = /^(?:backup|claim|archive|backup setting)(?:s on (.+)| of (world .+ on .+))$/.exec(name);
+  return m && (m[2] ?? `${MOST}${m[1]}`);
+};
+
+/** The lines of transitions(`before`) for a public sink. What is wrong with a world's copies off the machine is for its
+ *  owner alone, so anyone else reads that they need a look, since the run that told it, and later that they are in order:
+ *  once for all the checks of one world, for how many there are would say which. While its machine's line stands no world
+ *  of it is said to be in order: it may be among those. Every other line stays as it is. */
+export function publicLines({ down, up, checks }, before, t) {
+  const of = (list) => new Set(list.map(copiesOf)), was = of(Object.keys(before)), still = of(Object.keys(checks)), once = new Set();
+  const ended = { has: (whose) => still.has(whose) || still.has(MOST + whose.split(' on ').at(-1)) };
+  const lines = (list, told, say) => list.flatMap((x) => {
+    const whose = copiesOf(x.name);
+    if (!whose) return [x.line];
+    if (told.has(whose) || once.has(whose)) return [];
+    once.add(whose);
+    return [`- ${whose}: ${whose.startsWith('world ') ? 'its' : 'their'} saved copies ${say(x)}`];
+  });
+  return { down: lines(down, was, () => `need a look, since ${when(t)}`), up: lines(up, ended, (x) => (x.gone ? 'are no longer watched here' : 'are in order again')) };
+}
+
+// Between runs the state needs no names of the checks of saved copies: what it knows of them lies in `sealed`, readable only
+// with the token the looks are asked with, and always a multiple of SEALED_BYTES long.
+const SEALED_BYTES = 8192;
+const split = (o, copies) => Object.fromEntries(Object.entries(o ?? {}).filter(([name]) => !!copiesOf(name) === copies));
+
+/** The key for the state's sealed part: made from the token of the first instance that has one, or null (`--state` is then as it was). */
+export function stateKey(instances, env = process.env) {
+  const token = instances.map((i) => i.token_env && env[i.token_env]).find(Boolean);
+  return token ? createHash('sha256').update(`souls watch state\n${token}`).digest() : null;
+}
+
+/** The state as a run leaves it on the disk. */
+export function sealState(state, key) {
+  if (!key) return state;
+  const { behind, buckets, ...open } = state, iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv);
+  const text = Buffer.from(JSON.stringify({ checks: split(state.checks, true), behind, buckets }));
+  const body = Buffer.concat([c.update(Buffer.concat([text, Buffer.alloc(SEALED_BYTES - (text.length % SEALED_BYTES), ' ')])), c.final()]);
+  const sent = state.last.sent.flatMap((m) => {
+    const all = m.split('\n'), left = all.filter((l) => !/^- (?:backup|claim|archive)/.test(l));
+    return left.length === 1 && all.length > 1 ? [] : [left.join('\n')];
+  });
+  return { ...open, checks: split(state.checks, false), last: { ...state.last, seen: split(state.last.seen, false), sent }, sealed: Buffer.concat([iv, c.getAuthTag(), body]).toString('base64') };
+}
+
+/** The state as the next run needs it. A sealed part that does not open (the token has changed) is left out: the run then
+ *  tells what stands, as a first run does. */
+export function openState(state, key) {
+  const { sealed, ...open } = state;
+  if (!sealed || !key) return open;
+  try {
+    const b = Buffer.from(sealed, 'base64'), d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    const { checks, ...rest } = JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString());
+    return { ...open, ...rest, checks: { ...open.checks, ...checks } };
+  } catch { return open; }
 }
 
 export const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
@@ -334,7 +420,8 @@ export const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('
  *  the world's own count, or null when it gives none (a start that waits for its store has counted from that start only);
  *  `well`, seen to be right. Neither is not known: a field that is not there yet, a log still catching up. */
 export function standing(kept) {
-  const b = kept?.backup, l = kept?.log, a = kept?.archive, silent = 'its store gives no answer';
+  const b = kept?.backup, l = kept?.log, a = kept?.archive, s = kept?.stream, silent = 'its store gives no answer';
+  const pass = Number.isFinite(b?.last_pass_s) ? b.last_pass_s * 1000 : null;
   const age = (x) => (Number.isFinite(x?.behind_s) ? x.behind_s * 1000 : null), starting = (x) => ['degraded', 'recovering'].includes(x?.state);
   const of = (bad, ms, well) => ({ bad: bad || null, ms, well });
   return {
@@ -344,11 +431,40 @@ export function standing(kept) {
       // The last records always wait for their piece, up to 10 s: only an age over the bar is behind.
       log: of(starting(l) ? silent : age(l) > KEPT_MS && 'its log is behind', starting(l) ? null : age(l), l?.state === 'current' && !(age(l) > SHIPPED_MS)),
       history: of(starting(a) ? silent : a?.state === 'behind' && 'its history is behind', starting(a) ? null : age(a), a?.state === 'current'),
+      stream: of(s?.state === 'degraded' && "its public stream's copy is behind", age(s), s?.state === 'current'),
+      // It looks at every store once a second. When it hangs or has ended, all its other words are old ones. One that has
+      // just started counts from its start, before it has looked once: that is not seen well.
+      pass: of(pass > KEPT_MS && 'its backup has stopped looking at its stores', pass, b?.state !== 'starting' && pass != null && pass <= SHIPPED_MS),
     },
-    claim: { claim: of(b?.state === 'claim-taken' && 'taken', Infinity, b?.state === 'current') },
+    claim: {
+      claim: of(b?.state === 'claim-taken' && 'taken', Infinity, b?.state === 'current'),
+      stream: of(s?.state === 'fenced' && 'fenced', Infinity, s?.state === 'current'),
+    },
     archive: { archive: of(a?.state === 'stopped' && 'ended', Infinity, a?.state === 'current') },
     'backup setting': { bucket: of(b?.state === 'off' && 'gone', Infinity, !!b && b.state !== 'off') },
   };
+}
+
+/** #9769: one world's trouble in full, by check: `why` standing()'s words, `ms` for how long. */
+const ONE = {
+  backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
+  claim: (x) => `claim: ${x.why.split(', ').map((y) => (y === 'taken' ? `another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup` : `another process has written the copy of the public stream of ${who(x.w)} in the store, so this one no longer writes it`)).join('; ')}`,
+  archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
+};
+
+/** `--copies`: what is wrong with the copies off the machine now, in full, from one look (`body`): one line for each trouble
+ *  of an awake world, whatever its age, and how many worlds were asked. One look knows no time before it. */
+export function copiesNow(body) {
+  const lines = [], awake = body.worlds.filter((w) => w.kept);
+  for (const w of awake) {
+    if (w.trouble === 'down') lines.push(`- ${who(w)}: ${w.detail}, so what it says of its copies is old`);
+    for (const [c, reasons] of Object.entries(standing(w.kept))) {
+      for (const p of Object.values(reasons).filter((x) => x.bad)) {
+        lines.push(`- ${who(w)}: ${c === 'backup setting' ? 'backup: no bucket is set, so nothing of it is copied off the machine' : p.ms == null ? `backup: ${p.bad}, since when is not known here` : ONE[c]({ why: p.bad, ms: p.ms, w })}`);
+      }
+    }
+  }
+  return [...lines, `${awake.length} awake world${awake.length === 1 ? '' : 's'} asked, ${lines.length} trouble${lines.length === 1 ? '' : 's'}`].join('\n');
 }
 
 /** #9769: the checks of the copies off the machine for one run, `{seen, since, buckets}`. `looks` is the machine's answers
@@ -366,15 +482,15 @@ export function copies(instName, looks, state, down, t) {
     if ((b && b !== 'off') || had) buckets[at] = b && b !== 'off' ? t : had;
     // A world with no bucket from the start has chosen so.
     if (!had) now['backup setting'].bucket.bad = null;
-    const awake = !!w.kept && !!((b && (b !== 'off' || had)) || w.kept.log || w.kept.archive);
+    const awake = !!w.kept && !!((b && (b !== 'off' || had)) || w.kept.log || w.kept.archive || w.kept.stream);
     if (awake) judged += 1;
     for (const c of kinds) {
       const key = `${c} of world ${at}`, told = !!(down[key] || down[`${c}s on ${instName}`]), first = { ...state.behind?.[key] }, bad = [];
       let right = false;
       for (const [r, p] of Object.entries(now[c])) {
         if (p.well) { right = true; delete first[r]; continue; }
-        // Not awake, or ended for good, before it was told: its time is not counted on.
-        if (!p.bad) { if (!told && (!awake || w.kept.archive?.state === 'stopped')) delete first[r]; continue; }
+        // Not awake before it was told by itself, or ended for good before it was told: its time is not counted on.
+        if (!p.bad) { if (awake ? !told && w.kept.archive?.state === 'stopped' : !down[key]) delete first[r]; continue; }
         first[r] = earlier.some((e) => e[c][r].well) ? t : (first[r] ?? t);
         bad.push({ why: p.bad, ms: p.ms ?? t - first[r] });
       }
@@ -390,15 +506,10 @@ export function copies(instName, looks, state, down, t) {
     }
   }
   const most = (list) => [...new Set(list)].sort((x, y) => list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
-  const one = {
-    backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
-    claim: (x) => `claim: another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup`,
-    archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
-    'backup setting': (x) => `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}`,
-  };
+  const one = (c, x) => (c === 'backup setting' ? `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}` : ONE[c](x));
   const sum = {
     backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
-    claim: (r) => `claim: another process holds the claims of ${r.length} of ${judged} worlds`,
+    claim: (r) => `claim: another process writes the copies of ${r.length} of ${judged} worlds, so theirs are held back`,
     archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
     'backup setting': (r) => `backup: the setting of the bucket is gone, so nothing of ${r.length} of ${judged} worlds is copied off the machine any more`,
   };
@@ -409,7 +520,7 @@ export function copies(instName, looks, state, down, t) {
     const together = stays || (half(r.length) && r.some((x) => x.due));
     seen[whole] = all(!together ? null : r.length ? sum[c](r) : undefined);
     // One told by itself before the others stays told until it is well.
-    for (const x of r) seen[x.key] = all(down[x.key] || (!together && x.due) ? one[c](x) : null);
+    for (const x of r) seen[x.key] = all(down[x.key] || (!together && x.due) ? one(c, x) : null);
   }
   return { seen, since, buckets };
 }
@@ -444,6 +555,9 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const degraded = {};
   for (const [name, body] of Object.entries(bodies)) {
     for (const w of body.worlds) {
+      // #9923: with no folder, or a look of before, nothing is known: what was told stays.
+      const n = w.words_aside;
+      seen[`words of world ${w.world} on ${name}`] = Array(LOOKS).fill(n === 'closed' ? 'the folder of its kept words cannot be opened' : Number.isFinite(n) ? (n ? `kept words of ${n} Soul${n === 1 ? '' : 's'} cannot be read yet` : null) : undefined);
       if (!w.stream) continue;
       const key = `stream of world ${w.world} on ${name}`;
       let v = null;
@@ -463,7 +577,8 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     Object.assign(behind, c.since);
     Object.assign(buckets, c.buckets);
   }
-  const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
+  const told = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t), { checks } = told;
+  const { down, up } = send.public ? publicLines(told, state.checks ?? {}, t) : { down: told.down.map((x) => x.line), up: told.up.map((x) => x.line) };
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
   for (const [name, body] of Object.entries(bodies)) {
     const prev = state.kills?.[name], r = unplannedRestarts(name, prev, body, checks);
@@ -829,6 +944,12 @@ if (isMain(import.meta.url)) {
   const instances = read(opt('instances')).instances ?? [];
   const judge = { memoryPct: Number(opt('memory-pct', MEMORY_PCT)), diskPct: Number(opt('disk-pct', DISK_PCT)),
     newWorldGb: Number(opt('new-world-gb', NEW_WORLD_GB)), reserveGb: Number(opt('reserve-gb', RESERVE_GB)), dailyHour: Number(opt('daily-hour', DAILY_HOUR)) };
+  if (argv.includes('--copies')) {
+    const root = opt('root', '/var/lib/souls/worlds'), body = await look(root, { routes: opt('routes'), mark: false, systemctl: null, pause: async () => {} });
+    if (!body.worlds.length) { console.error(`no worlds under ${root}`); process.exit(2); }
+    console.log(copiesNow(body));
+    process.exit(0);
+  }
   if (argv.includes('--test')) {
     const sent = await sink(opt('sink'))(TEST_LINE);
     console.log(JSON.stringify({ sent: sent ? 1 : 0 }));
@@ -843,18 +964,19 @@ if (isMain(import.meta.url)) {
     console.log(r.text);
     process.exit(r.code);
   }
-  const statePath = opt('state'), send = sink(opt('sink')), every = Number(opt('every', 0)) * 1000;
+  const statePath = opt('state'), send = sink(opt('sink')), key = stateKey(instances), every = Number(opt('every', 0)) * 1000;
   for (;;) {
     const started = Date.now();
     const slugs = send.public ? await worldList(opt('world-list')) : null;
-    const state = await run(instances, read(statePath), send, { ...judge, slugs });
-    writeFileSync(`${statePath}.tmp`, JSON.stringify(state));
+    const state = await run(instances, openState(read(statePath), key), send, { ...judge, slugs });
+    writeFileSync(`${statePath}.tmp`, JSON.stringify(sealState(state, key)));
     renameSync(`${statePath}.tmp`, statePath);
     // Counts only: the log may be public (#6582).
     const looks = instances.reduce((n, i) => n + (state.last.seen[`instance ${i.name}`] ?? []).filter((v) => v === null).length, 0);
     // `daily`: 1 when the day's message was delivered on this run, the watcher's heartbeat (#6527).
     // `silent_min`: how long the watcher had not run before this run, when over SILENT_MS (#6527); 0 otherwise.
-    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0,
+    const down = new Set(Object.keys(state.checks).map((name) => copiesOf(name) ?? name)).size;   // one for all of a world's copies
+    console.log(JSON.stringify({ at: state.last.at, looks, down, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0,
       silent_min: Math.round(state.last.silent_ms / 60_000) }));
     if (!every) break;
     await new Promise((r) => setTimeout(r, Math.max(0, every - (Date.now() - started))));

@@ -48,15 +48,22 @@ export const drawWithKit: DrawPortrait = async (soul) => {
   return kit.homePortrait(soul.id, lookToDraw(soul, kit.seededLook));
 };
 
-/** Keeps a portrait through the site's front door as the signed-in person (`headers`, the home's own): a local
- *  `dev:<name>` sign-in as the directory's test person, as the world page's `accountPost` sends it. */
-export function keepThroughDirectory(base: string, headers: Record<string, string>): KeepPortrait {
+/** A POST for one of the person's Souls through the site's front door as the signed-in person (`headers`, the home's
+ *  own): a local `dev:<name>` sign-in as the directory's test person, as the world page's `accountPost` sends it. Null
+ *  when no one is signed in. */
+async function soulPost(base: string, headers: Record<string, string>, act: 'portrait' | 'retire', body: Record<string, unknown>): Promise<Response | null> {
   const token = /^Bearer\s+(\S+)$/i.exec(headers.authorization ?? '')?.[1] ?? null, dev = token?.startsWith('dev:') ? token.slice(4) : null;
-  return async (soul, portrait) => {
-    if (!token) return false;
-    const r = await fetch(`${base}/v1/account/souls/portrait`, { method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
-      headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${token}` }) },
-      body: JSON.stringify(dev ? { soul, portrait, test_person: dev } : { soul, portrait }) });
-    return r.ok;
-  };
+  if (!token) return null;
+  return fetch(`${base}/v1/account/souls/${act}`, { method: 'POST', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
+    headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(dev ? { ...body, test_person: dev } : body) });
+}
+/** Keeps a portrait through the directory. */
+export const keepThroughDirectory = (base: string, headers: Record<string, string>): KeepPortrait =>
+  async (soul, portrait) => (await soulPost(base, headers, 'portrait', { soul, portrait }))?.ok === true;
+/** #9902: retires the Soul `grant` for good, as its world's page does (owner-mailbox.ts `byDirectory`): one the directory
+ *  says is retired already is a retire done. */
+export async function retireThroughDirectory(base: string, headers: Record<string, string>, grant: string): Promise<boolean> {
+  const r = await soulPost(base, headers, 'retire', { soul: grant, confirm: true });
+  return r?.ok === true || (r !== null && (await r.json().catch(() => null))?.refused === 'soul-retired');
 }

@@ -261,10 +261,12 @@ export async function publishData(config, phase) {
   const world = await beneath(config.worldsRoot, join(config.worldsRoot,'worlds',phase.instance));
   const pointer = JSON.parse(await data(join(world,'views/world.json')));
   if (!streamPath(pointer.stream)) fail('placement-stream-invalid');
+  const authority = JSON.parse(await data(join(config.placement,'authority.json')));
+  // a machine that has other worlds had a table: a lost one is mended, never begun again with this world alone
+  const begin = Object.keys(authority.worlds ?? {}).every(name => name === phase.name);
   await updateWorldRoute(config.worldRoutes, phase.name, { canonical:true,gateway:`http://127.0.0.1:${phase.port}`,
-    stream:`/s/w/${phase.instance}/${pointer.stream}`,history:`/s/w/${phase.instance}/history/` });
-  await atomic(join(config.backup,phase.request), { format:'souls/placement-backup/1',receipt:phase,
-    authority:JSON.parse(await data(join(config.placement,'authority.json'))) });
+    stream:`/s/w/${phase.instance}/${pointer.stream}`,history:`/s/w/${phase.instance}/history/` }, { begin });
+  await atomic(join(config.backup,phase.request), { format:'souls/placement-backup/1',receipt:phase,authority });
 }
 
 export async function placeRequest(config, request, { run = command, asSouls: underSouls = asSouls, store, gateways = dirname(CONFIG) } = {}) {

@@ -66,6 +66,8 @@ export function commandOf(kind, entry, nodes) {
     return { args: ['label', entry.name, '--at', at.join(','), '--in', n.parent, '--yaw', String(Math.round(yaw * 1000) / 1000),
       '--box', entry.box.join(','), '--ahead', String(entry.ahead), ...(entry.as ? ['--as', entry.as] : []), ...words] };
   }
+  // `where`: other words in a world that has the thing it names (a table's in a world where its projector is a thing).
+  if (entry.where && resolveName(nodes, entry.where.has).id) entry = { ...entry, ...entry.where };
   // A row this file titled on an earlier run is found by that title.
   let r = resolveName(nodes, entry.node);
   if (!r.id && entry.title) r = resolveName(nodes, [...String(entry.node).split('/').slice(0, -1), entry.title].join('/'));
