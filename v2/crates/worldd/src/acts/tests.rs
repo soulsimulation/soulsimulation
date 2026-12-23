@@ -5022,3 +5022,124 @@ fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
     out.back(true);
     assert!(!out.judging(a) && !out.judging(b), "the checker gone");
 }
+
+/// A thing the asker names is held to the conditions of one the world picks: for every thing of a world, in rooms on two
+/// floors and out on the ground, in a closed container and in the open, and for selectors of every set, the one may be
+/// named exactly when the other may be picked. Where the form walks to the thing, how far off it is is not asked.
+#[test]
+fn a_thing_may_be_named_when_it_may_be_picked() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+    let all: Vec<Id> = imported.nodes.values().copied().collect();
+    let things: Vec<Id> = all
+        .iter()
+        .copied()
+        .filter(|id| *id != tree.node(tree.root()).unwrap().id() && node(*id).place().is_some())
+        .collect();
+    // The kind of the first thing that holds another is closed; the kind of the first one with water holds some.
+    let holds = |id: &Id| {
+        let below = tree.children(tree.handle(*id).unwrap()).unwrap_or(&[]);
+        !below.is_empty() && replica::arrival::middle(node(*id).fields()).is_none()
+    };
+    let shut = plain(node(*things.iter().rev().find(|t| holds(t)).unwrap()).kind()).to_owned();
+    let wet = plain(node(things[0]).kind()).to_owned();
+    let kinds = replica::rules::json::parse(&format!(
+        r#"{{"{shut}": {{"closed": {{"audience": {{"rule": "everyone"}}, "fields": []}}}},
+            "{wet}": {{"state": {{"water": {{"n": 1}}}}}}}}"#
+    ))
+    .unwrap();
+    let form = |select: &str, steps: &str| {
+        replica::rules::json::parse(&format!(
+            r#"{{"forms": {{"use": {{
+              "takes": {{"x": {{"type": "thing", "select": {{"of": "things", "anchor": "this", "order": "nearest",
+                "rank": 1, {select}}}}}}},
+              "steps": [{steps}],
+              "effects": [{{"change": "remove", "what": {{"arg": "x"}}}}]}}}}}}"#
+        ))
+        .unwrap()
+    };
+    let named = |entry: &Json, this: Id, x: Id| {
+        let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(x))]);
+        let who = (this, nobody);
+        named_right(
+            (tree, &kinds, &[]),
+            entry,
+            "use",
+            &args,
+            who,
+            (None, None),
+            None,
+            0,
+        )
+    };
+    let (mut yes, mut no, mut other_floor) = (0, 0, 0);
+    for select in [
+        r#""in": "this""#.to_owned(),
+        r#""in": "parent""#.to_owned(),
+        r#""in": "held""#.to_owned(),
+        r#""in": "here""#.to_owned(),
+        format!(r#""in": "here", "kind": "{wet}""#),
+        r#""in": "here", "has": "water""#.to_owned(),
+        r#""in": "parent", "has": "water""#.to_owned(),
+    ] {
+        let entry = form(&select, "");
+        let takes = entry
+            .get("forms")
+            .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+        let select_of = takes.and_then(|t| t.get("select")).unwrap();
+        for this in &things {
+            let near = OnceLock::new();
+            let (ranked, _) =
+                ranked_things(tree, &kinds, &near, select_of, *this, nobody, None).expect("read");
+            let picked: BTreeSet<Id> = ranked.iter().map(|(_, id)| *id).collect();
+            for x in &all {
+                let may = named(&entry, *this, *x);
+                // (a thing private to a Soul is never picked; none is here)
+                assert_eq!(
+                    may.is_ok(),
+                    picked.contains(x),
+                    "{select}: {this:?} {x:?} {may:?}"
+                );
+                match may {
+                    Ok(()) => yes += 1,
+                    Err(r) => {
+                        no += 1;
+                        assert_eq!(r.name, NONE_SELECTED, "{r:?}");
+                        assert!(r.detail.starts_with("x: "), "{r:?}");
+                        assert!(r.detail.contains("; next: "), "{r:?}");
+                    }
+                }
+            }
+        }
+    }
+    println!("named as picked: {yes} may be, {no} may not");
+    assert!(yes > 50 && no > 50, "{yes} and {no}");
+    // A thing on another floor, within 20 m, is another place's: neither picked nor named, but walked to.
+    let floor = |id: Id| replica::select::standing(tree, id).ok().map(|f| f.0);
+    let walks = form(
+        r#""in": "here""#,
+        r#"{"step": "walk_to", "point": {"arg": "x"}}"#,
+    );
+    let stays = form(r#""in": "here""#, "");
+    let one = [
+        imported.nodes["building/floor-0"],
+        imported.nodes["building/floor-1"],
+    ];
+    for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
+        for x in things.iter().filter(|t| floor(**t) == Some(one[1])) {
+            let (Some(a), Some(p)) = (world_at(tree, *this), world_at(tree, *x)) else {
+                continue;
+            };
+            if !within_here(a, p) || named(&walks, *this, *x).is_err() {
+                continue;
+            }
+            other_floor += 1;
+            let r = named(&stays, *this, *x).expect_err("another floor");
+            assert!(r.detail.contains("in another place"), "{r:?}");
+        }
+    }
+    assert!(other_floor > 0, "a thing on another floor");
+}
