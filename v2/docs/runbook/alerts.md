@@ -76,11 +76,12 @@ fix.**
 | `lag` | oldest queued item is older than the declared bound, 5 s (`--lag-bound-ms`; a tick's budget is 50 ms) |
 | `restart-loop` | supervisor gave up serving it: five starts in five minutes |
 | `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (its recovery refused, tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
+| `not-waking` | asleep, was to be started more than a minute ago, and is not up: the alarm daemon calls a start with no word from the world after 30 s lost (`not-up.json` under the worlds root; an archived world is never in it). Look at `journalctl -u worldd@<world>` and `-u souls-alarms` |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
 | `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
 | `backup` | copies off the machine have been behind, or their store has given no answer, for 15 minutes (#9769): `health.json`'s `backup` (its stores), `shipping` (its log), `archive` (its history) and `stream_backup` (its public stream's copy), each by its own `behind_s`; a start that waits for its store, by the time since the run that first saw it. It heals by itself, but for `its backup has stopped looking at its stores`: its thread has ended no look at them for 15 minutes (`backup.last_pass_s`; one a second is right), so it hangs or has panicked, and what `backup.state` says is old |
 | `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
-| `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
+| `archive` | history archiver ended for good (`archive.state` is `stopped`): told at once. A store that refuses, a full disk and a panic it gets over by itself (#9833; `behind` meanwhile). So this says that the history does not fit together (an object missing or damaged, a hole, a record this build does not read), or that another process holds the world's claim. No history is written any more, and the log on the disk is never cut. A restart may not mend it, and the world may not come up again |
 | `word store` | words have been held back, or the files that keep them damaged, for 15 minutes (#9986, `health.json` `kept_words`). The next save mends them when the saved copy has what is missing; after 15 minutes it did not, and a person has to. A word that is lost for good is not told: nothing can be done |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
 | `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is, and comes again when there are twice as many. Or that folder is there and cannot be opened: then the gateway does not start either (`service down`), and this says why. Over when a look finds none: taken back, or gone with its words, which the message cannot tell |
@@ -92,16 +93,20 @@ again or cannot tell yet stays in trouble until then. A machine's message ends w
 sleeps through it is looked at afresh when it wakes.
 
 **What to do for `backup`, `claim`, `archive` and `word store`:** [restore-stores.md](restore-stores.md) says what each
-state of a backup means, and what to do about damaged words. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine, the
-store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds go on
-and ship what waits by themselves once it answers; a restart ships nothing sooner. Only a backup that has stopped looking at its stores needs one: look for `thread 'backup' panicked` in the world's journal
-first and keep it, then restart the world. For `claim`, find the second process of that world (a copy of its
-folder that was started, or a folder left by a move) and stop the one that should not run; for a stream's copy, `fenced` in
-[world-restarting.md](world-restarting.md) says how the right one goes on. For `archive`, `health.json`
-has the refusal (`archive.fault`): mend its cause first, then restart the world; it archives on from its log, which has
-kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
-machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
-each then ships everything it has.
+state of a backup means, and what to do about damaged words. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine,
+the store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds
+go on and ship what waits by themselves once it answers; a restart ships nothing sooner. Only a backup that has
+stopped looking at its stores needs one: look for `thread 'backup' panicked` in the world's journal first and keep it,
+then restart the world. For `claim`, find the second process of that world (a copy of its folder that was started, or
+a folder left by a move) and stop the one that should not run; for a stream's copy, `fenced` in
+[world-restarting.md](world-restarting.md) says how the right one goes on. For `archive`, read the refusal in
+`health.json` (`archive.fault`) before anything else, and **do not restart the world first**: a restart meets the same
+bytes, and a world that is no fork ends at its start when its archive cannot be opened (its newest list of objects
+missing or damaged). `claim-taken`: as for `claim`. Any other fault names the object or the place in the history that
+does not fit. Keep the store as it is, file an issue with that line, and watch the disk: the log keeps what is
+missing, and grows. Once the cause is mended, restart the world; it archives on from its log. For `backup setting`,
+compare `SOULS_BACKUP_URL` in the settings the machine's worlds start with against what it was: a release or a hand
+took it away. Put it back and restart the worlds; each then ships everything it has.
 
 **What to do for `words`:** the gateway's journal names each file. When it is every Soul of a world, or the folder cannot be opened, look at the folder's
 owner and rights first (`ls -ln`: the files belong to the user the gateway runs as, mode 600), and at whether an older

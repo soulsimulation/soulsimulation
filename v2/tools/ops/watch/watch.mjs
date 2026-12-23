@@ -44,10 +44,13 @@
 // backup, its log, its history or its public stream's copy has been behind, its store has given no answer, or its backup
 // has not looked at its stores, for KEPT_MS (15 min); only the last does not heal by itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
 // store, an older build) the time since the run that first saw it, begun again once a look has seen it well. `claim` at
-// once: another process holds the world's claim, or writes its public stream's copy. `archive` at once: the thread that writes its history ended, for good,
-// and the log on the disk is never cut again. `backup setting` at once: a world that had a bucket has none; one that never
-// had one has chosen so. `word store` (#9986) when words of a world have been held back for KEPT_MS, or the files that keep them
-// damaged: a save mends them within minutes when the saved copy has what is missing, and else a person has to. When half of the machine's worlds or more say the same at once (two at least), the cause is not
+// once: another process holds the world's claim, or writes its public stream's copy. `archive` at once: the thread that
+// writes its history ended for good (what may pass it tries again by itself, `behind` meanwhile, #9833): the history does
+// not fit together, or another process holds the claim. The log on the disk is never cut again, and a restart meets the
+// same bytes. `backup setting` at once: a world that had a bucket has none; one that never
+// had one has chosen so. `word store` (#9986) when words of a world have been held back for KEPT_MS, or the files that
+// keep them damaged: a save mends them within minutes when the saved copy has what is missing, and else a person has to.
+// When half of the machine's worlds or more say the same at once (two at least), the cause is not
 // one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `word stores`, `backup settings`) and none for
 // each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
 // a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
@@ -453,7 +456,7 @@ export function standing(kept) {
 const ONE = {
   backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
   claim: (x) => `claim: ${x.why.split(', ').map((y) => (y === 'taken' ? `another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup` : `another process has written the copy of the public stream of ${who(x.w)} in the store, so this one no longer writes it`)).join('; ')}`,
-  archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
+  archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut. A restart may not mend it, and the world may not come up again: read archive.fault in its health.json first`,
   'word store': (x) => `word store: ${x.why}, for ${span(x.ms)}`,
 };
 
@@ -515,7 +518,7 @@ export function copies(instName, looks, state, down, t) {
   const sum = {
     backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
     claim: (r) => `claim: another process writes the copies of ${r.length} of ${judged} worlds, so theirs are held back`,
-    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
+    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut. A restart may not mend it, and a world may not come up again: read archive.fault in each health.json first`,
     'word store': (r) => `word store: the files of ${r.length} of ${judged} worlds are damaged, the longest for ${span(Math.max(...r.map((x) => x.ms)))}`,
     'backup setting': (r) => `backup: the setting of the bucket is gone, so nothing of ${r.length} of ${judged} worlds is copied off the machine any more`,
   };

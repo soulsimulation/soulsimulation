@@ -544,8 +544,9 @@ export type Reach = (entity: string, from: THREE.Vector3, out: THREE.Vector3) =>
 
 const BLEND = DT / 0.2; // Walk↔Idle crossfade: a stopped walker is standing within 0.2 s (§3)
 const POSE_BLEND = DT / 0.4; // sit / warm / postures in and out over 0.4 s
-/** How far a native carry's arms extend (fraction of their length). */
-const CARRY_EXTENSION = 0.88;
+/** #6499: a hand the world has on a load goes there as far as the arm can, this much farther than a hand that only reaches
+ *  for a thing (rig.ts `contact`): under a sheet held at 2 m one arm hung and the other was half raised. */
+const HELD_REACH = 1.4;
 const WALK_EPS = 0.08; // m/s: Walk plays iff ground speed ≥ this (engine locomotion/walk.ts WALK_MIN, MOVEMENT.md §3)
 const SEAT_DEFAULT = 0.45; // m, when the seat fixture is unknown (take replay)
 const SEAT_MATCH = 0.8; // m, body point to nearest seat point (covers the sit-down / stand-up approach line)
@@ -1880,7 +1881,7 @@ export class HumanViews {
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
-      const k = reachTo(v, targets, pz.rise > 0, v.carryWeight===undefined?BODY_MODEL.maxExtension:CARRY_EXTENSION, undefined, pa);
+      const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
         if (!targets[i] && sitW > 0 && !seatHands) handOnThigh(v, i, sitW);
       });
@@ -3814,7 +3815,7 @@ function handOnThigh(v: View, i: number, w: number) {
  * shrugged shoulder (nearest-point grips).
  */
 type ProneArms = { girdle: number; pole: (arm: Arm, t: THREE.Vector3) => THREE.Vector3 };
-function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, maxExt: number = BODY_MODEL.maxExtension, refind?: (from: THREE.Vector3, out: THREE.Vector3) => boolean, prone?: ProneArms) {
+function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, maxExt: number = BODY_MODEL.maxExtension, refind?: (from: THREE.Vector3, out: THREE.Vector3) => boolean, prone?: ProneArms, farther = 1) {
   v.reachRatio = v.arms.map(() => null);
   const contacts = v.arms.map(() => 0);
   v.arms.forEach((arm, i) => {
@@ -3822,7 +3823,7 @@ function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, 
     if (!t) return;
     const len = armLen(arm);
     arm.upper.getWorldPosition(_s);
-    let k = contact(_s.distanceTo(t), len);
+    let k = contact(_s.distanceTo(t) / farther, len);
     v.reachRatio[i] = +(_s.distanceTo(t) / len).toFixed(2);
     if (k <= 0) return;
     if (arm.shoulder) {
@@ -3830,7 +3831,7 @@ function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, 
       // (weighted by the contact the shrugged shoulder would have: the shrug is what brings the top of the reach in)
       const up = t.y - _s.y;
       const full = up >= 0 ? BODY_MODEL.shrug * (overhead ? 1 : clamp01(up / 0.5)) : -0.025 * clamp01(-up / 0.4);
-      const dy = full * contact(_tmp.copy(_s).addScaledVector(UP, full).distanceTo(t), len);
+      const dy = full * contact(_tmp.copy(_s).addScaledVector(UP, full).distanceTo(t) / farther, len);
       // turn the clavicle until the shoulder joint has risen by dy (a swing toward a raised point only
       // gets part of the way: the joint moves on a circle about the clavicle's root)
       const y0 = _s.y + dy;
@@ -3853,7 +3854,7 @@ function reachTo(v: View, targets: (THREE.Vector3 | null)[], overhead: boolean, 
         }
       }
       if (refind) refind(_s, t);
-      k = contact(_s.distanceTo(t), len);
+      k = contact(_s.distanceTo(t) / farther, len);
     }
     contacts[i] = k;
     armTo(arm, t, k, maxExt, v.rig.holder, prone?.pole(arm, t));
@@ -3915,7 +3916,7 @@ function diagOf(v: View, g: Gait | null, flight: string, pz: Posture, targets: (
     frame: fp ? { kind: fp.kind, u: r4(fp.u), exit: r4(fp.exit), weight: r4(fp.weight), feet: fp.feet?.map((f) => ({ p: f.p.map(r4), planted: f.planted })) ?? null } : null,
     arms: v.arms.map((arm, i) => {
       const sh = arm.upper.getWorldPosition(V()), pm = palm(arm, V()), len = armLen(arm), t = targets[i];
-      return { side: armSide(v, i), shoulder: a3(sh), palm: a3(pm), len: r4(len), target: t ? a3(t) : null, source: t ? source : null, contact: t ? r4(contact(sh.distanceTo(t), len)) : 0, err: t ? r4(pm.distanceTo(t)) : null, ratio: t ? r4(sh.distanceTo(t) / len) : null };
+      return { side: armSide(v, i), shoulder: a3(sh), palm: a3(pm), len: r4(len), target: t ? a3(t) : null, source: t ? source : null, contact: t ? r4(contact(sh.distanceTo(t) / (v.carryWeight === undefined ? 1 : HELD_REACH), len)) : 0, err: t ? r4(pm.distanceTo(t)) : null, ratio: t ? r4(sh.distanceTo(t) / len) : null };
     }),
   };
 }
