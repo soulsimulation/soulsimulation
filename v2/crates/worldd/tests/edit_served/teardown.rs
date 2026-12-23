@@ -965,8 +965,11 @@ fn i10060_a_frame_its_holders_take_out_does_not_turn_in_their_hands() {
     let (mut k, crews) = Bay::down_to("i10060-ends", 6);
     let (c, frame, z) = (crews.unwrap()[0], k.frames[0], outside(FRAME_Z[0]));
     k.walk(&[(2, Bay::at(-BESIDE - 2_000, z))], "Soul 3 off");
-    k.walk(&[(2, Bay::at(-BESIDE, z))], "and back beside frame 1");
     let of = |k: usize, b: &Bay| body_of(&b.w, b.w.souls[k]);
+    let (to, by_way) = told_to_stand(&k.w, c, of(2, &k));
+    assert_eq!(by_way, None, "a clear point is named");
+    k.walk(&[(2, to)], "and back to the point the world named");
+    pass(&k.w, Duration::from_millis(500));
     let held = |k: &Bay| -> Vec<Id> {
         let h = worldd::engine::holds_on(served_copy(&k.w).0.tree(), c);
         h.expect("its holds").holds.iter().map(|h| h.body).collect()
