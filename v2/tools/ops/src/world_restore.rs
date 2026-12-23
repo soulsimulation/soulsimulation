@@ -137,50 +137,61 @@ pub fn run(args: &[String]) -> R<()> {
         .position(|a| a == "--to")
         .and_then(|k| args.get(k + 1))
         .map(PathBuf::from);
-    // Only a folder that was absent or empty is ever cleaned: a world's folder is never touched.
-    let blank = to.as_ref().map(|t| match std::fs::read_dir(t) {
-        Ok(mut d) => d.next().is_none().then_some(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
-        Err(_) => None,
-    });
-    let out = restore(args);
+    let existed = to.as_ref().is_some_and(|t| t.exists());
+    // Only a folder this run has begun, which was absent or empty, is ever cleaned: a world's is never touched.
+    let mut began = false;
+    let out = restore(args, &mut began);
     if out.is_err()
-        && let (Some(to), Some(Some(existed))) = (&to, blank)
+        && began
+        && let Some(to) = &to
     {
-        // The mark last, and only from a folder with nothing else in it: this may be cut off too.
-        let mark = to.join(backup::UNFINISHED);
-        let rest = || {
-            std::fs::read_dir(to)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-        };
-        for p in rest().filter(|p| *p != mark) {
-            let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
-        }
-        if rest().all(|p| p == mark) {
-            let _ = std::fs::remove_file(&mark);
-        }
-        if !existed {
-            let _ = std::fs::remove_dir(to);
-        }
+        clear(to, existed);
     }
     out
 }
 
+/// Takes away what a refused restore wrote: only while its mark is there, so never from a folder it had finished. The
+/// mark goes last, once nothing else is left: this may be cut off too.
+fn clear(to: &Path, existed: bool) {
+    let mark = to.join(backup::UNFINISHED);
+    if !mark.exists() {
+        return;
+    }
+    let rest = || {
+        std::fs::read_dir(to)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+    };
+    for p in rest().filter(|p| *p != mark) {
+        let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+    }
+    if rest().all(|p| p == mark) {
+        let _ = std::fs::remove_file(&mark);
+    }
+    if !existed {
+        let _ = std::fs::remove_dir(to);
+    }
+}
+
 /// Makes the folder with the mark that it is not finished ([`backup::UNFINISHED`]), on the disk before anything else is.
-fn begin(to: &Path) -> R<()> {
+/// The mark's lock is held while the file returned is open, which says that this restore still runs.
+fn begin(to: &Path) -> R<std::fs::File> {
     io(to, std::fs::create_dir_all(to))?;
     let mark = to.join(backup::UNFINISHED);
-    let text = "A restore into this folder has begun and not ended. If none is running, it was cut off: empty this \
-                folder and run it again.\n";
-    let written = std::fs::File::create(&mark).and_then(|mut f| {
+    let text = "A restore into this folder has begun and not ended. If none is running, it was cut off: restore again \
+                into a new, empty folder, and leave this one as it is until the world runs from the new one.\n";
+    let written = std::fs::File::create_new(&mark).and_then(|mut f| {
         f.write_all(text.as_bytes())?;
-        f.sync_all()
+        f.sync_all()?;
+        Ok(f)
     });
-    io(&mark, written)?;
-    io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))
+    let mark = io(&mark, written)?;
+    // A file system without locks only cannot say that the restore runs.
+    let _ = mark.try_lock();
+    io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))?;
+    Ok(mark)
 }
 
 /// Takes the mark away, once every file and folder is on the disk.
@@ -199,7 +210,7 @@ fn finish(to: &Path) -> R<()> {
     io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))
 }
 
-fn restore(args: &[String]) -> R<()> {
+fn restore(args: &[String], began: &mut bool) -> R<()> {
     let arg = |name: &str| {
         args.iter()
             .position(|a| a == name)
@@ -241,7 +252,8 @@ fn restore(args: &[String]) -> R<()> {
             format!("{}: a restore never writes over a world", to.display()),
         );
     }
-    begin(&to)?;
+    let _running = begin(&to)?;
+    *began = true;
     // #6752: else the label the world's stores last shipped. Its copy is keyed outside every generation, so it is read
     // before the world's objects, from the backup's bucket or the world's store as the other stores are (step 4).
     let generation = match generation {
@@ -808,6 +820,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("a folder");
         d
+    }
+
+    #[test]
+    fn a_refused_restore_takes_away_its_own_files_and_nothing_from_a_folder_it_had_finished() {
+        let d = scratch("clear");
+        let files = |d: &Path| std::fs::read_dir(d).map_or(0, |d| d.count());
+        let mark = begin(&d).expect("begun");
+        assert_eq!(
+            backup::finished(&d).unwrap_err().name,
+            backup::UNFINISHED,
+            "marked before anything else"
+        );
+        assert!(begin(&d).is_err(), "a second restore does not begin in it");
+        std::fs::write(d.join("facts.json"), "{}").unwrap();
+        clear(&d, true);
+        assert_eq!(files(&d), 0, "what it wrote, and the mark last");
+        drop(mark);
+        // Finished, and the last sync refused after that: whole, so nothing is taken away.
+        begin(&d).expect("begun again");
+        std::fs::write(d.join("facts.json"), "{}").unwrap();
+        finish(&d).expect("finished");
+        backup::finished(&d).expect("no mark");
+        clear(&d, true);
+        assert_eq!(files(&d), 1);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// An input record (`sim::recorder::is_input`): not an archive part.

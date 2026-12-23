@@ -379,10 +379,12 @@ fn sqlite_backup(from: &Path, to: &Path) -> R<()> {
 }
 
 /// The mark in a world's folder that a restore has begun and not finished (`ops world-restore`): written first, taken
-/// away last, once every file is on the disk. A folder with it may lack any of its files.
+/// away last, once every file is on the disk. A folder with it may lack any of its files. The restore holds its lock.
 pub const UNFINISHED: &str = "restore-unfinished";
 
-/// Refuses, by the mark's name, a folder whose restore was cut off: it is not restored from, not served and not shipped.
+/// Refuses, by the mark's name, a folder whose restore has not ended: it is not restored from, not served and not shipped.
+/// The refusal says which case it is, and never to empty or delete the folder: a program from before the mark may have
+/// started a world in it.
 pub fn finished(dir: &Path) -> R<()> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::symlink_metadata(dir.join(UNFINISHED)) {
@@ -391,12 +393,58 @@ pub fn finished(dir: &Path) -> R<()> {
         Ok(_) => refuse(
             UNFINISHED,
             format!(
-                "{}: a restore into this folder was cut off, so it may lack files. Nothing has run in it: empty it, and \
-                 run that restore again",
-                dir.display()
+                "{}: {}. Restore again into a new, empty folder, and leave this one as it is until the world runs from \
+                 the new one",
+                dir.display(),
+                unfinished(dir)
             ),
         ),
     }
+}
+
+/// How a folder with the mark stands, by what can be seen in it: the restore holds the mark's lock while it runs, a
+/// served world its log's, and a world that ran left files that no restore writes.
+fn unfinished(dir: &Path) -> String {
+    let held = |f: &str| {
+        std::fs::File::open(dir.join(f)).is_ok_and(|f| {
+            matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
+        })
+    };
+    if held(UNFINISHED) {
+        return "a restore is writing into this folder now".into();
+    }
+    let cut = "a restore into this folder was cut off, so it may lack files";
+    if held("log") {
+        return format!("{cut}, and a world is running in it");
+    }
+    let others = not_restored(dir);
+    if others.is_empty() {
+        return cut.into();
+    }
+    format!(
+        "{cut}, and a world seems to have run in it since (no restore writes {}), so it may hold what is nowhere else",
+        others.join(", ")
+    )
+}
+
+/// The names in a world's folder that `ops world-restore` never writes.
+fn not_restored(dir: &Path) -> Vec<String> {
+    let mut known: Vec<String> = [UNFINISHED, "header", "log.cut"].map(str::to_owned).into();
+    known.extend(SUPPORT.map(str::to_owned));
+    for e in checked_in().unwrap_or_default() {
+        if let Some(p) = e.path.strip_prefix("worlds/<world>/") {
+            known.extend(p.split('/').next().map(str::to_owned));
+        }
+    }
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !known.contains(n) && !n.ends_with(".restoring"))
+        .collect();
+    out.sort();
+    out
 }
 
 /// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet. Refused in a folder
