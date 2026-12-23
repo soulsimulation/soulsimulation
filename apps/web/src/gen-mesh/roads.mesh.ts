@@ -90,6 +90,16 @@ function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] 
   }
   return out;
 }
+/** Stretches at this road's ends that stick out past the road it stops at by less than its own width, and lead nowhere: not drawn (#9953). */
+function tipsPast(L: Line, w: number, juncs: Junction[], others: Other[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [q0, way] of [[0, 1], [L.total, -1]]) for (const j of juncs) {
+    const end = at(L, q0);
+    if (j.kind !== 't-mine' || j.whole || paves(j.other, end[0], end[1]) || others.some((o) => o !== j.other && nearestOn(o.L, end[0], end[1]).d < o.w / 2 + 0.5)) continue;
+    for (let k = 0.1; k < Math.min(w, L.total); k += 0.1) { const p = at(L, q0 + way * k); if (paves(j.other, p[0], p[1])) { out.push(way > 0 ? [0, k] : [L.total - k, L.total]); break; } }
+  }
+  return out;
+}
 /** Where a kerb or edge line must stop: inside a crossing's disc; for tees, the mouth of the joining road plus its fillets. */
 function kerbCut(j: Junction, x: number, z: number, pad = 0): boolean {
   const dx = x - j.x, dz = z - j.z, f = j.join ? 0 : RF;
@@ -99,13 +109,27 @@ function kerbCut(j: Junction, x: number, z: number, pad = 0): boolean {
   return across < j.wThru! / 2 + f + pad && Math.abs(along) < j.wEnd! / 2 + f + 1 + pad;           // the ending road stops short, fillets take over
 }
 const inPatch = (j: Junction, x: number, z: number, pad = 0) => (j.kind === 'x' ? Math.hypot(x - j.x, z - j.z) < j.r + pad : kerbCut(j, x, z, pad));
-/** Corner fillets of a tee (drawn by the ending road): two quarter-round flares between its edges and the through road's edge, with kerbs round the arcs. */
-function fillets(soup: Soup, j: Junction, G: (x: number, z: number, lift: number) => V3, col: RGB, kerb: boolean) {
+/**
+ * Corner fillets of a tee (drawn by the ending road): two quarter-round flares between its edges and the through road's edge,
+ * with kerbs round the arcs. A flare lies between the two edges as they run, at whatever angle they meet, and is left out where
+ * either is missing beside it: the road ends short of the other, or the other has ended or turned away (#9953).
+ */
+function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: number, z: number, lift: number) => V3, col: RGB, kerb: boolean) {
   const n = j.side!, d = j.d!, e0 = j.wThru! / 2;
+  // the ending road's end, and its direction where it leaves the through road's edge
+  const back = Math.hypot(L.c[0][0] - j.x, L.c[0][1] - j.z) > Math.hypot(L.c[L.c.length - 1][0] - j.x, L.c[L.c.length - 1][1] - j.z);
+  const E = (q: number) => at(L, back ? L.total - q : q), p0 = E(Math.min(L.total, e0)), p1 = E(Math.min(L.total, e0 + RF)), len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+  const u: [number, number] = [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len], sin = u[0] * n[0] + u[1] * n[1];
+  if (sin < 0.34) return; // nearly along the through road: no corner to round
+  const k0 = (e0 - (p0[0] - j.x) * n[0] - (p0[1] - j.z) * n[1]) / sin, m: [number, number] = [p0[0] + u[0] * k0, p0[1] + u[1] * k0]; // its centre line on that edge
   for (const sgn of [1, -1]) {
     // corner C on the through road's edge at the ending road's edge; a runs away along the through edge, b runs up the ending road
-    const C: [number, number] = [j.x + n[0] * e0 + d[0] * sgn * (j.wEnd! / 2), j.z + n[1] * e0 + d[1] * sgn * (j.wEnd! / 2)];
-    const a: [number, number] = [d[0] * sgn, d[1] * sgn], b = n;
+    const C: [number, number] = [m[0] + d[0] * sgn * (j.wEnd! / 2 / sin), m[1] + d[1] * sgn * (j.wEnd! / 2 / sin)];
+    const a: [number, number] = [d[0] * sgn, d[1] * sgn], b = u;
+    if (![0.1, 0.5, 0.9].every((f) => {
+      const x = C[0] + a[0] * RF * f - n[0] * 0.25, z = C[1] + a[1] * RF * f - n[1] * 0.25, y = nearestOn(L, C[0] + b[0] * RF * f - (a[0] * 0.25) / sin, C[1] + b[1] * RF * f - (a[1] * 0.25) / sin);
+      return others.some((o) => inBB(o, x, z) && paves(o, x, z)) && y.d < j.wEnd! / 2 + 0.05 && y.q > 0 && y.q < L.total;
+    })) continue;
     const P = (s: number, t: number): [number, number] => [C[0] + a[0] * s + b[0] * t, C[1] + a[1] * s + b[1] * t];
     const N = 5;
     for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
@@ -130,8 +154,8 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const L = line(centreLine(e.shape));
   const ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
   const grade = gradeOf(p, e.shape), spans: Span[] = grade?.spans ?? [];
-  const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01);
-  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others);
+  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), tips = tipsPast(L, w, juncs, others);
+  const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01) || tips.some(([a, b]) => q >= a && q <= b);
   const inJunc = (x: number, z: number, pad = 0) => juncs.some((j) => kerbCut(j, x, z, pad));
   const giveWay = (x: number, z: number) => juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
@@ -194,7 +218,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   for (const j of juncs) {
     if (j.kind === 't-theirs' || (j.kind === 'x' && !(e.id < j.other.id))) continue;
     const col = mat in GROUT ? scale(base, 0.95) : base;
-    if (j.kind === 't-mine') { if (!j.join) fillets(soup, j, G, col, kerb); continue; }
+    if (j.kind === 't-mine') { if (!j.join) fillets(soup, j, L, others, G, col, kerb); continue; }
     const segs = 24;
     for (let k = 0; k < segs; k++) {
       const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
