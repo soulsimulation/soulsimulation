@@ -122,14 +122,19 @@ pub fn list<S: Store>(store: &S) -> R<Vec<Phase>> {
         .collect()
 }
 
-/// The supervisor uses this only for the matching instance, never another world's failure.
+/// The supervisor uses this only for the matching instance, never another world's failure. While an accepted handoff
+/// is being finished the world has no creator to read a [`Phase`] for, but its row says all the same whether it is
+/// archived: only an active world is handed on.
 pub fn instance_blocked<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<bool> {
     let (_, rows) = read_rows(store)?;
     for row in rows {
         if row.get("lineage").and_then(Json::as_str) == Some(to_hex(lineage).as_str())
             && row.get("zone").and_then(Json::as_str) == Some(principal_text(zone).as_str())
         {
-            let phase = read(store, &row)?;
+            let phase = match read(store, &row) {
+                Err(e) if e.name == "archive-handoff-pending" => return Ok(active(&row).is_err()),
+                phase => phase?,
+            };
             return Ok(matches!(phase.state.as_str(), "archiving" | "archived"));
         }
     }

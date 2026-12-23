@@ -38,8 +38,8 @@ use supervisor::folder::Folder;
 use supervisor::health::{self, Event};
 use supervisor::wake::{Daemon, Program, Systemd, Waker};
 use supervisor::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, World, build_hash,
-    build_path, held_refusal, pin, set_pin,
+    EXIT_ARCHIVE_UNREAD, EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING,
+    World, build_hash, build_path, held_guard, held_refusal, pin, set_pin,
 };
 use supervisor::{alarm, sleep};
 
@@ -101,13 +101,19 @@ fn launch(root: &Path, world: &World) -> i32 {
         return held(root, &name, &why);
     }
     let fences = supervisor::archive_fences();
-    if let Err(e) = with_world_store(root, world, |s| {
-        supervisor::archive_guard(s, &fences, world)
-    })
-    .and_then(|r| r)
-    {
+    // The fence first: it says a world is archived whatever the store's settings. The list is the directory's own, so
+    // the guard needs no store generation; one that cannot be read refuses the pin, below.
+    let guarded = supervisor::archive_fence(&fences, world).and_then(|()| {
+        with_store(root, |s| supervisor::archive_guard(s, &fences, world)).and_then(|r| r)
+    });
+    if let Err(e) = guarded {
         // #7783: an archived world, or one whose fence is bad, is refused at every try: held, not retried.
-        return held(root, &name, &format!("archive: {e}"));
+        if held_guard(&e) {
+            return held(root, &name, &format!("archive: {e}"));
+        }
+        // Not known now. It may be archived, so nothing starts; the trouble may pass, so the unit tries again.
+        eprintln!("launch: archive.unread: {e}");
+        return EXIT_ARCHIVE_UNREAD;
     }
     let pinned = with_world_store(root, world, |s| pin(s, root, world)).and_then(|r| r);
     let (build, from) = match pinned {
