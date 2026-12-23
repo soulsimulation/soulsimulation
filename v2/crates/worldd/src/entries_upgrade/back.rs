@@ -5,18 +5,21 @@
 //! entries are back. The rollback (`supervisor::deploy::Deploy::roll_back_with`) runs this by the build being left,
 //! which reads both sets, before the pin moves:
 //!
-//! `worldd entries back --dir <world folder> --old <the old build> --scratch <an empty folder> [--kinds <the old
-//! release's library>] [--within-s <n>, 300]`
+//! `worldd entries back --dir <world folder> --old <the old build> --scratch <an empty folder> [--old-hash <the old
+//! build's hash>] [--kinds <the old release's library>] [--within-s <n>, 300]`
 //!
 //! 1. The old build is asked which kinds it leaves out (`supervisor::deploy::left_out`): on a scratch copy of the
 //!    world, by `worldd entries unread` where it has that command, else by its start, which names each. None: done.
-//! 2. Only those kinds are taken back. The earlier entry is the one in `entries.before` (what the deploy replaced),
-//!    else the one in `--kinds` (a world made since has no `entries.before`), repaired against the world's facts as
-//!    a seed repairs it. Every other entry stays the release's: the old build reads it, and the world may hold
-//!    things of it.
+//! 2. Only those kinds are taken back, each to an entry known to be what the old build served. That is the one in
+//!    `entries.before` only where the deploy's record beside it (`entries.before.served`, written with its swap)
+//!    names the old build (`--old-hash`): the set is whatever the last swap replaced, and after a release that
+//!    brought this world no entries it is older than the old build. With no such record (a set kept by a deploy from
+//!    before this, or none) the entry is the one in `--kinds`, repaired against the world's facts as a seed repairs
+//!    it. A kind whose entry there is the world's stays. Every other entry stays the release's: the old build reads
+//!    it, and the world may hold things of it.
 //!    A kind the old build names nothing of may still hold a key it has no reader for, and pass over it without a
-//!    word: one whose entry from before differs and lacks a key the release's entry has, at any depth, goes back
-//!    too (the old release's library stands in for `entries.before` only in a world that keeps none).
+//!    word: one whose entry, by the same source, differs and lacks a key the world's has, at any depth, goes back
+//!    too.
 //! 3. The world's state must fit the earlier entry, by the rules of an upgrade the other way round
 //!    ([`super::unfit`], from the release's entry to the earlier one): a state field, slot or role only the release's
 //!    entry has, a narrowed range and the rest hold the kind, by the same names. A kind with no earlier entry is
@@ -46,8 +49,8 @@ use std::time::{Duration, Instant};
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
 use supervisor::deploy::{
-    ENTRIES_BACK, ENTRIES_BACK_WITHIN, ENTRIES_BEFORE, ENTRIES_NEXT, UNREAD_END, left_out,
-    settle_entries,
+    ENTRIES_BACK, ENTRIES_BACK_WITHIN, ENTRIES_BEFORE, ENTRIES_NEXT, UNREAD_END, kept_served,
+    left_out, settle_entries,
 };
 
 use super::{R, World, arg, copy_owned, io, rev, sync_all, unfit};
@@ -151,11 +154,20 @@ struct Mixed {
 
 /// Which of the kinds `left` (the old build's own list, each with its reason) get their earlier entry, and which are
 /// held (steps 2 and 3 of the module's notes).
-fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<Mixed> {
+fn mix(
+    dir: &Path,
+    kinds: Option<&Path>,
+    old: Option<&str>,
+    left: &BTreeMap<String, String>,
+) -> R<Mixed> {
     let mut world = BTreeMap::new();
     files(&dir.join("entries"), &mut world)?;
+    // The set kept from before counts only where its record says the old build served it: it is whatever the last
+    // swap replaced, and after a release that brought this world no entries it is older than the old build.
+    let known = old.is_some_and(|build| kept_served(dir, build));
+    let unknown = !known && dir.join(ENTRIES_BEFORE).is_dir();
     let mut before = BTreeMap::new();
-    if dir.join(ENTRIES_BEFORE).is_dir() {
+    if known {
         files(&dir.join(ENTRIES_BEFORE), &mut before)?;
     }
     let facts_path = dir.join("facts.json");
@@ -169,6 +181,21 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
     let library: BTreeMap<String, Json> = library.into_iter().collect();
     let mut out = Mixed::default();
     let counted = std::cell::OnceCell::new();
+    // The entry of `kind` the old build was given, where it differs from the world's `now`: the world's own from before
+    // when that set is known to be what the old build served, else its release's library's.
+    let earlier = |kind: &str, now: &Json| {
+        let differs = |e: &Json| e.to_json() != now.to_json();
+        match known {
+            true => before
+                .get(kind)
+                .filter(|(_, _, e)| differs(e))
+                .map(|(_, text, e)| (text.clone(), e.clone(), ENTRIES_BEFORE)),
+            false => library
+                .get(kind)
+                .filter(|e| differs(e))
+                .map(|e| (e.to_json(), e.clone(), "the old release's library")),
+        }
+    };
     for (kind, why) in left {
         let Some((path, _, now)) = world.get(kind) else {
             out.held.push(format!(
@@ -177,14 +204,7 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
             ));
             continue;
         };
-        let differs = |e: &Json| e.to_json() != now.to_json();
-        let kept = before.get(kind).filter(|(_, _, e)| differs(e));
-        let earlier = match (kept, library.get(kind).filter(|e| differs(e))) {
-            (Some((_, text, e)), _) => Some((text.clone(), e.clone(), ENTRIES_BEFORE)),
-            (None, Some(e)) => Some((e.to_json(), e.clone(), "the old release's library")),
-            (None, None) => None,
-        };
-        let Some((text, entry, from)) = earlier else {
+        let Some((text, entry, from)) = earlier(kind, now) else {
             let things = counted.get_or_init(|| things_by_kind(dir));
             let of = match things {
                 Ok(t) => match t.get(kind.as_str()).copied().unwrap_or(0) {
@@ -195,7 +215,11 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
             };
             out.held.push(format!(
                 "entries.no-earlier: {kind}: the old build leaves it out ({why}), and there is no earlier entry of \
-                 it; {of}"
+                 it{}; {of}",
+                match unknown {
+                    true => " known to be what that build served (the set kept from before has no record of it)",
+                    false => "",
+                }
             ));
             continue;
         };
@@ -213,21 +237,9 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
         );
     }
     // A kind the old build names nothing of may still hold a key it has no reader for, which it passes over without a
-    // word: where the entry the deploy replaced differs and lacks a key the release's has, it goes back too. A world
-    // that keeps no set from before takes those from the old release's library.
+    // word: where the entry it was given differs and lacks a key the world's has, the kind goes back too.
     for (kind, (path, _, now)) in world.iter().filter(|(k, _)| !left.contains_key(*k)) {
-        let differs = |e: &Json| e.to_json() != now.to_json();
-        let earlier = match before.is_empty() {
-            false => before
-                .get(kind)
-                .filter(|(_, _, e)| differs(e))
-                .map(|(_, text, e)| (text.clone(), e.clone(), ENTRIES_BEFORE)),
-            true => library
-                .get(kind)
-                .filter(|e| differs(e))
-                .map(|e| (e.to_json(), e.clone(), "the old release's library")),
-        };
-        let Some((text, entry, from)) = earlier else {
+        let Some((text, entry, from)) = earlier(kind, now) else {
             continue;
         };
         let lacks = {
@@ -396,7 +408,12 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(l) => l,
         Err(why) => return not(&why),
     };
-    let mixed = match mix(dir, kinds, &unread) {
+    let mixed = match mix(
+        dir,
+        kinds,
+        arg(args, "--old-hash").map(String::as_str),
+        &unread,
+    ) {
         Ok(m) => m,
         Err(why) => return not(&why),
     };

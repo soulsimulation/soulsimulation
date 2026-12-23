@@ -66,6 +66,10 @@ fn old_build(at: &Path, serves: bool) -> PathBuf {
     at.to_owned()
 }
 
+/// The hashes of the old build and of the one that replaced it, as a deploy's record of the kept set names them.
+const OLD: &[u8] = b"the old build";
+const NEW: &[u8] = b"the build being left";
+
 fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_worldd"));
     c.args(["entries", "back", "--dir"])
@@ -74,6 +78,7 @@ fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
         .arg(old)
         .arg("--scratch")
         .arg(scratch)
+        .args(["--old-hash", &replica::encode::to_hex(OLD)])
         .env_remove("WORLDS_ROOT");
     c
 }
@@ -120,6 +125,8 @@ fn released_with(dir: &Path, kinds: &[&str], kept: bool, text: &str) {
         for (name, bytes) in files(dir, "entries").unwrap() {
             std::fs::write(before.join(name), bytes).unwrap();
         }
+        // As the deploy's swap records it: the old build served the set kept.
+        supervisor::deploy::note_kept(dir, OLD, NEW).unwrap();
     }
     for kind in kinds {
         let at = live.join(file_of(dir, kind));
@@ -204,7 +211,9 @@ fn i9512_a_world_going_back_gets_the_entries_its_old_build_reads() {
         assert_eq!(touched(&a), moved, "killed as it asked");
     }
 
-    // The put-back: only the bench, from `entries.before`, staged whole; the world's own folders as they were.
+    // The put-back: only the bench, from `entries.before`, which its record says the old build served (whatever build
+    // is being left: one release later, or a second one that brought this world no entries); staged whole, the
+    // world's own folders as they were.
     let (code, said) = done(back(&a, &old, &room));
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("entries: w: put back eden:bench "), "{said}");
@@ -257,6 +266,7 @@ fn i9512_a_world_going_back_gets_the_entries_its_old_build_reads() {
     let owned = text.replacen("\"family\"", "\"thing\"", 1);
     assert_ne!(owned, text, "another owner");
     std::fs::write(&earlier, owned).unwrap();
+    supervisor::deploy::note_kept(&b, OLD, NEW).unwrap();
     let moved = touched(&b);
     let (code, said) = done(back(&b, &old, &room));
     assert_eq!(code, 0, "{said}");
@@ -322,6 +332,56 @@ fn i9512_a_world_going_back_gets_the_entries_its_old_build_reads() {
         "{said}"
     );
     assert_eq!(files(&e, "entries.back").as_ref(), Some(&seeded));
+
+    // The old build's own release gave the entries the world has, and the build being left brought this world none:
+    // `entries.before` is what the old build's deploy replaced, older than the old build. Nothing of it goes back,
+    // with the old release's library (its entries are the world's) or without.
+    let f = world("f");
+    released_with(&f, &[body], true, "quiet");
+    supervisor::deploy::note_kept(&f, b"the build before the old one", OLD).unwrap();
+    let given = d.join("given");
+    std::fs::create_dir_all(&given).unwrap();
+    for (name, bytes) in files(&f, "entries").unwrap() {
+        std::fs::write(given.join(name), bytes).unwrap();
+    }
+    let moved = touched(&f);
+    for kinds in [None, Some(&given)] {
+        let mut c = back(&f, &old, &room);
+        if let Some(k) = kinds {
+            c.arg("--kinds").arg(k);
+        }
+        let (code, said) = done(c);
+        assert_eq!(code, 0, "{said}");
+        assert!(
+            said.contains("the old build reads every entry: nothing to put back"),
+            "{said}"
+        );
+        assert_eq!(touched(&f), moved);
+    }
+
+    // A set kept with no record (by a deploy from before the record): not known to be what the old build served, so
+    // the old release's library is asked, and without it the kind is named and stays.
+    let g = world("g");
+    released(&g, &[bench], true);
+    std::fs::remove_file(g.join("entries.before.served")).unwrap();
+    let moved = touched(&g);
+    let (code, said) = done(back(&g, &old, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("kept: entries.no-earlier: w: eden:bench: "),
+        "{said}"
+    );
+    assert!(
+        said.contains("the set kept from before has no record of it"),
+        "{said}"
+    );
+    assert_eq!(touched(&g), moved);
+    let mut with = back(&g, &old, &room);
+    with.arg("--kinds").arg(&start);
+    let (code, said) = done(with);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("entries: w: put back eden:bench "), "{said}");
+    assert!(said.contains("(from the old release's library)"), "{said}");
 
     // This build answers by its command, with no start: it reads the section, and names what it does not.
     let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
