@@ -47,6 +47,7 @@ export const RULES = Object.freeze({
 /** What is worth a look in an entry that passes: printed beside its findings, never counted as one. */
 export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
+  'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
 });
 
 /** What "cheap" means, counted at the maximum. A kind over any of these is refused before it runs. */
@@ -278,7 +279,14 @@ function stateBytes(entry) {
  */
 export function warnings(entry) {
   const out = [];
+  // An act's `part` with no choices (`of`) may name any place of the thing: a table's seats and bread for its bowls.
+  const sorts = [...new Set([...Object.keys(entry.areas ?? {}).slice(0, 1).map(() => 'areas'), ...Object.values(entry.points ?? {}).map(p => `${p.role} points`), ...Object.keys(entry.slots ?? {}).slice(0, 1).map(() => 'slots')])];
   for (const [fn, f] of Object.entries(entry.forms ?? {})) {
+    if ((f.starts ?? 'act') === 'act' && sorts.length > 1) for (const [an, a] of Object.entries(f.takes ?? {})) if (a.type === 'part' && !a.of) out.push({
+      rule: 'part-any-place', form: fn, field: 'takes', path: `forms.${fn}.takes.${an}`,
+      reason: `"${an}" names no choices, so an agent is offered every place of the thing for it (${sorts.join(', ')})`,
+      fix: 'list the places that fit in "of"',
+    });
     const steps = f.steps ?? [], effects = f.effects ?? [];
     const placed = e => e.change === 'reparent' && e.what === 'actor' && (isArg(e.into) || Object.hasOwn(entry.slots ?? {}, e.into));
     if ((f.starts ?? 'act') !== 'act' || f.stages || !(steps.some(s => s.step === 'sit') || effects.some(placed))) continue;
