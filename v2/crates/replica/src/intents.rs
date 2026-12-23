@@ -693,14 +693,17 @@ pub enum Answer {
         entries: Vec<u64>,
         names: BTreeMap<u64, Id>,
     },
-    /// An undo's or a redo's receipt that left something the edit had set as it is now (#9771), since the world has
-    /// changed it by itself: `{.., 8: words, 11: [name, ...]}` beside a receipt's own fields. 11 names what stays
-    /// (`souls:weather`), 8 says so in words, UTF-8 bytes. A reader that knows neither reads a receipt.
+    /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
+    /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
+    /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
+    /// were brought to ones that their fields take (`souls:state-value`, #9928). A reader that knows neither reads a
+    /// receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
         intent: Id,
         entries: Vec<u64>,
+        names: BTreeMap<u64, Id>,
         left: Vec<Name>,
         words: String,
     },
@@ -780,6 +783,7 @@ impl Answer {
                 sequence,
                 intent,
                 entries,
+                names,
                 left,
                 words,
             } => {
@@ -788,6 +792,10 @@ impl Answer {
                 let left = left.iter().map(|n| Value::Text(n.clone()));
                 m.push((4, intent.to_value()));
                 m.push((5, Value::Array(entries.collect())));
+                if !names.is_empty() {
+                    let names = names.iter().map(|(n, id)| (*n, id.to_value()));
+                    m.push((6, Value::Map(names.collect())));
+                }
                 m.push((8, Value::Bytes(words.as_bytes().to_vec())));
                 m.push((11, Value::Array(left.collect())));
                 map(m)

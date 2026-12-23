@@ -467,7 +467,7 @@ async fn c0_retained_authorized_view_gets_whisper_named_and_invite_without_prese
         Kind::Named,
         "only public words reached the unrelated principal"
     );
-    assert!(other_rx.try_recv().is_err());
+    assert_eq!(other_rx.queued(), 0);
     gw.views.end(sub);
     gw.views.end(other_sub);
     running.abort();
@@ -1505,7 +1505,7 @@ async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
     let gw = crate::Gateway::new(crate::token::Tokens::default(), vec![], Arc::new(|_| {}));
     let wakes = Arc::new(AtomicUsize::new(0));
     let read = wakes.clone();
-    gw.link.set_wake(Arc::new(move || {
+    gw.link.set_wake(Arc::new(move |_| {
         read.fetch_add(1, Ordering::SeqCst);
     }));
     let ask = BTreeMap::from([(replica::sync::wire::IDS, Value::Array(vec![]))]);
