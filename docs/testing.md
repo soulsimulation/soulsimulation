@@ -544,8 +544,9 @@ scripted Souls around it.
 
 `node tools/bench/capacity/page/page.mjs` measures the world's page in a real browser with 12, 50, 200 and 500 Souls
 walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
-laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director,
-and writes frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
+laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director
+(`--cameras free,follow` adds one Soul's own link), and writes when the loading card lifts, how long bodies stand as
+plain figures after it, frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
 profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
 
 The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day

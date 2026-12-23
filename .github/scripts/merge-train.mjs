@@ -2,7 +2,7 @@
 // The merge train's decisions, for .github/workflows/merge-train.yml (the label flow is documented there).
 //
 //   node .github/scripts/merge-train.mjs next  --repo o/r [--maintainer login] [--notify-issue n] [--freeze <sha>] [--output file]
-//        the oldest `merge:ready` PR that can go now: pr, tier, head_ref, head_sha, base_ref, same_repo, more, and
+//        the oldest `merge:ready` PR that can go now: pr, tier, head_ref, head_sha, base_ref, more, and
 //        mode=nonstrict|strict (with mode_why) from landingMode(), after waiting up to 15 minutes while the head's
 //        required checks are pending and could still land it non-strict; a red main CI is reported once on --notify-issue.
 //        During a release freeze (--freeze, the RELEASE_FREEZE repo variable, default $RELEASE_FREEZE) it picks nothing:
@@ -14,6 +14,8 @@
 //        A PR with any file outside ci-scope.mjs's LOW_RISK waits (skipped as mixed-cap, label kept) while MIXED_CAP
 //        such PRs are queued or set to auto-merge. A PR with auto-merge on and green checks that is still not in the
 //        queue after 10 minutes counts as not queued: its auto-merge is disabled and it is enqueued again (requeued)
+//        Only this repository's own branches: a fork's PR is skipped (why: fork) whatever its labels, with one line in
+//        the log and nothing on the PR. A maintainer merges the commit they read (merge-train.yml, "Forks")
 //   node .github/scripts/merge-train.mjs wait  --repo o/r --sha <sha> [--checks a,b] [--timeout-min 60] [--output f]
 //        polls check runs and commit statuses on <sha> until every required check concluded: result=pass|fail|timeout
 //   node .github/scripts/merge-train.mjs merge --repo o/r --pr <n> --sha <sha> [--queue true]
@@ -59,6 +61,9 @@ export const STRICT_PATHS = [
 ];
 const strictPath = files => STRICT_PATHS.find(([re]) => files.some(f => re.test(f)))?.[1];
 const rank = t => ['T0', 'T1', 'T2', 'T3', 'T4'].indexOf(t);
+
+/** Whether the PR's branch is in this repository. A fork's is not, nor is one whose fork is gone (head.repo null). */
+export const ownBranch = (pr, repo) => pr.head?.repo?.full_name === repo;
 
 /** Why a ready PR cannot go now, or null when it can. */
 export function blocker({ pr, tier, approved, defaultBranch }) {
@@ -369,6 +374,11 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
   const enqueued = [], cleared = [], requeued = [];
   for (const [i, n] of candidates.entries()) {
     let pr = api.gh(`repos/${repo}/pulls/${n}`);
+    if (!ownBranch(pr, repo)) {
+      console.error(`::notice::merge-train: #${n} is from a fork, so the train does not take it: a maintainer merges the commit they read`);
+      skipped.push({ pr: n, why: 'fork' });
+      continue;
+    }
     let labels = (pr.labels ?? []).map(l => l.name);
     const files = filesOf(n);
     if (!files) { skipped.push({ pr: n, why: 'files-unreadable' }); continue; }
@@ -439,7 +449,7 @@ export function next({ repo, maintainer, notifyIssue, freeze = null, api = { gh,
     } else mode = pickMode({ repo, pr, tier, files, defaultBranch, notifyIssue, api });
     return {
       pr: n, tier, head_ref: pr.head.ref, head_sha: pr.head.sha, base_ref: pr.base.ref, title: pr.title,
-      same_repo: pr.head.repo?.full_name === repo, more: candidates.length - i - 1 > 0, skipped,
+      more: candidates.length - i - 1 > 0, skipped,
       mode: mode.mode, mode_why: mode.why, queue, enqueued, cleared, requeued,
     };
   }
