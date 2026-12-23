@@ -3711,6 +3711,8 @@ pub struct Acts {
     runs: BTreeMap<RunId, Id>,
     /// #8122: each run's act, by its intent, that its end may name to everyone ([`Acts::tellable`]).
     told: BTreeMap<Id, ToldAct>,
+    /// #9767: the seat each run's act was given of several equally near, by its intent ([`Acts::given_seat`]).
+    evenly: BTreeMap<Id, (Id, u64)>,
     /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
     everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
@@ -5465,7 +5467,8 @@ type Open = (Option<i128>, Id, u64, Option<i128>);
 /// order, rank and `kind`, those with a free seat only, and that thing's free slot whose stand point is nearest the
 /// body (C19's pick). A seat that is `taken` is not free: another is on its way to it, or its cabin is away, as for the
 /// act's own thing (#9214: two who came to listen at one moment were given one seat, and the second refused). Two open that rank the same, on different things equally far from the anchor, go to the one
-/// nearer the body; equally near both, the choice is not the world's: refused `arg-ambiguous`, naming the argument.
+/// nearer the body; equally near both, the one with the lower id, then the lower slot: a free seat is never refused
+/// because another is as good (#9767). The third says it was so, for the act's end to name the seat.
 /// None free is refused by name, as on the act's own thing. `None` for a select of the node's own slots (`in`:
 /// `this`, or none), which [`Acts::start`]'s own pick takes.
 #[allow(clippy::too_many_arguments)]
@@ -5480,7 +5483,7 @@ fn other_seat(
     key: &str,
     taken: &dyn Fn(Id, u64) -> bool,
     now: Micros,
-) -> Option<R<(Id, u64)>> {
+) -> Option<R<(Id, u64, bool)>> {
     if !matches!(
         select.get("in").and_then(Json::str),
         Some("parent" | "here")
@@ -5521,33 +5524,32 @@ fn other_seat(
     let Some(at) = at else {
         return Some(Err(none_free_refusal(key)));
     };
-    Some(nearest_even(&open, at, key))
+    let ((_, thing, slot, _), even) = nearest_even(&open, at);
+    Some(Ok((*thing, *slot, even)))
 }
 
 /// The place of `open` (in a selector's order) at `at`, or, of those whose things are equally far from the anchor,
-/// the one whose stand point is nearest the body; equally near too, the choice is not the world's: refused
-/// `arg-ambiguous`, naming argument `key`.
-fn nearest_even(open: &[Open], at: usize, key: &str) -> R<(Id, u64)> {
+/// the one whose stand point is nearest the body, then the one with the lower id and slot; and whether another was
+/// equally near too.
+fn nearest_even(open: &[Open], at: usize) -> (&Open, bool) {
     let far = open[at].0;
     let mut even: Vec<&Open> = open
         .iter()
         .filter(|s| far.is_some() && s.0 == far)
         .collect();
     if even.len() < 2 {
-        return Ok((open[at].1, open[at].2));
+        return (&open[at], false);
     }
-    even.sort_by_key(|s| s.3.unwrap_or(i128::MAX));
-    if even[0].3 == even[1].3 {
-        return Err(refusal("arg-ambiguous", key));
-    }
-    Ok((even[0].1, even[0].2))
+    even.sort_by_key(|s| (s.3.unwrap_or(i128::MAX), s.1, s.2));
+    (even[0], even[0].3 == even[1].3)
 }
 
 /// A thing's place the caller left out that the form selects from the free slots of another thing (`in` its node's
 /// `parent` or `here`, [`selects_other_slot`], #8745): of the things [`ranked_things`] ranks, none private to someone
 /// else, carried by a body or inside a closed container that keeps it from the Soul, the first with a free place
-/// ([`free_place_of`]) that does not refuse the thing put there (`refuses`); two that rank the same are settled as seats
-/// are ([`nearest_even`]). When none has one, why ([`NoPlace`], of the things it may tell of); a select this does not
+/// ([`free_place_of`]) that does not refuse the thing put there (`refuses`); of two that rank the same, the one nearer
+/// the body ([`nearest_even`]), and equally near too, refused `arg-ambiguous`, naming the argument: where a thing is put
+/// is its Soul's to say. When none has one, why ([`NoPlace`], of the things it may tell of); a select this does not
 /// read is refused `arg-malformed`. Whether it is still free is asked again as the put is written, as for a place the
 /// caller names; whether it takes the thing, only for a thing with solids.
 #[allow(clippy::too_many_arguments)]
@@ -5627,7 +5629,10 @@ fn other_place(
     if open.is_empty() {
         return Ok(Err(no));
     }
-    nearest_even(&open, 0, key).map(Ok)
+    match nearest_even(&open, 0) {
+        (_, true) => Err(refusal("arg-ambiguous", key)),
+        ((_, on, slot, _), false) => Ok(Ok((*on, *slot))),
+    }
 }
 
 /// Who a body acts for: its Soul, or the body itself with none.
@@ -5951,6 +5956,7 @@ impl Acts {
             own: Controller::new(),
             runs: BTreeMap::new(),
             told: BTreeMap::new(),
+            evenly: BTreeMap::new(),
             everyones: BTreeMap::new(),
             toward: BTreeMap::new(),
             timers: BTreeMap::new(),
@@ -7004,6 +7010,8 @@ impl Acts {
             // out that the form selects `in` its `parent` or `here` is the free seat of the thing its selector ranks
             // ([`other_seat`]).
             let (mut picked, mut none_free, mut taken, mut other) = (false, None, None, None);
+            // #9767: the seat of another thing taken of several equally near.
+            let mut evenly = None;
             if let (Some(b), Some(f)) = (
                 bodies.as_deref(),
                 entry.get("forms").and_then(|f| f.get(form)),
@@ -7053,9 +7061,10 @@ impl Acts {
                         })
                     {
                         match chosen {
-                            Ok((on, s)) => {
+                            Ok((on, s, even)) => {
                                 all.insert(key.clone(), skills::form_runner::Arg::Slot(on, s));
                                 picked = true;
+                                evenly = even.then_some((on, s));
                             }
                             Err(e) => other = Some(e),
                         }
@@ -7975,6 +7984,10 @@ impl Acts {
                             Some(t) => self.told.insert(intent.id, t),
                             None => self.told.remove(&intent.id),
                         };
+                        match evenly {
+                            Some(place) => self.evenly.insert(intent.id, place),
+                            None => self.evenly.remove(&intent.id),
+                        };
                         match bodies.as_deref().and_then(|b| walk_driver(b, body)) {
                             Some(d) => self.beside.insert(body, d),
                             None => self.beside.remove(&body),
@@ -8671,6 +8684,20 @@ impl Acts {
     pub(crate) fn tellable(&mut self, tree: &Tree, intent: Id) -> Option<(String, Id)> {
         let t = self.told.remove(&intent)?;
         t.open(tree, &self.kinds).then_some((t.verb, t.node))
+    }
+
+    /// #9767: the seat `intent`'s act was given of several equally near, in words for the entry that ends it: the thing,
+    /// its kind and the seat's name (`eden:bench ab:12, place right, one of several equally near`). Asked once, as the
+    /// act ends.
+    pub(crate) fn given_seat(&mut self, tree: &Tree, intent: Id) -> Option<String> {
+        let (on, slot) = self.evenly.remove(&intent)?;
+        let node = tree.node(tree.handle(on)?)?;
+        Some(format!(
+            "{} {}, place {}, one of several equally near",
+            replica::world_model::plain(node.kind().as_str()),
+            replica::world_model::show(on),
+            slot_name(tree, &self.kinds, on, slot).unwrap_or_else(|| slot.to_string()),
+        ))
     }
 
     /// Whether `intent`'s run, one of those the last [`Acts::ended`] gave, was cut short on its way: its approach walk

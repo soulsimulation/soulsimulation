@@ -39,7 +39,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
 
     // mirrored surroundings, #9596
-    reflections: {},
+    reflections: { orbs: tiered(true, false), strength: 2.5, floor: -2.2 },
 
     // glow after dusk, #9598
     night: { glow: 0.3, middle: 1, tight: 9 },
@@ -48,7 +48,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
-    glints: {},
+    glints: { lamps: 6 },
 
     // halos, #9602
     halos: {},
