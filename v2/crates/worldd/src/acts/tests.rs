@@ -5168,8 +5168,8 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     }
     assert!(other_floor > 0, "a thing on another floor");
     // #8122: of those, a refusal that found none on this floor names the nearest the selector would pick were it here;
-    // and none that lies in a closed container, whose kind is looked for too.
-    let (mut told, mut kept) = (0, 0);
+    // and not that one once what holds it is a closed container.
+    let mut told = 0;
     for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
         let kinds_there: BTreeSet<String> = things
             .iter()
@@ -5182,9 +5182,10 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             .unwrap();
             let near = OnceLock::new();
             let _ = ranked_things(tree, &kinds, &near, &select, *this, nobody, None).expect("read");
-            let ours = (tree, &kinds, None);
-            let off = off_this_floor(ours, near.get(), &select, *this, nobody, (None, None), 0);
-            let set = Pickable::of(tree, &kinds, &[], &select, *this, nobody, 0).unwrap();
+            let nearest = |kinds: &Json| {
+                let ours = (tree, kinds, None);
+                off_this_floor(ours, near.get(), &select, *this, nobody, (None, None), 0)
+            };
             let elsewhere: Vec<Id> = things
                 .iter()
                 .copied()
@@ -5193,30 +5194,31 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
                     within_here(world_at(tree, *this).unwrap(), world_at(tree, *x).unwrap())
                 })
                 .collect();
-            match off {
-                Some(off) => {
-                    told += 1;
-                    assert!(elsewhere.contains(&off.thing), "{kind}");
-                    assert!(
-                        !set.shut_in(&node(off.thing)),
-                        "{kind}: in a closed container"
-                    );
-                    let words = sought("x", &select, &kinds, (false, false), None, Some(&off));
-                    let it = replica::world_model::show(off.thing);
-                    assert!(
-                        words.contains(&format!(
-                            "on this floor or ground; the nearest, {it}, is {} m away but not on it; next: ",
-                            off.metres
-                        )),
-                        "{words}"
-                    );
-                }
-                None => kept += elsewhere.iter().filter(|x| set.shut_in(&node(**x))).count(),
-            }
+            let Some(off) = nearest(&kinds) else {
+                continue;
+            };
+            told += 1;
+            assert!(elsewhere.contains(&off.thing), "{kind}");
+            let words = sought("x", &select, &kinds, (false, false), None, Some(&off));
+            let it = replica::world_model::show(off.thing);
+            assert!(
+                words.contains(&format!(
+                    "on this floor or ground; the nearest, {it}, is {} m away but not on it; next: ",
+                    off.metres
+                )),
+                "{words}"
+            );
+            let holder = plain(node(node(off.thing).parent().unwrap()).kind()).to_owned();
+            let closed = replica::rules::json::parse(&format!(
+                r#"{{"{holder}": {{"closed": {{"audience": {{"rule": "everyone"}}, "fields": []}}}}}}"#
+            ))
+            .unwrap();
+            let other = nearest(&closed).map(|o| o.thing);
+            assert_ne!(other, Some(off.thing), "{kind}: in a closed {holder}");
         }
     }
-    println!("near on another floor: {told} told of, {kept} kept in a closed container");
-    assert!(told > 0 && kept > 0, "{told} and {kept}");
+    println!("near on another floor: {told} told of, each untold in a closed container");
+    assert!(told > 0, "none told of");
 }
 
 /// A thing in a place closed to the one who asks: what the world picks there by itself is taken, as the act is asked and
