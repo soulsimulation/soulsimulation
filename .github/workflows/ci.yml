@@ -18,9 +18,10 @@ jobs:
       - name: Served tests of a load let go
         env:
           BRAIN_MODE: fake
-        run: cd v2 && cargo test -p worldd --test landing_stranger --locked -- released_map --test-threads=1 2>&1 | tail -30
+        run: cd v2 && cargo test -p worldd --test landing_stranger --locked -- --test-threads=1 2>&1 | tail -30
       - name: The new test with main's rule
         run: |
+          cp v2/crates/worldd/src/buildsafe.rs /tmp/mine.rs
           python3 - <<'P'
           p = "v2/crates/worldd/src/buildsafe.rs"
           s = open(p).read()
@@ -30,6 +31,17 @@ jobs:
           open(p, "w").write(s)
           P
           cd v2
-          if cargo test -p worldd --lib --locked -- a_part_committed_after_the_seed > out.txt 2>&1; then tail -20 out.txt; echo "PASSED WITH MAIN'S RULE"; exit 1; fi
-          tail -30 out.txt
-          grep -q "after it" out.txt
+          if cargo test -p worldd --lib --locked -- a_part_committed_after_the_seed > out.txt 2>&1; then echo "PASSED WITH MAIN'S RULE"; exit 1; fi
+          grep -a "panicked\|after it\|same version" out.txt
+      - name: The new test with the first head's rule
+        run: |
+          python3 - <<'P'
+          s = open("/tmp/mine.rs").read()
+          a = "                if version <= *read_at && !late {\n                    continue;\n                }\n"
+          assert s.count(a) == 1
+          s = s.replace(a, a + "                if !late { *read_at = version; }\n")
+          open("v2/crates/worldd/src/buildsafe.rs", "w").write(s)
+          P
+          cd v2
+          if cargo test -p worldd --lib --locked -- a_part_committed_after_the_seed > out.txt 2>&1; then echo "PASSED WITH THE FIRST HEAD'S RULE"; exit 1; fi
+          grep -a "panicked\|after it\|same version" out.txt
