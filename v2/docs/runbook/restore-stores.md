@@ -92,7 +92,7 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   |---|---|---|
   | `missing <world>: not in the bucket` | support, facts or `world.json` is not there, or the `generation` of a world whose log lies under a label (one reseeded since #4954) | run it without `--check` |
   | `missing <world>: there but does not fit` | the bucket has another copy, or one that does not open | a running world ships its own within minutes; else see the next points |
-  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; a world from before `boot` gets one at its next start |
+  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; with no `boot` in it, it is damaged or was made without one (with Souls in its seed, or before worlds kept one), and no start writes one |
   | `missing <world>: could not be judged` | a fault of this one world | the line names it |
   | `log-missing <world>: <why>` | the three are there, but the store holds no record of the world, a log that does not read, or one that ends before the folder's (a stop up to and including 0.197 ships no last piece, and neither does a kill: up to the last ten seconds are then in the folder alone) | start the world with its store and let it ship (`shipping` in its `health.json`) |
   | `fits <world>` | the three and the log are there, to the end of the folder's: it comes back without this machine | |

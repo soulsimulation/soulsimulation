@@ -14498,10 +14498,11 @@ fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
     ] {
         std::fs::copy(content.join(from), entries.join(to)).unwrap();
     }
+    // With no Soul, as a world others are made from is: only such a one has a `boot`.
     let mut w = seed_entries(
         &d,
         &testworld::generate(1, 0).expect("the test world").text,
-        1,
+        0,
         (-40, 30),
         Some(&entries),
     );
@@ -14623,12 +14624,18 @@ fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
             }
             checkpoint_holds(&w.dir, &placed);
         }
-        assert_eq!(header(&w.dir).kinds, pins, "the fork pins what its parent pins");
+        assert_eq!(
+            header(&w.dir).kinds,
+            pins,
+            "the fork pins what its parent pins"
+        );
     }
     // An entry of the fork that its `boot` does not name as it is.
     let railing = w.dir.join("entries/railing.json");
     let text = std::fs::read_to_string(&railing).unwrap();
-    std::fs::write(&railing, text.replacen("never leaned on.", "never leaned on, changed.", 1)).unwrap();
+    let changed = text.replacen("never leaned on.", "never leaned on, changed.", 1);
+    assert_ne!(changed, text);
+    std::fs::write(&railing, changed).unwrap();
     let s = serve_args(&w, &d.join("s"), None, &[], &[]);
     s.line("worldd serve: served-fork-support-mismatch: ", 300);
     drop(s);
