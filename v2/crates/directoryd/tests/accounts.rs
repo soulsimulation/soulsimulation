@@ -157,6 +157,32 @@ fn a1_an_unknown_key_id_refetches_at_most_once_a_minute() {
     assert_eq!(p.fetches.load(Ordering::SeqCst), 2);
 }
 
+/// #9787: a provider that gives no keys says nothing about a session, neither when it is asked nor in the minute after,
+/// when it is not; once it answers, the same session is taken, and an unknown key is a word about the token again.
+#[test]
+fn i9787_a_session_is_not_refused_for_keys_that_could_not_be_fetched() {
+    struct Late(Published);
+    impl KeySource for Late {
+        fn fetch(&self) -> Result<BTreeMap<String, PublicKey>, String> {
+            match self.0.fetch() {
+                Ok(_) if self.0.fetches.load(Ordering::SeqCst) == 1 => Err("no answer".into()),
+                got => got,
+            }
+        }
+    }
+    let (key, stranger) = (Key::new("k1"), Key::new("forged"));
+    let p = Published::default();
+    p.publish(&key);
+    let v = Verifier::new(ISSUER, &[PAGE.to_string()], Box::new(Late(p.clone())));
+    let at = |k: &Key, now| v.verify(&k.token(&claims(now, "user_a")), now);
+    for now in [T0, T0 + 1, T0 + 59] {
+        assert_eq!(at(&key, now), Err(Refused::KeysUnavailable), "{now}");
+    }
+    assert_eq!(p.fetches.load(Ordering::SeqCst), 1);
+    assert_eq!(at(&key, T0 + 60).expect("verified").subject, "user_a");
+    assert_eq!(at(&stranger, T0 + 61), Err(Refused::UnknownKey));
+}
+
 #[test]
 fn a3_each_bad_token_is_refused_by_name() {
     let key = Key::new("k1");
