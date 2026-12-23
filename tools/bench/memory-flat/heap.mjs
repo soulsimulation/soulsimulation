@@ -1,8 +1,18 @@
-// What holds a Node process's memory: a V8 heap snapshot's largest holders, by what they retain.
-//   node --max-old-space-size=12000 heap.mjs <file.heapsnapshot> [most]
+// What holds a Node process's or a page's memory: a V8 heap snapshot's largest holders, by what they retain; with an
+// earlier snapshot of the same process, what is new since, by kind and by what holds it.
+//   node --max-old-space-size=12000 heap.mjs <file.heapsnapshot> [most] [--since <earlier.heapsnapshot>]
 import { readFileSync } from 'node:fs';
-const [file, most = '40'] = process.argv.slice(2), TOP = Number(most);
-const s = JSON.parse(readFileSync(file, 'utf8')), m = s.snapshot.meta, N = m.node_fields.length, E = m.edge_fields.length;
+const args = process.argv.slice(2), sinceAt = args.indexOf('--since'), since = sinceAt < 0 ? null : args.splice(sinceAt, 2)[1];
+const [file, most = '40'] = args, TOP = Number(most);
+/** A snapshot read as bytes: a page's is longer than the longest string Node makes. */
+function load(path) {
+  const b = readFileSync(path), at = (key) => { const i = b.indexOf(`"${key}":[`); if (i < 0) throw new Error(`${path}: no ${key}`); return i + key.length + 4; };
+  const ints = (key, n) => { const out = new Float64Array(n); let i = at(key), k = 0, v = 0, on = false; for (; ; i++) { const c = b[i]; if (c >= 48 && c <= 57) { v = v * 10 + c - 48; on = true; } else { if (on) { out[k++] = v; v = 0; on = false; } if (c === 93) break; } } if (k !== n) throw new Error(`${path}: ${k} of ${n} ${key}`); return out; };
+  const headEnd = b.indexOf('"nodes":['), snapshot = JSON.parse(`${b.subarray(0, headEnd).toString().trimEnd().replace(/,$/, '')}}`).snapshot, m = snapshot.meta;
+  const strings = () => { const out = []; let i = at('strings'); while (i < b.length) { while (b[i] !== 34 && b[i] !== 93) i++; if (b[i] === 93) break; let j = i + 1; while (b[j] !== 34) j += b[j] === 92 ? 2 : 1; out.push(j - i > 400 ? b.subarray(i + 1, i + 200).toString('latin1') : JSON.parse(b.subarray(i, j + 1).toString())); i = j + 1; } return out; };
+  return { snapshot, nodes: ints('nodes', snapshot.node_count * m.node_fields.length), edges: ints('edges', snapshot.edge_count * m.edge_fields.length), strings: strings() };
+}
+const s = load(file), m = s.snapshot.meta, N = m.node_fields.length, E = m.edge_fields.length;
 const n = s.nodes, e = s.edges, str = s.strings, types = m.node_types[0], etypes = m.edge_types[0], count = n.length / N;
 const F = Object.fromEntries(m.node_fields.map((f, i) => [f, i])), G = Object.fromEntries(m.edge_fields.map((f, i) => [f, i]));
 const first = new Uint32Array(count + 1);
@@ -44,3 +54,16 @@ const path = (v) => { const p = []; for (let i = 0; i < 6 && v; i++) { const d =
 // One that merely passes on one larger child is left out: the child says it.
 const heavy = new Map(); for (const v of post) if (v) heavy.set(dom[v], Math.max(heavy.get(dom[v]) ?? 0, kept[v]));
 for (const v of [...post].filter((v) => v && (heavy.get(v) ?? 0) < kept[v] * 0.8).sort((a, b) => kept[b] - kept[a]).slice(0, TOP)) console.log(MB(kept[v]), path(v));
+if (since) {
+  const old = load(since), had = new Set(); for (let i = F.id; i < old.nodes.length; i += N) had.add(old.nodes[i]);
+  const kinds = new Map(), held = new Map(), add = (g, k, b) => { const x = g.get(k) ?? g.set(k, [0, 0]).get(k); x[0] += b; x[1]++; };
+  // The way to a node by its dominators, places in a list and ids left out: a thousand alike are one row.
+  const way = new Map(), wayTo = (v) => {
+    const up = []; let w = v; for (; w && !way.has(w); w = dom[w]) up.push(w);
+    for (let x = up.pop(); x !== undefined; x = up.pop()) { const d = dom[x]; let l = '…'; for (let q = indeg[x]; q < indeg[x + 1]; q++) if (preds[q] === d) { l = label(via[q]); break; } const t = `${String(l).replace(/^\[?\d+\]?$/, '[]').slice(0, 40)}<${str[n[x * N + F.name]].slice(0, 30)}>`, b = way.get(d) ?? []; way.set(x, b.at(-1) === t ? b : [...b, t].slice(-9)); }
+    return (way.get(v) ?? []).join(' ');
+  };
+  for (const v of post) { if (!v || had.has(n[v * N + F.id])) continue; const t = types[n[v * N + F.type]]; add(kinds, t === 'object' || t === 'native' ? name(v) : t, self(v)); add(held, wayTo(dom[v] || v), self(v)); }
+  const print = (g) => { for (const [k, [b, c]] of [...g].sort((x, y) => y[1][0] - x[1][0]).slice(0, TOP)) console.log(MB(b), String(c).padStart(8), k); };
+  console.log(`\nnew since ${since.split('/').pop()}: ${MB([...kinds.values()].reduce((x, y) => x + y[0], 0))} MB\n\nby kind`); print(kinds); console.log('\nby what holds it'); print(held);
+}

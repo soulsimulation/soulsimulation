@@ -78,7 +78,7 @@ jobs:
           BRAIN_MODE: fake
         run: |
           node tools/bench/memory-flat/run.mjs --out "$RUNNER_TEMP/memory-flat" --minutes 30 --warm 10 --restart 0 \
-            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h 300,world=25 --end-pct Infinity --leak ${{ matrix.leak }}
+            --souls 10 --clients 2 --hosted 0 --page no --slope-mb-h '100,Soul client=300,world=25' --end-pct Infinity --leak ${{ matrix.leak }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

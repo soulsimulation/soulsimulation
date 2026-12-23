@@ -3,8 +3,8 @@
 // proportional set size is read from /proc. Fake minds, loopback only, everything under --out.
 //
 //   node tools/bench/memory-flat/run.mjs --out <folder> [--minutes 120] [--warm 20] [--restart 60] [--souls 20]
-//        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--template worlds/templates/eden-2026.json]
-//        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes]
+//        [--clients 2] [--hosted 2] [--readers 5] [--page yes|no] [--view 1280x720] [--template worlds/templates/eden-2026.json]
+//        [--soul <a soul checkout>] [--bin <folder>] [--slope-mb-h 5[,world=5]] [--end-pct 10] [--snapshots yes|<minute>,<minute>...]
 //        [--leak <MB a minute>]    a stand-in process that leaks so much beside the rest: the run must then fail, naming it
 //
 // What runs, as on soul.game: old-page.mjs's world (worldd, gatewayd, directoryd, the origin, the front door, the
@@ -29,6 +29,7 @@ import { cpus, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
+import { dumpMemory } from './page-memory.mjs';
 import { ours, processes, services, sum, tree } from './procs.mjs';
 import { barOf, failed, readSamples, rows, table } from './slope.mjs';
 
@@ -38,8 +39,9 @@ const num = (k, d) => Number(opt(k, d)), yes = (k, d) => opt(k, d) === 'yes';
 if (!opt('out')) { console.error('run.mjs: --out <folder>'); process.exit(2); }
 const out = resolve(opt('out')), minutes = num('minutes', 120), warm = num('warm', 20), restartAt = num('restart', 60);
 const souls = num('souls', 20), clients = num('clients', 2), hosted = num('hosted', 2), readers = num('readers', 5);
-const page = yes('page', 'yes'), snapshots = yes('snapshots', 'no'), template = opt('template', 'worlds/templates/eden-2026.json');
+const page = yes('page', 'yes'), snapshotsAt = opt('snapshots', 'no') === 'no' ? [] : opt('snapshots') === 'yes' ? [warm / 2, minutes] : opt('snapshots').split(',').map(Number), template = opt('template', 'worlds/templates/eden-2026.json');
 const soulRepo = opt('soul') ? resolve(opt('soul')) : null, bin = resolve(opt('bin', process.env.V2_BIN ?? join(REPO_ROOT, 'v2/target/release')));
+const [viewW, viewH] = opt('view', '1280x720').split('x').map(Number);
 const bar = barOf(opt('slope-mb-h', 5)), leak = num('leak', 0);
 const pkg = process.env.SOULS_REPLICA_PKG ?? join(REPO_ROOT, 'v2/target/wasm-load/pkg');
 if (process.platform !== 'linux') { console.error('run.mjs: Linux only (/proc/<pid>/smaps_rollup)'); process.exit(2); }
@@ -235,7 +237,7 @@ try {
     const pw = resolvePlaywright(), gpu = launchArgs();
     if (!pw) throw new Error('no playwright');
     browser = await pw.chromium.launch({ headless: true, args: [...gpu.args, '--enable-precise-memory-info'] });
-    tab = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    tab = await browser.newPage({ viewport: { width: viewW, height: viewH } });
     await tab.addInitScript(() => {
       const live = (window.__memflat = { frames: 0, renderer: null });
       const tick = () => { live.frames++; requestAnimationFrame(tick); };
@@ -283,26 +285,30 @@ try {
   };
   // Signalled by pid only: the processes under this one that take the signal. A Soul client's own process does not (its
   // environment is its own), and an unheard SIGUSR2 ends a process.
-  const snapshot = (why) => {
+  const snapshot = async (why) => {
     const mine = new Set(tree(processes(), process.pid));
     for (const p of processes()) if (mine.has(p.pid) && existsSync(join(out, 'node', `${p.pid}.jsonl`)) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } }
     if (cdp) {
+      await Promise.race([dumpMemory(browser, join(out, 'node', `page-${why}.memory.json`)), sleep(60_000).then(() => { throw new Error('no answer in 60 s'); })]).catch((e) => say(`page's allocators: ${e.message}`));
       const file = join(out, 'node', `page-${why}.heapsnapshot`), chunk = ({ chunk: c }) => appendFileSync(file, c);
       cdp.on('HeapProfiler.addHeapSnapshotChunk', chunk);
-      cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }).catch((e) => say(`page snapshot: ${e.message}`)).finally(() => cdp.off('HeapProfiler.addHeapSnapshotChunk', chunk));
+      await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }).catch((e) => say(`page snapshot: ${e.message}`)).finally(() => cdp.off('HeapProfiler.addHeapSnapshotChunk', chunk));
+      // A snapshot leaves its table of objects in the page's process (about 200 MB for 3 million) until this.
+      await cdp.send('HeapProfiler.disable').catch((e) => say(`page snapshot: ${e.message}`));
     }
     say(`heap snapshots: ${why}`);
   };
-  let restarted = restartAt <= 0, early = !snapshots;
+  let restarted = restartAt <= 0, taken = 0;
   while (minute() < minutes) {
     sample();
-    if (!early && minute() >= warm / 2) { early = true; snapshot('early'); }
+    if (minute() >= snapshotsAt[taken]) snapshot(`minute-${snapshotsAt[taken++]}`);
     if (!restarted && minute() >= restartAt) { restarted = true; say('world restart'); process.kill(world.pid, 'SIGUSR1'); }
     await sleep(15_000);
   }
   sample();
   if (page) await tab.screenshot({ path: join(out, 'page-end.png') }).catch(() => {});
-  if (snapshots) { snapshot('end'); await sleep(60_000); }
+  if (taken < snapshotsAt.length) await snapshot(`minute-${snapshotsAt.at(-1)}`);
+  if (snapshotsAt.length) await sleep(60_000);
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));

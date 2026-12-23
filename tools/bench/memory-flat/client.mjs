@@ -33,7 +33,7 @@ const drive = async () => {
 };
 // The process's own memory by what maps it: the C heap ([heap] and the allocator's 64 MB arenas), and the rest unnamed.
 const kinds = (pid) => { const out = { cheap: 0, arenas: 0, nArenas: 0, other: 0 }; let what = 'other'; for (const l of readFileSync(`/proc/${pid}/smaps`, 'utf8').split('\n')) { const h = /^([0-9a-f]+)-([0-9a-f]+) \S+ \S+ \S+ (\d+)\s*(.*)$/.exec(l); if (h) { const size = parseInt(h[2], 16) - parseInt(h[1], 16); what = h[4] === '[heap]' ? 'cheap' : h[3] === '0' && h[4] === '' && parseInt(h[1], 16) % 67108864 === 0 && size < 67108864 ? 'arenas' : h[3] === '0' && h[4] === '' ? 'other' : 'files'; if (what === 'arenas') out.nArenas++; } else if (l.startsWith('Private_Dirty:')) out[what] = (out[what] ?? 0) + Number(/\d+/.exec(l)[0]) / 1024; } for (const k of Object.keys(out)) out[k] = Math.round(out[k]); return out; };
-const pss = (pid) => { const t = readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'); const g = (k) => (Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(t)?.[1] ?? 0) / 1024).toFixed(1); return { pss: g('Pss'), rss: g('Rss'), anon: g('Pss_Anon') }; };
+const pss = (pid) => { const t = readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'); const g = (k) => (Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(t)?.[1] ?? 0) / 1024); return { pss: (g('Pss') + g('SwapPss')).toFixed(1), swap: g('SwapPss').toFixed(1), rss: g('Rss').toFixed(1), anon: g('Pss_Anon').toFixed(1) }; };
 const cpu = (pid) => { const f = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return (Number(f[11]) + Number(f[12])) / 100; };
 try {
   const seat = await pairSeat({ world, dir: join(out, 'seats'), label: 'one', pkg });
@@ -51,7 +51,7 @@ try {
     const t0 = Date.now(); let peak = 0, near = null, acts = 0;
     const watch = setInterval(() => { try { peak = Math.max(peak, Number(pss(pid).pss)); } catch { /* starting */ } }, 500);
     const read = async (what) => { const s = await cli('status'), mb = (n) => (n == null ? null : +(n / 1048576).toFixed(1)); const row = { turn, client: src.split('/').slice(-2, -1)[0], s: Math.round((Date.now() - t0) / 1000), what, ...pss(pid), peak: Math.round(peak), cpu: cpu(pid), heap: mb(s.heapBytes), total: mb(s.heapTotalBytes), external: mb(s.externalBytes), buffers: mb(s.buffersBytes), wasm: mb(s.wasmBytes), ...kinds(pid), connected: s.connected, acts, entries: s.entries, drops: s.drops }; appendFileSync(join(out, 'size.jsonl'), JSON.stringify(row) + '\n'); say(JSON.stringify(row)); };
-    for (const until = Date.now() + 60_000; Date.now() < until;) { if ((await cli('status')).connected) break; await sleep(500); }
+    for (const until = Date.now() + 60_000; Date.now() < until;) { const s = await cli('status'); if (s.connected) { pid = s.pid ?? pid; break; } await sleep(500); } // the one that answers: two started at once leave one
     await read('paired');
     if (!turn) say(`joined ${JSON.stringify(await cli('act', 'life:join', '--wait')).slice(0, 120)}`);
     let k = 0, at = 0, restart = Number(a.restart ?? 0) * 60_000;
