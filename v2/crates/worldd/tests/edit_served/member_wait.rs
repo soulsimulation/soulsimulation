@@ -336,6 +336,16 @@ fn a_build_stopped_on_its_approach_says_why() {
     waits("member-wait-approach", Some((Blocker::Approach, nowhere)));
 }
 
+/// #9545: the same with a body that is private to its own Soul. Who may read the build may read its wait, so the build
+/// says that somebody is in the way: its event names nobody, its node has no body, and no words have its id.
+#[test]
+fn i9545_a_build_stopped_by_one_its_members_may_not_see_says_somebody() {
+    waits(
+        "member-wait-approach-kept",
+        Some((Blocker::Approach, NOWHERE)),
+    );
+}
+
 /// #8776: as [`a_build_stopped_on_its_approach_says_why`], and then the body on the carrier's place is asked to walk
 /// off by its own Soul, and does: the carrier, whose follow ended by name, no longer hems it in. Its place free, the
 /// carrier takes it with no new command, and the build goes on and seats the part.
@@ -359,6 +369,13 @@ fn a_part_a_body_stands_over_is_waited_for_by_name() {
         other: Vec3::ZERO,
     };
     waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
+}
+
+/// #9545: the same with a body that is private to its own Soul. This wait names the body in its words alone, and they
+/// say somebody.
+#[test]
+fn i9545_a_part_stood_over_by_one_the_members_may_not_see_is_waited_for_as_somebodys() {
+    waits("member-wait-pickup-kept", Some((Blocker::Pickup, NOWHERE)));
 }
 
 /// #8143: the same with a member of the build that holds something, so the build does not send it off: the place waits
@@ -565,6 +582,8 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
         other => panic!("field {k}: {other:?}"),
     };
     let id = |k: u64| f.get(&k).map(|v| read_id(v).unwrap());
+    // #9545: the event says somebody for a body kept from a member; the node says no body then.
+    let somebody = matches!(f.get(&5), Some(Value::Text(t)) if t.as_str() == "souls:somebody");
     Wait {
         name: text(2),
         words: text(3),
@@ -573,10 +592,44 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
             None => None,
             other => panic!("field 4: {other:?}"),
         },
-        body: id(5),
+        body: if somebody { None } else { id(5) },
         thing: id(6),
         loose: f.get(&7) == Some(&Value::Uint(1)),
     }
+}
+
+/// #9545: what every wait in `w`'s log, in its event and as its node keeps it, says of the body in its way (field 5),
+/// once none of them has `body` in a field or in its words.
+fn waits_without(w: &Seeded, body: Id) -> Vec<Value> {
+    let words = replica::world_model::show(body);
+    let clean = |f: &BTreeMap<u64, Value>| {
+        assert!(!f.values().any(|v| *v == body.to_value()), "named: {f:?}");
+        assert!(!wait_of(f).words.contains(&words), "in the words: {f:?}");
+    };
+    let mut who = Vec::new();
+    for e in logged_all(w).iter().flat_map(|p| p.effects.iter()) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() == "souls:member-waiting" {
+                clean(&v.fields);
+                who.extend(v.fields.get(&5).cloned());
+            }
+        }
+        let Body::Changes(changes) = &e.body else {
+            continue;
+        };
+        for c in changes {
+            if let Change::Set {
+                field: F_MEMBER_WAIT,
+                to: Value::Map(f),
+                ..
+            } = &c.change
+            {
+                clean(f);
+                assert_eq!(f.get(&5), None, "a body on the node: {f:?}");
+            }
+        }
+    }
+    who
 }
 
 pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
@@ -900,6 +953,31 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         assert_eq!(where_is(&w, apple).0, Some(stranger), "SETUP: in its hand");
     }
     let stood = body_at(&w, stranger);
+    // #9545: its creator's mark makes it private to its own Soul.
+    let kept = tag.ends_with("-kept");
+    if kept {
+        let mark = |field, to| Op::Set {
+            node: Ref::Node(stranger),
+            field,
+            to,
+        };
+        let marks = [
+            mark(replica::who_may::F_OWNER, stranger_hand.soul.to_value()),
+            mark(replica::who_may::F_ACCESS, Value::Uint(2)),
+        ];
+        edit_more(&w, &socket, author, &marks);
+        let (copy, _) = served_copy(&w);
+        for hand in &crew {
+            let private = replica::who_may::private_to(copy.tree(), stranger, hand.soul);
+            assert!(private.is_some(), "SETUP: kept from the crew");
+        }
+    }
+    // How the build's words name it.
+    let named = if kept {
+        "somebody".to_owned()
+    } else {
+        replica::world_model::show(stranger)
+    };
     if own {
         std::mem::swap(&mut stranger_hand, &mut crew[3]);
     }
@@ -1068,12 +1146,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             pass(&w, Duration::from_millis(250));
         };
         let show = replica::world_model::show;
-        let words = format!(
-            "{} stands where {} would be lifted from",
-            show(stranger),
-            show(stock)
-        );
+        let words = format!("{named} stands where {} would be lifted from", show(stock));
         assert!(said.words.starts_with(&words), "{tag}: {said:?}");
+        if kept {
+            waits_without(&w, stranger);
+        }
         for _ in 0..40 {
             pass(&w, Duration::from_millis(250));
             assert!(rests(), "{tag}: not taken up under the body");
@@ -1762,13 +1839,18 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
             assert_eq!(wait.name, "part.way-blocked", "{wait:?}");
             assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
-            assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
+            let who = (!kept).then_some(stranger);
+            assert_eq!(wait.body, who, "the body in the way: {wait:?}");
             assert_eq!(wait.thing, None, "{wait:?}");
-            let it = replica::world_model::show(stranger);
             assert!(
-                wait.words.ends_with(&format!("needs room to pass {it}")),
+                wait.words.ends_with(&format!("needs room to pass {named}")),
                 "{wait:?}"
             );
+            if kept {
+                let somebody = Value::Text(Name::new("souls:somebody").unwrap());
+                let said = waits_without(&w, stranger);
+                assert!(said.contains(&somebody), "somebody, not who: {said:?}");
+            }
         };
         match blocker {
             Blocker::Thing => {
