@@ -4274,6 +4274,10 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
+#[path = "edit_served/room_in_a_place.rs"]
+mod room_in_a_place;
+#[path = "edit_served/tied_to_hidden.rs"]
+mod tied_to_hidden;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4355,6 +4359,8 @@ mod put_off_surface;
 mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
+#[path = "edit_served/state_values.rs"]
+mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
 #[path = "edit_served/take_entry.rs"]
@@ -14524,7 +14530,7 @@ fn archives(dir: &Path) {
 /// #9805: a fork of a world whose creator defined kinds of its own (two revisions of one with a thing of each, another
 /// with nothing placed) starts, and so does a fork of that fork. Its header pins what its parent's pins, so `boot`, copied
 /// as it is, still names it, and the kinds stay the creator's: there as they were, to be placed again, and with their
-/// names free for the next revision. An entry changed in it is still refused.
+/// names free for the next revision. An entry changed in it is still refused, or put back by its hash (#10024).
 #[test]
 fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
     use replica::kinds::defined;
@@ -14681,9 +14687,35 @@ fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
     let text = std::fs::read_to_string(&railing).unwrap();
     let changed = text.replacen("never leaned on.", "never leaned on, changed.", 1);
     assert_ne!(changed, text);
-    std::fs::write(&railing, changed).unwrap();
-    let s = serve_args(&w, &d.join("s"), None, &[], &[]);
-    s.line("worldd serve: served-fork-support-mismatch: ", 300);
+    std::fs::write(&railing, &changed).unwrap();
+    // No template of this test's: the machine it runs on may have some.
+    let none = d.join("none").display().to_string();
+    let s = serve_args(
+        &w,
+        &d.join("s"),
+        None,
+        &[],
+        &[("WORLDD_TEMPLATES", none.as_str())],
+    );
+    let why = s.line("worldd serve: served-fork-support-mismatch: ", 300);
+    assert!(why.contains("entries/eden.railing.json"), "{why}");
+    drop(s);
+    assert_eq!(std::fs::read_to_string(&railing).unwrap(), changed);
+    // #10024: with the world it was made from there as a template, the file is put back by its hash, the changed one is
+    // kept, and the world is served with its things.
+    let templates = d.display().to_string();
+    let env = [("WORLDD_TEMPLATES", templates.as_str())];
+    let store = format!("folder:{}", d.join("store1").display());
+    let s = serve_args(&w, &d.join("s"), Some(&store), &[], &env);
+    let said = s.line("worldd: entries.mended: eden.railing.json: ", 300);
+    println!("{said}");
+    s.line("listening ", 300);
+    assert_eq!(std::fs::read_to_string(&railing).unwrap(), text);
+    let mut kept = std::fs::read_dir(w.dir.join("entries.damaged")).unwrap();
+    let kept = kept.next().expect("the changed file").unwrap().path();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), changed);
+    assert!(said.contains(&kept.display().to_string()), "{said}");
+    checkpoint_holds(&w.dir, &placed);
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }

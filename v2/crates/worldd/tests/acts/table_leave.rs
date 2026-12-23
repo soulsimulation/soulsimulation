@@ -125,8 +125,22 @@ enum More {
     Ballot,
     /// #9214: one thing of content's with places of its own ([`Game::with_one`]).
     One(One),
+    /// #9211: one, and a second of its kind near it ([`Game::with_two`]).
+    Two(One),
+    /// #9211: one, of a kind the world's own log defines ([`Game::with_stored`]).
+    Stored(One),
     /// Nothing, and each member is the body of a Soul of its own, which can leave the world ([`Game::of_souls`]).
     Souls,
+}
+
+impl More {
+    /// The one the test names, read as `test:circle`.
+    fn one(self) -> Option<One> {
+        match self {
+            More::One(one) | More::Two(one) => Some(one),
+            _ => None,
+        }
+    }
 }
 
 /// #9214: an entry of content's, read as written but for the words swapped, and its places by slot: each at its point
@@ -163,6 +177,38 @@ pub(super) fn band() -> Id {
 
 pub(super) fn band_at() -> Vec3 {
     Vec3::new(table_at().x - 6_000_000, 0, table_at().z - 1_500_000)
+}
+
+/// #9211: the second of the kind that stands in [`band`]'s place, 2 m from it ([`Game::with_two`]).
+pub(super) fn second_band() -> Id {
+    id(771)
+}
+
+/// #9211: [`band`] as a thing of `one`'s kind by the name `yard:<its own>`, and the definition of that kind as a world
+/// holds one a creator made: a node with the kind's record, which no check of a new definition is asked about.
+fn stored(one: One, on: Id) -> [(Id, Change); 2] {
+    use replica::kinds::defined;
+    let named = one.kind.replace("eden:", "yard:");
+    let entry = one.entry.replace(one.kind, &named);
+    let read = defined::read(entry.as_bytes(), &|_| false).expect("a record a world holds");
+    let mut made = [
+        create(id(772), CIRCLE, zone_place(), Vec3::ZERO),
+        create(band(), CIRCLE, on, band_at()),
+    ];
+    let [
+        (_, Change::Create { kind, fields, .. }),
+        (_, Change::Create { kind: its, .. }),
+    ] = &mut made
+    else {
+        unreachable!()
+    };
+    *kind = name(&defined::kind().0);
+    *fields = BTreeMap::from([
+        (defined::NAME, Value::Text(name(&read.full))),
+        (defined::ENTRY, Value::Bytes(read.bytes)),
+    ]);
+    *its = name(&read.full);
+    made
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -352,7 +398,7 @@ fn opened(
         } else if kind == CIRCLE && more == More::Bed {
             *e = parse(&BED.replace("\"eden:bed\"", "\"test:circle\"")).unwrap();
         } else if kind == CIRCLE
-            && let More::One(one) = more
+            && let Some(one) = more.one()
         {
             *e = one.read();
         }
@@ -360,15 +406,18 @@ fn opened(
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
     if locker {
-        rules.push((
-            LOCKER.to_owned(),
-            parse(
-                r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+        const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
-                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
-            )
-            .unwrap(),
-        ));
+                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#;
+        // #9211: with a shelf a thing is put on, where the test's own things are shut away.
+        const SHELF: &str = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+                  "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+                  "closed""#;
+        let entry = match more {
+            More::Two(_) => SHUT.replacen("\"closed\"", SHELF, 1),
+            _ => SHUT.to_owned(),
+        };
+        rules.push((LOCKER.to_owned(), parse(&entry).unwrap()));
     }
     let souls: Vec<Id> = (0..starts.len()).map(soul).collect();
     let starts = starts.to_vec();
@@ -479,7 +528,7 @@ fn opened(
                 })?;
             }
         }
-        if let More::One(one) = more {
+        if let Some(one) = more.one() {
             let at = band_at();
             for &(slot, [x, y, z], stand) in one.places {
                 b.add_place(sim::slots::PlaceAt {
@@ -501,6 +550,19 @@ fn opened(
         // The sofa's two places, 4 m south of the table, for a bare sit (#8853).
         for p in sofa_places(ground) {
             b.add_place(p)?;
+        }
+        // #9211: a Soul that does nothing for a minute here is asleep two or three minutes later.
+        if let More::Two(_) = more {
+            let s = replica::time::MICROS_PER_SECOND;
+            let soon = skills::wind_down::Knobs {
+                wander: 60 * s,
+                zombie: 20 * s,
+                leg_min: 4 * s,
+                leg_max: 6 * s,
+                bound: 90 * s,
+                ..skills::wind_down::KNOBS
+            };
+            b.wind.set_knobs(soon, 0);
         }
         Ok(b)
     }));
@@ -630,6 +692,35 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
     }
 
+    /// #9211: [`Game::with_one`], and a thing ([`question_stand`]) in a closed container the players `owners` own.
+    pub(super) fn with_one_shut(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        let shut = Shut::StandIn(owners);
+        Game::built(false, BTreeMap::new(), starts, shut, More::One(one))
+    }
+
+    /// #9211: [`Game::with_one`] with a second of its kind ([`second_band`]), and a closed container with a shelf the
+    /// players `owners` own; a Soul that does nothing for a minute winds down.
+    pub(super) fn with_two(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::StandIn(owners),
+            More::Two(one),
+        )
+    }
+
+    /// #9211: [`Game::with_one`], `one` of a kind the world's own log defines, as a creator's is ([`stored`]).
+    pub(super) fn with_stored(one: One, starts: Vec<Vec3>) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::Open,
+            More::Stored(one),
+        )
+    }
+
     /// [`Game::from`], each member the body of a Soul of its own ([`soul`]), as a joined Soul's is: it can leave the world
     /// for good (`life:leave`).
     pub(super) fn of_souls(starts: Vec<Vec3>) -> Game {
@@ -724,10 +815,21 @@ impl Game {
             More::Band | More::Bed | More::One(_) => {
                 built.push(create(band(), CIRCLE, on, band_at()));
             }
+            More::Two(_) => {
+                let at = band_at();
+                built.push(create(band(), CIRCLE, on, at));
+                let near = Vec3::new(at.x, 0, at.z - 2_000_000);
+                built.push(create(second_band(), CIRCLE, on, near));
+            }
+            More::Stored(one) => built.extend(stored(one, on)),
             More::Stand => built.push(match shut {
                 Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
                 _ => create(question_stand(), PLANTER, on, stand_at()),
             }),
+        }
+        // #9211: beside one thing of a test's own, a thing in the closed container.
+        if let (More::One(_), Shut::StandIn(_)) = (more, shut) {
+            built.push(create(question_stand(), PLANTER, locker(), Vec3::ZERO));
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));

@@ -39,6 +39,8 @@ enum Layout {
     OnePlace,
     /// Its fourth joist and its second sheet are not there yet, and a body has an act of its own that takes a while.
     JoistLater,
+    /// Its stair stands already, so the loose part is the plan's last.
+    LastPart,
 }
 
 /// The act of [`Layout::JoistLater`], and how long it takes, s of world time.
@@ -166,6 +168,7 @@ fn prepare_in(
         "s2" => (13, &["j3", "j4", "j5"]),
         _ => panic!("unknown target"),
     };
+    let count = count + usize::from(layout == Layout::LastPart);
     let there = |name: &str| layout != Layout::JoistLater || !matches!(name, "j4" | "s2");
     for &(kind, name) in BUILT[..count].iter().filter(|(_, n)| there(n)) {
         let loose = name == target;
@@ -797,6 +800,121 @@ pub(super) fn passed_over(w: &Seeded, name: &str) -> Option<String> {
             _ => None,
         })
         .rfind(|words| words.contains("is passed over"))
+}
+
+/// Whether log parts `parts` have build `parent` say it waits for something.
+fn waits_said(parts: &[replica::effects::Part], parent: Id) -> bool {
+    let events = parts.iter().flat_map(|p| &p.effects);
+    events.flat_map(|e| e.events.iter().flatten()).any(|v| {
+        v.name.as_str() == "souls:member-waiting"
+            && v.fields[&1] == parent.to_value()
+            && v.fields[&2] != Value::Bytes(Vec::new())
+    })
+}
+
+/// `workers` Souls have joined the build of a bay that lacks its second sheet alone, `dancer` among them, who dances
+/// from then on: the sheet comes into its place. The yard, the bay, the build, its members' bodies and where they stood
+/// then.
+fn last_sheet_in(
+    tag: &str,
+    workers: usize,
+    dancer: Option<usize>,
+) -> (Yard, Id, Id, Vec<Id>, Vec<Vec3>) {
+    let loose = (7_500, 2_707);
+    let (mut y, site, stock, _) =
+        prepare_in(tag, "s2", loose, workers, None, false, Layout::LastPart);
+    let all: Vec<usize> = (0..workers).collect();
+    let parent = join(&mut y, site, &all, workers);
+    let bodies: Vec<Id> = all
+        .iter()
+        .map(|&i| body_of(&y.w, y.hands[i].soul))
+        .collect();
+    if let Some(i) = dancer {
+        y.hands[i].send("eden:dance", bodies[i], BTreeMap::new());
+    }
+    let from = world_tick(&y.w);
+    while in_slot(served_copy(&y.w).0.tree(), site, y.slots["s2"]) != Some(stock) {
+        assert!(world_since(&y.w, from) < Duration::from_secs(90));
+        pass(&y.w, Duration::from_millis(250));
+    }
+    let stood = bodies.iter().map(|b| body_at(&y.w, *b)).collect();
+    (y, site, parent, bodies, stood)
+}
+
+/// Lets the world go on until `body` is 200 mm from where it `stood`, 5 s at most.
+fn until_off(w: &Seeded, body: Id, stood: Vec3) {
+    let from = world_tick(w);
+    while super::super::member_unloaded::flat(body_at(w, body), stood) < 200_000
+        && world_since(w, from) < Duration::from_secs(5)
+    {
+        pass(w, Duration::from_millis(50));
+    }
+}
+
+/// #6499: a build whose last place is filled is finished: it waits for nobody, also when a member has left it and after
+/// a restart. Its members stand back from it, one who leaves on the way too; one who is given something else to do does
+/// that and is not fetched back. A restart sends nobody anywhere.
+#[test]
+fn i6499_a_finished_build_waits_for_nobody_and_its_members_stand_back_once() {
+    let (mut y, site, parent, four, stood) = last_sheet_in("i6499-end", 4, None);
+    let seated = logged(&y.w).len();
+    until_off(&y.w, four[1], stood[1]);
+    y.leave(1, parent);
+    y.walk(&[(2, (5_000, 5_000))], "Soul 3 to a place of its own");
+    pass(&y.w, Duration::from_secs(10));
+    let waits = |w: &Seeded| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let n = t.node(t.handle(parent).unwrap()).unwrap();
+        assert_eq!(Node::from_fields(n.fields()).unwrap().members.len(), 3);
+        let wait = n.fields().get(&sim::activity::F_MEMBER_WAIT);
+        wait.is_some_and(|v| !matches!(v, Value::Map(m) if m.is_empty()))
+    };
+    assert!(
+        !waits(&y.w) && !waits_said(&logged(&y.w)[seated..], parent),
+        "the finished build says it waits"
+    );
+    super::super::member_bay::stood_back(&y.w, site, &[four[0], four[1], four[3]]);
+    let far = |a, b| super::super::member_unloaded::flat(a, b);
+    for i in [0, 1] {
+        let now = body_at(&y.w, four[i]);
+        assert!(far(stood[i], now) > 500_000, "{:?} {now:?}", stood[i]);
+    }
+    let own = body_at(&y.w, four[2]);
+    assert!(far(own, y.at(5_000, 5_000)) <= skills::route::AT_SPOT);
+    let places = |w: &Seeded| -> Vec<Vec3> { four.iter().map(|b| body_at(w, *b)).collect() };
+    let (tick, before) = (world_tick(&y.w), places(&y.w));
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let stopped = logged(&y.w).len();
+    y._s = restart_on_time(&y.w, tick);
+    y._s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(5));
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    assert!(!waits(&y.w) && !waits_said(&logged(&y.w)[stopped..], parent));
+    assert_eq!(before, places(&y.w), "nobody is sent on");
+}
+
+/// #6499: an act of its Soul's own ends a member's step back from a finished build and is not ended by it: a bow made on
+/// the way, and a dance held since before.
+#[test]
+fn i6499_a_step_back_gives_way_to_an_act_of_its_souls_own() {
+    let (mut y, site, _, three, stood) = last_sheet_in("i6499-act", 3, Some(2));
+    let far = |a, b| super::super::member_unloaded::flat(a, b);
+    until_off(&y.w, three[0], stood[0]);
+    let bow = y.hands[0].act("eden:bow", three[0], BTreeMap::new());
+    assert_eq!(bow.kind, 1, "the bow is made: {bow:?}");
+    let bowed = body_at(&y.w, three[0]);
+    let off = far(stood[0], bowed);
+    assert!((200_000..1_200_000).contains(&off), "on the way: {off}");
+    pass(&y.w, Duration::from_secs(10));
+    super::super::member_bay::stood_back(&y.w, site, &three[1..2]);
+    // The dance goes on until its Soul's next act.
+    y.hands[2].send("eden:wave", three[2], BTreeMap::new());
+    let dance = socket_end(&mut y.hands[2].s);
+    let walked_on = body_at(&y.w, three[0]) != bowed;
+    assert_eq!((walked_on, dance.reason.as_str()), (false, "left"));
 }
 
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.

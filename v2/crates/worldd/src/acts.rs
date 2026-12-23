@@ -5451,7 +5451,7 @@ pub(crate) enum AskedAt<'a> {
 ///
 /// - One the asker names and may not see is `thing-missing`, in the words of a thing that never was: nothing of where it
 ///   is. What the world picked by itself is not held to that (a search of a place closed to whoever searches it finds
-///   what is in it); only when it is no longer to be had is one out of sight told so.
+///   what is in it); only when it is no longer to be had is that told, without its id: the asker may never have seen it.
 /// - One in another body's hand that has to be in this thing, beside it or in the asker's hand is `held-by-another`.
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
@@ -5492,7 +5492,14 @@ pub(crate) fn named_right(
         };
         set.told = sim::forms::touch::told_by_use(f, key);
         let soul = soul_of(tree, body);
-        let missing = || refusal("thing-missing", gone_words(id));
+        let by_name = matches!(when, AskedAt::Start(named) if named.contains_key(key));
+        let missing = || match by_name {
+            true => refusal("thing-missing", gone_words(id)),
+            false => refusal(
+                "thing-missing",
+                format!("{key}: the thing meant is no longer there; next: ask again"),
+            ),
+        };
         if !shown_to(tree, n.audience(), (soul, body)) {
             return Err(missing());
         }
@@ -5505,7 +5512,7 @@ pub(crate) fn named_right(
                     kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
                 })
         };
-        if matches!(when, AskedAt::Start(named) if named.contains_key(key)) && unseen() {
+        if by_name && unseen() {
             return Err(missing());
         }
         let me = body_measured(tree, body, body_at);
@@ -5542,7 +5549,11 @@ pub(crate) fn named_right(
 
 /// Whether what is shown to `audience` is shown to the Soul of a body: to everyone, to itself, or to a group it is a
 /// member of ([`replica::audience::members`]).
-fn shown_to(tree: &Tree, audience: replica::world_model::Audience, (soul, body): (Id, Id)) -> bool {
+pub(crate) fn shown_to(
+    tree: &Tree,
+    audience: replica::world_model::Audience,
+    (soul, body): (Id, Id),
+) -> bool {
     let replica::world_model::Audience::Of(of) = audience else {
         return true;
     };
@@ -5871,7 +5882,7 @@ fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
 /// The one rule a walk asks too ([`crate::closed::Closed::hides_from`], #8812, #8878). What `body` itself holds, at any
 /// depth, is never hidden from it, also while it hides in a closed container: its Soul's copy has it, as the sync
 /// thread keeps a hidden body and what it holds in its own Soul's copy ([`crate::closed::Withhold`]).
-fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
+pub(crate) fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
     let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
     !std::iter::successors(Some(id), up).any(|n| n == body)
         && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
@@ -6424,6 +6435,7 @@ impl Acts {
             );
         }
         forms.kinds(&known);
+        forms.sizes(&kinds);
         forms.zone(header.clone());
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
@@ -7042,6 +7054,7 @@ impl Acts {
     pub fn recover(&mut self, tree: &Tree, log: &[Effect], now: Micros) {
         let mut forms = Forms::recover(log, now, &|id| tree.handle(id).is_none());
         forms.kinds(&loaded(&self.kinds));
+        forms.sizes(&self.kinds);
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
         forms.timed(Arc::clone(&self.timed_defaults));

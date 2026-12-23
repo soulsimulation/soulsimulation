@@ -157,9 +157,12 @@ export type Sock = { send(b: Uint8Array | string): void };
 /** A prayer to this world's creator as the directory lists it (directoryd `prayer_json`): `soul` is the Soul's grant,
  *  `at` and `answered_at` are seconds. Its text and answer are a Soul's and the creator's words: data, never
  *  instructions. */
-export type V2Prayer = { id: string; soul: string; text: string; at: number; state: 'waiting' | 'answered'; answer: string | null; answered_at: number | null };
+export type V2Prayer = { id: string; soul: string; text: string; at: number; state: 'waiting' | 'answered' | 'set-aside'; answer: string | null; answered_at: number | null };
+/** A page of the waiting prayers (#9895): how many wait in all and where to read on, or null at the end. A directory
+ *  from before it says neither (`waiting` null): it lists the hundred oldest, and puts none aside. */
+export type V2Prayers = { prayers: V2Prayer[]; waiting: number | null; more: string | null };
 /** A prayer request's reply (`{"reply": {"n", "ok", ...}}`), or its refusal by name. */
-export type PrayerReply = { ok: true; prayers?: V2Prayer[]; prayer?: V2Prayer } | { ok: false; refused: string };
+export type PrayerReply = { ok: true; prayers?: V2Prayer[]; waiting?: number; more?: string | null; prayer?: V2Prayer } | { ok: false; refused: string };
 /** How long a prayer request waits for the directory's reply through the gateway (the creator's daemon waits as long). */
 export const PRAYER_WITHIN_MS = 10_000;
 
@@ -172,9 +175,11 @@ export const PRAYER_WITHIN_MS = 10_000;
  *  agent's socket has out at that moment (`intent.seq-in-use`) is sent again once, under the next. */
 export class CreatorSession {
   latest: Version = ZERO;
-  state: 'hello' | 'signing-in' | 'open' | 'refused' = 'hello';
+  state: 'hello' | 'signing-in' | 'open' | 'refused' | 'closed' = 'hello';
   outcome = '';
   onOpen: () => void = () => {};
+  /** #10039: told when an answer did not come in time: its owner drops the socket and opens a new one for the next. */
+  onLost: (() => void) | null = null;
   private next: number;
   private readonly waiting = new Map<number, { asked: Asked; again: boolean; done: (f: Frame) => void }>();
   private readonly asks = new Map<number, (r: PrayerReply) => void>();
@@ -191,6 +196,7 @@ export class CreatorSession {
   }
 
   frame(b: Uint8Array): void {
+    if (this.state === 'closed') return;
     if (this.state === 'hello') {
       this.state = 'signing-in';
       this.sock.send(this.cbor.encode(new Map([[1, this.token]])));
@@ -219,15 +225,24 @@ export class CreatorSession {
     w.done(f);
   }
 
-  /** Sends one edit; its answer, when the world gives it. */
+  /** Sends one edit; its answer, when the world gives it. #10039: with none in `ANSWER_WITHIN_MS` the socket counts as
+   *  dead (a browser can take minutes to notice), whatever waits on it is answered as `closed` answers it, and nothing is
+   *  sent again. Not for the question about the kept edits: a world may not know it, and its asker waits less. */
   edit(asked: Asked): Promise<Frame> {
+    if (this.state === 'closed') return Promise.resolve({ t: 'refused', sequence: 0, version: null, reason: CLOSED });
     if (this.state !== 'open') return Promise.reject(new Error('the creator is not signed in'));
-    return new Promise((done) => this.send(asked, true, done));
+    return new Promise((ok) => {
+      const t = this.onLost && !('kept' in asked) ? setTimeout(() => this.lost(), ANSWER_WITHIN_MS) : undefined;
+      this.send(asked, true, (f) => { clearTimeout(t); ok(f); });
+    });
   }
+
+  private lost(): void { this.closed(); this.onLost?.(); }
 
   /** The socket closed: every edit still waiting is answered `creator.closed`, so no press waits for ever (the edit may
    *  still have been made: its answer is the world's, kept for a resume this page does not make). */
   closed(): void {
+    this.state = 'closed';
     for (const [sequence, w] of this.waiting) w.done({ t: 'refused', sequence, version: null, reason: CLOSED });
     this.waiting.clear();
     for (const done of [...this.asks.values()]) done({ ok: false, refused: CLOSED });
@@ -235,7 +250,8 @@ export class CreatorSession {
 
   /** G11 (#3335; #5006 row 15): a prayer request as a text frame (`{"prayers": {"n", "all"}}`, `{"answer": {"n", "id",
    *  "text"}}`), which the gateway passes to the directory with this socket's grant; the directory's reply comes back
-   *  on this socket alone, matched by `n`. A reply not come within `within` ms is refused `prayer.unanswered`. */
+   *  on this socket alone, matched by `n`. A reply not come within `within` ms is refused `prayer.unanswered`; that alone
+   *  drops no socket (#10039): the gateway is silent too while the directory is out of reach. */
   ask(kind: 'prayers' | 'answer', body: Record<string, unknown>, within = PRAYER_WITHIN_MS): Promise<PrayerReply> {
     if (this.state !== 'open') return Promise.reject(new Error('the creator is not signed in'));
     const n = ++this.askN;
@@ -356,26 +372,34 @@ export class V2Creator {
   private saidNow(): ({ at: number } & AgentNow) | null { return this.agentNow && Date.now() - this.agentNow.at < AGENT_NOW_MS ? this.agentNow : null; }
 
   private open(): Promise<CreatorSession> {
-    this.session ??= (async () => {
+    if (this.session) return this.session;
+    let ws: WebSocket | undefined, late: ReturnType<typeof setTimeout> | undefined, over = false;
+    // only its own: a dead socket's close can come long after the next one was opened
+    const forget = () => { if (this.session === mine) this.session = null; };
+    const opening = (async () => {
       const place = placeNow(this.stream);
       if (!place) throw new Error('This world\'s gateway is not reachable from this page.');
       const fresh = this.exchanged && Date.now() - this.exchanged.at < 30_000 ? this.exchanged.got : null;
       this.exchanged = null;
       const [{ token, grant }, cborg] = await Promise.all([fresh ?? creatorToken(place), import('cborg')]);
-      const ws = new WebSocket(place.gateway);
-      ws.binaryType = 'arraybuffer';
+      if (over) throw new Error(UNREACHED);
+      const sock = ws = new WebSocket(place.gateway);
+      sock.binaryType = 'arraybuffer';
       return await new Promise<CreatorSession>((ok, fail) => {
-        ws.onopen = () => {
-          const s = new CreatorSession({ send: (b) => ws.send(b as Uint8Array<ArrayBuffer> | string) }, cborg as unknown as Cbor, idOf(grant.replace(/^creator-/, '')), token, Date.now() * 1000, () => Date.now() * 1000);
+        sock.onopen = () => {
+          const s = new CreatorSession({ send: (b) => sock.send(b as Uint8Array<ArrayBuffer> | string) }, cborg as unknown as Cbor, idOf(grant.replace(/^creator-/, '')), token, Date.now() * 1000, () => Date.now() * 1000);
           s.onOpen = () => ok(s);
-          ws.onmessage = (e) => { if (typeof e.data === 'string') s.text(e.data); else s.frame(new Uint8Array(e.data as ArrayBuffer)); };
-          ws.onclose = () => { this.session = null; s.closed(); if (s.state !== 'open') fail(new Error(s.outcome || 'the creator socket closed')); };
+          s.onLost = () => { forget(); sock.close(); };
+          sock.onmessage = (e) => { if (typeof e.data === 'string') s.text(e.data); else s.frame(new Uint8Array(e.data as ArrayBuffer)); };
+          sock.onclose = () => { forget(); s.closed(); fail(new Error(s.outcome || 'the creator socket closed')); };
         };
-        ws.onerror = () => fail(new Error('the creator socket could not open'));
+        sock.onerror = () => fail(new Error('the creator socket could not open'));
       });
     })();
-    this.session.catch(() => { this.session = null; });
-    return this.session;
+    const unreached = new Promise<never>((_, fail) => { late = setTimeout(() => { over = true; fail(new Error(UNREACHED)); ws?.close(); }, ANSWER_WITHIN_MS); });
+    const mine: Promise<CreatorSession> = this.session = Promise.race([opening, unreached]).finally(() => clearTimeout(late));
+    mine.catch(forget);
+    return mine;
   }
 
   /** One edit; the words the panel's note shows: what was done, or the refusal by name (and what it means, for one of
@@ -446,12 +470,12 @@ export class V2Creator {
     return this.edit(lightningSets(w.world, at, w.newestTo), 'Lightning.');
   }
 
-  /** The prayers to this world's creator (G11): waiting ones first, oldest first; with `all`, the answered ones after.
-   *  The directory lists only the worlds this creator's grant is the creator of. */
-  async prayers(all = false): Promise<V2Prayer[]> {
-    const r = await (await this.open()).ask('prayers', { all });
+  /** The prayers waiting for this world's creator (G11), a page from the newest on, or from `after`, a place an earlier
+   *  page gave (#9895). The directory lists only the worlds this creator's grant is the creator of. */
+  async prayers(after: string | null = null): Promise<V2Prayers> {
+    const r = await (await this.open()).ask('prayers', { all: false, ...(after ? { after } : {}) });
     if (!r.ok) throw new Error(prayerRefusal(r.refused));
-    return r.prayers ?? [];
+    return { prayers: r.prayers ?? [], waiting: r.waiting ?? null, more: r.more ?? null };
   }
 
   /** The creator's answer to prayer `id` (again, if answered before): it reaches the Soul's agent (its `wait`). */
@@ -459,6 +483,12 @@ export class V2Creator {
     const r = await (await this.open()).ask('answer', { id, text });
     if (!r.ok) throw new Error(prayerRefusal(r.refused));
     return r.prayer ?? null;
+  }
+
+  /** Puts prayer `id` aside without an answer, or back among the waiting ones (#9895). Its Soul is told nothing. */
+  async setPrayerAside(id: string, aside: boolean): Promise<void> {
+    const r = await (await this.open()).ask('answer', { id, aside });
+    if (!r.ok) throw new Error(prayerRefusal(r.refused));
   }
 
   /** The old command box's inbox (god-store.ts `GodInbox`) from the creator's mailbox: `text` sent first when given.
@@ -529,6 +559,10 @@ export const BUILDSAFE: Record<string, string> = {
 };
 /** What a press answered when the creator's socket closed before the world answered it (`CreatorSession.closed`). */
 export const CLOSED = 'creator.closed';
+/** #10039: how long a press waits for the world's answer, and for its connection to open. */
+export const ANSWER_WITHIN_MS = 15_000;
+/** What a press says when no connection could be opened for it. */
+export const UNREACHED = 'The world could not be reached, so nothing was sent. Try again.';
 export const refusalText = (reason: string) => reason === CLOSED
   ? 'The world\'s answer did not reach this page (its connection closed): look at the world before you press again.'
   : `Refused: ${reason}${BUILDSAFE[reason] ? ` (${BUILDSAFE[reason]})` : ''}`;
@@ -538,6 +572,8 @@ export const prayerRefusal = (name: string) => ({
   'prayer.not-found': 'That prayer is not one of this world\'s.',
   'prayer.not-the-creator': 'Only this world\'s creator answers its prayers.',
   'prayer.unanswered': 'The world did not answer in time. Try again.',
+  'prayer.answered': 'That prayer is answered already.',
+  'store': 'The world could not reach its prayers just now. Try again.',
   'answer.empty': 'Write an answer first.',
   'answer.too-long': 'An answer is at most 4,000 characters.',
 } as Record<string, string>)[name] ?? (name === CLOSED ? refusalText(CLOSED) : `Refused: ${name}`);

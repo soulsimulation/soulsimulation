@@ -483,6 +483,13 @@ fn rides<G, R>(w: &World<'_, G, R>, body: Id) -> bool {
     })
 }
 
+/// Whether `effects` tie their thing to another the act names (#9211).
+fn ties(effects: &[form_runner::Effect]) -> bool {
+    effects
+        .iter()
+        .any(|e| matches!(e, form_runner::Effect::Tie { .. }))
+}
+
 /// #8860: how `body` is held in a place of a thing now, as a run or a stage of one begins: the world measures its
 /// arm by it while it is still there ([`replica::host::Held`]). One lookup of the body's place.
 fn held_as<G, R>(w: &World<'_, G, R>, body: Id) -> replica::host::Held {
@@ -3118,10 +3125,10 @@ impl Forms {
             })
             .collect();
         let touch = bound.and_then(|(steps, effects)| touch::Touch::of(act, steps, effects));
-        let asked = touch
-            .as_ref()
-            .is_some_and(touch::Touch::needs_state)
-            .then(|| (act.form.to_owned(), act.args.clone()));
+        // #9211: with no need of its own thing either, an act that ties it is asked again as it lands.
+        let again = bound.is_some_and(|(_, effects)| ties(effects))
+            || touch.as_ref().is_some_and(touch::Touch::needs_state);
+        let asked = again.then(|| (act.form.to_owned(), act.args.clone()));
         let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
         let leave = bound.is_some_and(|(s, e)| amounts::lets_go(act.entry, act.form, s, e));
         self.noted.insert(
@@ -3220,6 +3227,17 @@ impl Forms {
                     def.slots.keys().copied().collect(),
                 )
             })
+            .collect();
+    }
+
+    /// How large each of the world's `entries` is and what its places have room for, which a put is asked
+    /// ([`amounts::place_takes`]). Called after [`Forms::kinds`], which knows none.
+    pub fn sizes(&mut self, entries: &replica::rules::json::Value) {
+        self.hand_rules.sizes = entries
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .map(|(name, e)| (plain(name).to_owned(), replica::tree::Sizes::of(e)))
             .collect();
     }
 
@@ -3754,21 +3772,28 @@ impl Forms {
     /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
     /// read differs from then, the entries written this tick counted, or when another is in a place of the thing the act
     /// needs empty and does not take itself. Never of a leave, which is always taken, nor of an
-    /// act on the body itself, whose one run is its own.
+    /// act on the body itself, whose one run is its own. An act that ties its thing to another is always asked (#9211).
     fn still_needed<G: Geometry, R: Reach>(&self, w: &World<'_, G, R>, run: RunId) -> Option<Told> {
         let fr = self.runs.get(&run)?;
         let (form, args) = fr.noted.asked.as_ref()?;
-        let touch = fr.noted.touch.as_ref()?;
-        if fr.node == fr.body || touch.gives_up() {
+        let touch = fr.noted.touch.as_ref();
+        // #9211: a thing the act ties this one to may be gone since, or out of the Soul's sight: always asked.
+        let ties = ties(&fr.effects);
+        if fr.node == fr.body || !ties && touch.is_none_or(touch::Touch::gives_up) {
             return None;
         }
         let view = amounts::View {
             tree: w.tree,
             out: &self.out,
         };
-        let others = others_in(w, &view, touch.empty(), fr.node, fr.body);
-        let moved = touch.moved(&view, &fr.noted.seen, fr.body, w.controller);
-        if touch.seen(&view, fr.node) == fr.noted.seen
+        let none = BTreeSet::new();
+        let empty = touch.map_or(&none, touch::Touch::empty);
+        let others = others_in(w, &view, empty, fr.node, fr.body);
+        let moved = touch.map_or_else(BTreeSet::new, |t| {
+            t.moved(&view, &fr.noted.seen, fr.body, w.controller)
+        });
+        if !ties
+            && touch.is_some_and(|t| t.seen(&view, fr.node) == fr.noted.seen)
             && others.values().all(Vec::is_empty)
             && moved.is_empty()
         {
