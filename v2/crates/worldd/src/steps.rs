@@ -1602,6 +1602,7 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        self.stepped_onto.retain(|(a, _), _| active(a));
         self.unfinished.retain(active);
         self.routes_kept();
         if candidates.is_empty() {
@@ -1910,10 +1911,8 @@ impl Engine {
                 && free.iter().zip(&places).all(|(m, (_, point, _))| {
                     !walking.contains(&(activity, m.body))
                         && b.moving(m.body).is_none()
-                        && c.body(m.body).is_some_and(|body| {
-                            body.linear == Vec3::ZERO
-                                && apart(body.pose.position, *point) <= crate::bodies::ON_PLACE
-                        })
+                        && c.body(m.body).is_some_and(|b| b.linear == Vec3::ZERO)
+                        && self.on_station(c, (activity, m.body), *point)
                 })
             {
                 let result = self.start_work(
@@ -1994,11 +1993,11 @@ impl Engine {
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
-                if !walking.contains(&key)
-                    && c.body(m.body)
-                        .is_some_and(|b| apart(b.pose.position, point) <= crate::bodies::ON_PLACE)
-                {
+                if !walking.contains(&key) && self.on_station(c, key, point) {
                     continue;
+                }
+                if wide(c, m.body) {
+                    self.stepped_onto.insert(key, point);
                 }
                 todo.push((activity, m.body, m.soul, node, point, facing));
                 joins.insert(key, m.intent);
@@ -2017,6 +2016,19 @@ impl Engine {
                 self.build_wait(&mut tree, a, None, now);
             }
         }
+    }
+
+    /// Whether member `key` (its build and its body) has taken its working place `at`: within [`ON_PLACE`] of it. A
+    /// wider body than the usual one has a few centimetres between its hands' reach and the part's way (#8145), so
+    /// it walks right onto its place first. Where that walk ended short, it works from there as the others do.
+    ///
+    /// [`ON_PLACE`]: crate::bodies::ON_PLACE
+    fn on_station(&self, c: &Controller, key: (Id, Id), at: Vec3) -> bool {
+        c.body(key.1).is_some_and(|b| {
+            let gap = apart(b.pose.position, at);
+            let walked = || !wide(c, key.1) || self.stepped_onto.get(&key) == Some(&at);
+            gap <= skills::route::ON_SPOT || (gap <= crate::bodies::ON_PLACE && walked())
+        })
     }
 
     /// The same final cut as Put, for each idle worker's own size. Only a destination
@@ -3942,6 +3954,11 @@ fn end_contacts(load: &Load) -> Option<[i64; 2]> {
     Some(load.grips.map(|g| load.hold_along(g)))
 }
 
+/// Whether `body` is of a wider class than the usual one.
+fn wide(c: &Controller, body: Id) -> bool {
+    body_class(c, body).reach_more_mm() > 0
+}
+
 /// How far off a lying part's line a carrier of class `size` stands, µm (#8145): as far as its entry `said`, and a body
 /// wider than the usual one as far as it needs to stand clear beside the part where that goes in ([`CUT_ROOM`] beside
 /// its class's radius), and a walk's end more ([`ARRIVED`]), or half of what its hands' reach leaves it when that is
@@ -4089,17 +4106,17 @@ fn stations(
         };
         let [front_off, back_off] = chosen.unwrap_or([front_x, back_x]);
         return [[front, front_off], [back, back_off]]
-        .into_iter()
-        .chain(sides.iter().map(|(_, p)| *p))
-        .map(|[along, cross]| {
-            let a = Load::stand_at([0, 0], axis, [along, 0]);
-            let b = Load::stand_at([0, 0], axis, [0, cross]);
-            Vec3::new(a[0], 0, a[1])
-                .plus(Vec3::new(b[0], 0, b[1]))
-                .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
-                .map_err(|_| invalid_station())
-        })
-        .collect();
+            .into_iter()
+            .chain(sides.iter().map(|(_, p)| *p))
+            .map(|[along, cross]| {
+                let a = Load::stand_at([0, 0], axis, [along, 0]);
+                let b = Load::stand_at([0, 0], axis, [0, cross]);
+                Vec3::new(a[0], 0, a[1])
+                    .plus(Vec3::new(b[0], 0, b[1]))
+                    .and_then(|d| d.plus(Vec3::new(center.x, 0, center.z)))
+                    .map_err(|_| invalid_station())
+            })
+            .collect();
     }
     let holds = grips::assign(
         grips,
@@ -4796,7 +4813,10 @@ mod station_tests {
             assert_eq!(at(Small, along), 450_000);
             let off = at(Medium, along);
             let left = (reach.pow(2) - (along as i64).pow(2)).isqrt() - off;
-            assert!(off > clear(Medium) + 30_000 && left > 30_000, "{off} {left}");
+            assert!(
+                off > clear(Medium) + 30_000 && left > 30_000,
+                "{off} {left}"
+            );
         }
         assert_eq!(at(Medium, 0), clear(Medium) + sim::orders::ARRIVED);
         // It reaches its hold clear of the part from beside it, and not from this far along it.
@@ -4804,7 +4824,11 @@ mod station_tests {
         assert_eq!(at(Large, 437_000), 450_000);
         assert_eq!(at(Medium, reach as u64), 450_000);
         assert_eq!(stand_off(&load, Medium, 800_000, 0), 800_000);
-        assert_eq!(stand_off(&load, Medium, 0, 0), 0, "one on its line stays there");
+        assert_eq!(
+            stand_off(&load, Medium, 0, 0),
+            0,
+            "one on its line stays there"
+        );
         let wide = Load {
             half_width: i64::MAX,
             ..load

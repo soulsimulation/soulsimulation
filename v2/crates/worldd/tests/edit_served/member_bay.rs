@@ -489,7 +489,8 @@ fn run_build(
         );
         let body = t.node(t.handle(m.body).unwrap()).unwrap();
         assert_eq!((body.parent(), body.slot()), (Some(w.ground), None));
-        let p = body.place().unwrap().position;
+        let mut p = body.place().unwrap().position;
+        p.y = 0;
         assert_eq!(p, point(dx, dz));
         let diameter = 2 * sim::ground::HUMAN_RADIUS * 1000;
         assert!(feet.iter().all(|q| flat(*q, p) > diameter));
