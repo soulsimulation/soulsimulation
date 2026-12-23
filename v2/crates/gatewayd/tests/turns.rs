@@ -11,8 +11,9 @@
 //! far as the gateway lets it before a quiet agent sends (its worst case), and then the world answers.
 //!
 //! The run also reports the sockets one gateway holds, its memory per socket (its resident memory with the 100 signed
-//! in, less before, over 100), and the time from a quiet agent's send to the world's line, with and without the flood:
-//! this machine's figures, asserted nowhere.
+//! in, less before, over 100): this machine's figures, asserted nowhere. The time from a quiet agent's send to the
+//! world's line is reported too, and its typical value stays under one tick ([`TICK_MS`]) with and without the flood:
+//! the ticks are made only once a send has come through, so a slow gateway would cost none of them.
 //!
 //! S2_REPORT=1 prints the figures.
 
@@ -41,6 +42,8 @@ const BUILD: &str = "1220abcd";
 const LINEAGE: Scope = Scope([7; 16]);
 /// The intents the stand-in world answers in each tick.
 const PER_TICK: usize = 10;
+/// A world's tick: an intent that takes longer through the gateway misses the tick it was sent for.
+const TICK_MS: f64 = 50.0;
 /// The ticks of a run: 20 s of a world that ticks every 50 ms.
 const TICKS: u64 = 400;
 /// The quiet agents, the ticks between two sends of one (4 s), and the flood's sends each tick (200 a second).
@@ -419,6 +422,13 @@ async fn s2_a_flooding_agent_leaves_the_others_receipt_times_within_ten_percent(
         calm.ticks.len(),
         noisy.ticks.len()
     );
+    for (which, a) in [("without", &calm), ("with", &noisy)] {
+        let ms = at(&a.through, 0.5);
+        assert!(
+            ms < TICK_MS,
+            "to the world's line, typical: {ms:.1} ms {which} the flood, a tick is {TICK_MS} ms"
+        );
+    }
     for (what, c, n) in figures {
         assert!(
             n <= c * 1.10,
