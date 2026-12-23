@@ -6,7 +6,7 @@ fn trial_9691_served() {
     let facts = facts_path();
     let text = std::fs::read_to_string(&facts).unwrap();
     let im = import_eden::load(&text).expect("Eden loads");
-    let ground = im.nodes["world"];
+    let ground = im.nodes["ground"];
     let int = |v: i64| u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint);
     let at = |s: &str| {
         let (x, z) = s.split_once(',').unwrap();

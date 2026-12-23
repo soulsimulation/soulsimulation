@@ -57,17 +57,8 @@ jobs:
         run: |
           export EDEN_FACTS="$GITHUB_WORKSPACE/engine/.local/import-eden/eden-2026.facts.json"
           probe=../../trial/tools/release/probe
-          for name in main now; do
-            git checkout -q HEAD -- crates/sim/src
-            test $name = now || git checkout -q 3ff2edba305a88bd23e91538a194045c24032f44 -- crates/sim/src
-            cat $probe/ways.rs >> crates/sim/src/walk/town_local_tests.rs
-            OUTDOOR_OUT="$RUNNER_TEMP/$name" cargo test --release --locked -p sim --lib trial_9691_outdoor -- --ignored --nocapture 2>&1 | tail -3
-          done
-          # refused at the start on main, by way of a passage now: the shortest straight line from each place
-          paste -d'|' <(grep '^1900 ' "$RUNNER_TEMP/main") <(grep '^1900 ' "$RUNNER_TEMP/now") \
-            | awk -F'|' '$1 ~ / no-plan / && $2 ~ / legs-/ { split($2,a," "); n[a[2]","a[3]]++; print int(sqrt((a[2]-a[4])^2+(a[3]-a[5])^2)), a[2]","a[3]">"a[4]","a[5], a[6] } END { for (p in n) print "PASSAGE walks from", p, n[p] > "/dev/stderr" }' \
-            | sort -n | awk '{ split($2,b,">"); if (seen[b[1]]++ < 3) print }' | awk '{ split($2,b,">"); print seen[b[1]]++, $0 }' | sort -s -n -k1,1 | cut -d' ' -f2- | head -4 | tee "$RUNNER_TEMP/pairs"
-          export PAIRS="$(awk '{print $2}' "$RUNNER_TEMP/pairs" | tr '\n' ' ')"
+          # four walks main refuses at the start that arrive now, then three by way of a passage (runs 51356967439 and 51357141263)
+          export PAIRS='12000,-66000>40000,-70000 6000,-81500>19000,-56000 60000,-60000>75000,-84000 -12000,-100000>-16000,-77000 3500,-80000>-44000,-98000 6000,-81500>-44000,-98000 12000,-66000>-44000,-98000'
           cat $probe/served-9691.rs >> crates/worldd/tests/eden.rs
           for name in now main; do
             git checkout -q HEAD -- crates/sim/src
