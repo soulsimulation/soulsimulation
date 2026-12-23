@@ -18,7 +18,9 @@ console.log(`  late, first parts: ${f(first.map((r) => r.late))}\n  late, last p
 let acts = []; try { acts = read('acts.txt').split('\n').flatMap((l) => { const m = /^first \d+ \d+ (\d+) (\d+) /.exec(l); return m ? [[Number(m[1]), Number(m[2])]] : []; }); } catch (e) { console.log(`  no acts: ${e.message}`); }
 const near = (a) => inRun.some((t) => a[0] <= t.made && a[1] >= t.from), ms = (v) => `n ${v.length} p50 ${q(v, 0.5)} p95 ${q(v, 0.95)} most ${Math.max(...v)}`;
 if (acts.length) console.log(`  first answers, during a making: ${ms(acts.filter(near).map(([a, b]) => b - a))}; else: ${ms(acts.filter((a) => !near(a)).map(([a, b]) => b - a))} ms`);
-console.log(`  ticks: ${JSON.stringify(s.tickLag)}; waited for a processor: ${['clock', 'answers', 'public-stream'].map((k) => `${k} ${s.waits[k]?.waitS?.toFixed(2) ?? 'under the eight most'}`).join(', ')}`);
+const ticks = read('world.log').split('\n').flatMap((l) => { const m = /^trial-tick (\d+) (-?\d+)$/.exec(l); return m ? [[Number(m[1]), Number(m[2]) / 1000]] : []; }).filter((t) => t[0] >= rows[0].end && t[0] <= rows.at(-1).end);
+const during = (t) => inRun.some((x) => t[0] >= x.from && t[0] <= x.made + 5), late = (v) => `n ${v.length} mean ${mean(v).toFixed(2)} p95 ${q(v, 0.95).toFixed(2)} most ${Math.max(...v).toFixed(1)}`;
+console.log(`  ticks late, during a making: ${late(ticks.filter(during).map((t) => t[1]))}; else: ${late(ticks.filter((t) => !during(t)).map((t) => t[1]))} ms`);
 // memory: the most in any second from a second before a making to two seconds after its pointer, over the seconds before it
 let mem = []; try { mem = read('memory.txt').trim().split('\n').map((l) => l.split(' ').map(Number)); } catch (e) { console.log(`  no memory: ${e.message}`); }
 if (mem.length) {

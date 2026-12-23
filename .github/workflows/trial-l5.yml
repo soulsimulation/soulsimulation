@@ -31,5 +31,5 @@ jobs:
           bash v2/tools/bench/late-parts/trial-farm.sh build "$BEFORE" "$AFTER"
       - name: Side by side, quiet and with busy processors
         run: |
-          bash v2/tools/bench/late-parts/trial-farm.sh run hosted none 225
-          bash v2/tools/bench/late-parts/trial-farm.sh run hosted spin 100
+          bash v2/tools/bench/late-parts/trial-farm.sh run hosted none 60
+          bash v2/tools/bench/late-parts/trial-farm.sh run hosted spin 40
