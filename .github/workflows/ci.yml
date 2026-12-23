@@ -69,10 +69,11 @@ jobs:
         working-directory: new/v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 9c8ff1e43aa5cd33bcb7966cb94ffd39f95482f2
+          git -C .. checkout -q FETCH_HEAD -- v2/crates
           code=0
           cargo test -p worldd --locked --bins entr -- --nocapture || code=1
           cargo test -p worldd --locked --test edit_served -- --nocapture i7412 entries_upgrade a_library_kind_added added_by_the_upgrade || code=1
-          git -C .. checkout -q HEAD~1 -- v2/crates
           cargo clippy -p worldd --all-targets --locked -- -D warnings || code=1
           cargo fmt --all --check || code=1
           exit $code
