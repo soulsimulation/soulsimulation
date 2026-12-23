@@ -92,11 +92,11 @@ void main() {
 	vec4 sum = vec4( 0.0 );
 	if ( uAirBeams > 0.0 && uAirSun.r > 0.0 ) {
 		vec2 span = airSpan( ( uAirSunMoving * vec4( eye, 1.0 ) ).xyz, mat3( uAirSunMoving ) * dir, far );
-		span.y = min( span.y, span.x + 4.0 * uAirThrough );
-		float part = ( span.y - span.x ) / float( STEPS );
+		// steps as long as makes each count the same: short near the eye, long where little of the light comes through
+		float all = 1.0 - exp( - max( span.y - span.x, 0.0 ) / uAirThrough ), part = all * uAirThrough / float( STEPS );
 		if ( part > 0.0 ) for ( int i = 0; i < STEPS; i ++ ) {
-			float way = ( float( i ) + shift ) * part, known; vec3 at = eye + dir * ( span.x + way );
-			float lit = airSunAt( at, known ), much = known * part * exp( - way / uAirThrough - max( at.y, 0.0 ) / uAirShape.z );
+			float way = - uAirThrough * log( max( 1.0 - all * ( float( i ) + shift ) / float( STEPS ), 1e-4 ) ), known; vec3 at = eye + dir * ( span.x + way );
+			float lit = airSunAt( at, known ), much = known * part * exp( - max( at.y, 0.0 ) / uAirShape.z );
 			sum.ra += much * vec2( lit, 1.0 );
 			// one look aside a step, each step in another direction and at another distance; the same for all 16 rays of a
 			// block, or their steps would no longer lie evenly between one another and leave streaks
