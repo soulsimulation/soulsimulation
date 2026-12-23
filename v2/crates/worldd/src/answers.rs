@@ -11560,6 +11560,10 @@ impl Clock {
         self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
+        // 1. Who holds a seat with links of its own, read back at a start's first tick, before a body leaves one (#9535).
+        if let Some(b) = &self.bodies {
+            self.forms.read_ties(self.replica.tree(), b);
+        }
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
@@ -16406,11 +16410,17 @@ mod tests {
 
     /// R5b A1 (#3164), the world's end: a client compares and descends through sync frames alone.
     fn sync_by_frames(w: &World, copy: &mut sync::Copy, place: Id) -> sync::Synced {
+        // Asked as the world, which is told every field: its copy's root is the world's own. An asker with no name
+        // is nobody, and its copy is without the fields a kind keeps to some.
+        let world = Value::Bytes(
+            replica::encode::encode(&Value::Map([(1, Value::Uint(3))].into())).unwrap(),
+        );
         let a = ask(
             w,
             BTreeMap::from([
                 (wire::ASK, Value::Uint(1)),
                 (wire::IDS, Value::Array(vec![])),
+                (wire::ACTOR, world.clone()),
             ]),
         );
         assert_eq!(a.get(&wire::ASK), Some(&Value::Uint(1)));
@@ -16428,6 +16438,7 @@ mod tests {
                 BTreeMap::from([
                     (wire::ASK, Value::Uint(2)),
                     (wire::RECORDS, Value::Array(hs)),
+                    (wire::ACTOR, world.clone()),
                 ]),
             );
             copy.take(&mut d, &asked, sync::read_records(&a).unwrap())

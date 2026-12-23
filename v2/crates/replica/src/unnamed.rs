@@ -15,9 +15,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::effects::{Body, Change, Effect, read_id};
+use crate::effects::{Body, Change, Effect, TransferRec, read_id};
 use crate::encode::Value;
 use crate::ids::Id;
+use crate::rules::json::Value as Json;
 
 /// The id `v` is, when it is one.
 fn id_of(v: &Value) -> Option<Id> {
@@ -233,6 +234,125 @@ pub fn entry(e: &Effect, hidden: &impl Fn(Id) -> bool) -> Option<Effect> {
     (!gone || !empty).then_some(out)
 }
 
+/// Each state field of a kind's `entry` by its number, with the audience it is told to: the `closed` section's for a
+/// field that section names, else the field's own; none when none is written.
+pub fn field_audiences(entry: &Json) -> Vec<(u64, Option<&Json>)> {
+    let closed = entry.get("closed");
+    let named = |field: &str| {
+        let fields = closed.and_then(|c| c.get("fields")).and_then(Json::arr);
+        fields.is_some_and(|f| f.iter().any(|v| v.str() == Some(field)))
+    };
+    let mut out = Vec::new();
+    for (name, def) in entry.get("state").and_then(Json::obj).unwrap_or(&[]) {
+        let Some(Json::Int(n)) = def.get("n") else {
+            continue;
+        };
+        let Ok(n) = u64::try_from(*n) else { continue };
+        let audience = match named(name) {
+            true => closed.and_then(|c| c.get("audience")),
+            false => def.get("audience"),
+        };
+        out.push((n, audience));
+    }
+    out
+}
+
+/// The numbers of the state fields of a kind's `entry` that are not everyone's ([`field_audiences`]): only a written
+/// rule keeps, one that is not known among them; a field with no audience written is everyone's.
+pub fn kept_fields(entry: &Json) -> std::collections::BTreeSet<u64> {
+    // A rule written as its name alone is read as the rule of that name.
+    let everyone =
+        |a: &Json| a.str().or_else(|| a.get("rule").and_then(Json::str)) == Some("everyone");
+    let all = field_audiences(entry).into_iter();
+    all.filter(|(_, a)| a.is_some_and(|a| !everyone(a)))
+        .map(|(n, _)| n)
+        .collect()
+}
+
+/// Each field `e` writes, with its node, to `f`: a set's, a row change's, each of a create's, an arrival's creates
+/// among them.
+pub fn entry_writes(e: &Effect, f: &mut impl FnMut(Id, u64)) {
+    let changes = match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        Body::Transfer(TransferRec::Arrive { carried, .. }) => carried.as_slice(),
+        _ => &[],
+    };
+    for c in changes {
+        match &c.change {
+            Change::Create { node, fields, .. } => fields.keys().for_each(|n| f(*node, *n)),
+            Change::Set { node, field, .. } | Change::Rows { node, field, .. } => f(*node, *field),
+            _ => {}
+        }
+    }
+}
+
+/// `e` as one is told it who is not told the fields `kept` says (a node and a field's number): a create goes without
+/// them, a set or a row change of one goes whole, with the amount it moved (what an arrival carries is cut as an
+/// entry's own changes are), and so does an event that explains only
+/// changes that went. None when something went and nothing is left of the entry.
+pub fn entry_unkept(e: &Effect, kept: &impl Fn(Id, u64) -> bool) -> Option<Effect> {
+    let mut out = e.clone();
+    let mut places: Vec<Option<u64>> = Vec::new();
+    let mut gone = false;
+    match &mut out.body {
+        Body::Changes(cs) => {
+            let mut next = 0;
+            cs.retain_mut(|c| {
+                let stays = match &mut c.change {
+                    Change::Create { node, fields, .. } => {
+                        fields.retain(|n, _| !kept(*node, *n));
+                        true
+                    }
+                    Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+                        !kept(*node, *field)
+                    }
+                    _ => true,
+                };
+                places.push(stays.then_some(next));
+                next += u64::from(stays);
+                gone |= !stays;
+                stays
+            });
+        }
+        // What an arrival carries: no event of the entry numbers these, so none is counted over.
+        Body::Transfer(TransferRec::Arrive { carried, .. }) => {
+            carried.retain_mut(|c| match &mut c.change {
+                Change::Create { node, fields, .. } => {
+                    fields.retain(|n, _| !kept(*node, *n));
+                    true
+                }
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+                    !kept(*node, *field)
+                }
+                _ => true,
+            });
+        }
+        _ => {}
+    }
+    if !gone {
+        return Some(out);
+    }
+    if let Some(events) = &mut out.events {
+        events.retain_mut(|ev| {
+            let before = ev.changes.len();
+            ev.changes = ev
+                .changes
+                .iter()
+                .filter_map(|c| match places.get(usize::try_from(*c).ok()?) {
+                    Some(at) => *at,
+                    None => Some(*c),
+                })
+                .collect();
+            before == 0 || !ev.changes.is_empty()
+        });
+    }
+    if out.events.as_ref().is_some_and(Vec::is_empty) {
+        out.events = None;
+    }
+    let empty = matches!(&out.body, Body::Changes(cs) if cs.is_empty()) && out.events.is_none();
+    (!empty).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,5 +528,43 @@ mod tests {
             Some(nothing),
             "one that says nothing"
         );
+    }
+
+    #[test]
+    /// What an arrival carries is cut as an entry's own changes are: a create goes without a kept field, and a set
+    /// or a row change of one goes whole; the rest stays.
+    fn an_arrival_carries_no_kept_field() {
+        let rec = |change| ChangeRec {
+            change,
+            rest: Rest::new(),
+        };
+        let set = |field| Change::Set {
+            node: id(1),
+            field,
+            to: Value::Uint(7),
+            by: None,
+        };
+        let rows = |field| Change::Rows {
+            node: id(1),
+            field,
+            rows: Vec::new(),
+        };
+        let arrive = |carried: Vec<Change>| {
+            let mut e = told(vec![], vec![]);
+            e.body = Body::Transfer(TransferRec::Arrive {
+                transfer: id(9),
+                carried: carried.into_iter().map(rec).collect(),
+            });
+            e
+        };
+        let kept = |node: Id, field: u64| node == id(1) && field == 30;
+        let e = arrive(vec![set(30), set(31), rows(30), rows(31)]);
+        assert_eq!(
+            entry_unkept(&e, &kept),
+            Some(arrive(vec![set(31), rows(31)]))
+        );
+        let mut seen = Vec::new();
+        entry_writes(&e, &mut |n, f| seen.push((n, f)));
+        assert_eq!(seen.len(), 4, "each is asked about");
     }
 }

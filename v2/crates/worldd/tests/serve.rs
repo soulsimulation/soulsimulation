@@ -25,7 +25,7 @@ use worldd::answers::{self, STATE};
 mod full_pipe;
 mod world_child;
 use full_pipe::fill;
-use world_child::SpawnWorld;
+use world_child::{SpawnWorld, ended};
 
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
@@ -139,39 +139,6 @@ impl Served {
         // SIGKILL: no flush, no goodbye.
         let _ = self.child.kill();
         let _ = self.child.wait();
-    }
-}
-
-/// How the child `pid` ended, read without reaping it (its `Drop` still waits for it): an exit code or a signal, or
-/// that it is still running. Its pipes close as it exits, so the end is looked for a little while.
-// A real process on the real clock.
-#[allow(clippy::disallowed_methods)]
-fn ended(pid: u32) -> String {
-    let until = Instant::now() + Duration::from_secs(2);
-    loop {
-        // SAFETY: `info` is a zeroed siginfo_t that waitid fills; WNOWAIT leaves the child to be reaped by its owner.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        // SAFETY: si_pid and si_status are set by waitid for a child that changed state.
-        let (who, status) = unsafe { (info.si_pid(), info.si_status()) };
-        if r == 0 && who != 0 {
-            return match info.si_code {
-                libc::CLD_EXITED => format!("exited with code {status}"),
-                libc::CLD_KILLED | libc::CLD_DUMPED => format!("was ended by signal {status}"),
-                c => format!("ended ({c}, {status})"),
-            };
-        }
-        if r != 0 || Instant::now() > until {
-            return "is still running".to_owned();
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -1098,7 +1065,12 @@ fn a_served_public_part_is_synced_in_one_wait() {
         int(&health, "part_waits"),
     );
     println!("{parts} parts, {syncs} files synced, {waits} waits");
-    assert_eq!(waits, parts, "one wait a part");
+    // Never more waits than parts. Fewer when the disk held some up: what waits for it is synced together and shares
+    // one wait (#8092, `what_waits_for_a_slow_disk_is_written_in_one_wait`).
+    assert!(
+        (1..=parts).contains(&waits),
+        "one wait a part, or one for parts that waited together: {waits} waits for {parts} parts"
+    );
     assert!(
         syncs >= parts && syncs <= 8 * parts,
         "each of a part's files synced once: {syncs} for {parts} parts"
@@ -1615,10 +1587,19 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     w.line("listening");
     until("shipping", "current", Duration::from_secs(30));
     until("archive", "current", Duration::from_secs(30));
+    // `current` says that its archive is open, not that it wrote a bundle: the last start here reads one.
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.paths().iter().any(|p| p.contains("/bundles/")) {
+        assert!(
+            Instant::now() < end,
+            "the first start writes bundles: {:?}",
+            s.paths()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     w.kill();
-    let bundles = s.paths().iter().any(|p| p.contains("/bundles/"));
     println!(
-        "the store after the first start: {} objects, bundles {bundles}",
+        "the store after the first start: {} objects",
         s.paths().len()
     );
     let _ = std::fs::remove_file(&health);
@@ -1699,7 +1680,6 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     w.kill();
 
     // Production's exact read: only the archive's bundle reads held, 45 s, past the reads' own patience (about 34 s).
-    assert!(bundles, "the first start wrote bundles");
     let _ = std::fs::remove_file(&health);
     s.stall_reads(usize::MAX, Duration::from_secs(6), "/bundles/");
     let begun = Instant::now();
@@ -2127,6 +2107,239 @@ fn r12_a_world_whose_stream_store_refuses_stays_up_degraded_and_recovers_when_it
     std::thread::sleep(Duration::from_millis(1_500));
     let (_, files) = served_stream(&dir);
     assert!(!files.is_empty(), "it names a valid stream");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9486: the spool of the world in `dir`, given a recovery chain this build does not read: one manifest whose seed
+/// is the chain's own first seed with its baseline in format 99, as a build with a later format would have left it.
+fn i9486_unread(dir: &Path) {
+    fn find(at: &Path) -> Option<PathBuf> {
+        for e in std::fs::read_dir(at).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() && e.file_name() != "kept" {
+                if let Some(found) = find(&p) {
+                    return Some(found);
+                }
+            } else if e.file_name() == "head" {
+                return Some(p);
+            }
+        }
+        None
+    }
+    let spool = dir.join("stream-backup");
+    let head = find(&spool).expect("the spool's head");
+    let base = head.parent().unwrap().to_path_buf();
+    let kept = spool.join("kept").join(base.strip_prefix(&spool).unwrap());
+    let object = |hash: &[u8]| {
+        let name = format!("objects/{}", to_hex(hash));
+        std::fs::read(base.join(&name))
+            .or_else(|_| std::fs::read(kept.join(&name)))
+            .expect("an object of the chain")
+    };
+    let map = |bytes: &[u8]| match decode(bytes).expect("an object").value {
+        Value::Map(m) => m,
+        _ => panic!("a map"),
+    };
+    let hash_at = |m: &BTreeMap<u64, Value>, k: u64| match m.get(&k) {
+        Some(Value::Bytes(b)) => b.clone(),
+        _ => panic!("field {k}"),
+    };
+    let mut first = map(&object(&hash_at(&map(&std::fs::read(&head).unwrap()), 1)));
+    loop {
+        let before = hash_at(&first, 2);
+        if before.is_empty() {
+            break;
+        }
+        first = map(&object(&before));
+    }
+    let mut seed = map(&object(&hash_at(&first, 1)));
+    let mut baseline = map(&hash_at(&seed, 4));
+    baseline.insert(1, Value::Uint(99));
+    seed.insert(4, Value::Bytes(encode(&Value::Map(baseline)).unwrap()));
+    let put = |v: Value| {
+        let bytes = encode(&v).unwrap();
+        let hash = replica::ids::sha256(&bytes).to_vec();
+        std::fs::write(base.join(format!("objects/{}", to_hex(&hash))), bytes).unwrap();
+        hash
+    };
+    let from = seed.get(&3).cloned().expect("the seed's source record");
+    let seed = put(Value::Map(seed));
+    let empty = || Value::Bytes(Vec::new());
+    let manifest = put(Value::Map(BTreeMap::from([
+        (1, Value::Bytes(seed)),
+        (2, empty()),
+        (3, empty()),
+        (4, Value::Uint(0)),
+        (5, empty()),
+        (6, empty()),
+        (7, from),
+    ])));
+    let bytes = encode(&Value::Map(BTreeMap::from([(1, Value::Bytes(manifest))]))).unwrap();
+    std::fs::write(&head, bytes).unwrap();
+}
+
+/// #9486: a world whose public stream the running build cannot continue is not left without viewers. Here the chain is
+/// in a format the build does not read (a world switched back from a later build). Refused twice with the same
+/// words, the stream is set aside whole, with its reason, and begun anew from the log: the world says so once and in
+/// `health.json`, serves, and at its next record names a generation at an address the folder never held, while every
+/// file of the old stream stays as it was. A later start recovers the new stream and sets nothing aside.
+// A real process on the real clock: the back-off and the health file's writes are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9486_a_stream_the_build_cannot_continue_is_set_aside_and_begun_anew() {
+    use directoryd::directory::stand_in::{KEY_ID, StandIn};
+    use std::ffi::OsStr;
+    let d = scratch("i9486");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let s = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/i9486", s.url("souls"));
+    let args = [
+        OsStr::new("--store"),
+        OsStr::new(&spec),
+        OsStr::new("--machine"),
+        OsStr::new("test-machine"),
+    ];
+    let health = dir.join("health.json");
+    let health_until = |want: &str| -> String {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let h = std::fs::read_to_string(&health).unwrap_or_default();
+            if h.contains(want) {
+                return h;
+            }
+            assert!(Instant::now() < end, "no {want} in health.json: {h}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let serving = "\"stream\":{\"state\":\"serving\"";
+    let heads = || {
+        let mut all: Vec<String> = s
+            .paths()
+            .into_iter()
+            .filter(|p| p.ends_with("/head"))
+            .collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    let walks = |from: u64| {
+        let mut c = connect(&socket);
+        for n in from..from + 2 {
+            let x = if n % 2 == 0 { -40 } else { -34 };
+            walk(&mut c, body, root.scope(), ground, n, x, 30);
+            assert_eq!(answer(&mut c).0, 1, "walk {n} ends in a receipt");
+        }
+        std::thread::sleep(Duration::from_millis(1_500));
+    };
+
+    // The world's first stream, with parts, and its chain's head in the store.
+    let w = serve_env(&dir, &socket, &args, &env);
+    w.line("listening");
+    health_until(serving);
+    walks(1);
+    let (_, first) = served_stream(&dir);
+    let end = Instant::now() + Duration::from_secs(30);
+    while !heads().iter().any(|p| p.contains("/stream-recovery/")) {
+        assert!(Instant::now() < end, "the stream's backup wrote its head");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    w.kill();
+    assert!(!dir.join("stream-anew").exists());
+
+    // Its chain is now one this build does not read. The start refuses it twice, sets it aside and serves.
+    i9486_unread(&dir);
+    let _ = std::fs::remove_file(&health);
+    let w = serve_env(&dir, &socket, &args, &env);
+    let refused = w.line("worldd: the public stream is degraded, no viewers: ");
+    assert!(refused.contains("public-stream-"), "{refused}");
+    let aside = w.line("worldd: the public stream is set aside and begins anew (time 1): ");
+    assert!(aside.contains("stream-backup.aside-1"), "{aside}");
+    w.line("listening");
+    let h = health_until(serving);
+    assert!(h.contains("\"stream_anew\":{\"n\":1,\"state\":\""), "{h}");
+    let kept = dir.join("stream-backup.aside-1");
+    assert!(
+        std::fs::read_to_string(kept.join("set-aside.txt"))
+            .unwrap_or_default()
+            .contains("public-stream-"),
+        "the reason is kept with the chain"
+    );
+    assert!(
+        kept.join("pointer").is_file(),
+        "and the pointer as it stood"
+    );
+    // The world's next records: the first generation, at an address the folder never held; then parts.
+    walks(3);
+    w.line("worldd: the public stream begun anew has its first generation, ");
+    walks(5);
+    let h = health_until("\"stream_anew\":{\"n\":1,\"state\":\"begun\"");
+    assert!(h.contains(serving), "{h}");
+    let (_, second) = served_stream(&dir);
+    let generation = |files: &BTreeMap<PathBuf, Vec<u8>>| -> std::collections::BTreeSet<PathBuf> {
+        files
+            .keys()
+            .filter(|p| p.components().any(|c| c.as_os_str() == "g"))
+            .map(|p| p.parent().unwrap().to_path_buf())
+            .collect()
+    };
+    assert!(
+        generation(&first).is_disjoint(&generation(&second)),
+        "a new address: {:?}",
+        generation(&second)
+    );
+    for (path, bytes) in &first {
+        assert_eq!(
+            std::fs::read(path).ok().as_ref(),
+            Some(bytes),
+            "{path:?} of the old stream is as it was"
+        );
+    }
+    let said = w.all.lock().unwrap().join("\n");
+    assert_eq!(
+        said.matches("is set aside and begins anew").count(),
+        1,
+        "said once:\n{said}"
+    );
+    // The store keeps the old chain's head under its own name, and the new chain's goes over the old.
+    let end = Instant::now() + Duration::from_secs(30);
+    while !heads()
+        .iter()
+        .any(|p| p.contains("/stream-set-aside/") && p.ends_with("/1/head"))
+    {
+        assert!(
+            Instant::now() < end,
+            "the old head is kept in the store: {:?}",
+            heads()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    w.kill();
+
+    // A later start recovers the stream begun anew, as any stream, and sets nothing aside.
+    let _ = std::fs::remove_file(&health);
+    let w = serve_env(&dir, &socket, &args, &env);
+    w.line("listening");
+    let h = health_until(serving);
+    assert!(
+        h.contains("\"stream_anew\":{\"n\":1,\"state\":\"recovered\""),
+        "{h}"
+    );
+    walks(7);
+    let (_, third) = served_stream(&dir);
+    assert_eq!(
+        generation(&third),
+        generation(&second),
+        "the same generation goes on"
+    );
+    let said = w.all.lock().unwrap().join("\n");
+    assert!(!said.contains("the public stream is degraded"), "{said}");
+    assert!(!dir.join("stream-backup.aside-2").exists());
     w.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
