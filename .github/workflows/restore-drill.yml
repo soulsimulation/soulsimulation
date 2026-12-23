@@ -14,7 +14,7 @@ on:
         description: The templates, by name (default all four)
         required: false
       releases:
-        description: The releases the worlds are made at (default 0.196, the last but one to ship no support, and the newest)
+        description: The releases the worlds are made at (default 0.196, which shipped no support, and the newest)
         required: false
 permissions:
   contents: read

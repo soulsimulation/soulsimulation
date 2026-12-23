@@ -653,7 +653,7 @@ for (const name of words('DRILL')) test(`drill: a world made from ${name} comes 
   const step = (what) => console.log(`${String(Math.round((Date.now() - t0) / 1000)).padStart(5)} s  ${name}: ${what}`);
   try {
     const [x, z] = JSON.parse(readFileSync(join(source(ROOT, name), 'entry.json'), 'utf8')).map((v) => v / 1000);
-    const points = [[4, 4], [-4, 2], [0, -4]].map(([a, b]) => `${x + a},${z + b}`).join(' ');
+    const points = [[4, 4], [-4, 2], [0, 3]].map(([a, b]) => `${x + a},${z + b}`).join(' ');
 
     /** A world made by New world on a machine whose release is `bin` from `root` with `library`: forked from the template
      *  as that release publishes it, pinned to its build, served by it with its store and bucket, and walked in. */

@@ -27,7 +27,7 @@ use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
 use replica::kinds::defined;
-use replica::pose::{Quat, Support, Vec3};
+use replica::pose::{Pose, Quat, Support, Vec3};
 use replica::world_model::Audience;
 use worldd::answers::{self, JOIN};
 
@@ -337,16 +337,21 @@ fn drilled(actor: Actor) -> (PathBuf, Id, Id, Client) {
     let s = UnixStream::connect(told("DRILL_SOCKET")).expect("the world's socket");
     s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
     let first = u64::try_from(answers::now()).unwrap();
-    (dir, ground, header.zone, Client(s, actor, first, header.lineage, 0))
+    (
+        dir,
+        ground,
+        header.zone,
+        Client(s, actor, first, header.lineage, 0),
+    )
 }
 
 fn told(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name}: set by the restore drill"))
 }
 
-/// Where `soul`'s body last came to rest by the world's log in `dir`, and that body: the log is read until two reads a
-/// second apart agree.
-fn soul_at_rest(dir: &Path, soul: Id) -> (Id, Vec3) {
+/// Where `soul`'s body last came to rest by the world's log in `dir`: the log is read until two reads a second apart
+/// agree.
+fn soul_at_rest(dir: &Path, soul: Id) -> Pose {
     let read = || {
         let records = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
             .unwrap()
@@ -371,7 +376,7 @@ fn soul_at_rest(dir: &Path, soul: Id) -> (Id, Vec3) {
                 _ => None,
             })
             .expect("a body born for the Soul");
-        let at = parts
+        parts
             .iter()
             .rev()
             .filter_map(|p| match p.rest.get(&answers::BODIES) {
@@ -382,8 +387,6 @@ fn soul_at_rest(dir: &Path, soul: Id) -> (Id, Vec3) {
             .find(|(b, _, _)| *b == body)
             .expect("where the body is")
             .1
-            .position;
-        (body, at)
     };
     for _ in 0..30 {
         let a = read();
@@ -402,12 +405,18 @@ fn soul_at_rest(dir: &Path, soul: Id) -> (Id, Vec3) {
 fn drill_a_soul_walks() {
     let soul = soul_id(1);
     let (dir, ground, _, mut client) = drilled(Actor::Soul(soul));
-    client.act(JOIN, None, BTreeMap::new()).expect("joined");
+    match client.act(JOIN, None, BTreeMap::new()) {
+        // Its body lives here since an earlier walk: a join would only change its words, and this one has none.
+        Err(e) if e.starts_with("intent.no-words") => {}
+        joined => drop(joined.expect("joined")),
+    }
     for to in told("DRILL_TO").split_whitespace() {
         let (x, z) = to.split_once(',').expect("x,z");
         let (x, z): (f64, f64) = (x.parse().unwrap(), z.parse().unwrap());
         let walked = client.walk(ground, (x, z));
-        let (_, p) = soul_at_rest(&dir, soul);
+        let at = soul_at_rest(&dir, soul);
+        assert_eq!(at.frame.node, ground, "at {to} it stands on the ground");
+        let p = at.position;
         println!("to {to}: {walked:?}");
         println!("at rest {} {} {}", p.x, p.y, p.z);
         assert!(walked.is_ok(), "to {to}: {walked:?}");
@@ -426,7 +435,8 @@ fn log_end(dir: &Path) -> u64 {
 /// The hash of the state the world in `dir` holds after every record before `end`: its newest checkpoint and the log
 /// after that, applied under its own header, as a start reads them.
 fn state_before(dir: &Path, end: u64) -> String {
-    let header = replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     let r = sim::checkpoint::restore(&dir.join("checkpoints"))
         .unwrap()
         .expect("a checkpoint");
@@ -434,10 +444,15 @@ fn state_before(dir: &Path, end: u64) -> String {
     assert!(at <= end, "a checkpoint at {at}, past {end}");
     let mut copy = replica::apply::Replica::restored(header, r.tree, r.root.version.sequence);
     let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap()).unwrap();
-    assert!(log.first <= at, "the log begins at {}, after its checkpoint at {at}", log.first);
+    assert!(
+        log.first <= at,
+        "the log begins at {}, after its checkpoint at {at}",
+        log.first
+    );
     for bytes in &log.after(at)[..usize::try_from(end - at).unwrap()] {
         if !sim::recorder::is_input(bytes) {
-            copy.apply(&Part::read(bytes).unwrap()).expect("the log applies");
+            copy.apply(&Part::read(bytes).unwrap())
+                .expect("the log applies");
         }
     }
     to_hex(&replica::hash::state_hash(copy.tree()).unwrap().to_bytes())
@@ -450,12 +465,18 @@ fn state_before(dir: &Path, end: u64) -> String {
 #[test]
 #[ignore = "run by tools/ops/restore-after-release.test.mjs on two folders of one world"]
 fn drill_the_restored_state_is_the_lost_one() {
-    let (lost, back) = (PathBuf::from(told("DRILL_LOST")), PathBuf::from(told("DRILL_WORLD")));
+    let (lost, back) = (
+        PathBuf::from(told("DRILL_LOST")),
+        PathBuf::from(told("DRILL_WORLD")),
+    );
     let read = |d: &Path| sim::log::recover(&std::fs::read(d.join("log")).unwrap()).unwrap();
     let (a, b) = (read(&lost), read(&back));
     let end = b.first + b.records.len() as u64;
     let least: u64 = told("DRILL_RECORDS").parse().unwrap();
-    assert!(end >= least, "restored to record {end}, the last walk ended at {least}");
+    assert!(
+        end >= least,
+        "restored to record {end}, the last walk ended at {least}"
+    );
     let from = a.first.max(b.first);
     let (was, is) = (a.after(from), b.after(from));
     assert!(was.len() >= is.len(), "more records than the lost log had");
@@ -470,7 +491,9 @@ fn drill_the_restored_state_is_the_lost_one() {
         })
         .expect("a tick with a state hash");
     let (was, is) = (state_before(&lost, end), state_before(&back, end));
-    println!("records {from} to {end} the same; the last tick's state {tick}; the state after them {is}");
+    println!(
+        "records {from} to {end} the same; the last tick's state {tick}; the state after them {is}"
+    );
     assert_eq!(was, is, "the state after record {end}");
 }
 
@@ -483,7 +506,10 @@ fn drill_the_restored_state_is_the_lost_one() {
 fn drill_the_creator_places_its_own_kind() {
     let text = told("DRILL_CREATOR");
     let (scope, n) = text.split_once(':').expect("<32 hex>:<n>");
-    let scope = replica::encode::from_hex(scope).unwrap().try_into().unwrap();
+    let scope = replica::encode::from_hex(scope)
+        .unwrap()
+        .try_into()
+        .unwrap();
     let creator = Id::new(Scope(scope), n.parse().unwrap()).unwrap();
     assert_eq!(principal_text(creator), text);
     let (_, ground, zone, mut client) = drilled(Actor::Creator(creator));
@@ -499,7 +525,11 @@ fn drill_the_creator_places_its_own_kind() {
         source: [0; 16],
     };
     store
-        .put(&NameRecord::key(&name), &record.to_bytes().unwrap(), When::Absent)
+        .put(
+            &NameRecord::key(&name),
+            &record.to_bytes().unwrap(),
+            When::Absent,
+        )
         .expect("the name record");
 
     let entry = r#"{"format":"souls-entry/1","kind":"garden:stool","owner":"thing","geometry":{"bounds_mm":[400,450,400]},"text":{"name":"stool"}}"#;
@@ -519,7 +549,7 @@ fn drill_the_creator_places_its_own_kind() {
     };
     let entry = BTreeMap::from([(defined::ENTRY, Value::Bytes(entry.as_bytes().to_vec()))]);
     let (defines, _) = defined::kind();
-    let mut ops = vec![place(&defines, zone, Vec3::ZERO, Support::None, entry)];
+    let mut ops = vec![place(defines, zone, Vec3::ZERO, Support::None, entry)];
     let at = told("DRILL_AT");
     let (x, z) = at.split_once(',').expect("x,z");
     let (x, z): (i64, i64) = (x.parse().unwrap(), z.parse().unwrap());
@@ -531,15 +561,16 @@ fn drill_the_creator_places_its_own_kind() {
         let p = Vec3::new((x + k) * 1_000_000, 0, z * 1_000_000);
         ops.push(place(&full, ground, p, surface, BTreeMap::new()));
     }
-    let end = std::time::Instant::now() + Duration::from_secs(120);
+    let mut tries = 120;
     for op in ops {
         let done = loop {
             match client.act(VERB, None, parameters(std::slice::from_ref(&op))) {
                 // The world has not read its creator's record yet, or it has moved on since the edit's basis.
                 Err(e)
                     if (e.starts_with("edit.not-the-creator") || e.starts_with("edit.stale"))
-                        && std::time::Instant::now() < end =>
+                        && tries > 0 =>
                 {
+                    tries -= 1;
                     std::thread::sleep(Duration::from_secs(1));
                 }
                 other => break other,
