@@ -19,6 +19,10 @@ type R<T> = Result<T, String>;
 /// the facts and cuts a town only to find where planks and exits stand), [`with_rides`], [`with_entry_kinds`].
 /// `stamp` is told each step as it ends (`worldd serve`'s start-up times).
 pub fn facts(facts: &str, entries: &[(String, Json)], stamp: impl Fn(&str)) -> R<String> {
+    // #9623: a world given by its nodes has its punts and its rides' courses among them.
+    if import_eden::given::given(facts)? {
+        return with_entry_kinds(facts, entries);
+    }
     let (punts, waters) = with_punts(facts)?;
     stamp("facts: punts");
     let rides = with_rides(&punts, entries, waters)?;

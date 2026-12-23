@@ -713,7 +713,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-projector-table@1",
+     "def": "core/mars-projector-table@2",
      "name": "projector-table",
      "p": [
       -14.92,
@@ -13170,6 +13170,68 @@
       -24.062
      ],
      "r": -1.431
+    }
+   ]
+  },
+  {
+   "group": "chiba",
+   "note": "#8503: what stands on Chiba's projector table, as things of their own: the projector and the presenter's laptop, where the table's model had them.",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/mars-projector@1",
+     "name": "projector",
+     "in": {
+      "parent": "projector-table",
+      "slot": "top"
+     },
+     "p": [
+      0.107,
+      0.016,
+      -0.24
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/mars-presenter-laptop@1",
+     "name": "presenter-laptop",
+     "in": {
+      "parent": "projector-table",
+      "slot": "top"
+     },
+     "p": [
+      -0.113,
+      0,
+      0.345
+     ]
+    },
+    {
+     "op": "set",
+     "id": "projector-table/projector",
+     "about": {
+      "title": "Projector",
+      "what": "The white projector on the projector table in Chiba.",
+      "aliases": [],
+      "kind": "projector",
+      "role": "part",
+      "in": "chiba",
+      "salience": 0
+     }
+    },
+    {
+     "op": "set",
+     "id": "projector-table/presenter-laptop",
+     "about": {
+      "title": "Presenter's Laptop",
+      "what": "The presenter's laptop on the projector table in Chiba.",
+      "aliases": [
+       "laptop"
+      ],
+      "kind": "laptop",
+      "role": "part",
+      "in": "chiba",
+      "salience": 0
+     }
     }
    ]
   }

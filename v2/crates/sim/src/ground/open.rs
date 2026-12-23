@@ -620,6 +620,7 @@ impl Index {
             (true, None) => return Err("the terrain came or went"),
         };
         changed_bbs.extend(terrain_at.iter().copied());
+        let mut as_it_was = BTreeSet::new();
         for &k in &kids {
             let old = parts.remove(&k);
             let new = match after.handle(k) {
@@ -635,6 +636,7 @@ impl Index {
                 && new.reads_as(old)
             {
                 parts.insert(k, new.clone());
+                as_it_was.insert(k);
                 continue;
             }
             for p in old.iter().chain(&new) {
@@ -699,8 +701,9 @@ impl Index {
         }
         changed_bbs.append(&mut again);
         // Ground cover, a water or terrain that changed makes a stretch of a neighbouring cover's edge high, or no
-        // longer high (#9743): the ground is cut again along each such stretch.
-        let touched = |k: &Id| kids.contains(k) || reread.contains(k);
+        // longer high (#9743): the ground is cut again along each such stretch. So too of a cover whose own thing the
+        // edit is of, where that reads as it did.
+        let touched = |k: &Id| kids.contains(k) && !as_it_was.contains(k) || reread.contains(k);
         let mut by: Vec<[i64; 4]> = terrain_at.clone();
         for of in [&*self.parts, &parts] {
             for (_, p) in of.iter().filter(|(k, _)| touched(k)) {
@@ -821,7 +824,6 @@ impl Index {
                 }
             }
             let window = grow(window.ok_or("no square")?, SELECT + 2 * self.widest);
-            println!("WINDOW {:?} m, widest half doorway {} mm", window.map(|v| v / 1_000_000), self.widest / 1000);
             let mut scene = Scene {
                 open: true,
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,

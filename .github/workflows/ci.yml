@@ -7,7 +7,7 @@ permissions:
 jobs:
   low-floor:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -16,18 +16,19 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Build two
+      - name: Build five
         shell: bash
         run: |
-          set -o pipefail
-          cat .github/trial/things.rs >> v2/crates/sim/src/walk/town_local_tests.rs
+          set -eo pipefail
           G=v2/crates/sim/src/ground; mkdir /tmp/g; cp $G/open.rs $G/mod.rs /tmp/g/
           cat > /tmp/mut.py <<'P'
           import sys
           def one(p, a, b):
               s = open(p).read(); assert s.count(a) == 1, (s.count(a), a); open(p, "w").write(s.replace(a, b))
           g = "v2/crates/sim/src/ground/"
-          if sys.argv[1] == "neighbours":
+          if sys.argv[1] == "child":
+              one(g + "open.rs", "as_it_was.insert(k);", "as_it_was.remove(&k);")
+          elif sys.argv[1] == "neighbours":
               one(g + "open.rs", "changed_bbs.extend(one(&was, &is));", "let _ = one(&was, &is);")
               one(g + "open.rs", "changed_bbs.extend(one(&is, &was));", "let _ = one(&is, &was);")
           else:
@@ -35,21 +36,30 @@ jobs:
               one(g + "mod.rs", "(Some((_, edges)), _) => edges(c),", "(Some((_, edges)), None) => edges(c),")
               one(g + "mod.rs", "(None, Some(lifted)) =>", "(_, Some(lifted)) =>")
           P
-          for e in mine window; do
+          for e in mine child neighbours window main; do
             cp /tmp/g/open.rs /tmp/g/mod.rs $G/
-            if [ $e = main ]; then git checkout -q $(git merge-base HEAD origin/main) -- $G/open.rs $G/mod.rs; elif [ $e != mine ]; then python3 /tmp/mut.py $e; fi
+            if [ $e = main ]; then git checkout -q 2c134c297ffd075a7d61440012b1a97902438dd9 -- $G/open.rs $G/mod.rs; elif [ $e != mine ]; then python3 /tmp/mut.py $e; fi
             (cd v2 && cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1)
             cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1 | sed 's#^#v2/#;s#^v2//#/#')" /tmp/bin-$e
           done
           sha256sum /tmp/bin-*
-      - name: The new test at several turns of the long cover (only `mine` may pass)
+          [ "$(sha256sum /tmp/bin-* | cut -d' ' -f1 | sort -u | wc -l)" = 5 ]
+      - name: The new test (only `mine` may pass)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           cd v2/crates/sim; code=0
-          for y in 700 500 600 650 750 800; do for e in mine window; do
-            if LOW_YAW=$y /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
-            echo "TURN $y $e $got"; [ $e = mine ] && [ $got = fail ] && code=1
-            grep -aE 'panicked' -A1 /tmp/r.txt | cut -c1-260 || true
-            [ $y = 700 ] && [ $e = mine ] && grep -a '^WINDOW' /tmp/r.txt | sort | uniq -c || true
-          done; done; exit $code
+          for e in mine child neighbours window main; do
+            if /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
+            grep -q 'running 1 test' /tmp/r.txt || got=not-run
+            echo "ARM $e $got"; grep -aE 'panicked' -A1 /tmp/r.txt | cut -c1-300 || true
+            if [ $e = mine ]; then want=pass; else want=fail; fi
+            [ $got = $want ] || code=1
+          done; exit $code
+      - name: Every town and ground test
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cd v2/crates/sim; set -o pipefail
+          /tmp/bin-mine walk::town 2>&1 | tail -15
+          /tmp/bin-mine ground:: 2>&1 | tail -15

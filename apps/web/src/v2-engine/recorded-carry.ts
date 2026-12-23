@@ -17,6 +17,8 @@ function put<T>(list:Timed<T>[],at:number,value:T){let i=list.findIndex(x=>x.at>
 function at<T>(list:Timed<T>[]|undefined,time:number):T|undefined{if(!list)return;for(let i=list.length-1;i>=0;i--)if(list[i].at<=time)return list[i].value;}
 function lastAt<T>(list:Timed<T>[]|undefined,time:number,accept?:(row:Timed<T>)=>boolean):Timed<T>|undefined{if(list)for(let i=list.length-1;i>=0;i--)if(list[i].at<=time&&(!accept||accept(list[i])))return list[i];}
 function putGrips(list:Timed<CarryGrips>[],at:number,value:CarryGrips){let i=list.findIndex(r=>r.at>at);if(i<0)i=list.length;const prior=list[i-1];if(prior?.at===at&&same(prior.value,value))return;list.splice(i,0,{at,value});}
+/** A body let go, or was no longer in the hold, at `at`; `stood`: where it was then, once asked for. */
+type HoldEnd={at:number;grips:CarryGrips;stood?:NativePose|null};
 export type DrawingAssignment={order:[number,number];source:'historical-boundary'|'current-sample-cosmetic';chosenAt:number};
 export type CarryObservation={grips:CarryGrips;members:CrewMember[]|null;pose:NativePose|null;at:number};
 export class RecordedCarry{
@@ -36,6 +38,10 @@ export class RecordedCarry{
  private drawingSerial=0;
  private drawingTo:number|null=null;
  private drawingGaps:{from:number;to:number}[]=[];
+ /** #9802: read once from the holds on record and kept until the record changes (`receive`): each body with the first hold that
+  *  names it, in the order of the record (again for a later crew that named it earlier); when each of its holds ended; and who holds
+  *  at the moments asked for lately, as a chunk asks for the same ticks for every body. */
+ private holdIndex:{named:{at:number;body:string}[];ends:Map<string,HoldEnd[]>;held:Map<number,string[]>}|null=null;
  private breakDrawing(id:string,time:number){if(!Number.isFinite(time))return;const h=this.drawingBarriers.get(id)??[];put(h,time,++this.drawingSerial);this.drawingBarriers.set(id,h);}
  private changedMembers(crew:string,members:CrewMember[],time:number){for(const m of at(this.members.get(crew),time)??[])if(!members.some(n=>n.body===m.body&&same(n,m)))this.breakDrawing(m.body,time);}
  /** A page source handoff discards cosmetic choices; recorded native history remains separate. */
@@ -62,6 +68,7 @@ export class RecordedCarry{
  reindex(){this.loadIds.clear();for(const r of this.records.values())for(const x of r)if(x.value)this.index(x.value);}
  receive(m:{t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec}|{t:string}){
   if(m.t!=='part'&&m.t!=='snapshot')return;
+  this.holdIndex=null;
   if(m.t==='snapshot'){this.drawingOrders=new WeakMap();this.drawingBarriers.clear();this.drawingEpochs.clear();this.drawingGaps=[];this.drawingTo=null;this.error=null;this.floor=-Infinity;this.orders=new WeakMap();this.sampledFrom=new WeakMap();this.poseStarts=new WeakMap();this.kept.clear();this.nodes.clear();this.records.clear();this.loadIds.clear();this.samples.clear();this.members.clear();this.grips.clear();}
   const p='p'in m?m.p as PartRec:null,s='s'in m?m.s as SnapshotRec:p!;
   const time=p?.from??-Infinity;
@@ -168,21 +175,37 @@ export class RecordedCarry{
   if(holds.length)out.push({grips:next.value,holds:holds.filter(hold=>{const was=this.releaseBefore(hold.body,time);
    return!was||was.sinceUs+300000<=next.value.sinceUs-300000||!this.keptAt(was.load,time);})});}return out;
  }
+ private holdings(){
+  if(this.holdIndex)return this.holdIndex;
+  const named:{at:number;body:string}[]=[],first=new Map<string,number>(),ends=new Map<string,HoldEnd[]>();
+  const end=(body:string,at:number,grips:CarryGrips)=>{const list=ends.get(body);if(list)list.push({at,grips});else ends.set(body,[{at,grips}]);};
+  for(const h of this.grips.values()){let before=new Set<string>();for(let i=0;i<h.length;i++){
+   const{at,value}=h[i],now=new Set(value.holds.map(p=>p.body)),of=(g:CarryGrips,body:string)=>g.holds.filter(p=>p.body===body);
+   for(const body of now){if(!(first.get(body)!<=at)){first.set(body,at);named.push({at,body});}if(value.phase==='souls:released')end(body,at,{...value,holds:of(value,body)});}
+   for(const body of before)if(!now.has(body)){const old=h[i-1].value;end(body,at,{...old,phase:'souls:released',sinceUs:at,untilUs:undefined,holds:of(old,body)});}
+   before=now;}}
+  return this.holdIndex={named,ends,held:new Map()};
+ }
+ private lastEnd(body:string,time:number){let last:HoldEnd|null=null;for(const e of this.holdings().ends.get(body)??[])if(e.at<=time&&(!last||e.grips.sinceUs>last.grips.sinceUs))last=e;return last;}
  /** Last recorded loss of this body's assignment, including removal from a continuing crew. */
- releaseBefore(body:string,time:number){let result:CarryGrips|null=null;for(const h of this.grips.values()){for(let i=0;i<h.length&&h[i].at<=time;i++){const r=h[i],holds=r.value.holds.filter(p=>p.body===body);let g:CarryGrips|null=null;if(r.value.phase==='souls:released'&&holds.length)g={...r.value,holds};else if(!holds.length&&i>0){const old=h[i-1].value,removed=old.holds.filter(p=>p.body===body);if(removed.length)g={...old,phase:'souls:released',sinceUs:r.at,untilUs:undefined,holds:removed};}if(g&&(!result||g.sinceUs>result.sinceUs))result=g;}}return result;}
+ releaseBefore(body:string,time:number):CarryGrips|null{return this.lastEnd(body,time)?.grips??null;}
  contactStates(time:number){
   const ids=new Set([...this.grips.keys(),...this.members.keys()]);return[...ids].map(crew=>{const node=this.record(crew,time),grips=this.sampledGrips(this.grips.get(crew),time)??null,members=at(this.members.get(crew),time)??null;
    return{crew,at:time,field:node?.carryField??(grips?'valid' as const:'unknown' as const),grips,members};});
  }
  phaseHistory(crew:string,time:number){return(this.grips.get(crew)??[]).filter(r=>r.at<=time).map(r=>r.value);}
  /** The first body `is` accepts that is in an unreleased, unexpired hold at `time`: the world keeps it turned to its hold. */
- holder(time:number,is:(body:string)=>boolean):string|null{for(const h of this.grips.values()){const g=at(h,time);if(!g||g.phase==='souls:released'||g.untilUs!==undefined&&time>=g.untilUs)continue;for(const hold of g.holds)if(is(hold.body))return hold.body;}return null;}
+ holder(time:number,is:(body:string)=>boolean):string|null{const{held}=this.holdings();let bodies=held.get(time);
+  if(!bodies){if(held.size>=256)held.clear();held.set(time,bodies=[]);
+   for(const h of this.grips.values()){const g=at(h,time);if(g&&g.phase!=='souls:released'&&!(g.untilUs!==undefined&&time>=g.untilUs))for(const hold of g.holds)bodies.push(hold.body);}}
+  return bodies.find(is)??null;}
  /** `holder`, or a body that let go and still stands where it did: until it steps away the world's turn is its facing
   *  (drawn by its last step instead, the front carrier of a set-down load spun round as it let go). */
  facing(time:number,is:(body:string)=>boolean):string|null{const held=this.holder(time,is);if(held)return held;
-  for(const h of this.grips.values())for(const r of h){if(r.at>time)break;for(const hold of r.value.holds){if(!is(hold.body))continue;
-   const release=this.releaseBefore(hold.body,time),then=release?this.pose(hold.body,release.sinceUs):null,now=then?this.pose(hold.body,time):null;
-   return then&&now&&Math.hypot(now.p[0]-then.p[0],now.p[2]-then.p[2])<.02?hold.body:null;}}return null;}
+  for(const{at,body}of this.holdings().named){if(at>time||!is(body))continue;
+   const end=this.lastEnd(body,time);if(end&&end.stood===undefined)end.stood=this.pose(body,end.grips.sinceUs);
+   const then=end?.stood,now=then?this.pose(body,time):null;
+   return then&&now&&Math.hypot(now.p[0]-then.p[0],now.p[2]-then.p[2])<.02?body:null;}return null;}
  /** Owner barriers use public intervals, not the previous rendered frame or mutable adapter flags. */
  ownedBetween(body:string,from:number,to:number){for(const h of this.grips.values())for(let i=0;i<h.length;i++){const g=h[i].value;if(!g.holds.some(hold=>hold.body===body))continue;const end=g.phase==='souls:released'?g.sinceUs+300000:Math.min(h[i+1]?.at??Infinity,g.untilUs??Infinity)+300000;if(g.sinceUs-300000<=to&&end>=from)return true;}return false;}
  /** A member removed from field 6 releases its previous hands at that exact public boundary. This is depiction only;
