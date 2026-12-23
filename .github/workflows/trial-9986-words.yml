@@ -32,7 +32,7 @@ jobs:
             ( cd "$src/v2"
               channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
               rustup toolchain install "$channel" --profile minimal --no-self-update > /dev/null 2>&1
-              export CARGO_TARGET_DIR=$RUNNER_TEMP/target-$n
+              export CARGO_TARGET_DIR=$RUNNER_TEMP/target-$n CARGO_BUILD_BUILD_DIR=$RUNNER_TEMP/target-$n
               cargo build --locked -q -p worldd -p ops -p supervisor
               cargo test --locked -q -p ops --test trial_words --no-run
               bin=$(ls -t "$CARGO_TARGET_DIR"/debug/deps/trial_words-* | grep -v '\.d$' | head -1)

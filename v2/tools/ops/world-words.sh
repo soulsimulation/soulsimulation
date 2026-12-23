@@ -29,8 +29,8 @@ UNIT=worldd@$WORLD AT=$WORLDS_ROOT/worlds/$WORLD
 [ -d "$AT/log.text" ] || die "no words of $WORLD on this machine"
 systemctl is-active -q "$UNIT" && die "the world runs: nothing to mend"
 
-# What its last start ended with: an older line of the journal may be about a file mended since.
-last() { journalctl -u "$UNIT" -o cat -n 5000 | grep '^worldd serve: ' | tail -1 || true; }
+# What the world said as it ended, since it last came up: an older line may be about a file mended since.
+last() { journalctl -u "$UNIT" -o cat -n 5000 | awk '/^Started /{said=""} /^worldd serve: /{said=$0} END{print said}'; }
 damage='text-corrupt: (text|removed): (the )?record at byte ([0-9]+)'
 [[ "$(last)" =~ $damage ]] || die "its last start did not end with text-corrupt: nothing changed"
 FILE=${BASH_REMATCH[1]} BYTE=${BASH_REMATCH[3]}
