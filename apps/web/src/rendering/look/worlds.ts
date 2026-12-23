@@ -1,6 +1,7 @@
 // Each world's look values, by world id. One person owns the numbers; a lane adds its own block's lines and no others.
 // `on: true` turns the look on for everyone: the project owner's call.
 import type { WorldLookEntry } from './record.ts';
+import { tiered } from './tiered.ts';
 
 export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   'verdelis-eden-1': {
@@ -9,6 +10,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // what the look applies to: one line per subject (groups/subjects.ts)
     subjects: {
       // glass
+      glass: ['eden-glass'],
 
       // orbs
 
@@ -24,13 +26,13 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: {},
 
     // light from the sky and the ground, #9591
-    environment: {},
+    environment: { on: tiered(true, false), skyHue: 0.4, ground: '#b79a6f', nightSky: 1.5, anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
     tone: {},
 
     // panes, #9594
-    glass: {},
+    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
 
     // round glass, #9595
     orbs: {},
@@ -42,7 +44,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     night: {},
 
     // light volume, #9599 and #9600
-    volume: { strength: 10 },
+    volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
     glints: {},
