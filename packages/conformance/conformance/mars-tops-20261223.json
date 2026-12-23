@@ -4,7 +4,7 @@
   "findings": [
     {
       "def": "core-mars-dry-goods-long-shelf@3",
-      "hash": "e8a69387da2a4bb44b14e649fd879cbad8e849f5d656b8851985290ef3b68901",
+      "hash": "a8229137b3fc99866297c65b94ec3c2f9d4cf641349334f81c47b56492b5b8fd",
       "stage": "budget",
       "code": "triangles",
       "detail": "2316 > 600",

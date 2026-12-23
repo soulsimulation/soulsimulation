@@ -2,7 +2,7 @@
  "schema": "core-assets/1",
  "note": "The boxes of nine pieces of Mars furniture whose mesh stands higher than its top (#9806). Checked against the files by packages/world-compiler/src/core-kit/families/mars-tops.test.ts.",
  "assets": {
-  "60fb836deb08760ac86c5cb480ca45cba9f5bf84a0b285905bd95b414d611962": {
+  "03a50f5c395816becd7ce1e10a0b95ac3a150b20bef90a2145ce4c565749d170": {
    "ext": "json",
    "kind": "footprint",
    "path": "worlds/core-assets/mars-tops/coffee-counter.footprint.json",
@@ -24,11 +24,11 @@
     "colliders": [
      {
       "c": [
-       -1.063,
+       0.154,
        0
       ],
       "half": [
-       0.443,
+       1.352,
        0.3625
       ],
       "yaw": 0,
@@ -38,11 +38,11 @@
      },
      {
       "c": [
-       0.443,
+       -1.352,
        0
       ],
       "half": [
-       1.063,
+       0.154,
        0.3625
       ],
       "yaw": 0,
@@ -112,12 +112,12 @@
    "license": "Mars College (Gene Kogan); private to this project",
    "source": "the boxes of core-mars-sink-counter-lip-2@3, measured on its mesh (#9806)"
   },
-  "d76413350c8f5d718d666cd3ffdb621b6c59a2c330fefb868d09de5e2e73560c": {
+  "64832941209b16e840d8fe85fef26846a5a01ded2ef8fa561f3ee489cbaa3233": {
    "ext": "json",
    "kind": "footprint",
    "path": "worlds/core-assets/mars-tops/dry-goods-long-shelf.footprint.json",
    "tris": 0,
-   "bytes": 824,
+   "bytes": 638,
    "textures": 0,
    "texPx": 0,
    "box": [
@@ -134,11 +134,11 @@
     "colliders": [
      {
       "c": [
-       0.4925,
+       -0.0775,
        0
       ],
       "half": [
-       0.0695,
+       2.6475,
        0.185
       ],
       "yaw": 0,
@@ -148,31 +148,17 @@
      },
      {
       "c": [
-       -1.151,
+       2.6475,
        0
       ],
       "half": [
-       1.574,
+       0.0775,
        0.185
       ],
       "yaw": 0,
       "y0": 0,
       "y1": 0.045,
       "tag": "top-1"
-     },
-     {
-      "c": [
-       1.6435,
-       0
-      ],
-      "half": [
-       1.0815,
-       0.185
-      ],
-      "yaw": 0,
-      "y0": 0,
-      "y1": 0.045,
-      "tag": "top-2"
      }
     ],
     "surfaces": [],
@@ -181,7 +167,7 @@
     "rooms": [],
     "slots": [],
     "notes": [
-     "footprint mars-dry-goods-long-shelf-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 3 wall/solid colliders"
+     "footprint mars-dry-goods-long-shelf-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 2 wall/solid colliders"
     ]
    },
    "name": "mars-dry-goods-long-shelf-tops",
