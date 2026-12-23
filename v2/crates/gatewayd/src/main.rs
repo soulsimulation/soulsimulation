@@ -24,7 +24,6 @@
 //! (O16, #2809; `v2/docs/runbook/gateway-upgrade.md`).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gatewayd::receipts::Receipts;

@@ -61,7 +61,11 @@ async fn an_answered_request_is_made_again_while_somebody_waits() {
         ask_something(&gw, agent.session);
         assert_eq!(times_asked(&asked), 1);
         sleep(Duration::from_secs(29)).await;
-        assert_eq!(times_asked(&asked), 1, "{answer}: not sooner than a start may take");
+        assert_eq!(
+            times_asked(&asked),
+            1,
+            "{answer}: not sooner than a start may take"
+        );
         sleep(Duration::from_secs(17)).await;
         assert_eq!(times_asked(&asked), 2, "{answer}: asked again");
         sleep(Duration::from_secs(300)).await;
