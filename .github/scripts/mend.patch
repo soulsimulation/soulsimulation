@@ -480,7 +480,7 @@ index b79a838e64..b519bff3e9 100644
      fn i9355_the_bend_reserves_only_its_remaining_legs_and_stops_at_a_changed_site() {
          use super::super::{HOIST_TICK, hoist_time, leg_distance};
 diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
-index a83a6f6db3..3fda03d9c2 100644
+index a83a6f6db3..676d2caf53 100644
 --- a/v2/crates/worldd/src/engine.rs
 +++ b/v2/crates/worldd/src/engine.rs
 @@ -57,7 +57,7 @@ use replica::tree::{Handle, Rules, Tree};
@@ -594,7 +594,7 @@ index a83a6f6db3..3fda03d9c2 100644
                  };
                  checked_offset = true;
                  let holder = self.offset_holder(tree, c, &carry, &h, start)?;
-@@ -7363,21 +7418,26 @@ impl Engine {
+@@ -7363,21 +7418,35 @@ impl Engine {
                  carry
                      .around_body(
                          here,
@@ -612,10 +612,19 @@ index a83a6f6db3..3fda03d9c2 100644
 -            .unwrap_or_default();
 -        places.extend(asides.into_iter().map(Some));
 +        };
++        let t0 = std::time::Instant::now();
 +        places.extend(look(None).into_iter().flatten().map(Some));
++        let t1 = t0.elapsed().as_micros();
 +        let rings = places.len();
 +        if let Some(n) = between {
 +            places.extend(look(Some(shift_of(n))).into_iter().flatten().map(Some));
++        }
++        let t2 = t0.elapsed().as_micros() - t1;
++        if between.is_none_or(|n| n < 40) {
++            eprintln!(
++                "L2 look {between:?}: rings {rings} in {t1} us, between {} in {t2} us",
++                places.len() - rings
++            );
 +        }
          let now = by.0;
          let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -625,7 +634,7 @@ index a83a6f6db3..3fda03d9c2 100644
              carry.aside = place;
              carry.bend = place.and_then(|d| bends.get(&d).copied());
              if checked_offset && place.is_some() {
-@@ -7424,12 +7484,32 @@ impl Engine {
+@@ -7424,12 +7493,32 @@ impl Engine {
                      self.kept.insert(activity, (why, here));
                      return None;
                  }
@@ -660,7 +669,7 @@ index a83a6f6db3..3fda03d9c2 100644
              eprintln!(
                  "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
                   within its own length is clear ({})",
-@@ -7448,7 +7528,7 @@ impl Engine {
+@@ -7448,7 +7537,7 @@ impl Engine {
          self.kept.insert(activity, (why, here));
          if in_way.is_empty() && !refused.is_empty() {
              self.say_refused(tree, (activity, load), why, &refused, by);
@@ -669,7 +678,7 @@ index a83a6f6db3..3fda03d9c2 100644
              self.say_waiting(
                  tree,
                  (activity, load),
-@@ -8826,6 +8906,10 @@ impl Engine {
+@@ -8826,6 +8915,10 @@ impl Engine {
          if self.kept.get(&a).is_none_or(|k| k.0 != RESTARTED) {
              return None;
          }
@@ -680,7 +689,7 @@ index a83a6f6db3..3fda03d9c2 100644
          let when = match self.held_below(a) {
              Some(_) => "after another crew's load held under it",
              None if self.owed.contains(&a) => "in its turn",
-@@ -9065,7 +9149,10 @@ impl Engine {
+@@ -9065,7 +9158,10 @@ impl Engine {
              let carries = &self.carries;
              self.kept.retain(|a, _| carries.contains_key(a));
              self.waiting_said.retain(|a, _| carries.contains_key(a));
@@ -692,7 +701,7 @@ index a83a6f6db3..3fda03d9c2 100644
              self.slow.retain(|a, _| carries.contains_key(a));
              self.unjudged.retain(|a, _| carries.contains_key(a));
              self.refused.retain(|a| carries.contains_key(a));
-@@ -9255,7 +9342,7 @@ impl Engine {
+@@ -9255,7 +9351,7 @@ impl Engine {
                      self.kept_over(c, tr, carry, here, why, world)
                  };
                  let Some(mut carry) = kept else {
@@ -701,7 +710,7 @@ index a83a6f6db3..3fda03d9c2 100644
                          self.slow_judged(c, a, now);
                      }
                      continue;
-@@ -14242,6 +14329,21 @@ impl Engine {
+@@ -14242,6 +14338,21 @@ impl Engine {
          if let Some(why) = self.restart_holds(a) {
              return Some(bound(why));
          }
@@ -723,7 +732,7 @@ index a83a6f6db3..3fda03d9c2 100644
          if self.carries.get(&a).is_none_or(Carry::lowering) {
              // #5665: a load the world is setting down is said so; a part on another track (an assembly's step) keeps
              // main's words.
-@@ -14561,7 +14663,8 @@ impl Engine {
+@@ -14561,7 +14672,8 @@ impl Engine {
          if walk && let Some(a) = crew.or_else(|| self.front_of(body)) {
              // #7408: a carry kept as its landing was judged, or refused, goes on held with its crew's walk: nothing
              // rests where it would cut a Soul off, and the crew can always move on.
