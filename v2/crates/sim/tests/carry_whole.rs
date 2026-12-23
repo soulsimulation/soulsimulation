@@ -205,6 +205,11 @@ impl World {
     }
 
     fn commit(&self, tree: &mut Tree, change: Change) {
+        // An entry writes its own node, and makes nodes under it.
+        let own = match &change {
+            Change::Remove { node } | Change::Set { node, .. } => *node,
+            _ => self.ground,
+        };
         let e = Effect {
             envelope: Envelope {
                 sequence: tree.next(),
@@ -212,7 +217,7 @@ impl World {
                 cause: Cause::World,
                 actor: Actor::World,
                 audience: Audience::Everyone,
-                node: self.ground,
+                node: own,
             },
             body: Body::Changes(vec![ChangeRec {
                 change,
@@ -344,11 +349,12 @@ fn two_copies_of_a_world_never_answer_for_each_other() {
     let im = village(0);
     let mut w = world(&im);
     let (mut a, mut b) = (im.tree.frozen(), im.tree.frozen());
+    let mut other = Vec::new();
     for k in 0..60 {
-        w.put.clear();
         w.change(&mut a);
-        w.put.clear();
+        std::mem::swap(&mut w.put, &mut other);
         w.change(&mut b);
+        std::mem::swap(&mut w.put, &mut other);
         held(&a, w.ground, &format!("copy a, {k}"));
         held(&b, w.ground, &format!("copy b, {k}"));
     }
@@ -358,7 +364,7 @@ fn two_copies_of_a_world_never_answer_for_each_other() {
 /// in its crew's hands is nowhere on the ground, and one set down is where it lies.
 #[test]
 fn a_load_leaves_the_ground_as_it_is_lifted_and_is_on_it_again_set_down() {
-    const CREW: &str = "test:crew@aa";
+    const CREW: &str = "test:crew@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let im = village(0);
     let mut w = world(&im);
     let mut tree = im.tree.frozen();
