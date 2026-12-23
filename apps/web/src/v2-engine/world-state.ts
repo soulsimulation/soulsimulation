@@ -272,11 +272,13 @@ function asDrawn(want: Record<string, boolean | number | string> | undefined, e:
 /** The one diff that brings the layer to v2's state (next in its sequence), or null when it draws it already (or has no
  *  model yet). A thing whose entity the layer does not hold is left out. `ticks`: the take tick each thing's state (and,
  *  under '', the weather) was read at; the diff carries the latest, so the layer draws a door's or lamp's change when the
- *  page's picture reaches it (light-diff-clock.ts), not seconds before the bodies around it. */
+ *  page's picture reaches it (light-diff-clock.ts), not seconds before the bodies around it. `only`: nothing but these things.
+ *  `look` (#9660): of the things and places, these alone (the rest are drawn already); the diff is the same as from all of them. */
 export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyMap<string, Record<string, boolean | number | string>>, weather: OldWeather | null, at: number,
   ticks: ReadonlyMap<string, number> = new Map(), moved: ReadonlyMap<string, Placed> = new Map(), tilted: Set<string> = new Set(),
   hidden: ReadonlyMap<string, number> = new Map(), stash: Map<string, EntityLike> = new Map(), ground?: string | null,
-  holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false): WorldDiff | null {
+  holding: ReadonlySet<string> = new Set(), handOut: Set<string> = new Set(), only?: ReadonlySet<string>, removing: (id: string, after: number) => boolean = () => false,
+  look: ReadonlySet<string> | undefined = only): WorldDiff | null {
   const m = layer?.model, seq = layer?.seq;
   if (!m || typeof seq !== 'number') return null;
   const upserts: unknown[] = [], removes: string[] = [], handed: string[] = [];
@@ -296,7 +298,8 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
     if (!e || hidden.has(id)) continue;
     if (handOut.has(id) || removing(id, seq)) stash.set(id, e); else stash.delete(id);
   }
-  for (const id of new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
+  const found = new Map<string, EntityLike>();
+  for (const id of look ? new Set([...look, ...stash.keys()]) : new Set([...things.keys(), ...moved.keys(), ...stash.keys()])) {
     if (hidden.has(id) || (only && !only.has(id))) continue;
     const back = !m.entities.has(id), e = m.entities.get(id) ?? stash.get(id), to = moved.get(id);
     if (!e) continue;
@@ -314,11 +317,18 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
       if (to.tilt) tilted.add(id);
       next = { ...next, in: { parent: 'world' }, p: [...to.p], r, ...(s !== undefined ? { s } : {}) };
     }
-    if (next === e && !back) continue;
-    upserts.push(next);
-    if (back && handOut.delete(id)) handed.push(id);
-    tick = Math.max(tick, ticks.get(id) ?? 0);
+    if (next !== e || back) found.set(id, next);
   }
+  // in the order of all things and places, also when only some were looked at
+  const put = (id: string) => {
+    const next = found.get(id);
+    if (!next) return;
+    found.delete(id); upserts.push(next);
+    if (!m.entities.has(id) && handOut.delete(id)) handed.push(id);
+    tick = Math.max(tick, ticks.get(id) ?? 0);
+  };
+  if (look && found.size > 1) for (const all of [things, moved, stash]) for (const id of all.keys()) put(id);
+  else for (const id of [...found.keys()]) put(id);
   const sky = !only && weather && !sameWeather(m.state?.weather, weather);
   if (sky) tick = Math.max(tick, ticks.get('') ?? 0);
   // #8148: the open ground's palette, once the stream has shown the ground; the layer redraws its ground when it changes
@@ -329,7 +339,6 @@ export function worldDiff(layer: LayerLike | null | undefined, things: ReadonlyM
   return { type: 'edge', kind: 'world-diff', seq: seq + 1, at, by: 'engine', ...(tick > 0 ? { tick } : {}), ...(handed.length ? { handed } : {}), diff: { upserts, removes, defs: [], tiles: [], ...(world ? { world } : {}) } };
 }
 
-const NONE: ReadonlyMap<string, never> = new Map<string, never>();
 /** The key of the open ground's palette in WorldState's ticks. */
 const GROUND = ':ground';
 
@@ -389,9 +398,13 @@ export class WorldState {
   private readonly riders = new Set<string>();
   /** The nodes with a new record since things were last placed (`place`). */
   private readonly changed = new Set<string>();
-  /** #9660: what the last look at the layer read, when it found nothing to change: null once a thing's state or place, or
-   *  whether it is in a hand, has changed. */
+  /** #9660: the layer's maps as the last look read them; null: every thing is looked at next. */
   private quiet: { entities: unknown; defs: unknown } | null = null;
+  /** The things to look at again: their state or place, or whether they are in a hand, has changed since they were looked at,
+   *  or the last look had something to say of them. */
+  private readonly again = new Set<string>();
+  /** The layer's entity of each thing with a state or a new place, as the last look read it. */
+  private readonly seen = new Map<string, EntityLike | undefined>();
 
   /** Listens to the reader worker beside the bridge (which takes its `onmessage`); returns it. */
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
@@ -427,11 +440,11 @@ export class WorldState {
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
       const s = thingState(n);
-      if (s) { this.quiet = null; this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
+      if (s) { this.again.add(n.origin); this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
       // a thing of the captured world (an old entity id, not a building's room or floor) whose place has changed
       if (!n.pos || n.origin.includes('/')) continue;
       const at = placeOf(n), was = this.first.get(n.id);
-      if (was === undefined) { this.quiet = null; this.first.set(n.id, at); this.unchecked.add(n.id); fresh.push(n.id); }
+      if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); fresh.push(n.id); }
       else if (was !== at || this.moved.has(n.origin) || this.returned.has(n.id)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
@@ -460,8 +473,8 @@ export class WorldState {
   /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
   private remove(id: string, tick: number): void {
     this.nodes.delete(id); this.changed.delete(id); this.riders.delete(id); this.carriers.delete(id);
-    const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
-    const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
+    const o = this.origins.get(id); if (o) { forgetText(o); this.again.delete(o); this.seen.delete(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
+    const was = this.captured.get(id); if (was) { this.seen.delete(was); this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
     this.leaving.delete(id); this.awaiting.delete(id);
     // as if it came now: a thing gone and back under its origin
     for (const [then, origin] of this.awaiting) if (origin === was) {
@@ -479,7 +492,7 @@ export class WorldState {
       if (!o) continue;
       if (n.gone) { this.hidden.set(o, tick); this.holding.delete(o); } // #8850: out of the world for now (take-parts.ts)
       else if (inHand(this.nodes, n.id)) { if (!this.hidden.has(o)) this.hidden.set(o, tick); this.holding.add(o); }
-      else { if (this.hidden.delete(o)) this.quiet = null; this.holding.delete(o); }
+      else { if (this.hidden.delete(o)) this.again.add(o); this.holding.delete(o); }
     }
   }
 
@@ -503,7 +516,7 @@ export class WorldState {
       const n = this.nodes.get(id);
       if (!n?.pos || (!this.returned.has(id) && !this.moved.has(o) && !this.riders.has(id) && this.first.get(id) === placeOf(n))) continue;
       const w = placedOf(this.nodes, id);
-      if (w) { this.quiet = null; this.moved.set(o, w); this.returned.delete(id); }
+      if (w) { this.again.add(o); this.moved.set(o, w); this.returned.delete(id); }
     }
     this.changed.clear();
   }
@@ -525,7 +538,7 @@ export class WorldState {
         try { was = m.worldPose!(e); } catch { continue; }
         const w = placedOf(this.nodes, id);
         if (!w || (Math.hypot(w.p[0] - was.x, w.p[1] - was.y, w.p[2] - was.z) < SAME_M && turnBetween(w.yaw, was.yaw) < SAME_RAD)) continue;
-        this.moved.set(n.origin, w); this.origins.set(id, n.origin);
+        this.again.add(n.origin); this.moved.set(n.origin, w); this.origins.set(id, n.origin);
       }
     };
     if (m.readPass) m.readPass(pass); else pass();
@@ -536,13 +549,19 @@ export class WorldState {
     this.check(layer);
     if (layer?.model && this.capturedGround === undefined) this.capturedGround = layer.fromStream ? null : layer.model.state?.ground?.palette ?? null;
     const ground = this.ground === null ? this.capturedGround : this.ground;
-    // #9660: asked five times a second, and nearly always nothing has changed since it last had nothing to say: then only the
-    // sky, the ground and what is in a hand or gone are looked at. The model's maps have a new `revision` with each edit
-    // (world-compiler ModelMap); records are never changed in place.
+    // #9660: asked five times a second, and in a crowd something has nearly always changed since the last time, but only a few
+    // things: those are looked at, and those the layer holds another record of. The model's maps have a new `revision` with
+    // each edit (world-compiler ModelMap); records are never changed in place.
     const m = layer?.model, entities = (m?.entities as { revision?: object } | undefined)?.revision, defs = (m as { defs?: { revision?: object } } | null | undefined)?.defs?.revision;
-    const q = this.quiet, still = !!q && q.entities === entities && q.defs === defs;
-    const d = worldDiff(layer, still ? NONE : this.things, this.weather, at, this.ticks, still ? NONE : this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing);
-    this.quiet = !d && m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
+    const q = this.quiet, look = q && m && q.defs === defs ? this.again : undefined;
+    if (look && q!.entities !== entities) for (const of of [this.things, this.moved]) for (const id of of.keys()) if (m!.entities.get(id) !== this.seen.get(id)) look.add(id);
+    const d = worldDiff(layer, this.things, this.weather, at, this.ticks, this.moved, this.tilted, this.hidden, this.stash, ground, this.holding, this.handOut, undefined, this.removing, look);
+    this.quiet = m && typeof layer?.seq === 'number' && entities && defs ? { entities, defs } : null;
+    if (!this.quiet) return d;
+    if (look) for (const id of look) this.seen.set(id, m!.entities.get(id));
+    else { this.seen.clear(); for (const of of [this.things, this.moved]) for (const id of of.keys()) this.seen.set(id, m!.entities.get(id)); }
+    this.again.clear();
+    for (const e of (d?.diff.upserts ?? []) as EntityLike[]) this.again.add(e.id); // the layer may not have it yet at the next look
     return d;
   }
 

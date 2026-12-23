@@ -265,6 +265,40 @@ test('a step in which nothing has changed asks the layer for next to nothing', (
     assert.ok(m.entities.size > 300 && asked < 20, `${asked} of ${m.entities.size} things`);
   } finally { setHandStep(null); }
 });
+test('a step in which one thing has changed looks at that thing and not at every other', () => {
+  const p = page(plain.first, false), from = (plain.parts[0] as Part).from, lamp = plain.first.nodes.find((n) => n.origin && !n.origin.includes('/') && /:lamp_post@/.test(n.kind))!;
+  try {
+    for (let i = 0; i < 6; i++) p.step(from);
+    const m = p.layer.model, resolved = m.resolvedDef.bind(m), was = p.world.things.size;
+    let looked = 0;
+    m.resolvedDef = (ref) => { looked++; return resolved(ref); }; // asked for each thing with a state that is looked at
+    p.world.receive({ t: 'part', p: { nodes: [{ ...lamp, fields: { 28: 0 } }], removed: [], to: from } } as never);
+    for (let i = 0; i < 3; i++) { const d = p.world.next(p.layer as never, 0); assert.equal(!!d, !i); if (d) p.layer.put(d as never, p.layer.seq); }
+    assert.equal(m.entities.get(lamp.origin!)?.state?.on, false);
+    assert.ok(was > 100 && looked < 10, `${looked} of ${was} things with a state`);
+    p.world.receive({ t: 'part', p: { nodes: [], removed: [lamp.id], to: from } } as never);
+    assert.ok(!(inside(p).world.seen as Map<string, unknown>).has(lamp.origin!), 'one that has left is forgotten');
+  } finally { setHandStep(null); }
+});
+test('one of the world’s own things: its def is made anew under its name, and a removal still in the log takes it out once it is back', () => {
+  const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, bench = own.find((n) => /:bench_seat@/.test(n.kind))!;
+  const p = page(plain.first, false), m = p.layer.model, draw = () => { const d = p.world.diff(p.layer as never, 0); if (d) p.layer.put(d as never, p.layer.seq); return d; };
+  p.world.receive({ t: 'part', p: { nodes: [{ ...lamp, fields: { 28: 0 } }], removed: [], to: 0 } } as never);
+  for (let i = 0; i < 4 && draw(); i++);
+  assert.equal(draw(), null);
+  const ref = m.entities.get(lamp.origin!)!.def, resolved = m.resolvedDef.bind(m), other = { ...resolved(ref)!, state: { lit: { type: 'bool' } } };
+  m.resolvedDef = ((r: string) => (r === ref ? other : resolved(r))) as never; m.defs.set('test-only', m.defs.values().next().value!);
+  draw();
+  assert.equal(m.entities.get(lamp.origin!)?.state?.lit, false, 'as the new def names it');
+  const who = { id: 'b.x', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null, soul: 'soul-1' }, tell = (nodes: object[]) => p.world.receive({ t: 'part', p: { nodes, removed: [], to: 0 } } as never);
+  p.world.removing = (id) => id === bench.origin;
+  tell([who, { ...bench, parent: 'b.x', slot: 5, pos: [0, 0, 0] }]); draw();
+  assert.ok(!m.entities.has(bench.origin!));
+  tell([bench]); for (let i = 0; i < 4 && draw(); i++);
+  assert.ok(m.entities.has(bench.origin!));
+  m.delete(bench.origin!); draw();
+  assert.ok(m.entities.has(bench.origin!), 'drawn again');
+});
 test('what is remembered grows with the things there are, not with time', () => {
   const long = stretch(town, SOULS, 90, 7), p = page(long.first, false), from = (long.parts[0] as Part).from, sizes: number[] = [];
   try {
@@ -275,6 +309,7 @@ test('what is remembered grows with the things there are, not with time', () => 
       for (let i = 0; i < 5; i++) p.step(from + Math.max(0, k - 1) * S + i * 0.2 * S);
       const { kinds, world } = inside(p), nodes = p.kinds.seen.size;
       assert.ok((world.changed as Set<string>).size <= nodes, 'nor what has yet to be placed');
+      for (const name of ['again', 'seen']) assert.ok((world[name] as Set<string>).size <= p.world.things.size + p.world.moved.size, name);
       for (const name of ['due', 'settled', 'loose', 'children', 'order', 'unnamed']) assert.ok((kinds[name]?.size ?? 0) <= nodes, `${name}: ${kinds[name]?.size} for ${nodes} nodes`);
       const kids = [...(kinds.children as Map<string, Set<string>>).values()].reduce((n, c) => n + c.size, 0), framed = [...p.kinds.seen.values()].filter((n) => n.parent != null).length;
       sizes.push(kinds.order!.size - nodes, kids - framed);
