@@ -27,8 +27,70 @@ fn comes_down(c: &Case, load: &str, secs: u64) {
             return;
         }
         let place = (parent == Some(c.w.ground), slot, at);
+        if Instant::now() >= end {
+            mark(c, &format!("LATE the load stays up: {place:?}"));
+            let more = Instant::now();
+            while more.elapsed() < Duration::from_secs(100) {
+                let (parent, slot, at) = where_is(&c.w, c.nodes[load]);
+                if (parent, slot) == (Some(c.w.ground), None) {
+                    mark(c, &format!("DOWN after {:?} more at {at:?}", more.elapsed()));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            mark(c, "END of the longer look");
+            dump(c);
+        }
         assert!(Instant::now() < end, "the load stays up: {place:?}");
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn mark(c: &Case, what: &str) {
+    let now = answers::now();
+    let at: Vec<_> = match what.contains("the load") || what.starts_with("DOWN") {
+        true => (0..3).map(|i| last_row(&c.w, body_of(&c.w, c.w.souls[i])).map(|v| (v.x / 1000, v.y / 1000, v.z / 1000))).collect(),
+        false => Vec::new(),
+    };
+    eprintln!("L20MARK real {now} bodies(mm) {at:?} {what}");
+}
+
+/// The world's whole log in words, for the trial only.
+fn dump(c: &Case) {
+    use replica::effects::{Body, Change};
+    use replica::world_model::show;
+    let cut = |s: String| s.chars().take(700).collect::<String>();
+    let names: BTreeMap<Id, &String> = c.nodes.iter().map(|(n, i)| (*i, n)).collect();
+    for (i, s) in c.w.souls.iter().enumerate() {
+        eprintln!("L20DUMP soul {i} {} body {}", show(*s), show(body_of(&c.w, *s)));
+    }
+    eprintln!("L20DUMP crate {} ground {} named {}", show(c.nodes["crate"]), show(c.w.ground), names.len());
+    for r in sim::log::recover(&std::fs::read(c.w.dir.join("log")).unwrap()).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            let (tick, inputs) = sim::recorder::read(&r).unwrap();
+            eprintln!("L20DUMP IN tick {tick} {}", cut(format!("{inputs:?}")));
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).unwrap();
+        for e in p.effects.iter() {
+            let v = &e.envelope;
+            let mut said = Vec::new();
+            match &e.body {
+                Body::Changes(cs) => for ch in cs {
+                    match &ch.change {
+                        Change::Motion(_) => said.push("motion".to_owned()),
+                        Change::Create { node, kind, .. } => said.push(format!("create {} {}", show(*node), kind.as_str())),
+                        Change::Set { node, field, to, .. } => said.push(format!("set {} f{field} = {}", show(*node), cut(format!("{to:?}")))),
+                        other => said.push(cut(format!("{other:?}"))),
+                    }
+                },
+                other => said.push(cut(format!("{other:?}"))),
+            }
+            if said.iter().all(|s| s == "motion") && e.events.is_none() { continue; }
+            let events: Vec<_> = e.events.iter().flatten().map(|v| format!("{} {}", v.name.as_str(), cut(format!("{:?}", v.fields)))).collect();
+            if said.len() > 40 { continue; }
+            eprintln!("L20DUMP EF {} at {} node {} by {:?} cause {:?} | {} | {}", v.sequence, v.at, show(v.node), v.actor, v.cause, said.join("; "), events.join("; "));
+        }
     }
 }
 
@@ -359,12 +421,16 @@ fn i9586_both_holders_leaving_at_once_on_clear_ground_set_the_load_down() {
 fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
     let (mut c, crew, aside) = both_wait_to_leave("both-leave-restart");
     let asked = [0, 1].map(|hand: usize| c.hands[hand].last.clone());
+    mark(&c, "both wait, restart");
     c.restart();
+    mark(&c, "restarted");
     for hand in [0, 1] {
         c.hands[hand].send_bytes(asked[hand].clone());
     }
+    mark(&c, "asked again");
     // A restarted world may find the load a place beside the body first, there where it is sent: then it need not go.
     let went = c.aim(2, aside);
+    mark(&c, &format!("the third went: {went:?}"));
     assert!(
         went.kind == 1 || went.why.contains("goal-unreachable"),
         "it goes, or the load lies there: {went:?}"
@@ -372,4 +438,5 @@ fn i9586_a_load_both_holders_wait_to_leave_comes_down_after_a_restart_too() {
     comes_down(&c, "crate", 20);
     both_left(&mut c);
     left_and_down(&c, crew, "crate");
+    dump(&c);
 }
