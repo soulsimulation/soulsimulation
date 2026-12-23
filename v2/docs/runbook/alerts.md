@@ -34,7 +34,8 @@ fix.**
   (`watch-state-<run id>`: world ids, check names and counters, nothing secret; what it knows of saved copies is in one
   sealed part, `sealed`, which opens only with the look's token, for the state needs no names of those). With no state
   (the first run, or an evicted cache) it does what a first run does: it tells what is in trouble now and only learns the
-  counters. After a change of the look's token it does so for the saved copies.
+  counters. After a change of the look's token it does so for the saved copies, and a setting that was gone
+  already is not told again: run `--copies` ([below](#what-is-trouble)) once after such a change.
 
   **How late a message can be:** GitHub keeps the schedule about twice a day, so a timer on the world machine asks for
   each run ([the beat](#the-beat)): trouble that lasts is told within about six minutes. While that timer is stopped
@@ -107,19 +108,20 @@ once more. (Only the listing has been run so far, not the delete.)
 
 **Where these four are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
 which is the channel while no Discord channel is set, says only `<world>: its saved copies need a look, since <when>` (for
-a machine's message `the worlds on <machine>: their saved copies need a look`, for the directory's own files `the directory:
-its saved copies need a look`) and later `its saved copies are in order
-again`: once for all four together, so neither the words nor their number say which. "Since" is the run that told it, not
-when the trouble began, for the four differ in that. To read what is wrong, run this on the machine, as `souls` or root. It
-reads the files the look reads, opens no port, writes nothing and wakes no world:
+a machine's message `half or more of the worlds on <machine>: their saved copies need a look`, for the directory's own
+files `the directory: its saved copies need a look`) and later `its saved copies are in order again`: once for all four
+together, so neither the words nor their number say which. While a machine's line stands none of its worlds is said to be
+in order, for it may be among those meant. "Since" is the run that told it, not when the trouble began, for the four
+differ in that. To read what is wrong, run this on the machine, as `souls` or root. It reads the files the look reads,
+opens no port, writes nothing and wakes no world:
 
 ```text
 node /usr/local/lib/souls/watch/watch/watch.mjs --copies
 ```
 
-It prints one line for each trouble of an awake world and of the directory, also one younger than 15 minutes (`- <world>: backup: its history is
-behind, for 1 h 5 min`), and last how many worlds it asked. `no bucket is set` can be a choice: one look does not know
-whether there was one before.
+It prints one line for each trouble of an awake world and of the directory, also one younger than 15 minutes
+(`- <world>: backup: its history is behind, for 1 h 5 min`), and last how many worlds it asked. `no bucket is set` can be
+a choice: one look does not know whether there was one before.
 
 **The directory's own files** (accounts, pairings, the world list) are told in the same way (#9853), each by itself:
 

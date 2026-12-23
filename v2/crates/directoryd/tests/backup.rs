@@ -606,7 +606,9 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
             now += 1;
             let pass = shipper.due(&|| now * S);
             let lines = said.lines(&pass);
-            let told = lines.iter().filter(|l| l.contains("is not the one put here"));
+            let told = lines
+                .iter()
+                .filter(|l| l.contains("is not the one put here"));
             assert_eq!(told.count(), pass.other.len(), "{lines:?}");
             found.extend(pass.other.iter().map(|n| (n.clone(), now)));
         }
@@ -628,7 +630,11 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
     another_ships(&shipper.bucket.inner, b"from before");
     let file = dir.join("w1/facts.json");
     assert_eq!(until(&mut shipper, 1_200), none);
-    assert_eq!(shipper.bucket.asked(), 2, "one answered as failed, one taken");
+    assert_eq!(
+        shipper.bucket.asked(),
+        2,
+        "one answered as failed, one taken"
+    );
     shipper.bucket.left.lock().unwrap().0 = 1;
     std::fs::write(&file, "two").unwrap();
     assert_eq!(until(&mut shipper, 1_800), none);
@@ -652,7 +658,11 @@ fn a_shipper_alone_on_its_bucket_tells_each_copy_that_is_not_its_own() {
     assert_eq!(until(&mut shipper, 3_600).0.len(), 1, "before a write too");
     assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"four");
     // One that somebody took away is not there either.
-    shipper.bucket.inner.delete("store/worlds/w1/facts").unwrap();
+    shipper
+        .bucket
+        .inner
+        .delete("store/worlds/w1/facts")
+        .unwrap();
     let (found, stands) = until(&mut shipper, 4_200);
     assert_eq!(found.len(), 1);
     assert_eq!(stands, [(OTHER, 4_200 - at)], "since the first");

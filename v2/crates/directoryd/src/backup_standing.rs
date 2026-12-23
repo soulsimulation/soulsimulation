@@ -182,6 +182,9 @@ mod tests {
         });
         assert!(copies.join().is_err());
         let text = held(&stands).text(unix_us());
-        assert!(text.contains(r#""state":"stopped","last_pass_s":"#), "{text}");
+        assert!(
+            text.contains(r#""state":"stopped","last_pass_s":"#),
+            "{text}"
+        );
     }
 }

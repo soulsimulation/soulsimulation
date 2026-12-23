@@ -332,25 +332,29 @@ export function transitions(prev, seen, instances, now) {
   return { down, up, checks };
 }
 
-/** Whose saved copies a check is about (#9769, #9853), or null for any other check. */
+/** Whose saved copies a check is about (#9769, #9853), or null for any other check. One for a machine is told, and ends, by
+ *  half of its worlds (copies()), so its words say no more. */
+const MOST = 'half or more of the worlds on ';
 const copiesOf = (name) => {
   const m = /^(?:backup|claim|archive|backup setting)(?:s on (.+)| of (?:(world .+ on .+)|(the directory) on .+))$/.exec(name);
-  return m && (m[2] ?? m[3] ?? `the worlds on ${m[1]}`);
+  return m && (m[2] ?? m[3] ?? `${MOST}${m[1]}`);
 };
 
 /** The lines of transitions(`before`) for a public sink. What is wrong with a world's copies off the machine, or the directory's, is for the
  *  owner alone, so anyone else reads that they need a look, since the run that told it, and later that they are in order:
- *  once for all the checks of one world, for how many there are would say which. Every other line stays as it is. */
+ *  once for all the checks of one world, for how many there are would say which. While its machine's line stands no world
+ *  of it is said to be in order: it may be among those. Every other line stays as it is. */
 export function publicLines({ down, up, checks }, before, t) {
   const of = (list) => new Set(list.map(copiesOf)), was = of(Object.keys(before)), still = of(Object.keys(checks)), once = new Set();
+  const ended = { has: (whose) => still.has(whose) || still.has(MOST + whose.split(' on ').at(-1)) };
   const lines = (list, told, say) => list.flatMap((x) => {
     const whose = copiesOf(x.name);
     if (!whose) return [x.line];
     if (told.has(whose) || once.has(whose)) return [];
     once.add(whose);
-    return [`- ${whose}: ${whose.startsWith('the worlds ') ? 'their' : 'its'} saved copies ${say(x)}`];
+    return [`- ${whose}: ${whose.startsWith(MOST) ? 'their' : 'its'} saved copies ${say(x)}`];
   });
-  return { down: lines(down, was, () => `need a look, since ${when(t)}`), up: lines(up, still, (x) => (x.gone ? 'are no longer watched here' : 'are in order again')) };
+  return { down: lines(down, was, () => `need a look, since ${when(t)}`), up: lines(up, ended, (x) => (x.gone ? 'are no longer watched here' : 'are in order again')) };
 }
 
 // Between runs the state needs no names of the checks of saved copies: what it knows of them lies in `sealed`, readable only
@@ -370,7 +374,10 @@ export function sealState(state, key) {
   const { behind, buckets, ...open } = state, iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv);
   const text = Buffer.from(JSON.stringify({ checks: split(state.checks, true), behind, buckets }));
   const body = Buffer.concat([c.update(Buffer.concat([text, Buffer.alloc(SEALED_BYTES - (text.length % SEALED_BYTES), ' ')])), c.final()]);
-  const sent = state.last.sent.map((m) => m.split('\n').filter((l) => !/^- (?:backup|claim|archive)/.test(l)).join('\n'));
+  const sent = state.last.sent.flatMap((m) => {
+    const all = m.split('\n'), left = all.filter((l) => !/^- (?:backup|claim|archive)/.test(l));
+    return left.length === 1 && all.length > 1 ? [] : [left.join('\n')];
+  });
   return { ...open, checks: split(state.checks, false), last: { ...state.last, seen: split(state.last.seen, false), sent }, sealed: Buffer.concat([iv, c.getAuthTag(), body]).toString('base64') };
 }
 
@@ -406,8 +413,9 @@ export function standing(kept) {
       log: of(starting(l) ? silent : age(l) > KEPT_MS && 'its log is behind', starting(l) ? null : age(l), l?.state === 'current' && !(age(l) > SHIPPED_MS)),
       history: of(starting(a) ? silent : a?.state === 'behind' && 'its history is behind', starting(a) ? null : age(a), a?.state === 'current'),
       stream: of(s?.state === 'degraded' && "its public stream's copy is behind", age(s), s?.state === 'current'),
-      // It looks at every store once a second. When it hangs or has ended, all its other words are old ones.
-      pass: of(pass > KEPT_MS && 'its backup has stopped looking at its stores', pass, pass != null && pass <= SHIPPED_MS),
+      // It looks at every store once a second. When it hangs or has ended, all its other words are old ones. One that has
+      // just started counts from its start, before it has looked once: that is not seen well.
+      pass: of(pass > KEPT_MS && 'its backup has stopped looking at its stores', pass, b?.state !== 'starting' && pass != null && pass <= SHIPPED_MS),
     },
     claim: {
       claim: of(b?.state === 'claim-taken' && 'taken', Infinity, b?.state === 'current'),
