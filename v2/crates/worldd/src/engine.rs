@@ -16967,6 +16967,7 @@ mod apart_tests {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // The times are printed, never judged.
 mod resting_tests {
     //! #9440: the resting geometry given at a lift, a seating and a set-down is what it was when each call copied the
     //! whole world and parsed every kind's entry.
@@ -17111,6 +17112,20 @@ mod resting_tests {
         let thing = given[0].envelope.node;
         apply(&mut tree, &header, given);
         assert_eq!(alike(&e, &tree, "as recorded"), 0);
+        // What a lift, a seating or a set-down asks of a world whose things all have theirs.
+        let took = |ask: &dyn Fn() -> R<Vec<Effect>>| {
+            let mut t: Vec<_> = (0..15)
+                .map(|_| {
+                    let clock = std::time::Instant::now();
+                    assert!(ask().is_ok());
+                    clock.elapsed()
+                })
+                .collect();
+            t.sort();
+            format!("median {:?}, most {:?}", t[7], t[14])
+        };
+        println!("before: {}", took(&|| as_before(&e, &tree, 7)));
+        println!("now: {}", took(&|| e.resting(&tree, 7, false)));
         let kind = tree.node(tree.handle(thing).unwrap()).unwrap();
         let kind = kind.kind().clone();
         let ground = im.nodes["ground"];

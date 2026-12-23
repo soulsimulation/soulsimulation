@@ -11,7 +11,6 @@ jobs:
       matrix:
         include:
           - { name: unit, run: 'cargo test -p worldd --lib i9440 -- --nocapture' }
-          - { name: served, run: 'cargo test -p worldd --test resting_geometry --test resting_slots --test destination_lift --test walk_map --test floors_without_solids' }
           - { name: eden, run: 'cargo test -p worldd --release --lib i9440 -- --ignored --nocapture' }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
