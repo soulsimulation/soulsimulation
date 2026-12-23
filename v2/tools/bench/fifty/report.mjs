@@ -60,7 +60,7 @@ export function summary({ arm, options, plan, window: [from, to], collectedAt, p
     stream: h1 && h0 ? { named: h1.stream_named.count - h0.stream_named.count, over250Ms: h1.stream_named.over_250_ms - h0.stream_named.over_250_ms, over500Ms: h1.stream_named.over_500_ms - h0.stream_named.over_500_ms, behindMs: spread(healths.map((s) => s.h.stream_behind_ms)), viewers } : null,
     memory: h1 ? { inUseMb: [h0, h1].map((h) => round(h.memory.in_use_bytes / 1048576)), inUseMostMb: round(Math.max(...healths.map((s) => s.h.memory.in_use_bytes)) / 1048576), heldMostMb: round(Math.max(...healths.map((s) => s.h.memory.held_bytes)) / 1048576) } : null,
     // the sync answers' kept reads of records, and about how many bytes they take (#8109); absent in an older engine
-    syncReads: h1?.syncs?.reads ?? null,
+    syncReads: h1?.sync?.reads ?? null,
     programs: perProgram, threads,
     clients: { cores: spread(clientCores, 3), coresSum: round(sum(num(clientCores)), 2), mb: spread(clientMb), mbSum: sum(clientMb), bytesIn: spread(souls.map((s) => s.bytes)), beatLateMs: spread(souls.map((s) => s.status?.beatLateMs)),
       worstMs: spread(souls.map((s) => Math.max(0, ...Object.values(s.status?.busy?.sections ?? {}).map((x) => x.worstMs)))), wholeSyncMs: spread(souls.flatMap((s) => (s.status?.syncs ?? []).map((x) => x.ms))), compares: spread(souls.map((s) => sync(s, 'compares'))), repaired: spread(souls.map((s) => sync(s, 'repaired'))), applied: spread(souls.map((s) => sync(s, 'applied'))),
