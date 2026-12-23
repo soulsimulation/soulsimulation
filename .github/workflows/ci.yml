@@ -47,17 +47,30 @@ jobs:
         run: |
           export V2_BIN="$PWD/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/kit/lib"
           node trial/tools/release/probe/undo-sky.mjs --checkout engine --dir engine/.local/undo
-  lint:
+  words:
     if: github.ref == 'refs/heads/trial/undo-sky'
-    name: undo clippy
+    name: undo first time, with the kinds' words
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 5067198aa618e15e11148b53d327392474125803, persist-credentials: false }
-      - name: Clippy
+        with: { path: engine, ref: 26f6c493823fc539ad237db40027d47e80b2e32f, fetch-depth: 50, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The tests, a control, the quick check
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
-          cargo clippy --locked --keep-going -p replica -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Compiling\|Checking\|Download' | tail -60
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
+          bad=0
+          run() { cargo test --locked "$@" > "$RUNNER_TEMP/out" 2>&1; }
+          says() { grep -E '^test .*(FAILED|i9804|a4_)|^test result|^error|panicked|left:|right:' "$RUNNER_TEMP/out" > "$RUNNER_TEMP/says" || true; cut -c1-260 "$RUNNER_TEMP/says"; }
+          echo "THE CODE: with the change"
+          run -p replica --lib || bad=1; says
+          run -p sim --lib -- edit:: || bad=1; says
+          echo "THE CODE: without the kinds' words"
+          sed -i 's/ | F_KIND_WORDS => / => /' crates/replica/src/edit/claims.rs; git diff --stat
+          if run -p sim --lib -- i9804; then echo "it passes without them"; bad=1; fi; says
+          git checkout -q -- .
+          V2_QUICK_BASE=HEAD~3 bash tools/ci.sh quick > "$RUNNER_TEMP/quick" 2>&1 || bad=1; grep -v 'Compiling\|Checking\|Download' "$RUNNER_TEMP/quick" > "$RUNNER_TEMP/q" || true; tail -25 "$RUNNER_TEMP/q"
+          exit $bad
