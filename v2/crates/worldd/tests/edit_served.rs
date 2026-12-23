@@ -1946,11 +1946,12 @@ async fn row14_what_is_put_in_a_closed_chest_stays_out_of_the_public_event_index
 
 /// #8862: the creator is told of an edit in a closed chest, on its own signed-in connection, while the world keeps it
 /// for undo, with what the undo took back; another creator and a Soul are refused, a connection that signs in as nobody
-/// is given no answer, and the question leaves nothing behind: the world's version, the public index and the whole
-/// public history stay as they were without it.
+/// is given no answer, and the question leaves nothing behind: no entry of the world's log is any question's, and the
+/// public index and the whole public history stay as they were without it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_edit_is_told_to_its_creator_alone() {
     use replica::edit::kept::{Did, Edit, State};
+    use replica::effects::Cause;
     let d = scratch("own-edits");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -2013,10 +2014,12 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
     let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, placed)).await;
     assert_eq!(got.kind, 1, "a chest on the ground: {got:?}");
     let chest = got.names[&1];
+    let mut edits_wrote = got.entries;
     let placed = op(&mug, chest, in_the_slot);
     let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, placed)).await;
     assert_eq!(got.kind, 1, "a mug in the chest: {got:?}");
     let hidden = got.names[&1];
+    edits_wrote.extend(&got.entries);
 
     let ask = |actor: Actor, sequence: u64| {
         asked_intent(&w, actor, sequence, got.version, &Asked::Kept(None))
@@ -2106,7 +2109,25 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
         "the receipt says which edit"
     );
     assert_eq!((now[0].by, now[0].turned_by), (Some(c), Some(c)));
-    assert_eq!(answer.version, undone.version, "a question writes nothing");
+    // No question wrote anything, those refused included. The world writes entries of its own meanwhile (its light, its
+    // weather), so its version may have moved on: up to the last answer, the entries written by another than the world,
+    // or caused by an intent, are those the three edits' receipts name, and no other.
+    edits_wrote.extend(&undone.entries);
+    let mut written: Vec<_> = logged(&w).into_iter().flat_map(|p| p.effects).collect();
+    written.retain(|e| e.envelope.sequence < answer.version);
+    let sequences = written.iter().map(|e| e.envelope.sequence);
+    assert!(
+        sequences.eq(0..answer.version),
+        "the log holds every entry up to the answer"
+    );
+    written.retain(|e| {
+        e.envelope.actor != Actor::World || matches!(e.envelope.cause, Cause::Intent(_))
+    });
+    let sequences: Vec<u64> = written.iter().map(|e| e.envelope.sequence).collect();
+    assert_eq!(
+        sequences, edits_wrote,
+        "a question writes nothing: {written:?}"
+    );
 
     // The public history, once the last edit's row is there: no word of the mug in any file it serves.
     let gone = Op::Remove {
