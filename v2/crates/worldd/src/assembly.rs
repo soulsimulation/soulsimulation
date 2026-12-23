@@ -82,7 +82,9 @@
 //!   raises it straight up to the slot's height, then slides it level to the slot along its track, over the top of
 //!   what it will rest on. If that load sweep is blocked, one alternative first leg aligns the node's position and
 //!   turn to the slot's lengthwise line at its current longitudinal position while raising it. An admitted original
-//!   feed keeps its complete plan; no alternative is tried for a reach, support or carrier-walk refusal. Both legs are swept at the part's own height against the ground's fixed geometry and
+//!   feed keeps its complete plan; no alternative is tried for a reach, support or carrier-walk refusal. A part that
+//!   goes in lower than its carriers hold it takes the same two legs in the other order where every check of them
+//!   passes so: slid at the height they carry it at, then lowered ([`lowered_last`]). Both legs are swept at the part's own height against the ground's fixed geometry and
 //!   every other part seated in the bay, each by its kind's bounds (a beam, too low to be cut out of a walker's ground,
 //!   is still met: `crate::engine`, `sim::activity::carry::node_way`; touching the top of a bearer is not meeting
 //!   it), so a fed part passes through nothing. A carrier behind the part walks beside it as on any set-in. A carrier whose hold the slide takes out of
@@ -276,6 +278,8 @@ pub struct Setting {
     /// A fed set-in's turn ([`Feed`]): the node raised to here, at this time, before it slides to `end`. None for a
     /// straight set-in.
     pub via: Option<((Vec3, Quat), Micros)>,
+    /// Whether a fed set-in slides first, to `via`, and is lowered from there to `end` ([`Fed::lowers`]).
+    lowers: bool,
     /// A turn of the track before `via`, and when the node is there (#8511): the third leg of a part's way out of its
     /// place ([`Assembly::withdraw`]), which runs this track backwards. None for every set-in.
     pub(crate) pre: Option<((Vec3, Quat), Micros)>,
@@ -284,7 +288,8 @@ pub struct Setting {
     /// #9131: the members apart from the crew who take hold on a fed set-in's way ([`Fed::takes`]): each one's grip
     /// in the node's frame, when it takes it and when it lets go again, if it does.
     pub taken: Vec<(Id, Vec3, Micros, Option<Micros>)>,
-    /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]).
+    /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]), on the way back the walks
+    /// back beside it ([`Assembly::slides_back`]).
     walked: bool,
     /// The steps off the part's line of those who let go ([`STEP_ASIDE`], [`Assembly::asides`]).
     asides: Vec<Aside>,
@@ -2517,6 +2522,7 @@ impl Setting {
             end,
             span,
             via: None,
+            lowers: false,
             pre: None,
             fed: Vec::new(),
             taken: Vec::new(),
@@ -2893,6 +2899,8 @@ pub struct Fed {
     pub via: (Vec3, Quat),
     pub rise: Micros,
     pub slide: Micros,
+    /// Whether the slide comes first, to `via`, and `rise` is the lowering after it ([`lowered_last`]).
+    pub lowers: bool,
     pub walks: Vec<Walk>,
     pub lets: Vec<(Id, Micros)>,
     /// #9131: each member apart from the crew who takes hold on the way: the grip it takes (the node's frame, µm),
@@ -3108,19 +3116,9 @@ fn fed_stating<T>(
         // A clear line alone does not keep a hand on the load: the walker arrives
         // early while the slide may also turn. Judge the exact controller steps
         // before admitting either leg, including the ticks after arrival.
-        let mut track = sim::controller::Track {
-            link: None,
-            line: vec![walk.to],
-            speed: walk.speed,
-            to: c.body, // Position preview never uses the landing surface.
-            arrive: None,
-            hold: false,
-        };
-        let mut feet = vec![c.feet];
-        for j in 1..=n {
-            let next = track.step_position(feet[feet.len() - 1], tick)?;
-            out_of_reach(&[Carrier { feet: next, ..*c }], at(j)?)?;
-            feet.push(next);
+        let feet = steps_of(&walk, n)?;
+        for (j, feet) in (0..=n).zip(&feet).skip(1) {
+            out_of_reach(&[Carrier { feet: *feet, ..*c }], at(j)?)?;
         }
         walks.push(walk);
         walked.push((c.body, feet));
@@ -3186,10 +3184,91 @@ fn fed_stating<T>(
         via,
         rise,
         slide,
+        lowers: false,
         walks,
         lets,
         takes,
         asides,
+    })
+}
+
+/// Where the controller's own steps have walk `w`'s body as it sets off and at each of the `n` ticks after.
+fn steps_of(w: &Walk, n: i64) -> R<Vec<Vec3>> {
+    let mut track = sim::controller::Track {
+        link: None,
+        line: vec![w.to],
+        speed: w.speed,
+        to: w.body, // Position preview never uses the landing surface.
+        arrive: None,
+        hold: false,
+    };
+    let mut feet = vec![w.from];
+    for _ in 0..n {
+        let next = track.step_position(feet[feet.len() - 1], sim::activity::carry::HOIST_TICK)?;
+        feet.push(next);
+    }
+    Ok(feet)
+}
+
+/// An admitted feed's other order, for a part that goes in lower than its carriers hold it: slid level at the height
+/// they carry it at, then lowered straight down into its place, so nobody walks bent over a part held low. The same
+/// ways, walks and checks as [`fed`]: each leg is swept (`feed.clear`) and each carrier, where it stands or walked
+/// beside the part (`feed.walk`), reaches its hold at every tick of both legs. Refused where one does not, nobody
+/// letting go on this order: the part then goes in as it was admitted, lowered first.
+fn lowered_last<T>(
+    t: &T,
+    carriers: &[Carrier],
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    feed: &Feed<T>,
+) -> R<Fed> {
+    let via = (Vec3::new(to.0.x, from.0.y, to.0.z), to.1);
+    (feed.clear)(t, from, via)?;
+    (feed.clear)(t, via, to)?;
+    let tick = sim::activity::carry::HOIST_TICK;
+    let slide = set_in_time(dist(from.0, via.0));
+    let lower = set_in_time(dist(via.0, to.0));
+    let (n, last) = (slide / tick, (slide + lower) / tick);
+    let node = |k: i64| match k <= n {
+        true => between(from, via, (0, slide), k * tick),
+        false => between(via, to, (0, lower), (k - n) * tick),
+    };
+    let holds = |c: &Carrier, feet: &[Vec3]| -> R<()> {
+        for k in 0..=last {
+            let feet = feet[usize::try_from(k).unwrap_or(0).min(feet.len() - 1)];
+            out_of_reach(&[Carrier { feet, ..*c }], node(k)?)?;
+        }
+        Ok(())
+    };
+    let mut walks = Vec::new();
+    for c in carriers {
+        if holds(c, &[c.feet]).is_ok() {
+            continue;
+        }
+        let by = Vec3::new(via.0.x - from.0.x, 0, via.0.z - from.0.z);
+        let beside = Vec3::new(c.feet.x + by.x, c.feet.y, c.feet.z + by.z);
+        if !(feed.walk)(t, c.body, c.feet, beside) {
+            let why = format!("{} cannot walk beside it at that height", show(c.body));
+            return Err(way_blocked(None, why).refusal);
+        }
+        let walk = Walk {
+            body: c.body,
+            from: c.feet,
+            to: beside,
+            speed: pace(c.feet, beside, slide),
+        };
+        holds(c, &steps_of(&walk, n)?)?;
+        walks.push(walk);
+    }
+    Ok(Fed {
+        via,
+        rise: lower,
+        slide,
+        lowers: true,
+        walks,
+        lets: Vec::new(),
+        takes: Vec::new(),
+        asides: Vec::new(),
     })
 }
 
@@ -5130,6 +5209,10 @@ impl Assembly {
             (Err(mut r), Some(feed)) => {
                 match fed_stating(&*tree, carriers, from, end, feed, &mut unfed) {
                     Ok(f) => {
+                        let f = match end.0.y < from.0.y {
+                            true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
+                            false => f,
+                        };
                         let w = f.walks.clone();
                         feeding = Some(f);
                         w
@@ -5695,7 +5778,12 @@ impl Assembly {
                 w.speed = pace(w.from, w.to, span);
             }
         }
-        let via = feeding.as_ref().map(|f| (f.via, now + f.rise));
+        // When a fed part slides: once it is raised to its place's height, or at once, to be lowered after.
+        let slid = now + feeding.as_ref().map_or(0, |f| if f.lowers { 0 } else { f.rise });
+        let via = feeding.as_ref().map(|f| match f.lowers {
+            true => (f.via, slid + f.slide),
+            false => (f.via, slid),
+        });
         // #8511: a planned track's turns, each leg at a set-in's pace. Its crew stands: a walk found since (a
         // carrier stepped to its place or clear of the part) is not timed to a track of several legs, so it is refused.
         let (via, pre, span) = match planned {
@@ -5721,12 +5809,12 @@ impl Assembly {
         };
         let lets = feeding
             .as_ref()
-            .map(|f| f.lets.iter().map(|(b, t)| (*b, now + f.rise + t)).collect())
+            .map(|f| f.lets.iter().map(|(b, t)| (*b, slid + t)).collect())
             .unwrap_or_default();
         let taken = feeding
             .as_ref()
             .map(|f| {
-                let at = |t: Micros| now + f.rise + t;
+                let at = |t: Micros| slid + t;
                 f.takes
                     .iter()
                     .map(|(b, g, t, u)| (*b, *g, at(*t), u.map(at)))
@@ -5734,9 +5822,9 @@ impl Assembly {
             })
             .unwrap_or_default();
         // A fed part's walkers set off when its slide does ([`Assembly::slides`]), not while it is raised.
-        let (now_walks, walked) = match &feeding {
-            Some(f) if f.rise > 0 => (Vec::new(), false),
-            _ => (walks.clone(), true),
+        let (now_walks, walked) = match slid > now {
+            true => (Vec::new(), false),
+            false => (walks.clone(), true),
         };
         let asides = feeding
             .as_ref()
@@ -5744,7 +5832,7 @@ impl Assembly {
                 f.asides
                     .iter()
                     .map(|(w, t)| {
-                        let at = now + f.rise + t;
+                        let at = slid + t;
                         let far = i128::from(dist(w.from, w.to));
                         let takes = far * 1_000_000 / i128::from(w.speed.max(1));
                         Aside {
@@ -5763,6 +5851,7 @@ impl Assembly {
             Setting {
                 walks: walks.clone(),
                 via,
+                lowers: feeding.as_ref().is_some_and(|f| f.lowers),
                 pre,
                 fed: lets,
                 taken,
@@ -6067,7 +6156,32 @@ impl Assembly {
         let (s, end, _, _) = self.returning.get(&activity)?;
         let (_, tm) = s.via?;
         // The way back replays the way in: at `now` it is where the way in was at `s.t0 + (end - now)`.
-        Some((s.t0 + (end - now) - tm).max(0))
+        let replay = s.t0 + (end - now);
+        Some(match s.lowers {
+            true => (replay.min(tm) - s.t0).max(0),
+            false => (replay - tm).max(0),
+        })
+    }
+
+    /// Whether crew `activity`'s part, on its way back, is still to be raised out of the height it was lowered to
+    /// before it slides: those who walked beside it stand by it until then ([`Assembly::slides_back`]).
+    pub(crate) fn raised_first(&self, activity: Id) -> bool {
+        self.returning.get(&activity).is_some_and(|r| !r.0.walked)
+    }
+
+    /// The walks back beside parts lowered after their slide whose slide back starts by `now`, each once: the
+    /// caller's to start, by crew, on the ground given.
+    pub(crate) fn slides_back(&mut self, now: Micros) -> Vec<(Id, Id, Vec<Walk>)> {
+        self.returning
+            .iter_mut()
+            .filter(|(_, (s, end, ..))| {
+                !s.walked && s.via.is_none_or(|(_, tm)| s.t0 + (*end - now) <= tm)
+            })
+            .map(|(a, (s, ..))| {
+                s.walked = true;
+                (*a, s.ground, s.walks.clone())
+            })
+            .collect()
     }
 
     /// A straight put interrupted short of its seat has less walk left
@@ -6490,6 +6604,8 @@ impl Assembly {
             Some(_) => (at.min(s.due) - s.t0).max(0),
             None => set_in_time(dist(here.0, s.start.0)),
         };
+        // One stopped on its way down is raised again before anybody walks back beside it.
+        s.walked = !(s.lowers && s.via.is_some_and(|(_, tm)| at.min(s.due) > tm));
         let effects = self.hand_off(
             tree,
             now,
@@ -8852,6 +8968,123 @@ mod tests {
             assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
             assert_eq!(asm.returning[&key].1, due + 50_000);
             assert_eq!(asm.tracks(next)[0].node, p);
+        }
+    }
+
+    /// #6499: a part that goes in lower than its two carriers hold it is slid at the height they carry it at, both
+    /// walking beside it, and lowered once it is over its place. Where a check of that order says no, there is none, and
+    /// the feed it was admitted with stands.
+    #[test]
+    fn i6499_a_part_that_goes_in_low_is_carried_high_and_lowered_last() {
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let c = |n, z: i64| Carrier {
+            hands: None,
+            body: id(n),
+            feet: Vec3::new(2_200_000, 0, z),
+            reach: 2_060_000,
+            grip: Vec3::new(0, 0, z.signum() * 732_000),
+        };
+        let from = (Vec3::new(2_200_000, HEIGHT, 0), Quat::IDENTITY);
+        let to = (Vec3::new(0, 551_000, 0), Quat::IDENTITY);
+        let crew = [c(1, 1_082_000), c(2, -1_082_000)];
+        let clear = |_: &(), _: (Vec3, Quat), _: (Vec3, Quat)| Ok(());
+        let feed = Feed {
+            load: None,
+            most: 2_829_000,
+            half_length: 914_000,
+            place: 1_082_000,
+            clear: &clear,
+            straight: &clear,
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears: &|_, _| false,
+            walk: &|_, _, _, _| true,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
+            reads: &|_| UNREAD,
+        };
+        let low = fed(&(), &crew, from, to, &feed).expect("fed");
+        assert_eq!((low.via.0.y, low.lowers), (551_000, false));
+        let f = lowered_last(&(), &crew, from, to, &feed).expect("the other order");
+        assert_eq!(f.via, (Vec3::new(0, HEIGHT, 0), Quat::IDENTITY));
+        assert!(f.lowers && f.lets.is_empty() && f.asides.is_empty());
+        // The same slide, the same lowering, the same walks: only their order differs.
+        assert_eq!((f.rise, f.slide), (low.rise, low.slide));
+        assert_eq!(f.walks, low.walks);
+        assert_eq!(f.walks.len(), 2);
+        // Nobody may walk there, or the lowering meets something, or a carrier could not hold it so high: none.
+        let shut = Feed {
+            walk: &|_, _, _, _| false,
+            ..Feed { ..feed }
+        };
+        assert!(lowered_last(&(), &crew, from, to, &shut).is_err());
+        let blocked = |_: &(), a: (Vec3, Quat), b: (Vec3, Quat)| match a.0.y > b.0.y && b.0.x == 0 {
+            true => Err(refusal(WAY_BLOCKED, "a rail")),
+            false => Ok(()),
+        };
+        let over = Feed {
+            clear: &blocked,
+            ..Feed { ..feed }
+        };
+        let r = lowered_last(&(), &crew, from, to, &over).expect_err("a rail over its place");
+        assert_eq!(r.name, WAY_BLOCKED);
+        let short = crew.map(|c| Carrier {
+            reach: 900_000,
+            ..c
+        });
+        assert!(lowered_last(&(), &short, from, to, &feed).is_err());
+    }
+
+    /// #6499: stopped on its way down, such a part is raised again first, its walkers standing by it, and they set off
+    /// once, as its slide back starts, with all the slide's time; stopped while it slides, they turn back at once.
+    #[test]
+    fn i6499_a_part_stopped_on_its_way_down_is_raised_before_its_walkers_walk_back() {
+        for (into, first) in [(9_000_000, true), (5_000_000, false)] {
+            let mut world = PutWorld::new();
+            world.put(1_960_000, [980_000, 980_000]).unwrap();
+            let (key, front) = (world.crew, world.bodies[0]);
+            let asm = &mut world.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            let point = |y, x| (Vec3::new(x, y, 0), Quat::IDENTITY);
+            s.start = point(HEIGHT, 2_000_000);
+            s.end = point(551_000, 0);
+            s.t0 = 1_000_000;
+            let slid = s.t0 + 8_000_000;
+            s.due = slid + 2_000_000;
+            s.via = Some((point(HEIGHT, 0), slid));
+            s.lowers = true;
+            s.walks = vec![Walk {
+                body: front,
+                from: Vec3::new(3_000_000, 0, 0),
+                to: Vec3::new(1_000_000, 0, 0),
+                speed: 400_000,
+            }];
+            let at = s.t0 + into;
+            let here = s.on(at);
+            assert_eq!(here.0.y < HEIGHT, first, "{here:?}");
+            s.checked = (at, here);
+            asm.stop(&mut world.tree, at, key, s).unwrap();
+            let end = asm.returning[&key].1;
+            assert_eq!(end, at + into);
+            assert_eq!(asm.raised_first(key), first);
+            // How much of the slide there is to walk back.
+            assert_eq!(asm.slide_back(key, at), Some(into.min(8_000_000)));
+            if !first {
+                assert!(asm.slides_back(at).is_empty());
+                continue;
+            }
+            // Its second on the way down is the second it is raised in.
+            let up = at + 1_000_000;
+            assert!(asm.slides_back(up - 50_000).is_empty());
+            assert!(asm.tracks(up - 50_000)[0].node.0.y < HEIGHT);
+            assert_eq!(asm.tracks(up)[0].node, point(HEIGHT, 0));
+            let back = asm.slides_back(up);
+            assert_eq!(back.len(), 1);
+            assert_eq!((back[0].0, back[0].2[0].body), (key, front));
+            assert_eq!(asm.slide_back(key, up), Some(8_000_000));
+            assert!(asm.slides_back(up + 50_000).is_empty());
+            assert!(!asm.raised_first(key));
         }
     }
 
