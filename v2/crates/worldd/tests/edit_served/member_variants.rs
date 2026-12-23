@@ -19,7 +19,7 @@ use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::F_LOAD;
 use std::collections::BTreeSet;
 use worldd::assembly::in_slot;
-use worldd::steps::F_MEMBER_ACTIVITY;
+use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 const DECK: (&str, &str, usize) = (
     "construction/deck_single",
