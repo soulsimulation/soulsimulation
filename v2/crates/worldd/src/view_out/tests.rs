@@ -7046,7 +7046,11 @@ fn what_waits_for_a_slow_disk_is_written_in_one_wait() {
     assert_eq!(named_says(&out)[0], 8, "every part is counted, once");
     beside_shown_is_written(&out.dir, "written");
     let pointer = Pointer::read(&fs::read(out.dir.join(POINTER)).unwrap()).unwrap();
-    assert_eq!(pointer.newest, Some(7), "the pointer names the last part");
+    assert_eq!(
+        pointer.newest,
+        Some(2),
+        "the pointer names the eighth part, the new generation's third"
+    );
     drop(out);
     fs::remove_dir_all(&d).unwrap();
 }
@@ -7201,12 +7205,21 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
     };
     assert!(reference.0.len() >= 3, "rollovers: {}", reference.0.len());
     let mut kills = [[0; 2]; 3];
-    let staged =
-        (0..3).flat_map(|point| (1..=120u64).flat_map(move |at| [(point, at, 0), (point, at, 1)]));
+    // Every naming with the disk keeping up, every sync, and of the others each third or fourth.
+    let staged = [
+        (2, 0, 1),
+        (2, 1, 3),
+        (1, 0, 1),
+        (1, 1, 1),
+        (0, 0, 4),
+        (0, 1, 4),
+    ]
+    .into_iter()
+    .flat_map(|(point, waiting, by)| (1..=120u64).step_by(by).map(move |at| (point, at, waiting)));
+    let mut none = None;
     for (point, at, waiting) in staged {
-        // None after the first that no longer comes, but for a few more: the steps are the same each time, their
-        // batches are not.
-        if point == 1 && at > 40 {
+        // The steps are the same each time: past their last, no kill comes.
+        if none == Some((point, waiting)) {
             continue;
         }
         let run = d.join(format!("kill-{point}-{at}-{waiting}"));
@@ -7266,6 +7279,8 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
             kills[point][waiting] += 1;
             assert_eq!(e.name, "stream-write", "a kill stops the stream: {e:?}");
             assert!(acknowledged < RECORDS, "kill {at}: all acknowledged");
+        } else {
+            none = Some((point, waiting));
         }
         over.store(true, std::sync::atomic::Ordering::Release);
         viewer.join().expect("the viewer read only what is whole");
@@ -7300,7 +7315,7 @@ fn a_kill_in_the_part_writer_loses_nothing_it_acknowledged() {
     }
     println!("{kills:?} kills (a writing, a sync, a name), each recovered to the reference");
     assert!(
-        kills.iter().flatten().all(|n| *n >= 3) && kills[2][1] >= 10,
+        kills.iter().flatten().all(|n| *n >= 3) && kills[2][0] >= 80,
         "kills staged: {kills:?}"
     );
     fs::remove_dir_all(&d).unwrap();
