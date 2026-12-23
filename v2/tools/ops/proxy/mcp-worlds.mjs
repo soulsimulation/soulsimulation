@@ -11,6 +11,11 @@
 //
 // The connector reads its file once at start: a world placed later is reached after the connector's next start (each
 // release restarts it).
+//
+// While the record cannot be read (cut, empty, missing), the list this wrote last stays and the connector starts with it,
+// said on stderr: one damaged file is no reason to close the connector for every world. That list may be as old as the
+// connector's start before, as a running connector's always is, and is as safe: a world archived since has its gateway
+// stopped, so it is refused there. With no list to keep, or an empty one, the start fails, as it always did.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { isMain } from '../is-main.mjs';
 import { dialOf, machinesOrProblem } from '../../origin/world-routes.mjs';
@@ -21,7 +26,7 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
  *  says its gateway is dialled: 127.0.0.1 for a world here, as before the machines list; its machine's listed address
  *  for a world on another listed machine. `machines` is readMachines' value (null: no list). */
 export function connectorWorlds(routes, machines = null) {
-  if (routes?.schema !== 'souls/world-routes/1' || !routes.worlds || Array.isArray(routes.worlds)) throw Error('world-routing-unconfigured');
+  if (routes?.schema !== 'souls/world-routes/1' || !routes.worlds || typeof routes.worlds !== 'object' || Array.isArray(routes.worlds)) throw Error('world-routing-unconfigured');
   const out = {};
   for (const [slug, w] of Object.entries(routes.worlds).sort(([a], [b]) => a.localeCompare(b))) {
     if (!SLUG.test(slug) || w?.archived) continue;
@@ -31,6 +36,14 @@ export function connectorWorlds(routes, machines = null) {
   return out;
 }
 
+/** How many worlds the list at `file` names, 0 when it is not a list this wrote. */
+function kept(file) {
+  try {
+    const was = JSON.parse(readFileSync(file, 'utf8')), rows = was && typeof was === 'object' && !Array.isArray(was) ? Object.entries(was) : [];
+    return rows.every(([slug, to]) => SLUG.test(slug) && /^ws:\/\/[^/]+\/v2\/ws$/.test(to)) ? rows.length : 0;
+  } catch { return 0; }
+}
+
 if (isMain(import.meta.url)) {
   const [from, to] = process.argv.slice(2);
   if (!from || !to) { console.error('usage: mcp-worlds.mjs <placement worlds.json> <connector worlds.json>'); process.exit(2); }
@@ -38,7 +51,12 @@ if (isMain(import.meta.url)) {
   // are written as before, and a world that names a machine is left out until the list is fixed.
   const { machines, problem } = machinesOrProblem();
   if (problem) console.error(`mcp-worlds: machines-unconfigured: the machines list is refused (${problem}): worlds that name a machine are left out`);
-  const worlds = connectorWorlds(JSON.parse(readFileSync(from, 'utf8')), machines);
+  let worlds;
+  try { worlds = connectorWorlds(JSON.parse(readFileSync(from, 'utf8')), machines); } catch (error) {
+    const n = kept(to), why = `the worlds' table cannot be read (${error.code ?? (error instanceof SyntaxError ? 'not JSON' : error.message)})`;
+    console.error(n ? `mcp-worlds: ${why}: the last list stays, ${n} world${n === 1 ? '' : 's'}; restart the connector once the table is mended` : `mcp-worlds: ${why}, and there is no list to keep`);
+    process.exit(n ? 0 : 1);
+  }
   writeFileSync(`${to}.new`, `${JSON.stringify(worlds, null, 2)}\n`, { mode: 0o600 });
   renameSync(`${to}.new`, to);
   console.log(`mcp-worlds: ${Object.keys(worlds).length} worlds: ${Object.keys(worlds).join(' ')}`);
