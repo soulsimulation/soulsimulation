@@ -376,6 +376,8 @@ step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 10
 step driver-loads node --test tools/driver/loads.test.mjs
 # Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
 step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
+# Fifty Soul clients' bench (#8108): the scripted mind's day is the same for the same seed, and its report counts right.
+step fifty-clients node --test tools/bench/fifty/fifty.test.mjs
 # The crowd gate's nightly check (#8114): a run that is not whole, or worse than the recorded limits, fails.
 step crowd-gate-check node --test tools/bench/crowd-gate/check.test.mjs
 }
