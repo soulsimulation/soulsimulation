@@ -54,6 +54,10 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
     // ceramic, #9607
+    ceramic: {
+      of: ['eden-ceramic'],
+      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8d9290', rough: 0.45, metal: 0.9 }],
+    },
 
     // plants, #9941
 

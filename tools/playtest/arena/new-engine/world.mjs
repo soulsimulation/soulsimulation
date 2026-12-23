@@ -75,14 +75,14 @@ export function stockFor(template, checkout = REPO_ROOT) {
 }
 
 const portFree = (port) => new Promise((ok) => { const s = createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
-/** A page port whose next three (directory, gateway, origin) are free too, from `from` upward. */
-export async function freePorts(from = 7400 + Math.floor(Math.random() * 400) * 4, tries = 50) {
+/** A page port whose next three (directory, gateway, origin) are free too, from `from` upward; with `count` 5, the drawn page's of a copy as well. */
+export async function freePorts(from = 7400 + Math.floor(Math.random() * 400) * 4, tries = 50, count = 4) {
   for (let p = from, i = 0; i < tries && p <= 65532; i++, p += 4) {
     let all = true;
-    for (let k = 0; k < 4 && all; k++) all = await portFree(p + k);
+    for (let k = 0; k < count && all; k++) all = await portFree(p + k);
     if (all) return p;
   }
-  throw new Error(`no four free ports from ${from}`);
+  throw new Error(`no ${count} free ports from ${from}`);
 }
 
 /** The addresses run.sh gives its programs for page port `port` (run.sh's header). */

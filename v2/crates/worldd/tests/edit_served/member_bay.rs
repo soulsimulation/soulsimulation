@@ -30,7 +30,6 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
         13,
         24,
-        Some(["floater", "medium", "large", "medium"]),
         true,
     );
 }
@@ -40,14 +39,14 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
 #[test]
 #[ignore = "nightly: a whole joined build (#8145)"]
 fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
-    run_build(
+    run_build_as(
         "visitors",
         "construction/deck_single",
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
-        13,
-        24,
+        (13, 24),
         Some(["usual", "wide-floater", "wide", "wide-floater"]),
         false,
+        Duration::ZERO,
     );
 }
 
@@ -249,17 +248,35 @@ pub(super) fn proposal(
 }
 
 pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) {
-    run_build(tag, file, hash, n, joints, None, false);
+    run_build(tag, file, hash, n, joints, false);
 }
 
-fn run_build(
+fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
+    run_build_joined(tag, file, hash, (n, joints), handoff, Duration::ZERO);
+}
+
+/// [`run_build`], the others joining `late` after the first (#10038).
+pub(super) fn run_build_joined(
     tag: &str,
     file: &str,
     hash: &str,
-    n: usize,
-    joints: usize,
+    (n, joints): (usize, usize),
+    handoff: bool,
+    late: Duration,
+) {
+    let crew = handoff.then_some(["floater", "medium", "large", "medium"]);
+    run_build_as(tag, file, hash, (n, joints), crew, handoff, late);
+}
+
+/// [`run_build_joined`] by a `crew` of these bodies: one of the presets each, or "usual" for the usual one.
+fn run_build_as(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
     crew: Option<[&'static str; 4]>,
     handoff: bool,
+    late: Duration,
 ) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -429,7 +446,10 @@ fn run_build(
     assert_eq!(got.kind, 1, "{got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
-    for h in &mut hands {
+    for (i, h) in hands.iter_mut().enumerate() {
+        if i == 1 && !late.is_zero() {
+            pass(&w, late);
+        }
         h.send("activity:join", parent, BTreeMap::new());
     }
     let mut receipts = BTreeMap::new();

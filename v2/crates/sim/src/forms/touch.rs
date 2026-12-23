@@ -357,6 +357,13 @@ impl Touch {
             Effect::Link { ty, .. } | Effect::Unlink { ty, .. } => {
                 self.writes.insert(Part::Link(ty.clone()));
             }
+            // #9211: the tie, and the fields of its own the thing clears with it.
+            Effect::Tie { ty, clears, .. } => {
+                self.writes.insert(Part::Link(ty.clone()));
+                for (n, _) in clears {
+                    self.writes.insert(field(*n)?);
+                }
+            }
             // In the actor's hands, where it stands, or later: nothing of the thing now.
             Effect::Make { .. }
             | Effect::RemoveHeld { .. }
@@ -461,5 +468,66 @@ impl Touch {
                 && self.writes.iter().any(|w| {
                     (walker.needs.contains(w) || walker.writes.contains(w)) && !both_fit(w)
                 }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+    use replica::rules::json::parse;
+
+    /// #9214: a body walks to one place of a thing for an act that needs another of its places empty. An act that takes
+    /// either would make the walk end wrong, from wherever it is done; one that takes a third, or the same place of
+    /// another thing, would not, nor would it for a walker whose act needs no other place.
+    #[test]
+    fn an_act_that_takes_a_place_the_walker_needs_empty_spoils_its_walk() {
+        let id = |n| Id::new(Scope([0x92; 16]), n).expect("an id");
+        let (here, there) = (id(1), id(2));
+        let entry = parse(
+            r#"{"kind": "test:bench", "slots": {"left": {"most": 1}, "right": {"most": 1}, "end": {"most": 1}},
+                "forms": {
+                  "alone": {"needs": [{"need": "slot_free", "slot": "left"}, {"need": "slot_free", "slot": "right"}]},
+                  "join": {"needs": [{"need": "slot_free", "slot": "left"}]}}}"#,
+        )
+        .expect("the entry");
+        let args = Args::new();
+        let sits = |form: &str, node: Id, slot: u64, on: Option<Id>| {
+            let act = Act {
+                node,
+                entry: &entry,
+                form,
+                args: &args,
+            };
+            let sit = Step::Sit {
+                slot,
+                lie: false,
+                stand: false,
+                on,
+            };
+            Touch::of(&act, &[sit], &[]).expect("told from the entry")
+        };
+        let (alone, join) = (sits("alone", here, 1, None), sits("join", here, 1, None));
+        let (walk, full) = ([(here, 1)], BTreeSet::new());
+        for (slot, wrong) in [(1, true), (2, true), (3, false)] {
+            let by_it = sits("join", here, slot, None);
+            assert_eq!(
+                by_it.spoils(here, &alone, here, &walk, &full),
+                wrong,
+                "{slot}"
+            );
+            let from_afar = sits("join", there, slot, Some(here));
+            assert_eq!(
+                from_afar.spoils(there, &alone, here, &walk, &full),
+                wrong,
+                "{slot}"
+            );
+            let elsewhere = sits("join", there, slot, None);
+            assert!(
+                !elsewhere.spoils(there, &alone, here, &walk, &full),
+                "{slot}"
+            );
+        }
+        assert!(!sits("join", here, 2, None).spoils(here, &join, here, &walk, &full));
     }
 }

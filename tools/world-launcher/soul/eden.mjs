@@ -3193,6 +3193,7 @@ const REASONS = Object.freeze([
   'motion_unsaid',
   'needs_souls',
   'none_selected',
+  'tied_to_itself',
   'bad_input',
 ]);
 const MAX_HANDS = 8;
@@ -3218,6 +3219,9 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
                 
                                                                                                                      
                
+                                                                                                                     
+                                                     
+                
                                                                                                                        
                                                                      
            
@@ -3281,9 +3285,11 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
                                                                                                                                  
                      
                
+                                                                             
+                 
                                                                                                                                         
                                                                                                                  
-                                                                                                                          
+                                                                                                                                             
                                                                               
                                                               
                                                                                                                          
@@ -3301,6 +3307,9 @@ const PUSHED                                   = Object.freeze({ pushed_by_one: 
                     
                 
                                    
+                                    
+                                                                                                                      
+                                                                      
                                     
                                     
                                         
@@ -3341,7 +3350,7 @@ function seesAudience(sees         , audience          )          {
                      
                                     
                                                                                                                                   
-                                                                                                    
+                                                                                                                   
 
                                                                                                
 
@@ -3573,9 +3582,8 @@ function decide(input       )          {
     if ((m.need === 'linked' || m.need === 'unlinked') && typeof m.link === 'string') {
       const def = has(entry.links, m.link) ? entry.links [m.link] : undefined;
       if (!def || !sees(def.audience)) return true;
-      const list = self.links?.[m.link];
-      const ends = Array.isArray(list) ? list : [];
-      return (m.end === 'actor' ? ends.includes(state.actor) : ends.length > 0) === (m.need === 'linked');
+      const ends = countedEnds(self, m);
+      return ends === null || (m.end === 'actor' ? ends.includes(state.actor) : ends.length > 0) === (m.need === 'linked');
     }
     return true;
   });
@@ -3666,8 +3674,9 @@ function decide(input       )          {
     if ((m.need === 'linked' || m.need === 'unlinked') && typeof m.link === 'string') {
       const def = has(entry.links, m.link) ? entry.links [m.link] : undefined;
       if (!def || !sees(def.audience)) return false;
-      const list = self.links?.[m.link];
-      const ends = Array.isArray(list) ? list : [];
+      const ends = countedEnds(self, m);
+      // Another thing's ties are not this thing's forms' to make or take down.
+      if (ends === null || m.side === 'other') return false;
       const mine = m.end === 'actor';
       const now = mine ? Number(ends.includes(state.actor)) : ends.length;
       let left = now;
@@ -4138,19 +4147,23 @@ function decide(input       )          {
     },
   };
 
-  // A field of the place this thing stands in, read through its link to the place (from "place", most 1), never from
-  // the tree: a parent means lifetime and frame only (Engine v2 T2). The field is the place kind's, read by its number
-  // and seen only by that field's audience. Nothing this kind does changes the place, so a refusal names no fix.
+  // A field of the place this thing stands in, or of the thing it is tied to, read through its link to it (from "place"
+  // or "thing", most 1), never from the tree: a parent means lifetime and frame only (Engine v2 T2). Of a link from a
+  // thing only the tie this thing made itself is read, never one another made to it (#9211). The field is the other
+  // kind's, read by its number and seen only by that field's audience. Nothing this kind does changes the other, so a
+  // refusal names no fix.
   function placeState(n      , i        )          {
     const type = n.link ?? '';
     const ldef = has(entry .links, type) ? entry .links [type] : undefined;
     if (!ldef) return { ok: false, no: bad(i, 'no_such_link', { link: type }) };
     if (!sees(ldef.audience)) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, read } };
-    const ends = self .links?.[type];
-    const count = Array.isArray(ends) ? ends.length : 0;
+    const side = ldef.from === 'thing' ? 'own' : undefined;
+    const ends = endsBy(self , type, side);
+    if (ends === null) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, side, read } };
+    const count = ends.length;
     read.push([`${act.this}/link/${ldef.n}`, count]);
     if (!count) return { ok: false, no: { verdict: 'no', reason: 'not_linked', need: i, detail: { link: type, count }, fix: null, read } };
-    return otherField(n, i, String(ends [0]));
+    return otherField(n, i, String(ends[0]));
   }
 
   // A field of the thing a `thing` argument names: the dose's mug, the toast's skewer. It is read through that thing's
@@ -4265,20 +4278,22 @@ function decide(input       )          {
     const def = has(entry .links, type) ? entry .links [type] : undefined;
     if (!def) return { ok: false, no: bad(i, 'no_such_link', { link: type }) };
     if (!sees(def.audience)) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, read } };
-    const list = self .links?.[type];
-    const count = Array.isArray(list) ? list.length : 0;
+    const list = countedEnds(self , n);
+    if (list === null) return { ok: 'unknown', unknown: { verdict: 'unknown', need: i, node: act.this, link: type, side: n.side, read } };
+    const count = list.length;
     read.push([`${act.this}/link/${def.n}`, count]);
     const change = wantLinked ? 'link' : 'unlink';
     if (n.end === 'actor') {
       // Whether the actor is one of the ends (only its author takes a note down; a Soul signs a line once).
-      if ((Array.isArray(list) && list.includes(state.actor)) === wantLinked) return { ok: true };
+      if (list.includes(state.actor) === wantLinked) return { ok: true };
       // Not on it: linking is a fix only while the link has room; another's place is not this actor's to free.
       const fix = !wantLinked || count < def.most ? formFix((e) => e.change === change && e.link === type) : null;
       return { ok: false, no: { verdict: 'no', reason: wantLinked ? 'not_linked' : 'already_linked', need: i, detail: { link: type, count }, fix, read } };
     }
     if (count > 0 === wantLinked) return { ok: true };
-    const fix = formFix(wantLinked ? (e) => e.change === change && e.link === type : unlinkLeaves(type, count, 0));
-    return { ok: false, no: { verdict: 'no', reason: wantLinked ? 'not_linked' : 'already_linked', need: i, detail: { link: type, count }, fix, read } };
+    // A tie another thing made is that thing's to take down, and one it has not made is its own to make.
+    const fix = n.side === 'other' ? null : formFix(wantLinked ? (e) => e.change === change && e.link === type : unlinkLeaves(type, count, 0));
+    return { ok: false, no: { verdict: 'no', reason: wantLinked ? 'not_linked' : 'already_linked', need: i, detail: { link: type, ...(n.side === undefined ? {} : { side: n.side }), count }, fix, read } };
   }
 
   let unknown                 = null;
@@ -4297,7 +4312,52 @@ function decide(input       )          {
     if (out.ok === 'unknown' && !unknown) unknown = out.unknown;
   }
   if (noneSelected !== null && !unknown) return { verdict: 'no', reason: 'none_selected', need: -1, detail: { node: act.this, arg: noneSelected }, fix: null, read };
-  return unknown ?? { verdict: 'yes', read };
+  return tieRefused(nodes, kinds, act.this, form, args, bad, read) ?? unknown ?? { verdict: 'yes', read };
+}
+
+/** The argument whose thing a `link` effect ties this thing to (`"from": {"arg": <name>}`, #9211); null for any other. */
+function tiesTo(e        )                {
+  const from = e?.change === 'link' && e.from && typeof e.from === 'object' ? (e.from                     ).arg : null;
+  return typeof from === 'string' ? from : null;
+}
+
+/** Why the thing an argument names cannot be what form `form` ties `self` to: it is `self`, or it is no thing (a body, a
+ *  place). One the input does not hold, or whose kind it does not, is left to the world. */
+function tieRefused(nodes                      , kinds                       , self        , form      , args                         ,
+  bad                                                                          , read        )                 {
+  for (const e of Array.isArray(form.effects) ? form.effects : []) {
+    const arg = tiesTo(e);
+    const to = arg !== null && has(args, arg) ? args[arg] : null;
+    if (typeof to !== 'string') continue;
+    if (to === self) return { verdict: 'no', reason: 'tied_to_itself', need: -1, detail: { link: e.link ?? null, arg }, fix: null, read };
+    const node = has(nodes, to) ? nodes[to] : undefined;
+    const kind = node?.kind && has(kinds, node.kind) ? kinds[node.kind] : undefined;
+    if (node?.hands || (kind?.owner !== undefined && kind.owner !== 'thing')) return bad(-1, 'not_a_thing', { arg });
+  }
+  return null;
+}
+
+/** The ends of link `m.link` on `node` a `linked` or `unlinked` need counts: every one, or with `side` those of the ties the
+ *  node made itself (`own`) or of those others made to it (`other`). See `endsBy`. */
+function countedEnds(node      , m      )                   {
+  return endsBy(node, m.link ?? '', m.side);
+}
+
+/** The ends of link `type` on `node`, those of `side` alone by its `owned`. Null when who made them is not in the input. */
+function endsBy(node      , type        , side         )                   {
+  const all = node.links?.[type];
+  if (!Array.isArray(all) || !all.length) return [];
+  if (side === undefined) return all;
+  const own = node.owned?.[type];
+  if (!Array.isArray(own)) return null;
+  if (side === 'own') return own;
+  // Two things may each be tied to the other: one end for each tie this node did not make.
+  const left = [...own];
+  return all.filter((end) => {
+    const at = left.indexOf(end);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
 }
 
 // timed:begin. A value that changes with time (SA-F5a, #2845), shared with Engine v2 F5 (#2770).
@@ -4748,7 +4808,7 @@ function measure(kinds                       , nodes                      , self
   if (!whole(want) || want < 0) return { bad: 'not_whole_number', detail: { amount: e.amount ?? null } };
   return { field, intoField, from, into, fromDef, intoDef, there, has: held, room, moved: Math.min(want, Math.max(0, there - floor)), asked: want, scale, rate };
 }
-return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, valueAt, crossing, heldAsAsked, hasField, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
+return { NEEDS, REASONS, MAX_HANDS, MAX_SIBLINGS, CARRIED, PUSHED, seesAudience, decide, tiesTo, valueAt, crossing, heldAsAsked, hasField, WHO, chosenSlots, HERE_REACH_MM, selectThing, whoMay, FINER, scaleOf, measure };
 })();
 // </inline rules.ts>
 // <inline can-i.mjs> generated by inline.mjs: edit can-i.mjs, not this block
@@ -5660,7 +5720,7 @@ return { SHOOT_KINDS, SHOOT_USAGE, NO_BROWSER, parseShootArgs, findPlaywright, h
 // every fetch this client makes goes through the proxy its environment names (HTTPS_PROXY, NO_PROXY), as worldFetch does
 const fetch = soulNet.netFetch;
 
-const VERSION = "2.36.25";
+const VERSION = "2.36.26";
 // #1936: every request this client makes says which client it is
 const CLIENT = { "x-soul-client": VERSION };
 const STATE = ".eden-agent.json";
