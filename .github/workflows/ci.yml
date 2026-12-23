@@ -16,11 +16,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Build three
+      - name: Build five
         shell: bash
         run: |
           set -eo pipefail
-          cat .github/trial/cost.rs >> v2/crates/sim/src/walk/town_local_tests.rs
           G=v2/crates/sim/src/ground; mkdir /tmp/g; cp $G/open.rs $G/mod.rs /tmp/g/
           cat > /tmp/mut.py <<'P'
           import sys
@@ -28,7 +27,7 @@ jobs:
               s = open(p).read(); assert s.count(a) == 1, (s.count(a), a); open(p, "w").write(s.replace(a, b))
           g = "v2/crates/sim/src/ground/"
           if sys.argv[1] == "child":
-              one(g + "open.rs", "as_it_was.insert(k);", "as_it_was.remove(&k);")
+              one(g + "open.rs", "kids.contains(k) && !as_it_was.contains(k) || reread", "kids.contains(k) || reread")
           elif sys.argv[1] == "neighbours":
               one(g + "open.rs", "changed_bbs.extend(one(&was, &is));", "let _ = one(&was, &is);")
               one(g + "open.rs", "changed_bbs.extend(one(&is, &was));", "let _ = one(&is, &was);")
@@ -37,21 +36,23 @@ jobs:
               one(g + "mod.rs", "(Some((_, edges)), _) => edges(c),", "(Some((_, edges)), None) => edges(c),")
               one(g + "mod.rs", "(None, Some(lifted)) =>", "(_, Some(lifted)) =>")
           P
-          for e in mine window main; do
+          for e in mine child neighbours window main; do
             cp /tmp/g/open.rs /tmp/g/mod.rs $G/
             if [ $e = main ]; then git checkout -q 2c134c297ffd075a7d61440012b1a97902438dd9 -- $G/open.rs $G/mod.rs; elif [ $e != mine ]; then python3 /tmp/mut.py $e; fi
             (cd v2 && cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1)
             cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1 | sed 's#^#v2/#;s#^v2//#/#')" /tmp/bin-$e
           done
           sha256sum /tmp/bin-*
-          [ "$(sha256sum /tmp/bin-* | cut -d' ' -f1 | sort -u | wc -l)" = 3 ]
-      - name: An edit beside ground cover in Eden, three times over
+          [ "$(sha256sum /tmp/bin-* | cut -d' ' -f1 | sort -u | wc -l)" = 5 ]
+      - name: The new test (only `mine` may pass)
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
-          set -eo pipefail
-          corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1
-          export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json; cd v2/crates/sim; nproc
-          for n in 1 2 3; do for e in main mine window; do
-            /tmp/bin-$e --ignored trial_cost --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || { tail -20 /tmp/r.txt; exit 1; }
-            grep -a 'COST' /tmp/r.txt | sed "s/^.*COST/ARM $e $n/"
-          done; done
+          cd v2/crates/sim; code=0
+          for e in mine child neighbours window main; do
+            if /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
+            grep -q 'running 1 test' /tmp/r.txt || got=not-run
+            echo "ARM $e $got"; grep -aE 'panicked' -A1 /tmp/r.txt | cut -c1-300 || true
+            if [ $e = mine ]; then want=pass; else want=fail; fi
+            [ $got = $want ] || code=1
+          done; exit $code
