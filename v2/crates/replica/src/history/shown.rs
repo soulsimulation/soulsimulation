@@ -24,6 +24,8 @@
 //!   first, so the thing is taken from its holder or moved from it, and is in the copy once.
 //! - **A link owned by a thing in flight that the copy shows where it was**, lost when its other end went inside and
 //!   came out meanwhile, is made again when its owner lands or comes back.
+//! - **A link that a thing in flight carries to a thing gone inside meanwhile** ends when the first lands or comes back,
+//!   and is made again when the other comes out (#3915).
 //!
 //! Cost: for an entry of things in the open, a walk up to the root for each node it names. The whole world is kept
 //! beside the public's copy, so that a thing taken out is known; a world with no closed kind keeps none.

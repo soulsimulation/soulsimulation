@@ -133,6 +133,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    A leave is told only when the copy has the place it goes to, and a link only when the copy has its ends. A thing
    whose leave was not told is shown where it was until it lands; if the copy has its holder in flight then, that
    flight is put back first; a link such a thing owns, lost meanwhile, is made again when it lands (#8954).
+   A link that a thing in flight carries to a thing gone inside meanwhile ends when the first lands (#3915).
    With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
