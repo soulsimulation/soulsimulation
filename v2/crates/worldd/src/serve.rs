@@ -9232,7 +9232,10 @@ mod tests {
         let order = || copier.lock().order.iter().cloned().collect::<Vec<_>>();
         hand("bundles/2/200-a", Some(b"made"));
         hand("bundles/2/200-gone", None);
-        hand("bundles/2/index", Some(&index(&[(200, "bundles/2/200-old")])));
+        hand(
+            "bundles/2/index",
+            Some(&index(&[(200, "bundles/2/200-old")])),
+        );
         hand("bundles/2/index", Some(&index(&[])));
         assert_eq!(
             order(),
@@ -9241,7 +9244,10 @@ mod tests {
         hand("bundles/2/260-b", Some(b"made"));
         hand(
             "bundles/2/index",
-            Some(&index(&[(200, "bundles/2/200-a"), (260, "bundles/2/260-b")])),
+            Some(&index(&[
+                (200, "bundles/2/200-a"),
+                (260, "bundles/2/260-b"),
+            ])),
         );
         let waiting = [
             "bundles/2/200-a",
@@ -9257,7 +9263,10 @@ mod tests {
         hand("bundles/2/200-c", Some(b"made"));
         hand(
             "bundles/2/index",
-            Some(&index(&[(200, "bundles/2/200-c"), (260, "bundles/2/260-b")])),
+            Some(&index(&[
+                (200, "bundles/2/200-c"),
+                (260, "bundles/2/260-b"),
+            ])),
         );
         assert_eq!(
             order(),
@@ -9272,7 +9281,10 @@ mod tests {
         hand("bundles/2/200-d", Some(b"made"));
         hand(
             "bundles/2/index",
-            Some(&index(&[(200, "bundles/2/200-c"), (260, "bundles/2/260-b")])),
+            Some(&index(&[
+                (200, "bundles/2/200-c"),
+                (260, "bundles/2/260-b"),
+            ])),
         );
         assert!(order().contains(&"bundles/2/200-d".to_owned()));
         let _ = std::fs::remove_dir_all(&dir);
