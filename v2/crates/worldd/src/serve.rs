@@ -4254,7 +4254,8 @@ fn archive_parts(
             feed.cut
         );
     }
-    if a.shelf.found > 0 {
+    // Said also when none was found: a store whose list gives no MD5 is seen by it (#10008).
+    if a.shelf.found + a.shelf.writes.bundles > 0 {
         let _ = writeln!(
             std::io::stdout(),
             "archive: {} minutes of the public history made again are in the store as made, {} were sent",
@@ -4334,8 +4335,8 @@ fn archive_parts(
                 return Ok(());
             }
         }
-        // A bundle was written, so its day's index names it at once. One made again at a start is not written, and the
-        // index the store has names it already (#10008).
+        // A bundle was written, so its day's index names it at once. One made again at a start that the store has is not
+        // written: the index there names it already, or the next one published does (#10008).
         if feed.place.ended == 0 && a.shelf.writes.bundles != indexed {
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
