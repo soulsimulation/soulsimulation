@@ -505,8 +505,9 @@ export type SampledHuman = {
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`).
-   *  `begun`: how long ago the first of that hand's reaches in a row began, where it is on a later one. */
-  reaches?: { [hand in 'left' | 'right']?: { at: [number, number, number]; age: number; begun?: number } };
+   *  `begun`: how long ago the first of that hand's reaches in a row began, where it is on a later one. `gave`: how long ago the other
+   *  hand set out after it, if it did. */
+  reaches?: { [hand in 'left' | 'right']?: { at: [number, number, number]; age: number; begun?: number; gave?: number } };
   /** #9788: what this body goes down for: the hand, where its thing is from the body at the world's moment (m ahead, to its right, up),
    *  how long ago that was, how long it has to go down, how much of that it stands, and how long after the moment it leaves, once it does (s). */
   lows?: readonly { hand: 'left' | 'right'; f: number; lat: number; up: number; t: number; has: number; stood: number; off?: number }[];
@@ -627,7 +628,7 @@ const REACH_LEAN = 0.12, REACH_LEAN_MAX = 50 * Math.PI / 180;
 export const REACH_LEAN_OUT = 0.5;
 /** #8856: a reach a standing body has left: where to, with which hand, where (x, z) and which way the body stood then, how long
  *  ago, and how long it had run (s; absent: not known). `moved`: that hand's reach goes on, to another place. */
-export type ReachLeft = { at: readonly [number, number, number]; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number; age: number; ran?: number; moved?: true };
+export type ReachLeft = { at: readonly [number, number, number]; hand: 'left' | 'right'; from: readonly [number, number]; yaw: number; age: number; ran?: number; moved?: true; sits?: true };
 /** #6871: through a seat glide, the share of it the right foot's step waits after the left's begins, a stepping foot's
  *  lift at mid-step (m), and the share of its step it rises (and lands) before (after) it moves along. */
 const SEAT_STEP_LAG = 0.25, SEAT_STEP_LIFT = 0.08, SEAT_STEP_RISE = 0.12;
@@ -1384,11 +1385,10 @@ export class HumanViews {
     // did, and an empty one that is back first goes over to it, as an activity's frame does (no sooner than the other sets out:
     // almost back by then, it was there in one frame); one that holds a thing holds on.
     const act0 = act1?.reach === undefined || !v.reaches ? act1 : reachFrame(tSec, h.name, v.reaches, (hand, age, k) => {
-      const other = v.reaches![hand === 'left' ? 'right' : 'left'], begun = v.reaches![hand]!.begun ?? age;
+      const { begun = age, gave } = v.reaches![hand]!;
       if (heldProjections(v.heldEntries, v.nativeHands).some((p) => p.hand === hand)) return 1;
       // A hand that goes on from one reach to its next is still that hand: neither eases again.
-      const from = age > REACH_TURN ? age : begun, out = other && (other.begun !== undefined && other.begun < from ? other.begun : other.age); // (one that sets out again rests until then as it did)
-      return (begun < (v.since ?? 0) - .01 ? smooth(begun / ACT_BLEND) : 1) * (other && other.age < from - .01 && from > REACH_TURN ? Math.max(smooth(k / .3), 1 - smooth(out! / ACT_BLEND)) : 1);
+      return (begun < (v.since ?? 0) - .01 ? smooth(begun / ACT_BLEND) : 1) * (gave === undefined ? 1 : Math.max(smooth(k / .3), 1 - smooth(gave / ACT_BLEND)));
     });
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
@@ -1660,7 +1660,7 @@ export class HumanViews {
     const leansFree = freeBody && !posed && !gait && !fp && !gripping && !hasHands && proneW === 0 && v.dims && v.spine && !act?.lying;
     const leans = !leansFree ? [] : [
       ...(sitW === 0 && !SEATED.has(v.base) && act0?.reach ? SIDES.flatMap((hand) => { const r = reaching[hand]; return r?.at ? [{ at: r.at, hand, from: [h.position.x, h.position.z] as const, yaw, k: r.k * gone(hand) }] : []; }) : []),
-      ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
+      ...(v.prevReach ?? []).filter((l) => l.age < REACH_LEAN_OUT && !l.sits).map((l) => ({ ...l, k: l.moved ? (reaching[l.hand]?.k ?? 0) * (1 - gone(l.hand)) : reachOut(tSec, h.name, l.ran ?? 9) * (1 - smooth(l.age / REACH_LEAN_OUT)) })),
     ].filter((l) => l.k > 0).map((l, _, all) => { const turns = 1 - Math.min(1, all.reduce((k, o) => o.hand === l.hand ? k : k + o.k, 0)); return { ...l, turns, bend: reachLean(v, l, turns, 1 - sitW) * l.k }; });
     const down = leansFree ? hipsDown(v) * (1 - sitW) : 0;
     const lean = Math.min(Math.max(REACH_LEAN_MAX, ...leans.map((l) => l.bend)), Math.max(...SIDES.map((hand) => bendOf(leans, hand)))), leanTurn = leans.reduce((sum, l) => sum + (l.hand === 'left' ? 1 : -1) * l.turns * reachTurn(l.bend), 0);
@@ -2279,13 +2279,15 @@ export class HumanViews {
   private blendHeldArmOrigin(v:View,c:HeldArmOrigin,time:number,sourcePose:boolean){
     if(c.age<0||c.age>=HELD_ARM_EASE)return;
     const cache=v.heldArmCache??=new Map<string,DrawnOrigin>(),h=v.rig.holder,joints=poseBones(v.rig.model);
-    let origin=c.drawn;
-    // #8856: to 10 ns, and worked out from the rounded values: the last digits of one moment differ from window to window
-    const sources=even([{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))]),when=sources.map(s=>even(displayBoundaryOf(time,c.age)-(c.at-s.at)));
+    // #9684: by hand, how long ago it was last given up and the pose it had then: where the one hand sets out while the other
+    // is still on its way, that one goes on from where it began, not anew from where it is
+    let arms=c.drawn;
     // #8653: to the microsecond: the frame's time less the fade's age differs in its last digits from frame to frame, and
     // the pose the fade starts from was worked out again on every frame of it. The boundary itself is rounded, not only
     // the key, so a pose kept from an earlier frame is exactly the one this frame would work out
-    if(!origin){
+    if(!arms){
+      // #8856: to 10 ns, and worked out from the rounded values: the last digits of one moment differ from window to window
+      const sources=even([{at:c.at,age:c.age,hands:c.hands,sample:c.sample},...(c.history??[]).map(s=>({...s,at:c.at-s.offset}))]),when=sources.map(s=>even(displayBoundaryOf(time,c.age)-(c.at-s.at)));
       // #8856: a reach is at a place in the world, so a pose in one is worked out where the body stood then, once: worked out
       // where a body that has walked off and turned is now, its arm followed the thing round the body, and the elbow flipped
       const stood=(s:SampledHuman)=>s.stood?{p:s.p,yaw:s.yaw}:{p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw};
@@ -2293,37 +2295,48 @@ export class HumanViews {
       // half-second window comes in the middle of a fade (twenty bodies worked theirs out again in that one frame)
       // #8856: the age and the hands of a fade belong to the pose that fades, not to the one it starts from: with them in its own
       // part of the key a pose kept a moment before was worked out again for each body as soon as another followed it
-      const made=sources.map((s,i)=>JSON.stringify([s.at,s.sample,when[i],stood(s.sample)])),fade=sources.map(s=>JSON.stringify([s.age,s.hands])),here=sources.every(s=>s.sample.stood)?'':JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
+      const made=sources.map((s,i)=>JSON.stringify([s.at,s.sample,when[i],stood(s.sample),Math.round(talkedThen(v,when[i])*1e3)])),fade=sources.map(s=>JSON.stringify([s.age,s.hands])),here=sources.every(s=>s.sample.stood)?'':JSON.stringify([h.position.toArray(),v.cur.yaw,v.cur.p]);
       const key=(i:number)=>here+made[i]+made.slice(i+1).map((m,k)=>fade[i+1+k]+m).join();
-      let start=sources.length-1;
-      for(let i=0;i<sources.length;i++){const found=cache.get(key(i));if(found){origin=found;start=i-1;break;}}
-      for(let i=start;i>=0;i--){
+      // for each hand the newest of the moments from the `i`th on that gave it up, `age` s after that one; undefined: a pose is unknown
+      const from=(i:number,age:number):HeldArmOrigin['drawn']=>{
+        const out:NonNullable<HeldArmOrigin['drawn']>[number][]=[];
+        for(const hand of SIDES){
+          const n=sources.findIndex((s,k)=>k>=i&&s.hands.includes(hand)),since=n<0?HELD_ARM_EASE:age+sources[i].at-sources[n].at;if(since>=HELD_ARM_EASE)continue;
+          const origin=pose(n);if(!origin)return undefined;out.push({hand,age:since,origin});
+        }
+        return out;
+      };
+      const pose=(i:number):DrawnOrigin|undefined=>{
+        const kept=cache.get(key(i));if(kept)return kept;
+        const source=sources[i],prior=sources[i+1],drawn=prior&&from(i+1,prior.age);if(prior&&!drawn)return undefined;
         // #8653: its own evaluator for each predecessor: one that had just drawn the predecessor before it draws this one
         // with what it remembers of that, so a pose worked out from a kept one differed from the same pose worked out whole
         const evaluator=new HumanViews(false);evaluator.templates=[v.rig.template];
         // A historical probe returns metadata on a non-rendered empty object, never a second visible held mesh.
         evaluator.setHeldPictureFactory(entry=>this.heldPictureFactory?.(entry,'probe')??null);
         try {
-          const source=sources[i],prior=sources[i+1];
           // Missing exact historical contact geometry is unknown, never a legacy-prop origin.
           for(const projection of heldProjections(source.sample.heldEntries,source.sample.nativeHands)){
-            const probe=this.heldPictureFactory?.(projection.entry,'probe');if(!probe)return;probe.dispose();
+            const probe=this.heldPictureFactory?.(projection.entry,'probe');if(!probe)return undefined;probe.dispose();
           }
           const sample={...source.sample,id:h.name,...stood(source.sample),heldArmKnown:true,
-            heldArmOrigin:origin&&prior?{at:prior.at,age:prior.age,hands:[...new Set(sources.slice(i+1).flatMap(s=>s.hands))],sample:prior.sample,drawn:origin,context:c.context}:undefined};
+            heldArmOrigin:drawn?{at:prior.at,age:prior.age,hands:[...new Set(sources.slice(i+1).flatMap(s=>s.hands))],sample:prior.sample,drawn,context:c.context}:undefined};
           if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
-          evaluator.setFrame([sample],when[i]);evaluator.render(1);
-          const old=evaluator.bodyObject(h.name);if(!old)return;
-          origin=drawnOrigin(old,old,new THREE.Vector3(...v.cur.p),new THREE.Quaternion().setFromAxisAngle(UP,-v.cur.yaw));
+          evaluator.setFrame([sample],when[i]);talkAs(evaluator.views.get(h.name),v,when[i]);evaluator.render(1);
+          const old=evaluator.bodyObject(h.name);if(!old)return undefined;
+          const origin=drawnOrigin(old,old,new THREE.Vector3(...v.cur.p),new THREE.Quaternion().setFromAxisAngle(UP,-v.cur.yaw));
           if(!sourcePose){if(cache.size>=32)cache.delete(cache.keys().next().value!);cache.set(key(i),origin);}
+          return origin;
         }finally{evaluator.clear();}
-      }
+      };
+      arms=from(0,c.age);
     }
-    if(!origin)return;
-    const selected=new Set<THREE.Object3D>();
-    for(const hand of new Set(sources.flatMap(s=>s.hands))){const arm=v.arms.find((_,i)=>armSide(v,i)===hand);if(arm){arm.upper.traverse(o=>selected.add(o));selected.add(arm.hand);for(const finger of [...arm.fingers,...arm.thumb])selected.add(finger);}}
-    const weight=smooth(c.age/HELD_ARM_EASE);
-    joints.forEach((bone,i)=>{if(selected.has(bone)){bone.position.lerpVectors(origin!.bones[i].p,bone.position,weight);bone.quaternion.slerp(origin!.bones[i].q,1-weight);}});
+    for(const {hand,age,origin} of arms??[]){
+      const arm=v.arms.find((_,i)=>armSide(v,i)===hand);if(!arm)continue;
+      const selected=new Set<THREE.Object3D>([arm.hand,...arm.fingers,...arm.thumb]);arm.upper.traverse(o=>selected.add(o));
+      const weight=smooth(age/HELD_ARM_EASE);
+      joints.forEach((bone,i)=>{if(selected.has(bone)){bone.position.lerpVectors(origin.bones[i].p,bone.position,weight);bone.quaternion.slerp(origin.bones[i].q,1-weight);}});
+    }
     h.updateMatrixWorld(true);
   }
 
@@ -2754,6 +2767,13 @@ function talkingAt(v: View, t: number): number {
   if (!v.talking || t < v.talking.at) v.talking = { on, from: on ? 1 : 0, at: t };
   else if (v.talking.on !== on) v.talking = { on, from: now(v.talking), at: t };
   return now(v.talking);
+}
+/** #9684: how much it talked with its hands at clock `t`, which may lie before the last change of speech (then as when that came). */
+const talkedThen = (v: View, t: number) => !v.talking ? 0 : t < v.talking.at ? v.talking.from : talkingAt(v, t);
+/** #9684: a pose of body `v` at clock `t`, worked out apart, talks as much as the body did. */
+function talkAs(past: View | undefined, v: View, t: number) {
+  if (!past) return;
+  const from = talkedThen(v, t); past.speaking = from > 0.5; past.talking = { on: past.speaking, from, at: t };
 }
 /** #9659: whether the talking clip had a share at clock `t`, or has since. */
 const talkedAt = (v: View, t: number) => !!v.talking && (v.talking.on || v.talking.from > 0 && t < v.talking.at + CLIP_FADE);
@@ -3531,7 +3551,7 @@ function reachFrame(seconds: number, id: string, ages: { [hand in 'left' | 'righ
 }
 
 /** #8653: seconds into a reach at which the hand is at the place and goes out no further (activity-poses.ts `reach`). */
-const REACH_TURN = 0.5;
+export const REACH_TURN = 0.5;
 /** #8653: the fingers opened by `w` toward the way the palm points, each joint about the axis its finger bends about. */
 function openFingers(arm: Arm, w: number) {
   if (!arm.curlAxis || arm.fingers.length < 16) return;

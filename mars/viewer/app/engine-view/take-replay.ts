@@ -34,7 +34,7 @@ import { ComponentViews } from './components.ts';
 import {recordedSleepPose} from './recorded-sleep-pose.ts';
 import {itemPoseOf} from '../../engine/items/presentation.ts';
 import { FixtureViews } from './fixtures.ts';
-import { GAIT_ACTS, GESTURE_FADE, HumanViews, REACH_LEAN_OUT, REST_ACTS, pointAimOf, type Hands, type SampledHuman , type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
+import { GAIT_ACTS, GESTURE_FADE, HumanViews, REACH_LEAN_OUT, REACH_TURN, REST_ACTS, pointAimOf, type Hands, type ReachLeft, type SampledHuman, type SeatGlide, type HumanViewer, type RigCreationBudget } from './humans.ts';
 import { stoopsOf, type Stoop } from './stoop.ts';
 import { takeLog, type LogLine, type TakeStep } from './take-log.ts';
 import type { Template } from './people.ts';
@@ -68,7 +68,7 @@ const holds=(s:SampledHuman,hand:'left'|'right')=>JSON.stringify(heldProjections
 /** #8856: a place a reach goes to, from tick `t`, and the hand. */
 type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: number[]; bv: (string | null)[]; it?:number[];iv?:(string|null)[] };
 /** `start`: when that reach began (tick); `own`: as the take says it, where hands reach at once (#9685). */
-type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true};
+type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true;sits?:true};
 const lastOf=(places:readonly ReachPlace[],hand:'left'|'right')=>places.filter(p=>p.hand===hand).at(-1);
 const samePlace=(a:readonly number[],b:readonly number[])=>a.every((x,axis)=>Math.abs(x-b[axis])<=1e-3);
 /** A record by hand of [x, y, z, world µs]: the place and how long ago that was, s. #9685: also when the first of that hand's reaches
@@ -502,7 +502,7 @@ export class TakePeople {
         sample = { id, p: [...current.p], yaw: current.yaw, ...originWalk(phase, pc, current), activity: e.activity, hands: e.hands, ...(Array.isArray(e.state.formPress) ? { formPress: e.state.formPress as SampledHuman['formPress'] } : {}), ...(heldEntries?.entries.length !== 0 && typeof e.state.prop === 'string' ? { prop: e.state.prop } : {}),
           ...(body?.modelUrl ? { bodyModel: admittedBodyUrl(body.modelUrl) ?? body.modelUrl } : body?.params && typeof body.model === 'string' ? { bodyModel: body.model } : {}),
           ...(nativeHands ? { nativeHands } : {}), ...(heldEntries ? { heldEntries } : {}), ...(consumeMove ? { consumeMove } : {}),
-          ...(pointAim ? { pointAim, pointAimTime: (this.take.startTick + before) * this.take.dt * 1e6 } : {}), ...gestureHandOf(e.state,(this.take.startTick + before) * this.take.dt * 1e6), ...onBeatOf(e.state), ...gestureSpanOf(e.state, (this.take.startTick + before) * this.take.dt * 1e6),
+          ...(pointAim ? { pointAim, pointAimTime: (this.take.startTick + before) * this.take.dt * 1e6 } : {}), ...this.handsOf(id,before,e.state), ...onBeatOf(e.state), ...gestureSpanOf(e.state, (this.take.startTick + before) * this.take.dt * 1e6),
           baseActivity: typeof e.state.baseActivity === 'string' ? e.state.baseActivity : undefined,
           ...(typeof e.state.seatHeight === 'number' ? { seatHeight: e.state.seatHeight } : {}),
           ...(typeof e.state.instrument === 'string' ? { instrument: e.state.instrument } : {}),
@@ -567,16 +567,28 @@ export class TakePeople {
     const pointAim=pointAimOf(st.pointAim),consumeMove=recordedConsumeMove(st.consumeMove);
     // #8856: a reach is at a place in the world: a pose in or just after one is the body's where it stood then, not where it
     // has walked to since, so it is also worked out once for a fade and not on each frame of the walk
-    const stood=onFeet(st)&&this.reachNear(id,tick);
+    const stood=this.reachNear(id,tick);
     const sample:SampledHuman={id,p:stood?[e.p[0],e.p[1],e.p[2]]:current.p,yaw:stood?e.yaw:current.yaw,...(stood?{stood}:{}),walk:walk>=.01?walk:0,walkDist:walk>=.01?this.distanceAt(id,tick)??0:0,activity,nativeHands,heldEntries,
       ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+tick)*this.take.dt*1e6}:{}),...(consumeMove?{consumeMove}:{}),
       // #8439: a reach's own hand and the point the world says it touches, as the live frame has them (line 897)
-      ...gestureHandOf(st,(this.take.startTick+tick)*this.take.dt*1e6),
+      ...this.handsOf(id,tick,st),
       ...(bodyModel?{bodyModel}:{}),...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}),
       ...(typeof st.baseActivity==='string'?{baseActivity:st.baseActivity}:{}),...(typeof st.seatHeight==='number'?{seatHeight:st.seatHeight}:{}),
       ...this.activityHistory(id,tick,activity,walk>=.01?walk:0)};
     sample.seatOrigin=this.seatOrigin(id,tick,sample);sample.clipOrigin=this.clipOrigin(id,tick,sample);
     return sample;
+  }
+
+  /** What the hands of body `id` do at `tick`. #9684: and, for a hand on a reach of its own, how long ago the other one set out after
+   *  it, if it did: a hand that sets out again counts from the reach before until it is out. */
+  private handsOf(id:string,tick:number,state:Record<string,unknown>):ReturnType<typeof gestureHandOf>{
+    const known=gestureHandOf(state,(this.take.startTick+tick)*this.take.dt*1e6),{reaches}=known;if(!reaches?.left||!reaches.right)return known;
+    const ages=(hand:'left'|'right')=>{const {age,begun=age}=reaches[hand]!;
+      return [age,begun,...(this.touching.get(id)??[]).filter(p=>p.own&&p.hand===hand).map(p=>(tick-p.start)*this.take.dt).filter(x=>x>age+.01&&x<begun-.01)].sort((a,b)=>a-b);};
+    const gave=(hand:'left'|'right')=>{const {age,begun}=reaches[hand]!,from=age>REACH_TURN?age:begun===undefined?0:ages(hand).find(x=>x>age+.01)??0;
+      return from>REACH_TURN?ages(hand==='left'?'right':'left').filter(x=>x<from-.01).at(-1):undefined;};
+    const left=gave('left'),right=gave('right');
+    return {...known,reaches:{left:{...reaches.left,...(left===undefined?{}:{gave:left})},right:{...reaches.right,...(right===undefined?{}:{gave:right})}}};
   }
 
   /** #8856: the places the world names for the `k`th thing body `id` does, when that is a reach it makes on its feet. */
@@ -591,25 +603,25 @@ export class TakePeople {
     for(let k=this.runAt(a,tick);k>=0;k--){if(this.reachesOut(id,a,k))return true;if((tick-a.t[k])*this.take.dt>=HELD_ARM_EASE)return false;}
     return false;
   }
-  /** #8856: of `places` reached for in one go: when a hand last went on from one of them to another, and the one it left for it.
+  /** #8856: of `places` reached for in one go: each time a hand went on from one of them to another, and the one it left for it.
    *  (#9685: the other hand's own reach is no such change.) */
-  private reachMoved(places:ReachPlace[]):{at:number;left:ReachPlace}|undefined{
-    for(let i=places.length-1;i>0;i--){const now=places[i],left=lastOf(places.slice(0,i),now.hand);if(left&&!samePlace(now.at,left.at))return {at:now.t,left};}
-    return undefined;
+  private reachMoves(places:ReachPlace[]):{at:number;left:ReachPlace}[]{
+    return places.flatMap((now,i)=>{const left=lastOf(places.slice(0,i),now.hand);return left&&!samePlace(now.at,left.at)?[{at:now.t,left}]:[];});
   }
   /** #8856: the reaches body `id` has left at `tick`, in the midst of the `k`th thing it does, one a hand at most: those that ended
    *  or were cut short, or the place its hand went to before the one it reaches for. */
   private reachesLeft(id:string,a:Pick<ActStreams,'t'|'v'>,k:number,tick:number):{prevReach?:SampledHuman['prevReach']}{
     if(!this.touching.has(id))return {};
-    const dt=this.take.dt,left=(places:readonly ReachPlace[],at:number,from?:number,moved?:true):{prevReach?:SampledHuman['prevReach']}=>{
+    const dt=this.take.dt,of=(prevReach:readonly ReachLeft[])=>prevReach.length?{prevReach}:{},left=(places:readonly ReachPlace[],at:number,from?:number,moved?:true):readonly ReachLeft[]=>{
       const w=[...this.heldWindows].reverse().find(([take,offset])=>at>=offset&&at<=offset+take.ticks),e=w&&this.pastOne(w[0],id,(at-w[1])*dt);
-      return e?{prevReach:places.map(p=>{const start=p.own?p.start:from;return {at:p.at,hand:p.hand,from:[e.p[0],e.p[2]],yaw:e.yaw,age:(tick-at)*dt,...(moved?{moved}:start===undefined?{}:{ran:(at-start)*dt})};})}:{};
+      return e?places.map(p=>{const start=p.own?p.start:from;return {at:p.at,hand:p.hand,from:[e.p[0],e.p[2]],yaw:e.yaw,age:(tick-at)*dt,...(p.sits?{sits:p.sits}:{}),...(moved?{moved}:start===undefined?{}:{ran:(at-start)*dt})};}):[];
     };
-    const moved=this.reachMoved(this.reachPlaces(id,a,k,tick));
-    if(moved&&(tick-moved.at)*dt<HELD_ARM_EASE)return left([moved.left],moved.at,undefined,true);
+    // (#9684: each hand its own, the last one: the one's new reach ends nothing of the other's)
+    const moved=new Map(this.reachMoves(this.reachPlaces(id,a,k,tick)).filter(m=>(tick-m.at)*dt<HELD_ARM_EASE).map(m=>[m.left.hand,m]));
+    if(moved.size)return of([...moved.values()].flatMap(m=>left([m.left],m.at,undefined,true)));
     for(let j=k-1;j>=0&&(tick-a.t[j+1])*dt<REACH_LEAN_OUT;j--){
       const places=this.reachPlaces(id,a,j),now=places.at(-1),other=now?.own&&lastOf(places,now.hand==='left'?'right':'left');
-      if(now)return left(other?[now,other]:[now],a.t[j+1],j>0?a.t[j]:undefined);
+      if(now)return of(left(other?[now,other]:[now],a.t[j+1],j>0?a.t[j]:undefined));
     }
     return {};
   }
@@ -635,7 +647,7 @@ export class TakePeople {
     }
     // #8856: a reach that goes on to another place gives up both arms too
     const acts=this.acts.get(id),placeAt=new Set<number>();
-    if(acts&&this.touching.has(id))for(let k=this.runAt(acts,tick);k>=0;k--){const moved=this.reachMoved(this.reachPlaces(id,acts,k,tick));if(moved){times.add(moved.at);placeAt.add(moved.at);}if((tick-acts.t[k])*this.take.dt>=2*HELD_ARM_EASE)break;}
+    if(acts&&this.touching.has(id))for(let k=this.runAt(acts,tick);k>=0;k--){for(const moved of this.reachMoves(this.reachPlaces(id,acts,k,tick))){times.add(moved.at);placeAt.add(moved.at);}if((tick-acts.t[k])*this.take.dt>=2*HELD_ARM_EASE)break;}
     const boundaries:{tick:number;sample:SampledHuman;hands:('left'|'right')[]}[]=[],changes=[...times].sort((a,b)=>a-b);
     let known=false;
     // #8116: once the newest change is older than the ease, the answer is only whether an empty hand came before, and that
@@ -661,8 +673,10 @@ export class TakePeople {
       if(!changed||!hands.length)continue;
       // #8653: the same thing held the same way on both sides is no pickup: a change of what the body does is eased from
       // the pose before it though the pickup itself is older than the windows kept
-      if(!known&&a!==b)continue;
-      boundaries.push({tick:at,sample:before,hands});
+      // (#9684: that says nothing of a hand that goes on to its next place in the tick the other one's thing is laid down)
+      const gave=known||a===b?hands:placeAt.has(at)?hands.filter(hand=>holds(before,hand)===holds(after,hand)):[];
+      if(!gave.length)continue;
+      boundaries.push({tick:at,sample:before,hands:gave});
     }
     if(settled!==undefined)this.heldSettled.set(id,{key:settled,known});
     const last=boundaries.at(-1);if(!last)return {heldArmKnown:known};
@@ -710,7 +724,7 @@ export class TakePeople {
         ...(typeof e.state.instrument==='string'?{instrument:e.state.instrument}:{}),
         ...(typeof e.state.partner==='string'?{partner:e.state.partner}:{}),
         ...(typeof e.state.seatHeight==='number'?{seatHeight:e.state.seatHeight}:{}),
-        ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+before)*this.take.dt*1e6}:{}),...gestureHandOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),...onBeatOf(e.state),...gestureSpanOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),
+        ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+before)*this.take.dt*1e6}:{}),...this.handsOf(id,before,e.state),...onBeatOf(e.state),...gestureSpanOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),
         ...this.activityHistory(id,before,activity,walk)};
       Object.assign(sample,this.heldOrigin(id,before,sample));
       sample.seatOrigin=this.seatOrigin(id,before,sample);
@@ -792,13 +806,13 @@ export class TakePeople {
         }
         if(field==='gestureHand'){const hand=value==='left'?'left':'right',now=this.touching.get(id)?.at(-1);hands.set(id,hand);if(now&&now.t===tick+offset)now.hand=hand;continue;} // (written after the place, of the same tick)
         if(field==='handAt'||field==='reaches'){
-          const {handAt,reaches}=gestureHandOf({[field]:value},(take.startTick+tick)*take.dt*1e6);if(!(handAt||reaches)||!onFeet(this.pastOne(take,id,tick*take.dt)?.state))continue;
+          const {handAt,reaches}=gestureHandOf({[field]:value},(take.startTick+tick)*take.dt*1e6);if(!(handAt||reaches))continue;const sits=onFeet(this.pastOne(take,id,tick*take.dt)?.state)?{}:{sits:true as const};
           let m=this.touching.get(id);if(!m)this.touching.set(id,m=[]);
           const t=tick+offset,last=m.at(-1);
           // (a window's first tick says again what the one before it ended with)
-          if(handAt)m.push({t,at:handAt,hand:hands.get(id)??'right',start:tick===0&&last&&samePlace(last.at,handAt)?last.start:t});
+          if(handAt)m.push({t,at:handAt,hand:hands.get(id)??'right',start:tick===0&&last&&samePlace(last.at,handAt)?last.start:t,...sits});
           else for(const hand of ['left','right'] as const){const r=reaches![hand],start=r&&t-r.age/take.dt,same=lastOf(m,hand);if(!r)continue;
-            if(same&&samePlace(same.at,r.at)&&Math.abs(same.start-start!)<1){same.start=start!;same.own=true;}else m.push({t,at:r.at,hand,start:start!,own:true});}
+            if(same&&samePlace(same.at,r.at)&&Math.abs(same.start-start!)<1){same.start=start!;same.own=true;}else m.push({t,at:r.at,hand,start:start!,own:true,...sits});}
           continue;
         }
         if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
@@ -1031,7 +1045,7 @@ export class TakePeople {
       const person:SampledHuman={...(nativeHands?{nativeHands}:{}),...(heldEntries?{heldEntries}:{}),...(consumeMove?{consumeMove}:{}),itemPose:itemPoseOf(e.state.itemTransferV1 as NonNullable<Entity['human']>['itemTransferV1'],e.state.heldItemsV1 as NonNullable<Entity['human']>['heldItemsV1'],this.take.startTick+frame.tick,this.take.dt),...recordedHandFields(e.state,(this.take.startTick+frame.tick)*this.take.dt), ...(body?.modelUrl?{bodyModel:admittedBodyUrl(body.modelUrl)??body.modelUrl}:body?.params&&typeof body.model==='string'?{bodyModel:body.model}:{}),...(typeof publicSoulKey==='string'?{publicSoulKey}:{}), ...(seatHeight!==undefined?{seatHeight}:{}), ...(shore.status==='recorded'?{shore:shore.contact}:{}), shoreTime:(this.take.startTick+t/this.take.dt)*this.take.dt,waterTransition:this.waterTransition(id,t), ...(Array.isArray(e.state.formPress)?{formPress:e.state.formPress as SampledHuman['formPress']}:{}), id, p: e.p, yaw: e.yaw, walk, walkDist: dist, activity: e.activity, grip: g?.entity, gripSlot: g?.slot, carryWeight, hands: e.hands, baseActivity: st.baseActivity ?? undefined, ...this.activityHistory(id, frame.tick, e.activity ?? 'idle', climbing ? 0 : walk), ...(typeof (st as {partner?: unknown}).partner==='string'?{partner:(st as {partner:string}).partner}:{}), ...(e.state.handHold||e.state.rps?{...(e.state.handHold?{handHold:e.state.handHold as HandHoldState}:{}),...(e.state.rps?{rps:e.state.rps as RpsState}:{}),handGameTick:this.take.startTick+frame.tick,handGameDt:this.take.dt}:{}), ...(heldEntries?.entries.length!==0&&typeof st.prop==='string'?{prop:st.prop}:{}), ...(typeof e.state.instrument==='string'?{instrument:e.state.instrument}:{}),...(game?{game,gameTick:this.take.startTick+frame.tick,gameDt:this.take.dt}:{}),...(Number.isFinite(speed)?{speed:Math.abs(speed)}:{}), on: st.on ?? undefined, ...(e.state.holdLine?{holdLine:e.state.holdLine as HoldLineTake,holdTime:(this.take.startTick+t/this.take.dt)*this.take.dt*1e6}:{}), ...(proneYaw !== undefined ? { proneYaw } : {}), ...(phaseK !== undefined ? { phaseK } : {}), ...(st.sleepPose ? { sleepPose: recordedSleepPose(this.take,id,frame.tick,st.sleepPose) } : {}) };
       const pointAim=pointAimOf(e.state.pointAim);
       if(pointAim){person.pointAim=pointAim;person.pointAimTime=(this.take.startTick+frame.tick)*this.take.dt*1e6;}
-      Object.assign(person,gestureHandOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));
+      Object.assign(person,this.handsOf(id,frame.tick,e.state),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));
       const juggled=juggledHands(e.state,this.take.startTick+frame.tick,e.p,e.yaw);if(juggled)person.hands=juggled; // #5064: both hand targets from the juggle's record and the clock
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
       delete e.state.nativeCarryIdentity;
