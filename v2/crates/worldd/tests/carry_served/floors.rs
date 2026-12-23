@@ -343,7 +343,7 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
 /// A crew lifts the load `id` (its entry `file`) on the open ground before the hall and its front asks to walk it onto
 /// the hall's floor: the walk is refused as it is asked (`carry-way-leaves-floor`), nobody having moved, nothing set
 /// down, its words bounded and saying what the load can do where it is. The crew then does what the words say: it
-/// carries the load to `on`, a point of the open ground, and (`set_down`) sets it down there, or every member leaves
+/// carries the load to `on`, a point of the open ground (a walk that is not refused), and (`set_down`) sets it down there, or every member leaves
 /// at once.
 async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down: bool) {
     let d = scratch(tag);
@@ -357,9 +357,16 @@ async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down:
     let (url, tokens) = gateway(&socket, &souls).await;
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, ends(file, placed_at(id)))
-        .await
-        .expect("offered on the open ground");
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        ground,
+        ground,
+        ends(file, placed_at(id)),
+    )
+    .await
+    .expect("offered on the open ground");
     a.act("carry:lift", carry, BTreeMap::from([(1, load.to_value())]))
         .await
         .expect("lifted");
@@ -446,12 +453,13 @@ async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down:
 
 #[tokio::test(flavor = "multi_thread")]
 async fn i8784_a_crew_asked_to_walk_into_a_building_is_refused_as_it_asks_and_its_members_leave_at_once()
-{
+ {
     refused_at_the_ask(
         "i8784b",
         "door-beam",
         "rack_beam.json",
-        Vec3::new(0, 0, 38 * M),
+        // On the door's own line, 1.9 m before it: a way that stays on its floor is walked, however near a doorway.
+        Vec3::new(0, 0, 40 * M),
         false,
     )
     .await;
