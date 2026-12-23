@@ -1745,10 +1745,13 @@ fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> 
     if entry.get("state")?.get(field)?.get("type")?.str()? != "int" {
         return None;
     }
+    let f = entry.get("forms")?.get(form)?;
+    // A form answered by code (its `hatch`) writes what its effects do not show: the entry vouches for no number.
+    if f.get("hatch").is_some() {
+        return None;
+    }
     // Every effect that may touch the field: one whose field is this one or is not a plain name, and any transfer.
-    let mut touch = entry
-        .get("forms")?
-        .get(form)?
+    let mut touch = f
         .get("effects")?
         .arr()?
         .iter()
@@ -2568,6 +2571,11 @@ mod tests {
             assert_eq!(of(&entry(&step(1), "int"), &v), None, "{fix}");
         }
         assert_eq!(of(&entry(&step(1), "timed"), &up), None);
+        let hatched = p(
+            r#"{"state": {"courses": {"type": "int"}}, "forms": {"lay": {"who": "anyone", "starts": "act",
+            "hatch": "mason", "effects": [{"change": "set", "field": "courses", "by": 1}]}}}"#,
+        );
+        assert_eq!(of(&hatched, &up), None, "code answers it");
         // On a need read through a link the count is another thing's: not said.
         let through = p(r#"{"need": "state", "link": "site", "field": "courses"}"#);
         let e = entry(&step(1), "int");
