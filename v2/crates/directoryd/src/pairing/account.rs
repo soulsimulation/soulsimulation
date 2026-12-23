@@ -527,7 +527,11 @@ pub(super) fn route(
                     json!({"request":r.dto(),"approvalURL":format!("{}/pair?request={}",p.public_url,r.id),"delivery":"link","intervalSeconds":3}),
                 )
             }
-            "/v1/agent/account/requests/poll" => p.poll_login(&b),
+            // #9892: a fault of the directory's own ends no wait: the client asks again, as it does while pending.
+            "/v1/agent/account/requests/poll" => p.poll_login(&b).or_else(|e| {
+                crate::accounts::session::fault(e).ok_or(e)?;
+                Ok(json!({"request":{"id":b["requestId"],"status":"pending"},"fault":e}))
+            }),
             "/v1/agent/account/requests/cancel" => {
                 let r = p.login_request(text(&b, "requestId")?)?;
                 let s = text(&b, "pollSecret")?;

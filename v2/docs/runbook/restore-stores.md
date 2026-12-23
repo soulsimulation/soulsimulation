@@ -158,6 +158,13 @@ holds no other store up, and is tried again after 1 s, then less and less often,
 through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to and including 0.197 a copy that failed once
 was not tried again until its file changed or the program restarted, though the log said it was.
 
+A damaged file of a world's words or of its removal list is never saved over a whole copy. The shipper reads each of
+them through once it has changed. A damaged place is mended from the copy saved before, in what is saved only: the file
+on the disk stays as it is, and `backup: text: 1 damaged place(s) in its file on the disk` says so. Words that no copy
+holds are missing from what is saved. `backup: not shipped, ...: text-corrupt` means that nothing is saved until the
+file is mended: the removal list is damaged where the saved copy does not mend it, or the saved copy is damaged too.
+Keep both, and put a whole one in its place while the world is stopped.
+
 A world with a store (`--store`, `WORLDD_STORE` or `DIRECTORY_STORE_URL`) writes its backup only while it holds the
 world's claim there: before each write it reads the world's record. `claim-taken` in that line means that another
 process has claimed the world since, and this one writes nothing more. `claim-unread` means that the store does not
@@ -225,7 +232,9 @@ identity's bounded port, configures the existing units, probes native and advanc
 only that world's authority row, refreshes routing and writes a new protected ready receipt. A mismatch refuses;
 existing world data is retained. Imported aliases remain explicit operator configuration.
 
-This also recovers an interrupted placement with the same request identity. A partial fork without its complete
-serving metadata is retained and named `placement-fork-incomplete`; it requires operator inspection rather than an
-automatic destructive refork. A route refresh failure leaves the protected request pending and can be retried without
+This also recovers an interrupted placement with the same request identity. Each try forks into a folder of its own,
+`creating/<request>.try-<n>`, and only a whole fork is renamed to `creating/<request>`; a cut one is kept and the next
+try forks again: eight tries at once, then one a minute. `placement-fork-incomplete` means such a pause, or a cut
+`creating/<request>` that a placed world may stand on (a ready receipt, a folder under `worlds/`, an authority row, or
+one of them unreadable), which an operator inspects. The `.try-<n>` folders can go once the world is placed. A route refresh failure leaves the protected request pending and can be retried without
 replacing its world or touching another route, including preview Eden.

@@ -136,8 +136,8 @@
 #                                  ops/ (the previous: .worldd.prev, .ops.prev), the pin (.placement.json.prev) and each
 #                                  template (templates/.aside/<name>), and starts them again; if a rename fails or the
 #                                  directory is then unhealthy, all of it goes back. A failure before the renames
-#                                  changes nothing: the previous templates stay. An exported template (EXPORTED, #9562;
-#                                  none now) takes its facts and kinds from the release and its entry point, moves and
+#                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
+#                                  #9562) takes its facts and kinds from the release and its entry point, moves and
 #                                  body catalogue from the catalogue's. The first copy of each of FIRST_KEPT stays for
 #                                  good, as its release made it, under templates/.aside/<name>.own. No world's folder is
 #                                  written. Before the renames `ops support-ship` puts each world's support in the bucket
@@ -166,9 +166,8 @@ export WORLDS_ROOT
 # production checkout, so each release refreshes this copy).
 ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar watch.tar mcp.tar proxy.tar)
 # The repository's templates kept as a genesis, not as facts (#9562), each `<name> <genesis> <map>`: `bundle` exports
-# their facts, so the generated 12 MB are never committed. None now: every template the repository holds no facts of is
-# made again from the catalogue's own facts.
-EXPORTED=()
+# their facts, so the generated 12 MB are never committed.
+EXPORTED=('eden-2026 worlds/templates/eden-2026.json content/worlds/eden/map.json')
 # Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
 FIRST_KEPT=(eden-2026)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
@@ -1693,7 +1692,7 @@ halted() {
   for u in $all; do systemctl restart "$u" || true; done
   [ ! -e "$RENAMING" ] || refuse "release.placement-halted: a run was stopped between its renames and not all of them could be put back; .placement.renaming in the library names them"
   [ -z "$names" ] || echo "placement: a run was stopped between its renames: put back what was there before them (${names# }); they are done again below"
-  [ -z "$units" ] || echo "placement: that run had stopped $(paste -sd ' ' - <<< "$units"): started again"
+  [ -z "$units" ] || echo "placement: that run had stopped or paused $(paste -sd ' ' - <<< "$units"): started again"
 }
 # directory_here: whether this machine runs the directory: it is set up here (directory.args), or runs.
 directory_here() {
@@ -1705,6 +1704,9 @@ paused() {
   local u down=
   if ! systemctl is-active --quiet souls-host.service 2> /dev/null; then down=souls-host.service; fi
   if [ -f "$ETC/directory.args" ] && grep -qw directory <<< " $SERVICES " && ! systemctl is-active --quiet souls-directory.service 2> /dev/null; then down+=" souls-directory.service"; fi
+  if [ -z "$down" ] && [ -e "$RENAMING" ]; then
+    echo "warn: release.placement-paused: a run that had paused new worlds was stopped: no new world is made until: release.sh placement $1 run"
+  fi
   for u in $down; do echo "warn: release.placement-paused: $u does not run: no new world is made until: release.sh placement $1 run"; done
 }
 # directory_start: a directory that does not run is started: a run that was killed may have stopped it.
@@ -1721,10 +1723,36 @@ directory_answers() {
   got=$(answers 401 -X POST "$(directory_url)/v1/account/session") \
     || refuse "release.placement-directory-unhealthy: souls-directory.service answered $got, not 401 (journalctl -u souls-directory.service)"
 }
-# placed: waits until souls-place.service places no world, for at most 5 minutes; 1 when it still does.
+# host_placing: how many placements the running host agent holds, and whether it sees new worlds paused, as
+# `<count> <true|false>`; nothing from one that does not say (it does not answer, or is from before #9694). The key goes
+# in on stdin, never on a command line.
+host_placing() { host_ask | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true; }
+# host_ask: the host agent's answer to that, whatever it says; fails only when nothing answers.
+host_ask() {
+  curl -s -m 5 -X POST -K - "${RELEASE_HOST_URL:-http://127.0.0.1:7340}/v1/placing" 2> /dev/null \
+    <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\""
+}
+# host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now, and waited for
+# until it answers (10 s at most): systemd calls it active before it listens, and a click in between finds no agent. Any
+# answer counts: put back on an ops/ from before #9694, it runs and refuses the question.
+KEPT=
+host_again() {
+  local end=$((SECONDS + ${RELEASE_HOST_WAIT_S:-10}))
+  [ -n "$KEPT" ] || return 0
+  systemctl restart souls-host.service || true
+  until host_ask > /dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      echo "placement: warning: souls-host.service does not answer after its restart: New world is not placing (journalctl -u souls-host.service)"
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+# placed: waits until no world is being placed, by souls-place.service or by a host agent that runs through the pause, for
+# at most 5 minutes; 1 when one still is.
 placed() {
   local end=$((SECONDS + ${RELEASE_PLACE_WAIT_S:-300}))
-  while systemctl is-active --quiet souls-place.service 2> /dev/null; do
+  while systemctl is-active --quiet souls-place.service 2> /dev/null || { [ -n "$KEPT" ] && [ "$(host_placing)" != "0 true" ]; }; do
     [ "$SECONDS" -lt "$end" ] || return 1
     sleep 1
   done
@@ -1925,8 +1953,9 @@ placement() {
   # Then the renames, back to back, with nothing creating: no placement starts, one already placing finishes (a template
   # renamed under its fork would leave that world half made), and the directory, which takes a create under the lineage
   # it read at its start, is down until it reads the new catalogue (a create under the old lineage is refused for good).
-  # The host agent (#6591) places the directory's creates and runs the library's ops/: stopped for the renames, so it
-  # takes no request meanwhile and starts again on the new ones.
+  # The host agent (#6591) places the directory's creates and runs the library's ops/. While $RENAMING stands it refuses
+  # new placements and goes on with the rest, writing tokens among it (#9694); after the renames it restarts once, on the
+  # new ops/. One from before that does not know the pause is stopped for the renames instead.
   # The release's host agent unit (units.tar) is laid first, so the stop below waits for a placement in flight
   # (KillMode=mixed, TimeoutStopSec) on a machine installed before it; the previous one is kept in the release's prev/.
   mkdir -p "$rel/units" "$rel/prev"
@@ -1970,7 +1999,15 @@ placement() {
     waits "$sha" "$pin"
     return 0
   fi
-  quiet souls-host.service || true
+  if [ -n "$(host_placing)" ]; then
+    # on the list, so a run killed from here on is known to have paused it, and the next restarts it
+    KEPT=1
+    printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
+    sync "$RENAMING" 2> /dev/null || true
+    echo "placement: new worlds are paused; souls-host.service goes on with the rest"
+  else
+    quiet souls-host.service || true
+  fi
   # A host agent failed by systemd's start limit is cleared here and started again with the others, so each release
   # leaves New world placing.
   if systemctl is-failed --quiet souls-host.service 2> /dev/null; then
@@ -1983,7 +2020,7 @@ placement() {
   if ! placed; then
     resume
     rm -f "$RENAMING"
-    refuse "release.placement-busy: souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
+    refuse "release.placement-busy: ${KEPT:+the host agent or }souls-place.service was still placing a world after ${RELEASE_PLACE_WAIT_S:-300} s; nothing renamed"
   fi
   # Nothing makes a world now. One made since the list was read has not been asked for: now it is, with little time.
   s=$(but "$(every_world)" "$had")
@@ -2008,6 +2045,7 @@ placement() {
     if [ -f "$next/$t.exported" ]; then put "$next/$t.exported" "$lib/.$t.exported" "$lib/.$t.exported.prev"; fi
   done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
+  host_again
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
   for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the first one is kept for good in .aside/$t.own"; done
@@ -2018,11 +2056,13 @@ placement() {
     echo "placement: no directory runs here: none to restart"
   elif ! s=$(answers 401 -X POST "$(directory_url)/v1/account/session"); then
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"
-    # nothing creates while they do: both are stopped again, as for the renames
-    quiet souls-host.service || true
-    placed || true
+    # nothing creates while they do: the host agent still refuses to (or is stopped again), and the directory is stopped
+    [ -n "$KEPT" ] || quiet souls-host.service || true
+    # an agent that ran through the pause holds none, and may be down on the new ops/: it is not waited for
+    KEPT='' placed || true
     quiet souls-directory.service || true
     unswap
+    host_again
     resume
     refuse "release.placement-directory-unhealthy: souls-directory.service answered $s, not 401, on the republished catalogue; the previous one is back"
   else
