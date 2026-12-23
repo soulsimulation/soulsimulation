@@ -745,6 +745,10 @@ pub mod wire {
     pub const ACTOR: u64 = 23;
     pub const REFUSED: u64 = 24;
     pub const SCOPE: u64 = 25;
+    /// #9509: `{20: n, 28: 1}`, the gateway's own question, never passed on from a client: the bodies of the asking
+    /// Soul. The world answers `{20: n, 1: version, 28: [records]}`: the record of each node a `souls:body-of` link
+    /// ties to that Soul, as a records answer would give it, and none for one withheld (26 and 27 go beside records).
+    pub const BODIES: u64 = 28;
     /// Hashes asked for in one request: 64 of 36 bytes fits an intent's limit (T10 rule 11), which a request shares.
     pub const RECORDS_MOST: usize = 64;
 }
