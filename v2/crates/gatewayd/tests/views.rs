@@ -215,12 +215,15 @@ async fn connect(url: &str, token: &Token) -> Ws {
 
 /// The client's subscribe frame: follow `body` at `level`, `budget` bytes a world second.
 fn subscribe(body: Id, level: u64, budget: u64) -> Vec<u8> {
+    subscribe_all(&[body], level, budget)
+}
+
+/// As [`subscribe`], following each of `bodies`.
+fn subscribe_all(bodies: &[Id], level: u64, budget: u64) -> Vec<u8> {
+    let follow = |b: &Id| Value::Map([(2, b.to_value())].into());
     let request = Value::Map(
         [
-            (
-                1,
-                Value::Array(vec![Value::Map([(2, body.to_value())].into())]),
-            ),
+            (1, Value::Array(bodies.iter().map(follow).collect())),
             (2, Value::Uint(level)),
             (3, Value::Uint(budget)),
         ]
@@ -810,4 +813,79 @@ async fn r3b_a_members_view_reads_a_private_turn_and_no_one_else_does() {
         got[1].is_empty(),
         "a viewer who is not a member gets nothing"
     );
+}
+
+/// #9515: the page of an owner with ten Souls in five rooms follows them all in one subscription. It hears each line said
+/// to one of them, in order, and is told each room once; who listens beside it hears each of its own lines too.
+#[tokio::test]
+async fn i9515_an_owners_page_with_ten_souls_hears_them_all() {
+    let r = start("i9515-page", Receipts::off()).await;
+    let _ = r.gw.view_key.set(ViewKey::new(KEY));
+    let (ground, listener, speaker) = (node(1), node(50), node(60));
+    let souls: Vec<Id> = (100..110).map(node).collect();
+    let mut w = W { seq: 0, at: 0 };
+    let mut e = vec![w.body(listener, ground, 0), w.body(speaker, ground, 0)];
+    for (n, b) in (0..).zip(&souls) {
+        e.push(w.body(*b, node(1 + n % 5), 50_000_000));
+    }
+    for n in 0..40 {
+        e.push(w.body(node(200 + n), ground, 150_000_000));
+    }
+    r.feed.record(w.record(&e));
+    let grants: Vec<Grant> = (100..110).map(soul).collect();
+    let later = gatewayd::unix_now() + 120;
+    let token = view_token(&ViewKey::new(KEY), &grants, later);
+    let (mut page, outcome) = sign_in_as(&r.url, &token).await;
+    assert_eq!(outcome, socket::VIEW_STARTED);
+    let mut other = connect(&r.url, &r.tokens[0]).await;
+    // The page's own request (`followFrame`): counts, 8,000 bytes a second.
+    put(&mut page, subscribe_all(&souls, 4, 8_000)).await;
+    put(&mut other, subscribe(listener, 2, 8_000)).await;
+    first_item(&mut page, &mut w, &r.feed, speaker, ground).await;
+    first_item(&mut other, &mut w, &r.feed, speaker, ground).await;
+    let reads = |mut ws: Ws| tokio::spawn(async move { items(&mut ws, Duration::from_secs(2)).await });
+    let (page, other) = (reads(page), reads(other));
+    // Ten world seconds: each second two lines to who listens and two to the Souls in turn.
+    let mut said = [Vec::new(), Vec::new()];
+    for tick in 0..200 {
+        let mut e = vec![w.walk(speaker, ground, tick * 50_000)];
+        if tick % 5 == 0 {
+            let to_soul = tick % 10 == 5;
+            let turn = usize::try_from(tick / 10).unwrap() % souls.len();
+            let line = Said {
+                words: node(900),
+                reach_mm: 5_000,
+                audience: Audience::Everyone,
+                hearers: BTreeSet::from([if to_soul { souls[turn] } else { listener }]),
+                length: 1_000_000,
+            };
+            let mut turn = w.entry(
+                speaker,
+                Audience::Everyone,
+                Change::Unlink { link: node(999) },
+            );
+            turn.body = Body::Changes(Vec::new());
+            turn.events = Some(vec![line.event()]);
+            said[usize::from(to_soul)].push(turn.envelope.sequence);
+            e.push(turn);
+        }
+        r.feed.record(w.record(&e));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let lines = |got: &[Vec<u8>]| -> Vec<u64> {
+        let of = |i: &Vec<u8>| heard(i).unwrap().map(|h| h.sequence);
+        got.iter().filter_map(of).collect()
+    };
+    let (page, other) = (page.await.unwrap(), other.await.unwrap());
+    assert_eq!(lines(&other), said[0], "who listens hears each line");
+    assert_eq!(lines(&page), said[1], "the page hears each line");
+    // An added room is item 6, a dropped one 7.
+    let of_kind = |kind: u64| {
+        let is = |i: &&Vec<u8>| match decode(i).unwrap().value {
+            Value::Map(m) => m.get(&1) == Some(&Value::Uint(kind)),
+            _ => false,
+        };
+        page.iter().filter(is).count()
+    };
+    assert_eq!((of_kind(6), of_kind(7)), (5, 0), "each room once");
 }
