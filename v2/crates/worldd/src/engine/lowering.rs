@@ -91,7 +91,7 @@ impl Engine {
             stack.extend(live.children(h).into_iter().flatten());
             let n = live.node(h).unwrap();
             let at = ground.and_then(|g| {
-                let x = sim::ground::scene::xform_to(live, h, live.handle(g)?)?;
+                let x = sim::ground::scene::xform_to(live, h, live.handle(g)?).ok()?;
                 Some([x.pos.x / 1000, x.pos.y / 1000, x.pos.z / 1000])
             });
             eprintln!(
