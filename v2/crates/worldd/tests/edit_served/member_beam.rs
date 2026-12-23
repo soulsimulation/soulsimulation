@@ -1630,6 +1630,9 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
     assert_eq!(y.joined(stock), frames(&y));
 }
 
+#[path = "kept_holds.rs"]
+mod kept_holds;
+
 #[path = "clear_of_carriers.rs"]
 mod clear_of_carriers;
 
