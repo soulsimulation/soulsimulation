@@ -50,6 +50,7 @@ export const RULES = Object.freeze({
 export const WARNINGS = Object.freeze({
   'seat-holds-thing': 'an act that seats a Soul and also changes its thing keeps every other act off the whole thing from the walk to it on',
   'part-any-place': 'an act\'s "part" that lists no choices offers every place of the thing: its seats, points and areas alike',
+  'place-names-larger': 'a place names a kind larger than the room it states: it takes that kind all the same',
   'slot-renumbered': 'a release gave a slot of this kind another number, so worlds made before it keep the kind\'s old entry',
 });
 
@@ -344,6 +345,27 @@ export function madeFields(entry, loaded) {
   return out;
 }
 
+/** Whether a thing of `size` stands in `room` upright, as it is or turned a quarter (the world's `Sizes::stands`). */
+export const stands = ([w, h, d], [rw, rh, rd]) => h <= rh && ((w <= rw && d <= rd) || (d <= rw && w <= rd));
+
+/** Each place that names a kind larger than its own `fits_mm`. The world takes a kind a place names whatever its size,
+ *  and asks the size only where a place names none, so this is advice: one of the two sizes is likely a slip. */
+export function largerKinds(entry, loaded) {
+  const out = [], mm = v => v.join(' x ');
+  for (const [name, s] of Object.entries(entry.slots ?? {})) {
+    if (s.admits !== 'thing' || !Array.isArray(s.fits_mm)) continue;
+    for (const kind of s.kinds ?? []) {
+      const size = (kind === entry.kind ? entry : loaded.get(kind))?.geometry?.bounds_mm;
+      if (Array.isArray(size) && !stands(size, s.fits_mm)) out.push({
+        rule: 'place-names-larger', form: null, field: 'slots', path: `slots.${name}.fits_mm`,
+        reason: `this place names a kind larger than itself: ${kind} is ${mm(size)} mm, and "${name}" has room for ${mm(s.fits_mm)} mm`,
+        fix: `state the room "${name}" has, or the size of ${kind}, as it is`,
+      });
+    }
+  }
+  return out;
+}
+
 /** The body's own kind: a role's part is one of its forms (#6592). */
 export const BODY_KIND = 'eden:humanoid';
 
@@ -378,6 +400,7 @@ export function checkFiles(files, all = files) {
     for (const k of F.kindRefs(r.entry)) if (!loaded.has(k)) r.findings.push({rule: 'refs', form: null, field: 'kind', path: 'forms', reason: `refers to ${k}, which is not loaded`, fix: `add ${k} under content/kinds, or name a kind that exists`});
     r.findings.push(...madeFields(r.entry, loaded));
     r.findings.push(...roleParts(r.entry, loaded));
+    if (!r.findings.length) r.warnings.push(...largerKinds(r.entry, loaded));
   }
   try { F.hashKinds([...loaded.values()].filter(e => F.kindRefs(e).every(k => loaded.has(k)))); } catch (e) {
     const names = new Set(e.message.match(/[a-z][a-z0-9-]*:[a-z][a-z0-9_]*/g) ?? []);

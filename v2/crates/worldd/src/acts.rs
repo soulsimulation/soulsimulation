@@ -6172,6 +6172,7 @@ impl Acts {
             );
         }
         forms.kinds(&known);
+        forms.sizes(&kinds);
         forms.zone(header.clone());
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
@@ -6775,6 +6776,7 @@ impl Acts {
     pub fn recover(&mut self, log: &[Effect], now: Micros) {
         let mut forms = Forms::recover(log, now);
         forms.kinds(&loaded(&self.kinds));
+        forms.sizes(&self.kinds);
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
         forms.timed(Arc::clone(&self.timed_defaults));

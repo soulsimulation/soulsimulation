@@ -183,6 +183,9 @@ pub fn defs(kinds: &Kinds) -> Defs {
 /// (the import's field 27, `import_eden::F_ENTRY`: a Mars sink borrows `eden:sink`).
 pub const F_ENTRY: u64 = 27;
 
+/// The field of a thing's scale in parts per million, when it is not 1 (the import's field 23, `import_eden::F_SCALE`).
+const F_SCALE: u64 = 23;
+
 /// `kind`'s entry in `by_kind`: by its full name, or, for a kind written without its hash, the one revision loaded of
 /// that `namespace:name`.
 pub(super) fn of_kind<'m, T>(by_kind: &'m BTreeMap<String, T>, kind: &str) -> Option<&'m T> {
@@ -1206,6 +1209,17 @@ impl Cx<'_> {
                                         r.detail
                                     ),
                                 })?;
+                            // (nor one it has no room for)
+                            room_there(&self.view, self.rules, (None, kind), self.node, *s)
+                                .map_err(|r| Refusal {
+                                    name: r.name,
+                                    detail: format!(
+                                        "slot {s} of {} does not take a {}; {}",
+                                        show(self.node),
+                                        plain(kind.as_str()),
+                                        r.detail
+                                    ),
+                                })?;
                         }
                         self.slot_place(self.node, *s)?
                     }
@@ -1570,6 +1584,14 @@ pub(crate) fn takes_there(
                 ),
             })?;
     }
+    room_there(view, rules, (Some(thing), &kind), into, slot).map_err(|r| Refusal {
+        name: r.name,
+        detail: format!(
+            "slot {slot} does not take {}; {}; next: name a place with room for it, or put it somewhere else",
+            show(thing),
+            r.detail
+        ),
+    })?;
     if replica::kinds::defined::defined_named(tree, kind.as_str()).is_none() {
         return Ok(());
     }
@@ -1595,6 +1617,43 @@ pub(crate) fn takes_there(
     Ok(())
 }
 
+/// Whether slot `slot` of `into` has room for a thing of `kind` ([`replica::tree::Rules::room_in`]): `thing`, scaled as it
+/// is, or one about to be made. Each one's sizes are its entry's: the one it borrows, else its kind's, else a creator's
+/// definition in the tree. Asked as a thing is put, so one that stands there already stays, and can be taken out.
+fn room_there(
+    view: &View,
+    rules: &replica::tree::Rules,
+    (thing, kind): (Option<Id>, &Name),
+    into: Id,
+    slot: u64,
+) -> R<()> {
+    use replica::tree::Sizes;
+    let sizes = |node: Option<Id>, kind: &Name| -> Option<Sizes> {
+        let entry = match node.and_then(|n| view.field(n, F_ENTRY)) {
+            Some(Value::Text(t)) => t,
+            _ => kind.clone(),
+        };
+        if let Some(s) = rules.sizes.get(plain(entry.as_str())) {
+            return Some(s.clone());
+        }
+        let own = replica::kinds::defined::defined_named(view.tree, kind.as_str())?;
+        Some(Sizes::of(&own.entry))
+    };
+    let Some(holder) = view.kind(into).and_then(|of| sizes(Some(into), &of)) else {
+        return Ok(());
+    };
+    if !holder.places.contains_key(&slot) {
+        return Ok(());
+    }
+    let ppm = match thing.and_then(|t| view.field(t, F_SCALE)) {
+        Some(Value::Uint(n)) => i128::from(n),
+        _ => 1_000_000,
+    };
+    let scaled = |v: i64| i64::try_from(i128::from(v) * ppm / 1_000_000).unwrap_or(i64::MAX);
+    let size = sizes(thing, kind).and_then(|s| s.thing);
+    replica::tree::Rules::room_in(&holder, size.map(|s| s.map(scaled)), slot)
+}
+
 /// No kinds: a [`Cx`] given these asks no slot what it takes (a bench without a world's kinds).
 #[cfg(test)]
 pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
@@ -1603,6 +1662,7 @@ pub(crate) static NO_RULES: replica::tree::Rules = replica::tree::Rules {
     audiences: BTreeMap::new(),
     plain: BTreeMap::new(),
     lends: BTreeMap::new(),
+    sizes: BTreeMap::new(),
 };
 
 /// [`takes_there`] on `tree` as it stands, for an act before anybody walks (`worldd`'s acts): `None` when the place

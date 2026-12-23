@@ -3095,6 +3095,17 @@ impl Forms {
             .collect();
     }
 
+    /// How large each of the world's `entries` is and what its places have room for, which a put is asked
+    /// ([`amounts::place_takes`]). Called after [`Forms::kinds`], which knows none.
+    pub fn sizes(&mut self, entries: &replica::rules::json::Value) {
+        self.hand_rules.sizes = entries
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .map(|(name, e)| (plain(name).to_owned(), replica::tree::Sizes::of(e)))
+            .collect();
+    }
+
     /// A seat a thing's form took or left (its sit or lie, or its rise, ended `done`) is written on the body's
     /// `posture` field, when its kind has one: the slot's `sit` or `lie`, or `stand`. A body's own form writes its
     /// posture in its own effects, so nothing is written for it here.
