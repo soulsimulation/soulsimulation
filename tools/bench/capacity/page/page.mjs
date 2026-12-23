@@ -191,6 +191,10 @@ async function arm(browser, url, tier, { shot, profile }) {
   } finally { await ctx.close().catch(() => {}); }
 }
 
+/** What else uses the graphics card just before an arm, percent; null where nothing says. */
+function cardUse() {
+  try { return Number(execFileSync('nvidia-smi', ['--query-gpu=utilization.gpu', '--format=csv,noheader,nounits', '-i', (process.env.CUDA_VISIBLE_DEVICES || '0').split(',')[0]], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()); } catch { return null; }
+}
 /** The browser's processes kept to their own cores (children it starts later inherit them). */
 function pin(browserPid, cpus) {
   const kids = (pid) => { let out = ''; try { out = execFileSync('ps', ['-o', 'pid=', '--ppid', String(pid)], { encoding: 'utf8' }); } catch { /* none */ } return out.trim().split(/\s+/).filter(Boolean).flatMap((k) => [k, ...kids(k)]); };
@@ -238,13 +242,13 @@ try {
     if (walk.counts.signedIn < souls) throw new Error(`${walk.counts.signedIn} of ${souls} Souls signed in`);
     const free = 'eye=0,16,36&at=0,0,0', never = new Map(); // per variant, the least slowed page that did not arrive: a page slowed as much or more is not waited for again
     for (let repeat = 1; repeat <= REPEATS; repeat++) for (const tier of TIERS) for (const camera of CAMERAS) for (const v of repeat % 2 ? VARIANTS : [...VARIANTS].reverse()) {
-      const q = [`hour=${o.hour}`, TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1);
+      const q = [`hour=${o.hour}`, TIER[tier].query, camera === 'free' ? free : '', v.query].filter(Boolean).join('&'), name = [souls, tier, camera, v.name].filter(Boolean).join('-'), load = +loadavg()[0].toFixed(1), card = cardUse();
       let row;
       if (never.get(v.name) <= TIER[tier].slow) row = { error: `not waited for again: at this size a page slowed ${never.get(v.name)} times did not arrive in 300 s` };
       else try { row = await arm(browser, `${page.page}${q ? `?${q}` : ''}`, tier, { shot: repeat === 1 ? join(OUT, `${name}.png`) : null, profile: repeat === 1 && PROFILE_AT.has(souls) && tier !== 'desktop' ? join(OUT, `${name}.cpuprofile`) : null }); }
       catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 600) }; if (/did not arrive/.test(row.error)) never.set(v.name, Math.min(never.get(v.name) ?? Infinity, TIER[tier].slow)); }
-      res.rows.push({ souls, tier, camera, variant: v.name, repeat, load, ...row });
-      log(`${name} r${repeat}: ${row.error ?? `p50 ${row.frame.p50} p95 ${row.frame.p95} worst ${row.frame.worst} ms, ${row.inView} in view of ${row.soulsInPage}, ${row.cameraMode}, load ${load}`}`);
+      res.rows.push({ souls, tier, camera, variant: v.name, repeat, load, card, ...row });
+      log(`${name} r${repeat}: ${row.error ?? `p50 ${row.frame.p50} p95 ${row.frame.p95} worst ${row.frame.worst} ms, ${row.inView} in view of ${row.soulsInPage}, ${row.cameraMode}, load ${load}, card ${card ?? '-'} %`}`);
       save();
     }
     res.worlds.push({ souls, walks: { ...walk.counts } });
