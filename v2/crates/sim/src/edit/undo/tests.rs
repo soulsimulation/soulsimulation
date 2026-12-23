@@ -11,6 +11,7 @@ use replica::effects::{FIXTURE_HEADER, Header, fixture_bytes};
 use replica::hash::{node_hash, state_hash};
 use replica::ids::{Minter, Scope};
 use replica::pose::{Quat, Support, Vec3};
+use replica::rules::json::Value as J;
 use replica::world_model::Kind;
 
 const FIELD: u64 = 1;
@@ -167,7 +168,7 @@ impl W {
     }
 
     /// One effect from the world itself, written by `node`: what a Soul or a rule might do between edits.
-    fn foreign(&mut self, node: Id, change: Change) {
+    fn foreign(&mut self, node: Id, change: Change) -> Arc<Part> {
         self.at += 1_000;
         let e = Effect {
             envelope: Envelope {
@@ -187,6 +188,7 @@ impl W {
         };
         let part = write(&mut self.live, &[e]).expect("written");
         self.append(&part);
+        part
     }
 
     fn hashes(&self, ids: &[Id]) -> Vec<Option<Hash>> {
@@ -519,6 +521,261 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
     );
 }
 
+/// #9804: every field the engine keeps on the world's own node, a node's words and the world's words for its kinds, set
+/// there for the first time: the edit is undone, the root is as before by the undo's own measure ([`settled`], which
+/// leaves out a field at its unset value; that its readers take that value as none is not asked here), the edit before it
+/// is undone too, and both are redone. Before, the first `time HH:MM` of a world, its first palette or its first title
+/// ended undo for good. Not so for the calendar's and the clock's settings and what the sky's timers write, which a world
+/// with a sky holds from its start: there the undo is refused in plain words. Nor for the two fields only the world
+/// writes, which no edit sets.
+#[test]
+fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time() {
+    use replica::edit::claims::{F_CLAIMS, F_DISTRICTS, F_KIND_WORDS, F_ZONES};
+    use replica::fields::{On, WORDS, reserved, world_only};
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let others = [
+        F_DISTRICTS,
+        F_CLAIMS,
+        F_ZONES,
+        F_OWNER,
+        F_ACCESS,
+        F_KIND_WORDS,
+    ];
+    let words = WORDS.into_iter().filter(|n| *n != 108);
+    let fields: BTreeSet<u64> = (reserved().iter().filter(|f| f.on == On::World))
+        .map(|f| f.n)
+        .chain(others)
+        .chain(words)
+        .collect();
+    let mut from_the_start = Vec::new();
+    for field in fields {
+        if world_only(field).is_some() {
+            continue;
+        }
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        let root = w.root;
+        let now = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), root);
+        let blank = now(&w);
+        // Kept as an edit is, past the checks of each field's value: what is asked here is what undo does with it.
+        let before = Before::of(w.live.tree(), [root]);
+        let (node, to) = (root, Value::Array(vec![Value::Uint(7)]));
+        let by = None;
+        let part = w.foreign(
+            root,
+            Change::Set {
+                node,
+                field,
+                to,
+                by,
+            },
+        );
+        let (at, actor) = (w.at, w.creator());
+        (w.history).record(&before, &w.live, &part, None, When { at, actor });
+        let set = now(&w);
+        match w.undo(&mut ok()) {
+            Ok(_) => {
+                assert_ne!(set, blank, "field {field} counts");
+                assert_eq!(now(&w), blank, "field {field}: the root reads as before");
+                let r = w.undo(&mut ok());
+                assert_eq!(r.err().map(|e| e.name), None, "field {field}: before it");
+                w.redo().expect("the edit before it is redone");
+                w.redo().expect("and the field");
+                assert_eq!(now(&w), set, "field {field} is redone");
+            }
+            Err(e) => {
+                assert_eq!(e.name, "undo.no-inverse", "field {field}");
+                let says = format!("its first value of field {field}, and the world can change");
+                assert!(e.detail.contains(&says), "field {field}: {}", e.detail);
+                from_the_start.push(field);
+            }
+        }
+    }
+    let settings = (60..=64).chain(66..=68).chain(70..=79);
+    assert_eq!(from_the_start, settings.collect::<Vec<u64>>());
+}
+
+/// A crate's entry with a state of every type, each default one that is not the type's nothing where it can be.
+const CRATE: &str = r#"{ "kind": "eden:crate", "state": {
+    "shut": { "n": 28, "type": "bool", "default": true },
+    "count": { "n": 29, "type": "int", "default": -3 },
+    "stage": { "n": 30, "type": "enum", "values": ["low", "high"], "default": "low" },
+    "letter": { "n": 31, "type": "text", "default": null },
+    "rows": { "n": 32, "type": "list", "default": [], "of": { "k": { "type": "int" } } },
+    "rests": { "n": 33, "type": "duration", "default": 500 },
+    "dries": { "n": 34, "type": "timed", "default": { "value": 9, "per_s": -1, "set_us": 0 } },
+    "motto": { "n": 35, "type": "text", "default": "words of its own" },
+    "opens": { "n": 36, "type": "schedule", "default": [] } } }"#;
+
+fn field(w: &W, node: Id, k: u64) -> Option<Value> {
+    let t = w.live.tree();
+    let n = t.node(t.handle(node)?)?;
+    n.fields().get(&k).cloned()
+}
+
+fn first_set(node: Id, field: u64, to: Value) -> Vec<Op> {
+    let node = Ref::Node(node);
+    vec![Op::Set { node, field, to }]
+}
+
+/// #9876: the first value of each state of a thing's kind, of its hours and of a named place's building: the edit is
+/// undone to what reads as none, a state's to its default in the kind's entry (which a thing may borrow, by field 27);
+/// the edits before it are undone too, and all are redone; and the log gives the same state on a fresh replica. A text
+/// that defaults to the kind's own words, a schedule, a field that is no state and a kind with no entry stay refused.
+#[test]
+fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
+    use replica::schedule::F_HOURS;
+    let entries = format!(r#"{{ "souls:crate": {CRATE} }}"#);
+    let entries = replica::rules::json::parse(&entries).expect("JSON");
+    let text = |t: &str| Value::Text(Name::new(t).expect("a name"));
+    let (one, none) = (Value::Uint(1), Value::Uint(0));
+    let list = |v: &[Value]| Value::Array(v.to_vec());
+    let dries = list(&[Value::Uint(9), Value::Nint(0), none.clone()]);
+    let states = [
+        (28, none.clone(), one.clone()),
+        (29, one.clone(), Value::Nint(2)),
+        (30, text("eden:high"), text("eden:low")),
+        (31, one.clone(), Value::Map(BTreeMap::new())),
+        (32, list(std::slice::from_ref(&one)), list(&[])),
+        (33, one.clone(), Value::Uint(500)),
+        (34, list(&[none.clone(), none.clone(), one.clone()]), dries),
+    ];
+    let engines = [
+        (F_HOURS, list(&[]), none.clone()),
+        (crate::setdown::F_PLACE_IN, list(&[Value::Uint(1)]), none),
+    ];
+    // The crate itself, and a key by the entry it borrows; first set to another value, and to the default itself.
+    let rows = states.iter().chain(&engines);
+    let rows = rows.flat_map(|(k, to, none)| [(*k, to, none), (*k, none, none)]);
+    for (borrows, (k, to, none)) in rows.flat_map(|r| [(false, r), (true, r)]) {
+        let mut w = W::new(KEPT_MOST);
+        w.history = History::of(&entries);
+        let (room, cr, key, c) = w.furnish(None);
+        let (mut node, mut parts) = (cr, vec![c.part]);
+        if borrows {
+            let of = kind(&w.header, "souls:key");
+            let mut op = place(0, &of, Ref::Node(room), spot(7, None));
+            if let Op::Place { fields, .. } = &mut op {
+                fields.insert(crate::forms::amounts::F_ENTRY, text("souls:crate"));
+            }
+            let c = w.edit(vec![op], None);
+            node = c.names[&0];
+            parts.push(c.part);
+        }
+        let reads = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), node);
+        let edits = parts.len();
+        assert_eq!(field(&w, node, k), None, "a place writes no state");
+        let blank = reads(&w);
+        parts.push(w.edit(first_set(node, k, to.clone()), None).part);
+        let all = [w.root, room, cr, key, node];
+        let set = w.hashes(&all);
+        let r = w.undo(&mut ok());
+        assert_eq!(r.as_ref().err(), None, "field {k}");
+        parts.push(r.expect("undone").part);
+        assert_eq!(field(&w, node, k).as_ref(), Some(none), "field {k}");
+        assert_eq!(reads(&w), blank, "field {k}: the thing reads as before");
+        for _ in 0..edits {
+            parts.push(w.undo(&mut ok()).expect("the places are undone").part);
+        }
+        let start = w.live.tree().handle(room);
+        assert!(start.is_none(), "field {k}: undone to the start");
+        for _ in 0..=edits {
+            parts.push(w.redo().expect("redone").part);
+        }
+        assert_eq!(w.hashes(&all), set, "field {k} is redone");
+        let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+        let mut fresh = Replica::start(&bytes).expect("a replica");
+        for p in &parts {
+            fresh.apply(p).expect("applied");
+        }
+        let replayed = state_hash(fresh.tree()).expect("a hash");
+        assert_eq!(replayed, w.state(), "field {k}: the log replayed");
+    }
+    // What has no value that reads as none; and, with no entry for its kind, every state.
+    let refused = |entries: &J, k: u64| {
+        let mut w = W::new(KEPT_MOST);
+        w.history = History::of(entries);
+        let (_, cr, _, _) = w.furnish(None);
+        w.edit(first_set(cr, k, Value::Uint(1)), None);
+        let e = w.undo(&mut ok()).expect_err("no inverse");
+        assert_eq!(e.name, "undo.no-inverse", "field {k}");
+    };
+    for k in [35, 36, 37] {
+        refused(&entries, k);
+    }
+    refused(&J::Obj(Vec::new()), 28);
+}
+
+/// #9876: a state somebody else changed after a creator's first set of it is a conflict still, and so is one changed on
+/// a thing a creator edited; one that was set to its default since is not, for the thing reads the same.
+#[test]
+fn i9876_a_state_another_writer_changed_since_is_still_a_conflict() {
+    let entries = format!(r#"{{ "souls:crate": {CRATE} }}"#);
+    let entries = replica::rules::json::parse(&entries).expect("JSON");
+    let sets = |node: Id, field: u64, to: u64| Change::Set {
+        node,
+        field,
+        to: Value::Uint(to),
+        by: None,
+    };
+    let mut w = W::new(KEPT_MOST);
+    w.history = History::of(&entries);
+    let (_, cr, _, _) = w.furnish(None);
+    w.edit(first_set(cr, 28, Value::Uint(0)), None);
+    w.foreign(cr, sets(cr, 28, 1));
+    let before = w.state();
+    let e = w.undo(&mut ok()).expect_err("changed since");
+    assert_eq!(e.name, "undo.conflict");
+    assert_eq!(w.state(), before, "a refusal changes nothing");
+    w.foreign(cr, sets(cr, 28, 0));
+    w.undo(&mut ok()).expect("as the edit left it again");
+    // Another state of the thing, by a Soul: the undo's own value is no change, and the Soul's is.
+    w.redo().expect("redone");
+    w.foreign(cr, sets(cr, 33, 500));
+    w.undo(&mut ok())
+        .expect("a state at its default reads as none");
+    w.foreign(cr, sets(cr, 33, 1));
+    assert_eq!(w.redo().expect_err("changed since").name, "undo.conflict");
+}
+
+/// #9876: of every state in `content/kinds`, only a schedule has no value an undo can give back.
+#[test]
+fn i9876_every_state_of_the_library_but_a_schedule_has_a_value_that_reads_as_none() {
+    let mut dirs =
+        vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")];
+    let (mut states, mut without) = (0, Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(dir).expect("a folder") {
+            let path = f.expect("a file").path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("text");
+            let entry = replica::rules::json::parse(&text).expect("JSON");
+            let held = unset::defaults(&entry);
+            for (_, f) in entry.get("state").and_then(J::obj).unwrap_or(&[]) {
+                let Some(J::Int(n)) = f.get("n") else {
+                    panic!("a number: {}", path.display())
+                };
+                states += 1;
+                if !held.contains_key(&u64::try_from(*n).expect("a field")) {
+                    without.push(f.get("type").and_then(J::str).expect("a type").to_owned());
+                }
+            }
+        }
+    }
+    println!(
+        "{states} states, {} with no value that reads as none",
+        without.len()
+    );
+    assert!(states > 600, "the library was read: {states}");
+    assert_eq!(without, vec!["schedule"; without.len()]);
+}
+
 /// Two edits on the world's root, the newest a weather with Lightning (fields 65 and 69 added): undoing it leaves
 /// their unset values, and those are never a later change. So the older edit is undone too, and both are redone in
 /// order (#5177's review). Each step's root hash is the one before or after its batch, unset values counted as absent.
@@ -529,7 +786,7 @@ fn a4_an_unset_value_an_undo_left_does_not_block_the_next_undo_or_the_redos() {
     let mut w = W::new(KEPT_MOST);
     w.furnish(None);
     let root = w.root;
-    let root_now = |w: &W| settled(w.live.tree(), root);
+    let root_now = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), root);
     let blank = root_now(&w);
     w.edit(vec![root_claim(root)], None);
     let claimed = root_now(&w);

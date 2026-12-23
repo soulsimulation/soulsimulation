@@ -21,6 +21,10 @@
 //                  that answers and that no viewer can see. `recovering` is set only at a start. `degraded` (a
 //                  recovery the store refuses, tried again) has no start time in the health file, so the watcher
 //                  times it from when it first saw it (watch.mjs, DEGRADED_MS); the row carries `stream` for that.
+// An awake world's `kept` (#9769) is what its health file says of its copies off the machine, for the watcher, which
+// judges and times it (watch.mjs, standing()): `backup` {state, stores_behind, behind_s}, the world's own stores; `log`
+// {state, waiting, behind_s}, the pieces of its log; `archive` {state}, its history. Only states, counts and ages; null
+// for a build that says none of them.
 // A world the supervisor holds (`held`: the launcher refused it for good, #7783, or it was killed for memory three times
 // within 30 minutes, #8105, so it is not restarted) is in trouble too, `held`, with the launcher's reason, until an
 // operator starts it again, whatever the alarm record says of it.
@@ -75,7 +79,7 @@
 // is-main.mjs is the ops folder's copy of tools/lib's (byte for byte): the release installs this look with it (install.sh watch).
 import { isMain } from '../is-main.mjs';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync, renameSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AWAKE, healthFile, worlds } from '../health/read.mjs';
@@ -311,9 +315,41 @@ export function names(routes) {
   return out;
 }
 
-/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,
+/** The routes file itself, which every world is reached by (../proxy/route-config.mjs writes it): `{file, bad_rows, lock}`.
+ *  `file` is null while it reads as a table, else why not; a missing one is told only where one was (its `.before` is
+ *  there). `bad_rows` counts the rows no reader can use, never naming them. `lock` is `{age_ms, pid}` while a writer holds
+ *  it (a moment, unless the writer was killed), pid null when the lock does not say. Null: no routes on this machine. */
+export function routesFile(routes, now = Date.now()) {
+  let file = null, bad_rows = 0, lock = null;
+  try {
+    const value = JSON.parse(readFileSync(routes, 'utf8'));
+    if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) file = 'not a routes table';
+    else {
+      const flag = (v) => v === undefined || typeof v === 'boolean', path = (p) => typeof p === 'string' && /^\/s\/.+\/$/.test(p);
+      bad_rows = Object.values(value.worlds).filter((r) => !path(r?.stream) || !/^http:\/\/[^/]+$/.test(r.gateway ?? '') || (r.history !== undefined && !path(r.history)) || !flag(r.canonical) || !flag(r.archived)).length;
+    }
+  } catch (e) { file = e.code === 'ENOENT' ? (existsSync(`${routes}.before`) ? 'missing' : 'none') : e.code ? `unreadable (${e.code})` : 'cut or damaged'; }
+  try {
+    const at = lstatSync(`${routes}.lock`);
+    let pid = null; try { pid = JSON.parse(readlinkSync(`${routes}.lock`)).pid ?? null; } catch { /* an older writer's folder */ }
+    lock = { age_ms: Math.max(0, Math.round(now - at.mtimeMs)), pid: Number.isSafeInteger(pid) ? pid : null };
+  } catch { /* free */ }
+  return file === 'none' ? (lock && { file: null, bad_rows, lock }) : { file, bad_rows, lock };
+}
+
+/** #9769: how an awake world's copies off the machine stand, from its health file `h`. */
+function keptOf(h) {
+  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup;
+  if (!b?.state && !l?.state && !a?.state && !s?.state) return null;
+  return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s), last_pass_s: num(b.last_pass_s) } : null,
+    log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null,
+    archive: a?.state ? { state: a.state, behind_s: num(a.behind_s) } : null,
+    stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
+}
+
+/** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, routes, worlds: [{world, name, state,
  *  trouble, detail, oom_kill, last_oom_ms, starts_15m, last_start_ms, unplanned, record_from_ms, record_lines, day,
- *  unit, gateway, held_bytes, in_use_bytes, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
+ *  unit, gateway, held_bytes, in_use_bytes, stream, kept, ticks, parts, cost_usd_day}], cost: {day, example_price}}`. `systemctl` is `services`' run (null: no rows),
  *  `statfs` `disk`'s; tests pass stand-ins. */
 export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = CGROUP, routes = ROUTES, mark = true, now = Date.now, pause = (ms) => new Promise((r) => setTimeout(r, ms)), systemctl: run, statfs, prices = PRICES } = {}) {
   const sleeping = asleep(alarms);
@@ -332,6 +368,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       held_bytes: Number.isFinite(mem?.held_bytes) ? mem.held_bytes : null, in_use_bytes: Number.isFinite(mem?.in_use_bytes) ? mem.in_use_bytes : null,
       // #8431: the public stream's state, for the watcher, which times how long it stays `degraded`.
       stream: live?.stream?.state ? { state: live.stream.state, fault: live.stream.fault ?? null, tries: live.stream.tries ?? null } : null,
+      kept: keptOf(live),
       ticks: Number.isFinite(live?.ticks?.count) ? { count: live.ticks.count, over_budget: Number.isFinite(live.over_budget) ? live.over_budget : null } : null,
       parts: Number.isFinite(live?.stream_named?.count) ? { count: live.stream_named.count, over_250: live.stream_named.over_250_ms ?? null, max_us: live.stream_named.max_us ?? null } : null,
       cost_usd_day: cost.usd?.[world] ?? null };
@@ -359,7 +396,7 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   if (mark) try { writeFileSync(tmp, JSON.stringify({ at_unix_ms: t })); renameSync(tmp, join(root, 'watcher.json')); } catch { /* the page shows the last look that was written */ }
   const units = [...SERVICES, ...rows.filter((w) => AWAKE.has(w.state) || w.state === 'asleep').map((w) => GATEWAY(w.world))];
   return { at_unix_ms: t, memory: sliceMemory(cgroup), services: run === null ? null : services(units, run),
-    disk: disk(root, statfs), tasks: sliceTasks(cgroup), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
+    disk: disk(root, statfs), tasks: sliceTasks(cgroup), routes: routesFile(routes, t), cost: { day: cost.day, example_price: cost.example_price }, worlds: rows };
 }
 
 const SUCCESS = 'watch-success.json';

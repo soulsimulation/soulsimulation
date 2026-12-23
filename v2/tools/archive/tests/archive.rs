@@ -9,7 +9,7 @@ use archive::{
 };
 use directoryd::directory::store::{Memory, Store};
 use replica::effects::{Header, schema_hash};
-use replica::encode::{Name, decode, to_hex};
+use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,6 +51,42 @@ fn opened<'a>(
     let mut a = Archiver::open(store, PREFIX, header, root, kind.clone()).expect("opens");
     a.packer.set_target(20_000);
     a
+}
+
+/// #9795: what the packer keeps in memory is bounded, told by a count and not by megabytes: over two days' parts its
+/// open object is under the target after every one, holds exactly the records no closed object has, and is let go each
+/// time it closes. `worldd` says the same count in `health.json`, which the nightly memory run reads.
+#[test]
+fn i9795_the_open_object_is_let_go_each_time_it_closes() {
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        3,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    for t in (0..720u64).chain(86_400..86_430) {
+        script::tick(&mut w, t * 20, 5, 7 * 20);
+    }
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    let store = Memory::default();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let (mut held, mut let_go) = (0, 0);
+    for (n, p) in queue.borrow_mut().drain(..).enumerate() {
+        let (n, len) = (n as u64, p.len() as u64);
+        a.push(n, p).expect("archives");
+        let (records, bytes) = a.packer.open_records();
+        assert!(bytes < 20_000, "part {n}: {bytes} bytes held");
+        assert_eq!(records, n + 1 - a.durable_cursor(), "part {n}");
+        if bytes != held + len {
+            let_go += 1;
+        }
+        held = bytes;
+    }
+    assert!(let_go > 2, "{let_go} objects closed");
+    a.flush().expect("flushes");
+    assert_eq!(a.packer.open_records(), (0, 0), "nothing held at the end");
 }
 
 /// #6761: a placed world whose log the compactor cut past its first closed object. Its archive, reopened and fed from
@@ -477,6 +513,25 @@ fn w3c_initial_fork_base_matches_newest_checkpoint_and_complete_source() {
         .name,
         "archive-source-missing"
     );
+    // A kind that neither the header pins nor the world defines (#9805).
+    let mut nodes = fork.tree.to_state().nodes.into_values();
+    let kind = nodes.find(|n| n.parent.is_some()).unwrap().kind;
+    let Value::Map(mut fewer) = Header::read(&original.header).unwrap().to_value() else {
+        panic!("a header is a map");
+    };
+    let Some(Value::Array(kinds)) = fewer.get_mut(&6) else {
+        panic!("a header has its kinds");
+    };
+    kinds.retain(|k| *k != Value::Text(kind.clone()));
+    let refused = archive::Base::initial_fork(
+        &encode(&Value::Map(fewer)).unwrap(),
+        &original.checkpoint,
+        &newest.checkpoint,
+        &recovered,
+    )
+    .unwrap_err();
+    assert_eq!(refused.name, "archive-base-mismatch");
+    assert!(refused.detail.contains("definition pin"), "{refused:?}");
     let mut changed = original.checkpoint.clone();
     let last = changed.len() - 1;
     changed[last] ^= 1;

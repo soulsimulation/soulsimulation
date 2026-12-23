@@ -7,8 +7,8 @@
 //!   generic layer alone: what the batch created is removed (a link it made, unlinked), what it removed is created
 //!   again with the same ids, kinds, poses, audiences, fields and links, and what it moved or set is moved or set back.
 //!   A change with no generic inverse (a field the batch added, since T6 has no unset, unless its reader has a value
-//!   that reads as unset, `replica::edit::claims::neutral` and on the world's root `replica::sky::unset_on_world`; a
-//!   node in motion; a body that is not changes; an unlink) makes that batch's undo refused `undo.no-inverse`.
+//!   that reads as unset, which [`unset`] gives: a state's is its default in the thing's kind, #9876; a node in
+//!   motion; a body that is not changes; an unlink) makes that batch's undo refused `undo.no-inverse`.
 //! - **Things, never a game (B10, #4239).** An activity node in what a batch removed (a game under its board) is
 //!   left out of the before-values, with its membership links and its members' role links on the node it was under:
 //!   undoing the board's removal brings back the board, its fields and its seats, and no activity or role link. The
@@ -47,6 +47,7 @@
 
 #[cfg(test)]
 mod tests;
+mod unset;
 
 use crate::commit::write;
 use crate::edit::safety::Who;
@@ -64,9 +65,10 @@ use replica::pose::{Frame, Pose};
 use replica::sky;
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{Audience, End, plain};
+use replica::world_model::{Audience, End, plain, show};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+use unset::{States, Unset};
 
 /// The most bytes of inverse effects a history keeps (the module's notes).
 pub const KEPT_MOST: usize = 64 << 20;
@@ -409,17 +411,16 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 }
 
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
-/// unset (`replica::edit::claims::neutral`, a part's origin laid back, and on the world's root
-/// `replica::sky::unset_on_world`), so such a field and its absence are the same state, and what the world alone writes
-/// after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the air (#9493), and on
-/// its root the sky's facts, which its timers write (#9771; those an edit set itself are compared apart, [`Batch::sky`]).
-fn settled(tree: &Tree, id: Id) -> Option<Hash> {
+/// unset ([`unset`], and a part's origin laid back), so such a field and its absence are the same state, and what the
+/// world alone writes after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the
+/// air (#9493), and on its root the sky's facts, which its timers write (#9771; those an edit set itself are compared
+/// apart, [`Batch::sky`]).
+fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
     use crate::activity::carry;
-    // The world's root is the node with no parent, as `inverse` takes it.
-    let root = tree
-        .handle(id)
-        .and_then(|h| tree.node(h))
-        .is_some_and(|n| n.parent().is_none());
+    let n = unset.tree.handle(id).and_then(|h| unset.tree.node(h))?;
+    // The world's root is the node with no parent.
+    let root = n.parent().is_none();
+    let none = unset.of(&n);
     // An assembly's facts (E209) are the world's reading of its places, written again after each change to them.
     let fact = |k| {
         k == crate::structure::F_WAITS
@@ -431,11 +432,10 @@ fn settled(tree: &Tree, id: Id) -> Option<Hash> {
     let no_origin = |k, v: &replica::encode::Value| {
         k == crate::activity::carry::F_ORIGIN && *v == replica::encode::Value::Array(Vec::new())
     };
-    node_hash_without(tree, id, |k, v| {
+    node_hash_without(unset.tree, id, |k, v| {
         fact(k)
             || no_origin(k, v)
-            || replica::edit::claims::neutral(k).as_ref() == Some(v)
-            || (root && replica::sky::unset_on_world(k).as_ref() == Some(v))
+            || none(k).as_ref() == Some(v)
             || (root && SKY.iter().any(|facts| facts.contains(&k)))
     })
 }
@@ -528,7 +528,8 @@ fn conflict<T>(detail: impl Into<String>) -> Result<T, Refused> {
 }
 
 /// The changes that reverse `part`, read from what it overwrote (`before`) and the live tree after it.
-fn inverse(before: &Before, tree: &Tree, part: &Part) -> Result<Vec<Write>, Refused> {
+fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>, Refused> {
+    let tree = unset.tree;
     let alive = |id: Id| tree.handle(id).is_some();
     let mut created = Vec::new();
     let mut linked = Vec::new();
@@ -668,17 +669,17 @@ fn inverse(before: &Before, tree: &Tree, part: &Part) -> Result<Vec<Write>, Refu
                 });
             }
         }
+        let none = unset.of(&n);
         for k in n.fields().keys().filter(|k| !w.fields.contains_key(k)) {
             // A field the batch added is set back to the value that reads as unset, where its reader has one (a
-            // claim list, a plan; on the world's root, a creator's weather end or strike); any other has no inverse,
-            // since T6 has no unset.
-            let world = || {
-                n.parent()
-                    .is_none()
-                    .then(|| replica::sky::unset_on_world(*k))
-            };
-            let Some(to) = replica::edit::claims::neutral(*k).or_else(|| world().flatten()) else {
-                return no_inverse(format!("{id:?} field {k} was added, and T6 has no unset"));
+            // claim list, a plan; a state of the thing's kind; on the world's root, a creator's weather end or
+            // strike); any other has no inverse, since T6 has no unset.
+            let Some(to) = none(*k) else {
+                return no_inverse(format!(
+                    "the edit gave {} its first value of field {k}, and the world can change a field but never take \
+                     one away: set it by hand to what it should be; this edit and those before it cannot be undone",
+                    show(*id)
+                ));
             };
             out.push(Write {
                 node: *id,
@@ -810,6 +811,8 @@ pub struct History {
     undone: Vec<Batch>,
     kept: usize,
     limit: usize,
+    /// The defaults of the states of the world's kinds, which the first value of a state is undone to (#9876).
+    states: States,
     /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
     /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
@@ -825,6 +828,14 @@ impl Default for History {
 }
 
 impl History {
+    /// The history of a world whose kinds' entries are `entries` (`{kind: entry}`).
+    pub fn of(entries: &replica::rules::json::Value) -> History {
+        History {
+            states: States::of(entries),
+            ..History::default()
+        }
+    }
+
     /// A history that keeps at most `limit` bytes of inverse effects.
     pub fn with_limit(limit: usize) -> History {
         History {
@@ -832,6 +843,7 @@ impl History {
             undone: Vec::new(),
             kept: 0,
             limit,
+            states: States::default(),
             nothing: NOTHING_TOP,
         }
     }
@@ -934,7 +946,7 @@ impl History {
                 detail: "no batch to undo".to_owned(),
             })?
         };
-        let (writes, _) = Self::admit(b, live, world, actor, at)?;
+        let (writes, _) = self.admit(b, live, world, actor, at)?;
         Ok(effects(
             &writes,
             live.version(),
@@ -1070,7 +1082,7 @@ impl History {
         rule: Rule<'_>,
         event: &str,
     ) -> Result<(Reversed, Batch), Refused> {
-        let (writes, weather_stays) = Self::admit(b, live, world, actor, at)?;
+        let (writes, weather_stays) = self.admit(b, live, world, actor, at)?;
         let tree = live.tree();
         let cause = Cause::Effect(b.first);
         let list = effects(&writes, live.version(), at, cause, actor, Some(event));
@@ -1096,6 +1108,7 @@ impl History {
     /// G1's gate and the conflict check for writing `b`'s inverse on `live` at `at`: its writes and whether they leave
     /// the weather as it is ([`Reversed::weather_stays`]), or why not.
     fn admit(
+        &self,
         b: &Batch,
         live: &Replica,
         world: &World,
@@ -1118,9 +1131,10 @@ impl History {
             });
         }
         let tree = live.tree();
+        let unset = Unset::on(tree, &self.states);
         for (id, was) in &b.after {
             let Some(was) = was else { continue };
-            if settled(tree, *id).as_ref() != Some(was) {
+            if settled(&unset, *id).as_ref() != Some(was) {
                 return conflict(format!("{id:?} changed since batch {}", b.first));
             }
         }
@@ -1181,7 +1195,8 @@ impl History {
         nothing: u64,
     ) -> Batch {
         let tree = live.tree();
-        let inverse = inverse(before, tree, part);
+        let unset = Unset::on(tree, &self.states);
+        let inverse = inverse(before, &unset, part);
         // #8380: a batch that wrote nothing has nothing to take back, so a later change of a node it only read is no
         // conflict: its undo is done, and the batches before it can be undone after it.
         let mut touched: BTreeSet<Id> = if part.effects.is_empty() {
@@ -1206,7 +1221,7 @@ impl History {
         }
         let after = touched
             .into_iter()
-            .map(|id| (id, settled(tree, id)))
+            .map(|id| (id, settled(&unset, id)))
             .collect();
         let root = tree.node(tree.root()).map(|n| n.id());
         let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &w.fields);

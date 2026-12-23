@@ -139,8 +139,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    reason. The script's full output, which names the machine's addresses, stays on the machine
    (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
-   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
-   restarted): it keeps its build, is named, and the other worlds move; the move then stops with
+   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`) or whose log's
+   records could not be counted (`deploy.records-uncounted`), so never pinned or restarted: it keeps its build, is named, and the other worlds move; the move then stops with
    `release.deploy-failed: <worlds> kept their build` before the gateway, and a rerun deploys only those. Each world's probe
    enters and retires its own unpaired operator body through K10/C3 and requires an ordinary committed action,
    so a release never drives a user's Soul
@@ -198,17 +198,57 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    forked by its `worldd`, all in `.templates.next` beside the catalogue, never in it (the directory lists every folder
    in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). The repository's own
    templates are made the same way, from the repository instead of the catalogue: each `worlds/templates/<name>/`
-   holding a `facts.json` and its `entry.json` (today `empty`, E105: open flat grass 200 m across, its entry point at
-   the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
+   holding a `facts.json` and its `entry.json` (`pond-village`, #6606, and
+   `empty`, E105: open flat grass 200 m across, its entry point at the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
    `node v2/tools/import-eden/export/export.ts --template worlds/templates/empty/genesis.json --out
    worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
    library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
-   the release's move (a fork gets added kinds, above). A dry run stops there and
+   the release's move (a fork gets added kinds, above).
+   `eden-2026` and `mars-camp` are made again from the catalogue's own facts, entries, entry point, moves and bodies: a new
+   world of them starts as before. `bundle` can also export a template's facts from an old-format genesis (#9562:
+   `EXPORTED` in `release.sh`, empty now); `placement` then takes those and the release's kinds, keeps the catalogue's
+   entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. The first
+   `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
+   `.aside/eden-2026` holds only the last release's.
+   `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
+   `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it
+   says so), then remove the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
+   its placement; and see that `souls-directory.service` answers, since that script does not start one a killed run
+   had stopped. None of this writes a world that exists: a world made from
+   a template has its own copy of it. With no entry point in the repository, the catalogue or `.aside/`, it is not made
+   (`warn: release.template-entry`). A dry run stops there and
    changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
-   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
+   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Each rename is
+   first written to `.placement.renaming` in the library, and so is each service before it is stopped: after a run that
+   was killed, the next puts everything back from that list, says so, starts what that run had stopped, and does the
+   placement again. Until then new worlds stay paused, and a check says so with the command that ends it (`warn:
+   release.placement-paused`). No run ends well, "already done" too, before the directory answers.
+   `move`, `placement run`, `rollback` and a reseed hold `/var/lib/souls/worlds/release.lock` from first to last (`flock`,
+   let go when the run ends or dies): a command that works on a world asks `flock -n -s <the file> true` first (it exits
+   1 while a release runs) and looks for `.placement.renaming` (a run that died in the pause); a second release is
+   refused (`release.running`). So is any of them, a rollback too, while a `placement check` or such a command is at
+   work (an archive: some minutes), and a check while a release is. `fuser -v /var/lib/souls/worlds/release.lock` says
+   who has it. The lock ends with the run, not with a program a killed run leaves at work: after one was killed in
+   `move`, see that no `deploy` of it still runs (`pgrep -a deploy`) before the next.
+   **No template is replaced before every world can do without it** (#9562): a restore needs a world's support
+   ([restore](runbook/restore.md), step 5), and one whose support is not in the bucket needs the template it was made
+   from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and
+   again just before new worlds are paused, and its `--check` then asks for every world. A world made between that and
+   the pause is seen by the list of worlds and asked for in the pause, a minute for each call; with none made, nothing
+   is asked in it. If one has none that fits, or the
+   bucket cannot be asked, the whole placement waits (`worldd`, `ops/`, pin and templates stay together: `worldd` forks
+   only its own build's templates): `warn: release.placement-waits` says how many worlds and why, never which (the log is
+   public; `/etc/souls/support-check.txt` on the machine names them), new worlds are made as before, the release goes on,
+   and `release.sh placement <sha> run` does it later. The run's summary warns of it. A template in the catalogue that
+   cannot be made again, having no entry point, holds the placement too. A world with nothing to ship (its folder is broken) is named by
+   the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there may be missing, and
+   one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A copy in the
+   bucket that does not fit or does not open is replaced and the old one kept: the log counts them, and
+   `/etc/souls/support-replaced.txt` names each and where the old one lies. A release from before this
+   carries no `ops` and goes on without the call. Nothing
    creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
    once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
    `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
@@ -267,7 +307,8 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 ```
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
-the old build must read every schema the new one writes (`rollback.schema-unread`), then the pin goes back, the world
+the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
+a world in (`rollback.kept-unread`), then the pin goes back, the world
 restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
 new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
 new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a

@@ -26,6 +26,9 @@ export type BoxMessage = {
   notes?: string[];
   /** When the agent's client said the agent read it (first-day 27 Nov), by this page's clock. */
   readAt?: number;
+  /** #9885: the connection broke while it was open. The gateway tells a read, a note or an answer only to the
+   *  connections open then, so what came of it is not known until the gateway speaks of it again. */
+  missed?: true;
 };
 /** The directory's test sign-in by name (`?as=` on a loopback page), or the page's own sign-in (B3-2): its session is
  *  exchanged for the gateway's view token (a provider's session token as the bearer; a local `dev:<name>` as the
@@ -80,18 +83,18 @@ export function inboxOf(messages: readonly BoxMessage[], sentAt: ReadonlyMap<Box
   if (!m) return { connected, lastSeenAt: null, latest: null, queued: 0, ...linked };
   const closed = m.state === 'done' || m.state === 'failed';
   const state = m.state === 'sending' || m.state === 'waiting' ? 'sent' : OPEN.has(m.state) ? 'delivered' : 'acknowledged';
-  const doing = m.state === 'thinking' ? { phase: 'thinking' }
+  const doing = m.state === 'thinking' ? m.missed ? undefined : { phase: 'thinking' }
     : m.state === 'doing' && m.act ? { phase: PHASES.has(m.act.phase) ? m.act.phase : m.act.outcome ? 'done' : 'running', text: m.act.verb } : undefined;
   return {
     connected, lastSeenAt: null,
     latest: {
-      id: m.id ?? '', text: m.words, state, ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}),
+      id: m.id ?? '', text: m.words, state, ...(sentAt.has(m) ? { sentAt: sentAt.get(m)! } : {}), ...(m.readAt !== undefined ? { readAt: m.readAt } : {}), ...(m.missed ? { missed: true } : {}),
       reply: m.reply ?? null,
       result: m.state === 'done' ? m.outcome ?? 'done' : m.state === 'failed' ? m.outcome ?? 'failed' : null,
       ...(closed ? { outcome: m.state as 'done' | 'failed' } : {}),
       progress: m.notes?.at(-1) ?? null,
     },
-    queued: shown.filter((x) => WAITING.has(x.state)).length,
+    queued: shown.filter((x) => WAITING.has(x.state) && !x.missed).length,
     ...(doing ? { doing } : {}),
     ...linked,
   };
@@ -126,6 +129,12 @@ export class MailBox {
     return `put ${grant}\n${w}`;
   }
 
+  /** #9885: the connection broke: each message still open may have been read or answered with nobody told here. */
+  lost(): void {
+    for (const m of this.messages) if (WAITING.has(m.state)) { m.missed = true; if (m.state === 'doing') { m.state = 'thinking'; m.act = null; } }
+    this.onChange();
+  }
+
   /** One text frame from the gateway; false if it is not the box's. */
   text(frame: string): boolean {
     let f: Record<string, Record<string, unknown> | undefined>;
@@ -150,7 +159,7 @@ export class MailBox {
       if (f.mail.state !== 'read') return true;
       const m = byId(f.mail.id);
       if (!m) this.read.set(String(f.mail.id), Date.now()); // read before the put's answer came
-      else if (m.state === 'waiting') { m.state = 'thinking'; m.readAt = Date.now(); }
+      else { delete m.missed; if (m.state === 'waiting') { m.state = 'thinking'; m.readAt = Date.now(); } }
     } else if (f.doing) {
       // an act the agent began after it picked up a message: the newest open message's
       const m = [...this.messages].reverse().find((x) => OPEN.has(x.state));
@@ -159,13 +168,18 @@ export class MailBox {
       m.act = { verb: str(f.doing.verb) ?? '?', phase: str(f.doing.phase) ?? '?', outcome: str(f.doing.outcome) };
     } else if (f.note) {
       const m = byId(f.note.id), note = str(f.note.reply)?.trim();
-      if (!m || !note || !OPEN.has(m.state)) return true;
+      if (!m || !note) return true;
+      // #9885: a note is passed only while its message is open, and only an agent that read it writes one
+      if (m.missed && m.state === 'waiting') { m.state = 'thinking'; m.readAt = Date.now(); }
+      if (!OPEN.has(m.state)) return true;
+      delete m.missed;
       m.notes = [...(m.notes ?? []), clip(note)].slice(-NOTES_KEPT);
     } else if (f.close) {
       const m = byId(f.close.id);
       if (!m) return true;
       m.state = f.close.state === 'done' ? 'done' : 'failed';
       m.outcome = str(f.close.outcome);
+      delete m.missed;
       const reply = str(f.close.reply)?.trim();
       if (reply) m.reply = clip(reply);
     } else return false;
@@ -174,12 +188,14 @@ export class MailBox {
   }
 }
 
-type Box = Pick<MailBox, 'messages' | 'agents' | 'listening' | 'onChange' | 'put' | 'text'>;
+type Box = Pick<MailBox, 'messages' | 'agents' | 'listening' | 'onChange' | 'put' | 'text' | 'lost'>;
 /** `onOpen`: told true once the socket is signed in, false when it drops (#1330). */
 type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) => void) | null; sendText(t: string): boolean; start(): void; stop(): void };
 /** #1330: how long the box's socket stays down (the gateway or its world gone, or the page's network) before the card
  *  says the world is unavailable: longer than one reconnect (1 s), so a socket that comes straight back says nothing. */
 export const OUTAGE_MS = 3000;
+/** #9885: what a send says when the connection broke before the mailbox answered it. */
+export const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
@@ -219,7 +235,7 @@ export class V2OwnerMailbox {
     this.box = box; this.sock = sock; this.grant = grant;
     box.onChange = () => { this.presence(); for (const f of this.changed) f(); for (const f of this.watchers) f(); };
     sock.onText = (t) => void box.text(t);
-    sock.onOpen = (open) => { this.downSince = open ? null : this.downSince ?? this.now(); };
+    sock.onOpen = (open) => { this.downSince = open ? null : this.downSince ?? this.now(); if (!open) box.lost(); };
     sock.start();
   }
 
@@ -272,7 +288,7 @@ export class V2OwnerMailbox {
     this.sentAt.set(m, Date.now());
     const taken = new Promise<void>((ok) => {
       const done = () => { clearTimeout(t); this.changed = this.changed.filter((g) => g !== f); ok(); };
-      const f = () => { if (m.state !== 'sending') done(); };
+      const f = () => { if (m.state !== 'sending' || m.missed) done(); };
       const t = setTimeout(done, waitMs);
       this.changed.push(f);
     });
@@ -283,7 +299,7 @@ export class V2OwnerMailbox {
     if (m.state === 'sending') {
       // failed, as the old box shows a failed send: an error and no receipt; a late answer then binds to nothing
       m.state = 'refused'; m.outcome = 'no-answer';
-      throw new Error('The mailbox did not answer. Try again.');
+      throw new Error(m.missed ? BROKE_SEND : 'The mailbox did not answer. Try again.');
     }
     return inboxOf(box.messages, this.sentAt, this.agent(), this.listens());
   }
@@ -596,7 +612,7 @@ export type DirectoryAct = 'retire' | 'revoke' | 'keep';
  *  that cannot be reached still shows its body and its card (#8081): a retire of a Soul the person `owned` (the view
  *  token's grants, which keep it) asks the directory, and its `soul-retired` is a retire done. */
 export async function byDirectory(act: DirectoryAct, soulId: string, call: AccountCall, soulIdOf: (grant: string) => string, owned?: () => Promise<readonly string[]>): Promise<boolean> {
-  const listed = await call('/v1/account/souls', {});
+  const listed = await call('/v1/account/souls', { pictures: false });
   const rows = (listed?.body as { souls?: unknown } | null)?.souls;
   if (listed?.status !== 200 || !Array.isArray(rows)) return false;
   let grant = rows.find((r) => r && typeof r.soul === 'string' && soulIdOf(r.soul) === soulId)?.soul as string | undefined;

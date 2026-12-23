@@ -837,6 +837,10 @@ fn retire_setdown_answer(
     Ok(())
 }
 
+/// The format of what a checkpoint's seed holds ([`Carry`]), as `worldd schemas` names it to a rollback's check
+/// (#9726). Raised with any key or row shape that a build before it would refuse (`checkpoint-carry`).
+pub const CARRY_FORMAT: u64 = 1;
+
 /// What a restart needs besides the tree, kept in a checkpoint's seed (K5 keeps the seed opaque; K18c, #3176):
 /// `{1: [[actor, last sequence, [[sequence, answer frame], ...]], ...], 2: next intent counter, 3: [body row, ...]
 /// (`crate::bodies::row`), 4: the tick, 5: the active order starts, 6: the wind-down's state, one record of the rule
@@ -1002,6 +1006,7 @@ impl Carry {
         let Ok(Value::Map(m)) = decode(seed).map(|d| d.value) else {
             return Ok(None);
         };
+        // A key more raises [`CARRY_FORMAT`].
         if let Some(k) = m.keys().find(|k| !(1..=11).contains(*k)) {
             return Err(bad(format!(
                 "the carry holds key {k}, which this build does not read"
@@ -2523,6 +2528,8 @@ enum CheckJob {
     /// B12b: the same checked edit back, an affected body having walked out of its prepared triangle; placed again
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
     Reprepare(Box<(Id, Checked, Vec<sim::controller::BuildBasis>)>),
+    /// The same for an owed map (#9369): its bodies only walked on.
+    PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
@@ -5731,6 +5738,17 @@ impl Clock {
                 }
                 checked = Err(full.into());
             }
+            // #9493: a load let down with nobody at it: anything may have come under it or to its place since.
+            if r.step == crate::assembly::Step::LetDown
+                && let (Some(e), Some(b)) = (&self.engine, &self.bodies)
+                && let Err(changed) =
+                    e.still_lets_down(self.replica.tree(), &b.runner.controller, &r, now)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(changed.into());
+            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members
@@ -6349,6 +6367,7 @@ impl Clock {
                         detail: "definitions changed after preparation".into(),
                     });
                 }
+                self.ends_there(&prepared.0.checked.edit.ops)?;
                 if let Some(maps) = &prepared.4 {
                     outside_lowering(
                         self.engine.as_ref(),
@@ -7464,9 +7483,21 @@ impl Clock {
             // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
             let clock = self.opened(now);
             held = self.held(body, clock);
-            // A form's run on the body is left first, while the body is still the controller's.
-            self.forms
-                .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
+            // A form's run on the body is ended first, while the body is still the controller's: at once, not when the
+            // step it is in ends, for its links go with the body. All that tells of its end is written here, before the
+            // body goes, as everything this leave writes is.
+            let (ending, acts) =
+                self.forms
+                    .gone(self.replica.tree(), self.bodies.as_mut(), body, now);
+            if !ending.is_empty()
+                && let Err(r) = self.commit_free(ending)
+            {
+                eprintln!("worldd: the end of a leaving Soul's act was not written: {r}");
+            }
+            for (act, how) in acts {
+                self.role_parts.2.ended(act, how == "done", now);
+                self.form_ended(act, how, None, None, None, now);
+            }
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
                 leaving = e.retiring(
@@ -8182,6 +8213,32 @@ impl Clock {
         self.write_own(vec![changes, timers], "the sky");
     }
 
+    /// Whether an edit's `ops` remove a thing, or what it is in, that an act ending in this tick has entries at: worked
+    /// out as the bodies stepped, written after the edits ([`Clock::write_forms`]). Refused as an edit on what changed
+    /// since its check is, so the act's end is written and the edit asked again (#9728): a leave holds no place of its
+    /// thing any more in its last ticks, and an end at a thing just removed would be refused by the world.
+    fn ends_there(&self, ops: &[edit::Op]) -> Result<(), Refused> {
+        let tree = self.replica.tree();
+        let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+        for (i, op) in ops.iter().enumerate() {
+            let edit::Op::Remove {
+                node: edit::Ref::Node(gone),
+            } = op
+            else {
+                continue;
+            };
+            let mut at = self.forms.forms.out.iter().map(|e| e.envelope.node);
+            if at.any(|n| std::iter::successors(Some(n), up).any(|n| n == *gone)) {
+                return Err(Refused {
+                    op: Some(i),
+                    name: "edit.stale",
+                    detail: "an act at it ends just now".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
     /// field on the world node; refused when it sets some but not all, a level is outside 0 to 100, its end is not
     /// after now, or the world has no sky.
@@ -8891,6 +8948,7 @@ impl Clock {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
+            e.lockstep = self.lockstep;
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
                     o.body == body
@@ -13762,7 +13820,7 @@ pub fn start<S: Storage + 'static>(
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
-        history: sim::edit::undo::History::default(),
+        history: sim::edit::undo::History::of(&kinds),
         closed,
         containers,
         creator: edits_of,
@@ -14604,6 +14662,14 @@ fn edit_checker(
                         }
                         continue;
                     }
+                    Ok(CheckJob::PlaceOwed(job)) => {
+                        let (back, bases) = *job;
+                        let back = back.place_again(&bases);
+                        if events.send(Event::Owed(Box::new(back))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     next => next,
                 };
                 // Each edit committed since, on the town; a copy that holds them all, for a town built whole.
@@ -15059,7 +15125,10 @@ fn edit_checker(
                         }
                         continue;
                     }
-                    CheckJob::Reprepare(_) | CheckJob::Release(_) | CheckJob::PlaceClasses(_) => {
+                    CheckJob::Reprepare(_)
+                    | CheckJob::PlaceOwed(_)
+                    | CheckJob::Release(_)
+                    | CheckJob::PlaceClasses(_) => {
                         continue;
                     }
                     CheckJob::Wear(request) => {

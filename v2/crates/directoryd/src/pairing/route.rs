@@ -31,7 +31,8 @@
 //! - `POST /v1/account/souls` → `{souls: [{soul, device}]}` and `POST /v1/account/souls/revoke` `{soul}` →
 //!   `{ok: true, soul}`, signed in the same way (the account page, W9 #2827).
 //! - My Souls (W11, #2749): a new Soul's request may name its `world`. Each listed Soul also carries `world`, `name`,
-//!   `description`, `picture` (a `data:` URL) and `retire_asked`. Signed in: `POST /v1/account/souls/profile`
+//!   `description`, `picture` (a `data:` URL) and `retire_asked`; asked with `{"pictures": false}` it carries neither
+//!   `picture` nor `portrait`, for a caller that shows none. Signed in: `POST /v1/account/souls/profile`
 //!   `{soul, name?, description?}`, `POST /v1/account/souls/picture` `{soul, picture: <base64url>}` and
 //!   `POST /v1/account/souls/retire` `{soul, confirm: true}`. A listed Soul's `portrait` (a `data:` URL, or null) is
 //!   the face its owner's world page drew of it, kept by `POST /v1/account/souls/portrait` `{soul, portrait:
@@ -47,6 +48,7 @@
 use super::souls::{Mine, Profile};
 use super::{Ask, Declined, Poll, Shown, is_name};
 use crate::accounts::serve::{App, now};
+use crate::accounts::session::{fault, status_of};
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::view::follow_of;
 use crate::accounts::{b64url, correlate, from_b64url};
@@ -77,16 +79,21 @@ fn data_url((format, bytes): &(String, Vec<u8>)) -> String {
 }
 
 /// One of the owner's Souls as the list shows it; its picture and portrait as `data:` URLs, its look (#7561) as the
-/// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept).
-fn listed(m: &Mine) -> Value {
+/// params object it was paired with, or null (#7598: the home draws a portrait from it when none is kept). Without
+/// `pictures` it has neither `picture` nor `portrait`.
+fn listed(m: &Mine, pictures: bool) -> Value {
     let look = m
         .look
         .as_deref()
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
         .filter(Value::is_object);
-    json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name, "description": m.description,
-           "picture": m.picture.as_ref().map(data_url), "portrait": m.portrait.as_ref().map(data_url),
-           "look": look, "retire_asked": m.retire_asked})
+    let mut row = json!({"soul": m.soul, "device": m.device, "world": m.world, "name": m.name,
+           "description": m.description, "look": look, "retire_asked": m.retire_asked});
+    if pictures {
+        row["picture"] = json!(m.picture.as_ref().map(data_url));
+        row["portrait"] = json!(m.portrait.as_ref().map(data_url));
+    }
+    row
 }
 
 /// The signed-in account of a request, as W1 signs one in.
@@ -199,7 +206,7 @@ pub fn route(
                         _ => Ok(()),
                     }) {
                     // Refused by its own name: an unplaced world is the caller's (400), the store's is ours (500).
-                    Err(e) => refuse(if e == "store" { 500 } else { 400 }, e),
+                    Err(e) => refuse(fault(e).unwrap_or(400), e),
                     Ok(()) => {
                         // #6304 A3: the request this home waited on before for this world (proved by its secret) is
                         // superseded: its card says "Replaced", never a silent overwrite
@@ -223,7 +230,7 @@ pub fn route(
                         json(200, answer, "asked")
                     }
                 },
-                Err(e) => refuse(400, e),
+                Err(e) => refuse(fault(e).unwrap_or(400), e),
             }
         }
         ("POST", "/v1/pair/poll") => {
@@ -267,7 +274,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let Some(world) = text(&b, "world").filter(|w| super::souls::is_world(w)) else {
                 return Some(refuse(400, "world"));
@@ -294,7 +301,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             let Some(code) = text(&b, "code") else {
@@ -318,7 +325,7 @@ pub fn route(
                         a.already(),
                     ),
                     Err(e @ "code-guesses") => refuse(429, e),
-                    Err(e) => refuse(404, e),
+                    Err(e) => refuse(fault(e).unwrap_or(404), e),
                 }
             } else if b.get("confirm").and_then(Value::as_bool) != Some(true) {
                 refuse(400, "confirm")
@@ -353,11 +360,11 @@ pub fn route(
                     app.store.imported_soul(world, former).map_err(|_| "store")
                 };
                 // A world's creator grant the account holds is its to pair alongside imported Souls.
-                let holds = |g: &str| {
-                    app.store
-                        .grants(&account)
-                        .is_ok_and(|gs| gs.iter().any(|(h, _)| h == g))
+                // Not known is not "no": that would refuse the request for good.
+                let Ok(held) = app.store.grants(&account) else {
+                    return Some(refuse(500, "store"));
                 };
+                let holds = |g: &str| held.iter().any(|(h, _)| h == g);
                 match p.approve_combined(&account, &code, now(), &imported, holds, choice) {
                     // V13c: the approving account owns the Soul, and its page follows the Soul's own body.
                     Ok(grant) => match app
@@ -373,7 +380,11 @@ pub fn route(
                     },
                     Err(("code-guesses", _)) => refuse(429, "code-guesses"),
                     Err((e @ "unknown-code", _)) => refuse(404, e),
-                    Err((e, device)) => json(409, json!({"refused": e, "device": device}), e),
+                    Err((e, device)) => json(
+                        fault(e).unwrap_or(409),
+                        json!({"refused": e, "device": device}),
+                        e,
+                    ),
                 }
             }
         }
@@ -382,7 +393,7 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             let Some(code) = text(&b, "code") else {
@@ -409,7 +420,7 @@ pub fn route(
             let (account, soul) = match p.token_owner(&token) {
                 Ok(o) => o,
                 Err(e @ "store") => return Some(refuse(500, e)),
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             let profile = Profile {
@@ -432,7 +443,7 @@ pub fn route(
             });
             match done.and_then(|()| p.mine_one(&account, &soul).map_err(str::to_string)) {
                 Ok(m) => {
-                    let mut row = listed(&m);
+                    let mut row = listed(&m, false);
                     row["picture"] = json!(m.picture.as_ref().map(|(format, _)| format));
                     row["portrait"] = json!(m.portrait.as_ref().map(|(format, _)| format));
                     json(200, json!({ "ok": true, "profile": row }), note)
@@ -460,14 +471,15 @@ pub fn route(
             let b = body();
             let account = match signed_in(app, bearer, &b) {
                 Ok(a) => a,
-                Err(e) => return Some(refuse(401, e)),
+                Err(e) => return Some(refuse(status_of(e), e)),
             };
             let note = format!("account#{}", correlate(&account));
             if path == "/v1/account/souls" {
+                let pictures = b.get("pictures") != Some(&Value::Bool(false));
                 return Some(match p.mine_with_imports(&app.store, &account) {
                     Ok(s) => json(
                         200,
-                        json!({ "souls": s.iter().map(listed).collect::<Vec<_>>() }),
+                        json!({ "souls": s.iter().map(|m| listed(m, pictures)).collect::<Vec<_>>() }),
                         note,
                     ),
                     Err(e) => refuse(500, e),

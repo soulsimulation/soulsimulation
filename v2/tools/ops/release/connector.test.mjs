@@ -10,7 +10,6 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -23,10 +22,6 @@ let server;
 after(() => {
   server?.kill('SIGKILL');
   rmSync(dir, { recursive: true, force: true });
-});
-
-const freePort = () => new Promise((ok, no) => {
-  const s = createServer().once('error', no).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); });
 });
 
 /** Each entry under `root` that a user other than its owner cannot read (a folder: list and enter). */
@@ -57,17 +52,16 @@ test('the pinned client\'s connector, from mcp.tar, starts as souls-mcp.service 
   assert.equal(spawnSync('tar', ['--no-same-owner', '-xf', tar, '-C', join(lib, 'mcp')]).status, 0);
   assert.deepEqual(unreadable(join(lib, 'mcp')), [], 'root unpacks mcp.tar and souls runs it: every folder and file readable by others');
 
-  // the unit's own lines, with this test's folders for the machine's and a free port for 7360
+  // the unit's own lines, with this test's folders for the machine's and a port of the program's own choice for 7360
   const unit = readFileSync(join(ops, 'units/souls-mcp.service'), 'utf8');
   const line = (key) => unit.split('\n').find((l) => l.startsWith(`${key}=`))?.slice(key.length + 1);
-  const port = await freePort();
   const env = Object.fromEntries(line('Environment').split(' ').map((kv) => kv.split('=')));
   for (const l of readFileSync(join(lib, 'mcp/version.env'), 'utf8').trim().split('\n')) { const [k, v] = l.split('='); env[k] = v; }
   const command = (key) => line(key)
     .replaceAll('/usr/local/lib/souls/mcp', join(lib, 'mcp'))
     .replaceAll('/var/lib/souls/routes/worlds.json', routes)
     .replaceAll('/var/lib/souls-mcp', state)
-    .replaceAll('127.0.0.1:7360', `127.0.0.1:${port}`)
+    .replaceAll('127.0.0.1:7360', '127.0.0.1:0')
     .replace(/\$\{(\w+)\}/g, (_, k) => env[k])
     .split(' ');
   const pre = command('ExecStartPre'), start = command('ExecStart');
@@ -84,11 +78,13 @@ test('the pinned client\'s connector, from mcp.tar, starts as souls-mcp.service 
   server.stdout.on('data', (b) => { log += b; });
   server.stderr.on('data', (b) => { log += b; });
   // the move's probe (release.sh answers): its card, every half second, within the move's 30 s
-  const card = `http://127.0.0.1:${port}/.well-known/mcp/server.json`, end = performance.now() + 30_000;
+  const end = performance.now() + 30_000;
   let got = 0, body;
   while (performance.now() < end && server.exitCode === null) {
     try {
-      const r = await fetch(card, { signal: AbortSignal.timeout(2000) });
+      // none yet: asked again below, as a refused connection is
+      const at = /listening (\S+)\n/.exec(log)[1];
+      const r = await fetch(`http://${at}/.well-known/mcp/server.json`, { signal: AbortSignal.timeout(2000) });
       got = r.status;
       if (got === 200) { body = await r.json(); break; }
     } catch {}

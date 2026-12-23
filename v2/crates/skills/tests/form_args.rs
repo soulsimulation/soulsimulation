@@ -219,6 +219,35 @@ fn a1_a_thing_argument_is_resolved_at_the_step_start() {
     assert!(matches!(gone.wake(&mut h, Woke::Start), Next::End(n) if n.as_str() == "node-gone"));
 }
 
+/// #9728: a leave goes on without its thing: a walk to it or a move at it that would begin once it is gone is left out,
+/// and its effect comes with the steps' end.
+#[test]
+fn i9728_a_leave_leaves_out_the_steps_at_a_thing_that_is_gone() {
+    let steps =
+        bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).expect("binds");
+    let mut h = Fake {
+        places: BTreeMap::from([(node(), mm(1, 0, 1))]),
+        next: 0,
+        reads: RefCell::default(),
+    };
+    let leave = |steps: &[Step]| {
+        let mut r = Runner::new(steps.to_vec(), node(), Limits::default());
+        r.leave(true);
+        r
+    };
+    let mut r = leave(&steps);
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::End(n) if n.as_str() == "done"));
+    assert!(r.take_effect(), "gone before the walk: the effect lands");
+    h.places.insert(other(), mm(5, 0, 5));
+    let mut r = leave(&steps);
+    assert!(matches!(r.wake(&mut h, Woke::Start), Next::Walk(_)));
+    h.places.remove(&other());
+    let next = r.wake(&mut h, Woke::Walked(replica::host::Progress::Done));
+    assert!(matches!(next, Next::End(n) if n.as_str() == "done"));
+    assert!(r.take_effect(), "gone during the walk: the effect lands");
+    assert!(!r.take_effect(), "once");
+}
+
 #[test]
 fn a1_a_move_with_no_point_and_a_take_with_no_move() {
     let e = entry();
