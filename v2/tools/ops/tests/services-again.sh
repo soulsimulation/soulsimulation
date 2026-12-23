@@ -69,7 +69,8 @@ gap() {
   until up $G; do sleep 0.1; [ $((($(date +%s%N) - t0) / 1000000000)) -lt 60 ] || break; done
   echo "  after $n restarts and $1 s of a good run: back in $((($(date +%s%N) - t0) / 1000000)) ms"
 }
-sleep 20; gap 20; sleep 40; gap 40
+for _ in $(seq 9); do sleep 6; gap 6; done
+sleep 45; gap 45
 systemctl restart $G; wait_up $G 10; echo "  after systemctl restart: $(state $G)"; sleep 5; gap 5
 
 echo "== the seven units as systemd reads them"
@@ -82,7 +83,7 @@ done
 systemctl daemon-reload
 for u in souls-agents souls-host souls-mcp souls-origin souls-watch-look $D $G; do
   got=$(systemctl show $u -p StartLimitIntervalUSec,RestartSteps,RestartMaxDelayUSec,Restart | sort | paste -sd ' ')
-  case $got in *"RestartMaxDelayUSec=29s RestartSteps=10 StartLimitIntervalUSec=0"*) yes "$u: $got" ;; *) no "$u: $got" ;; esac
+  case $got in *"RestartMaxDelayUSec=5s RestartSteps=10 StartLimitIntervalUSec=0"*) yes "$u: $got" ;; *) no "$u: $got" ;; esac
 done
 systemctl stop $G $D
 [ $bad = 0 ] && echo "services-again: well" || { echo "services-again: NOT well"; exit 1; }
