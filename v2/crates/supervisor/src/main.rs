@@ -106,7 +106,11 @@ fn launch(root: &Path, world: &World) -> i32 {
     let guarded = supervisor::archive_fence(&fences, world).and_then(|()| {
         with_store(root, |s| supervisor::archive_guard(s, &fences, world)).and_then(|r| r)
     });
-    if let Err(e) = guarded {
+    // A world being handed over starts: the guard has seen in its row that it is not archived. The guard still names it,
+    // for `deploy archived`: a release leaves a world whose handover is pending as it is.
+    if let Err(e) = guarded
+        && e != directoryd::worlds::list::archive::HANDOFF_PENDING
+    {
         // #7783: an archived world, or one whose fence is bad, is refused at every try: held, not retried.
         if held_guard(&e) {
             return held(root, &name, &format!("archive: {e}"));
