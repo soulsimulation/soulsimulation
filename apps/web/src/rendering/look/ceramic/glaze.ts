@@ -114,7 +114,7 @@ const SURFACE = /* glsl */`{${PLACE}
 		CERAMIC_WIDE( cRough, cFolded + dot( cTurnX, cTurnX ) + dot( cTurnY, cTurnY ) ) );
 	roughnessFactor = mix( mix( uCeramicCoat.w, 0.86, cRust ), 0.95, cDust ); metalnessFactor = 0.0;
 	ceramicGlint = vec4( cCalm, mix( CERAMIC_WIDE( cRough, cFolded + dot( cCalmX, cCalmX ) + dot( cCalmY, cCalmY ) ), roughnessFactor, max( cRust, cDust ) ) );
-	ceramicMade = cNear;
+	ceramicMade = max( cNear, 1.0 - smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
 }`;
 
 const perMetre = (of: number) => (1 / of).toFixed(6);

@@ -62,7 +62,7 @@ export const ceramic = {
   /** Dust on it, where it faces up. */
   trimDust: 0.12,
   /** For the workshop: paint every surface by where the detail you see comes from. Blue: measured (the asset's own map
-   *  has it). Orange: invented here. Grey: nowhere, the map is stretched or there is none. Green is kept for detail
+   *  has it). Orange: invented detail lies on it (from afar only the glaze's shine is left, and that is not shown). Grey: nowhere, the map is stretched or there is none. Green is kept for detail
    *  rearranged from photographs of the artist's work; there is none yet. */
   sources: false,
 };
