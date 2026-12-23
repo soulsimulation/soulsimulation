@@ -1273,6 +1273,16 @@ fn i9298_the_fourth_card_keeps_the_turn_with_the_one_who_takes_the_pile() {
     // The first round, 0 dealing: 0, 1, 2 and 0 play.
     g.ok(0, "test:deal", 20);
     for k in [0, 1, 2] {
+        if k == 1 {
+            // Asked too early, the answer alone says what is missing, what to do and whose turn it is.
+            let why = refused(&mut g, 0, "test:take_the_pile");
+            let turn = format!(
+                "play_card and play_fourth_card, which are for its turn ({})",
+                replica::world_model::show(member(1))
+            );
+            assert!(why.contains("play yours when the turn is yours"), "{why}");
+            assert!(why.contains(&turn), "{why}");
+        }
         let why = refused(&mut g, k, "test:play_fourth_card");
         assert!(
             why.starts_with("field_differs: ") && why.contains("with fewer than three down"),
