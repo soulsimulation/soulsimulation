@@ -1,0 +1,66 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '1'
+jobs:
+  kept-words:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, the tests, each rule taken out
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          git checkout -q -- .
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          bad=0
+          cargo test -p sim --locked --test text --test text_saved 2>&1 | grep -vE "$skip" | tail -n 90; a=${PIPESTATUS[0]}; echo "EXIT text $a"
+          cargo clippy -p sim -p directoryd --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 60; c=${PIPESTATUS[0]}; echo "EXIT clippy $c"
+          change() { python3 - "$1" "$2" "$3" <<'PY'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read()
+          assert s.count(a)==1,(s.count(a),a)
+          open(p,"w").write(s.replace(a,b))
+          PY
+          }
+          arm() {
+            what=$1; t=$2; shift 2
+            cargo test --locked "$@" -- "$t" > /tmp/arm.log 2>&1; x=$?
+            if [ $x -ne 0 ] && grep -qE "^test .*$t \.\.\. FAILED$" /tmp/arm.log; then echo "ARM $what: $t failed, as expected"
+              grep -A3 -E "panicked at" /tmp/arm.log | cut -c1-260 | head -n 5
+            else echo "ARM $what: $t NOT AS EXPECTED, exit $x"; grep -E "^test |^error" -A6 /tmp/arm.log | cut -c1-300 | tail -n 20; bad=1; fi
+            git checkout -q -- crates
+          }
+          f=crates/sim/src/text/saved.rs
+          change $f 'kind == KIND_TEXT && gone.contains(&r)' 'kind == KIND_TEXT && gone.contains(&r) && false' || bad=1
+          arm "erased words are taken as the last copy has them" erased_words_are_never_taken_from_the_copy_saved_last -p sim --test text_saved
+          change $f '    gone.extend(erased(&read(saved_list, REMOVED, &BTreeSet::new())));' '' || bad=1
+          arm "the last copy's list is not asked" erased_words_are_never_taken_from_the_copy_saved_last -p sim --test text_saved
+          change $f '(left, REMOVED) => last && left < FRAME + REMOVAL,' '(_, REMOVED) => last,' || bad=1
+          arm "a damaged last entry is left off as a torn end" a_damaged_list_that_no_copy_mends_is_not_saved_nor_words_beside_it -p sim --test text_saved
+          change $f 'gaps.iter().find(|gap| !torn(b, name, gap))' 'gaps.iter().find(|gap| !torn(b, name, gap) && gap.start > b.len())' || bad=1
+          arm "a damaged last copy is taken for a whole one" nothing_is_saved_over_a_copy_that_is_damaged_too -p sim --test text_saved
+          change $f '.filter(|end| *end <= gap.end)' '' || bad=1
+          arm "a record may end past the damaged place" a_record_that_does_not_fit_its_place_is_not_taken -p sim --test text_saved
+          change crates/sim/src/text/mod.rs 'if kind == KIND_TEXT && (1..record.len())' 'if (1..record.len())' || bad=1
+          arm "uploads are looked at for a head" an_upload_is_taken_whatever_its_record_reads_as -p sim --test text
+          cargo test -p directoryd --locked --test backup 2>&1 | grep -vE "$skip" | tail -n 40; d=${PIPESTATUS[0]}; echo "EXIT directoryd $d"
+          served=o20b_a2_a3_served_world_ships_its_words_and_they_restore
+          cargo test -p worldd --locked --test serve -- "$served" 2>&1 | grep -vE "$skip" | tail -n 60; w=${PIPESTATUS[0]}; echo "EXIT served $w"
+          change crates/worldd/src/serve.rs 'mend: Some(worldd::words::mend()),' 'mend: None,' || bad=1
+          arm "the world's backup mends nothing" "$served" -p worldd --test serve
+          exit $((a | c | d | w | bad))
