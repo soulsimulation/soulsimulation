@@ -22,7 +22,9 @@
 //!    (the body, or the seat it sits in), at that node's position on the surface that supported it. Removing the
 //!    body releases its slot, ends its links and drops its timers (T2 rule 3). Every other link naming that body's
 //!    Soul (a player, a member) ends too (G9). The fork's header lists the kinds of the nodes it carries, so a
-//!    replica or the view tier can apply what the fork makes afterwards.
+//!    replica or the view tier can apply what the fork makes afterwards; but not one a node it carries defines (a
+//!    creator's own, or one a release added), nor the kind such a node is of: every reader takes those from the tree
+//!    ([`defines`]), in the fork as in its parent (#9805).
 //!
 //! Not here: templates and the web flow (G9, W3), travel (X9), merging forks, deleting worlds. Subtrees in flight
 //! at the checkpoint stay in flight (their arrive belongs to the parent's lineage).
@@ -38,6 +40,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope, Version};
+use replica::kinds::defined::defines;
 use replica::pose::{Frame, Pose};
 use replica::time::{Line, Mapping, Micros, TimeEffect, TimeRefusal};
 use replica::tree::{Handle, Tree};
@@ -178,13 +181,15 @@ pub fn fork_with_kinds(parent: &Path, dir: &Path, req: Request, boot_pins: &[Nam
         .node(tree.root())
         .map(|n| n.id())
         .unwrap_or_else(|| unreachable!("a root"));
-    // The kinds the fork's nodes rest on, so its readers (a replica, the view tier) can apply what it makes (G9).
+    // The kinds the fork's nodes rest on, so its readers (a replica, the view tier) can apply what it makes (G9), but
+    // those defined in the world itself, which no header pins (#9805).
     let mut kinds: BTreeSet<_> = tree
         .to_state()
         .nodes
         .into_values()
         .map(|n| n.kind)
         .collect();
+    kinds.retain(|k| !defines(&tree, k));
     kinds.extend(boot_pins.iter().cloned());
     let header = header(
         &req.build,
