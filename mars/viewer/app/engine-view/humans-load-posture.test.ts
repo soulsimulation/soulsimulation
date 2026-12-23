@@ -102,6 +102,7 @@ test('a body goes down to a load and up from it no faster than it would fall, it
 
 // Where the world puts the hands of whoever walks a floor sheet in over the beams, 1.99 m up, or a joist, 1.9 m.
 test('a body that holds a load above its head has both hands at it, standing and walking', async (ctx) => {
+  const wrong: string[] = [];
   await eachRig((model, draw) => {
     for (const [name, y] of [['joist', 1.94], ['sheet', 2]] as const) for (const way of ['stands', 'walks'] as const) {
       let left = 0, right = 0, least = 9;
@@ -112,9 +113,20 @@ test('a body that holds a load above its head has both hands at it, standing and
         left = Math.max(left, f.gaps[0]); right = Math.max(right, f.gaps[1]); least = Math.min(least, f.gaps[1]);
       }
       ctx.diagnostic(JSON.stringify({ model, name, way, near: left, far: right, sways: right - least }));
-      assert(left <= 0.04, `${model} ${way} under a ${name}: the near palm ${left.toFixed(3)} m from its point`);
-      assert(right <= 0.14, `${model} ${way} under a ${name}: the far palm ${right.toFixed(3)} m from its point, beyond an arm's length`);
-      assert(right - least <= 0.03, `${model} ${way} under a ${name}: the far arm swings by ${(right - least).toFixed(3)} m`);
+      if (left > 0.04) wrong.push(`${model} ${way} under a ${name}: the near palm ${left.toFixed(3)} m from its point`);
+      if (right > 0.14) wrong.push(`${model} ${way} under a ${name}: the far palm ${right.toFixed(3)} m from its point, beyond an arm's length`);
+      if (right - least > 0.03) wrong.push(`${model} ${way} under a ${name}: the far arm swings by ${(right - least).toFixed(3)} m`);
     }
+  });
+  assert.deepEqual(wrong, []);
+});
+
+test('a hand that only reaches for a thing far beyond its arm still hangs: only a hand the world has on a load is held out to it', async () => {
+  await eachRig((model, draw) => {
+    const hands = { left: [0.25, 2.1, 0], right: [0.45, 2.1, 0] } as { left: P; right: P };
+    const far = (person: Partial<SampledHuman>) => { let g = 0; for (let k = 0; k < 60; k++) g = draw({ hands, ...person }, 400 + k / 60).gaps[1]; return g; };
+    const reaches = far({}), holds = far({ carryWeight: 1 });
+    assert(reaches > 0.5, `${model}: the far hand of a reach ${reaches.toFixed(3)} m from its point`);
+    assert(holds < 0.25, `${model}: the far hand of a hold ${holds.toFixed(3)} m from its point`);
   });
 });
