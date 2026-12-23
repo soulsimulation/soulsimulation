@@ -96,8 +96,7 @@ const plain = (n) => String(n.get(2)).split('@')[0], bodyOf = (nodes, s) => node
 let hidden = null, activity = null, hidAt = null;
 /** The hider becomes a member of a round of applause next to a wardrobe, and hides in the wardrobe; the other joins. */
 async function hide() {
-  let nodes, body; for (let i = 0; i < 40 && !body; i++) { nodes = await newest(); body = bodyOf(nodes, hider); if (!body) await sleep(1000); }
-  if (!body) { const types = new Map(); for (const n of nodes) for (const l of n.get(9) ?? []) types.set(l[1], (types.get(l[1]) ?? 0) + 1); console.log(`${nodes.length} nodes; links ${JSON.stringify([...types].slice(0, 12))}; body-of ends ${nodes.flatMap((n) => (n.get(9) ?? []).filter((l) => String(l[1]).startsWith('souls:body-of')).map((l) => text(l[2]))).slice(0, 10).join(' ')}; asked ${text([scope, hider.counter])}`); throw new Error('the hider has no body in the open'); }
+  const nodes = await newest(); let body = null;   // a Soul's body is made when it first asks for something
   const place = new Map(JSON.parse(readFileSync(facts, 'utf8')).things.map((t) => [t.id, t.world]));
   const boxes = nodes.filter((n) => plain(n) === 'eden:wardrobe').map((n) => ({ n, at: place.get(Buffer.from(n.get(6)?.get(1) ?? []).toString('utf8')) })).filter((b) => b.at).sort((a, b) => Math.hypot(a.at[0], a.at[2]) + 5 * Math.abs(a.at[1]) - Math.hypot(b.at[0], b.at[2]) - 5 * Math.abs(b.at[1]));
   const names = new Set(); (function all(v) { if (typeof v === 'string') names.add(v); else if (v instanceof Map) for (const [k, x] of v) { all(k); all(x); } else if (Array.isArray(v)) v.forEach(all); })(map(header()));
@@ -109,7 +108,8 @@ async function hide() {
     const w = text(box.n.get(1));
     if (!await said(hider, 'world:walk', w) || !await said(hider, 'eden:open', w)) continue;
     await said(other, 'world:walk', w);
-    const parent = bodyOf(await newest(), hider)?.get(3);
+    await sleep(1500); body = bodyOf(await newest(), hider); if (!body) throw new Error('the hider has no body in the open');
+    const parent = body.get(3);
     if (!await said(hider, 'activity:propose', text(ground.get(1)), { 1: kind }) && !(parent && await said(hider, 'activity:propose', text(parent), { 1: kind }))) continue;
     await sleep(2500);
     const it = (await newest()).filter((n) => String(n.get(2)).startsWith('eden:round_of_applause_activity')).at(-1); if (!it) { console.log('  no activity in the open'); continue; }
