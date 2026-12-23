@@ -4296,6 +4296,8 @@ mod field_audience;
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
+#[path = "edit_served/crew_trace.rs"]
+mod crew_trace;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
 #[path = "edit_served/member_crew.rs"]
