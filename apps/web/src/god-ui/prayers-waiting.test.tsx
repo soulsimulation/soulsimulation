@@ -39,10 +39,10 @@ const { createRoot } = await import('react-dom/client');
 const prayer = (n: number): V2Prayer => ({ id: `p_${n}`, soul: `soul-${n}`, text: `letter ${n}`, at: 1_800_000_000 + n, state: 'waiting', answer: null, answered_at: null });
 const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => prayer(from - i));
 
-async function mounted(t: TestContext, waiting: PrayerSource['waiting']) {
+async function mounted(t: TestContext, waiting: PrayerSource['waiting'], setAside?: PrayerSource['setAside']) {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const did: unknown[][] = [], container = create('div');
-  const source: PrayerSource = { waiting, answer: async (...a) => { did.push(['answer', ...a]); }, setAside: async (...a) => { did.push(['aside', ...a]); }, nameOf: (grant) => `Soul ${grant.slice(5)}` };
+  const source: PrayerSource = { waiting, answer: async (...a) => { did.push(['answer', ...a]); }, setAside: setAside ?? (async (...a) => { did.push(['aside', ...a]); }), nameOf: (grant) => `Soul ${grant.slice(5)}` };
   const root = createRoot(container as unknown as Element);
   await act(async () => { root.render(<PrayersWaiting source={source} />); });
   t.after(() => act(async () => { root.unmount(); }));
@@ -88,6 +88,16 @@ test('#9895: a prayer is put aside without an answer, and taken back', async (t)
   assert.equal(page.find('data-put-back').length, 0);
 });
 
+test('#9895: "Put aside", with its Undo, stands where the prayer stood, not under a hundred others', async (t) => {
+  let away = false;
+  const page = await mounted(t, async () => ({ prayers: range(100, 1).filter((p) => !away || p.id !== 'p_100'), waiting: 100, more: null }));
+  away = true;
+  await page.press('data-put-aside'); // the first shown
+  const rows = page.find('data-prayer')[0].parentNode!.childNodes;
+  assert.equal(rows.length, 100);
+  assert.match(rows[0].textContent, /^Put aside without an answer\. Soul 100 gets no message\. Undo$/);
+});
+
 test('#9895: prayers that could not be read are said to be unread, and a list already shown stays', async (t) => {
   let fails = true;
   const page = await mounted(t, async () => { if (fails) throw new Error('The world did not answer in time. Try again.'); return { prayers: [prayer(1)], waiting: 1, more: null }; });
@@ -101,6 +111,22 @@ test('#9895: prayers that could not be read are said to be unread, and a list al
   await page.later();
   assert.deepEqual(page.listed(), ['p_1']);
   assert.match(page.text(), /may be out of date/);
+});
+
+test('#9895: a press that failed says so, and no longer than the list needs to be read well twice', async (t) => {
+  let reads = true;
+  const page = await mounted(t, async () => { if (!reads) throw new Error('No.'); return { prayers: [prayer(1)], waiting: 1, more: null }; }, async () => { throw new Error('The world did not answer in time.'); });
+  await page.press('data-put-aside');
+  assert.match(page.find('data-prayer')[0].textContent, /The world did not answer in time\./, 'said at the prayer that was pressed');
+  reads = false;
+  await page.later(); await page.later();
+  assert.match(page.text(), /The world did not answer in time\./, 'a read that failed clears nothing');
+  reads = true;
+  await page.later();
+  assert.match(page.text(), /The world did not answer in time\./, 'there for ten seconds at the least');
+  await page.later();
+  assert.doesNotMatch(page.text(), /did not answer/);
+  assert.deepEqual(page.listed(), ['p_1']);
 });
 
 test('#9895: with none waiting nothing shows', async (t) => {

@@ -206,6 +206,8 @@ impl Store {
             Some(Some(p)) => Some(p),
             Some(None) => return Ok(Err("prayer.no-such-place")),
         };
+        // a place among those answered or put aside asks for them, with `all` beside it or not
+        let all = all || matches!(after, Some(Place::Handled(..)));
         let scopes = scopes(worlds);
         let db = self.db.lock().expect("the store");
         let count = |sql: &str| -> Result<u64, StoreError> {

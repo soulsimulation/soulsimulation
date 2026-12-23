@@ -41,8 +41,11 @@ export function PrayersWaiting({ source }: { source?: PrayerSource } = {}) {
   const [page, setPage] = useState<Page | null>(null), [unread, setUnread] = useState('');
   const [place, setPlace] = useState<string | null>(null); // where the page shown starts: null, the newest
   const [answering, setAnswering] = useState<string | null>(null);
-  const [text, setText] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
-  const [aside, setAside] = useState<V.Prayer | null>(null); // the last one put aside, to take back
+  const [text, setText] = useState(''), [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ id: string; text: string } | null>(null); // what a press on one prayer came to, said at that prayer
+  const [aside, setAside] = useState<{ prayer: V.Prayer; at: number } | null>(null); // the last one put aside, to take back where it was
+  const top = useRef<HTMLElement>(null);
+  const fresh = useRef(false); // a press failed since the last good read: its words stay for that read, and go at the next
   const read = useRef(0); // only the latest read counts: one asked before an answer or another page may come late
   const load = useCallback(async () => {
     const mine = ++read.current;
@@ -50,7 +53,9 @@ export function PrayersWaiting({ source }: { source?: PrayerSource } = {}) {
       const p = source ? await source.waiting(place) : null;
       const next: Page = p ? { prayers: p.prayers.map((x) => shownPrayer(x, source!.nameOf)), total: p.waiting, more: p.more }
         : { prayers: (await V.prayers()).filter((x) => x.answer === null), total: null, more: null };
-      if (mine === read.current) { setPage(next); setUnread(''); }
+      if (mine !== read.current) return;
+      setPage(next); setUnread('');
+      if (fresh.current) fresh.current = false; else setError(null);
     } catch (e) { if (mine === read.current) setUnread((e as Error).message || 'The world did not answer.'); }
   }, [source, place]);
   useEffect(() => { void load(); const t = setInterval(() => void load(), 10_000); return () => { read.current++; clearInterval(t); }; }, [load]);
@@ -58,46 +63,52 @@ export function PrayersWaiting({ source }: { source?: PrayerSource } = {}) {
   const waiting = page?.prayers ?? [];
   if (!waiting.length && !unread && !place && !aside && !error) return null;
   /** One press on a prayer: what it does, then the list again. */
-  const press = async (what: () => Promise<unknown>, failed: string) => {
+  const press = async (id: string, what: () => Promise<unknown>, failed: string) => {
     if (busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setError(null);
     try { await what(); await load(); }
-    catch (e) { setError((e as Error).message || failed); }
+    catch (e) { setError({ id, text: (e as Error).message || failed }); fresh.current = true; }
     finally { setBusy(false); }
   };
-  const send = (p: V.Prayer) => text.trim() && press(async () => {
+  const send = (p: V.Prayer) => text.trim() && press(p.id, async () => {
     await (source ? source.answer(p.id, text.trim()) : V.answer(p.id, text.trim()));
     setAnswering(null); setText(''); setAside(null);
   }, 'The answer did not reach the world. Try again.');
-  const putAside = (p: V.Prayer, to: boolean) => press(async () => {
+  const putAside = (p: V.Prayer, to: boolean) => press(p.id, async () => {
     await source!.setAside(p.id, to);
-    setAside(to ? p : null);
+    setAside(to ? { prayer: p, at: waiting.indexOf(p) } : null);
   }, 'That did not reach the world. Try again.');
-  const go = (to: string | null) => { setPlace(to); setAnswering(null); setText(''); setError(''); };
+  const go = (to: string | null) => { setPlace(to); setAnswering(null); setText(''); setError(null); setAside(null); top.current?.scrollIntoView?.({ block: 'start' }); };
   const mayPutAside = !!source && page !== null && page.total !== null;
-  return <section className="gm-prayers" data-prayers={page?.total ?? waiting.length} aria-label="Prayers waiting for an answer">
+  const said = (id: string) => error?.id === id && <p className="gm-error" role="alert">{error.text}</p>;
+  const undo = aside && <li key="put-aside" data-put-aside-note="1">
+    <p className="gm-pray-meta" role="status">Put aside without an answer. {aside.prayer.soul_name} gets no message. <button type="button" className="gm-textbtn" data-put-back={aside.prayer.id} disabled={busy} onClick={() => void putAside(aside.prayer, false)}>Undo</button></p>
+    {said(aside.prayer.id)}
+  </li>;
+  const rows = waiting.map((p) => <li key={p.id} data-prayer={p.id}>
+    <p className="gm-pray-text"><b>{p.soul_name}</b> {p.text}</p>
+    {answering === p.id
+      ? <form className="gm-answer" onSubmit={(e) => { e.preventDefault(); void send(p); }}>
+        <input autoFocus value={text} maxLength={2000} placeholder={`Your answer to ${p.soul_name}`} aria-label={`Your answer to ${p.soul_name}`} data-answer-text={p.id} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="gm-small gm-small-primary" disabled={!text.trim() || busy} data-answer-send={p.id}>{busy ? 'Sending…' : 'Answer'}</button>
+        <button type="button" className="gm-textbtn" onClick={() => { setAnswering(null); setText(''); }}>Cancel</button>
+      </form>
+      : <div className="gm-pray-meta"><span>{ago(p.at)}</span>
+        <button type="button" className="gm-textbtn" data-answer={p.id} onClick={() => { setAnswering(p.id); setText(''); setError(null); }}>Answer</button>
+        {mayPutAside && <button type="button" className="gm-textbtn" data-put-aside={p.id} disabled={busy} aria-label={`Put the prayer from ${p.soul_name} aside`} onClick={() => void putAside(p, true)}>Put aside</button>}
+      </div>}
+    {said(p.id)}
+  </li>);
+  if (undo) rows.splice(aside.at, 0, undo);
+  const elsewhere = error && error.id !== aside?.prayer.id && !waiting.some((p) => p.id === error.id); // its prayer is no longer shown
+  return <section ref={top} className="gm-prayers" data-prayers={page?.total ?? waiting.length} aria-label="Prayers waiting for an answer">
     <h3 className="gm-h">{page ? `${howMany(waiting.length, page.total)} waiting` : 'Prayers'}</h3>
     {unread && <p className="gm-error" role="alert" data-prayers-unread="1">{page ? 'The prayers could not be read again, so this list may be out of date.' : 'The prayers could not be read, so some may be waiting.'} {unread.replace(/ Try again\.$/, '')} The page keeps trying.</p>}
-    {waiting.length > 0 && <ul>
-      {waiting.map((p) => <li key={p.id} data-prayer={p.id}>
-        <p className="gm-pray-text"><b>{p.soul_name}</b> {p.text}</p>
-        {answering === p.id
-          ? <form className="gm-answer" onSubmit={(e) => { e.preventDefault(); void send(p); }}>
-            <input autoFocus value={text} maxLength={2000} placeholder={`Your answer to ${p.soul_name}`} aria-label={`Your answer to ${p.soul_name}`} data-answer-text={p.id} onChange={(e) => setText(e.target.value)} />
-            <button type="submit" className="gm-small gm-small-primary" disabled={!text.trim() || busy} data-answer-send={p.id}>{busy ? 'Sending…' : 'Answer'}</button>
-            <button type="button" className="gm-textbtn" onClick={() => { setAnswering(null); setText(''); }}>Cancel</button>
-          </form>
-          : <div className="gm-pray-meta"><span>{ago(p.at)}</span>
-            <button type="button" className="gm-textbtn" data-answer={p.id} onClick={() => { setAnswering(p.id); setText(''); setError(''); }}>Answer</button>
-            {mayPutAside && <button type="button" className="gm-textbtn" data-put-aside={p.id} disabled={busy} aria-label={`Put the prayer from ${p.soul_name} aside`} onClick={() => void putAside(p, true)}>Put aside</button>}
-          </div>}
-      </li>)}
-    </ul>}
-    {aside && <p className="gm-pray-meta" role="status">Put aside without an answer. {aside.soul_name} gets no message. <button type="button" className="gm-textbtn" data-put-back={aside.id} disabled={busy} onClick={() => void putAside(aside, false)}>Undo</button></p>}
+    {elsewhere && <p className="gm-error" role="alert">{error.text}</p>}
+    {rows.length > 0 && <ul>{rows}</ul>}
     {(page?.more || place) && <p className="gm-pray-meta">
       {place && <button type="button" className="gm-textbtn" data-prayers-newest="1" onClick={() => go(null)}>Newest prayers</button>}
       {page?.more && <button type="button" className="gm-textbtn" data-prayers-more="1" onClick={() => go(page.more)}>More prayers</button>}
     </p>}
-    {error && <p className="gm-error" role="alert">{error}</p>}
   </section>;
 }

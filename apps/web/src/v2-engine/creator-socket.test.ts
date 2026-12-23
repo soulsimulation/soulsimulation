@@ -315,3 +315,28 @@ test('#5006 row 15: the panel lists and answers prayers by text frames on the cr
   assert.deepEqual(shownPrayer(p as never, (g) => (soulIdOf(g) === `s_${SCOPE}-2` ? 'Moss' : null)), { id: p.id, soul_name: 'Moss', text: 'let it rain', at: 1_800_000_000_000, answer: null, answered_at: null });
   assert.equal(shownPrayer(p as never).soul_name, 'A Soul', 'a Soul the page does not know yet');
 });
+
+test('#9895: over the wire: a page read on from its place, the count and the next place kept, one put aside and back', async () => {
+  const { s, texts } = signedIn();
+  const creator = new V2Creator('/w/hamlet/');
+  Object.assign(creator, { open: async () => s });
+  const sent = async () => { await new Promise((r) => setImmediate(r)); return JSON.parse(texts.at(-1)!); };
+  const reply = (r: object) => s.text(JSON.stringify({ reply: r }));
+  const first = creator.prayers();
+  assert.deepEqual(await sent(), { prayers: { all: false, n: 1 } }, 'the newest: no place is named');
+  reply({ n: 1, ok: true, prayers: [], waiting: 101, more: 'w.0.5.p_1' });
+  assert.deepEqual(await first, { prayers: [], waiting: 101, more: 'w.0.5.p_1' });
+  const next = creator.prayers('w.0.5.p_1');
+  assert.deepEqual(await sent(), { prayers: { all: false, after: 'w.0.5.p_1', n: 2 } });
+  reply({ n: 2, ok: true, prayers: [] });
+  assert.deepEqual(await next, { prayers: [], waiting: null, more: null }, 'a directory from before it says neither');
+  for (const [n, aside] of [[3, true], [4, false]] as const) {
+    const put = creator.setPrayerAside('p_1', aside);
+    assert.deepEqual(await sent(), { answer: { id: 'p_1', aside, n } }, 'no words: an older directory refuses it and changes nothing');
+    reply({ n, ok: true });
+    await put;
+  }
+  const refused = creator.setPrayerAside('p_1', true); await sent();
+  reply({ n: 5, ok: false, refused: 'prayer.answered' });
+  await assert.rejects(refused, /That prayer is answered already\./);
+});
