@@ -8,7 +8,8 @@ import { registerLookFrame } from '../registry.ts';
 export const night = {
   /** Light from the middle of each round body at full night, in `volume.color`; 0: none. */
   glow: 0,
-  /** How much of the light a round body's material gives off by itself moves from its skin to its middle at night, 0 to 1. */
+  /** How much of the light a round body's material gives off by itself moves from its skin to its middle at night, and takes
+   *  that colour, 0 to 1. */
   middle: 0,
   /** How tightly both keep to the middle: from 1, the whole body, to about 12, a small bright core. The rim stays glass. */
   tight: 5,

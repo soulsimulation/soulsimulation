@@ -38,7 +38,7 @@ export const filmOpacity = ({ centre, rim, power }: Pick<GlassFilm, 'centre' | '
 /** For other features to add to a film: change the values from a frame feature, by group. Neutral as they are. */
 export const filmLight = {
   /** Light from the middle of the body, not its skin: rgb is added there, linear; a is the share (0 to 1) of the light the
-   *  material gives off by itself that moves there too. */
+   *  material gives off by itself that moves there too, and takes that colour. */
   glass: { value: new THREE.Vector4(0, 0, 0, 0) }, orbs: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** How tightly that light keeps to the middle: it falls from there to the rim as the cosine of the viewing angle to this power. */
   tight: { value: 5 },
@@ -75,7 +75,9 @@ const BODY = /* glsl */`{
 		filmMirror *= mix( vec3( 1.0 ), 0.35 + 1.5 * filmHue, uGlassMirror.y );
 	}
 	float filmMiddle = pow( filmCos, uGlassTight );
-	vec3 filmGlow = totalEmissiveRadiance * diffuseColor.a * uGlassMirror.z * mix( 1.0, filmMiddle, uGlassGlow.a ) + uGlassGlow.rgb * filmMiddle * min( diffuseColor.a * 20.0, 1.0 );
+	float filmHot = max( uGlassGlow.r, max( uGlassGlow.g, uGlassGlow.b ) );
+	vec3 filmOwn = mix( vec3( 1.0 ), filmHot > 0.0 ? uGlassGlow.rgb / filmHot * filmMiddle : vec3( filmMiddle ), uGlassGlow.a );
+	vec3 filmGlow = totalEmissiveRadiance * diffuseColor.a * uGlassMirror.z * filmOwn + uGlassGlow.rgb * filmMiddle * min( diffuseColor.a * 20.0, 1.0 );
 	// a hole in the map, or a body faded out, mirrors nothing; what it gives off stays as strong as without the film
 	vec3 filmAdd = filmMirror * uGlassFilm.w * min( diffuseColor.a * 20.0, 1.0 ) + filmGlow;
 	float filmShown = max( filmAdd.r, max( filmAdd.g, filmAdd.b ) );
