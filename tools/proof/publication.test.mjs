@@ -211,7 +211,7 @@ test('a finding names its rule and its lines, in text and in JSON', () => {
   assert.deepEqual(said(`{"a":1}\n\n{"b":"${home}"}\n`, 'rows.jsonl'), [{ rule: 'home path', lines: [3] }]);
   assert.deepEqual(said('PID:\n12345'), [{ rule: 'local process identifier', lines: [] }]);
   assert.match(cli('PID:\n12345').out, /local process identifier \(across lines\)/);
-  assert.match(cli(`${home}\n`.repeat(12)).out, /\(lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more\)/);
+  assert.match(cli(Array(12).fill(home).join('\n')).out, /\(lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more\)/);
 });
 
 test('a pass says what was not looked for, and a long line is read whole and at once', () => {
