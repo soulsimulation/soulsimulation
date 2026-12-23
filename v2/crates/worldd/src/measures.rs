@@ -468,6 +468,7 @@ impl Measures {
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
         STREAM.json("stream", &mut o);
+        STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
         if shown != i64::MIN {
@@ -1110,6 +1111,10 @@ pub struct Stream(Mutex<String>);
 /// This process's public stream.
 pub static STREAM: Stream = Stream(Mutex::new(String::new()));
 
+/// #9486: the public stream was begun anew (`stream_anew` in `health.json`: how many times, the state of the last,
+/// when, and the refusal of the stream set aside), from the record kept beside the spool. Unset where it never was.
+pub static STREAM_ANEW: Stream = Stream(Mutex::new(String::new()));
+
 /// R15: the stream's recovery chain, backed up to the store behind it (`stream_backup` in `health.json`). Viewers read
 /// the stream from this machine's disk, so a store that stalls or refuses shows here, not in `stream`.
 pub static BACKUP: Stream = Stream(Mutex::new(String::new()));
@@ -1315,6 +1320,11 @@ impl Backlog {
 }
 
 impl Stream {
+    /// [`STREAM_ANEW`]: the record as JSON.
+    pub fn set_json(&self, json: String) {
+        self.set(json);
+    }
+
     pub fn recovering(&self) {
         self.set("{\"state\":\"recovering\"}".to_owned());
     }

@@ -4727,6 +4727,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
+    // from, not the world's first record, which a compacted log no longer holds.
+    let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
     // New Soul Actions (#4954): the kinds the release's entries upgrade added since the header, defined in the world's
     // history at the first tick; before the activities are served and the rules handed to the engine. The town and the
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
@@ -5423,14 +5426,29 @@ fn serve(args: &[String]) -> R<()> {
         .spawn(move || {
             view_out::io::count_here();
             let result = (|| -> Result<(), Refusal> {
+                let spool = view_out::backup_beside(&views_dir);
+                // #9486: whether the last try's refusal was of the chain (the open), not of the log read after it.
+                let of_chain = std::cell::Cell::new(true);
                 let recover = || -> Result<_, Refusal> {
+                    of_chain.set(true);
+                    // #9486: a stream set aside and not yet begun starts from the engine's checkpoint.
+                    let pending = view_out::Anew::read(&spool)
+                        .is_some_and(|a| a.state == view_out::ANEW_PENDING);
+                    let (initial, record, checkpoint) = match &stream_anew_from {
+                        Some((at, record)) if pending => (at.frozen(), *record, None),
+                        _ => (
+                            stream_initial.frozen(),
+                            stream_record,
+                            stream_checkpoint.clone(),
+                        ),
+                    };
                     let start = view_out::PublicStart {
                         root: &views_dir,
                         header: &stream_header,
                         key,
-                        initial: stream_initial.frozen(),
-                        record: stream_record,
-                        checkpoint: stream_checkpoint.clone(),
+                        initial,
+                        record,
+                        checkpoint,
                         text: stream_text.clone(),
                         names: stream_names.clone(),
                         clock_seed: stream_clock,
@@ -5449,6 +5467,7 @@ fn serve(args: &[String]) -> R<()> {
                             )),
                         )
                     })?;
+                    of_chain.set(false);
                     // Both the pointer and placement bootstrap resolve the existing strict public history export.
                     let history = "history/";
                     let pointer = format!(
@@ -5466,6 +5485,8 @@ fn serve(args: &[String]) -> R<()> {
                         Ok(true)
                     })?;
                     writer.flush()?;
+                    // #9486: the log as this start found it is read: a stream begun anew begins past here.
+                    writer.caught_up();
                     Ok(writer)
                 };
                 // R12: a refused recovery (the store out of reach or refusing, as a read past its cap did on 23 Nov)
@@ -5473,14 +5494,53 @@ fn serve(args: &[String]) -> R<()> {
                 // degraded: no public pointer, so no viewers; `health.json` names the fault; tried again with back-off
                 // until the store answers. Records wait in `stream_rx` meanwhile, and past its window in the log.
                 measures::STREAM.recovering();
+                // #9486: a stream begun anew, now or before, is said in `health.json` while its record is kept.
+                if let Some(a) = view_out::Anew::read(&spool) {
+                    measures::STREAM_ANEW.set_json(a.json(&spool));
+                }
                 let mut tries = 0u64;
+                // The last refusal, and whether this start has already set a stream aside or been told not to.
+                let (mut last, mut anew) = (None::<String>, false);
                 let mut writer = loop {
                     match recover() {
                         Ok(w) => break w,
                         Err(e) => {
+                            // #9486: a chain the build cannot continue, refused twice running with the same words (no
+                            // later try reads it, and a restart finds it again), is set aside whole and the stream
+                            // begins anew from the log: the world is not left without viewers for ever. Once a start.
+                            let unread = of_chain.get() && view_out::cannot_continue(&e);
+                            let fault = refusal(e);
+                            if unread && !anew && last.as_deref() == Some(fault.as_str()) {
+                                anew = true;
+                                let pointer = views_dir
+                                    .join(stream::dir(&stream_header, &key))
+                                    .join(stream::POINTER);
+                                match view_out::set_aside(
+                                    &spool,
+                                    &pointer,
+                                    &stream_header,
+                                    &stream_store,
+                                    &fault,
+                                    answers::now() / 1000,
+                                ) {
+                                    Ok(a) => {
+                                        measures::STREAM_ANEW.set_json(a.json(&spool));
+                                        eprintln!(
+                                            "worldd: the public stream is set aside and begins anew (time {}): {fault}; the refused chain is kept whole in {}",
+                                            a.n,
+                                            a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
+                                        );
+                                        continue;
+                                    }
+                                    Err(kept) => eprintln!(
+                                        "worldd: the public stream is not set aside: {}",
+                                        refusal(kept)
+                                    ),
+                                }
+                            }
+                            last = Some(fault.clone());
                             tries += 1;
                             let wait = STREAM_RETRY_MS[(tries as usize - 1).min(STREAM_RETRY_MS.len() - 1)];
-                            let fault = refusal(e);
                             // Degraded before the pointer goes: the main thread's check of it reads both.
                             measures::STREAM.degraded(&fault, tries, wait);
                             let _ = std::fs::remove_file(views_dir.join("world.json"));
@@ -5508,6 +5568,9 @@ fn serve(args: &[String]) -> R<()> {
                 // taken), an idle stays within what the recovered stream holds.
                 writer.reached_restored();
                 measures::STREAM.serving();
+                if let Some(a) = view_out::Anew::read(&spool) {
+                    measures::STREAM_ANEW.set_json(a.json(&spool));
+                }
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
                 }
