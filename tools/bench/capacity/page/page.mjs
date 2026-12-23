@@ -110,7 +110,7 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null, plain: [], followed: null, group: null, looked: 0 };
+  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
   const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([P.draws, P.tris]); } P.draws = 0; P.tris = 0;
@@ -123,6 +123,8 @@ const INIT = `(() => {
     P.group ??= w?.scene?.children.find(plain) ?? null;
     const n = P.group?.children.length ?? 0, last = P.plain.at(-1);
     if (last ? last[1] !== n : n > 0) P.plain.push([now, n]);
+    const eye = w?.camera?.position;   // the last moment one stood within 15 m of the camera
+    if (eye && P.group?.children.some((c) => Math.hypot(c.position.x - eye.x, c.position.y - eye.y, c.position.z - eye.z) < 15)) P.near = now;
     const id = location.hash.startsWith('#soul/') ? decodeURIComponent(location.hash.slice(6)) : null;
     if (id && P.followed === null && performance.getEntriesByName('sim:card-done').length) { const r = w?.residents?.().find((x) => x.id === id); if (r && !P.group?.children.some((c) => c.name === r.body)) P.followed = now; }
   };
@@ -195,8 +197,8 @@ async function arm(browser, url, tier, { shot, profile }) {
     if (shot) await page.screenshot({ path: shot }).catch(() => {});
     // the plain figures: until the last one is a body, at most two minutes more
     await page.waitForFunction(() => !window.__pageBench.plain.length || window.__pageBench.plain.at(-1)[1] === 0, null, { timeout: 120_000, polling: 250 }).catch(() => {});
-    const st = await page.evaluate(() => { const P = window.__pageBench; return { plain: P.plain, followed: P.followed }; }), card = row.marks?.find(([n]) => n === 'card-done')?.[1] ?? null, after = (ms) => ms === null || card === null ? null : +Math.max(0, ms / 1000 - card).toFixed(1);
-    Object.assign(row, { cardS: card, plainMost: Math.max(0, ...st.plain.map(([, n]) => n)), plainLeft: st.plain.at(-1)?.[1] ?? 0, plainGoneAfterCardS: !st.plain.length ? 0 : st.plain.at(-1)[1] ? null : after(st.plain.at(-1)[0]), followedAfterCardS: after(st.followed) });
+    const st = await page.evaluate(() => { const P = window.__pageBench; return { plain: P.plain, followed: P.followed, near: P.near }; }), card = row.marks?.find(([n]) => n === 'card-done')?.[1] ?? null, after = (ms) => ms === null || card === null ? null : +Math.max(0, ms / 1000 - card).toFixed(1);
+    Object.assign(row, { cardS: card, plainMost: Math.max(0, ...st.plain.map(([, n]) => n)), plainLeft: st.plain.at(-1)?.[1] ?? 0, plainGoneAfterCardS: !st.plain.length ? 0 : st.plain.at(-1)[1] ? null : after(st.plain.at(-1)[0]), followedAfterCardS: after(st.followed), nearAfterCardS: st.near === null ? 0 : after(st.near) });
     if (profile) {
       const p = await profiled(10_000);
       writeFileSync(profile, JSON.stringify(p));
