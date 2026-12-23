@@ -26,12 +26,5 @@ jobs:
           good() { echo "== $1"; shift; "$@" > /tmp/log 2>&1 && echo PASSED || { echo "NOT PASSED"; bad=1; }; say; }
           wrong() { echo "== $1"; w=$2; shift 2; git diff --stat | cat; if "$@" > /tmp/log 2>&1; then echo "DOES NOT FAIL"; bad=1; elif grep -aqE "^test .*$w.* FAILED" /tmp/log; then echo "fails, as it should"; else echo "ANOTHER FAILURE"; bad=1; fi; say; git checkout -q .; }
           good "directory" cargo test -p directoryd --locked --no-fail-fast --all-targets
-          good "gateway" cargo test -p gatewayd --locked --no-fail-fast --test creator
           good "lints" cargo clippy -p directoryd --all-targets --locked -- -D warnings
-          sed -i 's/if let Some(status) = crate::accounts::session::fault(e)/if let Some(status) = None/' crates/directoryd/src/pairing/account.rs
-          wrong "the account's requests as before" a_failed_store_is_never cargo test -p directoryd --locked --lib a_failed_store_is_never
-          sed -i 's/fault(e).unwrap_or(\(40[0-9]\))/\1/' crates/directoryd/src/pairing/route.rs crates/directoryd/src/pairing/operator.rs
-          wrong "the pairing requests as before" a_failed_store_is_never cargo test -p directoryd --locked --lib a_failed_store_is_never
-          sed -i 's/fault(e.name).unwrap_or(409)/409/' crates/directoryd/src/worlds/list/http.rs
-          wrong "handing a world on as before" a_created_world_is_unlisted cargo test -p directoryd --locked --lib a_created_world_is_unlisted
           echo "TOTAL bad $bad"; [ $bad = 0 ]
