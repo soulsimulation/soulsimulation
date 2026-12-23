@@ -11,6 +11,7 @@ import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { CarriedParts, bundledEntries } from '../../../../apps/web/src/v2-engine/take-parts.ts';
 import { carryPageAt } from '../../../../apps/web/src/v2-engine/carry-page.ts';
+import '../../../../apps/web/src/v2-engine/carry-stoop.ts';
 import type { PartRec } from '../../../../apps/web/src/v2-engine/source/source.ts';
 
 const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));

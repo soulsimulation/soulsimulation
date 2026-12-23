@@ -10,9 +10,13 @@ export type CarryHands={left:[number,number,number];right:[number,number,number]
 /** #6499: a body on its way down to a load it is about to hold, or up from one it let go: where its hands are on the load
  *  (metres), where it stands and how it is turned then (`at`), and s until the hold and since the page knew of it, or s since it let go.
  *  The body needs longer than the hands' 0.3 s for its way, by how far down it is (humans.ts `stoopPosture`). */
-type Stand={p:[number,number,number];yaw:number};
+export type Stand={p:[number,number,number];yaw:number};
 export type Stoop={down?:{hands:CarryHands;at:Stand;before:number;known:number};up?:{hands:CarryHands;at:Stand;after:number}};
-const STOOP=700000;
+/** The bodies of `held` (by the entity each is drawn as) that go down to a load or up from one at `at`; `waits`: such a body as a
+ *  carrier whose hands are not on the load yet, or no longer (weight 0). carry-stoop.ts, there with the people's drawing (people-kit.ts). */
+export type StoopsAt=(records:CarriedParts['recorded'],at:number,byBody:ReadonlyMap<string,string>,held:Record<string,NativeCarryBody>)=>Iterable<[string,{stoop:Stoop;waits:NativeCarryBody}]>;
+let stoopsAt:StoopsAt|undefined;
+export const setStoops=(f:StoopsAt)=>{stoopsAt=f;};
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
 export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean;stoop?:Stoop};
 export type CarryPageFrame={at:number;loads:Record<string,NativePose>;bodies:Record<string,NativeCarryBody>;observations:CarryObservation[];preparations:CarryGrips[];contactStates:ReturnType<CarriedParts['recorded']['contactStates']>;phaseHistory:Record<string,CarryGrips[]>;evidence:Record<string,ReturnType<CarriedParts['recorded']['evidence']>>;errors:string[]};
@@ -65,23 +69,8 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
    bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true};
   }
  }
- for(const[entity,stoop]of stoopsAt(records,at,byBody,bodies))if(!ambiguous.has(entity)){const b=bodies[entity]??=stoop.waits;b.stoop=stoop.stoop;}
+ if(stoopsAt)for(const[entity,stoop]of stoopsAt(records,at,byBody,bodies))if(!ambiguous.has(entity)){const b=bodies[entity]??=stoop.waits;b.stoop=stoop.stoop;}
  const contactStates=records.contactStates(at);return{at,loads,bodies,observations,preparations:preparing.map(p=>p.grips),contactStates,phaseHistory:Object.fromEntries(contactStates.map(o=>[o.crew,records.phaseHistory(o.crew,at)])),evidence,errors};
-}
-
-/** The ways down and up of the bodies that hold nothing at `at`, by the entity each is drawn as. `waits`: the same body as a
- *  carrier whose hands are not on the load yet, or no longer (weight 0). */
-function stoopsAt(records:CarriedParts['recorded'],at:number,byBody:ReadonlyMap<string,string>,held:Record<string,NativeCarryBody>){
- const out=new Map<string,{stoop:Stoop;waits:NativeCarryBody}>();
- const add=(body:string,g:CarryGrips,when:number,loadAt:number,part:(hands:CarryHands,at:Stand)=>Stoop)=>{const entity=byBody.get(body),drawn=entity?held[entity]:undefined;
-  if(!entity||drawn&&!drawn.preparing&&drawn.phase!=='souls:released')return;
-  const pose=records.pose(g.load,loadAt),person=records.pose(body,when),order=records.anatomical(g,body)??[0,1],hold=g.holds.find(h=>h.body===body);if(!pose||!person||!hold)return;
-  const points=hold.handsUm.map(p=>worldPoint(pose,p)),hands={left:points[order[0]],right:points[order[1]]},was=out.get(entity);
-  const stoop={...was?.stoop,...part(hands,{p:person.p,yaw:-2*Math.atan2(person.q[2],person.q[0])})};
-  out.set(entity,{stoop,waits:was?.waits??{body,crew:g.crew,load:g.load,grip:hold.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:'historical-boundary',chosenAt:when},weight:0,preparing:g.phase!=='souls:released'}});};
- for(const{body,start}of records.takingHold(at,STOOP))add(body,start.grips,start.at,at,(hands,stand)=>({down:{hands,at:stand,before:(start.at-at)/1e6,known:(start.at-start.known)/1e6}}));
- for(const{body,grips}of records.lettingGo(at,STOOP))add(body,grips,grips.sinceUs,grips.sinceUs,(hands,stand)=>({up:{hands,at:stand,after:(at-grips.sinceUs)/1e6}}));
- return out;
 }
 
 export function carryOwnerBetween(entity:string,fromSeconds:number,toSeconds:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current){if(!source)return false;for(const[body,id]of byBody)if(id===entity)return source.recorded.ownedBetween(body,Math.round(fromSeconds*1e6),Math.round(toSeconds*1e6));return false;}

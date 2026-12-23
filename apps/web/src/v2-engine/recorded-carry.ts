@@ -19,8 +19,6 @@ function lastAt<T>(list:Timed<T>[]|undefined,time:number,accept?:(row:Timed<T>)=
 function putGrips(list:Timed<CarryGrips>[],at:number,value:CarryGrips){let i=list.findIndex(r=>r.at>at);if(i<0)i=list.length;const prior=list[i-1];if(prior?.at===at&&same(prior.value,value))return;list.splice(i,0,{at,value});}
 /** A body let go, or was no longer in the hold, at `at`; `stood`: where it was then, once asked for. */
 type HoldEnd={at:number;grips:CarryGrips;stood?:NativePose|null};
-/** A body took hold at `at`; the page has known of it since `known` (drawn time, -Infinity: all along). */
-export type HoldStart={at:number;known:number;grips:CarryGrips};
 /** The drawn moment at which a half-second part of the live stream comes in: PLAY_DELAY (bridge.ts) behind its end. */
 const LIVE_PART=500000,DRAWN_BEHIND=600000;
 export type DrawingAssignment={order:[number,number];source:'historical-boundary'|'current-sample-cosmetic';chosenAt:number};
@@ -45,7 +43,7 @@ export class RecordedCarry{
  /** #9802: read once from the holds on record and kept until the record changes (`receive`): each body with the first hold that
   *  names it, in the order of the record (again for a later crew that named it earlier); when each of its holds ended; and who holds
   *  at the moments asked for lately, as a chunk asks for the same ticks for every body. */
- private holdIndex:{named:{at:number;body:string}[];starts:Map<string,HoldStart[]>;ends:Map<string,HoldEnd[]>;held:Map<number,string[]>}|null=null;
+ private holdIndex:{named:{at:number;body:string}[];ends:Map<string,HoldEnd[]>;held:Map<number,string[]>}|null=null;
  private known=new WeakMap<CarryGrips,number>();
  private breakDrawing(id:string,time:number){if(!Number.isFinite(time))return;const h=this.drawingBarriers.get(id)??[];put(h,time,++this.drawingSerial);this.drawingBarriers.set(id,h);}
  private changedMembers(crew:string,members:CrewMember[],time:number){for(const m of at(this.members.get(crew),time)??[])if(!members.some(n=>n.body===m.body&&same(n,m)))this.breakDrawing(m.body,time);}
@@ -57,7 +55,7 @@ export class RecordedCarry{
   *  thing), and of the hands on it only those the world says still hold it are drawn: no fade of a hold that ended
   *  (nor a hand on its way from one to another load), none reaching early. */
  private kept=new Map<string,Kept>();
- private keptAt(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.from&&time<k.until?k:undefined;}
+ keptAt(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.from&&time<k.until?k:undefined;}
  /** What places thing `id` at `time`: also from its frame's last sample before the part, which its next ones follow. */
  private placing(id:string,time:number){const k=this.kept.get(id);return k&&time>=k.start&&time<k.until?k:undefined;}
  /** Whether a node is a body, or a frame it is in, at any depth, is one. */
@@ -182,26 +180,18 @@ export class RecordedCarry{
  }
  private holdings(){
   if(this.holdIndex)return this.holdIndex;
-  const named:{at:number;body:string}[]=[],first=new Map<string,number>(),starts=new Map<string,HoldStart[]>(),ends=new Map<string,HoldEnd[]>();
+  const named:{at:number;body:string}[]=[],first=new Map<string,number>(),ends=new Map<string,HoldEnd[]>();
   const end=(body:string,at:number,grips:CarryGrips)=>{const list=ends.get(body);if(list)list.push({at,grips});else ends.set(body,[{at,grips}]);};
   for(const h of this.grips.values()){let before=new Set<string>();for(let i=0;i<h.length;i++){
    const{at,value}=h[i],now=new Set(value.holds.map(p=>p.body)),of=(g:CarryGrips,body:string)=>g.holds.filter(p=>p.body===body);
    for(const body of now){if(!(first.get(body)!<=at)){first.set(body,at);named.push({at,body});}if(value.phase==='souls:released')end(body,at,{...value,holds:of(value,body)});}
-   // The first tick of a hold is dated one tick after it began (`sinceUs`).
-   if(value.phase!=='souls:released')for(const body of now)if(!before.has(body)||h[i-1].value.phase==='souls:released'){
-    const start={at:value.sinceUs<at&&at-value.sinceUs<=100000?value.sinceUs:at,known:this.known.get(value)??-Infinity,grips:{...value,holds:of(value,body)}},list=starts.get(body);if(list)list.push(start);else starts.set(body,[start]);}
    for(const body of before)if(!now.has(body)){const old=h[i-1].value;end(body,at,{...old,phase:'souls:released',sinceUs:at,untilUs:undefined,holds:of(old,body)});}
    before=now;}}
-  return this.holdIndex={named,starts,ends,held:new Map()};
+  return this.holdIndex={named,ends,held:new Map()};
  }
  private lastEnd(body:string,time:number){let last:HoldEnd|null=null;for(const e of this.holdings().ends.get(body)??[])if(e.at<=time&&(!last||e.grips.sinceUs>last.grips.sinceUs))last=e;return last;}
- /** #6499: the bodies that take hold of a load within `within` µs after `time`, each with the first such hold. */
- takingHold(time:number,within:number):{body:string;start:HoldStart}[]{const out:{body:string;start:HoldStart}[]=[];
-  for(const[body,list]of this.holdings().starts){let next:HoldStart|null=null;for(const s of list)if(s.at>time&&s.at-time<=within&&(!next||s.at<next.at))next=s;
-   if(next&&!this.keptAt(next.grips.load,time))out.push({body,start:next});}return out;}
- /** #6499: the bodies that let go of a load within the last `within` µs, each with the last such hold (phase released, `sinceUs`: when). */
- lettingGo(time:number,within:number):{body:string;grips:CarryGrips}[]{const out:{body:string;grips:CarryGrips}[]=[];
-  for(const body of this.holdings().ends.keys()){const end=this.lastEnd(body,time);if(end&&time-end.grips.sinceUs<within&&!this.keptAt(end.grips.load,time))out.push({body,grips:end.grips});}return out;}
+ /** #6499: every crew's holds in the order of time, when the page knew of each (drawn time; none: all along), and an object that is another one after every change. */
+ holdsOnRecord(){return{record:this.holdings(),crews:this.grips.values(),known:this.known};}
  /** Last recorded loss of this body's assignment, including removal from a continuing crew. */
  releaseBefore(body:string,time:number):CarryGrips|null{return this.lastEnd(body,time)?.grips??null;}
  contactStates(time:number){

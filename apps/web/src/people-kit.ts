@@ -3,3 +3,4 @@
 // people); a phone's new world draws its first frames with WorldLightPeople and loads this after the arrival.
 export { TakePeople } from '../../../mars/viewer/app/engine-view/take-replay.ts';
 export { loadTemplates } from '../../../mars/viewer/app/engine-view/people.ts';
+import './v2-engine/carry-stoop.ts';
