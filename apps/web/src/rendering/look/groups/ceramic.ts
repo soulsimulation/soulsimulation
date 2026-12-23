@@ -146,8 +146,8 @@ registerLookFrame({
   frame(ctx) {
     const { renderer, record, record: { ceramic: c }, tier, changed, shot, daylight } = ctx;
     if (!wanted(record, tier)) return;
-    // the sun's highlight stays as it is until it is nearly gone
-    uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0, 0.25), c.moon, c.lamp, c.moonWide);
+    // by day (the sun 13 degrees up and more) the sun's highlight stays as it is; at sunset (0.3) the page's pale fill light, its moon, already outshines it here
+    uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0.3, 1), c.moon, c.lamp, c.moonWide);
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
       if (reach !== `${c.rims} ${c.hollows} ${c.drawn}`) { reach = `${c.rims} ${c.hollows} ${c.drawn}`; forgetShapes(); }
