@@ -1,6 +1,7 @@
 // #9806: a thing set down rests on the top that is drawn, not above it and not in it. A kind that says it has a top and
 // is off by more than 20 mm fails here, unless it stands in known.json, which only gets shorter: a kind is taken off it
-// (or its number lowered) in the change that mends it, and none is added.
+// (or its number lowered) in the change that mends it, and none is added. A new version of a listed kind counts as new: it
+// puts the height right in the same change, whatever it was made for.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -16,12 +17,14 @@ function onMain() {
   const git = (...a) => execFileSync('git', a, {cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
   try { return JSON.parse(git('show', `${git('merge-base', 'HEAD', 'origin/main')}:tools/set-down/known.json`)); } catch { return null; }
 }
+/** Whether another version of `kind` is on the list. */
+const listed = (kind, list) => Object.keys(list).some(k => k.includes('@') && k.split('@')[0] === kind.split('@')[0]);
 /** What is wrong, one line each, with the number and what to change. */
 function faults(rows, list) {
   const out = [];
   for (const [kind, all] of rows) {
     const w = worst(all), off = Math.abs(w?.off ?? 0), was = list[kind];
-    if (off > OFF && !(off <= was)) out.push(`${kind}: ${w.what}, a thing ${w.off > 0 ? `hangs ${off} mm above` : `sinks ${off} mm into`} the top that is drawn${was ? ` (${was} in known.json)` : ''}. It rests at ${w.y} mm, the drawn top is at ${w.y - w.off}: change ${w.change}`);
+    if (off > OFF && !(off <= was)) out.push(`${kind}: ${w.what}, a thing ${w.off > 0 ? `hangs ${off} mm above` : `sinks ${off} mm into`} the top that is drawn${was ? ` (${was} in known.json)` : ''}. It rests at ${w.y} mm, the drawn top is at ${w.y - w.off}: change ${w.change}${was === undefined && listed(kind, list) ? '. A new version of a listed kind has to put its height right in the same change' : ''}`);
     if (was !== undefined && off < was) out.push(off > OFF ? `${kind}: off by ${off} mm now, lower its ${was} in known.json` : `${kind}: mended, take it off known.json`);
   }
   for (const kind of Object.keys(list)) if (!rows.has(kind)) out.push(`${kind}: no longer measured, take it off known.json`);
@@ -65,13 +68,24 @@ test('a new kind that is off fails with its number and its box; the list only ge
   assert.match(faults(measured(800), {'eden:thing': 193})[0], /lower its 193/);
   assert.match(faults(measured(750), {'eden:thing': 193})[0], /take it off/);
   assert.match(faults(new Map(), {'eden:thing': 193})[0], /no longer measured/);
+  const v2 = new Map([['core-thing@2', measured(943).get('eden:thing')]]);
+  assert.match(faults(v2, {'core-thing@1': 193})[0], /A new version of a listed kind has to put its height right/);
+});
+
+test('a corner under a narrow box that stands on the top is not measured: nothing is set down there', () => {
+  const top = [0, 0, 500, 500, 0, 0, 750], board = [0, -470, 500, 30, 0, 750, 1100];
+  const drawn = [...slab(720, 750), ...slab(750, 1100, 500).map(([up, both, ...p]) => [up, both, ...p.map(([x, y, z]) => [x, y, -470 + z * 0.06])])];
+  const [r] = heights(drawn, {solids: [top, board], places: []});
+  assert.deepEqual([r.y, r.mm], [750, [0, 0, 0]], 'the middle and the two front corners');
+  assert.equal(heights(drawn, {solids: [top], places: []})[0].mm.length, 5, 'with no box for the board its corners count');
 });
 
 test('every kind that says it has a top holds a thing within 20 mm of what is drawn, but the known ones', async () => {
   const {rows, left} = await measure();
   assert.ok(rows.size > 50, `${rows.size} kinds measured`);
+  // first what could not be measured: without its stored mesh a kind that is right would be told to leave the list
+  assert.deepEqual(left, known.notMeasured, 'the kinds it cannot measure, and why. For a missing stored mesh: pnpm assets:pull --only "$(node tools/set-down/heights.mjs --media)"');
   assert.deepEqual(faults(rows, known.off), []);
-  assert.deepEqual(left, known.notMeasured, 'the kinds it cannot measure, and why (a missing stored mesh: node tools/set-down/heights.mjs --media)');
   const main = onMain();
   const grown = Object.keys(known.off).filter(k => main && !(k in main.off) || known.off[k] > (main?.off[k] ?? Infinity));
   assert.deepEqual(grown, [], 'known.json only gets shorter: mend the kind instead');

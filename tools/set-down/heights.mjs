@@ -122,11 +122,14 @@ const turned = (b, u, v) => { const t = b.yaw / 1000 * Math.PI / 180, c = Math.c
 const holds = (b, x, z) => { const t = b.yaw / 1000 * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), dx = x - b.cx, dz = z - b.cz; return Math.abs(dx * c - dz * s) <= b.hx && Math.abs(dx * s + dz * c) <= b.hz; };
 const corners = b => { const u = Math.max(b.hx - CUP[0], 0), v = Math.max(b.hz - CUP[0], 0); return [[-u, -v], [u, -v], [u, v], [-u, v]].map(p => turned(b, ...p)); };
 
+const onTop = (boxes, b, x, z) => boxes.some(o => o !== b && holds(o, x, z) && o.y0 < b.y1 + 100 && o.y1 > b.y1 + 1);
+const boxesOf = solids => (solids ?? []).map(([cx, cz, hx, hz, yaw, y0, y1], i) => ({i, cx, cz, hx, hz, yaw, y0, y1}));
+
 /** The box a cup is set down on: the highest it fits on whose middle is in none of the others. `[cx, cz, hx, hz, yaw,
  *  y0, y1]` rows, mm, as the world holds them (`solids`). */
 export function topBox(solids) {
-  const boxes = (solids ?? []).map(([cx, cz, hx, hz, yaw, y0, y1], i) => ({i, cx, cz, hx, hz, yaw, y0, y1}));
-  return [...boxes].sort((a, b) => b.y1 - a.y1).find(b => b.hx >= CUP[0] && b.hz >= CUP[1] && !boxes.some(o => o !== b && holds(o, b.cx, b.cz) && o.y0 < b.y1 + 100 && o.y1 > b.y1 + 1)) ?? null;
+  const boxes = boxesOf(solids);
+  return [...boxes].sort((a, b) => b.y1 - a.y1).find(b => b.hx >= CUP[0] && b.hz >= CUP[1] && !onTop(boxes, b, b.cx, b.cz)) ?? null;
 }
 
 /** Every height of one thing: `{what, y, mm: [middle, four corners], change}`. */
@@ -137,7 +140,7 @@ export function heights(drawn, {solids, places}) {
     out.push({what: `put into ${p.name}`, y, mm: at(y, [[x, z], ...(area ? corners(area) : [])]), change: `the place ${p.name} ([${p.at}])`});
   }
   const b = topBox(solids);
-  if (b) out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b)]), change: `box ${b.i + 1} of ${solids.length} ([${[b.cx, b.cz, b.hx, b.hz, b.yaw, b.y0, b.y1]}])`});
+  if (b) out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b).filter(p => !onTop(boxesOf(solids).filter(o => o.i !== b.i), b, ...p))]), change: `box ${b.i + 1} of ${solids.length} ([${[b.cx, b.cz, b.hx, b.hz, b.yaw, b.y0, b.y1]}])`});
   return out;
 }
 export const worst = rows => rows.flatMap(r => r.mm.map(v => ({...r, off: v}))).filter(r => r.off !== null).sort((a, b) => Math.abs(b.off) - Math.abs(a.off))[0] ?? null;
