@@ -594,10 +594,10 @@ look does at a page's start.
 **What holds still.** The page's clock is held for every frame, landed on the same instant in every run, and the camera's
 position, direction and field of view are pinned at each draw. The canvas is read in the frame that drew it, never
 through the browser's screenshot. A frame is kept once two in a row are the same picture; one that never settles is
-named. Within one page the dome's frames are
-the same to the byte with an empty look; in Eden a speck of the live world can still change (26 pixels were seen once). Between two runs of one build the camera does not shift by
-a pixel; what differs is how far the clouds (and their shadows) have drifted, a fraction of a cloud, and what the live
-world itself moves: Souls, Eden's balloons and boats.
+named. Within one page the dome's frames are the same to the byte with an empty look; in Eden a speck of the live world
+can still change (26 pixels were seen once). Between two runs of one build the camera does not shift by a pixel; what
+differs is how far the clouds (and their shadows) have drifted, a fraction of a cloud, and what the live world itself
+moves: Souls, Eden's balloons and boats.
 
 **What the times show.** `frame` is one frame from start to drawn, with the frame limit off: the page's script and then
 the graphics card, one after the other, where a screen lets them overlap; it holds about a millisecond of the
