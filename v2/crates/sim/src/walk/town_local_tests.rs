@@ -4072,3 +4072,42 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
 }
+
+/// TRIAL: which rail and post take a flight's room.
+#[test]
+fn trial_rails_and_posts() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    for (rx, rz, rh) in [(-500, 300, 50), (-700, 300, 50), (-900, 300, 50), (-400, 350, 50), (-600, 250, 50), (-500, 400, 100), (-800, 350, 100)] {
+        let mut t = town_of(&w.text);
+        t.prepare_classes(CLASSES).unwrap();
+        let (x, z) = clear_row(&t);
+        let kind = building_kinds(&t).0;
+        let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+        let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+        let mut p = with_way(&t, p, 200, 0, (0, 0, 1500, 900), (true, false));
+        let Changes::Changes(made) = &mut p.effects[0].body else { unreachable!() };
+        for c in made.iter_mut() {
+            if let Change::Create { node, fields, .. } = &mut c.change && *node == new_id(&t, 200) {
+                fields.insert(F_SOLIDS, Value::Array(vec![row(&[rx, rz, rh, rh, 0, 0, 1500, 1, 0])]));
+            }
+        }
+        apply(&mut t, &p);
+        let kept = |t: &Town| {
+            let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200)).unwrap();
+            let f = |v: Vec3| ((v.x - at.x) / 1000, (v.z - at.z) / 1000);
+            format!("room {:?} none {:?}", b.loose.iter().map(|l| f(l.end.a)).collect::<Vec<_>>(), b.feet.iter().map(|e| f(e.a)).collect::<Vec<_>>())
+        };
+        println!("RAIL {rx} {rz} {rh}: {}", kept(&t));
+        for (k, (dx, dz, h)) in [(0, 0, 150), (200, 0, 150), (100, 0, 100), (0, -300, 150), (-300, -300, 150), (-300, 0, 100), (0, 0, 300)].into_iter().enumerate() {
+            let pt = Vec3::new(at.x + dx * 1000, 0, at.z + dz * 1000);
+            let p = boxes_at(&t, 300 + k as u64, &[(pt, h, h)]);
+            apply(&mut t, &p);
+            let on = kept(&t);
+            let whole = kept(&whole_of(&t));
+            let post = new_id(&t, 300 + k as u64);
+            let p = part_on(&t, post, vec![Change::Remove { node: post }]);
+            apply(&mut t, &p);
+            println!("RAIL   post {dx} {dz} {h}: {on} | whole {whole} | after {} | whole {}", kept(&t), kept(&whole_of(&t)));
+        }
+    }
+}

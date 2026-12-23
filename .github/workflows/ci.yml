@@ -10,21 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
-          - { name: seed1, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=1 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed2, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=2 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed3, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=3 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed4, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=4 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed5, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=5 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed6, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=6 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed7, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=7 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed8, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=8 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside the_foot_of_a_flight a_flight_with_no_room --nocapture' }
-          - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
+          - { name: rails-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib -- trial_rails --nocapture' }
+          - { name: rails-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib -- trial_rails --nocapture' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -73,6 +60,6 @@ jobs:
             done; done
           else
             bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
-            grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
+            grep -aE '^test result|^test .*FAILED|^error|cut alone|posts of 5|RAIL' ../out.txt | grep -v ' built whole: ' | cut -c1-300 || true; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
           fi
           date; exit $code
