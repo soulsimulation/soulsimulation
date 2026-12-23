@@ -34,7 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           node --test tools/world-launcher/create-new-engine.test.mjs
-          (cd apps/web && pnpm exec tsc --noEmit -p . && node --import tsx --test src/god-ui/launcher-home-new-world.test.tsx src/god-ui/launcher-home-intent.test.tsx)
+          (cd apps/web && pnpm exec tsc --noEmit -p .)
+          node --import ./tools/test-harness/web-loader.mjs --test apps/web/src/god-ui/launcher-home-new-world.test.tsx apps/web/src/god-ui/launcher-home-intent.test.tsx
           (cd v2/web && node --test src/worlds/worlds.test.ts && pnpm exec tsc --noEmit -p .)
       - name: The directory
         if: always()
@@ -42,4 +43,4 @@ jobs:
           set -o pipefail; cd v2
           cargo fmt -p directoryd --check
           cargo clippy -p directoryd --all-targets --locked --quiet -- -D warnings
-          cargo test -p directoryd --locked 2>&1 | grep -vE "^test .* ok$" | tail -60
+          cargo test -p directoryd --locked --no-fail-fast 2>&1 | grep -vE "^test .* ok$" | tail -60
