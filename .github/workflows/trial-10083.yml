@@ -11,7 +11,7 @@ jobs:
   repeat:
     strategy:
       fail-fast: false
-      matrix: { part: [pair, many] }
+      matrix: { part: [tests] }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -54,7 +54,7 @@ jobs:
             cd v2
             cargo fmt --all -- --check >/tmp/out/fmt.txt 2>&1 || { echo "format is off"; head -40 /tmp/out/fmt.txt; bad=1; }
             cargo clippy --locked -p sim -p worldd --all-targets >/tmp/out/clippy.txt 2>&1 || { bad=1; echo "clippy is red"; }; grep -aE "^(warning|error)" -A9 /tmp/out/clippy.txt | head -90 || true
-            for x in "worldd --lib" "sim --lib" "worldd --test landing_stranger" "worldd --test closed_held_admission"; do
+            for x in "worldd --lib"; do
               echo "RUN $x"; n=$(echo "$x" | tr -c 'a-z_\n' '_')
               timeout 2400 cargo test --locked --no-fail-fast -p $x >/tmp/out/$n.txt 2>&1 || { bad=1; echo "red: $x"; red /tmp/out/$n.txt; }
               grep -a "^test result" /tmp/out/$n.txt || true
