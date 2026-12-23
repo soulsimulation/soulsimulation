@@ -1,4 +1,4 @@
-// Trial only: how often a stream's part names the open ground as changed, what in the part does it, whether the ground's
+// Trial only: what makes a cut of the public stream whole, from the writer's own profile and from the parts; and how often a stream's part names the open ground as changed, what in the part does it, whether the ground's
 // terrain goes out again with it, and what it costs the writer and a reader. One world of Eden, N Souls walking.
 //   node trial-ground.mjs <facts> <out> <bin> <pkg> <kinds> <souls> <seconds>
 import { execFileSync, spawn } from 'node:child_process';
@@ -19,7 +19,7 @@ const map = (b) => decode(b, { useMaps: true }), idOf = (v) => (Array.isArray(v)
 
 const entries = join(out, 'entries'); cpSync(kinds, entries, { recursive: true });
 execFileSync(join(bin, 'worldd'), ['seed', '--facts', facts, '--dir', world, '--souls', String(souls), '--at', '0,0', '--entries', entries], { stdio: ['ignore', 'ignore', 'inherit'] });
-const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', join(out, 'w.sock')], { STREAM_TRACE: '1', SOULS_STREAM_GENERATION_PARTS: '100000', SOULS_STREAM_PRUNE_GRACE_S: '86400' });
+const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', join(out, 'w.sock')], { STREAM_TRACE: '1', STREAM_PROFILE: '1', SOULS_STREAM_GENERATION_PARTS: '100000', SOULS_STREAM_PRUNE_GRACE_S: '86400' });
 await until(w, 'world', /listening /);
 const g = start('gateway', join(bin, 'gatewayd'), ['--listen', 'localhost:0', '--world', join(out, 'w.sock'), '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
 const [, address] = await until(g, 'gateway', /listening (\S+)/);
@@ -112,4 +112,16 @@ console.log(`  why: ${[...why].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}
 console.log(`  what differs in its record: ${[...diffs].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${k}: ${n}`).join('; ') || 'nothing'}`);
 console.log(`  the ground alone, each time: query ${mean(spent.query).toFixed(1)} ms, decoding ${mean(spent.decode).toFixed(1)}, copying its tiles ${mean(spent.copy).toFixed(1)}; playing the part ${mean(yes.map((r) => r.play)).toFixed(1)} ms, one that does not name it ${mean(no.map((r) => r.play)).toFixed(1)}`);
 for (const h of ['whole', 'by rows']) console.log(`  parts cut ${h}: named ${yes.filter((r) => r.how === h).length}, ${mean(yes.filter((r) => r.how === h).map((r) => r.cut)).toFixed(1)} ms; not named ${no.filter((r) => r.how === h).length}, ${mean(no.filter((r) => r.how === h).map((r) => r.cut)).toFixed(1)} ms`);
+const causes = new Map(); for (const m of log('world').matchAll(/^public-stream profile: .*? structural-by \{([^}]*)\}/gm)) for (const c of m[1].matchAll(/"([^"]+)": (\d+)/g)) causes.set(c[1], (causes.get(c[1]) ?? 0) + Number(c[2]));
+console.log(`  the writer's own reasons, from ${log('world').split('\n').filter((l) => l.startsWith('public-stream profile')).length} lines of its profile: ${[...causes].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join('; ') || 'none said'}`);
+// each part cut whole: what is in it, but motion; a node by its kind
+const kindOf = new Map(map(player.snapshot()).map((n) => [idOf(n.get(1)), String(n.get(2)).split('@')[0]])), nameOf = (v) => (idOf(v) ? kindOf.get(idOf(v)) ?? `gone ${String(v[1])}` : '?');
+for (const r of rows.filter((x) => x.how === 'whole')) {
+  const seen = new Map(), say = (w) => seen.set(w, (seen.get(w) ?? 0) + 1);
+  for (const e of map(Buffer.from(unpack(map(readFileSync(join(at, String(r.n)))).get(6)))).get(2) ?? []) {
+    for (const c of e.get(7) ?? []) if (c.get(1) !== 7) say(`${KIND[c.get(1)] ?? c.get(1)} ${c.get(1) === 5 ? `${String(c.get(3)).split('@')[0]} of ${(c.get(4) ?? []).map?.(nameOf).join(' and ')}` : c.get(1) === 6 ? '' : nameOf(c.get(2))}${c.get(1) === 4 ? ` field ${c.get(3)}` : ''}`);
+    const t = e.get(9); if (t instanceof Map) say(`transfer ${TRANSFER[t.get(1)] ?? t.get(1)}${t.get(3) && idOf(t.get(3)) ? ` ${nameOf(t.get(3))}` : ''}`);
+  }
+  console.log(`  whole: part ${r.n}, ${r.cut} ms: ${[...seen].map(([k, n]) => (n > 1 ? `${k} x${n}` : k)).join('; ').slice(0, 1100)}`);
+}
 process.exit(0);

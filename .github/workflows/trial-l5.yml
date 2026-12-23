@@ -13,7 +13,7 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_TARGET_DIR: /tmp/target
 jobs:
-  the-ground:
+  what-makes-a-cut-whole:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -30,7 +30,7 @@ jobs:
           mv /tmp/programs/* /tmp/; chmod +x /tmp/old/* /tmp/new/*
           sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
           pnpm install --frozen-lockfile > /tmp/install.log 2>&1
-      - name: The ground's record in the parts of 50 and 200 walking Souls
+      - name: What makes a cut whole, with 50 and 200 walking Souls
         run: |
-          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g50 /tmp/new /tmp/pkg content/kinds 50 60
-          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g200 /tmp/new /tmp/pkg content/kinds 200 75
+          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g50 /tmp/new /tmp/pkg content/kinds 50 120
+          node v2/tools/bench/late-parts/trial-ground.mjs /tmp/facts.json /tmp/g200 /tmp/new /tmp/pkg content/kinds 200 120
