@@ -58,12 +58,15 @@
 //! ([`shipping::take_over`]), and the store then refuses the old writer (`claim-taken`). The folder must not exist or
 //! be empty: a restore never writes over a world. A mark ([`backup::UNFINISHED`]) lies in it from before the first file
 //! until the last is on the disk, so one that was cut off is not taken for a restored world: not by this command as
-//! `--from`, not by `worldd serve`, not by the backup's shipper.
+//! `--from`, not by `worldd serve`, not by the backup's shipper. A restore takes away only the mark it wrote itself: one
+//! whose folder was moved aside while it ran is refused at its end (`restore-folder-moved`) and leaves the folder that
+//! lies there now as it is.
 //!
 //! Prints the fetch's lines, then `world-restore: <instance> records <first> to <end>, checkpoint <record|none>,
 //! <n> stores, header <hash>, build <the build the directory pins>`.
 
 use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use archive::{R, refuse};
@@ -143,24 +146,33 @@ pub fn run(args: &[String]) -> R<()> {
         .map(PathBuf::from);
     let existed = to.as_ref().is_some_and(|t| t.exists());
     // Only a folder this run has begun, which was absent or empty, is ever cleaned: a world's is never touched.
-    let mut began = false;
+    let mut began = None;
     let out = restore(args, &mut began);
     if out.is_err()
-        && began
-        && let Some(to) = &to
+        && let (Some(to), Some(mark)) = (&to, &began)
     {
-        clear(to, existed);
+        clear(to, existed, mark);
     }
     out
 }
 
-/// Takes away what a refused restore wrote: only while its mark is there, so never from a folder it had finished. The
-/// mark goes last, once nothing else is left: this may be cut off too.
-fn clear(to: &Path, existed: bool) {
-    let mark = to.join(backup::UNFINISHED);
-    if !mark.exists() {
+/// Whether the mark in `to` is the one this restore wrote. Its folder may have been moved aside while it ran, and
+/// another restore begun in one of the same name: that one's mark and files are never this one's to take away.
+fn ours(to: &Path, mark: &std::fs::File) -> bool {
+    let there = std::fs::symlink_metadata(to.join(backup::UNFINISHED));
+    match (there, mark.metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+/// Takes away what a refused restore wrote: only while its own mark is there, so never from a folder it had finished,
+/// nor from another's. The mark goes last, once nothing else is left: this may be cut off too.
+fn clear(to: &Path, existed: bool, mark: &std::fs::File) {
+    if !ours(to, mark) {
         return;
     }
+    let mark = to.join(backup::UNFINISHED);
     let rest = || {
         std::fs::read_dir(to)
             .into_iter()
@@ -199,8 +211,8 @@ fn begin(to: &Path) -> R<std::fs::File> {
     Ok(mark)
 }
 
-/// Takes the mark away, once every file and folder is on the disk.
-fn finish(to: &Path) -> R<()> {
+/// Takes the restore's own mark away, once every file and folder is on the disk.
+fn finish(to: &Path, mark: &std::fs::File) -> R<()> {
     fn synced(at: &Path) -> std::io::Result<()> {
         if std::fs::symlink_metadata(at)?.is_dir() {
             for e in std::fs::read_dir(at)? {
@@ -210,12 +222,22 @@ fn finish(to: &Path) -> R<()> {
         std::fs::File::open(at)?.sync_all()
     }
     io(to, synced(to))?;
+    if !ours(to, mark) {
+        return refuse(
+            "restore-folder-moved",
+            format!(
+                "{}: the folder this restore began was moved or replaced while it ran, so it is not finished: restore \
+                 again into a new, empty folder",
+                to.display()
+            ),
+        );
+    }
     let mark = to.join(backup::UNFINISHED);
     io(&mark, std::fs::remove_file(&mark))?;
     io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))
 }
 
-fn restore(args: &[String], began: &mut bool) -> R<()> {
+fn restore(args: &[String], began: &mut Option<std::fs::File>) -> R<()> {
     let arg = |name: &str| {
         args.iter()
             .position(|a| a == name)
@@ -257,8 +279,7 @@ fn restore(args: &[String], began: &mut bool) -> R<()> {
             format!("{}: a restore never writes over a world", to.display()),
         );
     }
-    let _running = begin(&to)?;
-    *began = true;
+    let mark = &*began.insert(begin(&to)?);
     // #6752: else the label the world's stores last shipped. Its copy is keyed outside every generation, so it is read
     // before the world's objects, from the backup's bucket or the world's store as the other stores are (step 4).
     let generation = match generation {
@@ -407,7 +428,7 @@ fn restore(args: &[String], began: &mut bool) -> R<()> {
         );
     }
     let hash = replica::effects::Header::read(&header)?.hash().to_bytes();
-    finish(&to)?;
+    finish(&to, mark)?;
     say(&format!(
         "world-restore: {instance} records {first} to {end}, checkpoint {}, {} stores, header {}, build {}",
         f.checkpoint
@@ -901,16 +922,42 @@ mod tests {
         );
         assert!(begin(&d).is_err(), "a second restore does not begin in it");
         std::fs::write(d.join("facts.json"), "{}").unwrap();
-        clear(&d, true);
+        clear(&d, true, &mark);
         assert_eq!(files(&d), 0, "what it wrote, and the mark last");
-        drop(mark);
         // Finished, and the last sync refused after that: whole, so nothing is taken away.
-        begin(&d).expect("begun again");
+        let mark = begin(&d).expect("begun again");
         std::fs::write(d.join("facts.json"), "{}").unwrap();
-        finish(&d).expect("finished");
+        finish(&d, &mark).expect("finished");
         backup::finished(&d).expect("no mark");
-        clear(&d, true);
+        clear(&d, true, &mark);
         assert_eq!(files(&d), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_restore_whose_folder_was_moved_aside_leaves_the_next_ones_alone() {
+        let d = scratch("moved");
+        let (to, aside) = (d.join("w"), d.join("w.cut-off"));
+        let first = begin(&to).expect("begun");
+        std::fs::rename(&to, &aside).unwrap();
+        // Nothing at its place, and then another restore's folder.
+        assert_eq!(finish(&to, &first).unwrap_err().name, "io");
+        clear(&to, false, &first);
+        let second = begin(&to).expect("the next one begins");
+        std::fs::write(to.join("facts.json"), "{}").unwrap();
+        assert_eq!(
+            finish(&to, &first).unwrap_err().name,
+            "restore-folder-moved"
+        );
+        clear(&to, false, &first);
+        assert!(to.join("facts.json").exists(), "its files stay");
+        assert!(backup::finished(&to).is_err(), "and its mark");
+        assert!(
+            backup::finished(&aside).is_err(),
+            "the one moved aside is marked too"
+        );
+        finish(&to, &second).expect("the next one ends as ever");
+        backup::finished(&to).expect("whole");
         let _ = std::fs::remove_dir_all(&d);
     }
 

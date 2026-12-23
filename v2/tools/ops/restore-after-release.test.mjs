@@ -521,3 +521,24 @@ test('a restore that was cut off is not taken for a restored world', async () =>
     rmSync(d, { recursive: true, force: true });
   }
 });
+
+test('a restore whose stage was moved aside leaves the next one\'s alone', () => {
+  const d = mkdtempSync(join(tmpdir(), 'rms-'));
+  try {
+    const instance = `${'1a'.repeat(16)}-${'2b'.repeat(16)}-0`, support = join(d, 'support');
+    mkdirSync(support);
+    for (const code of [1, 0]) {
+      // `ops` of the first restore: while it runs its stage is moved aside, and another restore begins at its place.
+      const root = join(d, `root-${code}`), stage = join(root, 'worlds', `.restoring-${instance}`), ops = join(d, `ops-${code}`);
+      writeFileSync(ops, `#!/bin/sh\nmkdir -p '${stage}' && touch '${stage}/restore-unfinished' && mv '${stage}' '${stage}.cut-off'\nmkdir '${stage}' && touch '${stage}/restore-unfinished' '${stage}/facts.json'\nexit ${code}\n`, { mode: 0o755 });
+      const r = sh('bash', [join(V2, 'tools/ops/world-restore.sh'), SLUG, '--to', root, '--store', `folder:${d}`, '--instance', instance, '--support', support, '--ops', ops], { env: { PATH: process.env.PATH, HOME: d, TMPDIR: d } });
+      console.log(`its ops exits ${code}: ${r.status}\n${r.stdout}${r.stderr}`);
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, code ? /ops world-restore refused/ : /is another restore's by now/);
+      assert.deepEqual(files(stage), ['facts.json', 'restore-unfinished'], 'the next one\'s files and mark are there');
+      assert.ok(!existsSync(join(root, 'worlds', instance)), 'and it is not taken for a restored world');
+    }
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});

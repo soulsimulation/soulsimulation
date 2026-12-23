@@ -10,12 +10,13 @@ use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::tree::Tree;
 use replica::world_model::Audience;
 use sim::ground::OpenGround;
 use sim::ground::scene::Scene;
 use sim::links::{Building, Doors, Kind, Link};
 use sim::routes::{ALL, Map};
-use sim::walk::town::{Fresh, Town};
+use sim::walk::town::{Fresh, Rebuilt, Town};
 use sim::walk::water::WALKER;
 use std::collections::BTreeMap;
 
@@ -41,8 +42,8 @@ pub fn stairs(name: &'static str, levels: [i64; 2], path: [[i64; 2]; 2], y: [i64
     }
 }
 
-/// A thing on the yard: where it stands (x, z), its floors (level, height, x and z spans), its ways and its solids
-/// (`[x, z, half x, half z, yaw, y0, y1]`), mm.
+/// A thing on the yard: where it stands (x, z), its floors (level, height, x and z spans), its ways, its solids
+/// (`[x, z, half x, half z, yaw, y0, y1]`) and the points of its slots, from slot 1, mm.
 #[derive(Clone, Default)]
 pub struct Thing {
     pub name: &'static str,
@@ -50,6 +51,7 @@ pub struct Thing {
     pub floors: Vec<(i64, i64, [i64; 2], [i64; 2])>,
     pub ways: Vec<Way>,
     pub solids: Vec<&'static str>,
+    pub slots: Vec<[i64; 3]>,
 }
 
 /// `things`, in this order, on 80 m of flat open ground.
@@ -76,9 +78,18 @@ pub fn yard(things: &[Thing]) -> Import {
                 )
             })
             .collect();
+        let slot = |(k, at): (usize, &[i64; 3])| {
+            let n = k + 1;
+            format!(r#"{{"n": {n}, "at": {at:?}, "yaw": 0, "capacity": 1}}"#)
+        };
+        let slots: Vec<String> = t.slots.iter().enumerate().map(slot).collect();
+        let slots = match slots.is_empty() {
+            true => String::new(),
+            false => format!(r#", "slots": [{}]"#, slots.join(", ")),
+        };
         rows.push(format!(
             r#"{{"id": "{n}", "def": "house@1", "ref": "house@1", "parent": null, "pose": [{}, 0, {}, 0],
-                "scale_ppm": 1000000, "name": "{n}", "floors": [{}], "stairs": [{}], "solids": [{}]}}"#,
+                "scale_ppm": 1000000, "name": "{n}", "floors": [{}], "stairs": [{}], "solids": [{}]{slots}}}"#,
             t.at[0],
             t.at[1],
             floors.join(", "),
@@ -102,8 +113,12 @@ pub fn yard(things: &[Thing]) -> Import {
 /// A world's route map and buildings for a body of `size`, read with the room check (`room`) or by the crossings' ends,
 /// the flights that land on a neighbour's floor joined to it.
 pub fn read(im: &Import, size: Size, room: bool) -> (Map, Vec<Building>) {
-    let ground = im.nodes["ground"];
-    let scene = Scene::of(&im.tree, ground).expect("the open ground");
+    read_in(&im.tree, im.nodes["ground"], size, room)
+}
+
+/// [`read`], of a tree as it stands.
+pub fn read_in(tree: &Tree, ground: Id, size: Size, room: bool) -> (Map, Vec<Building>) {
+    let scene = Scene::of(tree, ground).expect("the open ground");
     let tops = (scene.terrain.as_ref())
         .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
     let mut open = OpenGround::prepare(&scene, size.radius_mm()).expect("prepared");
@@ -112,7 +127,7 @@ pub fn read(im: &Import, size: Size, room: bool) -> (Map, Vec<Building>) {
     }
     let cuts = open.cut_all(4);
     let (map, mut bs, joins) = Map::build_cut(
-        &im.tree,
+        tree,
         ground,
         size,
         &|_| 0,
@@ -296,26 +311,46 @@ pub fn standing(on: Id, at: [i64; 3]) -> Pose {
     }
 }
 
+/// In slot `slot` of `on`: at its point, or carried where `on` gives it none.
+pub fn seated(on: Id, slot: u64) -> Pose {
+    Pose {
+        frame: Frame {
+            node: on,
+            slot: Some(slot),
+        },
+        position: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    }
+}
+
 /// `node` moved to `pose`, within its frame or onto another thing.
 pub fn moved(t: &Town, node: Id, pose: Pose) -> Part {
+    moved_all(t, &[(node, pose)])
+}
+
+/// Each of `to` moved in one commit, in this order.
+pub fn moved_all(t: &Town, to: &[(Id, Pose)]) -> Part {
     let h = &t.doors.header;
-    let transfer = id(20_000 + t.doors.next);
-    let leave = TransferRec::Leave {
-        transfer,
-        node,
-        lineage: h.lineage,
-        zone: h.zone,
-        pose,
+    let one = |(k, &(node, pose)): (usize, &(Id, Pose))| {
+        let transfer = id(20_000 + t.doors.next + k as u64);
+        let leave = TransferRec::Leave {
+            transfer,
+            node,
+            lineage: h.lineage,
+            zone: h.zone,
+            pose,
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: Vec::new(),
+        };
+        [
+            (node, EffectBody::Transfer(leave)),
+            (pose.frame.node, EffectBody::Transfer(arrive)),
+        ]
     };
-    let arrive = TransferRec::Arrive {
-        transfer,
-        carried: Vec::new(),
-    };
-    let bodies = vec![
-        (node, EffectBody::Transfer(leave)),
-        (pose.frame.node, EffectBody::Transfer(arrive)),
-    ];
-    part_of(t, bodies)
+    part_of(t, to.iter().enumerate().flat_map(one).collect())
 }
 
 /// `node` gone, and in its place in the same commit, if any, a new thing of its kind: its id, where it stands and its
@@ -344,13 +379,17 @@ pub fn anew(t: &Town) -> Town {
     Town::new_reading(t.tree.frozen(), t.ground, doors, true).expect("anew")
 }
 
+/// The ground of `t` as `part` will leave it.
+pub fn rebuilt(t: &Town, part: &Part) -> Rebuilt {
+    let (base, header) = (t.tree.frozen(), t.doors.header.clone());
+    let (versions, basis, ground) = (t.versions.clone(), t.basis(), t.ground);
+    Town::rebuild(base, &header, ground, &versions, &basis, part).expect("the rebuild")
+}
+
 /// Commits `part` as an edit of a running world does: rebuilt off the clock, then installed. How many things were read
 /// again for it, none when the whole ground was built.
 pub fn edit(t: &mut Town, part: &Part) -> Option<usize> {
-    let (base, header) = (t.tree.frozen(), t.doors.header.clone());
-    let (versions, basis, ground) = (t.versions.clone(), t.basis(), t.ground);
-    let rebuilt =
-        Town::rebuild(base, &header, ground, &versions, &basis, part).expect("the rebuild");
+    let rebuilt = rebuilt(t, part);
     let read = match &rebuilt.fresh {
         Fresh::Whole(_) => None,
         Fresh::Squares(_, _, bs) | Fresh::Buildings(bs) => Some(bs.len()),
