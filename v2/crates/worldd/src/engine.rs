@@ -1595,6 +1595,18 @@ const RESTARTED: &str = "souls:world-restarted";
 /// #9464: why a crew's load still waits: the restart sets down one load a tick, and this one's turn has not come.
 const OWED: &str = "carry.set-down-owed";
 
+/// #9464: what ends the wait of the last holder of a load held for good, said to it.
+fn leave_waits_for(tried: Tried) -> &'static str {
+    if tried == Tried::Ended {
+        "another build of the world starts. Leaving the world (life:leave) lets you go at once; the load then stays \
+         where it is"
+    } else {
+        "that is quick (it is worked out beside the clock once a minute) and the load lies. If it never is, it waits \
+         until another build of the world starts. Leaving the world (life:leave) lets you go at once; the load then \
+         stays where it is"
+    }
+}
+
 /// #9464: why a crew's load still waits: another load is held under it.
 const OVER_HELD: &str = "carry.over-held-load";
 
@@ -6633,18 +6645,13 @@ impl Engine {
                         return Err(refusal(
                             crate::stalled::TOO_LONG,
                             format!(
-                                "{}: working out where {} can rest has ended the world {}",
+                                "{}: working out where {} can rest has ended the world {} times, so it stays held; \
+                                 next: activity:leave, done at once while another holds on; the last holder's waits \
+                                 until {}",
                                 show(activity),
                                 show(board),
-                                if tried == Tried::Ended {
-                                    "three times, so it stays held, and the leave of its last holder waits, until \
-                                     another build of the world starts; next: wait for that"
-                                } else {
-                                    "twice, so it stays held; next: activity:leave. A leave is done at once while \
-                                     another holds on; for the last holder's the world works it out beside its clock, \
-                                     once a minute, and sets it down as soon as that is quick; until then, or until \
-                                     another build of the world starts, that leave waits"
-                                }
+                                tried.ends(),
+                                leave_waits_for(tried)
                             ),
                         ));
                     }
@@ -8411,14 +8418,10 @@ impl Engine {
                 let why = refusal(
                     crate::stalled::TOO_LONG,
                     format!(
-                        "working out where its load can rest has ended the world, so the leave of its last holder waits \
-                         until {}",
-                        if tried == Tried::Ended {
-                            "another build of the world starts"
-                        } else {
-                            "that is quick (it is worked out beside the clock once a minute) and the load lies, or \
-                             another build of the world starts"
-                        }
+                        "working out where its load can rest has ended the world {} times, so the leave of its last \
+                         holder waits until {}",
+                        tried.ends(),
+                        leave_waits_for(tried)
                     ),
                 );
                 self.say_leave_wait(tr, a, leave, Some(&why), now);

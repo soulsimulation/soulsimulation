@@ -536,7 +536,10 @@ fn i9464_the_last_holder_of_a_load_held_for_good_is_let_go_once_it_can_be_set_do
     assert!(h.is_held(1), "never set down unseen");
     let said = h.leave_waits(1);
     assert!(
-        said.len() == 1 && said[0].contains("another build of the world starts"),
+        said.len() == 1
+            && ["2 times", "another build of the world starts", "life:leave"]
+                .iter()
+                .all(|w| said[0].contains(w)),
         "why the leave waits and what ends it, once: {said:?}"
     );
     h.stop();

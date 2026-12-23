@@ -247,6 +247,16 @@ impl Tried {
         }
     }
 
+    /// How often this build has ended itself on the load: once before it was first left out, then at most once for its
+    /// crew's ask or leave and once after it was seen to be quick. [`MOST_ENDS`] is the most there can be.
+    pub fn ends(self) -> u32 {
+        match self {
+            Tried::No => 1,
+            Tried::Asked | Tried::Fits => 2,
+            Tried::Ended => MOST_ENDS,
+        }
+    }
+
     /// Held whatever its crew asks.
     pub fn for_good(self) -> bool {
         matches!(self, Tried::Asked | Tried::Ended)
@@ -258,6 +268,9 @@ impl Tried {
             .find(|t| *t as u64 == n)
     }
 }
+
+/// The most often one load can end the world under one build.
+pub const MOST_ENDS: u32 = 3;
 
 /// The longest a set-down may take beside the clock for the clock to take it on, µs: a fifteenth of the watchdog's
 /// limit, as the clock works some of it out more than once.
@@ -425,6 +438,33 @@ mod tests {
         assert_eq!(told, [Asked, Asked, Ended, Ended]);
         let untold = [No, Asked, Fits, Ended].map(|t| t.at_start(false));
         assert_eq!(untold, [No, Asked, Asked, Ended]);
+    }
+
+    /// However starts, asks, leaves and trials follow one another, one load ends the world at most three times: the
+    /// clock works out only a load that is not held for good, and each end is one more.
+    #[test]
+    fn i9464_one_load_ends_the_world_at_most_three_times() {
+        // Where a load can be: its state and how often it has ended the world. The first end leaves it out.
+        let mut seen = vec![(Tried::No, 1)];
+        let mut at = 0;
+        while let Some(&(t, ends)) = seen.get(at) {
+            at += 1;
+            assert_eq!(t.ends(), ends, "{t:?}");
+            let mut next = vec![(t.at_start(false), ends)];
+            if !t.for_good() {
+                next.push((t.at_start(true), ends + 1));
+            }
+            if t == Tried::Asked {
+                next.push((Tried::Fits, ends));
+            }
+            for n in next {
+                if !seen.contains(&n) {
+                    seen.push(n);
+                }
+            }
+        }
+        assert_eq!(seen.iter().map(|s| s.1).max(), Some(MOST_ENDS));
+        assert_eq!(MOST_ENDS, 3);
     }
 
     #[test]

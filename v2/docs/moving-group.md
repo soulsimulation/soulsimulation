@@ -187,8 +187,10 @@ it). Its crew's ask or leave tries it once more; if that ends the world too, thi
 clock unseen, and refuses a set-down asked of it (`carry.set-down-too-long`). A leave is still taken: one of several is
 let go at once; the last one's waits, the crew told why (`souls:member-waiting`), and while it does the same work is
 done on a copy beside the clock, once a minute. As soon as that is quick the load is set down as any other, its landing
-judged as ever, and the leave is done. Another build starts anew. A body that leaves the world is let go at once, its
-load left where it is (#7270). `health.json` counts such loads (`left_held`: `loads`, and `for_good` of them).
+judged as ever, and the leave is done. One that never is keeps its last holder until another build starts, or until that
+Soul leaves the world. One load ends the world at most three times under one build (`stalled::MOST_ENDS`). A body that
+leaves the world is let go at once, its load left where it is (#7270). `health.json` counts such loads (`left_held`:
+`loads`, and `for_good` of them).
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks
