@@ -1,0 +1,39 @@
+name: trial-setdown-way-off
+on: { push: { branches: [trial/8833-way-off-at-commit] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0; F=crates/worldd/src/setdown.rs
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; echo "EXIT fmt=$?"; head -60 /tmp/fmt.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#8833|#8906 the' -A4 /tmp/$n.log | cut -c1-900 | head -120; echo "EXIT $n=$r"; }
+          cp $F /tmp/mended.rs; cp /tmp/before.rs $F 2>/dev/null || cp ../.github/setdown-before.rs $F
+          t before cargo test --locked -p worldd --test setdown -- --nocapture i8833_a_ride_that_set_off; [ $r != 0 ] && grep -q panicked /tmp/before.log || { bad=1; echo "NOT FAILING BEFORE"; }
+          cp /tmp/mended.rs $F; touch $F
+          t after cargo test --locked -p worldd --test setdown -- --nocapture; bad=$((bad + (r != 0)))
+          t ride cargo test --locked -p worldd --test stage_restart -- --nocapture i8849; bad=$((bad + (r != 0)))
+          cargo clippy --locked -p worldd --lib --test setdown -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -80; l=${PIPESTATUS[0]}
+          echo "EXITS bad=$bad clippy=$l"; [ "$bad$l" = 00 ]
