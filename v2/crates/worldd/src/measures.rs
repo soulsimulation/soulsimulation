@@ -522,6 +522,7 @@ impl Measures {
         BACKUP.json("stream_backup", &mut o);
         CLEANUP.json(&mut o);
         SHIPPING.json("shipping", &mut o);
+        WORLD_BACKUP.json("backup", &mut o);
         ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
@@ -1294,6 +1295,8 @@ impl Cleanup {
 /// answer, `current` once it did, `stopped` with the fault if that helper ended on a refusal of another kind. The world
 /// listens and serves meanwhile; its log on the disk is the truth, and shipping catches up from it.
 pub static SHIPPING: Stream = Stream(Mutex::new(String::new()));
+/// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
+pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.

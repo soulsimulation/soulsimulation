@@ -4,7 +4,8 @@
 //! same account from the restored file (A2). With no bucket set it starts as before and says so once (A3).
 //!
 //! A store whose shipping failed is tried again until it goes through, and holds no other store up (#9580): the program
-//! with a bucket that cannot be read for one store, and the shipper alone over a store that refuses by key.
+//! with a bucket that cannot be read for one store, and the shipper alone over a store that refuses by key. A program that
+//! may no longer write (a world whose claim another took) writes nothing, and never over the other's copy.
 
 use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -12,13 +13,14 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
 use directoryd::backup::{
-    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, URL_ENV, unpack, world_stores,
+    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, Standing, URL_ENV, unpack, world_stores,
 };
 use directoryd::directory::folder::Folder;
 use directoryd::directory::store::{Memory, Object, R, Store, When, refuse};
@@ -226,6 +228,9 @@ struct Refuses {
     takes: u64,
     clock: Rc<Cell<u64>>,
     puts: RefCell<Vec<String>>,
+    /// Done once, as the shipper asks for a write of `key` and before it is judged, or (`at_read`) as it asks to read it.
+    meanwhile: RefCell<Option<Box<dyn FnOnce(&Memory)>>>,
+    at_read: bool,
 }
 
 impl Refuses {
@@ -238,6 +243,8 @@ impl Refuses {
             takes: 0,
             clock: Rc::default(),
             puts: RefCell::default(),
+            meanwhile: RefCell::default(),
+            at_read: false,
         }
     }
 
@@ -249,6 +256,12 @@ impl Refuses {
 
 impl Store for Refuses {
     fn get(&self, key: &str) -> R<Option<Object>> {
+        if key == self.key
+            && self.at_read
+            && let Some(f) = self.meanwhile.take()
+        {
+            f(&self.inner);
+        }
         self.inner.get(key)
     }
 
@@ -256,6 +269,9 @@ impl Store for Refuses {
         let name = key.rsplit('/').next().unwrap_or_default();
         self.puts.borrow_mut().push(name.to_owned());
         if key == self.key {
+            if let Some(f) = self.meanwhile.take() {
+                f(&self.inner);
+            }
             let mut left = self.left.lock().unwrap();
             left.1 += 1;
             if left.0 > 0 {
@@ -488,4 +504,96 @@ fn a_large_store_that_fails_slowly_pauses_and_lets_the_others_go_first() {
     let gaps: Vec<u64> = waits.windows(2).map(|w| w[1] - w[0]).collect();
     assert_eq!(gaps[..7], [121, 122, 124, 128, 136, 152, 180], "{gaps:?}");
     assert!(gaps[6..].iter().all(|g| *g == 180), "{gaps:?}");
+}
+
+/// Puts `copy` over what lies under the world's `facts`, as the process that took its claim does.
+fn another_ships(bucket: &Memory, copy: &[u8]) {
+    let key = "store/worlds/w1/facts";
+    let old = bucket.get(key).unwrap().map(|o| o.etag);
+    let when = old.as_deref().map_or(When::Absent, When::Is);
+    bucket.put(key, copy, when).unwrap();
+}
+
+#[test]
+fn a_copy_that_another_ships_while_ours_is_on_its_way_is_never_replaced() {
+    // Our first copy of all; one over our own; one over our own that arrives though it is answered as failed; and one
+    // that would lie over theirs, for they shipped after the claim was first asked and before the tag was read.
+    for (tag, shipped_before, lands, at_read) in [
+        ("first", false, false, false),
+        ("over", true, false, false),
+        ("arrived", true, true, false),
+        ("between", true, false, true),
+    ] {
+        let dir = scratch(&format!("claim-{tag}"));
+        let mut shipper = world_shipper(&dir, "facts", 0);
+        let holds = Arc::new(AtomicBool::new(true));
+        let ours = Arc::clone(&holds);
+        shipper.may = Some(Box::new(move || match ours.load(Ordering::SeqCst) {
+            true => Ok(()),
+            false => refuse("claim-taken", "another holds it"),
+        }));
+        let lies = |s: &Shipper<Refuses>| s.bucket.inner.get("store/worlds/w1/facts").unwrap();
+        if shipped_before {
+            assert!(shipped(&shipper.due(&|| S)).contains(&"facts"));
+            std::fs::write(dir.join("w1/facts.json"), "ours, changed").unwrap();
+        }
+        // The claim was ours when it was asked, and is another's before our write is judged.
+        let taken = Arc::clone(&holds);
+        if lands {
+            shipper.bucket.lands = true;
+            shipper.bucket.left.lock().unwrap().0 = 1;
+        } else {
+            shipper.bucket.at_read = at_read;
+            let hook = move |b: &Memory| {
+                taken.store(false, Ordering::SeqCst);
+                another_ships(b, b"theirs");
+            };
+            shipper.bucket.meanwhile = RefCell::new(Some(Box::new(hook)));
+        }
+        let mut said = Said::default();
+        let pass = shipper.due(&|| 300 * S);
+        let failed: Vec<_> = pass
+            .failed
+            .iter()
+            .map(|(n, e)| (&n[..], e.name))
+            .collect();
+        said.lines(&pass);
+        if lands {
+            assert_eq!(failed, [("facts", "store-unreachable")], "{tag}");
+            holds.store(false, Ordering::SeqCst);
+            another_ships(&shipper.bucket.inner, b"theirs");
+        } else {
+            let why = if at_read {
+                "claim-taken"
+            } else {
+                "precondition-failed"
+            };
+            assert_eq!(failed[0], ("facts", why), "{tag}");
+        }
+        assert_eq!(lies(&shipper).unwrap().bytes, b"theirs", "{tag}");
+
+        // From here on nothing is asked of the bucket, and the reason is said once and stands in the figures.
+        shipper.bucket.puts.borrow_mut().clear();
+        let mut told = Vec::new();
+        for s in 301..900 {
+            let pass = shipper.due(&|| s * S);
+            assert!(pass.shipped.is_empty(), "{tag}");
+            told.extend(
+                said.lines(&pass)
+                    .into_iter()
+                    .filter(|l| l.contains(": facts (")),
+            );
+            let Standing(behind) = said.standing(pass.at_us);
+            assert!(s < 302 || behind.contains(&("claim-taken", s - 300)), "{tag}: {behind:?}");
+        }
+        // Said at the first refusal, which in the last case came before this loop.
+        assert_eq!(told.len(), usize::from(!at_read), "{told:?}");
+        assert!(
+            told.iter()
+                .all(|l| l.contains("claim-taken: another holds it")),
+            "{told:?}"
+        );
+        assert_eq!(*shipper.bucket.puts.borrow(), Vec::<String>::new());
+        assert_eq!(lies(&shipper).unwrap().bytes, b"theirs", "{tag}");
+    }
 }

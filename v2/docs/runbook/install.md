@@ -228,7 +228,9 @@ the release workflow shows it on every run, dry runs included. So `register-worl
 
    Add the sign-in provider to `/etc/souls/directory.args` (`--issuer <https origin> --parties <origin,...>`). Only
    the configured origin mounts sign-in (`docs/operations/auth.md`), so the preview lives on the public name.
-2. Put any secrets in `/etc/souls/secrets.env`.
+2. Put any secrets in `/etc/souls/secrets.env`. Name the store there as `DIRECTORY_STORE_URL`: worlds read only that
+   form (or their own `WORLDD_STORE`), so with `DIRECTORY_STORE_ENDPOINT` alone the directory has a store and its worlds
+   have none. They then ship no history, and write their backup without a claim (restore-stores.md).
 3. Place the preview's proxy site file once, by hand; a release never writes the proxy's configuration. The shape,
    for a path under the public name (the path is the owner's choice; `<origin>` is the origin's loopback address
    and port 7320):

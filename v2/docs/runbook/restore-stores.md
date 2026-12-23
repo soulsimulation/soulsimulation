@@ -92,6 +92,16 @@ holds no other store up, and is tried again after 1 s, then less and less often,
 through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to and including 0.197 a copy that failed once
 was not tried again until its file changed or the program restarted, though the log said it was.
 
+A world with a store (`--store`, `WORLDD_STORE` or `DIRECTORY_STORE_URL`) writes its backup only while it holds the
+world's claim there: before each write it reads the world's record. `claim-taken` in that line means that another
+process has claimed the world since, and this one writes nothing more. `claim-unread` means that the store does not
+answer: the backup waits for it, the list of erased words too. A world with a bucket and no store has no claim. It ships
+all the same, and says `backup: WARNING: this world has no store` at its start; a directory whose store is set by
+`DIRECTORY_STORE_ENDPOINT` alone gives its worlds none, so set `DIRECTORY_STORE_URL`. `backup` in the world's
+`health.json` says how it stands: `state` is `current`, `behind` (the bucket or a file fails), `claim-taken`,
+`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds. A claim
+that was taken shows at the world's next change of a store, for only then is it asked.
+
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:
 <bucket>`, and to write through them: sign-ins and pairings over HTTP, words over the world's socket. The tests

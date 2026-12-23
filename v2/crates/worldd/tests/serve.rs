@@ -3867,9 +3867,13 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
             ("SOULS_BACKUP_URL", &url),
             ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
             ("SOULS_BACKUP_SHIP_S", "1"),
+            ("DIRECTORY_STORE_ENDPOINT", "http://127.0.0.1:9"),
         ],
     );
     println!("A2: {}", w.line("worldd: backup: shipping"));
+    // #9580: it has no store, so no claim: it ships as ever, and says so loudly.
+    println!("{}", w.line(worldd::backup_claim::UNCLAIMED));
+    println!("{}", w.line(worldd::backup_claim::ENDPOINT));
     w.line("worldd: started at tick");
     let lineage = to_hex(&root.scope().0);
     let folder = directoryd::directory::folder::Folder::new(bucket.clone());
@@ -3929,6 +3933,116 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         vec![line.as_bytes().to_vec()],
         "the sentence reads on machine-b"
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9580: a world with a store writes its backup only while the claim in force there is its own. A second folder of the
+/// same world takes the claim: from then on the first, which still runs, changes nothing in the bucket, whatever its
+/// files do. While the store does not answer nothing is written either, and it goes on after. A restart claims anew and
+/// ships. Each state reads differently in the log and in `health.json`.
+// Real processes on the real clock: the waits for a copy, and for none, are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("i9580");
+    let (dir, _, root, _) = seeded(&d);
+    let lineage = to_hex(&root.scope().0);
+    let (store, bucket, pass) = (d.join("store"), d.join("bucket"), d.join("recovery.key"));
+    std::fs::write(&pass, "a recovery passphrase for the test\n").unwrap();
+    let spec = format!("folder:{}", store.display());
+    let url = format!("folder:{}", bucket.display());
+    let start = |dir: &Path, socket: &str, machine: &str| {
+        let more = ["--store", &spec, "--machine", machine].map(std::ffi::OsStr::new);
+        let env = [
+            ("SOULS_BACKUP_URL", url.as_str()),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ];
+        serve_env(dir, &d.join(socket), &more, &env)
+    };
+    let folder = directoryd::directory::folder::Folder::new(bucket.clone());
+    let facts = || {
+        use directoryd::directory::store::Store as _;
+        let o = folder.get(&format!("store/worlds/{lineage}/facts"));
+        o.unwrap().map(|o| o.etag)
+    };
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !ok() {
+            assert!(Instant::now() < end, "{what} within 60 s");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let said = |w: &Served, a: &str, b: &str| {
+        let all = w.all.lock().unwrap();
+        all.iter().any(|l| l.contains(a) && l.contains(b))
+    };
+    let state = |dir: &Path, state: &str| {
+        let text = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        text.contains(&format!("\"backup\":{{\"state\":\"{state}\""))
+    };
+    // The files are read at a world's start alone, so a change on the disk is only the shipper's to see.
+    let change = |dir: &Path, n: usize| {
+        let at = dir.join("facts.json");
+        let text = std::fs::read_to_string(&at).unwrap();
+        std::fs::write(&at, text + &" ".repeat(n)).unwrap();
+    };
+
+    // A practice copy is made of the world's folder, and the world starts.
+    let copy = d.join("copy");
+    copy_tree(&dir, &copy);
+    let a = start(&dir, "a", "machine-a");
+    println!("{}", a.line("shipping: epoch 1 "));
+    wait("the first copy", &|| facts().is_some());
+    wait("its state", &|| state(&dir, "current"));
+    let first = facts();
+    change(&dir, 1);
+    wait("the change in the bucket", &|| facts() != first);
+
+    // The copy, started with the store and the bucket, takes the claim and ships its own.
+    let kept = worldd::backup_claim::kept(&dir).expect("the claim is kept");
+    let before = facts();
+    let b = start(&copy, "b", "machine-b");
+    println!("{}", b.line("shipping: epoch 2 "));
+    wait("the copy's own", &|| facts() != before);
+    assert_ne!(worldd::backup_claim::kept(&copy), Some(kept));
+    let theirs = facts();
+    change(&dir, 2);
+    wait("the refusal is said", &|| {
+        said(&a, "backup: not shipped", ": claim-taken: another holds")
+    });
+    wait("its state", &|| state(&dir, "claim-taken"));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(facts(), theirs, "the first world wrote nothing");
+    assert!(state(&copy, "current"));
+    a.kill();
+
+    // The store does not answer: held back, named so, and shipped once it does.
+    let mode = |m| std::fs::set_permissions(&store, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0);
+    assert!(std::fs::read_dir(&store).is_err(), "planted (not as root)");
+    change(&copy, 3);
+    wait("the refusal is said", &|| {
+        said(&b, "backup: not shipped", ": claim-unread: the world's store: ")
+    });
+    wait("its state", &|| state(&copy, "claim-unread"));
+    assert_eq!(facts(), theirs, "nothing was written meanwhile");
+    mode(0o755);
+    wait("the change in the bucket", &|| facts() != theirs);
+    wait("it is said", &|| said(&b, "backup: shipping again: facts", ""));
+    wait("its state", &|| state(&copy, "current"));
+    b.kill();
+
+    // A restart claims anew, and ships.
+    let last = facts();
+    change(&copy, 4);
+    let b = start(&copy, "b", "machine-b");
+    println!("{}", b.line("shipping: epoch 3 "));
+    wait("the change in the bucket", &|| facts() != last);
+    wait("its state", &|| state(&copy, "current"));
+    assert!(!said(&b, "backup: not shipped", ""), "a start is no failure");
+    b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
 
