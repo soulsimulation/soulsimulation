@@ -1965,6 +1965,8 @@ struct Open {
     /// #8271: a creator's edit marked check only (`edit::wire::CHECK`): checked and judged as an edit is, answered
     /// as its commit would answer it, and nothing written: no part, no history, no input record and no log row.
     check: bool,
+    /// #9568: a set-down's deadline, until its asker is told that the world has begun on it (once, [`progress`]).
+    untold: Option<Micros>,
 }
 
 /// How long an accepted leave of the world waits at most, in world time, for the load the Soul holds alone to come down
@@ -3233,7 +3235,7 @@ pub const EXPECTED: u64 = 6;
 /// deadline and, for a walk, how long it is expected to take ([`EXPECTED`]). It is not the
 /// act's answer: that follows, by the deadline, and a repeat is never given this one. Sent, with no block, with the
 /// answers of the tick in which a form's run, a gateway walk's route or a gateway sit's, lie's or rise's move gets its
-/// deadline (W11, #4087).
+/// deadline (W11, #4087), or in which the world begins on a crew's set-down (#9568): it may still be refused.
 pub fn progress(
     version: &Value,
     actor: Actor,
@@ -5005,6 +5007,8 @@ impl Clock {
             self.new_opened.push(id);
         }
         self.reopening = None;
+        let untold =
+            matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown).then_some(due);
         self.open.insert(
             id,
             Open {
@@ -5018,6 +5022,7 @@ impl Clock {
                 waiters: vec![reply],
                 stamps,
                 check,
+                untold,
             },
         );
         // #5373: a loaded carrier's walk that names its crew is kept until it starts, to lead the crew.
@@ -6636,6 +6641,7 @@ impl Clock {
                 waiters: vec![reply],
                 stamps,
                 check: false,
+                untold: None,
             },
         );
         if let Some(tx) = &self.edits
@@ -9477,6 +9483,17 @@ impl Clock {
                 self.run_started(a.id, due, Some(end), now);
             }
             let waits = self.engine.as_ref().is_some_and(|e| e.waits(a.id));
+            // #9568: a set-down's asker hears that the world has begun on it: its landing is being judged, or its load
+            // is on its way down. Its deadline stays, nothing is logged, and its own answer follows, done or refused.
+            if r.is_ok()
+                && self.engine.as_ref().is_some_and(|e| e.set_down_begun(a.id))
+                && let Some(o) = self.open.get_mut(&a.id)
+                && let Some(due) = o.untold.take()
+            {
+                let left = due.saturating_sub(now);
+                self.progress
+                    .push((a.id, o.waiters.clone(), actor, sequence, left, None));
+            }
             match r {
                 // A take or a seating is answered at its commit through the walkers' maps (0.135 A2); a lift that
                 // names where its front goes when its way comes back (0.135 R2).
@@ -13078,6 +13095,7 @@ pub fn start<S: Storage + 'static>(
                 waiters: Vec::new(),
                 stamps: Stamps::default(),
                 check: false,
+                untold: None,
             },
         );
     }
