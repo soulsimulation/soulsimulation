@@ -209,6 +209,7 @@ pub(crate) fn start(
                     names::attach_words(&mut a, &src.given, &|r| {
                         public_words(&library_words, &text, r)
                     });
+                    measures::SYNCS.reads(reads.held());
                     if let Ok(frame) = encode(&Value::Map(a)) {
                         let _ = reply.send(frame);
                     }
@@ -498,6 +499,8 @@ mod tests {
         use replica::encode::Name;
         use replica::pose::{Frame, Pose, Quat, Support, Vec3};
         use replica::world_model::{Audience, End};
+        // #8109: the thread's one store of what was read of records, over all of it.
+        let reads = std::cell::RefCell::new(Reads::default());
         let generated = testworld::generate(1, 8).expect("the synthetic world");
         let mut im = import_eden::load(&generated.text).expect("the imported world");
         let building = im.nodes["building"];
@@ -617,7 +620,7 @@ mod tests {
                 withhold: w,
                 redaction: w.redaction(asker),
                 asker,
-                reads: &mut Reads::default(),
+                reads: &mut reads.borrow_mut(),
                 given: Vec::new(),
             };
             copy.sync(&[root], &mut src).expect("the sync finishes");
@@ -674,6 +677,40 @@ mod tests {
             held.iter().find_map(of)
         };
         let rule = parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
+        // One record of a thing in the building, asked for while no kind is closed, while this one is, and again.
+        let ask = |w: &Withhold, tree: &Tree, kept: &Records, asker, h: &[u8]| {
+            let mut src = Withheld {
+                served: Served {
+                    tree,
+                    records: kept,
+                },
+                withhold: w,
+                redaction: w.redaction(asker),
+                asker,
+                reads: &mut reads.borrow_mut(),
+                given: Vec::new(),
+            };
+            let got = src.records(&[h.to_vec()]).unwrap().remove(0);
+            assert_eq!(src.given.len(), usize::from(!got.is_empty()));
+            got
+        };
+        let hash_of = |tree: &Tree, id: Id| {
+            let h = tree.node(tree.handle(id).unwrap()).unwrap().sealed();
+            h.unwrap().to_bytes()
+        };
+        let anyone = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
+        let shut = Withhold::new(Closed::of(&[(kind.clone(), rule.clone())]));
+        let ajar = Withhold::new(Closed::of(&[]));
+        let inside = hash_of(&im.tree, floor);
+        for (w, given) in [(&ajar, true), (&shut, false), (&ajar, true), (&shut, false)] {
+            let got = ask(w, &im.tree, &kept, anyone, &inside);
+            assert_eq!(
+                !got.is_empty(),
+                given,
+                "the floor of a building shut or not"
+            );
+        }
+        assert_eq!(reads.borrow().read, 1, "read once");
         let mut w = Withhold::new(Closed::of(&[(kind, rule)]));
         let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
         let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
@@ -719,6 +756,20 @@ mod tests {
         sync(&im.tree, &kept, &mut w, 1, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 1, creator, &mut full);
         look(&im.tree, &before, &full, true);
+        // The token's own record, and the open thing's as rewritten for the Soul, which lists the link to the token.
+        let own = hash_of(&im.tree, token);
+        let tied = w.redaction(soul).unwrap().hash(open).unwrap().to_bytes();
+        let both = |w: &Withhold, tree: &Tree, kept: &Records, given: bool, when: &str| {
+            for h in [&own, &tied] {
+                let read = reads.borrow().read;
+                let got = ask(w, tree, kept, soul, h);
+                assert_eq!(!got.is_empty(), given, "{when}");
+                assert!(got.is_empty() || has(&got, token));
+                assert_eq!(reads.borrow().read, read, "{when}: not read again");
+            }
+            assert!(has(&ask(w, tree, kept, creator, &own), token), "{when}");
+        };
+        both(&w, &im.tree, &kept, true, "in the open");
         // Two other syncs begin: each is told the top's hash, and asks for the rest after the token is put away.
         let begin = |tree: &Tree, kept: &Records, w: &Withhold, copy: &mut sync::Copy| {
             let mut src = Withheld {
@@ -729,7 +780,7 @@ mod tests {
                 withhold: w,
                 redaction: w.redaction(soul),
                 asker: soul,
-                reads: &mut Reads::default(),
+                reads: &mut reads.borrow_mut(),
                 given: Vec::new(),
             };
             let top = src.hashes(&[root]).unwrap();
@@ -746,7 +797,7 @@ mod tests {
                     withhold: w,
                     redaction: w.redaction(soul),
                     asker: soul,
-                    reads: &mut Reads::default(),
+                    reads: &mut reads.borrow_mut(),
                     given: Vec::new(),
                 };
                 loop {
@@ -775,12 +826,14 @@ mod tests {
         ));
         let part = apply(&mut im.tree, &mut kept, hide);
         w.applied(&im.tree, &part);
+        both(&w, &im.tree, &kept, false, "just put away");
         // The first goes on before the Soul's redaction is made again: the record it asks for is one of its current
         // redaction, older than the tree. The second goes on after, and asks for a past one.
         finish(&im.tree, &kept, &w, &mut cut, half);
         sync(&im.tree, &kept, &mut w, 2, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 2, creator, &mut full);
         look(&im.tree, &before, &full, false);
+        both(&w, &im.tree, &kept, false, "inside");
         finish(&im.tree, &kept, &w, &mut late, last);
         let mut after = sync::Copy::default();
         sync(&im.tree, &kept, &mut w, 2, soul, &mut cut);
@@ -793,6 +846,7 @@ mod tests {
 
         let part = apply(&mut im.tree, &mut kept, carried(8, ground).to_vec());
         w.applied(&im.tree, &part);
+        both(&w, &im.tree, &kept, true, "taken out again");
         for (asker, copy) in [
             (soul, &mut before),
             (soul, &mut cut),
