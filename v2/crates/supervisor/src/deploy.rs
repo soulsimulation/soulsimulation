@@ -1725,6 +1725,17 @@ pub fn kept_served(state: &Path, build: &str) -> bool {
 /// after the pin, and the same rollback run again finishes it ([`Deploy::finish_roll_back`]).
 pub const ROLLBACK_PENDING: &str = "entries.rollback";
 
+/// The list a stage or a take keeps in the world's folder of the kinds still on the world's own entry and why
+/// (`worldd`'s, #7412): its next start shows it in `health.json`.
+pub const ENTRIES_HELD: &str = "entries.held";
+
+/// After a rollback put the world's entries back: the list of the release it left ([`ENTRIES_HELD`]) is removed, so
+/// no start shows kinds held from a release whose entries the world is no longer on. The next stage writes the list
+/// anew. Whether there was one.
+pub fn end_held(state: &Path) -> bool {
+    std::fs::remove_file(state.join(ENTRIES_HELD)).is_ok()
+}
+
 /// Gives the mix ([`ENTRIES_BACK`]) the name [`ENTRIES_BEFORE`]. A kill leaves the mix under one of the two names,
 /// whole, and this again finishes; `entries/` is not touched.
 fn place_back(state: &Path) -> std::io::Result<()> {
@@ -2196,6 +2207,7 @@ impl Deploy<'_> {
             }
             Ok::<bool, std::io::Error>(holds("entries"))
         })();
+        let put_back = matches!(swapped, Ok(true));
         match swapped {
             Ok(true) if what == "whole" => note(
                 "entries: the world's own put back: it was never started on the release's".into(),
@@ -2211,6 +2223,11 @@ impl Deploy<'_> {
                 let _ = std::fs::remove_dir_all(state.join(ENTRIES_BACK));
                 note(format!("entries: not put back: the swap failed: {e}"));
             }
+        }
+        if put_back && end_held(state) {
+            note(format!(
+                "entries: {ENTRIES_HELD} removed: it listed the kinds held from the release the world has left"
+            ));
         }
     }
 
@@ -3492,7 +3509,10 @@ mod tests {
             write("entries", "c.json", "c changed");
             write(ENTRIES_BEFORE, "a.json", "a");
             write(ENTRIES_BEFORE, "c.json", "c");
+            // What the release's stage listed as held (#7412).
+            write("", ENTRIES_HELD, "{\"held\":[],\"pinned\":1}\n");
         };
+        let held = || state.join(ENTRIES_HELD).exists();
         let old = planted(&root, b"old", &old_script());
         // The build being left: asked for the mix, it takes `a` from the set before (slowly, or not at all, by a file
         // in the world's folder).
@@ -3566,11 +3586,15 @@ mod tests {
             "{said}"
         );
         assert_eq!(sets(), are("a newer", "c changed", None, Some("a")));
-        // The put-back: `a` is the earlier entry again, `c` stays the release's, and the release's set is kept.
+        assert!(held(), "nothing put back: the list stands");
+        // The put-back: `a` is the earlier entry again, `c` stays the release's, and the release's set is kept. The
+        // release's list of kinds held goes with it.
         released();
         let (said, _) = back(&new, 20);
         assert!(said.contains("put back test:a"), "{said}");
         assert!(said.contains("entries: swapped in"), "{said}");
+        assert!(said.contains("entries: entries.held removed"), "{said}");
+        assert!(!held(), "the list of the release the world left");
         assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
         assert!(!state.join(ENTRIES_BACK).exists() && !state.join(ENTRIES_SWAPPING).exists());
         assert!(!state.join(ROLLBACK_PENDING).exists());
@@ -3583,6 +3607,7 @@ mod tests {
             said.contains("entries: not put back: the check ended 3"),
             "{said}"
         );
+        assert!(held() && !said.contains("entries.held removed"), "{said}");
         assert_eq!(sets(), are("a newer", "c changed", None, Some("a")));
         released();
         write("", "slow", "");
@@ -3598,6 +3623,7 @@ mod tests {
         write(ENTRIES_NEXT, "c.json", "c changed");
         let served = entries_digest(&state.join("entries")).unwrap();
         write_whole(&state, ENTRIES_SERVED, &served).unwrap();
+        write("", ENTRIES_HELD, "{\"held\":[],\"pinned\":1}\n");
         let killed = |forward: bool, step: &str| {
             let mut stop = |at: &str| {
                 if at == step {
@@ -3614,6 +3640,7 @@ mod tests {
             said.contains("it was never started on the release's"),
             "{said}"
         );
+        assert!(!held(), "the world's own put back whole: {said}");
         assert_eq!(sets(), are("a", "c", Some("a newer"), None));
         // A world moved asleep and never woken on the release's set: its own goes back whole, with no check.
         released();
@@ -3674,6 +3701,7 @@ mod tests {
             .expect("finished");
         assert!(said.join("\n").contains("entries: swapped in"), "{said:?}");
         assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
+        assert!(!held(), "the rollback finished after a kill: {said:?}");
         assert!(!state.join(ROLLBACK_PENDING).exists() && !state.join(ENTRIES_BACK).exists());
         let again = d.finish_roll_back(&old, &new, &mut unit, &mut probe, &mut |s| said.push(s));
         assert!(again.is_none(), "nothing left to finish");
