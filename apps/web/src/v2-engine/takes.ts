@@ -250,7 +250,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
   return [a.p[0] + (b.p[0] - a.p[0]) * f, a.p[1] + (b.p[1] - a.p[1]) * f, a.p[2] + (b.p[2] - a.p[2]) * f];
 }
 
-import { carryHeading } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
+import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
  *  `carried`: the world's own turn for a body holding a native carry (carry-heading.ts). It is the heading, walking or
@@ -382,15 +382,24 @@ export function arrivals(b: Pick<Body, 'samples' | 'gestures' | 'seatMoves' | 't
 }
 
 /** #9319: a body that stands and takes hold of a load with others: the world turns it to its hold in that very tick. Here the
- *  turn is over by then, begun as early as half round takes, so the hands go out to the load from a body that faces it. And where
- *  the world's carry says its facing no more, `held` is the one it was last drawn at: what comes next turns from there. Read from
- *  the carry feed, for the holds that begin in or after the chunk [from, to] and those that ended up to a turn's length before it. */
-function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading'>, from: number, to: number): { begun: Arrival[]; ended: Turn[] } {
+ *  turn is over by then, so the hands go out to the load from a body that faces it. It begins as long before as it takes from the
+ *  way the body is drawn (a step just taken may still be turning it), and no longer: a page in a still world may know 0.3 s past
+ *  the chunk it makes and no more, and a turn begun before that chunk starts in it with a jump (one near half round still may).
+ *  And where the world's carry says its facing no more, `held` is the one it was last drawn at: what comes next turns from there.
+ *  Read from the carry feed, for the holds that begin in or after the chunk [from, to] and those that ended up to a turn's length
+ *  before it. */
+function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | 'standing' | 'seatMoves'>, carryHeading: ReturnType<typeof carryHeadings>, arriving: readonly Arrival[], from: number, to: number): { begun: Arrival[]; ended: Turn[] } {
   const begun: Arrival[] = [], ended: Turn[] = [];
   let before = carryHeading(b.entity, from - TURN_MOST);
   for (let t = from - TURN_MOST + TICK_US; t <= to + TURN_MOST; t += TICK_US) {
     const now = carryHeading(b.entity, t);
-    if (now !== null && before === null && motionAt(b.samples, t - TICK_US, b.heading).speed < WALKING) begun.push({ from: t, stop: t, turn: { at: t - TURN_MOST, to: now } });
+    if (now !== null && before === null && motionAt(b.samples, t - TICK_US, b.heading).speed < WALKING) {
+      const plan = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, t - TURN_MOST, arriving, ended);
+      const faces = (at: number) => { const own = plan(at) ?? motionAt(b.samples, at, b.heading, b.turns, null, b.seatMoves).heading; return standingFacingAt(b.standing, at, own) ?? own; };
+      let at = t; // the latest tick from which the turn still fits
+      while (at > t - TURN_MOST && apart(faces(at), now) / TURN_RATE * 1e6 > t - at + 1) at -= TICK_US;
+      begun.push({ from: t, stop: t, turn: { at, to: now } });
+    }
     if (now === null && before !== null) ended.push({ at: t - TICK_US, from: before, to: before });
     before = now;
   }
@@ -561,12 +570,12 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
   const tracks: Record<string, number[][]> = {}, changes: [number, string, string, unknown][] = [], entities: Record<string, unknown> = {};
   const events: ReturnType<typeof markOf>[] = [];
   const endUs = (fromTick + ticks) * TICK_US;
-  const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : [])));
+  const byNode = new Map(bodies.flatMap((b) => (b.node ? [[b.node, b] as const] : []))), carryHeading = carryHeadings();
   for (const body of bodies) {
     const gestures = reachesCut(body.gestures, body.seatMoves), b = gestures === body.gestures ? body : { ...body, gestures: gestures as Body['gestures'] };
     if (!b.samples.length || b.samples[0].at > endUs || (b.until !== undefined && fromTick * TICK_US >= b.until)) continue;
     const track: number[][] = [];
-    const carry = carryTurns(b, fromTick * TICK_US, endUs), arriving = carry.begun.length ? [...arrivals(b), ...carry.begun] : arrivals(b);
+    const own = arrivals(b), carry = carryTurns(b, carryHeading, own, fromTick * TICK_US, endUs), arriving = carry.begun.length ? [...own, ...carry.begun] : own;
     const handoffAt = facingHandoffs(b.samples, b.heading, b.turns, b.standing, b.seatMoves, fromTick * TICK_US, arriving, carry.ended);
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;

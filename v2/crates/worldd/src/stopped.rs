@@ -8,7 +8,7 @@
 //! If that thread could not start, the handler ends the process by the signal at once, unsaid. #5731: the hooks are a
 //! short list, run in the order set ([`on_stop`], then [`on_stop_after`]), all inside the one [`HOOK_WITHIN`]: the
 //! archiver is asked for its last window first, the stream's drain runs, then the archiver's answer is waited for in
-//! what time is left.
+//! what time is left. #9732: the log's shipper is asked and waited for in the same way, just before the archiver.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicI32, Ordering};
