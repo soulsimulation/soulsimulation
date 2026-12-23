@@ -35,6 +35,9 @@ struct Owed {
     waits: Option<(Waits, Micros)>,
     /// The reasons said, each once.
     said: BTreeSet<&'static str>,
+    /// Since when it is owed, and how often each reason kept it waiting: said once it is installed.
+    since: Micros,
+    refused: BTreeMap<&'static str, u32>,
 }
 
 impl Owed {
@@ -324,6 +327,8 @@ impl Clock {
                         wait: AGAIN,
                         waits: None,
                         said: BTreeSet::new(),
+                        since: now,
+                        refused: BTreeMap::new(),
                     };
                     self.owed.loads.insert(*node, owed);
                 }
@@ -433,14 +438,23 @@ impl Clock {
                 continue;
             };
             let Err(no) = done else {
+                let waited = (now - o.since) / 1_000;
+                let refused: Vec<String> =
+                    o.refused.iter().map(|(r, n)| format!("{n} {r}")).collect();
                 self.owed.loads.remove(&load);
                 OWED_MAPS.installed();
                 eprintln!(
-                    "worldd: carry.map-installed: {} is on the walkers' map where it was let go",
-                    show(load)
+                    "worldd: carry.map-installed: {} is on the walkers' map where it was let go, after {waited} ms; refused before: {}",
+                    show(load),
+                    if refused.is_empty() {
+                        "never".into()
+                    } else {
+                        refused.join(", ")
+                    },
                 );
                 continue;
             };
+            *o.refused.entry(no.reason.name).or_default() += 1;
             o.at = now + o.wait;
             o.wait = (o.wait * 2).min(AGAIN_MOST);
             // A stale answer is common and says nothing by itself: said once it has been so for as long as it waits.
