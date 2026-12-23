@@ -403,7 +403,6 @@ impl Engine {
         std::thread::Builder::new()
             .name("let-down-search".into())
             .spawn(move || {
-                #[cfg(debug_assertions)]
                 test_slow(load);
                 let _ = tx.send(h.places(&w));
             })
@@ -563,7 +562,7 @@ impl Engine {
 }
 
 /// A debug build's slow search: `WORLDD_TEST_SEARCH_MS` is `<ms>`, or `<ms>@<load>` for one load only.
-#[cfg(debug_assertions)]
+// trial: in every build
 fn test_slow(load: Id) {
     let Ok(v) = std::env::var("WORLDD_TEST_SEARCH_MS") else {
         return;

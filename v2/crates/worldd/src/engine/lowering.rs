@@ -79,10 +79,90 @@ impl Engine {
         }
     }
 
+    /// Trial only, for the film: once the file `$TRIAL_HOIST` is there, the loose thing nearest the place in it (x, z in
+    /// mm) is put that much higher (third number, mm) and let go there, as if its last carrier had just gone.
+    #[allow(clippy::disallowed_methods)]
+    fn trial_hoist(&mut self, live: &Tree, tree: &mut Option<Tree>, now: Micros) {
+        use replica::effects::{Body, Change, ChangeRec, Rest};
+        let Ok(path) = std::env::var("TRIAL_HOIST") else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let _ = std::fs::remove_file(&path);
+        let n: Vec<i64> = text
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        let mut best: Option<(i64, Id)> = None;
+        let mut stack = vec![live.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(live.children(h).into_iter().flatten());
+            let Some(node) = live.node(h) else { continue };
+            let Some(at) = node.place() else { continue };
+            if node.slot().is_some() || self.loads.for_kind(node.kind().as_str()).is_none() {
+                continue;
+            }
+            let d = (at.position.x / 1000 - n[0]).abs() + (at.position.z / 1000 - n[1]).abs();
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, node.id()));
+            }
+        }
+        let Some((d, load)) = best else {
+            eprintln!("TRIAL hoist: nothing to hoist");
+            return;
+        };
+        let node = live.node(live.handle(load).unwrap()).unwrap();
+        let (at, ground, audience) = (
+            node.place().unwrap(),
+            node.parent().unwrap(),
+            node.audience(),
+        );
+        eprintln!(
+            "TRIAL hoist {} of kind {} {d} mm off, at {:?}, now {now}",
+            show(load),
+            node.kind().as_str(),
+            at.position
+        );
+        let on = replica::pose::Frame {
+            node: ground,
+            slot: None,
+        };
+        let up = Vec3::new(at.position.x, at.position.y + n[2] * 1000, at.position.z);
+        let change = Change::Reparent {
+            node: load,
+            from: on,
+            pose: replica::pose::Pose {
+                frame: on,
+                position: up,
+                orientation: at.orientation,
+                support: at.support,
+            },
+        };
+        let part = vec![(
+            load,
+            audience,
+            Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+        )];
+        let tr = tree.get_or_insert_with(|| live.frozen());
+        let (header, rules) = (self.header.clone(), self.rules.clone());
+        let mut log = sim::slots::hands::Log::new(header, rules, tr.next());
+        log.write(tr, now, part).unwrap();
+        let effects: Vec<Effect> = log.parts.drain(..).flatten().collect();
+        self.activities.stream.extend(effects);
+        self.activities.next = tr.next();
+        self.left_in_the_air(tr, load, now);
+    }
+
     /// #9493: which loads still hang where they were let go, at the start of the tick at `now`: read from every node once
     /// a start, then each compared with where it is. One that is anywhere else hangs no more, and its node no longer
     /// says so. Their number and how long the first of them has hung are in `health.json`.
     pub(super) fn count_in_the_air(&mut self, live: &Tree, tree: &mut Option<Tree>, now: Micros) {
+        self.trial_hoist(live, tree, now);
         if !std::mem::replace(&mut self.in_air.read, true) && live.ever_held(F_LEFT_IN_AIR) {
             let mut stack = vec![live.root()];
             while let Some(h) = stack.pop() {
