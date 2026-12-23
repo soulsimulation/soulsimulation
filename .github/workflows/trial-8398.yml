@@ -10,7 +10,7 @@ defaults:
 jobs:
   starts:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 150
     env:
       BEFORE: 11cc96cc08
       AFTER: c8228cd7230e9de038162f8b6e32c49c90f1ef73
@@ -35,23 +35,14 @@ jobs:
           git cat-file -e "$BEFORE" || git fetch -q --depth 1 origin 11cc96cc08
           mkdir -p "$RUNNER_TEMP"/bin/before "$RUNNER_TEMP"/bin/after
           gcc -O2 -shared -fPIC -o "$RUNNER_TEMP/bin/slowdisk.so" tools/bench/slow-start/slowdisk.c -ldl -lm -lpthread
-          cp tools/bench/slow-start/starts.py "$RUNNER_TEMP/bin/"
+          cp tools/bench/slow-start/*.py "$RUNNER_TEMP/bin/"
           git checkout -q "$BEFORE" && cargo build -q -p worldd -p templates --locked && cp target/debug/worldd "$RUNNER_TEMP/bin/before/worldd" && cp target/debug/templates "$RUNNER_TEMP/bin/"
           git checkout -q "$AFTER" && cargo build -q -p worldd --locked && cp target/debug/worldd "$RUNNER_TEMP/bin/after/worldd"
+          cargo test -q -p worldd --locked --test edit_served --no-run
+          cp "$(ls -t target/debug/deps/edit_served-* | grep -v '\.' | head -1)" "$RUNNER_TEMP/bin/edit_served"
           git checkout -q "$T"; df -h . | tail -1
-      - name: The table, before and after
+      - name: Slices of edit_served at once, before and after, twice
         run: |
           cd "$RUNNER_TEMP" && mkdir -p w && B=$RUNNER_TEMP/bin
-          for a in before after; do echo "######## $a"; python3 -I bin/starts.py $B/$a/worldd $B/templates $B/slowdisk.so "$GITHUB_WORKSPACE" $RUNNER_TEMP/w table $a; done
-      - name: Killed at each write
-        run: |
-          cd "$RUNNER_TEMP" && B=$RUNNER_TEMP/bin
-          for a in before after; do echo "######## $a"; python3 -I bin/starts.py $B/$a/worldd $B/templates $B/slowdisk.so "$GITHUB_WORKSPACE" $RUNNER_TEMP/w kill $a; done
-      - name: The fix's own checks
-        if: always()
-        working-directory: v2
-        run: |
-          git checkout -q "$AFTER"
-          cargo fmt -p worldd -- --check || true
-          cargo test -p worldd --locked --bin worldd i8398 2>&1 | tail -15
-          cargo test -p worldd --locked --test serve i8398 2>&1 | tail -15
+          run() { cp $B/$1/worldd "$GITHUB_WORKSPACE/v2/target/debug/worldd" && python3 -I bin/suites.py $B/edit_served "$GITHUB_WORKSPACE/v2/crates/worldd" $B/slowdisk.so $RUNNER_TEMP/w $1 $2 5 25; }
+          run before 1; run after 1; run after 2; run before 2
