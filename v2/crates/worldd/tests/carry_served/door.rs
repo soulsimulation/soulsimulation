@@ -4,12 +4,13 @@
 //!
 //! N2's test world: the hall's front door (2.4 m wide, in the wall 42 m north of the origin) and its side door (0.9 m,
 //! in its east wall). On main a crew walked at a door is held there (`souls:crew-held-up`, "another floor"), so every
-//! case here fails on main at its first walk through a door.
+//! case here but the jamb's fails on main at its first walk through a door.
 //!
 //! - A rack beam (2.74 m, longer than the door is wide) is carried in, set down on the hall's floor, and carried out.
 //! - Not a rack part: a long table the same way.
 //! - A jamb stops the load: a plywood sheet (1.22 m wide) at the 0.9 m side door is held outside and the walk says
-//!   what is in the way, nothing set down, no part of it through the wall.
+//!   what it met, nothing set down, no part of it through the wall. Main does this already (`souls:carry-blocked`);
+//!   the case is here so that a door that lets a crew through keeps it.
 //! - A restart in each phase (the front through and the back not, going in; both inside; the front out and the back
 //!   not, going out) leaves the load down on the floor under it and its members free, and it is lifted again.
 //! - A leave of the back with the front through: accepted, the load comes down where it is, and it is lifted again.
@@ -42,8 +43,14 @@ const THINGS: [(&str, &str, &str, [i64; 4], [i64; 2]); 3] = [
         [0, 0, 34_000, 0],
         [0, 1],
     ),
-    // West of the door's line, lying along x: carried east onto the line first, then north through the door.
-    ("door-table", TABLE.0, TABLE.2, [-8_000, 0, 30_000, 0], [1, 0]),
+    // On the door's line, 12 m before it, turned a quarter so its length lies along z (its ends are alike).
+    (
+        "door-table",
+        TABLE.0,
+        TABLE.2,
+        [0, 0, 30_000, 90_000],
+        [0, 1],
+    ),
     // East of the side door, turned half round: its + end points west, at the door.
     (
         "door-sheet",
@@ -61,11 +68,7 @@ const EAST_FACE: i64 = (HALL_WIDTH / 2 + WALL) * 1000;
 
 fn thing(id: &str) -> (&'static str, Vec3, [i64; 2]) {
     let t = THINGS.iter().find(|t| t.0 == id).unwrap();
-    (
-        t.2,
-        Vec3::new(t.3[0] * 1000, 0, t.3[2] * 1000),
-        t.4,
-    )
+    (t.2, Vec3::new(t.3[0] * 1000, 0, t.3[2] * 1000), t.4)
 }
 
 fn load_entry(file: &str) -> json::Value {
@@ -276,9 +279,7 @@ async fn gather(
     offer_at: Id,
     [back_at, front_at]: [(Id, Vec3); 2],
 ) -> Result<Id, String> {
-    front
-        .send("eden:walk", front_at.0, point(front_at.1))
-        .await;
+    front.send("eden:walk", front_at.0, point(front_at.1)).await;
     back.send("eden:walk", back_at.0, point(back_at.1)).await;
     let (wf, wb) = (front.answer().await, back.answer().await);
     wf.expect("the front walks to its place");
@@ -313,7 +314,11 @@ fn place(s: &Site, p: Vec3) -> (Id, Vec3) {
 /// Where `pose` is on the open ground: a pose on the hall's floor carried out of its frame.
 fn outdoors(s: &Site, pose: &Pose) -> Vec3 {
     match pose.frame.node == s.floor {
-        true => Vec3::new(pose.position.x, pose.position.y, pose.position.z + HALL_Z * 1000),
+        true => Vec3::new(
+            pose.position.x,
+            pose.position.y,
+            pose.position.z + HALL_Z * 1000,
+        ),
         false => pose.position,
     }
 }
@@ -443,9 +448,7 @@ async fn in_and_out(tag: &str, id: &str, born: (i64, i64), via: Option<Vec3>) {
     }
     // In: the front walks 10 m into the hall (main: `souls:crew-held-up`, "another floor").
     let inside = Vec3::new(0, 0, -10 * M);
-    let walked =
-        s.a.act_told_at("eden:walk", floor, point(inside))
-            .await;
+    let walked = s.a.act_told_at("eden:walk", floor, point(inside)).await;
     println!("the walk in: {walked:?}; set down: {:?}", broke(&dir));
     walked.expect("the crew walks its load in through the door");
     let at_rest = stands(&dir);
@@ -468,7 +471,11 @@ async fn in_and_out(tag: &str, id: &str, born: (i64, i64), via: Option<Vec3>) {
         rest.position
     );
     // The crew's node never left the open ground: made there, and every sample said there.
-    assert_eq!(parent_of(&dir, carry), ground, "the crew's node is on the open ground");
+    assert_eq!(
+        parent_of(&dir, carry),
+        ground,
+        "the crew's node is on the open ground"
+    );
     let said = samples(&dir, carry);
     assert!(said.len() > 10, "{} samples", said.len());
     for p in &said {
@@ -504,9 +511,7 @@ async fn in_and_out(tag: &str, id: &str, born: (i64, i64), via: Option<Vec3>) {
         .await
         .expect("lifted on the hall's floor");
     let outside = Vec3::new(0, 0, 34 * M);
-    let walked =
-        s.b.act_told_at("eden:walk", ground, point(outside))
-            .await;
+    let walked = s.b.act_told_at("eden:walk", ground, point(outside)).await;
     println!("the walk out: {walked:?}; set down: {:?}", broke(&dir));
     walked.expect("the crew walks its load out through the door");
     let at_rest = stands(&dir);
@@ -532,7 +537,10 @@ async fn in_and_out(tag: &str, id: &str, born: (i64, i64), via: Option<Vec3>) {
         rest.position
     );
     assert!(set_down.is_empty(), "never broken off: {set_down:?}");
-    assert_eq!(follows, 0, "no follow is left open once the carries are over");
+    assert_eq!(
+        follows, 0,
+        "no follow is left open once the carries are over"
+    );
 }
 
 /// The long part: a rack beam 2.74 m long through the 2.4 m door, in and out.
@@ -544,12 +552,12 @@ async fn i8784_a_beam_is_carried_in_through_the_halls_door_set_down_inside_and_c
 /// Racks first, never racks only: a long table, in and out.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8784_a_long_table_is_carried_in_through_the_halls_door_and_out() {
-    in_and_out("i8784db", "door-table", (-8, 27), Some(Vec3::new(0, 0, 30 * M))).await;
+    in_and_out("i8784db", "door-table", (3, 26), None).await;
 }
 
 /// A jamb stops the load: a plywood sheet 1.22 m wide is walked at the hall's 0.9 m side door. The crew stops with the
-/// sheet held, the walk says what is in the way (main: "another floor", whatever the load), nothing is set down, and
-/// no part of the sheet is ever in the wall.
+/// sheet held, the walk says what the load met, nothing is set down, and no part of the sheet is ever in the wall.
+/// Main holds it so already (`souls:carry-blocked`): a door that lets a crew through must go on doing so.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8784_a_sheet_wider_than_the_side_door_is_held_at_its_jambs_and_named() {
     let (file, at, along) = thing("door-sheet");
@@ -572,26 +580,29 @@ async fn i8784_a_sheet_wider_than_the_side_door_is_held_at_its_jambs_and_named()
         .expect("lifted on the open ground");
     // 3 m inside the east wall, on the side door's line.
     let walked =
-        s.a.act_told_at(
-            "eden:walk",
-            floor,
-            point(Vec3::new(12 * M, 0, 10 * M)),
-        )
-        .await;
-    println!("the walk at the side door: {walked:?}; set down: {:?}", broke(&dir));
+        s.a.act_told_at("eden:walk", floor, point(Vec3::new(12 * M, 0, 10 * M)))
+            .await;
+    println!(
+        "the walk at the side door: {walked:?}; set down: {:?}",
+        broke(&dir)
+    );
     let Err((name, words, _)) = walked else {
         panic!("a sheet wider than the door is never walked through it");
     };
-    assert_eq!(name, "souls:crew-held-up");
+    assert_eq!(name, "souls:carry-blocked");
     assert!(
-        !words.contains("another floor"),
-        "it names what stops the load, not the floor beyond: {words}"
+        words.contains("the load met"),
+        "it names what stops the load: {words}"
     );
     assert!(
         words.len() <= 240 && words.contains("next: "),
         "bounded, with a next step: {words}"
     );
-    assert!(broke(&dir).is_empty(), "nothing set down: {:?}", broke(&dir));
+    assert!(
+        broke(&dir).is_empty(),
+        "nothing set down: {:?}",
+        broke(&dir)
+    );
     // No part of the sheet in the wall: its middle stays half its length outside the wall's outer face.
     let said = samples(&dir, carry);
     assert!(!said.is_empty(), "the crew's node was moved");

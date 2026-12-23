@@ -2474,9 +2474,9 @@ mod side_holds;
 #[path = "carry_served/standing.rs"]
 mod standing;
 
+#[path = "carry_served/door.rs"]
+mod door;
 #[path = "carry_served/floors.rs"]
 mod floors;
 #[path = "carry_served/place_taken.rs"]
 mod place_taken;
-#[path = "carry_served/door.rs"]
-mod door;
