@@ -8151,8 +8151,9 @@ mod tests {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         for fork in [false, true] {
             let world = Staged::new("archiver-panics", fork);
+            // The fork's last part closes its last object, so there is none left open.
             let open_object = world.open_object();
-            assert!(open_object.0 > 0, "some records are in no closed object");
+            assert_eq!(open_object.0 > 0, !fork, "open: {open_object:?}");
             let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
             // The world's parts handed on, half of them while the archiver is at the first ones, with a panic staged at
             // the `early`th place from its start and at the `late`th once it has taken every part. How often it was
