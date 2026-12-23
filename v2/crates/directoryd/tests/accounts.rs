@@ -183,7 +183,17 @@ fn i9787_a_session_is_not_refused_for_keys_that_could_not_be_fetched() {
     // Each is answered with a status of its own: neither the provider's fault nor the directory's is the session's.
     let status = directoryd::accounts::session::status_of;
     assert_eq!(status(Refused::KeysUnavailable.name()), 503);
-    assert_eq!(status("store"), 500);
+    for (name, is) in [
+        ("store", 500),
+        ("tokens-file", 500),
+        ("souls-file", 500),
+        ("store-unreachable", 503),
+        ("store-error", 503),
+        ("contended", 503),
+        ("world-authority-unavailable", 503),
+    ] {
+        assert_eq!(status(name), is, "{name}");
+    }
     assert_eq!(status(Refused::UnknownKey.name()), 401);
     // That fetch was good: the next is a minute later, as ever.
     assert_eq!(at(&stranger, T0 + 69), Err(Refused::UnknownKey));
