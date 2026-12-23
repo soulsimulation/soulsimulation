@@ -6418,7 +6418,8 @@ impl Acts {
     /// the next member, or, when it was the last, is only taken down. A membership change only: the body is not moved and the form is not run for it. The first entry at each
     /// thing carries `souls:member-gone` (1 the thing, 2 the body, 3 the Soul, 4 since when it has been away, 5 `1` when a
     /// link it passed on found nobody left to take it: the round is over; 6, #7028, the refusal's name when a link could
-    /// not be passed on and was only taken down, the round over), so the rest are told why. A member away
+    /// not be passed on and was only taken down, the round over), so the rest are told why. 2 and 3 are `souls:somebody`
+    /// for a body not everyone there may see (#9552, [`crate::engine::told_of`]). A member away
     /// holds up no round: without this a turn whose holder's agent dropped would wait for it.
     pub fn away_leaves(
         &mut self,
@@ -6441,6 +6442,10 @@ impl Acts {
                 name: "away-leave-unwritten",
                 detail: format!("the world's write of this leave was refused {n} times"),
             });
+        if nodes.is_empty() {
+            return Vec::new();
+        }
+        let closed = crate::assembly::closed_kinds(&self.kinds);
         let in_use = self.forms.in_use();
         let mut out = Vec::new();
         for node in nodes {
@@ -6461,10 +6466,16 @@ impl Acts {
                 now,
                 no_pass.clone(),
             );
+            // #9552: one that not everyone there may see is somebody, by the rule of a crew's own word.
+            let named = crate::engine::told_of(tree, &closed, node, false, body);
+            let who = |id: Id| match named {
+                true => id.to_value(),
+                false => Value::Text(Name::new("souls:somebody").expect("a name")),
+            };
             let mut fields = BTreeMap::from([
                 (1, node.to_value()),
-                (2, body.to_value()),
-                (3, soul.to_value()),
+                (2, who(body)),
+                (3, who(soul)),
                 (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
                 (5, Value::Uint(u64::from(ended))),
             ]);
