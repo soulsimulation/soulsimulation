@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [6ce83a3b03a39ed534b3b54a96908c275510e5bf, v0.197]
+        ref: [1dd517d820598d8a6137c525dc819dbf43ea1d57]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, sparse-checkout: v2/crates/worldd/tests }
@@ -28,14 +28,13 @@ jobs:
         run: |
           set +e -uo pipefail
           t=crates/worldd/tests/landing_stranger.rs
-          cat ../../trial/v2/crates/worldd/tests/landing_stranger/walk_while_held.rs.in >> $t
           cargo test --locked -p worldd --test landing_stranger --no-run || exit 1
           arm() { # <name> <0: must pass, 1: must fail>
             local i rc bad=0
             for i in 1 2 3; do
-              timeout 600 cargo test --locked -p worldd --test landing_stranger a_walk_while_a_restart_holds -- --nocapture > "$RUNNER_TEMP/$1-$i.txt" 2>&1; rc=$?
+              timeout 600 cargo test --locked -p worldd --test landing_stranger a_walk_never_takes_a_load -- --nocapture > "$RUNNER_TEMP/$1-$i.txt" 2>&1; rc=$?
               echo "== $1 $i: exit $rc"
-              grep -E "^SEEN|not set down|panicked|no-clear|stays held|stays where|^test |test result" "$RUNNER_TEMP/$1-$i.txt" | cut -c1-600
+              grep -E "^the walk|never came down|not set down|panicked|no-clear|stays held|stays where|^test |test result" "$RUNNER_TEMP/$1-$i.txt" | cut -c1-600
               [ $((rc != 0)) = "$2" ] || bad=1
             done
             [ $bad = 0 ] && echo "ARM $1: as expected" || { echo "ARM $1: NOT as expected"; all=1; }
