@@ -533,7 +533,7 @@ impl Measures {
             None => SHIPPING.json("shipping", &mut o),
         }
         WORLD_BACKUP.json("backup", &mut o);
-        ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
+        ARCHIVE.json_with("archive", &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE), &mut o);
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
         CREATOR.json("creator", &mut o);
@@ -1338,6 +1338,20 @@ fn log_waits() -> Option<String> {
     Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
 }
 
+/// #9769: since when the health writer has seen the archiver behind.
+static ARCHIVE_LATE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The archiver's backlog, and `behind_s` while it is behind: how long this spell has lasted.
+fn archive_fields(archive: &Stream, queue: &Backlog, late: &Mutex<Option<Instant>>) -> String {
+    let mut late = late.lock().unwrap_or_else(|e| e.into_inner());
+    if !archive.is_behind() {
+        *late = None;
+        return queue.fields();
+    }
+    let since = *late.get_or_insert_with(Instant::now);
+    format!("{},"behind_s":{}", queue.fields(), since.elapsed().as_secs())
+}
+
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
@@ -1482,6 +1496,16 @@ impl Backlog {
 }
 
 impl Stream {
+    #[cfg(test)]
+    pub const fn unset() -> Stream {
+        Stream(Mutex::new(String::new()))
+    }
+
+    #[cfg(test)]
+    pub fn said(&self) -> String {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// [`STREAM_ANEW`]: the record as JSON.
     pub fn set_json(&self, json: String) {
         self.set(json);
@@ -1734,9 +1758,10 @@ mod tests {
             Stream(Mutex::new(String::new())),
             Backlog(Mutex::new((0, 0, 0))),
         );
+        let late = Mutex::new(None);
         let json = || {
             let mut o = String::new();
-            archive.json_with("archive", &queue.fields(), &mut o);
+            archive.json_with("archive", &archive_fields(&archive, &queue, &late), &mut o);
             o
         };
         assert_eq!(json(), "", "unset: no field");
@@ -1744,13 +1769,20 @@ mod tests {
         queue.set(2, 25, 7);
         assert_eq!(
             json(),
-            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
+            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7,\"behind_s\":0}"
         );
+        // The spell goes on from try to try, and a new one is counted from its own start.
+        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        *late.lock().unwrap() = ago(70);
+        archive.behind("store-unreachable: k: timeout: receive response", 4, 8000);
+        assert!(json().ends_with(",\"behind_s\":70}"), "{}", json());
         archive.current();
         assert_eq!(
             json(),
             ",\"archive\":{\"state\":\"current\",\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
         );
+        archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
+        assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
     }
 
     /// The Souls embodied as the last tick left them are `souls` in `health.json`; never set, no field (26 Nov).

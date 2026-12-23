@@ -3734,11 +3734,19 @@ impl Off {
     }
 }
 
-/// Reports a helper thread that stopped; the world goes on.
-fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Result<T, Refusal>>) {
+/// Reports a helper thread that stopped; the world goes on. One that panicked says so in `health` too (#9769), which would
+/// keep its last word else, mostly `current`.
+fn report<T: Send + 'static>(
+    what: &'static str,
+    health: &'static measures::Stream,
+    h: std::thread::JoinHandle<Result<T, Refusal>>,
+) {
     std::thread::spawn(move || match h.join() {
         Ok(Err(e)) => eprintln!("worldd: {what} stopped, the world goes on: {}", refusal(e)),
-        Err(_) => eprintln!("worldd: {what} panicked, the world goes on"),
+        Err(_) => {
+            eprintln!("worldd: {what} panicked, the world goes on");
+            health.stopped("panicked");
+        }
         Ok(Ok(_)) => {}
     });
 }
@@ -4371,6 +4379,7 @@ fn off_machine(
         let publish = move |n| closed.store(n, std::sync::atomic::Ordering::Relaxed);
         report(
             "the archiver",
+            &measures::ARCHIVE,
             archiving(
                 open,
                 feed(rx, true, archive_base, 0),
@@ -4413,6 +4422,7 @@ fn off_machine(
         archive_floor = Some(crate::compactor::Archive::Parts(parts));
         report(
             "the archiver",
+            &measures::ARCHIVE,
             archiving(
                 open,
                 feed(rx, false, 0, parts_from),
@@ -7328,6 +7338,25 @@ mod tests {
             assert_eq!(got.map(|o| o.bytes), Some(want), "{key} lands");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9769: a helper that panics says so in its health field, and one that ends as it should leaves it alone.
+    #[test]
+    fn a_helper_that_panics_is_stopped_in_its_health() {
+        static ENDED: measures::Stream = measures::Stream::unset();
+        static BROKEN: measures::Stream = measures::Stream::unset();
+        report("a helper", &ENDED, std::thread::spawn(|| Ok(())));
+        report(
+            "a helper",
+            &BROKEN,
+            std::thread::spawn(|| -> Result<(), Refusal> { panic!("planted") }),
+        );
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while BROKEN.said() != r#"{"state":"stopped","fault":"panicked"}"# {
+            assert!(std::time::Instant::now() < end, "{}", BROKEN.said());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(ENDED.said(), "");
     }
 
     /// The parts left in the log are read from it a batch at a time, from its cut once it is compacted, with the bytes

@@ -321,7 +321,7 @@ function keptOf(h) {
   if (!b?.state && !l?.state && !a?.state) return null;
   return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s) } : null,
     log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null,
-    archive: a?.state ? { state: a.state } : null };
+    archive: a?.state ? { state: a.state, behind_s: num(a.behind_s) } : null };
 }
 
 /** One look at every world on the machine: `{at_unix_ms, memory, services, disk, tasks, worlds: [{world, name, state,

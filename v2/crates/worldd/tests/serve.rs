@@ -1658,7 +1658,10 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
         log(&h, "behind_s")
     );
     assert!(log(&h, "waiting") > Some(0), "{h}");
-    assert!((25..=46).contains(&log(&h, "behind_s").unwrap()), "{h}");
+    // The oldest is from about when the world listened; the health file is 2 s old at most.
+    let (all, since) = (begun.elapsed().as_secs(), (begun.elapsed() - listened).as_secs());
+    let waited = log(&h, "behind_s").unwrap();
+    assert!(waited + 10 >= since && waited <= all, "{waited} s of {since} to {all}: {h}");
 
     // The store answers: shipping claims and catches up, the archive opens, and the world goes on, never restarted.
     s.stall_reads(0, Duration::ZERO, "");

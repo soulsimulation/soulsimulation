@@ -241,29 +241,33 @@ test('#8431 a stream degraded for over 15 min is one alert, timed from the run t
   A.server.close();
 });
 
-// #9769: a world's copies off the machine. `off(n worlds)`: a machine whose worlds all ship well, and runs 5 min apart.
+// #9769: a world's copies off the machine. `off(n worlds)`: a machine whose worlds all ship well, but for `rows` {n: what
+// its health file says instead}, and runs 5 min apart.
 const WELL = { state: 'running', backup: { state: 'current' }, shipping: { state: 'current', waiting: 0, behind_s: 0 }, archive: { state: 'current', queued: 0 } };
-async function off(t, n) {
+const OUT = 'http://127.0.0.1:9';   // no machine answers there
+async function off(t, n, rows = {}) {
   const a = machine();
-  for (let i = 1; i <= n; i++) a.set(W(i), WELL);
+  for (let i = 1; i <= n; i++) a.set(W(i), { ...WELL, ...rows[i] });
   const A = await instance('a', a), sent = [];
   t.after(() => { A.server.close(); A.server.closeAllConnections(); });
   let clock = Date.now(), state = {};
-  const go = async (min = 5) => { clock += min * MIN; state = await run([A.inst], state, async (text) => (sent.push(text), true), { sleep: async () => {}, env, now: () => clock }); return sent.length; };
+  // `between`: what happens after each of the run's first two looks.
+  const go = async (min = 5, between = async () => {}) => { clock += min * MIN; state = await run([A.inst], state, async (text) => (sent.push(text), true), { sleep: between, env, now: () => clock }); return sent.length; };
   await go(0);
-  return { a, sent, go, state: () => state };
+  return { a, inst: A.inst, sent, go, state: () => state };
 }
 
 test('#9769 one world whose backup or history is behind for 15 min is one alert, and one recovery', async (t) => {
   const m = await off(t, 5);
-  m.a.set(W(1), { backup: { state: 'behind', stores_behind: 2, behind_s: 100 } });
+  // An older build gives no age of its history: the time since it was first seen counts.
+  m.a.set(W(1), { archive: { state: 'behind', tries: 4, queued: 2 } });
   for (const min of [5, 5, 4]) assert.equal(await m.go(min), 0, 'under 15 min since first seen');
-  // The world's own count is the older one: it is told by that.
+  // This world counts by itself, and is over the bar at the first look.
   m.a.set(W(2), { shipping: { state: 'current', waiting: 40, behind_s: 901 } });
   assert.equal(await m.go(0), 1);
   assert.match(m.sent[0], /^Souls alert: a world or machine is in trouble\n- backup of world 00aa2-01-0 on a: backup: its log is behind, for 15 min$/);
   assert.equal(await m.go(6), 2, 'and the first one by the time since it was first seen');
-  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its backup is behind \(2 of its stores\), for 15 min$/);
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its history is behind, for 15 min$/);
   for (let i = 0; i < 4; i++) assert.equal(await m.go(), 2, 'nothing while it stays so');
   // It stops while it is behind: nothing says that it is well, so no recovery is told.
   m.a.set(W(1), { state: 'stopped', frozen: true, ageMs: 600_000 });
@@ -284,9 +288,80 @@ test('#9769 a claim that another process holds is told at once, whatever else is
   assert.equal(await m.go(), 1);
   assert.match(m.sent[0], /- claim of world 00aa1-01-0 on a: claim: another process holds the claim of world 00aa1-01-0, so what this one writes is not in its backup$/);
   assert.equal(await m.go(20), 1);
+  // Only a write that went through shows that it holds the claim: not a silent store, not a start, not a bucket that fails.
+  for (const backup of [{ state: 'claim-unread', stores_behind: 1, behind_s: 9 }, undefined, { state: 'behind', stores_behind: 1, behind_s: 9 }, { state: 'claim-taken', stores_behind: 1, behind_s: 2 }]) {
+    m.a.set(W(1), { backup });
+    assert.equal(await m.go(), 1, `${backup?.state}: neither recovered nor told again`);
+  }
   m.a.set(W(1), WELL);
   assert.equal(await m.go(), 2);
   assert.match(m.sent[1], /^Souls recovered:\n- claim of world 00aa1-01-0 on a /);
+});
+
+test('#9769 a told backup is over when a look has seen it well, never when a start or a log that catches up says nothing', async (t) => {
+  const m = await off(t, 4);
+  m.a.set(W(1), { backup: { state: 'behind', stores_behind: 1, behind_s: 1000 }, shipping: { state: 'current', waiting: 80, behind_s: 1000 } });
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its backup is behind \(1 of its stores\), its log is behind, for 17 min$/);
+  // It starts again: no `backup` yet, then a log that still catches up.
+  m.a.set(W(1), { backup: undefined, shipping: { state: 'recovering' }, archive: { state: 'recovering' } });
+  assert.equal(await m.go(), 1);
+  m.a.set(W(1), { ...WELL, shipping: { state: 'current', waiting: 60, behind_s: 400 } });
+  assert.equal(await m.go(), 1);
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backup of world 00aa1-01-0 on a /);
+  assert.equal(m.state().behind, undefined);
+});
+
+test('#9769 short spells with everything shipped between them never add up, and a run without an answer forgets nothing', async (t) => {
+  const m = await off(t, 5);
+  const short = [{ backup: { state: 'behind', stores_behind: 1, behind_s: 3 } }, { backup: { state: 'claim-unread', stores_behind: 2, behind_s: 3 } },
+    { archive: { state: 'behind', tries: 1, behind_s: 3 } }, { shipping: { state: 'current', waiting: 9, behind_s: 70 } }];
+  // Each run finds a new spell of 3 s: of one kind five times, then of each in turn.
+  for (let i = 0; i < 28; i++) {
+    m.a.set(W(1), { ...WELL, ...short[i < 20 ? Math.floor(i / 5) : i % 4] });
+    assert.equal(await m.go(), 0, `spell ${i}`);
+  }
+  // A start that waits for its store is timed by the watcher: from the first look, and anew once a look has seen it well.
+  const waits = { ...WELL, shipping: { state: 'degraded', tries: 3, behind_s: 2 } };
+  m.a.set(W(1), waits);
+  for (const min of [5, 5]) assert.equal(await m.go(min), 0);
+  let look = 0;
+  assert.equal(await m.go(5, async () => m.a.set(W(1), look++ ? waits : WELL)), 0, 'well on the second look');
+  for (const min of [5, 5]) assert.equal(await m.go(min), 0, 'under 15 min since then');
+  // The machine gives no answer on one run: that is told, and the time goes on.
+  const url = m.inst.url;
+  m.inst.url = OUT;
+  assert.equal(await m.go(3), 1);
+  assert.match(m.sent[0], /- instance a: /);
+  m.inst.url = url;
+  assert.equal(await m.go(2), 3);
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its store gives no answer, for 15 min$/);
+  assert.match(m.sent[2], /^Souls recovered:\n- instance a /);
+});
+
+test('#9769 a bucket setting that is lost is told at once, one that was never there is not', async (t) => {
+  const m = await off(t, 4), none = { backup: { state: 'off' } };
+  m.a.set(W(4), none);
+  assert.equal(await m.go(), 1, 'the one that had a bucket');
+  assert.match(m.sent[0], /- backup setting of world 00aa4-01-0 on a: backup: the setting of its bucket is gone, so nothing of world 00aa4-01-0 is copied off the machine any more; it was there until 2\d\d\d-.* UTC$/);
+  m.a.set(W(4), { backup: undefined });
+  assert.equal(await m.go(), 1, 'a start that has not said yet');
+  m.a.set(W(4), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backup setting of world 00aa4-01-0 on a /);
+  // A release that loses it stops every world's.
+  for (let i = 1; i <= 4; i++) m.a.set(W(i), none);
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /in trouble\n- backup settings on a: backup: the setting of the bucket is gone, so nothing of 4 of 4 worlds is copied off the machine any more$/);
+  assert.equal(await m.go(), 3);
+  for (let i = 1; i <= 4; i++) m.a.set(W(i), WELL);
+  assert.equal(await m.go(), 4);
+  assert.deepEqual(m.state().checks, {});
+  // A machine that never had one.
+  const n = await off(t, 3, { 1: none, 2: none, 3: none });
+  for (let i = 0; i < 3; i++) assert.equal(await n.go(), 0);
 });
 
 test('#9769 a store that is silent for every world is one message for the machine, and one recovery', async (t) => {
@@ -335,6 +410,11 @@ test('#9769 an archive that ended for good is told at once, one that is behind a
   for (let i = 1; i <= 5; i++) m.a.set(W(i), ended);
   assert.equal(await m.go(), 5);
   assert.match(m.sent[4], /in trouble\n- archives on a: archive: the history of 5 of 5 worlds is no longer written, and their logs on the disk are no longer cut, until they are started again$/);
+  // They all start again, and wait for the store: none has written anything yet, nor when the first has.
+  for (let i = 1; i <= 5; i++) m.a.set(W(i), { archive: { state: 'recovering' } });
+  assert.equal(await m.go(), 5);
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 5);
   for (let i = 1; i <= 5; i++) m.a.set(W(i), WELL);
   assert.equal(await m.go(), 6);
   assert.match(m.sent[5], /^Souls recovered:\n- archives on a \(down since .*\)$/);
@@ -356,15 +436,13 @@ test('#9769 worlds that go to sleep while the store is silent are no recovery of
 });
 
 test('#9769 a short spell, a world with no store or no bucket, and an older build send nothing', async (t) => {
-  const m = await off(t, 4);
-  m.a.set(W(2), { backup: { state: 'no-store' }, shipping: undefined, archive: undefined });
-  m.a.set(W(3), { backup: { state: 'off' }, shipping: undefined, archive: undefined });
-  m.a.set(W(4), { backup: undefined, shipping: undefined, archive: undefined });
+  const no = { shipping: undefined, archive: undefined };
+  const m = await off(t, 5, { 2: { backup: { state: 'no-store' }, ...no }, 3: { backup: { state: 'off' }, ...no }, 4: { backup: undefined, ...no }, 5: { backup: { state: 'off' } } });
   for (let i = 0; i < 6; i++) {
     m.a.set(W(1), i % 2 ? WELL : { backup: { state: 'behind', stores_behind: 1, behind_s: 200 }, shipping: { state: 'current', waiting: 2, behind_s: 14 } });
     assert.equal(await m.go(10), 0);
   }
-  assert.equal(standing({ backup: null, log: { state: 'current' } }).behind, null, 'a build that gives no age of its log');
+  assert.deepEqual(standing({ backup: null, log: { state: 'current' } }).backup.log, { bad: null, ms: null, well: true }, 'a build that gives no age of its log');
 });
 
 test('a deploy\'s restart, a planned stop and a sleeping world send nothing (A2)', async () => {
