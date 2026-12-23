@@ -23,6 +23,7 @@ import { fileURLToPath } from 'node:url';
 import { LiveClock } from '../../apps/web/src/live-clock.ts';
 import { stepLive } from '../../apps/web/src/live-target.ts';
 import { PlayDelay } from '../../apps/web/src/play-delay.ts';
+import { FurtherBack } from '../../apps/web/src/further-back.ts';
 import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/WorldGeometry.ts';
 import { PLAY_DELAY, V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
 import { framesAt, handOver } from '../../apps/web/src/v2-engine/hand-over.ts';
@@ -54,9 +55,9 @@ const TPS = 1 / DT;
  * a crew carries are placed, is from the tick the bodies are drawn at, ticks. `out`, `inHand`: with
  * a thing on the stream (arrivalsOf `gap`), whether it is drawn out of the hands and in the walker's. `x`: where the walker is drawn, m (with `walker` only).
  */
-export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0, delay, walker, follow = new PlayDelay(PLAY_DELAY) } = {}) {
+export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0, delay, walker, follow = new PlayDelay(PLAY_DELAY), back = new FurtherBack() } = {}) {
   const bridge = new V2Bridge({ rulesVersion: 'smooth/1' }), clock = new LiveClock(), frames = [], realNow = performance.now;
-  if (delay === undefined) bridge.view.follow = follow;
+  if (delay === undefined) { bridge.view.follow = follow; bridge.view.back = back; }
   const start = arrivals[0].at, end = arrivals.at(-1).at;
   const page = { takes: null, conn: { replica: { tick: 0 }, anchor: null } }, hand = () => handOver(bridge, page, () => {});
   const asDrawn = () => (page.takes && delay !== undefined ? { ...page.takes, playDelay: delay } : page.takes);
@@ -78,7 +79,7 @@ export function play(arrivals, { timerOnly = false, first = HANDOFF, frameAt = 0
           things?.receive(arrivals[next].m);
           bridge.receive(arrivals[next++].m);
         } else {
-          now = timer; hand(); timer += HANDOFF;
+          now = timer; bridge.goOn(); hand(); timer += HANDOFF;
           if (things && page.takes?.chunks.length) put(things.frames(framesAt(asDrawn(), now)));
         }
       }
