@@ -389,7 +389,7 @@ fn place_beside(c: &Case, crew: Id) -> Vec3 {
         .filter(|v| v.name.as_str() == "souls:set-down-waiting")
         .filter(|v| v.fields.get(&1) == Some(&crew.to_value()))
         .filter_map(|v| v.fields.get(&7))
-        .last();
+        .next_back();
     match said {
         Some(Value::Array(xz)) => Vec3::new(int(&xz[0]), 0, int(&xz[1])),
         other => panic!("no place beside was named: {other:?}"),
@@ -434,7 +434,8 @@ fn crew_with_a_walker(tag: &str, aside: i64) -> (Case, Id, Vec3) {
     (c, crew, middle)
 }
 
-/// A holder asks for the set-down and Soul 2, 400 mm beside the load, is sent through under it.
+/// A control (it held before #9652 too): a holder asks for the set-down, and Soul 2, 400 mm beside the load, is sent
+/// through under it.
 #[test]
 fn i9652_a_walker_goes_round_a_load_being_set_down() {
     let (mut c, crew, middle) = crew_with_a_walker("walk-at-set-down", 700_000);
