@@ -2970,6 +2970,29 @@ fn asks_a_part(o: &Open) -> bool {
         if matches!(m.get(&2), Some(Value::Text(verb)) if verb.as_str().starts_with("part:")))
 }
 
+/// The activity `o` asks to leave; none for any other act.
+fn asks_to_leave(o: &Open) -> Option<Id> {
+    let Value::Map(m) = &o.intent else {
+        return None;
+    };
+    match (m.get(&2), m.get(&3)) {
+        (Some(Value::Text(verb)), Some(target)) if verb.as_str() == "activity:leave" => {
+            replica::effects::read_id(target).ok()
+        }
+        _ => None,
+    }
+}
+
+/// What the Soul of a leave that wrote nothing is told (#9559), with the name `not-a-member`, when it is not in the
+/// activity ([`Engine::still_in`]; one that is keeps the bare `act.not-written`): the same for one that has left, one whose activity is over and one that was never in it, naming nothing.
+const NOT_IN_IT: &str = "you are not in it: you have left it already, it is over, or you never joined. There is nothing \
+    to let go";
+
+/// How long a kept leave is said to have left each time it is told that it waits (#9559), µs. It has no deadline but its
+/// own expiry. Once this passes with the world away, the gateway refuses it `act.timed-out` itself, though the leave is
+/// kept over the restart and goes through later: so it is much longer than the 10 s until the leave is told again.
+const LEAVE_SAID_FOR: Micros = 60_000_000;
+
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
 /// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
@@ -9528,8 +9551,8 @@ impl Clock {
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
-        // A parked departure can outlast the action deadline. Report the
-        // wait without moving that deadline or renewing the original intent.
+        // A kept leave outlasts the action deadline (#9559: any crew's, not only a joined build's). Report the wait
+        // without moving that deadline or renewing the original intent: its one end is its receipt or a refusal.
         if let Some(e) = self.engine.as_mut() {
             let interval = self.deadline.min(10_000_000);
             for id in e.departure_notices(now, interval) {
@@ -9545,7 +9568,7 @@ impl Clock {
                         o.waiters.clone(),
                         o.actor,
                         o.sequence,
-                        interval.min(o.expiry.saturating_sub(now)),
+                        LEAVE_SAID_FOR.min(o.expiry.saturating_sub(now)),
                         None,
                     ));
                 }
@@ -9669,7 +9692,20 @@ impl Clock {
             };
             let (actor, sequence) = (o.actor, o.sequence);
             let entries = self.receipts.entries(id).to_vec();
-            if entries.is_empty() {
+            let not_in_it = || {
+                let (Some(left), Some(e)) = (asks_to_leave(o), self.engine.as_ref()) else {
+                    return false;
+                };
+                let tree = self.replica.tree();
+                !e.still_in(tree, left, (o.body, self.soul_of(actor, o.body)))
+            };
+            if entries.is_empty() && not_in_it() {
+                let why = Refusal {
+                    name: "not-a-member",
+                    detail: NOT_IN_IT.to_owned(),
+                };
+                self.end(id, |c| c.refused(actor, sequence, &why));
+            } else if entries.is_empty() {
                 self.end(id, |c| c.refusal(actor, sequence, "act.not-written"));
             } else {
                 self.end(id, |_| Answer::Receipt {

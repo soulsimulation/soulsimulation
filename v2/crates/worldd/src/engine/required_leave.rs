@@ -12,6 +12,8 @@ pub(in crate::engine) struct Departures {
     /// Why a crew that cannot rest its load where it stands is not walked back either, when that is known
     /// ([`NoBack`]): said with its leave's wait, and gone with it.
     no_back: BTreeMap<Id, NoBack>,
+    /// When each kept leave is next told that it waits ([`Engine::departure_notices`]), by intent.
+    told: BTreeMap<Id, Micros>,
 }
 
 /// Why there is no walk back for a crew, of the reasons a Soul can do something about.
@@ -130,7 +132,6 @@ struct Waiting {
     crew: Id,
     load: Id,
     retry: Micros,
-    notice: Micros,
     asked: Option<Micros>,
     obstruction_said: bool,
 }
@@ -292,7 +293,6 @@ impl Engine {
             crew,
             load,
             retry: 0,
-            notice: 0,
             asked,
             obstruction_said: false,
         });
@@ -307,15 +307,45 @@ impl Engine {
         self.departures.back_ended();
     }
 
+    /// Every leave the world keeps, a plain crew's as a joined build's (#9559): one whose own expiry passes ends by it.
     pub(crate) fn pending_departures(&self) -> impl Iterator<Item = Id> + '_ {
-        self.departures.waiting.keys().copied()
+        self.kept_leaves.iter().copied()
+    }
+
+    /// Whether `body` or its `soul` is in `activity`, or in a crew joined to it.
+    pub(crate) fn still_in(&self, t: &Tree, activity: Id, (body, soul): (Id, Id)) -> bool {
+        let among = |a: Id| {
+            self.activities
+                .everyone(a)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == body || m.soul == soul))
+        };
+        among(activity)
+            || self
+                .activities
+                .holder(body)
+                .is_some_and(|crew| steps::member_parent(t, crew) == Some(activity) && among(crew))
     }
 
     /// What a required carrier is told when its request to leave runs
     /// out while it waits: only what the tree shows at that moment. It is
     /// a refusal, never a departure. None leaves the plain expiry.
     pub(crate) fn departure_expired(&self, t: &Tree, id: Id) -> Option<Refusal> {
-        let w = self.departures.waiting.get(&id)?;
+        let ran_out = || {
+            refusal(
+                "intent.expired",
+                "you are still in the crew: your request to leave ran out before it was done. Ask to leave again",
+            )
+        };
+        let Some(w) = self.departures.waiting.get(&id) else {
+            // #9559: a plain crew's.
+            let mut asked = self.held.values().flatten().chain(&self.rerun);
+            let a = asked.find(|a| a.id == id)?;
+            let members = self.activities.everyone(a.target?)?;
+            return members
+                .iter()
+                .any(|m| m.body == a.body && m.soul == a.soul)
+                .then(ran_out);
+        };
         if self.follower_join(t, w.body, w.soul) != Some((w.crew, w.join)) {
             return None;
         }
@@ -335,20 +365,35 @@ impl Engine {
                 "you are still in the crew and still hold its part: it could not be put down in time ({why}). Nothing was let go. Ask to leave again to keep waiting"
             ),
             (true, None) => "you are still in the crew and still hold its part: it was not put down in time. Nothing was let go. Ask to leave again to keep waiting".to_owned(),
-            (false, _) => "you are still in the crew: your request to leave ran out before it was done. Ask to leave again".to_owned(),
+            (false, _) => return Some(ran_out()),
         };
         Some(refusal("intent.expired", detail))
     }
 
+    /// The kept leaves to be told now that they wait: each as it is kept, then every `interval`. All of them (#9559): a
+    /// leave the world keeps without a word is given up by the gateway, which refuses it `act.timed-out` while it still
+    /// stands here and goes through later. One the engine neither holds nor runs again is not said to wait.
     pub(crate) fn departure_notices(&mut self, now: Micros, interval: Micros) -> Vec<Id> {
-        let mut due = Vec::new();
-        for (&id, w) in &mut self.departures.waiting {
-            if now >= w.notice {
-                w.notice = now.saturating_add(interval);
-                due.push(id);
-            }
-        }
-        due
+        let waiting: BTreeSet<Id> = self
+            .held
+            .values()
+            .flatten()
+            .chain(&self.rerun)
+            .map(|a| a.id)
+            .filter(|id| self.kept_leaves.contains(id))
+            .collect();
+        let told = &mut self.departures.told;
+        told.retain(|id, _| waiting.contains(id));
+        waiting
+            .into_iter()
+            .filter(|id| {
+                let due = told.get(id).is_none_or(|next| now >= *next);
+                if due {
+                    told.insert(*id, now.saturating_add(interval));
+                }
+                due
+            })
+            .collect()
     }
 
     // A pending leave is a reason to stop work. It is never proof
@@ -1373,7 +1418,6 @@ fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
         crew,
         load: id(5),
         retry: 0,
-        notice: 0,
         asked: Some(0),
         obstruction_said: false,
     };
@@ -1446,7 +1490,6 @@ fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
                 crew: id(4),
                 load: id(5),
                 retry: 0,
-                notice: 0,
                 asked: Some(start),
                 obstruction_said: false,
             },
@@ -1500,7 +1543,6 @@ fn i9356_a_landing_refused_again_and_again_is_one_wait_said_once() {
             crew: a,
             load: carry.board,
             retry: 0,
-            notice: 0,
             asked: Some(asked),
             obstruction_said: false,
         },

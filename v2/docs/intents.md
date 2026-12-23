@@ -162,6 +162,9 @@ prove interrupted pending operations or crash replay.
    `6: µs expected`, its route at its gait with none of the deadline's margin (#6621): the time to tell an agent. A
    bare sit or lie from beyond its reach walks to its place first (#7253), so it is answered in progress twice: when
    that walk's route is planned (with its walk's deadline and expected time), then when its move starts.
+   A leave the world keeps until it can let the Soul go (#9559, `moving-group.md`) is answered in progress as it is kept
+   and every 10 s from then on. It has no deadline but its own expiry, so 5 is that, at most 60 s: a gateway whose world
+   is away for less than that does not give the leave up.
    A crew's set-down is answered so once, to its asker alone, as its landing goes to be judged or its load starts down
    (#9568): its deadline stays the one it got on arrival, and its receipt or refusal follows as before.
    A refusal whose next step is one act of the asker's own, or a wait, says it as a fact too (#9480), `10: {1: act, 2:
