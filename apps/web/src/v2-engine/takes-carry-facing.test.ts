@@ -113,6 +113,41 @@ for (const wide of [90, 179, -179]) for (const after of [350, 400, 450, 600]) {
   });
 }
 
+// A window of the past at a moment the page saw live: its bridge asks the live page's carry feed, which knows of the hold before the
+// window's own time gets there; that goes on by the world's changes, here one each tenth of a second (#9799).
+for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 20; phase++) {
+  test(`#9799: a window of the past, ${phase * 50} ms into a chunk of which a body is held turned ${wide} degrees: the turn begins once`, () => {
+    const T = 1_000_000_000_000, Q = 2 ** 30, hold = T + 5_000_000 + phase * TICK_US, to = wide * Math.PI / 180, b = new V2Bridge({ rulesVersion: 'test/1' }, undefined, 20);
+    setCarryHeading((_, t) => (t >= hold ? to : null));
+    try {
+      b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null }, { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: T, soul: 'soul-abc-1', name: 'Ada' }], removed: [] } } as never);
+      const got = new Map<number, Take>();
+      for (let q = T + 100_000; q <= T + 9_000_000; q += 100_000) {
+        b.receive({ t: 'part', p: { number: 0, from: q, to: q, nodes: [], removed: [], samples: [] } } as never);
+        for (const c of b.view.takes.chunks) if (c.fromTick * TICK_US >= T) got.set(c.fromTick, c.take as unknown as Take);
+      }
+      const yaws = [...got].sort(([x], [y]) => x - y).flatMap(([from, take]) => Array.from({ length: 21 }, (_, k) => [(from + k) * TICK_US, Object.values(sampleTake(take, k * .05).entities)[0].yaw] as const));
+      assert.ok(yaws[0][0] < hold - 1_000_000 && yaws.at(-1)![0] > hold + 1_000_000);
+      yaws.forEach(([t, yaw], i) => {
+        const by = i ? apart(yaw, yaws[i - 1][1]) : 0, seam = i > 0 && yaws[i - 1][0] === t;
+        assert.ok(by <= (seam ? .002 : RATE), `${(by * 180 / Math.PI).toFixed(0)} degrees ${seam ? 'between two chunks' : 'in one tick'}, ${(t - hold) / 1000} ms from the hold`);
+        if (t >= hold) assert.ok(apart(yaw, to) < .002, `held, it faces the world's way (${(t - hold) / 1000} ms)`);
+      });
+    } finally { setCarryHeading(null); }
+  });
+}
+
+test('#9799: what the page keeps of the holds it was asked about goes with the time it keeps', () => {
+  const T = 1_000_000_000_000, Q = 2 ** 30, b = new V2Bridge({ rulesVersion: 'test/1' }), told = (b as unknown as { told: Map<number, number> }).told;
+  setCarryHeading((_, t) => (Math.floor(t / 1_000_000) % 2 ? 1 : null)); // a hold every two seconds
+  try {
+    b.receive({ t: 'snapshot', s: { nodes: [{ id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null }, { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: T, soul: 'soul-abc-1', name: 'Ada' }], removed: [] } } as never);
+    let most = 0;
+    for (let n = 0; n < 1200; n++) { b.receive({ t: 'part', p: { number: n, from: T + n * 500_000, to: T + (n + 1) * 500_000, nodes: [], removed: [], samples: [], said: [] } } as never); if (n === 600) most = told.size; }
+    assert.ok(most > 5 && told.size <= most + 1, `${most} after five minutes, ${told.size} after ten`);
+  } finally { setCarryHeading(null); }
+});
+
 // The body has just taken a step: the page still turns it into that step's way (0.6 s at most) as the hold comes.
 for (const gap of [1, 2, 4, 6, 8, 10, 12]) for (const step of [0, 90, 150, 180, -120]) {
   test(`#9319: a hold ${gap * 50} ms after a short step ${step} degrees round: whatever way it takes hold, the body turns to it from the way it is drawn, at the page's own rate`, () => {
