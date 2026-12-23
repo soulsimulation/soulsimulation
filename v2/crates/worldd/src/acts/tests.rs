@@ -4279,6 +4279,28 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
 #[test]
 fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
     use replica::intents::{FindIn, NextStep};
+    let select = |path: &str, form: &str, arg: &str| {
+        let entry = content_entry(path);
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form)?.get("takes")?.get(arg));
+        take.and_then(|t| t.get("select"))
+            .expect("a selector")
+            .clone()
+    };
+    let listed = |s: &Json| -> Vec<replica::encode::Name> {
+        let ids: Vec<&str> = match s.get("kind") {
+            Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+            k => k.and_then(Json::str).into_iter().collect(),
+        };
+        ids.into_iter()
+            .filter_map(replica::encode::Name::new)
+            .collect()
+    };
+    // The entries of the things looked for: whether one can be taken, and what it holds, is in the words.
+    let (kinds, _) = content_kinds();
+    let poured = listed(&select("kitchen/kettle", "pour", "into")).remove(0);
+    let poured = poured.as_str();
     // (entry, its act, the argument, whether none is out anywhere, the words after the argument, the set)
     let near = Some(FindIn::Here);
     let hold = Some(FindIn::Held);
@@ -4308,7 +4330,7 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             "pour",
             "into",
             false,
-            format!("no eden:cup in hand or within 20 m; {take}"),
+            format!("no {poured} in hand or within 20 m; {take}"),
             near,
         ),
         (
@@ -4440,43 +4462,6 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             None,
         ),
     ];
-    let shipped = |path: &str| {
-        let entry = content_entry(path);
-        (
-            entry.get("kind").and_then(Json::str).unwrap().to_owned(),
-            entry,
-        )
-    };
-    // The entries of the things looked for: whether one can be taken is in the words.
-    let kinds = Json::Obj(
-        [
-            "kitchen/bowl",
-            "storage/book",
-            "kitchen/cup",
-            "kitchen/sink",
-            "water/pitcher",
-        ]
-        .map(shipped)
-        .into(),
-    );
-    let select = |path: &str, form: &str, arg: &str| {
-        let entry = content_entry(path);
-        let take = entry
-            .get("forms")
-            .and_then(|f| f.get(form)?.get("takes")?.get(arg));
-        take.and_then(|t| t.get("select"))
-            .expect("a selector")
-            .clone()
-    };
-    let listed = |s: &Json| -> Vec<replica::encode::Name> {
-        let ids: Vec<&str> = match s.get("kind") {
-            Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
-            k => k.and_then(Json::str).into_iter().collect(),
-        };
-        ids.into_iter()
-            .filter_map(replica::encode::Name::new)
-            .collect()
-    };
     for (path, form, arg, nowhere, words, set) in cases {
         let s = select(path, form, arg);
         let (said, step) = sought(arg, &s, &kinds, (false, nowhere), None, None);
@@ -4513,22 +4498,27 @@ fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
             set
         }))
     );
-    // Of the kinds a pour may go into, those that hold water, as the act asks of the thing.
+    // Of the kinds a pour may go into, those that hold water, as the act asks of the thing: all of them, by the entries
+    // content ships, and one whose entry has nothing to hold it in is not told.
     let s = select("water/pitcher", "pour", "into");
-    let (said, step) = sought("into", &s, &kinds, (false, false), None, None);
-    println!("#10067 pour: {said} {step:?}");
-    let Some(NextStep::Find {
-        kinds: holds,
-        set: FindIn::Here,
-    }) = step.as_deref()
-    else {
-        panic!("{step:?}");
+    let mut may = listed(&s);
+    assert_eq!(s.get("has").and_then(Json::str), Some("water"));
+    let told = |kinds: &Json| match sought("into", &s, kinds, (false, false), None, None).1 {
+        Some(step) => match *step {
+            NextStep::Find { kinds, set } => (kinds, set),
+            step => panic!("{step:?}"),
+        },
+        None => panic!("no step"),
     };
-    assert!(holds.contains(&name("eden:cup")) && holds.contains(&name("eden:pitcher")));
-    assert!(
-        !holds.contains(&name("eden:kettle")),
-        "its entry is not here to say it holds any"
-    );
+    assert_eq!(told(&kinds), (may.clone(), FindIn::Here));
+    let dry = may.pop().expect("a kind");
+    let mut without = kinds.clone();
+    if let Json::Obj(all) = &mut without
+        && let Some((_, Json::Obj(entry))) = all.iter_mut().find(|(k, _)| k == dry.as_str())
+    {
+        entry.retain(|(k, _)| k != "state");
+    }
+    assert_eq!(told(&without), (may, FindIn::Here), "{dry:?} holds none");
     // A place on a thing is another matter: a full board is of the kind too.
     let s = select("collage/collage_paper", "mount", "patch");
     let (said, step) = sought("patch", &s, &kinds, (false, false), None, None);
