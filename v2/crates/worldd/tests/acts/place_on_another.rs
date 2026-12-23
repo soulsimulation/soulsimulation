@@ -1590,6 +1590,38 @@ fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
     assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
     assert_eq!(taken, None, "somebody stands there");
     w.run.stop();
+    // On a building's floor, asked from the ground outside: the place is on that floor, and the walk goes in to it.
+    let (t, nodes) = town_named();
+    let floor = nodes["building/floor-0"];
+    let built = |id: Id| {
+        let n = t.tree.node(t.tree.handle(id).unwrap()).unwrap();
+        let (on, p) = (n.parent().unwrap(), n.place().unwrap());
+        let mut made = create(id, TRAY, on, p.position);
+        if let Change::Create {
+            kind, pose, fields, ..
+        } = &mut made.1
+        {
+            *kind = n.kind().clone();
+            pose.orientation = p.orientation;
+            *fields = n.fields().clone();
+        }
+        made
+    };
+    let indoors = vec![
+        built(nodes["building"]),
+        built(floor),
+        create(tray, TRAY, floor, Vec3::new(0, 0, -3_000_000)),
+    ];
+    let mut w = world(town, indoors);
+    let (name, said, stand) = ask(&mut w, 1);
+    assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
+    let s = stand.expect("where to stand, indoors");
+    assert_eq!(s.on, floor, "on the floor the thing is on");
+    w.one(200, 6_000, w1(), "test:walk", s.on, to(s))
+        .expect("the world takes the walk indoors");
+    let (name, ..) = ask(&mut w, 6_100);
+    assert_eq!(name, "thing.none-selected", "in reach from there");
+    w.run.stop();
     // A block 5 m wide and deep round it, 8 m off: nowhere in reach of it to stand.
     let walled = || put_reach::walled(-6_000, [2_500, 2_500]);
     let mut w = world(
