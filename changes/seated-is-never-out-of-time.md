@@ -1,1 +1,4 @@
-A sit, a lie or a rise that is under way when its act's time runs out is answered as it ended, and no longer `act.timed-out` with the body in its seat.
+---
+type: fix
+---
+A sit, a lie or a rise under way when its act runs out of time is answered as it ended: a body that is seated is no longer told `act.timed-out`.
