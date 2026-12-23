@@ -373,7 +373,7 @@ impl Laid {
 }
 
 /// A refusal's words in its answer frame (field 8).
-fn detail_in(frame: &[u8]) -> String {
+pub(crate) fn detail_in(frame: &[u8]) -> String {
     let Value::Map(m) = decode(frame).unwrap().value else {
         panic!("a frame")
     };
