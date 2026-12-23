@@ -914,6 +914,14 @@ async fn stopped(closing: &mut tokio::sync::watch::Receiver<bool>) {
     }
 }
 
+/// What a client may ask of the world: hashes and records. Never for whom it asks ([`wire::ACTOR`], which the gateway
+/// sets from the grant), nor whose body ([`wire::BODIES`]), the gateway's own question (#9509).
+fn of_a_client(asked: BTreeMap<u64, Value>) -> BTreeMap<u64, Value> {
+    (asked.into_iter())
+        .filter(|(k, _)| *k == wire::IDS || *k == wire::RECORDS)
+        .collect()
+}
+
 /// Reads an intent from the socket signed in as `session` and hands it to the world; the gateway's own answer to send
 /// now, if it gives one not kept (always a refusal), and whether it is a line in the receipts file. Answers to bytes
 /// that are not an intent, to a sync request and [`SLOW_DOWN`] are not (O8, #2805): a flood of them would fill the
@@ -932,11 +940,7 @@ fn take_intent(
         && let Value::Map(mut m) = d.value
         && let Some(n) = m.remove(&wire::ASK)
     {
-        let ask: BTreeMap<u64, Value> = m
-            .into_iter()
-            .filter(|(k, _)| *k == wire::IDS || *k == wire::RECORDS)
-            .collect();
-        return match gw.link.ask(grant.key(), session, n.clone(), ask) {
+        return match gw.link.ask(grant.key(), session, n.clone(), of_a_client(m)) {
             Sent::Sent => None,
             Sent::Restarting => Some((sync_refused(n, RESTARTING), false)),
             // O8 (#2805): its agent's sync requests waiting for the world are at their bound (`SYNCS_MOST`): refused
@@ -1039,4 +1043,18 @@ pub(crate) fn unix_us() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_asks_the_world_for_hashes_and_records_only() {
+        let hashes = BTreeMap::from([(wire::IDS, Value::Array(Vec::new()))]);
+        let mut asked = hashes.clone();
+        asked.insert(wire::ACTOR, Value::Bytes(vec![1]));
+        asked.insert(wire::BODIES, Value::Uint(1));
+        assert_eq!(of_a_client(asked), hashes);
+    }
 }

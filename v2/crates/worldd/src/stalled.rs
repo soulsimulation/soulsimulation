@@ -247,14 +247,9 @@ impl Tried {
         }
     }
 
-    /// How often this build has ended itself on the load: once before it was first left out, then at most once for its
-    /// crew's ask or leave and once after it was seen to be quick. [`MOST_ENDS`] is the most there can be.
-    pub fn ends(self) -> u32 {
-        match self {
-            Tried::No => 1,
-            Tried::Asked | Tried::Fits => 2,
-            Tried::Ended => MOST_ENDS,
-        }
+    /// Whether a leave that waits has it tried beside the clock.
+    pub fn trial(self) -> bool {
+        matches!(self, Tried::No | Tried::Asked)
     }
 
     /// Held whatever its crew asks.
@@ -269,7 +264,8 @@ impl Tried {
     }
 }
 
-/// The most often one load can end the world under one build.
+/// The most often one load can end the world under one build: before it is first left out, for its crew's ask or leave,
+/// and after it was seen to be quick.
 pub const MOST_ENDS: u32 = 3;
 
 /// The longest a set-down may take beside the clock for the clock to take it on, µs: a fifteenth of the watchdog's
@@ -449,12 +445,11 @@ mod tests {
         let mut at = 0;
         while let Some(&(t, ends)) = seen.get(at) {
             at += 1;
-            assert_eq!(t.ends(), ends, "{t:?}");
             let mut next = vec![(t.at_start(false), ends)];
             if !t.for_good() {
                 next.push((t.at_start(true), ends + 1));
             }
-            if t == Tried::Asked {
+            if t.trial() {
                 next.push((Tried::Fits, ends));
             }
             for n in next {
