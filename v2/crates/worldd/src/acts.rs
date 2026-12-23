@@ -5482,9 +5482,7 @@ fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
             )
         }
         (NotOne::Far, _) => {
-            format!(
-                "{key}: {it} is not within {within} m; next: go near it, or bring it here"
-            )
+            format!("{key}: {it} is not within {within} m; next: go near it, or bring it here")
         }
         (NotOne::OtherFloor, _) => {
             format!(
