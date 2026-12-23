@@ -159,6 +159,13 @@ holds no other store up, and is tried again after 1 s, then less and less often,
 through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to and including 0.197 a copy that failed once
 was not tried again until its file changed or the program restarted, though the log said it was.
 
+A damaged file of a world's words or of its removal list is never saved over a whole copy. The shipper reads each of
+them through once it has changed. A damaged place is mended from the copy saved before, in what is saved only: the file
+on the disk stays as it is, and `backup: text: 1 damaged place(s) in its file on the disk` says so. Words that no copy
+holds are missing from what is saved. `backup: not shipped, ...: text-corrupt` means that nothing is saved until the
+file is mended: the removal list is damaged where the saved copy does not mend it, or the saved copy is damaged too.
+Keep both, and put a whole one in its place while the world is stopped.
+
 A world with a store (`--store`, `WORLDD_STORE` or `DIRECTORY_STORE_URL`) writes its backup only while it holds the
 world's claim there: before each write it reads the world's record. `claim-taken` in that line means that another
 process has claimed the world since, and this one writes nothing more. `claim-unread` means that the store does not
