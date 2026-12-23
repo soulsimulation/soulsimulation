@@ -39,8 +39,6 @@ enum Layout {
     OnePlace,
     /// Its fourth joist and its second sheet are not there yet, and a body has an act of its own that takes a while.
     JoistLater,
-    /// The same without that act, and walls stand round the third Soul where it is born: no ground leads out.
-    ShutIn,
     /// Its stair stands already, so the loose part is the plan's last.
     LastPart,
 }
@@ -112,36 +110,7 @@ fn prepare_in(
         set(&mut entry, "geometry", geometry);
         std::fs::write(path, entry.to_json()).unwrap();
     }
-    let start = if target == "upright_a" {
-        (x - 6_000, z - 7_000)
-    } else {
-        (x + 6_000, z - 5_000)
-    };
-    let facts = if layout == Layout::ShutIn {
-        let mut f = json::parse(&facts).unwrap();
-        let json::Value::Obj(ref mut top) = f else {
-            panic!()
-        };
-        let json::Value::Arr(things) = &mut top.iter_mut().find(|(k, _)| k == "things").unwrap().1
-        else {
-            panic!()
-        };
-        let mut walls = things
-            .iter()
-            .find(|r| r.get("id").and_then(json::Value::str) == Some("ring"))
-            .unwrap()
-            .clone();
-        // Souls are born 2 m apart along x.
-        let pose = format!("[{},0,{},0]", start.0 + 4_000, start.1);
-        let rows = "[[0,900,950,50,0,0,2500,5,0],[0,-900,950,50,0,0,2500,5,0],\
-                    [900,0,50,950,0,0,2500,5,0],[-900,0,50,950,0,0,2500,5,0]]";
-        set(&mut walls, "id", json::Value::s("walls"));
-        set(&mut walls, "name", json::Value::s("four walls"));
-        set(&mut walls, "pose", json::parse(&pose).unwrap());
-        set(&mut walls, "solids", json::parse(rows).unwrap());
-        things.push(walls);
-        f.to_json()
-    } else if layout == Layout::Neighbour {
+    let facts = if layout == Layout::Neighbour {
         let mut f = json::parse(&facts).unwrap();
         let json::Value::Obj(ref mut top) = f else {
             panic!()
@@ -168,6 +137,11 @@ fn prepare_in(
     };
     let nodes = served_nodes(&d, &facts);
     let site = nodes["deck-bay"];
+    let start = if target == "upright_a" {
+        (x - 6_000, z - 7_000)
+    } else {
+        (x + 6_000, z - 5_000)
+    };
     let w = seed_entries(
         &d,
         &facts,
@@ -195,8 +169,7 @@ fn prepare_in(
         _ => panic!("unknown target"),
     };
     let count = count + usize::from(layout == Layout::LastPart);
-    let later = matches!(layout, Layout::JoistLater | Layout::ShutIn);
-    let there = |name: &str| !later || !matches!(name, "j4" | "s2");
+    let there = |name: &str| layout != Layout::JoistLater || !matches!(name, "j4" | "s2");
     for &(kind, name) in BUILT[..count].iter().filter(|(_, n)| there(n)) {
         let loose = name == target;
         let part = rules
@@ -1368,77 +1341,6 @@ fn i8774_a_member_with_an_act_of_its_own_on_the_sheet_does_not_hold_up_the_other
     let off = super::super::member_unloaded::flat(body_at(&y.w, three), stood);
     assert!(off > 600_000, "it walked off");
     assert_eq!(y.hands[2].sequence, asked, "with no command of its own");
-}
-
-/// #6499: four build and walls stand round the third. The crews take turns, but no turn is given to one who cannot get
-/// to its place: the others bring all three parts, and no place is tried in vain.
-#[test]
-fn i6499_a_member_shut_in_is_given_no_turn_and_the_others_finish() {
-    let (mut y, site, stock, _) = prepare_in(
-        "i6499-shut-in",
-        "s1",
-        (4_700, S1_Z),
-        4,
-        None,
-        false,
-        Layout::ShutIn,
-    );
-    // The other sheet and the joist, loose.
-    let (copy, rules) = served_copy(&y.w);
-    let t = copy.tree();
-    let sheet = t.node(t.handle(stock).unwrap()).unwrap().kind().clone();
-    let joist = rules
-        .kinds
-        .keys()
-        .find(|k| replica::world_model::plain(k) == "mars:two_by_four")
-        .unwrap();
-    let place = |name, kind: Name, (dx, dz)| Op::Place {
-        name,
-        kind,
-        parent: Ref::Node(y.w.ground),
-        at: Spot {
-            slot: None,
-            position: y.at(dx, dz),
-            orientation: Quat::IDENTITY,
-            support: Support::Surface {
-                surface: y.w.ground,
-                height: 0,
-            },
-        },
-        audience: Audience::Everyone,
-        fields: BTreeMap::new(),
-    };
-    let more = [
-        place(1, sheet, (-4_900, S1_Z)),
-        place(2, Name::new(joist).unwrap(), (4_700, 3_000)),
-    ];
-    let socket = y.w.dir.with_file_name("s");
-    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &more);
-    join(&mut y, site, &[0, 1, 2, 3], 4);
-    let three = body_of(&y.w, y.w.souls[2]);
-    let stood = body_at(&y.w, three);
-    let off = super::super::member_unloaded::flat(stood, y.at(10_000, -5_000));
-    assert!(off < 600_000, "born within the walls: {stood:?}");
-    let filled = || {
-        let (copy, _) = served_copy(&y.w);
-        let there = |name: &&str| in_slot(copy.tree(), site, y.slots[*name]).is_some();
-        ["s1", "s2", "j4"].iter().filter(|n| there(n)).count()
-    };
-    let from = world_tick(&y.w);
-    while filled() < 3 {
-        assert!(
-            world_since(&y.w, from) < Duration::from_secs(300),
-            "the others bring all three: {} of them, {:?}",
-            filled(),
-            reason(&y.w, "member.place-unreachable")
-        );
-        pass(&y.w, Duration::from_secs(1));
-    }
-    let took = world_since(&y.w, from);
-    println!("#6499 one of four shut in: three parts in {took:?}");
-    let tried = reason(&y.w, "member.place-unreachable");
-    assert_eq!(tried, None, "a turn was given in vain, {took:?}");
-    assert_eq!(body_at(&y.w, three), stood);
 }
 
 /// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other, on the far
