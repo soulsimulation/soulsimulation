@@ -1,0 +1,107 @@
+name: trial-9680
+on: { push: { branches: [trial/9680-gone-end] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Checks
+        working-directory: v2
+        run: |
+          set +e
+          bad=0; F=crates/sim/src/forms/mod.rs; P=crates/worldd/tests/acts/place_on_another.rs; X=$PWD/../.github
+          cargo fmt --all --check > /tmp/fmt.log 2>&1; echo "EXIT fmt=$?"; head -80 /tmp/fmt.log
+          t() { n=$1; shift; "$@" > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|left:|right:|FAILED|failed|^error|test result|#9680|^XLOG|^XTABLE|not written' -A3 /tmp/$n.log | cut -c1-900 | head -150; echo "EXIT $n=$r"; }
+          cp $F /tmp/mended.rs; cp $P /tmp/tests.rs; cp crates/worldd/tests/acts/act_named.rs /tmp/named.rs
+          cat $X/xlog.rs >> $P;
+          cp $X/before.rs $F
+          t before cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9680
+          [ $r != 0 ] && grep -q panicked /tmp/before.log || { bad=1; echo "NOT FAILING BEFORE"; }
+          cp /tmp/mended.rs $F; touch $F
+          t after cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 i9680; bad=$((bad + (r != 0)))
+          export GONE_OUT=/tmp/new.bytes; t out_new cargo test --locked -p worldd --test acts -- --nocapture trial_gone_log_out; bad=$((bad + (r != 0)))
+          git fetch -q --depth 1 origin 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a && git worktree add -q /tmp/old FETCH_HEAD || echo "NO OLD"
+          cp $X/old_tests.rs /tmp/old/v2/$P
+          echo "OLD $(git -C /tmp/old rev-parse HEAD)"
+          old() { n=$1; shift; (cd /tmp/old/v2 && CARGO_TARGET_DIR=/tmp/oldt cargo test --locked -p worldd --test acts -- --nocapture $1) > /tmp/$n.log 2>&1; r=$?; grep -E 'panicked|^error|test result|^XLOG|not written' -A3 /tmp/$n.log | cut -c1-900 | head -60; echo "EXIT $n=$r"; }
+          export GONE_OUT=/tmp/old.bytes; old out_old trial_gone_log_out; bad=$((bad + (r != 0)))
+          export GONE_IN=/tmp/old.bytes; old in_old_by_old trial_gone_log_in
+          t in_old_by_new cargo test --locked -p worldd --test acts -- --nocapture trial_gone_log_in; bad=$((bad + (r != 0)))
+          export GONE_IN=/tmp/new.bytes; old in_new_by_old trial_gone_log_in; bad=$((bad + (r != 0)))
+          t in_new_by_new cargo test --locked -p worldd --test acts -- --nocapture trial_gone_log_in; bad=$((bad + (r != 0)))
+          cp /tmp/tests.rs $P; cp /tmp/named.rs crates/worldd/tests/acts/act_named.rs
+          t acts cargo test --locked -p worldd --test acts; bad=$((bad + (r != 0)))
+          t forms cargo test --locked -p sim --lib forms; bad=$((bad + (r != 0)))
+          t setdown cargo test --locked -p worldd --test setdown; bad=$((bad + (r != 0)))
+          cargo clippy --locked -p sim -p worldd --lib --test acts -- -D warnings 2>&1 | grep -E -A14 '^(error|warning)' | head -80; l=${PIPESTATUS[0]}
+          echo "EXITS bad=$bad clippy=$l"; [ "$bad$l" = 00 ]
+  eden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm --filter web build
+      - run: pnpm build:viewer
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+      - name: Build the engine's programs
+        working-directory: v2
+        run: |
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && npx vite build --logLevel warn)
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Eat it up
+        run: |
+          export HOME="$RUNNER_TEMP/home" SOULS_HOME="$RUNNER_TEMP/home/.souls"; mkdir -p "$HOME"
+          timeout 1500 node .github/gone-run.mjs "$RUNNER_TEMP/g" 2>&1 | cut -c1-2600
