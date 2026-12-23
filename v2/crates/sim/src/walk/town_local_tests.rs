@@ -3126,8 +3126,8 @@ fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     }
 }
 
-/// #9584: a floor whose room is taken off while a neighbour's crate stands where one of its treads would lie: that
-/// tread comes once the crate is gone, which the floor is asked about though it had no treads when it was last read.
+/// #9584: a floor whose room is taken off while something stands along each of its edges reads as it did, with no
+/// treads. Once a neighbour's crate at one edge is gone, an edit of that neighbour alone, the tread there comes.
 #[test]
 fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone() {
     let w = testworld::generate(1, 0).expect("the test world");
@@ -3149,14 +3149,39 @@ fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone()
     let (floor, room, crate_) = (new_id(&t, 201), new_id(&t, 202), new_id(&t, 400));
     let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 1990));
     apply(&mut t, &p);
+    // A wall on the ground along each other edge, 50 mm off it.
+    let walls = [
+        (0, -2150, 2000, 100),
+        (0, 2150, 2000, 100),
+        (-2150, 0, 100, 2000),
+    ];
+    let made = walls
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, z, hx, hz))| Change::Create {
+            node: new_id(&t, 410 + i as u64),
+            kind: box_kind(&t),
+            pose: on_ground(&t, Vec3::new(at.x + x * 1000, 0, at.z + z * 1000)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, hx, hz, 0, 0, 2000, 1, 0])]),
+            )]),
+        });
+    let p = part(&t, made.collect());
+    apply(&mut t, &p);
     let p = room_change(&t, room, floor, true);
     apply(&mut t, &p);
     let kept_off = treads(&t, floor, 300_000);
+    assert!(
+        kept_off.is_empty(),
+        "no edge has room for one: {kept_off:?}"
+    );
     let mut w = whole_of(&t);
     let set = differences(&mut t, &mut w, 40);
     let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
     apply(&mut t, &p);
-    assert_ne!(treads(&t, floor, 300_000), kept_off, "the tread comes");
+    assert_eq!(treads(&t, floor, 300_000).len(), 1, "the tread comes");
     let mut w = whole_of(&t);
     let gone = differences(&mut t, &mut w, 40);
     assert!(

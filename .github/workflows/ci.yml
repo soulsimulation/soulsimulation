@@ -21,10 +21,24 @@ jobs:
         run: |
           set -o pipefail
           cd v2
-          for e in mine main; do
+          for e in mine main asked; do
             if [ $e = main ]; then
               sed -i 's/beside.only = bared || /beside.only = /; s/let bared = /let _bared = /' crates/sim/src/walk/town.rs
               git diff --stat -- crates/sim/src/walk/town.rs; ! git diff --quiet -- crates/sim/src/walk/town.rs
+            fi
+            if [ $e = asked ]; then
+              git checkout -q -- crates/sim/src/walk/town.rs
+              # the issue's suggestion: a changed thing with no kept plan that has such a floor now is read again
+              sed -i 's/beside.only = bared || basis.index.seen_beside(base, &beside);/beside.only = basis.index.trial_asked(base, \&beside, \&kids); let _ = bared;/' crates/sim/src/walk/town.rs
+              python3 - <<'P'
+          p='crates/sim/src/ground/open.rs'; s=open(p).read(); a='    pub fn seen_beside('; assert s.count(a)==1
+          s=s.replace(a,'''    pub fn trial_asked(&self, after: &Tree, beside: &Beside, kids: &BTreeSet<Id>) -> bool {
+                  let gh = after.handle(self.ground).unwrap();
+                  self.seen_beside(after, beside) || kids.iter().any(|k| self.parts.get(k).is_some_and(|p| p.about.is_none() && beside.part(after, gh, *k, self.terrain.as_deref()).is_none_or(|now| !now.reads_as(p))))
+              }
+          '''+a); open(p,'w').write(s)
+          P
+              git diff --stat -- crates
             fi
             cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
             cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
@@ -34,8 +48,11 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          cd v2/crates/sim; /tmp/bin-main last_room_taken_off kept_off_by_a_crate --nocapture --test-threads=1 > /tmp/r.txt 2>&1 && echo "PASSED ON MAIN"
-          grep -aE '^a room|^test |panicked|left:|right:' -A3 /tmp/r.txt | cut -c1-900 | head -60; true
+          cd v2/crates/sim
+          for e in main asked; do for t in last_room_taken_off kept_off_by_a_crate; do
+            echo "== $e $t"; /tmp/bin-$e $t --nocapture --test-threads=1 > /tmp/r.txt 2>&1 && echo "PASSED with $e"
+            grep -aE '^a room|panicked|left:|right:' -A3 /tmp/r.txt | cut -c1-500 | head -24
+          done; done; true
       - name: With the change, the two new tests, then every local town test
         if: ${{ !cancelled() }}
         shell: bash
