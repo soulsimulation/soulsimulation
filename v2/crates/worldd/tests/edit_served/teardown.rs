@@ -686,10 +686,13 @@ impl Bay {
     fn frames_down(&mut self, crews: [Id; 2]) {
         for (f, (c, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
             let z = FRAME_Z[f];
-            self.walk(
-                &[(a, Bay::at(LOWER_SIDE, z)), (b, Bay::at(-LOWER_SIDE, z))],
-                "a frame's lifter and footer beside its base",
-            );
+            // They change sides one after the other (#9470): one alone holds the frame while the other goes round it.
+            for (k, x) in [(a, LOWER_SIDE), (b, -LOWER_SIDE)] {
+                self.walk(
+                    &[(k, Bay::at(x, z))],
+                    "a frame's lifter, then its footer, beside its base",
+                );
+            }
             // Laid away from the bay (parameter 3, a direction on the plan): toward the bay its top would come down
             // across the frame still standing (`raise.way-blocked`).
             let out = if f == 0 { -1_000_000 } else { 1_000_000 };
@@ -1178,6 +1181,7 @@ fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
 fn teardown_6_each_frame_is_lowered_by_its_holders_and_laid_down() {
     let (mut k, crews) = Bay::down_to("td6", 6);
     k.frames_down(crews.unwrap());
+    holders_were_there(&k.w);
 }
 
 /// Stage 7: everything lies on its pile: each part on the ground within 1 m of where it lay or stood before the build
@@ -2610,6 +2614,7 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         );
         assert_eq!(crews_on(&k.w, part).0, 0, "{} held by nobody", show(part));
     }
+    holders_were_there(&k.w);
 }
 
 /// The last member retires during the diagnostic unseat of j3.

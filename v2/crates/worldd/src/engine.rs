@@ -68,6 +68,7 @@ mod carry_room;
 mod contact;
 mod fit_return;
 mod fit_room;
+mod holder_there;
 mod holding_stance;
 mod lift_room;
 mod lowering;
@@ -1120,6 +1121,9 @@ pub struct Engine {
     interrupted_landings: Vec<(Id, Id, Refusal)>,
     /// #9110: the bodies whose own walks ended since the last tick's holds were taken ([`Engine::walk_ends_hold`]).
     walk_ends: Vec<Id>,
+    /// #9470: the bodies whose hold ended as they walked off their part, until that walk ends
+    /// ([`Engine::holders_there`]).
+    let_go: BTreeSet<Id>,
     /// Each crew's lift prepared and waiting for its commit through the walkers' maps (#7128): the carry it starts
     /// and the intent and Soul that asked. The lift is written, and the carry begins, only with its map.
     carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
@@ -3901,6 +3905,7 @@ impl Engine {
             answered: Vec::new(),
             interrupted_landings: Vec::new(),
             walk_ends: Vec::new(),
+            let_go: BTreeSet::new(),
             carry_commits: BTreeMap::new(),
             carry_landings: BTreeMap::new(),
             landings_unmapped: BTreeSet::new(),
@@ -10884,6 +10889,7 @@ impl Engine {
                 hands,
             });
         }
+        let holders: Vec<Id> = h.holds.iter().map(|k| k.body).collect();
         for (body, ground, at, full) in stand_at {
             self.activities.next = tree.next();
             self.activities.hold_out_of_reach(
@@ -10892,6 +10898,7 @@ impl Engine {
                 part,
                 body,
                 (ground, at, full),
+                &holders,
                 by,
             )?;
         }
@@ -10904,6 +10911,7 @@ impl Engine {
 
     /// `body`'s own walk ended (#9110): noted, for the holds taken once this tick ([`Engine::walk_ends_hold`]).
     pub fn walk_ended(&mut self, body: Id) {
+        self.let_go.remove(&body);
         if !self.walk_ends.contains(&body) {
             self.walk_ends.push(body);
         }

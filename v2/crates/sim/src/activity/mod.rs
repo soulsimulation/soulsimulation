@@ -2227,6 +2227,7 @@ impl Activities {
     /// grip's reach of its end. `souls:hold-out-of-reach`, `{1: activity, 2: part, 3: body, 4: ground, 5: [x, y, z]}`:
     /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
     /// `full`: its hands are full too (`6: souls:hands-full`), so it frees them first: a hold is taken with both hands.
+    /// `holders`: who does hold the part with this crew now (`7: [bodies]`, left out when nobody does; #9470).
     /// Said at the crew's node to its audience.
     pub fn hold_out_of_reach(
         &mut self,
@@ -2235,6 +2236,7 @@ impl Activities {
         part: Id,
         body: Id,
         (ground, at, full): (Id, Vec3, bool),
+        holders: &[Id],
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self
@@ -2261,6 +2263,10 @@ impl Activities {
         ]);
         if full {
             fields.insert(6, Value::Text(name("souls:hands-full")));
+        }
+        if !holders.is_empty() {
+            let who = holders.iter().map(|b| b.to_value()).collect();
+            fields.insert(7, Value::Array(who));
         }
         self.emit(
             tree,

@@ -623,6 +623,14 @@ fn thing_slots(
 }
 
 fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
+    served_copy_by(w, &mut |_, _| {})
+}
+
+/// [`served_copy`], `each` told every part of the log before it is applied, with the world as it was until then.
+fn served_copy_by(
+    w: &Seeded,
+    each: &mut dyn FnMut(&replica::apply::Replica, &replica::effects::Part),
+) -> (replica::apply::Replica, replica::tree::Rules) {
     let mut rules = replica::tree::Rules::default();
     let text = std::fs::read_to_string(w.dir.join("world.kinds")).unwrap();
     for line in text.lines() {
@@ -755,11 +763,69 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
             continue;
         }
         let part = replica::effects::Part::read(&record).expect("a non-input log record is a part");
+        each(&copy, &part);
         if !part.effects.is_empty() {
             copy.apply(&part).unwrap();
         }
     }
     (copy, rules)
+}
+
+/// #9470: at the end of every tick of the world's log, each body the holds of a part standing in its place name is
+/// within a grip's reach of that part.
+fn holders_were_there(w: &Seeded) {
+    use sim::activity::carry::{GRIP_REACH, grips};
+    let mut crews = std::collections::BTreeSet::new();
+    let mut feet: BTreeMap<Id, replica::pose::Pose> = BTreeMap::new();
+    let (mut tick, mut looked, mut wrong) = (0, 0, Vec::new());
+    served_copy_by(w, &mut |copy, part| {
+        if let Some(Value::Uint(n)) = part.rest.get(&answers::TICK)
+            && *n != tick
+        {
+            let t = copy.tree();
+            for crew in &crews {
+                let Some(h) = worldd::engine::holds_on(t, *crew).filter(|h| {
+                    let on = t.handle(h.load).and_then(|n| t.node(n));
+                    h.phase == grips::HELD
+                        && on.is_some_and(|n| n.slot().is_some() && n.parent() != Some(*crew))
+                }) else {
+                    continue;
+                };
+                for (k, at) in h.holds.iter().filter_map(|k| Some((k, feet.get(&k.body)?))) {
+                    if at.frame.slot.is_some() {
+                        continue;
+                    }
+                    let (part, on) = (t.handle(h.load).unwrap(), t.handle(at.frame.node).unwrap());
+                    let x = sim::ground::scene::xform_to(t, part, on).unwrap();
+                    looked += 1;
+                    for hand in k.hands {
+                        let p = x.point(hand).unwrap();
+                        let (dx, dz) = (p.x - at.position.x, p.z - at.position.z);
+                        let off = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
+                        if off > i128::from(GRIP_REACH) {
+                            wrong.push(format!(
+                                "tick {tick}: {:?} is {off} um from {:?}, which it holds",
+                                k.body, h.load
+                            ));
+                        }
+                    }
+                }
+            }
+            tick = *n;
+        }
+        for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if e.name.as_str() == grips::GRIPS {
+                crews.insert(replica::effects::read_id(&e.fields[&1]).unwrap());
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            let read = rows.iter().filter_map(worldd::bodies::read_row);
+            feet.extend(read.map(|(b, pose, _)| (b, pose)));
+        }
+    });
+    println!("holders: {looked} looks at a holder of a standing part");
+    assert!(looked > 0, "SETUP: somebody held a standing part");
+    assert!(wrong.is_empty(), "{} times: {:?}", wrong.len(), &wrong[..wrong.len().min(6)]);
 }
 
 fn committed_town(

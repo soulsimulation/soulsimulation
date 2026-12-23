@@ -122,6 +122,15 @@ rule is the carry's: a side's leave with the load's crew left closes up, its ord
 (`souls:partner-left`, `souls:carriers-apart`, `souls:carry-blocked`) stops the front's walk with that reason and
 cancels the walkers' orders, so the whole group stops with one reason. A restart sets the load down (C3) and cancels the
 orders.
+**Holding a part in its place (#9470).** A crew's holds on a standing part name who is at it, and only those count for
+what stands while held. A holder's legs are its own: one that walks out of a grip's reach stays a member of its crew and
+holds nothing from its first step (`souls:carry-grips` names who still does). Its hold is taken again when its walk ends
+in reach; ended anywhere else, however it ended, it is told so (`souls:hold-out-of-reach`: where to stand, and in field
+7 who holds the part now). Where the part stands only by it, the walk is refused `in-a-crew` and it does not move: the
+refusal names who else is in the crew, how far off, and what it can do (wait until that one is back in reach, have
+another Soul join, or `activity:leave`). So is an order that gives its legs to another (`souls:follow`, `souls:queue`),
+and an act whose place is known only as it starts is stopped there by the same name. A step that keeps its hands on the
+part is taken.
 **On a building's floor (#8784).** A crew's node is a child of the open ground and never changes parent; a carry
 offered at a floor is opened there. The carry works in the frame of the floor its carriers stand on (its sweep, its
 steps, the boxes it meets read from that floor's own surface, its set-down onto that floor); its node's samples are
