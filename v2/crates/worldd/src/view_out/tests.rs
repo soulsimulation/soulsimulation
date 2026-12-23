@@ -4910,13 +4910,12 @@ fn ends_log(h: &Header) -> Vec<(&'static str, Vec<Effect>, bool, Option<(Id, boo
         w3e_effect(seq, node, audience, Body::Transfer(t))
     };
     let l = |i: u8| n(0x50 + i);
+    // Beside a change of its own entry: an entry that links to a thing in a closed container is left out whole.
     let to = |seq: u64, i: u8, end: Id| {
-        let made = link(l(i), [carrier, end], End::First);
-        vec![changes(
-            seq,
-            carrier,
-            vec![made, set(carrier, 1, Value::Uint(seq))],
-        )]
+        vec![
+            changes(seq, carrier, vec![link(l(i), [carrier, end], End::First)]),
+            changes(seq + 1, carrier, vec![set(carrier, 1, Value::Uint(seq))]),
+        ]
     };
     vec![
         (
@@ -4959,29 +4958,39 @@ fn ends_log(h: &Header) -> Vec<(&'static str, Vec<Effect>, bool, Option<(Id, boo
             false,
             Some((l(2), false)),
         ),
-        ("an end nobody may see", to(9, 3, unseen), false, Some((l(3), false))),
+        (
+            "an end nobody may see",
+            to(9, 3, unseen),
+            false,
+            Some((l(3), false)),
+        ),
         (
             "an end in a closed container",
-            to(10, 4, shut),
+            to(11, 4, shut),
             false,
             Some((l(4), false)),
         ),
         (
             "two of them set off",
             vec![
-                leave(11, unseen, Audience::Of(unseen), n(0x60)),
-                leave(12, seen, everyone, n(0x61)),
+                leave(13, unseen, Audience::Of(unseen), n(0x60)),
+                leave(14, seen, everyone, n(0x61)),
             ],
             true,
             None,
         ),
         (
             "an end in flight nobody may see",
-            to(13, 5, unseen),
+            to(15, 5, unseen),
             true,
             Some((l(5), false)),
         ),
-        ("an end in flight", to(14, 6, seen), true, Some((l(6), true))),
+        (
+            "an end in flight",
+            to(17, 6, seen),
+            true,
+            Some((l(6), true)),
+        ),
     ]
 }
 
