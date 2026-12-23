@@ -39,6 +39,7 @@ echo "damaged: log.text/$FILE at byte $BYTE of $(stat -c %s "$AT/log.text/$FILE"
 AGAIN="words that were erased or hidden would be read again"
 [ -n "$COPY" ] || [ "$FILE" = text ] || die "never without a copy for the list: $AGAIN"
 [ -z "$COPY" ] || [ -x "$OPS" ] || die "no ops program here: cargo build --release -p ops, or --ops <path>"
+[ "${SOULS_OPS_DRY:-}" != 1 ] || { echo "would stop the world, read the backup's copy, join the two and start it"; exit 0; }
 
 # Root's alone, for it holds people's words; beside the worlds, so the last step is a rename.
 MEND=$(mktemp -d "${WORLDS_ROOT%/worlds}/words-mend.XXXXXX")
