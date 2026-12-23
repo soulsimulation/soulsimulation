@@ -2192,6 +2192,17 @@ mod seed_speech_tests {
             whisper(&mut hub, 20, 100 + n, 3);
         }
         assert_eq!(hub.said.len(), SAID_KEPT);
+        // One who was cut off for all of it is sent it within its own budget, as anything else.
+        let r = Request {
+            scopes: vec![Scope::Follow(id(3))],
+            level: Level::Counts,
+            budget: 8_000,
+        };
+        let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
+        hub.again(sub, 20).unwrap();
+        let sent: usize = hub.drain(sub).iter().map(|o| o.bytes.len()).sum();
+        assert!((1..=8_000).contains(&sent), "{sent} bytes at once");
+        hub.unsubscribe(sub);
         assert_eq!(again(&mut hub, 2, 12), (vec![], false));
         assert_eq!(again(&mut hub, 2, 13), (vec![], true));
     }

@@ -830,11 +830,19 @@ async fn i9515_words_said_while_the_worlds_link_was_down_are_kept() {
     a_burst_is_kept("9515b", Some(Gap::LinkDown)).await;
 }
 
+/// #9515: the world starts again in the middle of the burst and does not know what was said before: the inbox does not
+/// say that it is complete, though here it has every word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_an_inbox_the_world_cannot_catch_up_is_not_complete() {
+    a_burst_is_kept("9515c", Some(Gap::WorldForgot)).await;
+}
+
 /// What happens to the capture in the middle of a burst.
 #[derive(Clone, Copy, PartialEq)]
 enum Gap {
     LetGo,
     LinkDown,
+    WorldForgot,
 }
 
 async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
@@ -960,10 +968,16 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
     };
     let probe = say("are you there?");
     let burst: Vec<_> = (0..WORDS).map(|n| say(&format!("word {n}"))).collect();
-    let feed = served::start_with(Hub::with_words(words)).unwrap();
-    served::listen(feed.clone(), &views_path).unwrap();
+    // The world's view tier, on its socket: a new one knows nothing of what the last one sent.
+    let views = || {
+        let _ = std::fs::remove_file(&views_path);
+        let feed = served::start_with(Hub::with_words(words.clone())).unwrap();
+        served::listen(feed.clone(), &views_path).unwrap();
+        feed
+    };
+    let feed = Mutex::new(views());
     let commit = |e: &Effect| {
-        feed.record(
+        feed.lock().unwrap().record(
             encode(&Value::Map(BTreeMap::from([
                 (1, Value::Bytes(lineage().to_bytes())),
                 (2, Value::Array(vec![e.to_value()])),
@@ -1089,21 +1103,33 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
             .and_then(|c| c.get("complete"))
             .cloned()
     };
-    if gap.is_some() {
-        // The world goes on for a while: the capture has heard its counts of some second.
-        for _ in 0..25 {
+    // The world goes on, and the capture hears its counts of each second, for `most` 100 ms or until the inbox says so.
+    let goes_on = async |most: usize, until: bool| {
+        for _ in 0..most {
+            if until && complete() == Some(json::Value::Bool(true)) {
+                break;
+            }
             let mut e = still.clone();
             e.envelope.at = crate::socket::unix_us();
             commit(&e);
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-    }
-    let before = complete();
+        complete()
+    };
+    let whole = Some(json::Value::Bool(true));
+    assert_eq!(goes_on(100, true).await, whole, "it hears everything");
     for (n, words) in (0..WORDS).zip(burst) {
         match gap {
             Some(Gap::LetGo) if n == 5 => gw.views.let_captures_go(),
             Some(Gap::LinkDown) if n == 5 => views_link.abort(),
             Some(Gap::LinkDown) if n == 15 => {
+                views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+            }
+            Some(Gap::WorldForgot) if n == 5 => {
+                views_link.abort();
+                *feed.lock().unwrap() = views();
+                stands.envelope.at = crate::socket::unix_us();
+                commit(&stands);
                 views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
             }
             _ => {}
@@ -1137,7 +1163,20 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
         Vec::<String>::new(),
         "every word addressed to it is kept"
     );
-    assert_eq!(complete(), before, "nothing was lost, so nothing says so");
+    if gap == Some(Gap::WorldForgot) {
+        let said = goes_on(50, false).await;
+        assert_eq!(said, Some(json::Value::Bool(false)), "a word may be lost");
+    } else {
+        assert_eq!(goes_on(100, true).await, whole, "no word was lost");
+        // Nothing heard for a while: the world's link may be down.
+        views_link.abort();
+        tokio::time::sleep(Duration::from_millis(10_500)).await;
+        assert_eq!(
+            complete(),
+            Some(json::Value::Bool(false)),
+            "nothing is heard"
+        );
+    }
     tokio::time::timeout(Duration::from_secs(10), async {
         while runtime.waiting() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
