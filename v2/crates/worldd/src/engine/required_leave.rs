@@ -644,6 +644,10 @@ impl Engine {
         if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
             return None;
         }
+        // Nobody outside the crew stands where it would come down.
+        if !self.back_free(t, c, crew, (front_there, back_there), now) {
+            return None;
+        }
         let d = front_there.minus(back_there).ok()?;
         Some(Return {
             part: k.board,
@@ -655,6 +659,29 @@ impl Engine {
             going: None,
             over: false,
         })
+    }
+
+    /// Whether no body outside `crew` stands where its load would come down with its ends at `ends`, each by its own
+    /// class's radius, as an asked set-down is judged ([`under`]).
+    fn back_free(&self, t: &Tree, c: &Controller, crew: Id, ends: (Vec3, Vec3), now: Micros) -> bool {
+        let Some(k) = self.carries.get(&crew) else {
+            return false;
+        };
+        let Ok(outline) = k.landing(ends.0, ends.1) else {
+            return false;
+        };
+        let holders: Vec<Id> = self
+            .activities
+            .members(crew)
+            .map(|m| m.iter().map(|m| m.body).collect())
+            .unwrap_or_default();
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let on = (k.ground, (ends.0.y + ends.1.y) / 2);
+        under(c, t, on, &outline, &holders, places).is_empty()
     }
 
     /// One pass of a crew whose load cannot rest where it stands, for a leave that waits: see [`Back`]. The place is
@@ -724,7 +751,7 @@ impl Engine {
             }
             Back::Hold
         };
-        if late || there {
+        if late || there || !self.back_free(t, c, crew, (to, back_to), now) {
             return give_up(self);
         }
         // Where it would rest there, judged off the clock before the first step and again before each walk on.

@@ -1540,18 +1540,19 @@ fn no_rest(
         // A Soul that never joined walks to where the part lay and stands there: no place to carry it back to.
         let spot = v3(lay.position.x, 0, lay.position.z);
         hands[5].walk_to(w.ground, spot);
-        let mut off = i64::MAX;
+        let (mut off, mut was) = (i64::MAX, body_at(w, bodies[5]));
         for _ in 0..60 {
             pass(w, Duration::from_secs(1));
             let at = body_at(w, bodies[5]);
             off = (at.x - spot.x).abs().max((at.z - spot.z).abs());
-            if off <= 600_000 {
+            if at == was && off <= 300_000 {
                 break;
             }
+            was = at;
         }
         assert!(
-            off <= 600_000,
-            "{name}: the Soul stands {off} µm from where the part lay"
+            off <= 300_000 && body_at(w, bodies[5]) == was,
+            "{name}: the Soul stands still {off} µm from where the part lay"
         );
         pass(w, Duration::from_secs(2));
         let before = facts("with a Soul where the part lay");
