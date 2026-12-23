@@ -228,6 +228,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    was killed, the next puts everything back from that list, says so, starts what that run had stopped, and does the
    placement again. Until then new worlds stay paused, and a check says so with the command that ends it (`warn:
    release.placement-paused`). No run ends well, "already done" too, before the directory answers.
+   `move`, `placement run`, `rollback` and a reseed hold `/var/lib/souls/worlds/release.lock` from first to last (`flock`,
+   let go when the run ends or dies): a command that works on a world asks `flock -n -s <the file> true` first (it exits
+   1 while a release runs) and looks for `.placement.renaming` (a run that died in the pause); a second release is
+   refused (`release.running`).
    **No template is replaced before every world can do without it** (#9562): a restore needs a world's support
    ([restore](runbook/restore.md), step 5), and one whose support is not in the bucket needs the template it was made
    from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and

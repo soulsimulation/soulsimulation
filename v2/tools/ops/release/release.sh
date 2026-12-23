@@ -2067,8 +2067,21 @@ remote() {
   fi
 }
 
+# alone <command> [args]: a command that changes the worlds or New world holds $WORLDS_ROOT/release.lock from its first
+# line to its last, so nothing else on the machine (an operator's archive) works on a world meanwhile: it asks
+# `flock -n -s <the file> true`, which exits 1 while a release holds it. The lock is the operating system's, so a run
+# that dies lets it go; what such a run left half done is $RENAMING's to say. A second release is refused.
+alone() {
+  case "$1 ${3:-}" in "move "* | "rollback "* | "placement run" | "reseed run" | "reseed-undo run") ;; *) return 0 ;; esac
+  command -v flock > /dev/null || return 0
+  mkdir -p "$WORLDS_ROOT"
+  exec 9>> "$WORLDS_ROOT/release.lock"
+  flock -n 9 || refuse "release.running: another release, or an operator's work on a world, holds release.lock: nothing changed"
+}
+
 main() {
   local cmd=${1:-}
+  alone "$@"
   shift || true
   case $cmd in
     checks | bundle | stage | verify | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
