@@ -79,114 +79,211 @@ index fb91d70b3a..6d574c8767 100644
 +    pub(crate) static TRIAL: Cell<bool> = const { Cell::new(false) };
 +}
 diff --git a/v2/crates/sim/src/walk/town_local_tests.rs b/v2/crates/sim/src/walk/town_local_tests.rs
-index 167263728a..a0ec0b7d79 100644
+index 167263728a..a92f333ad2 100644
 --- a/v2/crates/sim/src/walk/town_local_tests.rs
 +++ b/v2/crates/sim/src/walk/town_local_tests.rs
-@@ -4317,3 +4317,107 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
+@@ -4317,3 +4317,120 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
      run.controller.glide(body_id, glide(goal)).unwrap();
      t.check_landings(&blocked[0], &run.controller).unwrap();
  }
 +
-+/// Trial only (#8061): 1.9 m bodies walk from round the campus quad toward the barn's ladder by the walk's own aims
-+/// ([`View::corner`]) and the mover's own steps; where either is refused, the limit that refused it. Then the same with
-+/// the straight look reading that refusal as "not clear", and a 1.75 m body's way for the measure.
++/// Trial only (#8061): bodies walk from many places toward the barn's ladder by the walk's own aims ([`View::corner`])
++/// and the mover's own steps; where either is refused, the limit that refused it.
 +#[test]
 +#[ignore = "trial"]
 +fn trial_8061_what_shuts_the_line() {
-+    use replica::kinds::sizes::Build;
 +    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
 +    let ladder = import_eden::load(&text).unwrap().nodes["e_4f1db926"];
 +    let mut t = town_of(&text);
-+    let (ground, who) = (t.ground, new_id(&t, 8061));
++    let who = new_id(&t, 8061);
 +    let (floor, foot, _) = t
 +        .view()
 +        .on_floor(ladder, Vec3::new(0, 0, 650_000))
 +        .expect("the ladder's foot on a floor");
-+    let shut = || crate::ground::SHUT.with(|s| s.borrow().clone());
-+    // Round the fountain where Souls are born, and the way a Soul goes from there toward it before it is told to climb.
-+    let ring = (0..24).map(|k| {
-+        let a = f64::from(k) * std::f64::consts::TAU / 24.0;
-+        let r = if k % 2 == 0 { 3.2 } else { 4.2 };
-+        Vec3::new(
-+            ((-12.0 + r * a.cos()) * 1e6) as i64,
-+            0,
-+            ((-97.0 + r * a.sin()) * 1e6) as i64,
-+        )
-+    });
-+    for at in ring {
-+        for (what, height, trial) in [
-+            ("as it is", 1_900, false),
-+            ("straight look mended", 1_900, true),
-+            ("a 1.75 m body", 1_750, false),
-+        ] {
-+            super::TRIAL.with(|t| t.set(trial));
-+            let build = Build {
-+                height_mm: height,
-+                ..Build::STANDARD
-+            };
-+            let frame = Frame {
-+                node: ground,
-+                slot: None,
-+            };
-+            let mut body = match t.surfaces[&ground].place_built(who, frame, at, Quat::IDENTITY, build) {
-+                Ok(b) => b,
-+                Err(e) => {
-+                    println!("from {:?} mm: {}", [at.x / 1000, at.z / 1000], e.name);
-+                    break;
-+                }
-+            };
-+            let legs = match t.plan(&body, floor, foot) {
-+                Ok(l) => l,
-+                Err(e) => {
-+                    println!("from {:?} mm, {what}: no plan: {} {} | {}", [at.x / 1000, at.z / 1000], e.name, e.detail, shut());
++    let grid = |x: std::ops::Range<i64>, z: std::ops::Range<i64>, by: i64| {
++        let zs: Vec<i64> = z.step_by(by as usize).collect();
++        x.step_by(by as usize)
++            .flat_map(|x| zs.iter().map(move |&z| [x, z]).collect::<Vec<_>>())
++            .collect::<Vec<_>>()
++    };
++    for (what, places) in [
++        ("the first reading's place", vec![[-12_000, -100_000]]),
++        ("round where the look was refused", grid(500..6_600, -83_000..-77_000, 500)),
++        ("the old wood", grid(16_000..31_000, -50_000..-32_000, 1_000)),
++        ("all over", grid(-100_000..101_000, -140_000..41_000, 7_000)),
++    ] {
++        for trial in [false, true] {
++            let (mut n, mut there) = (0, 0);
++            let mut ends: std::collections::BTreeMap<String, Vec<[i64; 2]>> = Default::default();
++            for &[x, z] in &places {
++                let at = Vec3::new(x * 1000, 0, z * 1000);
++                let Some((end, p, refused)) = go_8061(&mut t, who, at, (floor, foot), trial) else {
 +                    continue;
-+                }
-+            };
-+            let to = legs[0].to;
-+            let (mut ticks, mut still, mut end) = (0, 0, String::from("not there in 5 min"));
-+            let mut refused = 0;
-+            while ticks < 6_000 {
-+                ticks += 1;
-+                let p = [body.pose.position.x, body.pose.position.z];
-+                let v = t.view();
-+                let aim = match v.corner(&body, to) {
-+                    Ok(a) => a,
-+                    Err(e) => {
-+                        end = format!("THE AIM is refused {} {} | {}", e.name, e.detail, shut());
-+                        break;
-+                    }
 +                };
-+                let (dx, dz) = (aim[0] - p[0], aim[1] - p[1]);
-+                let d = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
-+                if d == 0 && dist2_xz(p, [to.x, to.z]) == 0 {
-+                    end = String::from("at the barn's door");
-+                    break;
-+                }
-+                let v2 = d.min(70_000);
-+                let step = if d == 0 { [0, 0] } else { [dx * v2 / d * 20, dz * v2 / d * 20] };
-+                match Controller::probe(&v.surfaces()[&ground], &body, walk(step), 50_000, 0) {
-+                    Ok(b) => body = b,
-+                    Err(e) => {
-+                        refused += 1;
-+                        if refused == 1 {
-+                            println!("    a STEP is refused at {:?} mm: {} | {}", [p[0] / 1000, p[1] / 1000], e.name, shut());
-+                        }
-+                    }
-+                }
-+                let q = [body.pose.position.x, body.pose.position.z];
-+                still = if dist2_xz(q, p) < 1_000_000 { still + 1 } else { 0 };
-+                if still > 200 {
-+                    end = String::from("STUCK for 10 s");
-+                    break;
++                n += 1;
++                there += i32::from(end == "there" && refused == 0);
++                if end != "there" || refused > 0 {
++                    ends.entry(format!("{end}, at {p:?} mm, {refused} steps refused"))
++                        .or_default()
++                        .push([x, z]);
 +                }
 +            }
-+            let p = [body.pose.position.x / 1000, body.pose.position.z / 1000];
-+            println!(
-+                "from {:?} mm, {what}: {} s, at {p:?} mm, {refused} steps refused: {end}",
-+                [at.x / 1000, at.z / 1000],
-+                ticks / 20
-+            );
++            println!("{what}, straight look {}: {there} of {n} there, no step refused", if trial { "MENDED" } else { "as it is" });
++            for (end, from) in ends.iter().take(60) {
++                println!("    {} from {:?}: {end}", from.len(), &from[..from.len().min(6)]);
++            }
 +        }
 +    }
 +    super::TRIAL.with(|t| t.set(false));
++}
++
++fn go_8061(
++    t: &mut Town,
++    who: Id,
++    at: Vec3,
++    (floor, foot): (Id, Vec3),
++    trial: bool,
++) -> Option<(String, [i64; 2], i32)> {
++    let shut = || crate::ground::SHUT.with(|s| s.borrow().clone());
++    super::TRIAL.with(|t| t.set(trial));
++    let ground = t.ground;
++    let build = replica::kinds::sizes::Build {
++        height_mm: 1_900,
++        ..replica::kinds::sizes::Build::STANDARD
++    };
++    let frame = Frame {
++        node: ground,
++        slot: None,
++    };
++    let mut body = t.surfaces[&ground]
++        .place_built(who, frame, at, Quat::IDENTITY, build)
++        .ok()?;
++    let here = |b: &Body| [b.pose.position.x / 1000, b.pose.position.z / 1000];
++    let legs = match t.plan(&body, floor, foot) {
++        Ok(l) => l,
++        Err(e) => return Some((format!("no plan: {} {}", e.name, e.detail), here(&body), 0)),
++    };
++    let to = legs[0].to;
++    let (mut still, mut refused, mut by) = (0, 0, String::new());
++    for _ in 0..8_000 {
++        let p = [body.pose.position.x, body.pose.position.z];
++        let v = t.view();
++        let aim = match v.corner(&body, to) {
++            Ok(a) => a,
++            Err(e) => {
++                return Some((format!("THE AIM refused {} {} by {}", e.name, e.detail, shut_by(&shut())), here(&body), refused));
++            }
++        };
++        let (dx, dz) = (aim[0] - p[0], aim[1] - p[1]);
++        let d = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
++        if d == 0 && dist2_xz(p, [to.x, to.z]) == 0 {
++            return Some((format!("there{by}"), here(&body), refused));
++        }
++        let v2 = d.min(70_000);
++        let step = if d == 0 { [0, 0] } else { [dx * v2 / d * 20, dz * v2 / d * 20] };
++        match Controller::probe(&v.surfaces()[&ground], &body, walk(step), 50_000, 0) {
++            Ok(b) => body = b,
++            Err(e) => {
++                if refused == 0 {
++                    by = format!(", a STEP refused {} at {:?} by {}", e.name, here(&body), shut_by(&shut()));
++                }
++                refused += 1;
++            }
++        }
++        let q = [body.pose.position.x, body.pose.position.z];
++        still = if dist2_xz(q, p) < 1_000_000 { still + 1 } else { 0 };
++        if still > 200 {
++            return Some((format!("STUCK{by}"), here(&body), refused));
++        }
++    }
++    Some((format!("not there in 400 s{by}"), here(&body), refused))
++}
++
++/// The limit alone, without the line.
++fn shut_by(s: &str) -> String {
++    s.split(" under ").nth(1).unwrap_or(s).to_owned()
++}
+diff --git a/v2/crates/worldd/tests/eden.rs b/v2/crates/worldd/tests/eden.rs
+index f1cb7737d9..91b8868382 100644
+--- a/v2/crates/worldd/tests/eden.rs
++++ b/v2/crates/worldd/tests/eden.rs
+@@ -10720,3 +10720,79 @@ fn i8061_a_tall_soul_climbs_the_barns_ladder_from_the_quad() {
+         "in the ladder's top place, on its holds: {frames:?}"
+     );
+ }
++
++/// Trial only (#8061): twelve Souls born round a place of one Eden, the last two of the standard height and the others
++/// 1.9 m, each told to climb the barn's ladder: half of them in the release look's order, a walk to the fountain first.
++#[test]
++#[ignore = "trial"]
++fn trial_8061_many() {
++    let facts = facts_path();
++    let text = std::fs::read_to_string(&facts).unwrap();
++    let im = import_eden::load(&text).expect("Eden loads");
++    let scope = im.nodes["world"].scope();
++    let ladder = im.nodes[facts_id(&text, "barn-ladder").as_str()];
++    let fountain = im.nodes[facts_id(&text, "campus-quad-fountain").as_str()];
++    for at in ["-12,-97", "2.5,-80.07"] {
++        let (served, dir, _) = {
++            let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
++            seed_and_serve(&facts, &format!("{root}/content/kinds"), &[], at, "t8061", &[])
++        };
++        let threads: Vec<_> = (0..12u64)
++            .map(|k| {
++                std::thread::sleep(Duration::from_millis(1500));
++                let mut soul = join(&dir, 2 + k, scope);
++                std::thread::spawn(move || {
++                    let height = if k >= 10 { "1.75 m" } else { "1.9 m" };
++                    soul.0
++                        .set_read_timeout(Some(Duration::from_secs(230)))
++                        .unwrap();
++                    if k < 10 {
++                        let look = BTreeMap::from([(1, Value::Bytes(br#"{"height":1.9}"#.to_vec()))]);
++                        soul.act("life:look", None, look).expect("the look");
++                    }
++                    let fountain_first = k % 2 == 0 && at.starts_with("-12");
++                    if fountain_first {
++                        soul.send("eden:walk", Some(fountain), BTreeMap::new(), 120_000_000);
++                        std::thread::sleep(Duration::from_secs(3));
++                    }
++                    let t0 = std::time::Instant::now();
++                    soul.send("eden:climb", Some(ladder), BTreeMap::new(), 200_000_000);
++                    if fountain_first {
++                        let walked = soul.answer_said("eden:walk");
++                        println!("SOUL {k} walk: {walked:?} {:.1} s", t0.elapsed().as_secs_f64());
++                    }
++                    let climbed = soul.answer_said("eden:climb");
++                    println!("SOUL {k} {height} fountain first {fountain_first}: {climbed:?} after {:.1} s", t0.elapsed().as_secs_f64());
++                })
++            })
++            .collect();
++        for t in threads {
++            println!("SOUL thread ended well: {}", t.join().is_ok());
++        }
++        std::thread::sleep(Duration::from_secs(1));
++        let bytes = std::fs::read(dir.join("log")).unwrap();
++        let mut ways: BTreeMap<Id, Vec<(Id, i64, i64)>> = BTreeMap::new();
++        for r in sim::log::recover(&bytes).unwrap().records {
++            if sim::recorder::is_input(&r) {
++                continue;
++            }
++            let Ok(Value::Map(m)) = decode(&r).map(|d| d.value) else {
++                continue;
++            };
++            if let Some(Value::Array(rows)) = m.get(&answers::BODIES) {
++                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
++                    ways.entry(id).or_default().push((
++                        pose.frame.node,
++                        pose.position.x / 1000,
++                        pose.position.z / 1000,
++                    ));
++                }
++            }
++        }
++        for (n, way) in ways.values().enumerate() {
++            println!("BODY {n} of {at}: from {:?} to {:?}", &way[0], &way[way.len() - 1]);
++        }
++        drop(served);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
 +}
