@@ -194,6 +194,8 @@ try {
       if (a.found) near1 = pick(a.found.map((x) => x.id).filter(Boolean)) ?? near1;
       if (a.ok === false) count(`${seat.label} refused ${a.code ?? 'no code'}`);
     });
+    // its own heap, beside its size: told, not judged (a collector's sawtooth)
+    loop(`${seat.label} figures`, 60_000, async () => { const a = await seat.cli('status'); appendFileSync(join(out, 'clients.jsonl'), `${JSON.stringify({ m: minute(), client: seat.label, pid: a.pid, heapMb: (a.heapBytes ?? 0) / 1048576, rssMb: (a.rssBytes ?? 0) / 1048576 })}\n`); });
     loop('owner messages', 180_000, () => directory('/v1/mailbox/put', { soul: String(seat.soul).replace(/^s_/, 'soul-'), text: `How is it at the ${pick(WORDS)}?`, test_person: seat.label }));
   }
   let visit = 0;
