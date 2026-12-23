@@ -523,7 +523,9 @@ export class TakePeople {
    *  moments on every frame, and each time the body's whole state was copied. */
   private readonly past=new WeakMap<Take,Map<string,ReturnType<typeof sampleOne>>>();
   private pastOne(take:Take,id:string,t:number):ReturnType<typeof sampleOne>{
-    const key=`${t}|${id}`;let kept=this.past.get(take);if(!kept)this.past.set(take,kept=new Map());
+    // #8116: by the moment as sampleTake reads it (a millionth of a tick): the same past moment, asked from the next window, came
+    // out a hair different and was read again, for every body at every window
+    const key=`${Math.round((t/take.dt)*1e6)}|${id}`;let kept=this.past.get(take);if(!kept)this.past.set(take,kept=new Map());
     if(!kept.has(key))kept.set(key,sampleOne(take,id,t));
     return kept.get(key);
   }

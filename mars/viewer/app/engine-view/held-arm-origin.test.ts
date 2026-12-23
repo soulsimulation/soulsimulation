@@ -49,3 +49,12 @@ test('#8116: long after the last change the answer is kept and not worked out ag
     assert.equal(samples,0,'twenty frames with nothing new read no past pose');
   }finally{r.dispose();}
 });
+test('#8116: a past pose read for one window is not read again for the next',()=>{
+  const seen=[held(0),held(300000,2),held(900000),held(1300000,3),held(1700000)],windows=[0,40,80,120].map(from=>take(seen,from)),p=new TakePeople(windows[1]);
+  const past=(p as unknown as {past:WeakMap<Take,Map<string,unknown>>}).past;
+  try{
+    p.setWaterHistory(windows.slice(0,2));p.show(1,9000);const first=past.get(windows[0])?.size??0;assert.ok(first>0,'the first window is read for the second');
+    for(const k of [2,3]){p.setTake(windows[k]);p.setWaterHistory(windows.slice(0,k+1));p.show(1,9000);}
+    assert.equal(past.get(windows[0])!.size,first,'its moments are the same ones');
+  }finally{p.dispose();}
+});
