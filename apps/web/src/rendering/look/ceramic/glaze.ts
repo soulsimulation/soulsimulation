@@ -3,6 +3,7 @@
  *  Worked out from the world position, the shape's own normal and its curvature, so it needs no texture coordinates and
  *  shows no triangles. The asset's colour says what hue is where; everything finer is made here. */
 import { insertShaderText } from '../material-hooks.ts';
+import { MEET } from '../groups/reflections.ts';
 import type { LookShader } from '../registry.ts';
 import { BROAD_M, FINE_M, FINE_SLOPE } from './maps.ts';
 
@@ -18,8 +19,11 @@ uniform vec4 uCeramicMore;
 uniform vec4 uCeramicFar;
 /** how much of it is night, the brightest the moon's and a lamp's image in the glaze get, and how much wider the moon's is */
 uniform vec4 uCeramicNight;
+/** what the glaze mirrors, times the light the body gets from it: the sky, the ground, the picture of the inside (0: there is none); how much it mirrors at the rim */
+uniform vec4 uCeramicMirror;
+uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
-varying vec3 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
+varying vec4 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
 vec2 ceramicSkin; vec4 ceramicGlint; float ceramicMade = 0.0;
 // roughness of a highlight whose normals spread by this much (radians, squared) within a pixel
 #define CERAMIC_WIDE( rough, spread ) pow( pow4( rough ) + min( 0.18, 0.5 * ( spread ) ), 0.25 )`;
@@ -54,10 +58,12 @@ const SURFACE = /* glsl */`{${PLACE}
 		cSpeck *= 1.0 - cGlare; cPit *= 1.0 - cGlare; cFine *= mix( 1.0, min( 1.0, 0.03 / max( 1e-4, length( cFine ) ) ), cGlare ); }
 #endif
 
-	// how thick the glaze lies: it leaves what stands out and gathers where limbs meet, and it ran a little by itself
-	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cHollow = saturate( - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x );
-	float cThick = saturate( 0.30 + 0.50 * cRun + 1.5 * cHollow - 0.5 * cOut );
-	float cStand = 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) - 0.34 * cRun + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
+	// how thick the glaze lies is the shape's doing: it leaves what stands out, gathers where limbs meet and against what holds the panes. The map only frays that
+	float cOut = max( vCeramicBend.x, 0.0 ), cRun = cSlow.x - 0.5, cSeal = vCeramicBend.w * ( 1.0 + 0.35 * cRun ), cHollow = saturate( - 1.1 * vCeramicBend.y - 0.7 * vCeramicBend.x + smoothstep( 0.55, 0.95, cSeal ) );
+	float cThick = saturate( 0.30 + 0.20 * cRun + 1.5 * cHollow - 0.5 * cOut );
+	float cStand = ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
+	// what gathered against a seal came from beside it: there the glaze is thin, and the clay warms it
+	cStand += 0.55 * smoothstep( 0.22, 0.42, cSeal ) * ( 1.0 - smoothstep( 0.48, 0.70, cSeal ) ) * ( 0.8 + 1.2 * ( cSlow.y - 0.5 ) );
 	float cThin = smoothstep( 0.40, 0.95, cStand ) * uCeramicWear.y;
 
 	// light goes down through the glaze and comes back up: longer where it is thick, and where it is looked at aslant
@@ -108,7 +114,9 @@ const SURFACE = /* glsl */`{${PLACE}
 	// a lamp is small and near: on every pinhole's wall it would be a spark of its own, so its glints follow the slow waves only, and know no pinholes
 	vec3 cCalm = cSlope + 0.2 * cSmall; cCalm -= dot( cCalm, cN ) * cN;
 	cCalm = normalize( ( viewMatrix * vec4( normalize( cN - cCalm ), 0.0 ) ).xyz );
-	normal = normalize( normal - ( viewMatrix * vec4( cSkin * mix( 0.7, 1.3, cRust ), 0.0 ) ).xyz );
+	// the slow waves are the glaze's own surface: the clay under it, which gives the colour its light and shade, hardly has them
+	vec3 cBody = 0.25 * cSlope + mix( 0.7, 1.3, cRust ) * cSmall + 0.7 * cJointSlope; cBody -= dot( cBody, cN ) * cN;
+	normal = normalize( normal - ( viewMatrix * vec4( cBody, 0.0 ) ).xyz );
 	// what is too fine for a pixel, or turns fast from one to the next, widens the highlight instead of sparkling in it
 	vec3 cTurnX = dFdx( clearcoatNormal ), cTurnY = dFdy( clearcoatNormal ), cCalmX = dFdx( cCalm ), cCalmY = dFdy( cCalm );
 	float cFolded = 0.0008 * ( 1.0 - cNear ) * pow2( uCeramicCoat.z );
@@ -137,15 +145,36 @@ if ( uCeramicNight.x > 0.0 ) {
 }
 #endif`;
 
+/* What the glaze mirrors. The body's light from the ground is dimmed, as nothing knows how much of the ground a place sees;
+ * a mirror looks at one spot of it, and that is as bright as it is drawn. A ray that goes into the space the shell stands
+ * around meets what is in there: the picture the round glass mirrors (#9596). */
+const MIRROR = /* glsl */`
+#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+{
+	vec3 cRay = transformDirectionByInverseViewMatrix( reflect( - geometryViewDir, geometryClearcoatNormal ), viewMatrix );
+	vec3 cSeen = clearcoatRadiance * mix( uCeramicMirror.x, uCeramicMirror.y, smoothstep( 0.0, 0.2, - cRay.y ) );
+	if ( uCeramicMirror.z * uMirrorMiddle.w > 0.0 ) {
+		vec3 cFrom = ( vEdenNightWorld - uMirrorMiddle.xyz ) / uMirrorSpan;
+		float cIn = max( smoothstep( - 0.1, 0.35, - dot( cRay, normalize( cFrom / uMirrorSpan + 1e-6 ) ) ), 1.0 - smoothstep( 0.5, 0.85, length( cFrom ) ) );
+		if ( cIn > 0.0 ) cSeen = mix( cSeen, textureLod( uCeramicInside, mirrorMeet( cRay ), roughnessToMip( material.clearcoatRoughness ) ).rgb * uCeramicMirror.z, cIn );
+	}
+	clearcoatRadiance = cSeen;
+}
+#endif`;
+
+/** A shape without the attribute, or with three numbers, reads 1 as the fourth: that is no nearness. */
 export function patchGlaze(shader: LookShader, common: string): boolean {
   if (!common.includes('varying vec3 vEdenNightWorld;')) return false; // the page's world position (WorldNightLights.installNightLighting)
-  return insertShaderText(shader, 'vertexShader', '#include <common>', 'attribute vec4 _curvature; attribute float _span; attribute vec4 _along;\nvarying vec3 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;')
-    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', 'vCeramicBend = _curvature.xyz; vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );')
+  return insertShaderText(shader, 'vertexShader', '#include <common>', 'attribute vec4 _curvature; attribute float _span; attribute vec4 _along;\nvarying vec4 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;')
+    && insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', 'vCeramicBend = vec4( _curvature.xyz, _curvature.w < 0.995 ? _curvature.w : 0.0 ); vCeramicSpan = _span; vCeramicAlong = vec4( _along.xyz, dot( _along.xyz, _along.xyz ) > 0.25 ? _along.w : 0.0 );')
     && insertShaderText(shader, 'fragmentShader', '#define STANDARD', '#define USE_CLEARCOAT')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', `${DECLARE}\n${MAPS}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', `${DECLARE}\n${MAPS}\n${MEET}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_maps>', MIRROR)
+    // the page's own surface noise (rendering/WorldLook.ts) is for rough things: its bump, under a lamp that grazes it, reads as creased cloth here
+    && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', 'roughnessFactor = 0.0;', 'before')
     && insertShaderText(shader, 'fragmentShader', '#include <clearcoat_normal_fragment_maps>', SURFACE)
     && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;')
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', MOON, 'before');
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `${MOON}\nmaterial.clearcoatF90 = uCeramicMirror.w;`, 'before');
 }
 
 /** The lamps' glints (#9601) read `normal` and `material.roughness`: between these two they fall on the glaze. */

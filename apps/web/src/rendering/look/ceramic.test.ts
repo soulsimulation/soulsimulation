@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { beside } from './ceramic/beside.ts';
 import { bends, packed, sliced } from './ceramic/curvature.ts';
 import { LookNext, type LookValues } from './index.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
@@ -71,4 +72,10 @@ void test('seals and bars take the record\'s stuff and give the asset\'s back; c
   assert.equal(stone.material.color.getHexString(), '102030'); assert.equal(stone.material.metalness, 0.9); assert.ok(text(stone.material).fragmentShader.includes('uCeramicTrim'));
   assert.equal(pot.material.metalness, 0); assert.ok(!text(pot.material).fragmentShader.includes('uCeramicTrim'));
   look.set(false); assert.equal(stone.material.color.getHexString(), 'ffffff'); assert.equal(stone.material.roughness, 1); assert.equal(stone.material.metalness, 0); look.dispose();
+});
+void test('glaze knows how near what holds the panes is, whatever cell of the search a point falls in', () => {
+  const row = (count: number, x: (i: number) => number) => ({ count, at: (i: number, out: Float64Array) => { out[0] = x(i); out[1] = -3; out[2] = 7; } });
+  const near = (others: ReturnType<typeof row>[]) => { const step = sliced(beside(row(100, (i) => -2 + 0.04 * i), others, 0.35)); assert.ok(step()); return step.value!; };
+  assert.ok(near([]).every((v) => v === 0));
+  near([row(1, () => 0.5), row(1, () => -1.02)]).forEach((v, i) => { const x = -2 + 0.04 * i; assert.ok(Math.abs(v - Math.max(0, 1 - Math.min(Math.abs(x - 0.5), Math.abs(x + 1.02)) / 0.35)) < 1e-5, `${x}: ${v}`); });
 });
