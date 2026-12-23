@@ -238,6 +238,11 @@ impl Runtime {
                     if refused > 0 {
                         log("kept inbox: the other gateway has ended; taken");
                     }
+                    for name in runtime.store().set_aside_now() {
+                        log(&format!(
+                            "kept inbox: one Soul's file cannot be taken and is set aside as {name}: its inbox says that words may be missing"
+                        ));
+                    }
                     if runtime.store().reached_unread() {
                         log(
                             "kept inbox: how far words were heard cannot be read, and counts as no record: words said while no gateway ran may be missing",
@@ -384,6 +389,17 @@ impl Runtime {
         for grant in grants {
             self.start(gw, grant);
         }
+        // #9923: a file set aside holds a Soul's words, and goes when the last of them would have.
+        let runtime = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(next) = runtime
+                .upgrade()
+                .and_then(|r| r.store().let_unread_go(now()))
+            {
+                let left = u64::try_from(next.saturating_sub(now())).unwrap_or(0);
+                tokio::time::sleep(Duration::from_millis(left.max(1_000))).await;
+            }
+        });
     }
     fn start(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         if !self
