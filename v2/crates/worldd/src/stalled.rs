@@ -208,14 +208,16 @@ static BEFORE: OnceLock<String> = OnceLock::new();
 /// How many loads this world leaves held, and how many of them whatever their crews ask ([`Tried::for_good`]).
 pub static LEFT: AtomicU64 = AtomicU64::new(0);
 pub static FOR_GOOD: AtomicU64 = AtomicU64::new(0);
+/// How many trials beside the clock have not come back in a minute ([`Trial::late`]).
+pub static TRIALS_LATE: AtomicU64 = AtomicU64::new(0);
 
-/// `,"left_held":{"loads":n,"for_good":n,"ended_before":{...}}`; nothing where there is neither.
+/// `,"left_held":{"loads":n,"for_good":n,"trials_late":n,"ended_before":{...}}`; nothing where there is neither.
 pub(crate) fn json(o: &mut String) {
     let (n, before) = (LEFT.load(Ordering::Relaxed), BEFORE.get());
     if n > 0 || before.is_some() {
-        let good = FOR_GOOD.load(Ordering::Relaxed);
+        let [good, late] = [&FOR_GOOD, &TRIALS_LATE].map(|n| n.load(Ordering::Relaxed));
         o.push_str(&format!(
-            ",\"left_held\":{{\"loads\":{n},\"for_good\":{good}"
+            ",\"left_held\":{{\"loads\":{n},\"for_good\":{good},\"trials_late\":{late}"
         ));
         if let Some(b) = before {
             o.push_str(&format!(",\"ended_before\":{b}"));
@@ -281,6 +283,8 @@ pub struct Trial {
     back: Option<Mutex<Receiver<u64>>>,
     /// When the next may begin.
     pub again: i64,
+    /// Still at work then: said once, and no longer waited for.
+    late: bool,
 }
 
 impl Trial {
@@ -318,12 +322,29 @@ impl Trial {
         Trial {
             back: on.is_ok().then(|| Mutex::new(rx)),
             again: now.saturating_add(TRIAL_EVERY),
+            late: false,
         }
     }
 
     /// Whether it is still at work.
     pub fn out(&self) -> bool {
         self.back.is_some()
+    }
+
+    /// Whether it is still at work long after it should have been back.
+    pub fn late(&self) -> bool {
+        self.out() && self.late
+    }
+
+    /// Whether the world stays awake for its answer: not for one that may never come.
+    pub fn awaited(&self) -> bool {
+        self.out() && !self.late
+    }
+
+    /// Whether it is still at work when the next could begin, once.
+    pub fn overdue(&mut self, now: i64) -> bool {
+        let late = self.out() && now >= self.again;
+        late && !std::mem::replace(&mut self.late, late)
     }
 
     /// Whether the set-down was quick, once, when it is back.
@@ -460,6 +481,24 @@ mod tests {
         }
         assert_eq!(seen.iter().map(|s| s.1).max(), Some(MOST_ENDS));
         assert_eq!(MOST_ENDS, 3);
+    }
+
+    /// One that does not come back is said once, counted, and no longer keeps the world awake; its answer still counts.
+    #[test]
+    fn i9464_a_trial_that_stays_out_is_seen_and_not_waited_for() {
+        let (tx, rx) = channel();
+        let mut t = Trial {
+            back: Some(Mutex::new(rx)),
+            again: 10,
+            late: false,
+        };
+        assert!(!t.overdue(9) && t.awaited() && !t.late());
+        assert!(t.overdue(10) && !t.awaited() && t.late());
+        assert!(!t.overdue(11) && t.late(), "said once");
+        assert_eq!(t.answer(), None);
+        tx.send(QUICK).unwrap();
+        assert_eq!(t.answer(), Some(true));
+        assert!(!t.out() && !t.late());
     }
 
     #[test]

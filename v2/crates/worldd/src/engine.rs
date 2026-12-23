@@ -6721,7 +6721,7 @@ impl Engine {
                         return Err(refusal(
                             crate::stalled::TOO_LONG,
                             format!(
-                                "{}: working out where {} can rest has ended the world more than once, so it stays held; \
+                                "{}: working out where {} can rest has ended the world, so it stays held; \
                                  next: activity:leave, done at once where the others can hold it without you; else \
                                  it waits until {}",
                                 show(activity),
@@ -8508,27 +8508,29 @@ impl Engine {
         let left = &self.left;
         self.trials
             .retain(|a, _| left.get(a).is_some_and(|l| l.tried.trial()));
+        let waiting: Vec<(Id, Id, Tried)> = self
+            .left
+            .iter()
+            .filter(|(_, l)| l.tried != Tried::Fits)
+            .filter_map(|(a, l)| Some((*a, self.waiting_leave(*a)?, l.tried)))
+            .collect();
+        for (a, leave, tried) in &waiting {
+            let why = refusal(
+                crate::stalled::TOO_LONG,
+                format!(
+                    "working out where its load can rest has ended the world, so the leave of a carrier it cannot be \
+                     held without waits until {}",
+                    leave_waits_for(*tried)
+                ),
+            );
+            self.say_leave_wait(tr, *a, *leave, Some(&why), now);
+        }
         let mut quick: Vec<Id> = Vec::new();
         if let Some(r) = &self.replayed {
             quick.extend(r.iter().filter(|r| r.1.tried == Tried::Fits).map(|r| *r.0));
         } else {
-            let waiting: Vec<(Id, Id, Tried)> = self
-                .left
-                .iter()
-                .filter(|(_, l)| l.tried != Tried::Fits)
-                .filter_map(|(a, l)| Some((*a, self.waiting_leave(*a)?, l.tried)))
-                .collect();
-            for (a, leave, tried) in waiting {
-                let why = refusal(
-                    crate::stalled::TOO_LONG,
-                    format!(
-                        "working out where its load can rest has ended the world, so the leave of a carrier it \
-                         cannot be held without waits until {}",
-                        leave_waits_for(tried)
-                    ),
-                );
-                self.say_leave_wait(tr, a, leave, Some(&why), now);
-                if tried == Tried::Ended {
+            for (a, _, tried) in waiting {
+                if !tried.trial() {
                     continue;
                 }
                 match self
@@ -8547,7 +8549,16 @@ impl Engine {
                             );
                         }
                     }
-                    Some((None, true, _)) => {}
+                    Some((None, true, _)) => {
+                        if self.trials.get_mut(&a).is_some_and(|t| t.overdue(now)) {
+                            eprintln!(
+                                "worldd: {}: the set-down of crew {}'s load tried beside the clock has not come back \
+                                 in a minute; no other is begun for it",
+                                crate::stalled::TOO_LONG,
+                                show(a)
+                            );
+                        }
+                    }
                     Some((None, false, again)) if now < again => {}
                     _ => {
                         if let (Some(k), Ok(transfer)) =
@@ -8577,6 +8588,8 @@ impl Engine {
             }
             self.count_left();
         }
+        let late = self.trials.values().filter(|t| t.late()).count();
+        crate::stalled::TRIALS_LATE.store(late as u64, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// #9464: the leave of a member of crew `a` that waits, named to the crew or to the work it is part of.
@@ -8752,7 +8765,7 @@ impl Engine {
             return None;
         }
         let when = match self.held_below(a) {
-            Some(under) => format!("after the load of crew {} under it", show(under)),
+            Some(_) => "after another crew's load held under it".into(),
             None if self.owed.contains(&a) => "in its turn".into(),
             None => "once it can rest there".into(),
         };
@@ -12853,7 +12866,7 @@ impl Engine {
     pub fn landing_judged(&self) -> bool {
         self.restart_owes()
             || self.carries.keys().any(|a| self.probe_out(*a))
-            || self.trials.values().any(crate::stalled::Trial::out)
+            || self.trials.values().any(crate::stalled::Trial::awaited)
     }
 
     /// Whether crew `activity`'s landing was last refused by its guard (#7408), however long ago: a last member's leave
