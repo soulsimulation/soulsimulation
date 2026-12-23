@@ -1731,9 +1731,17 @@ pub const ENTRIES_HELD: &str = "entries.held";
 
 /// After a rollback put the world's entries back: the list of the release it left ([`ENTRIES_HELD`]) is removed, so
 /// no start shows kinds held from a release whose entries the world is no longer on. The next stage writes the list
-/// anew. Whether there was one.
-pub fn end_held(state: &Path) -> bool {
-    std::fs::remove_file(state.join(ENTRIES_HELD)).is_ok()
+/// anew. What to say of it: nothing when there was no list.
+pub fn end_held(state: &Path) -> Option<String> {
+    match std::fs::remove_file(state.join(ENTRIES_HELD)) {
+        Ok(()) => Some(format!(
+            "entries: {ENTRIES_HELD} removed: it listed the kinds held from the release the world has left"
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!(
+            "entries: {ENTRIES_HELD} not removed ({e}): a start still lists the kinds held from the release the world has left"
+        )),
+    }
 }
 
 /// Gives the mix ([`ENTRIES_BACK`]) the name [`ENTRIES_BEFORE`]. A kill leaves the mix under one of the two names,
@@ -2002,6 +2010,9 @@ impl Deploy<'_> {
             // Not restarted onto them: the world's own go back, as a deploy that never took them.
             if swapped && swap_entries(&state, false).is_ok() {
                 note("entries: the world's own put back".into());
+                if let Some(said) = end_held(&state) {
+                    note(said);
+                }
             }
             return (Ended::NotDeployed { why }, tl, Some(r));
         }
@@ -2024,7 +2035,12 @@ impl Deploy<'_> {
         // Under records the release's set stays, but for the kinds the old build cannot read (#9512, in the rollback).
         if swapped && !wrote {
             match swap_entries(&state, false) {
-                Ok(()) => note("entries: the world's own put back".into()),
+                Ok(()) => {
+                    note("entries: the world's own put back".into());
+                    if let Some(said) = end_held(&state) {
+                        note(said);
+                    }
+                }
                 Err(e) => note(format!("entries: the release's kept, not put back: {e}")),
             }
         }
@@ -2224,10 +2240,8 @@ impl Deploy<'_> {
                 note(format!("entries: not put back: the swap failed: {e}"));
             }
         }
-        if put_back && end_held(state) {
-            note(format!(
-                "entries: {ENTRIES_HELD} removed: it listed the kinds held from the release the world has left"
-            ));
+        if put_back && let Some(said) = end_held(state) {
+            note(said);
         }
     }
 
@@ -3050,6 +3064,8 @@ mod tests {
 
         // Asleep, without the flag (the release's canary): restarted as today.
         reset();
+        // What the release's stage listed as held (#7412) goes with the release's entries (#9512).
+        std::fs::write(state.join(ENTRIES_HELD), "{\"held\":[],\"pinned\":1}\n").unwrap();
         let (ended, tl, _) = deploy(false).run(&new, &mut unit, &mut Probe::Ask(0));
         assert!(
             matches!(ended, Ended::NotDeployed { .. }),
@@ -3060,6 +3076,12 @@ mod tests {
             read("entries"),
             Some("old".into()),
             "not restarted onto them"
+        );
+        assert!(!state.join(ENTRIES_HELD).exists(), "{tl:?}");
+        assert!(
+            tl.0.iter()
+                .any(|(_, s)| s.starts_with("entries: entries.held removed")),
+            "{tl:?}"
         );
 
         // Awake with the flag, or started by an alarm before the deploy asked: restarted as today.

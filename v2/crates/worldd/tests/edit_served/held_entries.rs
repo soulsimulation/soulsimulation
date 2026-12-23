@@ -232,7 +232,8 @@ fn i7412_a_world_on_an_old_entry_says_so_in_its_health() {
 
     // #9512: a rollback that put the world's entries back ends the list of the release it left (the supervisor, after
     // its swap); the next start shows none, and the next stage lists anew.
-    assert!(supervisor::deploy::end_held(&w.dir), "the stage's list");
+    let said = supervisor::deploy::end_held(&w.dir).expect("the stage's list");
+    assert!(said.contains("entries.held removed"), "{said}");
     assert!(health("s1b").get("entries_held").is_none());
     let (code, said) = entries_cmd("stage", &w.dir, &release);
     assert_eq!(code, 0, "{said}");
