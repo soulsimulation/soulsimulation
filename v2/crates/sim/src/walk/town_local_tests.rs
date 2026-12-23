@@ -3047,7 +3047,7 @@ fn crate_on(t: &Town, node: Id, floor: Id, (x, z, h): (i64, i64, i64)) -> Part {
 /// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
 /// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
 /// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor
-/// alone, which cuts no square and holds no step that says who is near. At each gap up to 2.8 m, in each class, the
+/// alone, which cuts no square and holds no step that says who is near. At gaps from none to 2.8 m, in each class, the
 /// town equals the whole after both.
 #[test]
 fn a_crate_where_a_neighbours_step_lands_stops_and_starts_it_and_equals_the_whole() {
@@ -3058,7 +3058,7 @@ fn a_crate_where_a_neighbours_step_lands_stops_and_starts_it_and_equals_the_whol
     let sizes = || std::iter::once(Size::Standard).chain(CLASSES);
     // The classes and gaps (mm) in which taking the crate away joined the two, the long one holding no loose step.
     let mut by_theirs = Vec::new();
-    for gap in (0..=2_800).step_by(200) {
+    for gap in [0, 10, 20, 30, 60, 100, 200, 400, 700, 1_400, 2_100, 2_800] {
         let mut t = fresh.copy().unwrap();
         let (long, small, crate_) = (new_id(&t, 200), new_id(&t, 210), new_id(&t, 400));
         let at = Vec3::new((x + 3) * M, 0, (z + 4) * M);
@@ -3114,8 +3114,8 @@ fn a_crate_where_a_neighbours_step_lands_stops_and_starts_it_and_equals_the_whol
 
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
 /// moved, or removed, a crate is set on one's floor or taken off it, or a hill or a pond is made among them, and many
-/// are undone. Their open edges step onto a neighbour's floor when it comes near and stop when it goes, at every
-/// distance a wide body's step reaches and across the squares' lines. A crate where a neighbour's step lands stops that
+/// are undone. Their open edges step onto a neighbour's floor when it comes near and stop when it goes, at gaps from
+/// none to 2.8 m and across the squares' lines. A crate where a neighbour's step lands stops that
 /// step, and no square of the open ground tells: the neighbour is found by its loose steps alone. An edit reads only
 /// the buildings a step may join, so after each edit and each undo the town must equal the one built whole, in every
 /// class: its joins, what the next edit reads, and 40 routes.
