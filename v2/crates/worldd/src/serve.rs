@@ -4166,7 +4166,7 @@ fn off_machine(
     name: &str,
     dir: &Path,
     source: SourceContext<'_>,
-) -> R<Off> {
+) -> R<(Off, directoryd::backup::With)> {
     let SourceContext {
         log,
         parts_from,
@@ -4216,37 +4216,54 @@ fn off_machine(
         built.header.stored().to_vec(),
         dir.join("checkpoints"),
     );
-    let claim = move || -> Result<Shipper<Bucket, Wall>, Refusal> {
-        let mut d = Directory::new(claim_store.clone(), machine.clone());
-        match d.world(&lineage, zone) {
-            Err(e) if e.name == "record-missing" => {
-                // The build pinned on a first claim: the launcher's hash (`$WORLDD_BUILD`), as a SHA-256 multihash.
-                let pin = std::env::var("WORLDD_BUILD").unwrap_or_else(|_| "unpinned".to_owned());
-                let mut build = vec![0x12, 0x20];
-                build.extend_from_slice(&sha256(pin.as_bytes()));
-                d.set_build(&lineage, zone, &build)?;
+    let own = Arc::new(worldd::backup_claim::Held::default());
+    let may = worldd::backup_claim::may(
+        store.clone(),
+        machine.clone(),
+        lineage,
+        zone,
+        Arc::clone(&own),
+    );
+    // The support it starts with is in force from the log's end as it was then; one that changes while it runs, from what
+    // has been shipped by the time it is.
+    let shipped = mark.clone();
+    let since = worldd::backup_claim::since(generation, Arc::clone(&own), move || {
+        end.max(shipped.landed())
+    });
+    let claim =
+        move || -> Result<(Shipper<Bucket, Wall>, replica::durability::Takeover), Refusal> {
+            let mut d = Directory::new(claim_store.clone(), machine.clone());
+            match d.world(&lineage, zone) {
+                Err(e) if e.name == "record-missing" => {
+                    // The build pinned on a first claim: the launcher's hash (`$WORLDD_BUILD`), as a SHA-256 multihash.
+                    let pin =
+                        std::env::var("WORLDD_BUILD").unwrap_or_else(|_| "unpinned".to_owned());
+                    let mut build = vec![0x12, 0x20];
+                    build.extend_from_slice(&sha256(pin.as_bytes()));
+                    d.set_build(&lineage, zone, &build)?;
+                }
+                Err(e) => return Err(e),
+                Ok(_) => {}
             }
-            Err(e) => return Err(e),
-            Ok(_) => {}
-        }
-        let claim = shipping::take_over(&mut d, &lineage, zone, first..end)?;
-        let from = claim.takeover.from;
-        let _ = writeln!(
-            std::io::stdout(),
-            "shipping: epoch {} from record {from} of {end}",
-            claim.takeover.epoch
-        );
-        Ok(
-            Shipper::open(d, claim, lineage, zone, &header, from, Wall::start())?
+            let claim = shipping::take_over(&mut d, &lineage, zone, first..end)?;
+            let from = claim.takeover.from;
+            let _ = writeln!(
+                std::io::stdout(),
+                "shipping: epoch {} from record {from} of {end}",
+                claim.takeover.epoch
+            );
+            let takeover = claim.takeover.clone();
+            let shipper = Shipper::open(d, claim, lineage, zone, &header, from, Wall::start())?
                 .checkpoints(&checkpoints, shipping::CHECKPOINT_GAP_US)
-                .sharing(&shared),
-        )
-    };
+                .sharing(&shared);
+            Ok((shipper, takeover))
+        };
     measures::SHIPPING.recovering();
     // Set once the claim is held; the archive writes nothing before it.
     let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     last_records(&mark, &claimed);
     let claiming = Arc::clone(&claimed);
+    let folder = dir.to_path_buf();
     let opening = std::thread::Builder::new()
         .name("shipping".into())
         .spawn(move || -> Result<(), Refusal> {
@@ -4258,9 +4275,11 @@ fn off_machine(
             // Only a store that does not answer is waited for. Any other refusal (`restart-gap`, another machine's
             // claim, a record that does not decode) ends the process by name, as before R17: serving on with no claim
             // would number new records over ones already off the machine.
-            let shipper = until_answered("shipping", &measures::SHIPPING, || patiently(&claim))
-                .unwrap_or_else(|e| refused_at_start(e));
-            // The claim is held: the archive may write.
+            let (shipper, held) =
+                until_answered("shipping", &measures::SHIPPING, || patiently(&claim))
+                    .unwrap_or_else(|e| refused_at_start(e));
+            // The claim is held: the archive may write, and the backup of the world's stores.
+            own.set(held.token, held.epoch, &folder);
             claiming.store(true, std::sync::atomic::Ordering::SeqCst);
             let (to, _, h) = shipper.spawn();
             // R18: the shipper stopping while the world runs (a panic, or a refused push such as `ship-gap`) would
@@ -4429,7 +4448,12 @@ fn off_machine(
         Ok(true)
     })
     .map_err(refusal)?;
-    Ok(off)
+    let with = directoryd::backup::With {
+        may: Some(may),
+        since: Some(since),
+        ..Default::default()
+    };
+    Ok((off, with))
 }
 
 /// The world's time zone as its row in the directory `spec` names it (#8253, `directoryd::worlds::list::time_zone_of`),
@@ -5122,7 +5146,7 @@ fn serve(args: &[String]) -> R<()> {
     let text = Arc::new(text);
     // A removal of a person's words asked while the world runs, taken on a thread of its own (W7, `worldd::removal`).
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
-    let mut off = match &bucket {
+    let (mut off, with) = match &bucket {
         Some(spec) => {
             let machine = arg(args, "--machine")
                 .cloned()
@@ -5134,7 +5158,7 @@ fn serve(args: &[String]) -> R<()> {
             // R17: no read of the store here ends the world. The claim, the shipper and the archive open on their own
             // threads, tried until the store answers (`shipping` and `archive` in health.json); only a fork's archive
             // base is read before listening, tried the same way.
-            Some(off_machine(
+            let (off, with) = off_machine(
                 spec,
                 &machine,
                 &built,
@@ -5148,9 +5172,10 @@ fn serve(args: &[String]) -> R<()> {
                     closed: closed_kinds.names(),
                     kept: worldd::view_out::keeps_new().then(|| closed_kinds.kept_names()),
                 },
-            )?)
+            )?;
+            (Some(off), with)
         }
-        None => None,
+        None => (None, directoryd::backup::With::default()),
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
@@ -5228,9 +5253,28 @@ fn serve(args: &[String]) -> R<()> {
     let lineage = to_hex(&built.header.lineage.0);
     let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
-    let backup = directoryd::backup::run("worldd", dir.clone(), stores, Default::default(), &strip)
+    // #9580: with a store, only while this process holds the world's claim there.
+    let claims = with.may.is_some();
+    let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.trim().is_empty());
+    let ships = set(directoryd::backup::URL_ENV);
+    let with = directoryd::backup::With {
+        standing: Some(Box::new(move |s| {
+            measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(Some(s), claims));
+        })),
+        ..with
+    };
+    if !ships {
+        measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(None, claims));
+    }
+    let backup = directoryd::backup::run("worldd", dir.clone(), stores, with, &strip)
         .map_err(|e| format!("refusing to start: {}", refusal(e)))?;
     println!("{backup}");
+    if ships && !claims {
+        eprintln!("{}", worldd::backup_claim::UNCLAIMED);
+        if set("DIRECTORY_STORE_ENDPOINT") {
+            eprintln!("{}", worldd::backup_claim::ENDPOINT);
+        }
+    }
     cfg.synced = Some(tx);
     cfg.synced_to = Some(Arc::clone(&synced_to));
     // #9464: the load the run before ended itself on, if it did: this start leaves it held.

@@ -80,3 +80,14 @@ void test('a body\'s own light is held back by day and whole at night', () => {
   assert.deepEqual([0, 0.5, 1].map((n) => +frame(n).toFixed(3)), [0.2, 0.6, 1]);
   look.dispose();
 });
+
+void test('lamps glow from the middle with the page\'s night lights, in the colour of the light they throw, and not at all by day', () => {
+  const b = pane('x:round'), look = view('full', b), glow = compile(b).uniforms.uGlassGlow.value as THREE.Vector4;
+  const frame = (night: number) => { look.frame({ night, light: { setLookScale() {} } } as unknown as LookFrameContext); return glow.toArray().map((n) => +n.toFixed(3)); };
+  assert.deepEqual(frame(1), [0, 0, 0, 0], 'neutral by default');
+  look.values({ night: { glow: 2, middle: 0.8, tight: 7 }, volume: { color: '#ff0000' } });
+  assert.deepEqual([0, 0.5, 1].map(frame), [[0, 0, 0, 0], [1, 0, 0, 0.4], [2, 0, 0, 0.8]]);
+  assert.equal(compile(b).uniforms.uGlassTight.value, 7);
+  look.set(false); assert.deepEqual(glow.toArray(), [0, 0, 0, 0]);
+  look.dispose();
+});

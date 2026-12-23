@@ -1517,9 +1517,11 @@ fn i1960_a_world_starts_through_slow_store_reads_and_listens_on_an_unreachable_s
     w.kill();
 
     // The bucket gone: nothing listens at its address. R17: the world still listens, and says what waits for it.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    // The port stays taken by a socket that never listens, so no store of a test beside this one gets it (#9548).
+    let gone = tokio::net::TcpSocket::new_v4().expect("a socket");
+    gone.bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a port");
     let port = gone.local_addr().expect("its address").port();
-    drop(gone);
     let args = more(&format!("s3:http://127.0.0.1:{port}/souls/i1960"));
     let args: Vec<&OsStr> = args.iter().map(|a| a.as_os_str()).collect();
     let mut w = serve_env(&dir, &socket, &args, &env);
@@ -3866,9 +3868,13 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
             ("SOULS_BACKUP_URL", &url),
             ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
             ("SOULS_BACKUP_SHIP_S", "1"),
+            ("DIRECTORY_STORE_ENDPOINT", "http://127.0.0.1:9"),
         ],
     );
     println!("A2: {}", w.line("worldd: backup: shipping"));
+    // #9580: it has no store, so no claim: it ships as ever, and says so loudly.
+    println!("{}", w.line(worldd::backup_claim::UNCLAIMED));
+    println!("{}", w.line(worldd::backup_claim::ENDPOINT));
     w.line("worldd: started at tick");
     let lineage = to_hex(&root.scope().0);
     let folder = directoryd::directory::folder::Folder::new(bucket.clone());
@@ -3928,6 +3934,125 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         vec![line.as_bytes().to_vec()],
         "the sentence reads on machine-b"
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9580: a world with a store writes its backup only while the claim in force there is its own. A second folder of the
+/// same world takes the claim: from then on the first, which still runs, changes nothing in the bucket, whatever its
+/// files do. While the store does not answer nothing is written either, and it goes on after. A restart claims anew and
+/// ships. Each state reads differently in the log and in `health.json`.
+// Real processes on the real clock: the waits for a copy, and for none, are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("i9580");
+    let (dir, _, root, _) = seeded(&d);
+    let lineage = to_hex(&root.scope().0);
+    let (store, bucket, pass) = (d.join("store"), d.join("bucket"), d.join("recovery.key"));
+    std::fs::write(&pass, "a recovery passphrase for the test\n").unwrap();
+    let spec = format!("folder:{}", store.display());
+    let url = format!("folder:{}", bucket.display());
+    let start = |dir: &Path, socket: &str, machine: &str| {
+        let more = ["--store", &spec, "--machine", machine].map(std::ffi::OsStr::new);
+        let env = [
+            ("SOULS_BACKUP_URL", url.as_str()),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ];
+        serve_env(dir, &d.join(socket), &more, &env)
+    };
+    let folder = directoryd::directory::folder::Folder::new(bucket.clone());
+    let facts = || {
+        use directoryd::directory::store::Store as _;
+        let o = folder.get(&format!("store/worlds/{lineage}/facts"));
+        o.unwrap().map(|o| o.etag)
+    };
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !ok() {
+            assert!(Instant::now() < end, "{what} within 60 s");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let said = |w: &Served, a: &str, b: &str| {
+        let all = w.all.lock().unwrap();
+        all.iter().any(|l| l.contains(a) && l.contains(b))
+    };
+    let state = |dir: &Path, state: &str| {
+        let text = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        text.contains(&format!("\"backup\":{{\"state\":\"{state}\""))
+    };
+    // The files are read at a world's start alone, so a change on the disk is only the shipper's to see.
+    let change = |dir: &Path, n: usize| {
+        let at = dir.join("facts.json");
+        let text = std::fs::read_to_string(&at).unwrap();
+        std::fs::write(&at, text + &" ".repeat(n)).unwrap();
+    };
+
+    // A practice copy is made of the world's folder, and the world starts.
+    let copy = d.join("copy");
+    copy_tree(&dir, &copy);
+    let a = start(&dir, "a", "machine-a");
+    println!("{}", a.line("shipping: epoch 1 "));
+    wait("the first copy", &|| facts().is_some());
+    wait("its state", &|| state(&dir, "current"));
+    let first = facts();
+    change(&dir, 1);
+    wait("the change in the bucket", &|| facts() != first);
+
+    // The copy, started with the store and the bucket, takes the claim and ships its own.
+    let kept = worldd::backup_claim::kept(&dir).expect("the claim is kept");
+    let before = facts();
+    let b = start(&copy, "b", "machine-b");
+    println!("{}", b.line("shipping: epoch 2 "));
+    wait("the copy's own", &|| facts() != before);
+    assert_ne!(worldd::backup_claim::kept(&copy), Some(kept));
+    let theirs = facts();
+    change(&dir, 2);
+    wait("the refusal is said", &|| {
+        said(&a, "backup: not shipped", ": claim-taken: another holds")
+    });
+    wait("its state", &|| state(&dir, "claim-taken"));
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(facts(), theirs, "the first world wrote nothing");
+    assert!(state(&copy, "current"));
+    a.kill();
+
+    // The store does not answer: held back, named so, and shipped once it does.
+    let mode = |m| std::fs::set_permissions(&store, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0);
+    assert!(std::fs::read_dir(&store).is_err(), "planted (not as root)");
+    change(&copy, 3);
+    wait("the refusal is said", &|| {
+        said(
+            &b,
+            "backup: not shipped",
+            ": claim-unread: the world's store: ",
+        )
+    });
+    wait("its state", &|| state(&copy, "claim-unread"));
+    assert_eq!(facts(), theirs, "nothing was written meanwhile");
+    mode(0o755);
+    wait("the change in the bucket", &|| facts() != theirs);
+    wait("it is said", &|| {
+        said(&b, "backup: shipping again: facts", "")
+    });
+    wait("its state", &|| state(&copy, "current"));
+    b.kill();
+
+    // A restart claims anew, and ships.
+    let last = facts();
+    change(&copy, 4);
+    let b = start(&copy, "b", "machine-b");
+    println!("{}", b.line("shipping: epoch 3 "));
+    wait("the change in the bucket", &|| facts() != last);
+    wait("its state", &|| state(&copy, "current"));
+    assert!(
+        !said(&b, "backup: not shipped", ""),
+        "a start is no failure"
+    );
+    b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -4206,21 +4331,16 @@ fn rehearsed(dir: &Path, scratch: &Path, window: usize) -> supervisor::deploy::R
     )
 }
 
-/// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
-/// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
-/// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
-/// the rehearsal refused `rehearsal.no-start` and the release stopped there. Here such a world, served once, is
-/// rehearsed as a release's deploy rehearses it (its last 200 records) and served again, as the deploy's restart
-/// serves it.
-#[test]
-fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_it() {
-    let d = scratch("fk");
+/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
+/// --template`); not yet served. Its folder.
+fn made_from_template(d: &Path) -> PathBuf {
     let facts = d.join("facts.json");
     // A rack bay and an upright on the ground: v2/tools/templates/publish.test.mjs's world.
     std::fs::write(
         &facts,
         r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
-{"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
+{"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"},
+{"ref":"t-beam@1","hash":"cc","name":"mars:rack_beam","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
 "ref":"t-bay@1","parent":null,"pose":[0,0,0,0],"world":[0,0,0,0],"scale_ppm":1000000},{"id":"e_upright","def":"t-upright@1",
 "ref":"t-upright@1","parent":null,"pose":[3000,0,0,0],"world":[3000,0,0,0],"scale_ppm":1000000}],"doors":[],"places":[],
 "ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA","classes":"AAECAw=="}]},
@@ -4289,6 +4409,19 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
         "--scope".as_ref(),
         scope.as_ref(),
     ]);
+    dir
+}
+
+/// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
+/// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
+/// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
+/// the rehearsal refused `rehearsal.no-start` and the release stopped there. Here such a world, served once, is
+/// rehearsed as a release's deploy rehearses it (its last 200 records) and served again, as the deploy's restart
+/// serves it.
+#[test]
+fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_it() {
+    let d = scratch("fk");
+    let dir = made_from_template(&d);
     let socket = d.join("s");
     // The created world as it is served: placed, started and stopped.
     let live = serve(&dir, &socket);
@@ -4343,6 +4476,74 @@ fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
     let deployed = serve(&dir, &socket);
     deployed.line("listening");
     drop(deployed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9758: a fork made by a build that read one of its kinds otherwise keeps that kind's line in its `world.kinds`
+/// (#7715), and starts only with it. A deploy's rehearsal copies the file: left out, the copy was refused
+/// (`served-fork-support-mismatch`) though the world itself starts, and the world kept its old build.
+#[test]
+fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
+    let d = scratch("k9758");
+    let dir = made_from_template(&d);
+    // The kind no thing in the world has, as another build read it: the fork's line, its header's pin, its `boot`, and
+    // its log, whose records name the header.
+    let text = std::fs::read_to_string(dir.join("world.kinds")).expect("the fork's kinds");
+    let one = |l: &str| {
+        let kinds = replica::world_model::parse_kinds(l).ok()?;
+        kinds.into_iter().next()
+    };
+    let line = text
+        .lines()
+        .find(|l| l.contains("rack_beam") && l.contains("19: \"cc\""))
+        .unwrap_or_else(|| panic!("no line of the beam: {text}"));
+    let pin = one(line).expect("the line reads").0;
+    let old = line.replace("19: \"cc\"", "19: \"older\"");
+    let old_pin = one(&old).expect("the older line reads").0;
+    assert_ne!(old_pin, pin);
+    println!("{pin} kept as {old_pin}");
+    std::fs::write(dir.join("world.kinds"), text.replace(line, &old)).unwrap();
+    let stored_before = std::fs::read(dir.join("header")).expect("the header");
+    let Value::Map(mut header) = decode(&stored_before).expect("reads").value else {
+        panic!("a header is a map")
+    };
+    let Some(Value::Array(pins)) = header.get_mut(&6) else {
+        panic!("a header pins its kinds")
+    };
+    let was = Value::Text(Name::new(&pin).unwrap());
+    let at = pins.iter().position(|p| *p == was).expect("a pinned kind");
+    pins[at] = Value::Text(Name::new(&old_pin).unwrap());
+    let stored = encode(&Value::Map(header)).unwrap();
+    let was = replica::effects::Header::read(&stored_before).expect("the header");
+    let header = replica::effects::Header::read(&stored).expect("a header");
+    std::fs::write(dir.join("header"), header.stored()).unwrap();
+    let log = dir.join("log");
+    let found = sim::log::look(&log).expect("the fork's log");
+    std::fs::remove_file(&log).unwrap();
+    let store = sim::log::FileStore::open(&log).unwrap();
+    let (mut again, _) = sim::log::Log::open(store, found.header.expect("a header").epoch).unwrap();
+    let hash = |h: &replica::effects::Header| Value::Bytes(h.hash().to_bytes());
+    for r in &found.records {
+        let Value::Map(mut part) = decode(r).expect("a record").value else {
+            panic!("a record is a map")
+        };
+        assert_eq!(part.insert(1, hash(&header)), Some(hash(&was)), "a part");
+        again.append(encode(&Value::Map(part)).unwrap()).unwrap();
+    }
+    again.wait_durable(found.records.len() as u64).unwrap();
+    drop(again.close());
+    let boot = std::fs::read(dir.join("boot")).expect("the fork's boot");
+    let named = worldd::boot::boot_files(&boot).expect("boot reads");
+    let boot = worldd::boot::boot_of(&dir, &header.kinds, &named).expect("boot of the folder");
+    std::fs::write(dir.join("boot"), boot).unwrap();
+    // The world itself starts on this build.
+    let socket = d.join("s");
+    let live = serve(&dir, &socket);
+    live.line("kinds: 1 pinned revisions the fork keeps");
+    live.line("listening");
+    live.kill();
+    let r = rehearsed(&dir, &d.join("r"), 200);
+    assert!(r.served_kept, "{r:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

@@ -67287,7 +67287,7 @@
         },
         {
           "op": "place",
-          "def": "core/bridge@1",
+          "def": "core/bridge@2",
           "name": "land-canal-bridge-south",
           "shape": {
             "path": [
@@ -67311,7 +67311,7 @@
         },
         {
           "op": "place",
-          "def": "core/bridge@1",
+          "def": "core/bridge@2",
           "name": "land-canal-bridge-north",
           "shape": {
             "path": [
@@ -67335,7 +67335,7 @@
         },
         {
           "op": "place",
-          "def": "core/bridge@1",
+          "def": "core/bridge@2",
           "name": "land-river-stone-bridge",
           "shape": {
             "path": [
@@ -67359,7 +67359,7 @@
         },
         {
           "op": "place",
-          "def": "core/bridge@1",
+          "def": "core/bridge@2",
           "name": "land-botanic-red-bridge",
           "shape": {
             "path": [
@@ -98297,6 +98297,12 @@
         {
           "op": "move",
           "id": "region-alpine-mountain-restaurant",
+          "p": [
+            6,
+            34.65,
+            -302
+          ],
+          "r": 0,
           "mode": "strict"
         }
       ]
@@ -108793,11 +108799,11 @@
           "def": "core/door@2",
           "name": "region-alpine-mountain-restaurant-door-1",
           "p": [
-            4.256,
+            7.742,
             34.65,
-            -305.889
+            -298.11
           ],
-          "r": -3.141,
+          "r": 0,
           "anchor": "center",
           "params": {
             "sx": 1.01,
