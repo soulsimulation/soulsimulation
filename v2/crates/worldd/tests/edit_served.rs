@@ -4243,6 +4243,8 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/tied_to_hidden.rs"]
 mod tied_to_hidden;
+#[path = "edit_served/named_things.rs"]
+mod named_things;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
