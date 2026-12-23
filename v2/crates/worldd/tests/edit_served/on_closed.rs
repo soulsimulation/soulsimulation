@@ -176,7 +176,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
             },
         )
         .await;
-        r.done(0, "test:take", "jug", &[]);
+        take(&mut r, 0, "test:take", "jug");
         put(&mut r, 0, "jug", "place:on", Some("chest"));
         let newest = |r: &Room| {
             let parts = logged(&r.w);
@@ -190,7 +190,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
         assert!(!held(kept, set), "{tag}: in it");
         let (told, ..) = stream(&r.w, set, jug, &[]);
         assert!(!told.entries.iter().any(|(_, b)| names(b, kept)), "{tag}");
-        r.done(1, "test:take", "jug", &[]);
+        take(&mut r, 1, "test:take", "jug");
         let taken = newest(&r);
         let shown = stream(&r.w, taken, jug, &[]).2.last().unwrap().2;
         assert!(shown, "{tag}: in a hand");
