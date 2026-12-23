@@ -18,52 +18,8 @@ jobs:
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/target"; mkdir -p "$RUNNER_TEMP/cost"; cd v2
           cargo test --release --locked -p worldd --test landing_stranger --no-run 2>&1 | tail -30 | tee "$RUNNER_TEMP/b.txt"
-          bin="$(sed -n 's/.*(\([^)]*landing_stranger[^)]*\)).*/\1/p' "$RUNNER_TEMP/b.txt" | tail -1)"; case "$bin" in /*) ;; *) bin="$PWD/$bin" ;; esac; test -x "$bin"; cd crates/worldd
+          bin="$(sed -n 's/.*(\([^)]*landing_stranger[^)]*\)).*/\1/p' "$RUNNER_TEMP/b.txt" | tail -1)"; bin="$CARGO_TARGET_DIR/release/deps/$(basename "$bin")"; test -x "$bin"; cd crates/worldd
           BRAIN_MODE=fake SERVED_ECHO=1 SOULS_TEST_SCRATCH="$RUNNER_TEMP/cost" timeout 1500 "$bin" --exact trial_what_fifty_loads_cost --ignored --nocapture --test-threads 1 >"$RUNNER_TEMP/cost.txt" 2>&1 || true
           grep -a "TRIAL arm\|test result\|panicked" "$RUNNER_TEMP/cost.txt" | cut -c1-420
           for w in true false; do echo "searched $w: $(grep -a "TRIAL look" "$RUNNER_TEMP/cost.txt" | grep "searched $w" | awk '{print $3}' | sort -n | awk '{a[NR]=$1} END {print NR, "median", a[int((NR+1)/2)], "max", a[NR], "min", a[1]}')"; done
           grep -a "TRIAL search" "$RUNNER_TEMP/cost.txt" | awk '{print $3}' | sort -n | awk '{a[NR]=$1} END {print "search", NR, "median", a[int((NR+1)/2)], "max", a[NR]}'
-  film:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
-      BRAIN_MODE: fake
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { dest: '${{ runner.temp }}/setup-pnpm' }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 22 }
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/sim-assets
-          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
-          restore-keys: sim-assets-
-      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
-      - name: Page and media
-        run: |
-          gh run download 51359939365 --name engine --dir "$RUNNER_TEMP"
-          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/engine.tgz"; sha256sum "$RUNNER_TEMP/engine/bin/worldd"
-          { echo "V2_BIN=$RUNNER_TEMP/engine/bin"; echo "V2_REPLICA_PKG=$RUNNER_TEMP/engine/pkg"; echo "SOULS_REPLICA_PKG=$RUNNER_TEMP/engine/pkg"; } >> "$GITHUB_ENV"
-          pnpm install --frozen-lockfile > /dev/null
-          timeout 840 pnpm assets:pull --quiet --set web,runtime
-          npm ci --prefix v2/web --no-audit --no-fund > /dev/null
-          pnpm --filter @souls/web build 2>&1 | tail -2
-          pnpm build:viewer 2>&1 | tail -2
-          command -v ffmpeg || { sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null; }
-          pnpm --filter @souls/web exec playwright install --with-deps chromium 2>&1 | tail -2
-          mkdir -p "$RUNNER_TEMP/out"; echo "OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"; df -h . | tail -1
-      - name: The film, live
-        run: |
-          export HOME="$RUNNER_TEMP/home" SOULS_HOME="$RUNNER_TEMP/home/.souls" PLAYWRIGHT_BROWSERS_PATH="/home/runner/.cache/ms-playwright"; mkdir -p "$HOME"
-          export LV_CHROME_ARGS="--no-sandbox --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
-          for _ in $(seq 40); do awk '{exit !($1<1)}' /proc/loadavg && break; sleep 5; done
-          timeout 1500 node .github/trial/film.mjs "$OUT/film" 2>&1 | tee "$OUT/film.log" || echo "ended without its end"
-          grep -rhs "TRIAL tree\|TRIAL hoist" .local/film --include='*.log' | cut -c1-330 | head -80 || true
-          find .local/film -name worldd.log -exec cp {} "$OUT/" \; || true
-          find .local/film -name health.json -exec cp {} "$OUT/" \; || true
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: film, path: '${{ runner.temp }}/out', retention-days: 14 }
