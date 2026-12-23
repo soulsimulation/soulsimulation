@@ -725,10 +725,14 @@ impl Runtime {
                         // One whose sequence cannot be read can never be proven at its version: it is a gap.
                         let dummy = Hash::of(Purpose::Header,b"candidate");
                         let before = waiting.len();
+                        let mut whole = false;
                         for frame in &frames {
                             let Some(item) = source_item(frame) else { self.gap(grant); continue };
                             match sent_again(&item) {
-                                Some(Again::Asked) => owed = true,
+                                Some(Again::Asked) => {
+                                    (owed, whole) = (true, false);
+                                    self.store().behind(&grant.to_text());
+                                }
                                 Some(Again::Sent { whole }) => {
                                     owed = false;
                                     if !whole { self.gap(grant); }
@@ -738,7 +742,7 @@ impl Runtime {
                             if let Some(second) = crate::views::counted(&item) {
                                 if std::mem::take(&mut owed) { self.gap(grant); }
                                 heard_to = Some(second);
-                                self.heard(gw, grant);
+                                whole = true;
                             }
                             if r.extract(&dummy,&item).is_some() {
                                 // Words come in the order they were said: this one's second is reached.
@@ -749,10 +753,13 @@ impl Runtime {
                         if waiting.len() > before {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
                         }
+                        // Not while a word still waits for its proof.
+                        if whole && waiting.is_empty() { self.heard(gw, grant); }
                     }
                     // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
                     if ended {
                         subscription = None;
+                        self.store().behind(&grant.to_text());
                         stuck = if owed && heard_to == asked { stuck + 1 } else { 0 };
                         if stuck == TRIES { (heard_to, stuck) = (None, 0); }
                         if heard_to.is_none() { self.gap(grant); }
