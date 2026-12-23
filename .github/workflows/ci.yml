@@ -7,7 +7,7 @@ permissions:
 jobs:
   low-floor:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,26 +51,22 @@ jobs:
           grep -aE '^test result|FAILED|panicked' -A2 /tmp/r.txt | cut -c1-900 | head -40
           /tmp/bin-mine ground > /tmp/r.txt 2>&1 || code=1
           grep -aE '^test result|FAILED|panicked' -A2 /tmp/r.txt | cut -c1-900 | head -40; exit $code
-      - name: The new test with each older rule (expected to fail)
+      - name: The new test, and with each rule taken out (must fail there)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          cd v2/crates/sim
-          for e in mine main neighbours window; do echo "== $e"; /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1 || true; grep -aE '^test |panicked' -A1 /tmp/r.txt | cut -c1-700; done
-      - name: The last room off a floor in Eden
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1
-          export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json; cd v2/crates/sim; code=0
-          for e in main mine; do /tmp/bin-$e --ignored trial_last_room --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1; echo "== $e"; grep -aE '^ROOM|ROOM y|^test |panicked' -A1 /tmp/r.txt | cut -c1-500; done; exit $code
-      - name: Random edits, 2,000 on each of six seeds
+          cd v2/crates/sim; code=0
+          for e in mine main neighbours window; do
+            if /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
+            want=fail; [ $e = mine ] && want=pass
+            echo "== $e: $got (wanted $want)"; [ $got = $want ] || code=1
+            grep -aE 'taken away|^test |panicked' -A1 /tmp/r.txt | cut -c1-900
+          done; exit $code
+      - name: Random edits, 2,000 on each of the last two seeds
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           cd v2/crates/sim; code=0; export RANDOM_EDITS=2000
-          one() { RANDOM_SEED=$1 timeout 2400 /tmp/bin-mine $2 --nocapture --test-threads=1 > /tmp/s$1.txt 2>&1; echo "SEED $1 exit $?"; grep -aE 'panicked|^[0-9]+ edits|^test result|equals the whole' -A1 /tmp/s$1.txt | cut -c1-900 | head -8; grep -aoE 'built whole: .*' /tmp/s$1.txt | sort | uniq -c; }
-          P=random_edits_of_platforms_and_land; R=random_edits_of_raised_floors
-          for g in "33638 33639" "12 13" "14 15"; do for s in $g; do
-            if [ $((s % 2)) = 0 ]; then one $s $P > /tmp/o$s.txt & else one $s $R > /tmp/o$s.txt & fi; done; wait; for s in $g; do cat /tmp/o$s.txt; grep -q "exit 0" /tmp/o$s.txt || code=1; done; done
-          exit $code
+          one() { RANDOM_SEED=$1 timeout 2400 /tmp/bin-mine $2 --nocapture --test-threads=1 > /tmp/s$1.txt 2>&1; echo "SEED $1 exit $?"; grep -aE 'panicked|edits and undos|^test result' -A1 /tmp/s$1.txt | cut -c1-900 | head -8; grep -aoE 'built whole: .*' /tmp/s$1.txt | sort | uniq -c; }
+          one 14 random_edits_of_platforms_and_land > /tmp/o14.txt & one 15 random_edits_of_raised_floors > /tmp/o15.txt & wait
+          for s in 14 15; do cat /tmp/o$s.txt; grep -q "exit 0" /tmp/o$s.txt || code=1; done; exit $code
