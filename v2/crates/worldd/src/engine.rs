@@ -1119,6 +1119,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Whether the open ground's fixed geometry was read once since the start (#9440).
+    ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
     /// down as before, its landing judged by its own guard as it lands.
     judges: bool,
@@ -2217,7 +2219,7 @@ fn bay_fixed(
     floor: i64,
 ) -> Option<Fixed> {
     let fixed = Fixed::of(tree, ground).ok()?;
-    let (mut quads, mut heights) = (fixed.quads, fixed.heights);
+    let (mut quads, mut heights) = (fixed.quads.clone(), fixed.heights.clone());
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
     for &c in tree.children(bh)?.iter() {
         let n = tree.node(c)?;
@@ -3888,6 +3890,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
             kept_judged: BTreeSet::new(),
@@ -8043,6 +8046,13 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
+        // from then on read only what has changed.
+        if !std::mem::replace(&mut self.ground_read, true)
+            && let Err(e) = Fixed::of(live, town.ground)
+        {
+            eprintln!("worldd: the ground's fixed geometry was not read: {e}");
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
@@ -16897,5 +16907,98 @@ mod apart_tests {
         };
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod kept_reads_tests {
+    //! #9440: a held load's tick looks once at each thing on its ground, and works none of its geometry out again.
+    use super::turning::support_tests::board_fixture;
+    use super::*;
+    use replica::effects::{Body, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::encode::{Value, encode};
+    use replica::ids::Minter;
+    use replica::pose::{Frame, Pose, Quat, Support};
+
+    /// The nodes read from the tree in one tick's look at a load held after its partner left, by each of the two
+    /// functions that take that look, with `more` boxes standing 500 m and farther off.
+    fn read(more: i64) -> [u64; 2] {
+        [false, true].map(|gone| {
+            let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+            let activity = act.target.unwrap();
+            let carry = e.carries.remove(&activity).unwrap();
+            let (ground, kind) = (carry.ground, {
+                let n = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+                n.kind().clone()
+            });
+            let mut mint = Minter::new(Scope([0x73; 16]));
+            let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
+            let creates: Vec<ChangeRec> = (0..more)
+                .map(|k| ChangeRec {
+                    change: Change::Create {
+                        node: mint.mint().unwrap(),
+                        kind: kind.clone(),
+                        pose: Pose {
+                            frame: Frame {
+                                node: ground,
+                                slot: None,
+                            },
+                            position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
+                            orientation: Quat::IDENTITY,
+                            support: Support::Surface {
+                                surface: ground,
+                                height: 0,
+                            },
+                        },
+                        audience: replica::world_model::Audience::Everyone,
+                        fields: BTreeMap::from([(
+                            sim::ground::scene::F_SOLIDS,
+                            Value::Array(vec![row.clone()]),
+                        )]),
+                    },
+                    rest: Rest::new(),
+                })
+                .collect();
+            if more > 0 {
+                let effect = Effect {
+                    envelope: Envelope {
+                        sequence: tree.next(),
+                        at: 5_000_000,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience: replica::world_model::Audience::Everyone,
+                        node: ground,
+                    },
+                    body: Body::Changes(creates),
+                    events: None,
+                    rest: Rest::new(),
+                };
+                let part = Value::Map(BTreeMap::from([
+                    (1, Value::Bytes(e.header.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]));
+                let part = Part::read(&encode(&part).unwrap()).unwrap();
+                tree.commit(&e.header, &part, &e.rules).unwrap();
+            }
+            let by = (6_000_000, Actor::World, Cause::World);
+            let why = "souls:partner-left";
+            // Its lift read the ground.
+            sim::activity::carry::Fixed::of(&tree, ground).unwrap();
+            tree.reset_reads();
+            match gone {
+                true => e.gone_down(&c, &mut tree, carry, None, why, by, false),
+                false => e.kept_over(&c, &mut tree, carry, None, why, by),
+            };
+            tree.reads().0
+        })
+    }
+
+    #[test]
+    fn i9440_a_held_loads_tick_does_not_read_the_whole_ground() {
+        let (few, many) = (read(0), read(1_000));
+        println!("nodes read in a tick: {few:?}, with 1,000 more things {many:?}");
+        for (few, many) in few.into_iter().zip(many) {
+            assert!(many - few <= 5 * 1_000, "{few} to {many}");
+        }
     }
 }
