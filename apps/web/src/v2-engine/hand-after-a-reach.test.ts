@@ -40,6 +40,8 @@ type Reach = { mode: 'take' | 'put'; hand: 1 | 2; ahead?: number; aside?: number
   seated?: true; sitsDown?: number; then?: { after: number; ahead: number; aside: number; mode?: 'put'; /** with the same hand */ own?: true };
   /** #9685: and this long after the first moment the hand that took the first thing (the second, where the first is laid down) lays it down, so far ahead and aside. */
   lays?: { after: number; ahead: number; aside: number };
+  /** #9788: and this long after the first moment it takes hold of a load at its feet with both hands (known 0.7 s before). */
+  loads?: number;
   /** #9685: and this long after it laid the first thing down that hand takes it up again. */
   again?: number;
   /** #9637: it walks up to its place this way (degrees; 0 is straight on), and the world ends the walk, turns it to the thing and
@@ -88,11 +90,14 @@ function play(tpl: Awaited<ReturnType<typeof template>>, r: Reach, phase: number
   const takes = takesOf(r); let inLayer = true;
   const picture = (_entry?: unknown, mode?: string) => { if (mode !== 'probe' && (inLayer || elsewhere)) return null; const object = new THREE.Mesh(new THREE.BoxGeometry(.08, .08, .08), new THREE.MeshBasicMaterial()); return { object, grip: r.thing?.box ? r.thing.grip.map((n) => n / 1000) as [number, number, number] : [0, .04, 0] as [number, number, number], bounds: r.thing?.box ?? { min: [-.04, 0, -.04] as [number, number, number], max: [.04, .08, .04] as [number, number, number] }, dispose() { object.geometry.dispose(); } }; };
   const people = new TakePeople(takes[0].take, { heldPicture: picture as never }), views = (people as unknown as { humans: HumanViews }).humans, out: Frame[] = [];
-  const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => p as never), ...more); // each rig in turn, whatever look the id picks
+  let until = Infinity; // (until it takes hold of the load, s)
+  const load = { hands: { left: [.45, .25, -.25], right: [.45, .25, .25] }, at: { p: [0, 0, 0], yaw: 0 }, known: .7 }, stoop = () => until >= 0 && until <= .7 ? { stoop: { down: { ...load, before: until } } } : {};
+  const setFrame = views.setFrame.bind(views); views.setFrame = (s, ...more) => setFrame(s.map(({ bodyModel: _, ...p }) => ({ ...p, ...stoop() }) as never), ...more); // each rig in turn, whatever look the id picks
   people.setTemplates([tpl]);
   try {
     for (let k = 0, t = AT - before; t < AT + 2_400_000; t = AT - before + ++k * FRAME) {
       const tick = t / 50_000, { take, walked } = takes.find((x) => x.take.startTick <= tick && tick < x.take.startTick + x.take.ticks)!;
+      if (r.loads !== undefined) until = (AT + r.loads - t) / 1e6;
       people.setTake(take, walked); people.setWaterHistory(takes.map((x) => x.take).filter((x) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80)); // the windows the live page keeps (WorldMotionHistory)
       people.show((tick - take.startTick) * 0.05, t / 1e6 + phase);
       inLayer = !people.heldEntriesOf(Object.keys(views.bones())[0])?.entries.length; people.heldAgain();
@@ -559,6 +564,29 @@ test('#9788: a body goes down for a thing that lies low: its hand is there at th
         assert.ok(off < (walks ? .16 : near), said); assert.ok(far <= ONE_FRAME, said);
         if (!walks) assert.ok(slid < .01, said); assert.ok(hard <= 18, said);
         if (how === 'takes' || how === 'lays down') assert.ok(Math.abs(hips.at(-1)! - hips[0]) < .02, 'up again');
+      });
+    }
+  } finally { setHumanGround(null); }
+});
+/** #9788: what follows a take from low down, µs after it: that hand lays the thing down elsewhere, the other takes one too, or both take hold of a load. */
+const THEN_LOW: [string, Partial<Reach>][] = [...[600_000, 800_000, 1_200_000].map((after): [string, Partial<Reach>] => [`lays it down elsewhere ${after / 1e6} s later`, { lays: { after, ahead: 420, aside: -160 } }]),
+  ...[0, 300_000].map((after): [string, Partial<Reach>] => [`the other hand takes one ${after / 1e6} s later`, { then: { after, ahead: 420, aside: 160 } }]), ...[700_000, 1_000_000].map((loads): [string, Partial<Reach>] => [`takes hold of a load ${loads / 1e6} s later`, { loads }])];
+test('#9788: a body with two low moments goes down as low as the lowest asks, each hand is at its own thing, and nothing of it jumps', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const tpl = await template(name);
+      for (const high of [430, 200]) for (const [what, then] of THEN_LOW) await t.test(`${name}, ${high} mm up: ${what}`, (c) => {
+        const r: Reach = { mode: 'take', hand: 1, high, ...(then.lays ? { ahead: 200, aside: -520 } : { ahead: 420, aside: -160 }), ...then }, off = [Infinity, Infinity], hips: number[] = [], ends = then.loads === undefined ? Infinity : then.loads / 1000;
+        const next = then.lays ? { ms: then.lays.after / 1000, side: 'left' as const } : then.then ? { ms: then.then.after / 1000, side: 'right' as const } : undefined, way = then.lays ?? then.then;
+        const hipsOf = (x: Frame) => [...(x.body as unknown as { views: Map<string, { spine: { body: THREE.Object3D } }> }).views.values()][0].spine.body.getWorldPosition(new THREE.Vector3()).y;
+        const at = (x: Frame, side: 'left' | 'right', ahead: number, aside: number) => x.palm[side].clone().add(x.root.position).distanceTo(new THREE.Vector3(ahead / 1000, high / 1000, aside / 1000));
+        const f = play(tpl, r, 5, (x) => { if (x.ms < ends) hips.push(hipsOf(x)); if (Math.abs(x.ms) < 1) off[0] = at(x, 'left', r.ahead!, r.aside!); if (next && Math.abs(x.ms - next.ms) < 9) off[1] = Math.min(off[1], at(x, next.side, way!.ahead, way!.aside)); }).filter((x) => x.ms < ends);
+        let alone = Infinity; play(tpl, { ...r, lays: undefined, then: undefined, loads: undefined }, 5, (x) => { alone = Math.min(alone, hipsOf(x)); });
+        const hand = Math.max(...f.slice(1).flatMap((x, k) => (['left', 'right'] as const).map((s) => x.palm[s].distanceTo(f[k].palm[s])))), hip = Math.max(...hips.slice(1).map((y, k) => Math.abs(y - hips[k])));
+        const said = `hands ${off.map((d) => (d * 1000).toFixed(0)).join(' and ')} mm off, a hand ${(hand * 1000).toFixed(0)} mm and the hips ${(hip * 1000).toFixed(0)} mm in a frame, hips ${((alone - Math.min(...hips)) * 1000).toFixed(0)} mm lower than for the first alone`;
+        c.diagnostic(said);
+        assert.ok(off[0] < .06 && (!next || off[1] < .06), said); assert.ok(hip < .05, said); if (!then.loads) assert.ok(hand <= ONE_FRAME, said); if (then.then) assert.ok(alone - Math.min(...hips) < .03, said);
       });
     }
   } finally { setHumanGround(null); }
