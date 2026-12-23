@@ -1128,6 +1128,7 @@ async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
             Some(Gap::WorldForgot) if n == 5 => {
                 views_link.abort();
                 *feed.lock().unwrap() = views();
+                stands.envelope.at = crate::socket::unix_us();
                 commit(&stands);
                 views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
             }
