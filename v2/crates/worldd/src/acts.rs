@@ -1254,6 +1254,54 @@ impl Sight<'_> {
         }
     }
 
+    /// #9480: where `body` may walk to now to stand within a form's reach of `target` ([`within_reach`]), for a refusal
+    /// that says to walk to it: the place nearest the thing where a body may stand, joined on foot to where this one
+    /// stands, from which the thing is in reach wherever a walk there ends ([`skills::route::AT_GOAL`]). Lookups only, as
+    /// [`Sight::stand_within`]. None for a body in a slot (it rises first), a body as the thing, a thing on another floor,
+    /// no such place, or one somebody stands at: a walk there would end beside it, perhaps out of reach.
+    fn form_stand(&self, body: Id, target: Id) -> Option<replica::intents::Stand> {
+        let seated = |b: &Moved| b.pose.support == replica::pose::Support::Slot;
+        let me = self.bodies.get(&body)?;
+        if seated(me) || self.bodies.contains_key(&target) {
+            return None;
+        }
+        let n = self.tree.node(self.tree.handle(target)?)?;
+        let entry = entry_in(self.kinds, self.tree, &n)?;
+        let thing = node_where(self.tree, self.kinds, target, self.now)?;
+        let more = Geometry::reach_more(self, body);
+        let short = i128::from(skills::route::AT_GOAL);
+        let (_, reach) = reach_measured(&entry, thing, thing, more);
+        let within = i64::try_from(reach - short).ok()?.min(STAND_WITHIN_MOST);
+        let (floor, _) = self.body_on_floor(body, me);
+        let (on, at) = self
+            .with_view(body, |view| {
+                let keep = |f: Id| self.same_frame(f, floor);
+                let (on, p) = self.carry_now(view, target, Vec3::ZERO, &keep)?;
+                let near = view.stand_near(on, p, within, None)?;
+                let from = (sim::walk::node_of(me), me.pose.position);
+                Some((on, view.stand_reached(on, near, from)?))
+            })
+            .flatten()
+            .filter(|(on, _)| *on == floor)?;
+        let there = carried_when(self.tree, Some(on), at, Some(self.now))?;
+        let (gap, _) = reach_measured(&entry, there, thing, more);
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1_000);
+        let free = self.bodies.iter().all(|(id, b)| {
+            let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
+            let q = b.pose.position;
+            *id == body
+                || seated(b)
+                || sim::walk::node_of(b) != on
+                || d(q.x, at.x) + d(q.z, at.z) > room * room
+        });
+        (gap + short <= reach && free).then_some(replica::intents::Stand {
+            on,
+            at: [at.x, at.y, at.z],
+            again: true,
+            carried: false,
+        })
+    }
+
     /// #8799: a spot beside `on` from which `body` reaches every one of `needs` wherever a walk onto it ends
     /// ([`skills::route::AT_SPOT`] round it), as its offset from `on` in `on`'s parent's frame: on each of the four sides
     /// the point nearest the first of them, a body's radius and room off, the nearest first, where the ground has a place
@@ -6792,8 +6840,9 @@ impl Acts {
     ) -> Result<Asked, Told> {
         let mut bodies = bodies;
         let mut first = None;
-        // #9480: the step the first refusal states, when it is one of the rules'.
+        // #9480: the step the first refusal states, when it is one of the rules', or the place it says to walk to.
         let mut next = None;
+        let mut place = None;
         // #7417: the Soul a tie's links from the Soul end at (the body itself without joins), as the forms link it.
         let soul = match intent.actor {
             Actor::Soul(s) => s,
@@ -7271,8 +7320,28 @@ impl Acts {
                             }
                         },
                     );
-                if let Err(e) = named {
-                    first.get_or_insert(e);
+                if let Err(e) = named
+                    && first.is_none()
+                {
+                    // #9480: `walk to it` says where as a fact too, the words as they were: by the thing the asker named,
+                    // never what was sought in it. A thing under way, or in somebody's hand, is not walked to.
+                    if e.name == "out-of-reach"
+                        && !in_anothers_hand(tree, bodies.as_deref(), *node, body)
+                        && under_way(tree, bodies.as_deref().map(|b| &b.slots), *node, now)
+                            .is_none()
+                    {
+                        let stand = self.with(tree, bodies.as_deref_mut(), (tick, now), |_, w| {
+                            w.reach.form_stand(body, *node)
+                        });
+                        place = stand.map(|stand| {
+                            Box::new(replica::effects::Place {
+                                stand,
+                                about: Some(*node),
+                                bare: e.detail.clone(),
+                            })
+                        });
+                    }
+                    first = Some(e);
                 }
                 continue;
             }
@@ -7857,7 +7926,7 @@ impl Acts {
         }
         Err(Told {
             refusal: first.unwrap_or_else(|| refusal("no_candidate", "")),
-            place: None,
+            place,
             next,
         })
     }
