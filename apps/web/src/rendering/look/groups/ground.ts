@@ -146,14 +146,15 @@ registerLookFrame({
       u.uGroundCoarse.value = v.coarse; u.uGroundDust.value.set(v.dustColor); u.uGroundSand.value.set(v.sandColor); u.uGroundRock.value.set(v.rockColor); u.uGroundOwn.value.set(v.own, v.ownTended, 1 - v.skyline, v.tendedLight); const s = skylineUniforms; s.uRockAmount.value = v.skyline; s.uRockDust.value.set(v.dustColor); s.uRockSand.value.set(v.sandColor); s.uRockStone.value.set(v.rockColor); lookedAt = -Infinity; afresh = true;
     }
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize(); u.uGroundSun.value.copy(sun);
-    const until = now + WORK_MS;
+    const until = now + WORK_MS; let anew = false;
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
-      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false;
+      breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
         lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
+    strewn?.nearest(camera.position, anew);
     // the pictures from above, a piece a frame: when the camera has gone on, and when something was built, moved or taken away
     if (worn.length && !map.busy && !breaking) {
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
