@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
 import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
-import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, publicNames, publicText, reportSince, room, run, scrubAddresses, sinceMarkdown, sink, standing, tickShare, worldList } from './watch.mjs';
+import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, openState, publicNames, publicText, reportSince, room, run, scrubAddresses, sealState, sinceMarkdown, sink, standing, stateKey, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -250,9 +250,9 @@ async function off(t, n, rows = {}) {
   for (let i = 1; i <= n; i++) a.set(W(i), { ...WELL, ...rows[i] });
   const A = await instance('a', a), sent = [];
   t.after(() => { A.server.close(); A.server.closeAllConnections(); });
-  let clock = Date.now(), state = {};
+  let clock = Date.now(), state = {}, key = stateKey([A.inst], env);
   // `between`: what happens after each of the run's first two looks.
-  const go = async (min = 5, between = async () => {}) => { clock += min * MIN; state = await run([A.inst], state, async (text) => (sent.push(text), true), { sleep: between, env, now: () => clock }); return sent.length; };
+  const go = async (min = 5, between = async () => {}) => { clock += min * MIN; state = await run([A.inst], openState(JSON.parse(JSON.stringify(sealState(state, state.last && key))), key), async (text) => (sent.push(text), true), { sleep: between, env, now: () => clock }); return sent.length; };
   await go(0);
   return { a, inst: A.inst, sent, go, state: () => state };
 }
@@ -551,6 +551,32 @@ test("#9769 the public issue says only that a world's saved copies need a look; 
   assert.match((await go())[1][0], /\n- the worlds on a: their saved copies are in order again/);
   for (const text of open) assert.doesNotMatch(text, /backup|claim|archive|history|bucket|store|process|behind|setting|quiet-garden|00aa/);
   assert.deepEqual(states.map((s) => s.checks), [{}, {}]);
+});
+
+test('#9769 the state between runs has no names of the checks of saved copies, and the next run knows them', async (t) => {
+  const m = await off(t, 5), key = stateKey([m.inst], env), names = /backup|claim|archive|history|bucket|behind/;
+  m.a.set(W(1), { backup: { state: 'claim-taken' }, archive: { state: 'behind', behind_s: 600 }, stalled: true });
+  assert.equal(await m.go(), 1);
+  const kept = sealState(m.state(), key), text = JSON.stringify(kept);
+  assert.match(m.sent[0], names);
+  assert.doesNotMatch(text, names);
+  assert.deepEqual(Object.keys(kept.checks), [`world ${W(1)} on a`], 'every other check as ever');
+  assert.deepEqual([kept.last.sent.length, kept.last.sent[0].split('\n').length], [1, 2]);
+  // Its length does not tell either.
+  assert.equal(kept.sealed.length, sealState({ ...m.state(), checks: {}, behind: undefined, buckets: undefined }, key).sealed.length);
+  assert.notEqual(kept.sealed, sealState(m.state(), key).sealed);
+  const back = openState(JSON.parse(text), key);
+  for (const k of ['checks', 'behind', 'buckets', 'kills', 'runs']) assert.deepEqual(back[k], JSON.parse(JSON.stringify(m.state()))[k], k);
+  assert.ok(back.behind && back.buckets);
+  // Another token, or none: what it knew of them is left out, and the rest stands.
+  for (const other of [stateKey([m.inst], { LOOK_TOKEN: 'another' }), null]) {
+    const { checks, behind, buckets, sealed } = openState(JSON.parse(text), other);
+    assert.deepEqual([Object.keys(checks), behind, buckets, sealed], [[`world ${W(1)} on a`], undefined, undefined, undefined]);
+  }
+  // A state from before, and one of a run that has no token.
+  assert.deepEqual(openState(m.state(), key), m.state());
+  assert.equal(stateKey([{ name: 'a', url: 'x' }], env), null);
+  assert.equal(sealState(m.state(), null), m.state());
 });
 
 test('#9769 a command on the machine says in full what is wrong with its copies, and changes nothing', async (t) => {
