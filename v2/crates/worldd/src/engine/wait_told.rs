@@ -78,6 +78,11 @@ impl Engine {
         told_of(tree, &self.closed, activity, self.member(activity, id), id)
     }
 
+    /// `id` as a word on `activity` names it: None for one that not every member may be told of.
+    pub(super) fn named(&self, tree: &Tree, activity: Id, id: Id) -> Option<Id> {
+        self.told_of(tree, activity, id).then_some(id)
+    }
+
     fn is_body(&self, tree: &Tree, id: Id) -> bool {
         tree.handle(id)
             .and_then(|h| tree.node(h))
@@ -204,6 +209,8 @@ impl Engine {
         leaving: &BTreeSet<Id>,
         (kept, summary): (bool, Option<(u64, &str)>),
     ) -> R<()> {
+        let leaving = leaving.iter().map(|b| self.named(tree, activity, *b));
+        let leaving: Vec<_> = leaving.collect();
         self.activities.next = tree.next();
         self.activities.member_wait(
             tree,
@@ -214,9 +221,23 @@ impl Engine {
                 kept,
                 summary,
                 somebody: told.somebody,
-                leaving,
+                leaving: &leaving,
             },
         )
+    }
+
+    /// Says that `body`, which has left build `activity`, is walked clear of its work ([`Activities::stepping_clear`]).
+    pub(super) fn say_stepping_clear(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        body: Id,
+        to: (Id, Vec3, i64),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let who = self.named(tree, activity, body);
+        self.activities.next = tree.next();
+        self.activities.stepping_clear(tree, activity, who, to, by)
     }
 
     /// Kept leave `intent` has ended: its crew is told that what was said of it is over, when its member is still
