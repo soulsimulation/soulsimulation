@@ -273,3 +273,21 @@ fn i9895_answered_letters_are_still_read_back_when_more_than_a_hundred_wait() {
     let both: BTreeSet<_> = waiting.into_iter().chain(handled).collect();
     assert_eq!(both, sent.into_iter().collect());
 }
+
+#[test]
+fn i9895_reading_on_in_the_answered_letters_needs_no_all_beside_the_place() {
+    let (d, sent) = Directory::new("handled-on", &one_each(330));
+    for id in &sent {
+        d.ask(&creator(), "answer", json!({"id": id, "text": "yes"}));
+    }
+    let mut page = d.list(json!({"all": true}));
+    let mut seen = ids(&page);
+    while let Some(place) = page["more_handled"].as_str() {
+        page = d.list(json!({"after": place}));
+        assert_eq!(page["handled"], 330, "a page read on says how many, too");
+        seen.extend(ids(&page));
+    }
+    assert_eq!(seen.len(), 330);
+    let seen: BTreeSet<_> = seen.into_iter().collect();
+    assert_eq!(seen, sent.into_iter().collect());
+}
