@@ -215,19 +215,20 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   its closed objects and the log, as after a restart. Before each of these, before a refused call is tried again, and
   right before each write into the private archive (`archive/`), it asks whether the world still holds its claim; a
   store that does not say is one that refuses the write. So a first process that still runs once a second one has the
-  claim (a move, a restored copy) adds nothing to the archive any more. It makes the public history again from its
-  first part, and publishes nothing of the day it is in until it has caught up, so the days' lists of minutes never
-  get shorter for viewers. Some things do for that time, as after a restart: the year's count of events, and a fork's
-  list of events since its last closed object and the minute that object ends in. The journal says `worldd: the
-  archiver ended, the world goes on: <fault>; …, it begins anew in <ms> ms`, then `the archive caught up`;
-  `health.json` says `behind` meanwhile. Every other refusal says that the history does not fit together
-  (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a record this build does not read,
-  `archive-source-mismatch`: the log's record of that number is not the one that is archived, as after two processes
-  of one world wrote the archive, …) or that another process holds the claim (`claim-taken`). It ends the archiver for
-  good with `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer cut. A
-  restart meets the same bytes, and a world that is no fork may end at its start on them: look at the named object
-  first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the archiver
-  up since the world's start, and stay once it is `current`.
+  claim (a move, a restored copy) begins no more writes there. One that was under way when the claim was taken can
+  still land, until its time is up (5 s plus 1 s per MiB, about 69 s for the largest object): the gap is much smaller
+  than before, not closed. It makes the public history again from its first part, and publishes nothing of the day it
+  is in until it has caught up, so the days' lists of minutes never get shorter for viewers. Some things do for that
+  time, as after a restart: the year's count of events, and a fork's list of events since its last closed object and
+  the minute that object ends in. The journal says `worldd: the archiver ended, the world goes on: <fault>; …, it
+  begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
+  says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
+  record this build does not read, `archive-source-mismatch`: the log's record of that number is not the one that is
+  archived, as after two processes of one world wrote the archive, …) or that another process holds the claim
+  (`claim-taken`). It ends the archiver for good with `"state":"stopped"` and its fault, nothing is written past it,
+  and the log on the disk is no longer cut. A restart meets the same bytes, and a world that is no fork may end at its
+  start on them: look at the named object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in
+  `"archive"` count what held the archiver up since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.
