@@ -2,6 +2,7 @@
 //! entries: a desk's and a school desk's fifty pages, an ash bucket, a coffee mug, the basket of the harvest for two, a
 //! basket picked into from a planter, and the planter's own soil, which takes four portions of compost, and its weeds.
 //! Before, nothing emptied any of them, and the act was refused for the rest of the thing's life.
+//! And what runs out is filled again (#9884): the blank notices of a notice board and a pin board, and a camp soup pot.
 //!
 //! `cargo test -p worldd --test acts amounts_empty -- --nocapture`.
 use super::*;
@@ -43,11 +44,25 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
+        "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        ask_first::POST => ask_first::POST_ENTRY,
+        "eden:notice_board" => {
+            include_str!("../../../../../content/kinds/calendar/notice_board.json")
+        }
+        "eden:pin_board" => include_str!("../../../../../content/kinds/pinboard/pin_board.json"),
+        "eden:calendar_entry" => include_str!("../../../../../content/kinds/calendar/entry.json"),
+        "eden:camp_soup_pot" => {
+            include_str!("../../../../../content/kinds/food/camp_soup_pot.json")
+        }
+        "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
         _ => panic!("no entry of {kind}"),
     };
-    // The planter's three days until its weeds are back are three seconds here.
-    let mut text = text.replace("259200000000", "3000000");
-    for made in ["eden:tomato", "eden:weed_bundle"] {
+    // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
+    let mut text = text
+        .replace("259200000000", "3000000")
+        .replace("3600000000", "30000000");
+    for made in MADE {
         text = text.replace(
             &format!(r#""change": "create", "kind": "{made}""#),
             &format!(r#""change": "create", "kind": "{}""#, pinned(made)),
@@ -56,9 +71,12 @@ fn entry_of(kind: &str) -> Json {
     parse(&text).unwrap()
 }
 
+/// What the acts here make.
+const MADE: [&str; 3] = ["eden:tomato", "eden:weed_bundle", "eden:calendar_entry"];
+
 /// The kinds of `things`, and those their acts make.
 fn kinds_of(things: &[Thing]) -> Vec<&'static str> {
-    let mut kinds = vec!["eden:tomato", "eden:weed_bundle"];
+    let mut kinds = MADE.to_vec();
     for (_, kind, ..) in things {
         if !kinds.contains(kind) {
             kinds.push(kind);
@@ -190,6 +208,8 @@ struct Round {
     sent: u64,
     /// Each act and how it ended.
     said: Vec<(String, Result<(), String>)>,
+    /// What the last act's answer told the walker, when it was refused.
+    why: String,
 }
 
 impl Round {
@@ -211,7 +231,7 @@ impl Round {
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
             let slots = match kind {
-                "eden:ash_hearth" | "eden:planter" | "eden:school_desk" => 1,
+                "eden:ash_hearth" | "eden:planter" | "eden:school_desk" | "eden:camp_soup_pot" => 1,
                 _ => 0,
             };
             rules.kinds.insert(
@@ -222,7 +242,7 @@ impl Round {
                     slots: (1..=slots)
                         .map(|s| (s, BTreeSet::from(["thing".to_owned()])))
                         .collect(),
-                    hands: Some(1),
+                    hands: Some(if kind == "eden:pot" { 2 } else { 1 }),
                     fields: Default::default(),
                 },
             );
@@ -231,6 +251,9 @@ impl Round {
         let store = Mem::default();
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
+        cfg.text = Some(std::sync::Arc::new(
+            worldd::words::in_memory(LINEAGE).unwrap(),
+        ));
         cfg.bodies = Some(Box::new(move |_| things_bodies(&things)));
         cfg.engine = Some((rules, Vec::new()));
         let mut kinds = entries();
@@ -256,6 +279,7 @@ impl Round {
             now: 0,
             sent: 0,
             said: Vec::new(),
+            why: String::new(),
         }
     }
 
@@ -272,20 +296,60 @@ impl Round {
             BTreeMap::from([(1, Value::Array(pairs))])
         };
         let bytes = intent_bytes(w1(), self.sent, &format!("eden:{form}"), Some(thing), named);
-        let (done, now, _) = run_to(
+        let (answer, now, _) = run_for(
             &self.world,
             self.now + seconds * SECOND,
             Some((self.now + 1, bytes)),
         );
         self.now = now;
-        let ended = done.expect("answered").map(|_| ());
-        println!("  {form}: {ended:?}");
+        let answer = answer.expect("answered");
+        let ended = answer_in(&answer).1.map(|_| ());
+        self.why = crate::place_on_another::detail_in(&answer);
+        println!("  {form}: {ended:?} {}", self.why);
         self.said.push((form.to_owned(), ended));
         self
     }
 
     fn field(&self, thing: Id, n: u64) -> Option<Value> {
         field_of(&replay(&self.initial, &self.store), thing, n)
+    }
+
+    /// The act that the last refusal names as the next one, as a Soul reads it.
+    fn way(&self) -> String {
+        let (_, next) = self.why.rsplit_once("; next: ").expect("a next act named");
+        next.to_owned()
+    }
+
+    /// `seconds` more, in which nobody acts.
+    fn wait(&mut self, seconds: i64) -> &mut Self {
+        self.now = run_to(&self.world, self.now + seconds * SECOND, None).1;
+        self
+    }
+
+    /// Each value field `n` of `thing` was set to since the start, and when, world µs.
+    fn sets(&self, thing: Id, n: u64) -> Vec<(i64, Value)> {
+        logged(&self.store)
+            .iter()
+            .flat_map(|e| e.changes().iter().map(move |c| (e.envelope.at, c)))
+            .filter_map(|(at, c)| match &c.change {
+                Change::Set {
+                    node, field, to, ..
+                } if *node == thing && *field == n => Some((at, to.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the first walker holds.
+    fn held(&self) -> Vec<Id> {
+        let now = replay(&self.initial, &self.store);
+        let t = now.tree();
+        t.children(t.handle(w1()).unwrap())
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|&h| t.node(h))
+            .map(|n| n.id())
+            .collect()
     }
 
     /// The acts' ends in order: `yes`, or the refusal's name.
@@ -336,7 +400,7 @@ fn a_full_school_desk_is_cleared_and_written_at_again() {
 }
 
 #[test]
-fn a_full_ash_bucket_is_taken_off_the_hearth_and_emptied() {
+fn a_full_ash_bucket_is_taken_off_the_hearth_emptied_and_set_back() {
     println!("a hearth with four measures of ash, a full bucket on it");
     let bucket = beside();
     let mut r = Round::new(vec![
@@ -347,16 +411,21 @@ fn a_full_ash_bucket_is_taken_off_the_hearth_and_emptied() {
         .act(bucket, "empty", &[], 10)
         .act(bucket, "take", &[], 10)
         .act(bucket, "empty", &[], 10);
+    assert_eq!(r.field(bucket, 28), Some(Value::Uint(0)));
+    r.act(it(), "set_bucket", &[], 15)
+        .act(it(), "clear_ash", &[("amount", Value::Uint(4))], 30);
     assert_eq!(
         r.ends(),
         [
             "clear_ash: no_room",
             "empty: not_held",
             "take: yes",
-            "empty: yes"
+            "empty: yes",
+            "set_bucket: yes",
+            "clear_ash: yes"
         ]
     );
-    assert_eq!(r.field(bucket, 28), Some(Value::Uint(0)));
+    assert_eq!(r.field(bucket, 28), Some(Value::Uint(4)), "full again");
     r.world.stop();
 }
 
@@ -430,10 +499,7 @@ fn a_full_basket_gives_up_a_tomato_and_is_picked_into_again() {
         .act(it(), "pick", &[], 10);
     assert_eq!(r.ends(), ["pick: no_room", "take_out: yes", "pick: yes"]);
     assert_eq!(r.field(basket, 28), Some(Value::Uint(6)));
-    let now = replay(&r.initial, &r.store);
-    let t = now.tree();
-    let held = t.children(t.handle(w1()).unwrap()).map_or(0, <[_]>::len);
-    assert_eq!(held, 1, "the tomato in the hand");
+    assert_eq!(r.held().len(), 1, "the tomato in the hand");
     r.world.stop();
 }
 
@@ -487,3 +553,113 @@ fn a_planters_compost_is_used_up_with_its_plant_and_its_weeds_come_back() {
     );
     r.world.stop();
 }
+
+/// From a board with no blank left to a posted event, by the act the refusal names.
+fn posted_from_an_empty_board(kind: &'static str) {
+    println!("{kind}, no blank notice on it");
+    let mut r = Round::new(vec![(it(), kind, it_at(), count(28, 0), None)]);
+    r.act(it(), "take_notice", &[], 10);
+    let way = r.way();
+    r.act(it(), &way, &[], 10).act(it(), "take_notice", &[], 10);
+    let held = r.held();
+    let [notice] = held[..] else {
+        panic!("a notice in the hand: {held:?}")
+    };
+    let words = Value::Map([(worldd::words::WORDS, Value::Bytes(b"Tea at four".to_vec()))].into());
+    r.act(
+        notice,
+        "post",
+        &[
+            ("words", words),
+            ("start", Value::Uint(3_600_000_000)),
+            ("end", Value::Uint(7_200_000_000)),
+        ],
+        10,
+    );
+    assert_eq!(
+        r.ends(),
+        [
+            "take_notice: field_differs".to_owned(),
+            format!("{way}: yes"),
+            "take_notice: yes".to_owned(),
+            "post: yes".to_owned()
+        ]
+    );
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(23)), "of 24 new ones");
+    assert!(r.field(notice, 30).is_some(), "its words are on it");
+    let now = replay(&r.initial, &r.store);
+    assert_eq!(linked(&now, notice, "poster"), 1, "posted by the walker");
+    r.world.stop();
+}
+
+#[test]
+fn an_event_is_posted_from_a_notice_board_with_no_blanks_left() {
+    posted_from_an_empty_board("eden:notice_board");
+}
+
+#[test]
+fn an_event_is_posted_from_a_pin_board_with_no_blanks_left() {
+    posted_from_an_empty_board("eden:pin_board");
+}
+
+#[test]
+fn a_board_is_full_again_an_hour_after_the_first_notice_taken() {
+    for kind in ["eden:notice_board", "eden:pin_board"] {
+        println!("{kind}, two blank notices on it, an hour of thirty seconds");
+        let mut r = Round::new(vec![(it(), kind, it_at(), count(28, 2), None)]);
+        r.act(it(), "take_notice", &[], 10)
+            .act(it(), "take_notice", &[], 10)
+            .wait(30);
+        assert_eq!(r.ends(), ["take_notice: yes", "take_notice: yes"]);
+        let sets = r.sets(it(), 28);
+        println!("  {sets:?}");
+        let [(first, one), (_, none), (full, all)] = &sets[..] else {
+            panic!("two taken, then filled: {sets:?}")
+        };
+        assert_eq!(
+            [one, none, all],
+            [&Value::Uint(1), &Value::Uint(0), &Value::Uint(24)]
+        );
+        // The second take leaves the first one's hour as it is.
+        let after = full - first;
+        assert!((30_000_000..30_200_000).contains(&after), "{after} µs");
+        r.world.stop();
+    }
+}
+
+#[test]
+fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
+    println!("a soup pot cooked and served out, an empty bowl on its shelf");
+    let fields = BTreeMap::from([
+        (28, Value::Uint(0)),
+        (29, Value::Uint(0)),
+        (30, Value::Uint(0)),
+        (31, Value::Uint(1)),
+        (32, Value::Uint(0)),
+    ]);
+    let bowl = beside();
+    let mut r = Round::new(vec![
+        (it(), "eden:camp_soup_pot", it_at(), fields, None),
+        (bowl, "eden:soup_bowl", Vec3::ZERO, count(28, 0), Some(1)),
+    ]);
+    r.act(it(), "cook", &[], 20);
+    let way = r.way();
+    r.act(it(), &way, &[], 15)
+        .act(it(), "cook", &[], 20)
+        .act(it(), "ladle", &[], 15);
+    assert_eq!(
+        r.ends(),
+        [
+            "cook: field_differs".to_owned(),
+            format!("{way}: yes"),
+            "cook: yes".to_owned(),
+            "ladle: yes".to_owned()
+        ]
+    );
+    assert_eq!(r.field(it(), 32), Some(Value::Uint(4)), "two of six served");
+    assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
+    r.world.stop();
+}
+
+#[path = "ask_first.rs"]
+mod ask_first;
