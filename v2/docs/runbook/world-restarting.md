@@ -57,6 +57,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
   This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
   has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
+- **An entry file that can't be read** (#10016). The start passes it over, says `worldd: entries.unread: <file>: <why>`
+  for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
+  with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;
+  the field is gone at the first start that reads them all.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
   whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
   fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many

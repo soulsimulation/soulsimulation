@@ -1684,6 +1684,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
+}
+
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1691,9 +1701,9 @@ pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries(&p, out)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
+            let Some(text) = text(&p)? else { continue };
             let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
@@ -4727,7 +4737,11 @@ fn serve(args: &[String]) -> R<()> {
     let mut kinds = Vec::new();
     let read = crate::missing_entries::put_back(&dir);
     if dir.join("entries").is_dir() {
-        entries(&dir.join("entries"), &mut kinds)?;
+        let mut unread = Vec::new();
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
     }
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
