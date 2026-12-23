@@ -10,10 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
-          - { name: sim-main, engine: main, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
+          - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,15 +40,19 @@ jobs:
           if [ "$EDEN" = yes ]; then
             (cd .. && corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
             export EDEN_FACTS=$PWD/../.local/import-eden/eden-2026.facts.json
-            cp $T /tmp/mt.rs; cp $O /tmp/mo.rs; cp crates/sim/src/walk/town_local_tests.rs /tmp/mtest.rs; cp crates/sim/src/ground/scene.rs /tmp/ms.rs
-            for e in before mine; do
-              if [ $e = before ]; then git checkout -q 82ca14fb07bcb07b0aae9053efa831ae2e530f79 -- crates/sim/src; else cp /tmp/mt.rs $T; cp /tmp/mo.rs $O; cp /tmp/ms.rs crates/sim/src/ground/scene.rs; cp /tmp/mtest.rs crates/sim/src/walk/town_local_tests.rs; touch $T $O; fi
+            cp -r crates/sim/src /tmp/mine
+            for e in base mine nosee; do
+              rm -rf crates/sim/src; cp -r /tmp/mine crates/sim/src
+              if [ $e = base ]; then git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates/sim/src; fi
+              if [ $e = nosee ]; then sed -i 's/(p.may_see(fills)$/(false/' $O; ! git diff --quiet HEAD -- $O; fi
+              find crates/sim/src -name '*.rs' -exec touch {} +
               cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
               cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
             done
+            sha256sum /tmp/bin-*
             cd crates/sim
-            for i in 1 2; do for e in before mine; do
-              echo "== $e $i"; /tmp/bin-$e --ignored eden_building --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
+            for i in 1 2; do for e in base mine nosee; do
+              echo "== $e $i"; /tmp/bin-$e --ignored eden_buildings_ --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
               grep -aE 'rebuilt in|p50|differs|^test |panicked' /tmp/r.txt | cut -c1-220 | head -70 || true
             done; done
           else
