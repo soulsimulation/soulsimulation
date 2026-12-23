@@ -594,7 +594,7 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
 });
 
 test('#6381: a new-engine world is listed running only while its gateway answers; its seq is never the old engine\'s', async t => {
-  // Its own clock (#9548): the time between two looks passes when the test says so, however slow the machine is.
+  // Its own clock (#9548): the time between two looks passes when the test says so, not while a slow machine works.
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const dir = mkdtempSync(new URL('6381-status-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web');
   mkdirSync(data); mkdirSync(clientDir); mkdirSync(webDir);
@@ -636,6 +636,9 @@ test('#6381: a new-engine world is listed running only while its gateway answers
   // eden's gatewayd stops: once the look is due, the list (and the world's own row) says so
   await new Promise(r => eden.s.close(r)); eden.s.closeAllConnections?.();
   t.mock.timers.tick(1);
+  await list();
+  for (let i = 0; i < 200 && asked.fresh < 2; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(asked.fresh, 2, 'a look later the gateway is asked again');
   l = await until((l) => l.eden.status !== 'running');
   assert.deepEqual(row(l.eden), ['not-answering', 'not-answering', 'new'], 'A2: a moved world whose gateway is stopped is not listed running');
   assert.deepEqual(row(await one('eden')), ['not-answering', 'not-answering', 'new']);
