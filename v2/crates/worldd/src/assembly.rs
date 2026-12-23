@@ -5212,7 +5212,7 @@ impl Assembly {
                 match fed_stating(&*tree, carriers, from, end, feed, &mut unfed) {
                     Ok(f) => {
                         let f = match end.0.y < from.0.y {
-                            true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
+                            true => lowered_last(&*tree, carriers, from, end, feed).inspect(|_| eprintln!("CREW-ORDER lowered last: {}", show(part))).unwrap_or_else(|r| { eprintln!("CREW-ORDER kept as it was: {}: {r}", show(part)); f }),
                             false => f,
                         };
                         let w = f.walks.clone();
