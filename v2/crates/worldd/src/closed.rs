@@ -2852,11 +2852,11 @@ mod tests {
     /// answer while a thing is set on it, moved about in it without leaving it and taken back; while the container is
     /// turned over, put into another and looked into; and when its own boxes grow over what stood on it.
     fn what_stands_on_a_closed_container_is_not_in_it() {
-        let entry = r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []},
+        let crate_is = r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []},
             "geometry": {"bounds_mm": [600, 500, 600]},
             "slots": {"within": {"at_mm": [0, 100, 0]}, "lid": {"at_mm": [200, 500, 0]}}}"#;
-        let entry = replica::rules::json::parse(entry).unwrap();
-        let mut b = Both::of(Closed::of(&[("souls:crate".to_owned(), entry)]));
+        let crate_is = replica::rules::json::parse(crate_is).unwrap();
+        let mut b = Both::of(Closed::of(&[("souls:crate".to_owned(), crate_is)]));
         let zone = b.h.zone;
         let id = |n: u64| Id::new(zone.scope(), 3_915_500 + n).unwrap();
         let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
