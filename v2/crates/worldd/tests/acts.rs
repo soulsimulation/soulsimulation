@@ -385,6 +385,16 @@ fn tree_rules() -> TreeRules {
                     ..k("thing", &[], &[], None)
                 },
             ),
+            // #9728: a thing that borrows a shipped entry, whichever its places are and whatever they take.
+            (
+                fullname("test:borrower"),
+                Kind {
+                    slots: (1..=40)
+                        .map(|s| (s, ["thing", "family"].map(str::to_owned).into()))
+                        .collect(),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
             (fullname("test:sorter"), k("thing", &[], &[], None)),
             (fullname("test:tag"), k("thing", &[], &[], Some(1))),
             (fullname("test:locker"), k("thing", &[], &[1], None)),

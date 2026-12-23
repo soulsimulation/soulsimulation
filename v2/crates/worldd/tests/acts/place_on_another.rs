@@ -333,13 +333,24 @@ impl Laid {
         kinds: Json,
         creator: Option<Id>,
     ) -> Laid {
+        let bodies = Box::new(move |_: &worldd::bodies::Placed| walkers(town()));
+        Laid::with_bodies(made, store, bodies, kinds, creator)
+    }
+
+    fn with_bodies(
+        made: Replica,
+        store: Mem,
+        bodies: answers::MakeBodies,
+        kinds: Json,
+        creator: Option<Id>,
+    ) -> Laid {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.edits = creator.map(|creator| replica::edit::World {
             creator,
             kinds: tree_rules().kinds,
         });
         cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(town())));
+        cfg.bodies = Some(bodies);
         cfg.engine = Some((tree_rules(), Vec::new()));
         let rules = Rules {
             kinds: kinds.into(),
@@ -3799,4 +3810,211 @@ fn i9728_one_who_rises_is_let_out_whenever_its_place_is_removed() {
             );
         }
     }
+}
+
+/// Every entry this checkout ships, by its kind.
+fn shipped() -> Vec<(String, Json)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (mut dirs, mut all) = (vec![root], Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(&dir).expect("the entries") {
+            let path = f.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "json") {
+                let e = parse(&std::fs::read_to_string(&path).unwrap()).expect("an entry");
+                if let Some(kind) = e.get("kind").and_then(Json::str) {
+                    all.push((kind.to_owned(), e.clone()));
+                }
+            }
+        }
+    }
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
+}
+
+/// The parts of form `f` under `key` (its `steps`, `needs` or `effects`).
+fn parts_of<'a>(f: &'a Json, key: &str) -> &'a [Json] {
+    f.get(key).and_then(Json::arr).unwrap_or(&[])
+}
+
+/// Whether part `p` says `key` is `is`.
+fn says(p: &Json, key: &str, is: &str) -> bool {
+    p.get(key).and_then(Json::str) == Some(is)
+}
+
+/// Where form `f` moves its own actor: `None` when it does not, else whether that is out onto the ground (`here`).
+fn lets_out(f: &Json) -> Option<bool> {
+    parts_of(f, "effects")
+        .iter()
+        .find(|e| says(e, "change", "reparent") && says(e, "what", "actor"))
+        .map(|e| says(e, "into", "here"))
+}
+
+/// A shipped form that lets its actor out of a thing's place and walks before it does: the entry's kind and the entry,
+/// the form that puts a body on its feet into such a place, the leave, and the state both ask for.
+struct WalksOut {
+    kind: String,
+    entry: Json,
+    enter: String,
+    leave: String,
+    state: BTreeMap<u64, Value>,
+}
+
+/// Every such form of the shipped entries, found by what it does.
+fn walks_out() -> Vec<WalksOut> {
+    let mut all = Vec::new();
+    for (kind, entry) in shipped() {
+        let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+        for (leave, f) in forms {
+            let walks = parts_of(f, "steps").iter().any(|s| says(s, "step", "walk_to"));
+            if !walks || lets_out(f) != Some(true) {
+                continue;
+            }
+            // The form that gives the place, and the part the leave is for when it is for one.
+            let part = f.get("who").and_then(|w| w.get("link")).and_then(Json::str);
+            let enter = forms.iter().find(|(_, g)| {
+                lets_out(g) == Some(false)
+                    && !parts_of(g, "steps").iter().any(|s| says(s, "step", "sit"))
+                    && part.is_none_or(|part| {
+                        let mut effects = parts_of(g, "effects").iter();
+                        effects.any(|e| says(e, "change", "link") && says(e, "link", part))
+                    })
+            });
+            let (enter, g) = enter.unwrap_or_else(|| panic!("{kind} {leave}: no way in"));
+            let state = [g, f]
+                .into_iter()
+                .flat_map(|f| parts_of(f, "needs"))
+                .filter(|n| says(n, "need", "state"))
+                .map(|n| {
+                    let field = n.get("field").and_then(Json::str).unwrap();
+                    let n_of = entry.get("state").and_then(|s| s.get(field)?.get("n"));
+                    match (n_of, n.get("is")) {
+                        (Some(Json::Int(k)), Some(Json::Bool(b))) => {
+                            (u64::try_from(*k).unwrap(), Value::Uint(u64::from(*b)))
+                        }
+                        other => panic!("{kind} {leave}: a state this test cannot set: {other:?}"),
+                    }
+                })
+                .collect();
+            all.push(WalksOut {
+                kind: kind.clone(),
+                entry: entry.clone(),
+                enter: enter.clone(),
+                leave: leave.clone(),
+                state,
+            });
+        }
+    }
+    all
+}
+
+/// The thing [`walks_out`]'s entries are tried on, on clear ground.
+fn way_out() -> Id {
+    id(170)
+}
+fn way_out_at() -> Vec3 {
+    spot(0, 11_000_000)
+}
+
+/// A world with one thing of `it`'s entry, its body places as a served world registers them, the first walker in one.
+fn in_its_place(it: &WalksOut, creator: Id) -> Laid {
+    let (g, at) = (ground(), way_out_at());
+    let more: Vec<_> = it.state.clone().into_iter().collect();
+    let thing = borrowing(create(way_out(), "test:borrower", g, at), &it.kind, &more);
+    let made = laid_out(false, &[], vec![thing]);
+    let entries = [(it.kind.clone(), it.entry.clone())];
+    let slots = import_eden::body_slots_of(way_out(), &it.kind, &BTreeMap::new(), &entries);
+    let bodies = move |_: &worldd::bodies::Placed| {
+        let mut all = walkers(town())?;
+        for s in slots {
+            all.add_place(sim::slots::PlaceAt {
+                thing: s.thing,
+                place: replica::moves::Place {
+                    slot: s.slot,
+                    height: s.at.y.max(0),
+                    stand: [s.stand.x - s.at.x, s.stand.z - s.at.z],
+                },
+                point: Vec3::new(at.x + s.at.x, at.y + s.at.y, at.z + s.at.z),
+                facing: Quat::IDENTITY,
+                floor: g,
+                more: s.more,
+                turns: s.turns,
+                yaw: s.yaw,
+            })?;
+        }
+        Ok(all)
+    };
+    let Json::Obj(mut kinds) = with_these() else {
+        unreachable!("the entries")
+    };
+    kinds.extend(entries);
+    let store = Mem::with(Vec::new());
+    let mut w = Laid::with_bodies(made, store, Box::new(bodies), Json::Obj(kinds), Some(creator));
+    w.one(1, 600, w1(), &format!("eden:{}", it.enter), way_out(), none())
+        .unwrap_or_else(|e| panic!("{} {}: {e:?}", it.kind, it.enter));
+    assert_eq!(parent(&w.now(), w1()).0, Some(way_out()), "{}: in its place", it.kind);
+    w
+}
+
+/// #9728: a stage's or a lectern's `step_down`, a wardrobe's `step_out`: every shipped leave that walks before it lets
+/// go is done whenever in it a creator removes the thing, and the body stands on the ground, no run of it left. Before,
+/// one whose thing went before its walk began ended `node-gone`.
+#[test]
+fn i9728_every_shipped_leave_that_walks_is_done_whenever_its_thing_is_removed() {
+    let creator = id(99);
+    let all = walks_out();
+    let (mut bad, mut told) = (Vec::new(), Vec::new());
+    for it in &all {
+        let form = format!("{} {}", it.kind, it.leave);
+        let mut gone = 0;
+        // How long the leave takes with its thing left alone, then the thing removed in every third tick of it.
+        let mut length = None;
+        let mut after = 0;
+        while length.is_none_or(|n| after < n) {
+            let mut w = in_its_place(it, creator);
+            let ends = runs(&w.run).1.len();
+            w.sent += 1;
+            let verb = format!("eden:{}", it.leave);
+            let leave = intent_bytes(w1(), w.sent, &verb, Some(way_out()), none());
+            let leave = sent_at(&w, 601, leave);
+            if length.is_none() {
+                let took = (1..400).find(|n| {
+                    ran_to(&w, 601 + n);
+                    runs(&w.run).1.len() > ends
+                });
+                let done = last_word(&leave);
+                w.run.stop();
+                println!("#9728 {form}: {took:?} ticks, {done:?}");
+                assert_eq!(done, Ok(()), "{form}: its thing left alone");
+                length = Some(took.expect("the leave ends"));
+                continue;
+            }
+            ran_to(&w, 601 + after);
+            let removed = removed_at(&w, creator, way_out(), 602 + after);
+            ran_to(&w, 1_000);
+            let [leave, removed] = [leave, removed].map(|rx| last_word(&rx));
+            let there = w.now().tree().handle(way_out()).is_some();
+            let on = parent(&w.now(), w1());
+            let open = runs(&w.run).2;
+            w.run.stop();
+            gone += usize::from(!there);
+            let refused = removed.as_ref().err().map(|(name, _)| name.as_str());
+            println!("#9728 {form}, removed {after} ticks in: {leave:?}; the edit {refused:?}");
+            let edit = if there {
+                matches!(refused, Some("edit.in-use" | "edit.stale"))
+            } else {
+                refused.is_none()
+            };
+            if leave != Ok(()) || on != (Some(ground()), None) || open != 0 || !edit {
+                bad.push((form.clone(), after, leave, removed, on, open));
+            }
+            after += 3;
+        }
+        told.push((form, length, gone));
+    }
+    println!("#9728 (leave, its ticks, removals that got in): {told:?}");
+    assert!(all.len() >= 7, "the seven known when this was written are found");
+    assert!(told.iter().all(|t| t.2 > 1), "a removal gets in during each");
+    assert!(bad.is_empty(), "{bad:#?}");
 }
