@@ -56,6 +56,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// The longest line of a request's head, and the longest head (#9787): the longest an honest caller sends, a session
+/// beside a page's cookies, is a few KB.
+const LINE_MOST: usize = 16 << 10;
+const HEAD_MOST: usize = 64 << 10;
+/// How long a caller may take nothing of its answer before it is let go (#9787).
+const TAKEN_WITHIN: Duration = Duration::from_secs(10);
 /// The largest request body read.
 pub const BODY_MOST: usize = 4096;
 /// The largest body of a Soul's picture upload (W11): base64url of `pairing::souls::PICTURE_BYTES`, and its JSON.
@@ -352,19 +358,34 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 
-/// The request on `stream`, or why there is none: `body-too-big` for a body over its path's cap, else `request`.
+/// The request on `stream`, or why there is none: `head-too-big` for a head over [`HEAD_MOST`] or a line of it over
+/// [`LINE_MOST`], `body-too-big` for a body over its path's cap, else `request`.
 fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
-    let mut too_big = false;
-    read_request(stream, &mut too_big).ok_or(if too_big { "body-too-big" } else { "request" })
+    let mut why = "request";
+    read_request(stream, &mut why).ok_or(why)
+}
+
+/// The next line of a head, `left` bytes of it still allowed; empty at the connection's end. `why` says when it is
+/// longer than it may be.
+fn head_line(r: &mut impl BufRead, left: &mut usize, why: &mut &'static str) -> Option<String> {
+    let most = LINE_MOST.min(*left);
+    let mut line = Vec::new();
+    r.take(most as u64 + 1).read_until(b'\n', &mut line).ok()?;
+    if line.len() > most {
+        *why = "head-too-big";
+        return None;
+    }
+    *left -= line.len();
+    String::from_utf8(line).ok()
 }
 
 fn read_request(
     stream: &TcpStream,
-    too_big: &mut bool,
+    why: &mut &'static str,
 ) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
     let mut r = BufReader::new(stream.try_clone().ok()?);
-    let mut line = String::new();
-    r.read_line(&mut line).ok()?;
+    let mut left = HEAD_MOST;
+    let line = head_line(&mut r, &mut left, why)?;
     let mut words = line.split_whitespace();
     let method = words.next()?.to_string();
     let path = words.next()?.split('?').next()?.to_string();
@@ -389,8 +410,8 @@ fn read_request(
         BODY_MOST
     };
     loop {
-        let mut h = String::new();
-        if r.read_line(&mut h).ok()? == 0 {
+        let h = head_line(&mut r, &mut left, why)?;
+        if h.is_empty() {
             return None;
         }
         let h = h.trim_end();
@@ -426,7 +447,7 @@ fn read_request(
         if name.eq_ignore_ascii_case("content-length") {
             length = value.parse().ok()?;
             if length > most {
-                *too_big = true;
+                *why = "body-too-big";
                 return None;
             }
         } else if name.eq_ignore_ascii_case("authorization") {
@@ -581,10 +602,15 @@ fn gateway_path(path: &str) -> bool {
 /// [`handle`]; on the private listener (`gateway_only`) any other path is answered `404 not-on-this-address`.
 fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(TAKEN_WITHIN));
     let (req, indirect, forwarded) = match read(&stream) {
         Ok(r) => r,
         Err(refused) => {
-            let status = if refused == "body-too-big" { 413 } else { 400 };
+            let status = match refused {
+                "body-too-big" => 413,
+                "head-too-big" => 431,
+                _ => 400,
+            };
             let _ = respond(
                 &mut stream,
                 status,
@@ -592,7 +618,7 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
                 "no-store",
                 app.origin.as_deref(),
             );
-            if refused == "body-too-big" {
+            if status != 400 {
                 // Read what the sender still sends, so the close does not reset the answer away before it is read.
                 let _ = stream.shutdown(std::net::Shutdown::Write);
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
@@ -677,7 +703,7 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
     } else {
         "no-store"
     };
-    let _ = respond_as(
+    let given = respond_as(
         &mut stream,
         status,
         kind,
@@ -685,6 +711,11 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
         cache,
         app.origin.as_deref(),
     );
+    let note = if untaken(&given) {
+        format!("{note} answer-not-taken")
+    } else {
+        note
+    };
     static LOG: std::sync::OnceLock<Mutex<RequestLog>> = std::sync::OnceLock::new();
     let line = LOG
         .get_or_init(Mutex::default)
@@ -1193,6 +1224,14 @@ fn text(body: &Value) -> String {
     }
 }
 
+/// Whether an answer was given up because its caller took nothing of it for [`TAKEN_WITHIN`].
+fn untaken(given: &std::io::Result<()>) -> bool {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    given
+        .as_ref()
+        .is_err_and(|e| matches!(e.kind(), TimedOut | WouldBlock))
+}
+
 /// Writes the whole answer at once. A connection closed with its request unread ([`not_listed`], [`busy`]) throws away
 /// what the system has not sent yet, and written piece by piece the answer could be cut short there.
 fn respond_as(
@@ -1219,6 +1258,7 @@ fn respond_as(
         409 => "Conflict",
         413 => "Content Too Large",
         429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
         404 => "Not Found",
         _ => "Error",
@@ -1417,6 +1457,20 @@ mod operator_transport_tests {
 mod body_cap_tests {
     use super::*;
 
+    fn quiet() -> App {
+        App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        }
+    }
+
     fn sent(path: &str, length: usize, body: Vec<u8>) -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -1449,22 +1503,72 @@ mod body_cap_tests {
         assert_eq!(read(&server).err(), Some("body-too-big"));
         let (mut client, server) =
             sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
-        let app = App {
-            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
-            verifier: None,
-            test_sign_in: false,
-            view_key: None,
-            origin: None,
-            mailbox_key: None,
-            pairing: None,
-            log: Mutex::new(Box::new(std::io::sink())),
-            worlds: None,
-        };
-        handle(server, &app);
+        handle(server, &quiet());
         let mut answer = String::new();
         client.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
         assert!(answer.contains(r#"{"refused":"body-too-big"}"#), "{answer}");
+    }
+
+    /// A connection that sends `head` and stays open.
+    fn asks(head: Vec<u8>) -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let mut writer = client.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = writer.write_all(&head);
+        });
+        (client, server)
+    }
+
+    /// #9787: a head up to its limits is read; a line over its limit, or a head over its own in short lines, is refused
+    /// by name while the sender is still sending, and the refusal reaches it.
+    #[test]
+    fn i9787_a_head_over_its_limit_is_refused_by_name() {
+        let first = "GET /v1/worlds HTTP/1.1\r\n";
+        let line = |most: usize| format!("cookie: {}\r\n", "c".repeat(most - 10));
+        let whole = format!("{first}{}souls-soul: s\r\n\r\n", line(LINE_MOST));
+        let (_client, server) = asks(whole.into_bytes());
+        let (req, _, _) = read(&server).unwrap();
+        assert_eq!(req.soul.as_deref(), Some("s"));
+        for (says, head) in [
+            ("a first line with no end", "G".repeat(LINE_MOST + 1)),
+            ("a long line", format!("{first}{}", line(LINE_MOST + 1))),
+            (
+                "cut in a letter",
+                format!("{first}c{}", "é".repeat(LINE_MOST)),
+            ),
+            ("many lines", format!("{first}{}", line(1000).repeat(66))),
+        ] {
+            let (mut client, server) = asks(head.into_bytes());
+            let served = std::thread::spawn(move || handle(server, &quiet()));
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            drop(client);
+            served.join().unwrap();
+            assert!(answer.starts_with("HTTP/1.1 431 "), "{says}: {answer}");
+            let named = answer.ends_with(r#"{"refused":"head-too-big"}"#);
+            assert!(named, "{says}: {answer}");
+        }
+    }
+
+    /// #9787: a served connection's answer is given up once nothing of it is taken for [`TAKEN_WITHIN`], and said so.
+    #[test]
+    fn i9787_an_answer_nobody_takes_is_given_up() {
+        let (_client, server) = asks(b"GET /v1/nothing HTTP/1.1\r\n\r\n".to_vec());
+        let same = server.try_clone().unwrap();
+        handle(server, &quiet());
+        assert_eq!(same.write_timeout().unwrap(), Some(TAKEN_WITHIN));
+        // The same write with a shorter wait: more than two sockets hold, to a caller that reads nothing.
+        let (client, mut server) = asks(Vec::new());
+        let soon = Some(Duration::from_millis(200));
+        server.set_write_timeout(soon).unwrap();
+        let long = "a".repeat(64 << 20);
+        let given = respond_as(&mut server, 200, "text/plain", &long, "no-store", None);
+        assert!(untaken(&given), "{given:?}");
+        drop(client);
+        assert!(!untaken(&Ok(())) && !untaken(&Err(std::io::ErrorKind::BrokenPipe.into())));
     }
 }
 
