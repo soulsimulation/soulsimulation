@@ -412,8 +412,9 @@ fn i9356_only_a_still_open_leave_can_begin_the_checked_rest() {
     }
 }
 
-/// #9464: the world is stopped while a required carrier's leave waits. After the start both still hold the load (it is
-/// not the restart's to set down) until its checked rest, and then the leave that waited is done.
+/// #9464: the world is stopped while a required carrier's leave waits and the load is still being lifted, so it is the
+/// restart's to set down (one held level is not: `member_wait`'s `-restart-` cases). Both hold it until it lies, and then
+/// the leave that waited is done.
 #[test]
 fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
     required_leave_across_a_restart("member-beam-owed", false);
@@ -439,7 +440,14 @@ fn required_leave_across_a_restart(tag: &str, left: bool) {
         assert!(Instant::now() < end, "the leave is kept");
         pass(&y.w, Duration::from_millis(50));
     }
+    let height = || where_is(&y.w, child).2.y;
+    let low = height();
+    while height() <= low {
+        assert!(Instant::now() < end, "it is lifted");
+        pass(&y.w, Duration::from_millis(50));
+    }
     assert_eq!(where_is(&y.w, stock).0, Some(child), "still in their hands");
+    assert!(!phase(&y.w, stock, "souls:set-down"));
     let tick = world_tick(&y.w);
     drop(y._s);
     y.hands.clear();
@@ -496,13 +504,13 @@ fn required_leave_across_a_restart(tag: &str, left: bool) {
         .map(|l| l.tried)
         .collect();
     use worldd::stalled::Tried;
-    let (steps, down) = match left {
-        true => (vec![Tried::No, Tried::Fits], 1),
-        false => (vec![], 0),
+    let steps = match left {
+        true => vec![Tried::No, Tried::Fits],
+        false => vec![],
     };
     assert_eq!(tried, steps, "left held, then seen to be quick");
     let by_restart = told(sim::activity::carry::F_SET_DOWN).len();
-    assert_eq!(by_restart, down, "as the restart's, or by its own rest");
+    assert_eq!(by_restart, 1, "the restart's");
     while kept(w) > 0 || tree_members(w, parent) != Some(1) {
         assert!(Instant::now() < end, "the leave is done");
         pass(w, Duration::from_millis(50));
