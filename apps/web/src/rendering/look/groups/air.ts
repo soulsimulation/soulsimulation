@@ -34,19 +34,19 @@ export const air = {
   /** Glow in the air around the light volume's lamps: the share of their light that 100 m of air send on; 0: none. */
   glow: 0,
   /** Air lit less than this (1/m², as the volume counts) does not glow, so it stays dark between lamps. */
-  glowFrom: 0.3,
+  glowFrom: 0.1,
   /** Specks of dust around the eye, within `subjects.box` where the record has one; 0: none. */
   specks: 0,
   /** How bright they are in the sun and in lamp light. */
-  speckSun: 2,
+  speckSun: 4,
   speckLamp: 24,
   /** Distance: metres (after `hazeFrom`) at which things on the ground have taken two thirds of the sky's colour; 0: none. */
   haze: 0,
   hazeFrom: 60,
   /** That air is thickest at the ground: metres up at which a third of it is left, so a hill loses its foot first. */
-  hazeHeight: 800,
+  hazeHeight: 100,
   /** The most of the sky's colour that anything takes, however far: a range on the horizon keeps some of its own. */
-  hazeMost: 0.45,
+  hazeMost: 0.35,
   /** What the pass costs: samples along a ray, and rows of its map (never more than half the picture's). */
   steps: 16,
   rows: 540,
@@ -93,7 +93,7 @@ registerLookFrame({
     dust.show(readAirLight(light, k, box) || (!!lamps?.uVolume.value && lamps.uVolumeLight.value.r > 0));
     u.uDustTime.value = dustTime(seconds, shot, still?.matches ?? false);
     u.uDustScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
-    u.uDustLight.value.set(k.speckSun, k.speckLamp); u.uDustTint.value.set(k.tint); u.uAirClose.value = k.glowFrom * 0.3;
+    u.uDustLight.value.set(k.speckSun, k.speckLamp); u.uDustTint.value.set(k.tint); u.uAirClose.value = k.glowFrom;
   },
 });
 
@@ -110,7 +110,8 @@ uniform vec3 uAirZenith, uAirHorizon; uniform vec4 uAirHaze, uAirDusk; uniform v
 // how much of a thing's own colour comes through that much air, for an eye and a thing at these heights
 float airComesThrough( float away, float eyeY, float up ) {
 	float rise = clamp( up * uAirHaze.z, - 20.0, 20.0 );
-	return max( 1.0 - uAirHaze.w, exp( - max( away - uAirHaze.y, 0.0 ) * uAirHaze.x * exp( - max( eyeY, 0.0 ) * uAirHaze.z ) * ( abs( rise ) < 1e-3 ? 1.0 : ( 1.0 - exp( - rise ) ) / rise ) ) );
+	float deep = max( away - uAirHaze.y, 0.0 ) * uAirHaze.x * exp( - max( eyeY, 0.0 ) * uAirHaze.z ) * ( abs( rise ) < 1e-3 ? 1.0 : ( 1.0 - exp( - rise ) ) / rise );
+	return 1.0 - uAirHaze.w * ( 1.0 - exp( - deep / uAirHaze.w ) ); // goes over smoothly into the most it may take
 }
 vec3 airSkyBehind( vec3 dir ) {
 	float side = max( dot( normalize( dir.xz + 1e-5 ), uAirSunFlat ), 0.0 );

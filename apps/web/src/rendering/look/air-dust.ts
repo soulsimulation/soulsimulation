@@ -21,7 +21,7 @@ void main() {
 		float known; if ( uAirSun.r > 0.0 ) light += uAirSun * ( uDustLight.x * airSunAt( at, known ) * known * airTowardsSun( off / away ) );
 		if ( uVolumeLight.r > 0.0 ) light += uVolumeLight * ( uDustLight.y * airLampsAt( ( at - uVolumeMin ) / uVolumeSize ) );
 	}
-	float px = ( 0.007 + 0.021 * aSpeck * aSpeck * aSpeck ) * uDustScale / max( away, 0.01 ); // across, in pixels
+	float px = ( 0.008 + 0.026 * aSpeck * aSpeck * aSpeck ) * uDustScale / max( away, 0.01 ); // across, in pixels
 	// one smaller than two pixels is drawn that large and that much fainter: it never blinks on its way over the grid
 	vLight = light * uDustTint * min( 1.0, px * px / 4.0 ) * smoothstep( 0.5, 1.2, away ) * smoothstep( ${(CUBE / 2).toFixed(1)}, ${(CUBE * 0.25).toFixed(1)}, away );
 	gl_Position = vLight.r > 0.004 ? projectionMatrix * viewMatrix * vec4( at, 1.0 ) : vec4( 0.0, 0.0, 2.0, 1.0 );
