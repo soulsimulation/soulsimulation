@@ -17,6 +17,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -52,7 +53,8 @@ function published(d, bin, root, kinds) {
 /** The world served with its store and backup until what it ships has stopped changing, then killed as a lost machine is. */
 async function servedAndLost(world, store, backup, env) {
   const child = spawn(join(BIN, 'worldd'), ['serve', '--dir', world, '--socket', join(world, '..', 's'), '--store', `folder:${store}`, '--machine', 'machine-a'],
-    { env: { ...env, SOULS_BACKUP_SHIP_S: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // WORLDD_BUILD: the hash its launcher checked, which the world pins at its first claim (the supervisor sets it).
+    { env: { ...env, SOULS_BACKUP_SHIP_S: '1', WORLDD_BUILD: `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}` }, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '', gone = null;
   child.stdout.on('data', (b) => (said += b));
   child.stderr.on('data', (b) => (said += b));
@@ -139,7 +141,7 @@ test('a world made from pond-village before a release comes back from its backup
     const said = await servedAndLost(world, store, backup, env);
     const own = support(world);
     assert.ok(Object.keys(own).some((f) => f.startsWith('entries/')) && own.boot && own['facts.json'], 'the lost world had facts, a boot and entries');
-    console.log(`shipped: ${files(backup).length} objects of its stores, ${files(store).length} of its log; the world said:\n${said.split('\n').filter((l) => /^(shipping|backup|fork|kinds)/.test(l)).join('\n')}`);
+    console.log(`shipped: ${files(backup).length} objects of its stores, ${files(store).length} of its log; the world said:\n${said.split('\n').filter((l) => /^(shipping|fork|kinds)|backup/.test(l)).join('\n')}\nits stores in the bucket: ${files(backup).map((f) => f.split('/').pop()).join(' ')}`);
 
     // The next release: the same template made again with its own kinds, the only one the catalogue holds.
     const after = published(join(d, 'after'), BIN, ROOT, join(ROOT, 'content/kinds'));
