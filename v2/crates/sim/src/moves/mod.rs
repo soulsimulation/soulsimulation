@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use replica::bodies::{Class, Want};
-use replica::effects::{Refusal, fixture_bytes};
+use replica::effects::{Refusal, Told, fixture_bytes};
 use replica::encode::{Name, decode};
 use replica::ids::{Id, Minter};
 use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
@@ -130,7 +130,7 @@ pub trait Reach {
         _node: Id,
         _form: &str,
         _args: &skills::form_runner::Args,
-    ) -> Result<(), Refusal> {
+    ) -> Result<(), Told> {
         Ok(())
     }
 
