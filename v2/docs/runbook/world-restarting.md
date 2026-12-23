@@ -206,8 +206,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   unanswered, the next in <ms> ms`, then `the archive caught up`. `health.json` has
   `"archive":{"state":"behind","fault":…,"tries":…,"next_try_ms":…,"queued":<parts>,
   "queued_bytes":<bytes>,"in_log":<records>,"behind_s":<seconds>}` (`current` once answered; the counts are in every
-  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been). A
-  write whose answer was lost is read back: these bytes there are this write's.
+  state, `in_log` the records left in the log for it; `behind_s` only while it is behind, how long it has been;
+  `open_records` and `open_bytes`, also in every state, are the records of the archive's open object, kept in memory
+  until they make 64 MiB or a day ends, and 0 while an archiver that ended waits to begin anew). A write whose answer
+  was lost is read back: these bytes there are this write's.
 - **An archiver that ends begins anew by itself, or says why not** (#9833). After a panic (`archiver-panicked`), a log
   it could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of
   what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the
@@ -292,7 +294,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   what it used. Since M3 (#5483) a world's allocator is jemalloc, which gives back a page left free for about ten
   seconds on its own background threads, busy or idle, so the two above and the give-back after a backlog of ticks that
   waited for the disk (`answers::TRIM`) no longer matter (glibc keeps only what C code allocates); `health.json` has `"memory":{"in_use_bytes":<n>,"held_bytes":<n>}`: held well above in use is memory
-  kept, in use growing is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
+  kept, in use growing by more than the archive's `open_bytes` is a leak. A release does not install `worldd@.service` (its move ships only the directory's and the origin's
   units): the install does (`install-v2.yml` apply, [install](install.md)), and a world takes the unit's environment at
   its next start.
 
