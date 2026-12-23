@@ -1006,6 +1006,9 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
+    /// Who stood on the line of each walk this ended `goal-unreachable` ([`Ladder::closers`], #9344), by its order, read
+    /// before the ending let the line go: the caller takes them as it answers the walk.
+    pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1134,6 +1137,31 @@ impl Ladder {
             .retain(|who, _| running.contains(who) || outs.contains(who));
         let walkers = &self.walkers;
         self.clocks.retain(|who, _| walkers.contains_key(who));
+    }
+
+    /// Who closes the way of `who`'s walk (#9344, [`crate::walk::stall::closers`]): those on the line to the corner it
+    /// aims at on its way to its leg's end. That is the line it has, or, while it steps round somebody or its legs are
+    /// asked for again, the last one the ladder watched. `None` unless the walk has made no progress for [`REROUTE`] (one
+    /// that walks freely is in nobody's hands), while it waits for a link taken in turns or is held at one's end (what
+    /// it waits for is over there), with no line, and where the ground no longer lets it walk that line straight (a wall
+    /// put up since). No route is searched.
+    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<Vec<(Id, i64, bool)>> {
+        let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
+        let on = &runner.controller;
+        if waiting(runner.fields.get(&who)).is_some() || on.carrying(who).is_some() {
+            return None;
+        }
+        let body = on.body(who)?;
+        let (node, p) = (node_of(body), body.pose.position);
+        let (_, leg) = self.leg(who)?;
+        let end = [leg.to.x, leg.to.z];
+        let aim = town
+            .next_corner_toward(who)
+            .filter(|&(n, _, to)| n == node && to == Some(end))
+            .map(|(_, aim, _)| aim)
+            .or(c.aim)?;
+        town.walks_straight(body, Vec3::new(aim[0], p.y, aim[1]))
+            .then(|| crate::walk::stall::closers(on, who, node, [p.x, p.z], aim))
     }
 
     /// The leg `who` walks as the ladder keeps it: its index in the route and the leg.
@@ -1835,6 +1863,11 @@ impl Ladder {
                 };
                 // #5711: read before the ending drops its ask.
                 let thing = runner.thing_of(who);
+                if self.served
+                    && let Some(by) = self.closers(runner, town, who)
+                {
+                    self.closed.insert(order, by);
+                }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
                     // Carried back to where it began if that is free, held there as the carry was; else its hold runs

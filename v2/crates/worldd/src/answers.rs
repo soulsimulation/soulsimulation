@@ -11570,6 +11570,11 @@ impl Clock {
             if seated == Some(true) {
                 continue;
             }
+            // #9344: who stands on its walk's line, read before the walk is let go.
+            let by = self
+                .bodies
+                .as_ref()
+                .and_then(|b| b.way_closed(self.replica.tree(), body));
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -11585,7 +11590,10 @@ impl Clock {
                     self.note(id, MOVE_ENDED, Some(TIMED_OUT), now);
                     let why = Refusal {
                         name: TIMED_OUT,
-                        detail: TIMED_OUT_NEXT.to_owned(),
+                        detail: by.map_or_else(
+                            || TIMED_OUT_NEXT.to_owned(),
+                            |by| format!("its walk had not arrived by the act's deadline: {by}"),
+                        ),
                     };
                     self.end(id, |c| c.refused(actor, sequence, &why));
                     continue;
