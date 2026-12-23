@@ -3038,3 +3038,37 @@ mod about_link;
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]
 mod near_member;
+
+/// #9535: a Soul that plays the piano when the world restarts, and gets up in the world's very first tick or a few
+/// after it, leaves the piano as at any other time: no player, and silent.
+#[test]
+fn i9535_a_seat_left_in_the_first_tick_after_a_restart_keeps_no_links() {
+    let mut wrong = Vec::new();
+    for after in [1, 2, 5] {
+        let hall = |store| {
+            let tag = format!("first-tick-{after}");
+            hall_world(&tag, true, store, worldd::away::GONE_AFTER, None, true)
+        };
+        let (world, store, initial, _) = hall(Mem::default());
+        let play = intent_bytes(w1(), 1, "eden:play", Some(piano()), BTreeMap::new());
+        let (done, ..) = run_to(&world, 600, Some((1, play)));
+        assert!(matches!(done, Some(Ok(_))), "played: {done:?}");
+        world.stop();
+        let (world, store, ..) = hall(store);
+        let (_, now, seated) = run_to(&world, 0, None);
+        assert_eq!(seated, vec![(w1(), piano())], "seated again");
+        assert_eq!(linked(&replay(&initial, &store), piano(), "player"), 1);
+        let rise = intent_bytes(w1(), 2, "eden:rise", None, BTreeMap::new());
+        let (risen, at, seated) = run_to(&world, now + 600, Some((now + after, rise)));
+        assert!(matches!(risen, Some(Ok(_))), "risen: {risen:?}");
+        assert!(seated.is_empty(), "off the bench");
+        let r = replay(&initial, &store);
+        let (players, tune) = (linked(&r, piano(), "player"), music(&r));
+        println!("#9535 rise asked {after} after tick {now}, up by {at}: {players} player, {tune}");
+        if (players, tune.as_str()) != (0, "eden:silent") {
+            wrong.push(format!("{after} after: {players} player, {tune}"));
+        }
+        world.stop();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
