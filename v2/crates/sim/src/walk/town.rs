@@ -659,9 +659,9 @@ const ENDS_REACH: i64 = (crate::links::APRON_MAX + 100 + END_ON_EDGE + 60) * 100
 /// and lines, grown by [`ENDS_REACH`] and `radius` (mm): where a change of the tops can move one of those ends. None
 /// when no link of it has an end there.
 ///
-/// A flight from the open ground that lands on nothing has no end recorded, yet its foot stands there (#9451): one kept
-/// loose counts with its foot and its line, and one with no room on it, whose line is not kept, with its foot
-/// ([`Building::feet`]).
+/// A flight from the open ground that lands on nothing has no end recorded, yet its foot stands there (#9451): it counts
+/// with its foot, kept loose or, with no room on it, in [`Building::feet`]. The ground says no more of it than where
+/// that is; where its top may land is [`loose_steps`]'s.
 fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
     let mut out: Option<[i64; 4]> = None;
     let mut add = |p: Vec3| {
@@ -689,16 +689,8 @@ fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
             }
         }
     }
-    for s in b.loose.iter().filter(|s| s.end.floor == ground) {
-        add(s.end.a);
-        add(s.end.b);
-        for p in s.stair.iter().flat_map(|t| &t.line) {
-            if let Ok(w) = b.place.point(*p) {
-                add(w);
-            }
-        }
-    }
-    for e in &b.feet {
+    let loose = b.loose.iter().map(|s| &s.end);
+    for e in loose.chain(&b.feet).filter(|e| e.floor == ground) {
         add(e.a);
         add(e.b);
     }

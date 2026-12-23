@@ -3316,8 +3316,9 @@ fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone()
             fields.insert(F_SOLIDS, Value::Array(vec![rail]));
         }
     }
-    // A floor to stand on, well to the side: the room check reads a thing's boxes from such a floor.
-    let deck = Value::Array(vec![int(300), polygon(-1000, 1000, -4500, -2500)]);
+    // A floor to stand on: the room check reads a thing's boxes from such a floor. It is to the side and too high to
+    // step from onto the ground, so the flight's foot is all the thing has there.
+    let deck = Value::Array(vec![int(2000), polygon(-1000, 1000, -4500, -2500)]);
     made.push(ChangeRec {
         change: Change::Create {
             node: new_id(&t, 210),
