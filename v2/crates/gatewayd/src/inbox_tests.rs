@@ -1569,8 +1569,8 @@ impl Away {
                         epoch: 1,
                         sequence: 1_000,
                     };
-                    let records = answer.lock().unwrap().iter().cloned();
-                    let records = records.map(Value::Bytes).collect();
+                    let records = answer.lock().unwrap().clone();
+                    let records = records.into_iter().map(Value::Bytes).collect();
                     let reply = BTreeMap::from([
                         (wire::ASK, n.clone()),
                         (1, version.to_value()),
