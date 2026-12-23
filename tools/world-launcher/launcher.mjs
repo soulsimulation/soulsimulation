@@ -553,6 +553,8 @@ export async function openLauncher(cfg = {}) {
   };
   /** #8156: a template's one-line description: the plain one the New world dialog shows, else its genesis file's. */
   const templateDescription = (id) => (id ? NEW_ENGINE_TITLES[id]?.description || templateList({ all: true }).find((t) => t.id === id)?.description || '' : '');
+  /** With no table of the new engine's worlds ever read, a list would be wrong and look right. */
+  const UNREAD = [{ ok: false, code: 'cutover.activation-unavailable', message: 'The list of worlds cannot be read just now. Try again in a minute.' }, { 'retry-after': '30', 'cache-control': 'no-store' }];
   async function worldsJson() {
     // D2: the directory names the worlds with no old twin, and counts the Souls in every world the new engine runs; the
     // list waits for it only until it has answered once
@@ -920,7 +922,7 @@ export async function openLauncher(cfg = {}) {
   const directory = { at: 0, rows: new Map(), asking: null, answered: false };
   function directoryWorlds() {
     if (Date.now() - directory.at > 10_000 && !directory.asking) {
-      directory.asking = fetch(`${directoryUrl}/v1/worlds`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : null))
+      directory.asking = fetch(`${directoryUrl}/v1/worlds?pictures=no`, { signal: AbortSignal.timeout(2000) }).then((r) => (r.ok ? r.json() : null))
         .then((j) => {
           if (!Array.isArray(j?.worlds)) return;
           const was = directory.rows;
@@ -1579,6 +1581,7 @@ export async function openLauncher(cfg = {}) {
       // answered by the fence above; anything else an old world would have answered is not here
       const rest = url.pathname.slice(wp(slug).length) || '/';
       if (routeOnlyPage(req, res, v2, rest) || worldPage(req, res, slug, v2, rest)) return;
+      if (movedAsset(req, res, rest)) return;   // #9856: the library's models, as a moved world's page has them (soul.game's page asks its CDN for them)
       if (rest === '/v1/me' && req.method === 'GET') { await routeOnlyMe(res, req.headers.authorization); return; }
       if ((req.method === 'GET' || req.method === 'HEAD') && coldRead(res, v2, rest, url)) return;
       if (req.method === 'POST' && rest === '/v1/world/context/views') { await noPictures(req, res, slug, v2); return; }
@@ -1924,6 +1927,8 @@ export async function openLauncher(cfg = {}) {
       if (/^\/w\/[^/]+\/mcp(?:\/|$)/.test(path)) { mcpNotHere(req, res); return; }
       const cutoverSlug = /^\/(?:w|__sim\/worlds)\/([^/]+)(?:\/|$)/.exec(path)?.[1];
       const cutoverWorld = cutoverSlug && cutover ? registry.get(registry.resolveSlug(cutoverSlug)) ?? routeOnlyWorld(cutoverSlug) : null;
+      // no table of the new engine's worlds was ever read here: which world this is cannot be told, so not "no such world"
+      if (cutoverSlug && !cutoverWorld && cutover?.unread()) { json(res, 503, ...UNREAD); return; }
       // before the fence, which refuses a moved world's writes: its agents' revoke is the directory's, not the old world's
       const agentsRest = cutoverSlug ? path.replace(/^\/(?:w|__sim\/worlds)\/[^/]+/, '') : '';
       if (cutoverWorld && /^\/v1\/account\/agents(?:\/[^/]{1,128}\/revoke)?$/.test(agentsRest) && cutover.v2Stream(cutoverWorld)) { await movedAgents(req, res, agentsRest); return; }
@@ -1977,7 +1982,7 @@ export async function openLauncher(cfg = {}) {
         const d = await dash.json(); json(res, 200, d, { 'server-timing': `dash;dur=${(performance.now() - t0).toFixed(1)}` }); return;
       }
       // #2515 (E3): the public world list is the same for everyone; without a token the CDN may keep it briefly
-      if (path === '/__sim/worlds.json' && req.method === 'GET') { json(res, 200, await worldsJson(), req.headers.authorization ? {} : EDGE_BRIEF); return; }
+      if (path === '/__sim/worlds.json' && req.method === 'GET') { if (cutover?.unread()) json(res, 503, ...UNREAD); else json(res, 200, await worldsJson(), req.headers.authorization ? {} : EDGE_BRIEF); return; }
       // #4986: the web build's own files, for the mirror to the asset CDN: names and hashes of public, immutable files
       if (path === '/__sim/app-files.json' && req.method === 'GET') { const list = webFiles(); json(res, list ? 200 : 404, list ?? { ok: false, code: 'app-files.none', message: `This web build has no set of files that can be copied whole: ${webFiles.problem()}.` }); return; }
       if (path === '/__sim/my-souls.json' && req.method === 'GET') {
@@ -2319,6 +2324,7 @@ export async function openLauncher(cfg = {}) {
     const agent = v2Slug ? cutover?.agent(v2Slug, '/v2/ws') : null;
     if (agent?.port) { req.url = `/v2/ws${ws[2] ?? ''}`; pipeUpgrade(req, socket, head, agent.port, undefined, agent.host); return; }
     if (agent && w) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
+    if (!w && ws && cutover?.unread()) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
     if (!w) { socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n'); return; }
     // lane L1: WebSockets count toward the address's concurrent ceiling
     const slot = ceilings.socket(slug, behindProxy ? addressKey(req.headers['x-forwarded-for']) : null);   // #2543

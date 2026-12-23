@@ -1703,7 +1703,7 @@ fn n_g8_visitors_are_the_souls_paired_for_the_world_newest_first() {
     assert!(!p.visitors("mars", 20).expect("visitors")[1].connected);
     // A Soul's token is not a creator's.
     let (token, _) = pair_in(&p, "acct_a", "mars");
-    assert_eq!(p.creator_by_token(&token), None);
+    assert_eq!(p.creator_by_token(&token), Ok(None));
 }
 
 #[test]
@@ -3619,6 +3619,144 @@ fn a1_6584_agent_login_requests_pending_or_cancelled_go_after_seven_days_and_rea
         .expect("ids");
     assert_eq!(left, ["aq_ready", "aq_young"]);
 }
+
+/// The list of ten Souls with the largest pictures, as it is and asked without them: the same rows but for the two
+/// pictures, and what they weigh.
+#[test]
+fn an_accounts_souls_are_listed_without_their_pictures_when_asked() {
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let ada = app
+        .store
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", now())
+        .expect("signed in")
+        .account;
+    let p = app.pairing.as_ref().unwrap();
+    for _ in 0..10 {
+        let (_, grant) = pair_in(p, &ada, "eden");
+        p.set_picture(&ada, &grant, &png(8, None))
+            .expect("a picture");
+        p.set_portrait(&app.store, &ada, &grant, &png(8, None))
+            .expect("a portrait");
+    }
+    // As large as a kept one may be.
+    let full = [souls::PICTURE_BYTES as i64];
+    for table in ["soul_pictures_v1", "soul_portraits_v1"] {
+        let grown = format!("UPDATE {table} SET bytes = zeroblob(?1)");
+        assert_eq!(p.db.lock().unwrap().execute(&grown, full), Ok(10));
+    }
+    let list = |ask: Value| {
+        let ask = ask.to_string();
+        let (status, _, text, _) = route::route(
+            &app,
+            "POST",
+            "/v1/account/souls",
+            None,
+            ask.as_bytes(),
+            None,
+        )
+        .expect("a pairing path");
+        assert_eq!(status, 200);
+        (text.len(), serde_json::from_str::<Value>(&text).unwrap())
+    };
+    let (whole, mut all) = list(json!({"test_person": "Ada"}));
+    let (bare, without) = list(json!({"test_person": "Ada", "pictures": false}));
+    println!("ten Souls, two pictures each: {whole} bytes, without them {bare}");
+    for row in all["souls"].as_array_mut().unwrap() {
+        for picture in ["picture", "portrait"] {
+            let url = row.as_object_mut().unwrap().remove(picture);
+            assert!(url.unwrap().as_str().unwrap().len() > 349_000);
+        }
+    }
+    assert_eq!(all, without);
+    assert!(whole > 6_990_000 && bare < 4_000, "{whole}, {bare}");
+}
+
+/// #9850: while the directory's own store fails, no pairing or account request is refused as the asker's fault.
+#[test]
+fn a_failed_store_is_never_the_askers_fault() {
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let (_, code) = ask(p, "phone", None, false, crate::accounts::serve::now());
+    p.db.lock().unwrap().execute_batch(BROKEN).unwrap();
+    let soul = format!("soul-{}-0", "a".repeat(32));
+    let ada = |more: Value| {
+        let mut b = json!({"test_person": "Ada", "confirm": true});
+        b.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        b
+    };
+    let asked =
+        json!({"secret_hash": "ab".repeat(32), "device": "phone", "label": "agent", "new": true});
+    let mut wrong = Vec::new();
+    for (path, bearer, body) in [
+        ("/v1/pair/request", None, asked),
+        ("/v1/pair/show", None, ada(json!({"code": code}))),
+        ("/v1/pair/approve", None, ada(json!({"code": code}))),
+        ("/v1/pair/decline", None, ada(json!({"code": code}))),
+        ("/v1/account/agents", None, ada(json!({}))),
+        ("/v1/account/agents/g/revoke", None, ada(json!({}))),
+        ("/v1/account/requests/r", None, ada(json!({}))),
+        ("/v1/account/requests/r/approve", None, ada(json!({}))),
+        ("/v1/account/requests/r/cancel", None, ada(json!({}))),
+        ("/v1/agent/account", Some("sacct_a"), json!({})),
+        (
+            "/v1/pair/operator/approve",
+            None,
+            json!({"world": "eden", "code": code}),
+        ),
+        ("/v1/pair/operator/retire", None, json!({"soul": soul})),
+        (
+            "/v1/pair/operator/retire-all",
+            None,
+            json!({"world": "eden"}),
+        ),
+    ] {
+        let body = body.to_string();
+        let (status, _, text, _) = operator::route(&app, "POST", path, body.as_bytes(), true)
+            .or_else(|| route::route(&app, "POST", path, bearer, body.as_bytes(), None))
+            .expect("a pairing path");
+        if status != 500 || !text.contains(r#""refused":"store""#) {
+            wrong.push(format!("{path}: {status} {text}"));
+        }
+        // The agent's account requests say what to do, too.
+        if path.contains("account") && !text.contains("Try again in a few seconds") {
+            wrong.push(format!("{path} says nothing to do: {text}"));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+    assert_eq!(p.creator_by_token("token"), Err("store"));
+}
+
+/// Takes the tables the pairing requests read out of the store.
+const BROKEN: &str = "PRAGMA foreign_keys = OFF; DROP TABLE pair_requests_v1; DROP TABLE paired_souls_v1;
+    DROP TABLE agent_logins_v1; DROP TABLE agent_login_requests_v1; DROP TABLE operator_test_souls_v1;";
 
 /// #7074: the portrait the owner's world page drew of its Soul is kept, signed in, through a picture's check and hold
 /// point, in its own place: the list carries it beside the owner's own picture, which clearing leaves it. Only the

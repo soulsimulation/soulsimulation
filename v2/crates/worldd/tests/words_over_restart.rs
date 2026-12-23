@@ -22,14 +22,16 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::{SinkExt, StreamExt};
 use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, Token, Tokens};
 use gatewayd::{Gateway, Log, inbox, views, world_link};
 use replica::effects::{Actor, Body, Change, Part};
 use replica::encode::{Name, Value, decode, encode, from_hex, to_hex};
 use replica::ids::{Id, Scope, Version};
-use replica::intents::{Intent, Target};
+use replica::intents::{Hello, Intent, PROTOCOL, Target};
 use replica::rules::json::{self, Value as Json};
+use tokio_tungstenite::tungstenite::Message;
 use worldd::answers;
 
 mod world_child;
@@ -300,23 +302,7 @@ impl Gate {
     /// The inbox as the Soul's client reads it: each line kept (its id and its words), the words lost by count, and
     /// whether it says that it is complete.
     fn read(&self, grant: Grant) -> Option<Kept> {
-        let frame = json::parse(&self.inbox.frame(&self.gw, grant)?).unwrap();
-        let inbox = frame.get("inbox").unwrap();
-        let items = inbox.get("items").and_then(Json::arr).unwrap();
-        let text = |i: &Json, k: &str| i.get(k).and_then(Json::str).unwrap_or("").to_owned();
-        let lost = |k: &str| match inbox.get("losses").and_then(|l| l.get(k)) {
-            Some(Json::Int(n)) => *n,
-            _ => -1,
-        };
-        Some(Kept {
-            items: items
-                .iter()
-                .map(|i| (text(i, "id"), text(i, "words")))
-                .collect(),
-            lost: lost("overflow") + lost("expired"),
-            complete: inbox.get("coverage").and_then(|c| c.get("complete"))
-                == Some(&Json::Bool(true)),
-        })
+        kept(&self.inbox.frame(&self.gw, grant)?)
     }
     fn ack(&self, grant: Grant, ids: &[String]) {
         let ids: Vec<_> = ids.iter().map(|i| format!("\"{i}\"")).collect();
@@ -328,6 +314,25 @@ struct Kept {
     items: Vec<(String, String)>,
     lost: i128,
     complete: bool,
+}
+/// The inbox a text frame of the gateway holds, if it holds one.
+fn kept(frame: &str) -> Option<Kept> {
+    let frame = json::parse(frame).ok()?;
+    let inbox = frame.get("inbox")?;
+    let items = inbox.get("items").and_then(Json::arr).unwrap();
+    let text = |i: &Json, k: &str| i.get(k).and_then(Json::str).unwrap_or("").to_owned();
+    let lost = |k: &str| match inbox.get("losses").and_then(|l| l.get(k)) {
+        Some(Json::Int(n)) => *n,
+        _ => -1,
+    };
+    Some(Kept {
+        items: items
+            .iter()
+            .map(|i| (text(i, "id"), text(i, "words")))
+            .collect(),
+        lost: lost("overflow") + lost("expired"),
+        complete: inbox.get("coverage").and_then(|c| c.get("complete")) == Some(&Json::Bool(true)),
+    })
 }
 
 // --- The burst ------------------------------------------------------------------------------------------------------
@@ -669,4 +674,258 @@ fn i9515_words_said_with_no_gateway_before_the_world_restarts_are_kept() {
 #[test]
 fn i9515_words_said_with_no_gateway_before_a_worlds_checkpoint_are_kept_or_told() {
     burst("wb", Restart::WorldBehind, CLOSE, false);
+}
+
+// --- A switch back --------------------------------------------------------------------------------------------------
+
+/// `gatewayd` as a program, of any build, with its inbox in the world's folder, as a placed world's.
+struct Program {
+    child: Child,
+    url: String,
+    /// Read until the program ends: a full pipe would stop it.
+    _lines: std::sync::mpsc::Receiver<String>,
+}
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Program {
+    fn start(build: &Path, dir: &Path, socket: &Path) -> Program {
+        let mut child = Command::new(build)
+            .arg("--listen")
+            .arg(format!("{}:0", std::net::Ipv4Addr::LOCALHOST))
+            .arg("--world")
+            .arg(socket)
+            .arg("--tokens")
+            .arg(dir.join("tokens"))
+            .arg("--inbox-dir")
+            .arg(dir.join("inbox"))
+            .args(["--build", &format!("1220{}", "ab".repeat(32))])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap_or_else(|e| panic!("{}: {e}", build.display()));
+        let (tx, lines) = channel();
+        let out = child.stdout.take().expect("stdout");
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+        let listens = world_child::line(&lines, child.id(), "listening ", 60);
+        let at = listens.trim_start_matches("listening ").trim();
+        let url = format!("ws://{at}{}", gatewayd::socket::PATH);
+        Program {
+            child,
+            url,
+            _lines: lines,
+        }
+    }
+    /// Stops it as its unit does: by SIGTERM, and waits for its end.
+    fn stop(mut self) {
+        let pid = libc::pid_t::try_from(self.child.id()).unwrap();
+        // SAFETY: a signal to this test's own child, which is not waited for yet, so its id is still its own.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+        self.child.wait().unwrap();
+    }
+    /// The Soul's client signs in, is given its inbox, says that it has read the `read` oldest, and goes again: what it
+    /// was given, the read ones first. Those are gone at its next visit.
+    fn visit(&self, token: &str, read: usize) -> Kept {
+        let threads = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (given, ids) = threads.block_on(async {
+            let (mut ws, _) = tokio_tungstenite::connect_async(&self.url).await.unwrap();
+            let hello = Hello {
+                protocol: PROTOCOL,
+                build: Vec::new(),
+                refused: None,
+                other: None,
+            };
+            let sign_in = BTreeMap::from([(1, Value::Text(Name::new(token).unwrap()))]);
+            for m in [
+                hello.to_bytes().unwrap(),
+                encode(&Value::Map(sign_in)).unwrap(),
+            ] {
+                ws.send(Message::Binary(m.into())).await.unwrap();
+            }
+            let given = next_inbox(&mut ws).await;
+            let ids: Vec<String> = given.items.iter().take(read).map(|i| i.0.clone()).collect();
+            if !ids.is_empty() {
+                let quoted: Vec<_> = ids.iter().map(|i| format!("\"{i}\"")).collect();
+                let ack = format!(r#"{{"inboxAck":{{"ids":[{}]}}}}"#, quoted.join(","));
+                ws.send(Message::Text(ack.into())).await.unwrap();
+            }
+            let _ = ws.close(None).await;
+            (given, ids)
+        });
+        // The gateway does not answer what is read; a client sees it as it comes again.
+        let from = Instant::now();
+        while !ids.is_empty()
+            && self
+                .visit(token, 0)
+                .items
+                .iter()
+                .any(|i| ids.contains(&i.0))
+        {
+            assert!(from.elapsed() < 10 * second(), "what was read is kept");
+        }
+        given
+    }
+}
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// The inbox the gateway sends next.
+async fn next_inbox(ws: &mut Ws) -> Kept {
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let m = tokio::time::timeout_at(until, ws.next()).await;
+        let m = m.expect("an inbox comes").expect("it stays").unwrap();
+        assert!(!matches!(m, Message::Close(_)), "it is let in: {m:?}");
+        if let Message::Text(t) = &m
+            && let Some(k) = kept(t.as_str())
+        {
+            return k;
+        }
+    }
+}
+
+/// A release that is taken back: this build's gateway, then the last release's (`OLD_GATEWAYD`), then this one again
+/// (`NEW_GATEWAYD`), each the whole program, on one inbox folder before one world that goes on. The last release's reads
+/// what this one kept; and this one has every line at the end, those said while no gateway or the other one ran too,
+/// each once and none that was read. Run by `v2/tools/ops/release/inbox-switch-back.sh`, which builds the two.
+#[test]
+#[ignore = "needs two builds of gatewayd: inbox-switch-back.sh makes them"]
+fn i9515_the_last_releases_gateway_and_this_one_share_an_inbox() {
+    let build = |k: &str| PathBuf::from(std::env::var(k).expect("inbox-switch-back.sh names it"));
+    let (old, new) = (build("OLD_GATEWAYD"), build("NEW_GATEWAYD"));
+    let d = std::env::temp_dir().join(format!("souls-9515-back-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let sockets = world_child::socket_dir(&format!("sb-{}", std::process::id()));
+    let socket = sockets.join("s");
+    let (dir, lineage, ground, souls) = seed(&d);
+    let world = serve(&dir, &socket, FAR);
+    let speaker = |n: usize| Speaker {
+        soul: souls[n],
+        lineage,
+        socket: socket.clone(),
+        link: None,
+        sequence: 0,
+    };
+    speaker(0).walk(ground, -40_000, 30_000);
+    let ada = body_of(&dir, souls[0]);
+    let mut speakers = [speaker(1), speaker(2)];
+    speakers[0].walk(ground, -40_000, 31_500);
+    speakers[1].walk(ground, -38_500, 30_000);
+    let grant = Grant::Actor(Actor::Soul(souls[0])).to_text();
+    let tokens = std::fs::read_to_string(dir.join("souls.tokens")).unwrap();
+    let token = tokens.lines().find(|t| t.starts_with(&format!("{grant}.")));
+    let token = token.expect("the Soul's token").trim();
+    let named = format!("words {grant} {} -\n", to_hex(NAME.as_bytes()));
+    std::fs::write(dir.join("tokens.souls"), named).unwrap();
+
+    let mut said: Vec<String> = Vec::new();
+    let mut say = |lines: usize| -> String {
+        for _ in 0..lines {
+            let n = said.len();
+            said.push(format!("{NAME}, line {n}"));
+            speakers[n % 2].say((n % 2 == 1).then_some(ada), &said[n]);
+            std::thread::sleep(PAUSE);
+        }
+        said.last().unwrap().clone()
+    };
+    let has = |k: &Kept, line: &str| k.items.iter().any(|(_, w)| w == line);
+    // Until a gateway that has just started has what is said now.
+    let hears = |gate: &Program, say: &mut dyn FnMut(usize) -> String| {
+        let from = Instant::now();
+        loop {
+            let line = say(1);
+            std::thread::sleep(second());
+            if has(&gate.visit(token, 0), &line) {
+                return;
+            }
+            assert!(from.elapsed() < Duration::from_secs(40), "it hears nothing");
+        }
+    };
+    let mut read: BTreeSet<String> = BTreeSet::new();
+    let mut steps: Vec<(&str, usize, Vec<String>)> = Vec::new();
+
+    let gate = Program::start(&new, &dir, &socket);
+    gate.visit(token, 0);
+    hears(&gate, &mut say);
+    say(8);
+    // Its folder says how far it has heard, as it does each few seconds.
+    std::thread::sleep(6 * second());
+    let first = gate.visit(token, 3);
+    read.extend(first.items.iter().take(3).map(|(_, w)| w.clone()));
+    let words = |k: &Kept| k.items.iter().map(|(_, w)| w.clone()).collect::<Vec<_>>();
+    steps.push(("this build", 3, words(&first)));
+    gate.stop();
+    assert!(dir.join("inbox/heard").is_file(), "how far it has heard");
+
+    say(4);
+    let gate = Program::start(&old, &dir, &socket);
+    let back = gate.visit(token, 0);
+    let unread: Vec<String> = words(&first).into_iter().skip(3).collect();
+    assert!(words(&back).starts_with(&unread), "it reads what was kept");
+    hears(&gate, &mut say);
+    let heard = say(1);
+    say(7);
+    std::thread::sleep(second());
+    let second_visit = gate.visit(token, 3);
+    assert!(has(&second_visit, &heard), "and keeps more beside it");
+    read.extend(second_visit.items.iter().take(3).map(|(_, w)| w.clone()));
+    steps.push(("the last release", 3, words(&second_visit)));
+    gate.stop();
+
+    say(4);
+    let gate = Program::start(&new, &dir, &socket);
+    hears(&gate, &mut say);
+    say(8);
+    let from = Instant::now();
+    let (last, missing) = loop {
+        let k = gate.visit(token, 0);
+        let missing: Vec<String> = said
+            .iter()
+            .filter(|l| !read.contains(*l) && !has(&k, l))
+            .cloned()
+            .collect();
+        if missing.is_empty() || from.elapsed() > Duration::from_secs(15) {
+            break (k, missing);
+        }
+        std::thread::sleep(second());
+    };
+    steps.push(("this build again", 0, words(&last)));
+    for (who, read, words) in &steps {
+        println!("{who}: {} kept, {read} read then", words.len());
+    }
+    println!(
+        "{} lines said, {} read, {} missing; losses told {}; complete {}",
+        said.len(),
+        read.len(),
+        missing.len(),
+        last.lost,
+        last.complete
+    );
+    let words = words(&last);
+    let once: BTreeSet<&String> = words.iter().collect();
+    assert_eq!(once.len(), words.len(), "a line came twice: {words:?}");
+    let again: Vec<_> = words.iter().filter(|w| read.contains(*w)).collect();
+    assert!(again.is_empty(), "read already, and here again: {again:?}");
+    assert!(missing.is_empty(), "lines lost: {missing:?}");
+    gate.stop();
+    drop(world);
+    let _ = std::fs::remove_dir_all(&d);
+    let _ = std::fs::remove_dir_all(&sockets);
+}
+
+/// A second.
+fn second() -> Duration {
+    Duration::from_secs(1)
 }

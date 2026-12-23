@@ -139,8 +139,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    reason. The script's full output, which names the machine's addresses, stays on the machine
    (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
-   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
-   restarted): it keeps its build, is named, and the other worlds move; the move then stops with
+   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`) or whose log's
+   records could not be counted (`deploy.records-uncounted`), so never pinned or restarted: it keeps its build, is named, and the other worlds move; the move then stops with
    `release.deploy-failed: <worlds> kept their build` before the gateway, and a rerun deploys only those. Each world's probe
    enters and retires its own unpaired operator body through K10/C3 and requires an ordinary committed action,
    so a release never drives a user's Soul
@@ -307,7 +307,8 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 ```
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
-the old build must read every schema the new one writes (`rollback.schema-unread`), then the pin goes back, the world
+the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
+a world in (`rollback.kept-unread`), then the pin goes back, the world
 restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
 new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
 new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
