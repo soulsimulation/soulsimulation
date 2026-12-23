@@ -5171,7 +5171,11 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     // and none that lies in a closed container, whose kind is looked for too.
     let (mut told, mut kept) = (0, 0);
     for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
-        for kind in things.iter().map(|x| plain(node(*x).kind())).collect::<BTreeSet<_>>() {
+        let kinds_there: BTreeSet<String> = things
+            .iter()
+            .map(|x| plain(node(*x).kind()).to_owned())
+            .collect();
+        for kind in &kinds_there {
             let select = replica::rules::json::parse(&format!(
                 r#"{{"of": "things", "in": "here", "kind": "{kind}", "anchor": "this", "order": "nearest", "rank": 1}}"#
             ))
@@ -5185,13 +5189,18 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
                 .iter()
                 .copied()
                 .filter(|x| plain(node(*x).kind()) == kind && floor(*x) != floor(*this))
-                .filter(|x| within_here(world_at(tree, *this).unwrap(), world_at(tree, *x).unwrap()))
+                .filter(|x| {
+                    within_here(world_at(tree, *this).unwrap(), world_at(tree, *x).unwrap())
+                })
                 .collect();
             match off {
                 Some(off) => {
                     told += 1;
                     assert!(elsewhere.contains(&off.thing), "{kind}");
-                    assert!(!set.shut_in(&node(off.thing)), "{kind}: in a closed container");
+                    assert!(
+                        !set.shut_in(&node(off.thing)),
+                        "{kind}: in a closed container"
+                    );
                     let words = sought("x", &select, &kinds, (false, false), None, Some(&off));
                     let it = replica::world_model::show(off.thing);
                     assert!(
