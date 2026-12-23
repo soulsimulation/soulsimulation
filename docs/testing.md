@@ -286,6 +286,11 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `packages/form-rules/` or
   `tools/entry/` picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
   `ci-scope.mjs`). The daily full run always runs it.
+- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `mars/`, worldd's own tests
+  and `v2/tools/ops/` (`KNOWN_READERS` in `ci-scope.mjs`). Any other file runs what it did, and one no rule names runs every
+  job. `ci-scope.test.mjs` looks for each reader in the code: when it names a new one, find the leg that runs it, then add
+  that leg to the folder's or take the file off the list. The sim leg also leaves out the sim crate's tests and the hatch
+  (`V2_SKIP`) when nothing they read changed (`NOT_SIM`). The daily full run runs every leg and step.
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
@@ -358,11 +363,11 @@ the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `
 `mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
 What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
 
-**Engine v2 (`v2/`).** Nine parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Ten parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
 `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
-restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
-and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
+restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs the small Node checks
+and every package's tests but sim's and worldd's; `v2-sim` (with Clippy, the format check and the other rules that build nothing) and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs in two halves, every second test of its list each, as `v2-worldd-edit-0` and
 `-1` (31 to 39 minutes in one job on 21 Dec, and past the 45-minute limit on a slow runner, #9266), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,

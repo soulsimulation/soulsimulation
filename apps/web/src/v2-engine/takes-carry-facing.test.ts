@@ -51,9 +51,11 @@ test('motionAt: the carried heading replaces only the heading; a seated body kee
 // #9319: the world turns a body to its hold in the very tick it takes hold (seen on the page: 179 degrees in one tick, both
 // carriers). It stands at its end, holds for 2 s, lets go and walks away; every chunk is made as the live page makes it, with
 // no more of the hold than the world has said by then (parts of half a second, chunks 300 ms behind them).
+// `quiet`: a still world writes no part, its pointer says every 100 ms up to when nothing happens, this many ms off the grid of
+// the parts: a chunk may then be made knowing 300 ms past its end and no more.
 const RATE = 22.6 * Math.PI / 180; // TURN_RATE at the middle of its ease, a tick
-for (const wide of [40, 90, 135, 179, -120, -179]) for (const phase of [1, 4, 7, 10]) {
-  test(`#9319: a body turned ${wide} degrees by its hold, ${phase * 50} ms into a part: turned by the hold, at the page's own rate, and from there when it walks off`, () => {
+for (const quiet of [undefined, 0, 30, 60, 90]) for (const wide of [40, 90, -90, 135, 179, -120, -179]) for (const phase of [1, 4, 7, 8, 9, 10]) {
+  test(`#9319: a body turned ${wide} degrees by its hold, ${phase * 50} ms into a part${quiet === undefined ? '' : `, in a world still before it (${quiet} ms off the grid)`}: turned by the hold, at the page's own rate, and from there when it walks off`, () => {
     const hold = t0 + 2_000_000 + phase * TICK_US, free = hold + 2_000_000, to = wide * Math.PI / 180, own = { from: 0, to };
     const at = (x: number): [number, number, number] => [10_000 + x, 0, 5_000];
     const samples = [{ at: t0 - 1_000_000, p: at(-1000) }, { at: t0, p: at(0) }, { at: free, p: at(0) },
@@ -63,15 +65,47 @@ for (const wide of [40, 90, 135, 179, -120, -179]) for (const phase of [1, 4, 7,
     try {
       const yaws: [number, number][] = [];
       for (let from = FROM; from < FROM + 130; from += 10) {
-        known = Math.ceil(((from + 10) * TICK_US + 300_000) / 500_000) * 500_000;
+        const need = (from + 10) * TICK_US + 300_000, still = quiet === undefined ? Infinity : t0 + quiet * 1000 + Math.ceil((need - t0 - quiet * 1000) / 100_000) * 100_000;
+        known = still < hold ? still : Math.ceil(need / 500_000) * 500_000;
         const body: Body = { entity: 'v2_c_1', soul: 's', name: 'C', heading: 0, samples: samples.filter((s) => s.at <= known), turns: known >= hold ? [{ at: hold, ...own }] : [] };
         const take = chunkOf([body], from, frame, 10).take as unknown as Take;
         for (let k = 0; k < 10; k++) yaws.push([(from + k) * TICK_US, sampleTake(take, k * TICK_US / 1e6).entities.v2_c_1.yaw]);
       }
       const apart = (a: number, b: number) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
-      for (let i = 1; i < yaws.length; i++) assert.ok(apart(yaws[i][1], yaws[i - 1][1]) <= RATE, `${Math.round(apart(yaws[i][1], yaws[i - 1][1]) * 180 / Math.PI)} degrees in the tick ${(yaws[i][0] - hold) / 1000} ms from the hold`);
+      // (a turn near half round takes twice as long as such a chunk knows ahead: it may start with a part of it at once)
+      const most = quiet === undefined || Math.abs(wide) <= 135 ? RATE : 70 * Math.PI / 180;
+      for (let i = 1; i < yaws.length; i++) assert.ok(apart(yaws[i][1], yaws[i - 1][1]) <= most, `${Math.round(apart(yaws[i][1], yaws[i - 1][1]) * 180 / Math.PI)} degrees in the tick ${(yaws[i][0] - hold) / 1000} ms from the hold`);
       for (const [t, yaw] of yaws) if (t >= hold && t < free) assert.ok(apart(yaw, to) < 0.002, `held, it faces the world's way (${(t - hold) / 1000} ms)`);
       assert.ok(apart(yaws.at(-1)![1], 0) < 0.002, 'and its travel once it has walked off');
     } finally { setCarryHeading(null); }
   });
 }
+
+// The body has just taken a step: the page still turns it into that step's way (0.6 s at most) as the hold comes.
+for (const gap of [1, 2, 4, 6, 8, 10, 12]) for (const step of [0, 90, 150, 180, -120]) {
+  test(`#9319: a hold ${gap * 50} ms after a short step ${step} degrees round: whatever way it takes hold, the body turns to it from the way it is drawn, at the page's own rate`, () => {
+    const hold = t0 + 2_000_000 + 7 * TICK_US, ends = hold - gap * TICK_US, way = step * Math.PI / 180, p = (m: number): [number, number, number] => [10_000 + Math.round(m * Math.cos(way)), 0, 5_000 + Math.round(m * Math.sin(way))];
+    const samples = [{ at: t0 - 1_000_000, p: p(0) }, { at: ends - 200_000, p: p(0) }, { at: ends, p: p(300) }, { at: hold + 1_000_000, p: p(300) }];
+    for (const wide of [0, 60, 120, 180, -60, -120]) {
+      const to = wide * Math.PI / 180, yaws: number[] = [];
+      setCarryHeading((_, t) => (t >= hold ? to : null));
+      try {
+        for (let from = FROM + 20; from < FROM + 60; from += 10) { const take = chunkOf([{ entity: 'v2_c_1', soul: 's', name: 'C', heading: 0, samples, turns: [{ at: t0 - 900_000, from: 0, to: 0 }, { at: hold, from: way, to }] }], from, frame, 10).take as unknown as Take; for (let k = 0; k < 10; k++) yaws.push(sampleTake(take, k * TICK_US / 1e6).entities.v2_c_1.yaw); }
+      } finally { setCarryHeading(null); }
+      const most = Math.max(...yaws.slice(1).map((y, i) => Math.abs(Math.atan2(Math.sin(y - yaws[i]), Math.cos(y - yaws[i])))));
+      assert.ok(most <= RATE, `held ${wide} degrees round: ${(most * 180 / Math.PI).toFixed(0)} degrees in one tick`);
+    }
+  });
+}
+
+test('#9319: only the bodies a hold names are asked for, and the chunk is the same', () => {
+  const two = [walker('v2_a_1'), walker('v2_a_2')], asked = new Set<string>(), holds = (entity: string, t: number) => { asked.add(entity); return entity === 'v2_a_1' && t >= t0 + 500_000 ? HOLD : null; };
+  try {
+    setCarryHeading(holds);
+    const all = chunkOf(two, FROM, frame);
+    assert.deepEqual([...asked], ['v2_a_1', 'v2_a_2']); asked.clear();
+    setCarryHeading(holds, () => new Set(['v2_a_1']));
+    assert.deepEqual(chunkOf(two, FROM, frame), all);
+    assert.deepEqual([...asked], ['v2_a_1']);
+  } finally { setCarryHeading(null); }
+});

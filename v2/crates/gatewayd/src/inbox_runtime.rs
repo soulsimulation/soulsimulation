@@ -8,7 +8,7 @@ use super::{
 use crate::{Gateway, token::Grant};
 use replica::effects::Actor;
 use replica::encode::{Value, decode, encode, from_hex};
-use replica::ids::{Hash, Purpose};
+use replica::ids::{Hash, Purpose, sha256};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
 use replica::views::SAMPLE_US;
@@ -17,7 +17,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
@@ -38,8 +38,57 @@ enum Owner {
     Unanswered,
 }
 
-/// How many times in turn a capture that gets no further asks for the same words again (#9515).
+/// How many times in turn a capture that gets no further asks for the same words again (#9515). A try that brings a
+/// word not had before starts the count anew.
 const TRIES: u32 = 5;
+/// A capture's tries to have what it missed (#9515).
+#[derive(Default)]
+struct Tries {
+    /// The second it last asked from.
+    asked: Option<u64>,
+    /// The newest word it had, by its sequence, and whether it had one since it last asked: that is getting further,
+    /// though a whole burst is said in one second.
+    newest: Option<u64>,
+    brought: bool,
+    /// How many times in turn it was let go and had got no further.
+    stuck: u32,
+}
+impl Tries {
+    fn ask(&mut self, from: Option<u64>) {
+        (self.asked, self.brought) = (from, false);
+    }
+    fn word(&mut self, sequence: u64) {
+        self.brought |= self.newest < Some(sequence);
+        self.newest = self.newest.max(Some(sequence));
+    }
+    /// Another body, another world, or a world back from an older state: its sequences are not those had.
+    fn anew(&mut self) {
+        self.newest = None;
+    }
+    /// The capture was let go while words were `owed` to it, having heard to `heard_to`. Whether it gives them up.
+    fn let_go(&mut self, owed: bool, heard_to: Option<u64>) -> bool {
+        let further = self.brought || heard_to != self.asked;
+        self.stuck = if owed && !further { self.stuck + 1 } else { 0 };
+        let up = self.stuck == TRIES;
+        if up {
+            self.stuck = 0;
+        }
+        up
+    }
+}
+/// #9515: how often, ms, it is written how far each Soul's words were heard. A gateway that ends leaves that much more
+/// to be asked again; what comes twice is told by its id and kept once.
+const REACHED_EVERY: i64 = 5_000;
+/// #9515: whom a capture hears for, and where: the world, the body, and the name it is called by. What was heard for one
+/// is not asked from for another.
+fn heard_for(world: &Hash, r: &Recipient) -> [u8; 32] {
+    let of = Value::Array(vec![
+        Value::Bytes(world.to_bytes()),
+        r.body.to_value(),
+        Value::Bytes(r.name.as_bytes().to_vec()),
+    ]);
+    sha256(&encode(&of).unwrap_or_default())
+}
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
@@ -81,11 +130,13 @@ pub fn held(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::WouldBlock && e.to_string() == HELD
 }
 
-/// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
-/// reminder that an entry changed in memory waits to be written.
+/// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), a
+/// reminder that an entry changed in memory waits to be written, or how far each Soul's words were heard
+/// ([`Store::reached_now`]), to be written once the words handed before it are.
 enum Job {
     Word(Arc<Gateway>, Grant, super::Item, tokio::runtime::Handle),
     Flush,
+    Reached(Arc<Gateway>, super::store::Reached),
 }
 
 /// #7045: the kept-words writer's gauge: words handed to it and not yet taken, the largest burst and the slowest flush
@@ -116,6 +167,8 @@ pub struct Runtime {
     ringing: Mutex<BTreeSet<String>>,
     loopback: AtomicBool,
     grace_ms: AtomicU64,
+    /// #9515: when it was last handed over to be written how far each Soul's words were heard, Unix ms.
+    reached_at: AtomicI64,
     /// #7147: the folder's lock, held for this runtime's life. The writer holds the runtime through each burst it
     /// writes, so the lock is let go only after the last file this runtime writes is on disk.
     _held: File,
@@ -140,6 +193,7 @@ impl Runtime {
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
+            reached_at: AtomicI64::new(0),
             _held: held,
         });
         let weak = Arc::downgrade(&runtime);
@@ -183,6 +237,11 @@ impl Runtime {
                 Ok(runtime) => {
                     if refused > 0 {
                         log("kept inbox: the other gateway has ended; taken");
+                    }
+                    if runtime.store().reached_unread() {
+                        log(
+                            "kept inbox: how far words were heard cannot be read, and counts as no record: words said while no gateway ran may be missing",
+                        );
                     }
                     return Ok(runtime);
                 }
@@ -604,13 +663,31 @@ impl Runtime {
             self.notify();
         }
     }
-    /// #9515: the capture has every word said to this Soul until now.
-    fn heard(&self, gw: &Gateway, grant: Grant) {
-        let (changed, waits) = {
+    /// #9515: the capture has every word said to this Soul until now: whom it hears for ([`heard_for`]) and the second it
+    /// reached. Each was handed to the writer before, so what is written of it here never runs ahead of the words on
+    /// disk.
+    fn heard(&self, gw: &Arc<Gateway>, grant: Grant, reached: Option<([u8; 32], u64)>) {
+        let at = now();
+        let (changed, waits, reached) = {
             let mut store = self.store();
-            let changed = store.heard(&grant.to_text(), now()).unwrap_or(false);
-            (changed, changed && store.waits_for_writer())
+            if let Some((of, second)) = &reached {
+                store.reached(&grant.to_text(), of, *second);
+            }
+            let changed = store.heard(&grant.to_text(), at).unwrap_or(false);
+            let last = self.reached_at.load(Ordering::SeqCst);
+            let due = !(0..REACHED_EVERY).contains(&at.saturating_sub(last));
+            if due {
+                self.reached_at.store(at, Ordering::SeqCst);
+            }
+            (
+                changed,
+                changed && store.waits_for_writer(),
+                due.then(|| store.reached_now()),
+            )
         };
+        if let Some(reached) = reached {
+            self.hand(gw, Job::Reached(gw.clone(), reached));
+        }
         if waits {
             self.hand(gw, Job::Flush);
         }
@@ -629,9 +706,12 @@ impl Runtime {
         // leaves a gap.
         let mut heard_to: Option<u64> = None;
         let mut owed = false;
-        // The second those were last asked from, and how many times in turn the capture was let go before it got any
-        // further: after [`TRIES`] they are not asked for again.
-        let (mut asked, mut stuck) = (None, 0);
+        // After [`TRIES`] in turn that got no further they are not asked for again.
+        let mut tries = Tries::default();
+        // Whether a capture has begun here: the first one goes on from where the gateway before this one had heard to.
+        let mut begun = false;
+        // Whom it hears for now.
+        let mut hears_for = None;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -688,11 +768,20 @@ impl Runtime {
                                 if !same {
                                     if !waiting.is_empty() { waiting.clear(); self.gap(grant); }
                                     // Another body, or another world's seconds: what was owed is not asked of it.
-                                    if std::mem::take(&mut owed) || heard_to.take().is_some() { self.gap(grant); }
+                                    let owing = std::mem::take(&mut owed);
+                                    if heard_to.take().is_some() || owing { self.gap(grant); }
+                                    tries.anew();
+                                    let of = heard_for(&stream, &r);
+                                    hears_for = Some(of);
+                                    if !std::mem::replace(&mut begun, true) {
+                                        let from = self.store().resume(&grant.to_text(), &of, now());
+                                        if !matches!(from, Some((_, true))) { self.gap(grant); }
+                                        heard_to = from.map(|(second, _)| second);
+                                    }
                                 }
                                 subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant), heard_to));
                                 owed = heard_to.is_some();
-                                asked = heard_to;
+                                tries.ask(heard_to);
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
@@ -741,27 +830,38 @@ impl Runtime {
                             }
                             if let Some(second) = crate::views::counted(&item) {
                                 if std::mem::take(&mut owed) { self.gap(grant); }
+                                // A world back from an older state is before the second already heard: what it says until
+                                // then is new. An entry of the second before may follow the first of the next, no older.
+                                if heard_to.is_some_and(|to| second.saturating_add(1) < to) {
+                                    self.gap(grant);
+                                    tries.anew();
+                                }
                                 heard_to = Some(second);
                                 whole = true;
                             }
                             if r.extract(&dummy,&item).is_some() {
                                 // Words come in the order they were said: this one's second is reached.
                                 heard_to = heard_to.max(heard_to.and(source_second(&item)));
-                                if source_sequence(&item).is_some() { waiting.push(item); } else { self.gap(grant); }
+                                match source_sequence(&item) {
+                                    Some(n) => {
+                                        tries.word(n);
+                                        waiting.push(item);
+                                    }
+                                    None => self.gap(grant),
+                                }
                             }
                         }
                         if waiting.len() > before {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
                         }
                         // Not while a word still waits for its proof.
-                        if whole && waiting.is_empty() { self.heard(gw, grant); }
+                        if whole && waiting.is_empty() { self.heard(gw, grant, hears_for.zip(heard_to)); }
                     }
                     // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
                     if ended {
                         subscription = None;
                         self.store().behind(&grant.to_text());
-                        stuck = if owed && heard_to == asked { stuck + 1 } else { 0 };
-                        if stuck == TRIES { (heard_to, stuck) = (None, 0); }
+                        if tries.let_go(owed, heard_to) { heard_to = None; }
                         if heard_to.is_none() { self.gap(grant); }
                     }
                 }
@@ -1103,11 +1203,15 @@ fn write_kept(
             return;
         };
         let jobs_in_burst = burst.len() as u64;
-        let (mut kept, mut to) = (Vec::new(), Vec::new());
+        let (mut kept, mut to, mut reached) = (Vec::new(), Vec::new(), None);
         for job in burst {
-            if let Job::Word(gw, grant, item, handle) = job {
-                kept.push((grant.to_text(), item));
-                to.push((gw, grant, handle));
+            match job {
+                Job::Word(gw, grant, item, handle) => {
+                    kept.push((grant.to_text(), item));
+                    to.push((gw, grant, handle));
+                }
+                Job::Flush => {}
+                Job::Reached(gw, taken) => reached = Some((gw, taken)),
             }
         }
         let words = kept.len() as u64;
@@ -1119,6 +1223,17 @@ fn write_kept(
         writing.slowest_us.fetch_max(took, Ordering::SeqCst);
         if !failed.is_empty() {
             runtime.store().unwritten(failed.iter().cloned());
+        }
+        if let Some((gw, reached)) = reached {
+            // #9515: every word before it is on disk now, but for a Soul whose word or file could not be kept.
+            let refused = stored.iter().filter(|(_, ok)| !ok).map(|(g, _)| g);
+            let behind = failed.iter().chain(refused).cloned().collect();
+            if let Err(e) = reached.write(&behind) {
+                (gw.log)(&format!(
+                    "error: how far each away Soul's words were heard is not written ({}): a gateway started now asks for more again, or counts a gap",
+                    e.kind()
+                ));
+            }
         }
         for ((gw, grant, handle), (recipient, ok)) in to.into_iter().zip(stored) {
             let _on = handle.enter();
@@ -1214,6 +1329,63 @@ mod retention_tests {
                 .unwrap();
         }
         (path, runtime, gw, grant, token)
+    }
+    /// #9515: what was heard is noted for the world, the body and the name it was heard for.
+    #[test]
+    fn i9515_heard_for_one_is_not_heard_for_another() {
+        let id = |n| Id::new(Scope([4; 16]), n).unwrap();
+        let soul = |body, name: &str| Recipient {
+            principal: id(1),
+            body: id(body),
+            name: name.into(),
+        };
+        let world = |name: &[u8]| Hash::of(Purpose::Fixture, name);
+        let one = heard_for(&world(b"a"), &soul(2, "Ada"));
+        assert_eq!(one, heard_for(&world(b"a"), &soul(2, "Ada")));
+        for other in [
+            heard_for(&world(b"b"), &soul(2, "Ada")),
+            heard_for(&world(b"a"), &soul(3, "Ada")),
+            heard_for(&world(b"a"), &soul(2, "Eve")),
+        ] {
+            assert_ne!(one, other);
+        }
+    }
+    /// #9515: a capture let go again and again in one long second of words gives none of them up while each try brings
+    /// some; it gives up after [`TRIES`] in turn that brought nothing.
+    #[test]
+    fn i9515_a_try_that_brings_a_word_starts_the_count_anew() {
+        let mut tries = Tries::default();
+        let second = Some(7);
+        for n in 0..u64::from(TRIES) * 3 {
+            tries.ask(second);
+            // What it had is sent again first, then one it had not.
+            (0..=n).for_each(|had| tries.word(had));
+            assert!(!tries.let_go(true, second), "try {n} brought a word");
+        }
+        // The same words again, and nothing new.
+        for n in 1..=TRIES {
+            tries.ask(second);
+            tries.word(0);
+            assert_eq!(tries.let_go(true, second), n == TRIES, "try {n}");
+        }
+        // A later second is further too, and so is a word of a world whose sequences begin again.
+        for n in 0..u64::from(TRIES) * 2 {
+            tries.ask(Some(n));
+            assert!(!tries.let_go(true, Some(n + 1)));
+        }
+        for _ in 1..TRIES {
+            tries.ask(second);
+            assert!(!tries.let_go(true, second));
+        }
+        tries.anew();
+        tries.ask(second);
+        tries.word(0);
+        assert!(!tries.let_go(true, second));
+        // Nothing owed is nothing given up.
+        for _ in 0..TRIES * 2 {
+            tries.ask(second);
+            assert!(!tries.let_go(false, second));
+        }
     }
     /// #9509: a proof is one question, for the bodies of the Soul the token names, and proves only one clear answer:
     /// one public body tied to that Soul alone. None, another's, two, one that is not public, one tied to two Souls, an
