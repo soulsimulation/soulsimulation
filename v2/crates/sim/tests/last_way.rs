@@ -428,6 +428,81 @@ fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
     }
 }
 
+/// A house keeps its own flight, a post beside it, though a clear way leads to its floor over its neighbour's roof
+/// (`a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own`). An edit that touches neither shuts nobody off and
+/// buries nobody on that flight (#9127). One across the flight is in the way of who is on it, and one that takes the
+/// neighbour's way, or leaves less than room on it, is judged for both.
+#[test]
+fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
+    let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
+    let sheet = "[0, 0, 100, 600, 0, 0, 5000]";
+    // 1 mm in a body's way beside the neighbour's flight: less than the 2 mm beside the house's own.
+    let post = "[0, 329, 50, 50, 0, 0, 5000]";
+    for (what, solid, to, kept, want) in [
+        ("elsewhere", sheet, [20_000, 0, 14_000], 1, [None, None]),
+        (
+            "across the flight itself",
+            sheet,
+            [-2000, 0, 0],
+            1,
+            [None, bury],
+        ),
+        (
+            "across the neighbour's flight",
+            sheet,
+            [12_000, 0, 0],
+            2,
+            [cut, bury],
+        ),
+        (
+            "beside the neighbour's flight",
+            post,
+            [12_000, 0, 0],
+            2,
+            [cut, bury],
+        ),
+    ] {
+        let [mut house, mut roof] = house_and_roof();
+        house.solids = vec![POST_A];
+        let b = stairs("b", [0, 1], [[12000, 0], [4000, 0]], [0, 6000]);
+        roof.ways.push(b);
+        let thing = Thing {
+            name: "thing",
+            at: [20_000, 10_000],
+            solids: vec![solid],
+            ..Thing::default()
+        };
+        let im = yard(&[house, roof, thing]);
+        let (house, thing) = (im.nodes["house"], im.nodes["thing"]);
+        let (mut t, _) = common::town_reading(im, b"souls/last-way/4", true);
+        assert_eq!(kept_ways(&t.buildings).len(), 1, "{what}: the house's own");
+        let b = t.buildings.iter().find(|b| b.thing == house).unwrap();
+        let floor = *b.floors.keys().next().unwrap();
+        let flights = (b.links.iter()).filter(|l| l.kind == Kind::Stairs && !l.line.is_empty());
+        let on = flights.min_by_key(|l| l.line[0].x).unwrap();
+        assert!(on.kept.is_some(), "{what}: the house's own flight");
+        let who = |pose, crossing| Who {
+            soul: house,
+            body: house,
+            pose,
+            has: ALL,
+            crossing,
+            rise: None,
+            held_at: None,
+        };
+        let above = who(standing(floor, [2000, 0, -1000]), None);
+        let climbing = who(standing(t.ground, [-2000, 1500, 0]), Some(on.id));
+        let part = moved(&t, thing, standing(t.ground, to));
+        let (tree, known) = (t.tree.frozen(), Known::of(&t));
+        let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
+        let judged = |w: Who| guard.judge(&[w]).first().map(|u| u.name);
+        assert_eq!([above, climbing].map(judged), want, "{what}");
+        drop(known);
+        edit(&mut t, &part);
+        assert_eq!(kept_ways(&t.buildings).len(), kept, "{what}: kept after it");
+    }
+}
+
 /// A reading of one building.
 type Reader = fn(&Tree, Id, Option<Open>, i64) -> Result<Building, String>;
 
