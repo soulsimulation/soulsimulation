@@ -605,8 +605,9 @@ pub struct BuildBasis {
     gliding: bool,
     /// Where the world's own move under way lands it on dry ground, as [`Controller::dry_landings`] names it: the node
     /// and the point. A glide that lands (a step off a seat), or its carry out of a place it held
-    /// ([`Controller::carry_out`]: a step down from a place it stood in, a climb out, #8584). None for a body the world
-    /// is not moving so, or gliding to land nowhere.
+    /// ([`Controller::carry_out`]: a step down from a place it stood in, a climb out, #8584). For a glide off the ground
+    /// that lands nowhere (a sit onto its seat, #9747), where it began: a sit cut short is glided back there, and it
+    /// needs no other ground. None for a body the world is not moving so.
     lands_dry: Option<(Id, Vec3)>,
 }
 
@@ -615,7 +616,8 @@ impl BuildBasis {
     /// body stands on no triangle while it moves (a step off a seat, a step down from a place it stood in and a climb
     /// out all start inside the clearance round their thing), and is placed on that node's surface, as it is then,
     /// when it lands. So an edit places it at its landing, never at its point under way
-    /// ([`crate::walk::town::RebindSurfaces::place`]).
+    /// ([`crate::walk::town::RebindSurfaces::place`]). A body going onto a seat ends inside that clearance: it is placed
+    /// where its glide began (#9747).
     pub fn lands_dry(&self) -> Option<(Id, Vec3)> {
         self.lands_dry
     }
@@ -1066,7 +1068,11 @@ impl Controller {
             track: s.track.clone(),
             gliding: s.glide.is_some(),
             lands_dry: match (&s.glide, &s.track) {
-                (Some((g, _)), _) => g.land.map(|node| (node, g.to)),
+                (Some((g, from)), _) => match g.land {
+                    Some(node) => Some((node, g.to)),
+                    None => matches!(s.moved.pose.support, Support::Surface { .. })
+                        .then_some((s.moved.pose.frame.node, *from)),
+                },
                 (None, Some(t)) if t.link.is_none() => s.out_to.filter(|&o| {
                     Some(o)
                         == t.arrive

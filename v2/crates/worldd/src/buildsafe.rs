@@ -1080,7 +1080,7 @@ impl PreparedMaps {
 
     /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
     /// thread that is not the checker's: its cuts are not counted with the checker's. `near` gets the bodies the change
-    /// must place again, of which a refusal to place one says no name.
+    /// must place again, for a refusal to place one of them.
     pub fn prepare_on(
         tree: &Tree,
         header: &replica::effects::Header,

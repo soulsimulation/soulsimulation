@@ -1,0 +1,1 @@
+- A crew's lift or set-down, or a creator's change, is no longer refused `off-surface` because a Soul somewhere near is just sitting down (#9747). A refusal of that name now says which body it is about.

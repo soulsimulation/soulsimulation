@@ -924,7 +924,8 @@ impl RebindSurfaces {
             // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
             // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
             // clearance round the thing it leaves: there the edit was refused `off-surface` until it landed. It is
-            // placed there afresh when it lands.
+            // placed there afresh when it lands. #9747: one on its way onto a seat, where it began: a crew's lift
+            // anywhere in its square was refused for it. A refusal names the body.
             let pose = match before.lands_dry() {
                 Some((node, to)) if node == key.1 => replica::pose::Pose {
                     position: to,
@@ -932,13 +933,18 @@ impl RebindSurfaces {
                 },
                 _ => before.moved.pose,
             };
-            let mut moved = surface.place_built(
-                before.moved.id,
-                pose.frame,
-                pose.position,
-                pose.orientation,
-                before.build,
-            )?;
+            let mut moved = surface
+                .place_built(
+                    before.moved.id,
+                    pose.frame,
+                    pose.position,
+                    pose.orientation,
+                    before.build,
+                )
+                .map_err(|r| Refusal {
+                    name: r.name,
+                    detail: format!("{} at {}", show(before.moved.id), r.detail),
+                })?;
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
             if moved.pose != pose {
