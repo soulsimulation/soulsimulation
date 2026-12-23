@@ -102,6 +102,8 @@ pub(super) struct LoadSaid {
     there: BTreeMap<Option<Id>, Micros>,
     /// When it was last looked who is in the way.
     looked: Option<Micros>,
+    /// It was found stopped on its way down with no word of it here: its crew was told before a restart.
+    found: bool,
     /// Somebody asks now: what it waits for is said, unless that is what was said last.
     asked: bool,
 }
@@ -122,6 +124,7 @@ impl LoadSaid {
         let stands = |since: Micros| now - since >= SAID_AGAIN_AFTER;
         let since = self.why.map_or(now, |w| w.1);
         let asked = std::mem::take(&mut self.asked);
+        let found = std::mem::take(&mut self.found);
         let due = match &self.said {
             None => true,
             Some((was, named)) => {
@@ -136,7 +139,7 @@ impl LoadSaid {
             self.said = Some((name, who.iter().copied().collect()));
             self.told.insert(name);
         }
-        due
+        due && (asked || !found)
     }
 
     /// The load goes on down: nobody is in its way now. The crew is not told that it does, so what was said stands for
@@ -146,11 +149,14 @@ impl LoadSaid {
         self.why = None;
     }
 
-    /// Whether to look now who stops the load: as it stops (`stops`), and from then on every [`LOOKED_AFTER`].
+    /// Whether to look now who stops the load: as it stops (`stops`), and from then on every [`LOOKED_AFTER`]. One that
+    /// is stopped and of which nothing was said here was stopped before a restart, and said then: what it waits for now
+    /// is taken as said.
     fn look(&mut self, stops: bool, now: Micros) -> bool {
         let look = stops || self.looked.is_none_or(|at| now - at >= LOOKED_AFTER);
         if look {
             self.looked = Some(now);
+            self.found = !stops && self.said.is_none();
         }
         look
     }
@@ -549,6 +555,17 @@ mod tests {
         said.goes_on();
         let same = run(&mut said, 14_000..14_100, &|_| ("c.blocked", vec![b(8)]));
         assert_eq!(same, none, "by the one it was told of");
+        // Found stopped after a restart: its crew was told before. One who comes then and stays is said.
+        let mut said = LoadSaid::default();
+        assert!(said.look(false, 0));
+        assert!(!said.due("a.blocked", &[b(1)], 0), "told before");
+        let after = run(&mut said, 1..100, &|t| {
+            ("a.blocked", vec![b(if t < 50 { 1 } else { 2 })])
+        });
+        assert_eq!(after, [(80, "a.blocked", 1)], "another, once it stays");
+        // Stopped now: said at once.
+        let mut said = LoadSaid::default();
+        assert!(said.look(true, 0) && said.due("a.blocked", &[b(1)], 0));
     }
 
     /// #9563: a body the words of a refusal name is in the way only when the check that gave it says so.
