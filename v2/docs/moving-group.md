@@ -177,6 +177,10 @@ on. Before the first step the world checks that place: the whole load at rest th
 straight way to it, and the landing as any set-down's is judged; the way is searched off the clock, and meanwhile the
 leave is said to wait while the world looks (`member.leave-looking`). The walk is the crew's ordinary carry with every
 check of one (`member.leave-carried-back`); the ordinary set-down then puts the load down there and the leave is done.
+That is said only while the crew moves: a walk back that stands still for 3 s says so (`member.leave-way-held`).
+A crew that is not walked back says why, by the rule's own name, and what would end it: somebody stands where the
+load lay (`edit.would-bury`; it is carried back once that place is free), or it would not rest there either (the
+set-down's own refusal, such as `carry.unbalanced`). A request that runs out quotes the last of these.
 No other place is searched: with none, or once the way or the place is no longer as checked, the crew holds as before.
 The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
@@ -190,7 +194,8 @@ load's own length. It goes across first, then straight down; the world says why 
 it stays where it is, unsupported, judged again each tick, and the world says so by name (`carry.no-clear-ground`); a
 last carrier gone leaves it there on the ground, out of the crew. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
-leave), again only when who stands there changes.
+leave), again only when who stands there changes. Its members are told, wherever they stand; one in the way whom any of
+them may not see is said as `souls:somebody` (#8109).
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight

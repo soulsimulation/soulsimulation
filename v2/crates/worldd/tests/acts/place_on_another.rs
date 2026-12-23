@@ -287,12 +287,16 @@ impl Laid {
     }
 
     fn in_town(made: Replica, store: Mem, town: fn() -> (Town, Id)) -> Laid {
+        Laid::of_kinds(made, store, town, with_these())
+    }
+
+    fn of_kinds(made: Replica, store: Mem, town: fn() -> (Town, Id), kinds: Json) -> Laid {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.lockstep = true;
         cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(town())));
         cfg.engine = Some((tree_rules(), Vec::new()));
         let rules = Rules {
-            kinds: with_these().into(),
+            kinds: kinds.into(),
             moves: Json::Obj(Vec::new()),
         };
         let world =
@@ -1365,6 +1369,22 @@ impl Laid {
         on: Option<Id>,
         args: BTreeMap<u64, Value>,
     ) -> Result<(), (String, String)> {
+        let end = self.final_frame((tick, to), soul, verb, on, args);
+        answer_in(&end)
+            .1
+            .map(|_| ())
+            .map_err(|e| (e, detail_in(&end)))
+    }
+
+    /// The final answer's frame of the act [`Laid::one_at`] sends.
+    fn final_frame(
+        &mut self,
+        (tick, to): (i64, i64),
+        soul: Id,
+        verb: &str,
+        on: Option<Id>,
+        args: BTreeMap<u64, Value>,
+    ) -> Vec<u8> {
         self.sent += 1;
         let (tx, rx) = std::sync::mpsc::channel();
         let bytes = intent_bytes(soul, self.sent, verb, on, args);
@@ -1381,16 +1401,107 @@ impl Laid {
             .send(answers::Event::RunTo { tick: to, done })
             .unwrap();
         ran.recv().unwrap();
-        let ends: Vec<_> = rx
+        let mut ends: Vec<_> = rx
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
             .collect();
         assert_eq!(ends.len(), 1, "{verb}: one final answer, never left open");
-        answer_in(&ends[0])
-            .1
-            .map(|_| ())
-            .map_err(|e| (e, detail_in(&ends[0])))
+        ends.remove(0)
     }
+}
+
+/// #9480: a refusal's next step as a fact never names a thing the world chose for a left-out argument that a closed
+/// container keeps from the asker. A locker's (or, in the open, a rail's) `hand_in` takes a tag of its own and needs it
+/// in the hand, so the way on is to pick that tag up. Its owner, and anyone where the tag is in the open, is told so by
+/// its id; a stranger is told neither the step nor the id, only that it is something it cannot see.
+#[test]
+fn i9480_a_step_never_names_a_hidden_thing_the_world_chose() {
+    let tag = id(153);
+    let form = |text: &str| parse(text).unwrap();
+    let hand_in = form(
+        r#"{ "who": "anyone", "starts": "act", "steps": [], "effects": [],
+          "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:tag", "in": "this",
+              "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }] }"#,
+    );
+    let pick_up = form(
+        r#"{ "who": "anyone", "starts": "act", "takes": { "thing": { "type": "thing" } },
+          "needs": [{ "need": "hand", "free": true }],
+          "steps": [{ "step": "walk_to", "point": { "arg": "thing" } }, { "step": "take" }],
+          "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "up" }] }"#,
+    );
+    let kinds = || {
+        let Json::Obj(mut all) = with_these() else {
+            unreachable!("the entries")
+        };
+        for (kind, entry) in &mut all {
+            let (name, f) = match kind.as_str() {
+                LOCKER | TRAY => ("hand_in", &hand_in),
+                WALKER => ("pick_up", &pick_up),
+                _ => continue,
+            };
+            let Json::Obj(fields) = entry else { continue };
+            match fields.iter_mut().find(|(k, _)| k == "forms") {
+                Some((_, Json::Obj(forms))) => forms.push((name.into(), f.clone())),
+                _ => fields.push(("forms".into(), Json::Obj(vec![(name.into(), f.clone())]))),
+            }
+        }
+        Json::Obj(all)
+    };
+    let ask = |kind: &str, slot: u64, owned: bool| {
+        let on = id(150);
+        let mut more = vec![
+            create(on, kind, ground(), spot(-2_000_000, 2_200_000)),
+            inside(tag, TAG, on, slot),
+        ];
+        if owned {
+            let owns = Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w1(), on],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            };
+            more.push((on, owns));
+        }
+        let made = laid_out(false, &[], more);
+        let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, kinds());
+        let end = w.final_frame((1, 600), w1(), "test:hand_in", Some(on), none());
+        w.run.stop();
+        let Value::Map(m) = decode(&end).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        let got = (answer_in(&end).1, detail_in(&end), a.get(&10).cloned());
+        println!("#9480 hand_in of {kind}, owned {owned}: {got:?}");
+        assert_eq!(got.0, Err("not_held".to_owned()), "{}", got.1);
+        (got.1, got.2)
+    };
+    let shown = replica::world_model::show(tag);
+    let up = Value::Map(BTreeMap::from([
+        (1, Value::Text(Name::new("pick_up").unwrap())),
+        (2, w1().to_value()),
+        (
+            3,
+            Value::Array(vec![Value::Array(vec![
+                Value::Text(Name::new("thing").unwrap()),
+                tag.to_value(),
+            ])]),
+        ),
+    ]));
+    for (kind, slot, owned) in [(LOCKER, 1, true), (TRAY, 2, false)] {
+        let (words, step) = ask(kind, slot, owned);
+        assert!(words.contains(&format!("pick_up {shown}")), "{words}");
+        assert_eq!(step, Some(up.clone()), "{kind}: {words}");
+    }
+    let (words, step) = ask(LOCKER, 1, false);
+    assert!(
+        words.contains("something you cannot see") && !words.contains(&shown),
+        "{words}"
+    );
+    assert_eq!(step, None, "{words}");
 }
 
 /// A world with a locker beside the first walker (owned by its Soul when `owned`) holding a tray on its shelf, and

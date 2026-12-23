@@ -50,6 +50,18 @@ pub fn audiences(grant: Grant) -> Vec<Id> {
     }
 }
 
+/// The world second of an item, if it is a room's counts (`{1: 4, 3: second}`): the world sends them after everything
+/// addressed to the subscriber before that second (#9515).
+pub(crate) fn counted(item: &[u8]) -> Option<u64> {
+    match decode(item).ok()?.value {
+        Value::Map(m) if m.get(&1) == Some(&Value::Uint(4)) => match m.get(&3) {
+            Some(Value::Uint(second)) => Some(*second),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// A client's subscribe request, if the frame is one.
 pub fn request(bytes: &[u8]) -> Option<Value> {
     match decode(bytes).ok()?.value {
@@ -65,17 +77,21 @@ pub struct Views {
 }
 
 /// A subscription: its subscribe frame to the world, its socket's item queue, how an agent's socket is told at once
-/// that its queue was full (#4979), its largest item, and whose it is, for the log when it is let go (#7045).
+/// that its queue was full (#4979), its largest item, whose it is, for the log when it is let go (#7045), and the world
+/// second of a capture's newest counts, from which it is caught up after the world's link was down (#9515).
 type Sub = (
     Vec<u8>,
     mpsc::Sender<Vec<u8>>,
     Option<Arc<Notify>>,
     usize,
     &'static str,
+    Option<u64>,
 );
 
 /// Whose a socket's subscription is, in the log.
 const A_SOCKET: &str = "a socket";
+/// How many items an away Soul's kept-words capture may have waiting.
+const CAPTURED: usize = 512;
 /// Whose an away Soul's kept-words capture is (`inbox_runtime`), in the log: not a socket's (#7045).
 const A_CAPTURE: &str = "an away Soul's kept-words capture";
 
@@ -114,56 +130,83 @@ impl Views {
         self.subscribe_limited(
             request,
             audiences,
+            None,
             behind,
-            crate::OUTBOUND,
-            FRAME_MOST,
+            (crate::OUTBOUND, FRAME_MOST),
             A_SOCKET,
         )
     }
 
+    /// An away Soul's kept-words capture. Its queue holds all the world sends in the longest wait for a proof (5 s of
+    /// at most 8,000 bytes each, [`crate::inbox::Recipient::request`]). `since`: the world second from which the world
+    /// sends again what was addressed to it, after a gap (#9515).
     pub(crate) fn subscribe_inbox(
         &self,
         request: Value,
         audiences: &[Id],
+        since: Option<u64>,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
-        self.subscribe_limited(request, audiences, None, 8, 16 * 1024, A_CAPTURE)
+        self.subscribe_limited(
+            request,
+            audiences,
+            since,
+            None,
+            (CAPTURED, 16 * 1024),
+            A_CAPTURE,
+        )
     }
 
+    /// `queue`: how many items may wait on it, and its largest.
     fn subscribe_limited(
         &self,
         request: Value,
         audiences: &[Id],
+        since: Option<u64>,
         behind: Option<Arc<Notify>>,
-        capacity: usize,
-        most: usize,
+        queue: (usize, usize),
         whose: &'static str,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
+        let (capacity, most) = queue;
         let (tx, rx) = mpsc::channel(capacity);
         let mut s = self.state();
         s.next += 1;
         let n = s.next;
-        let frame = encode(&Value::Map(
-            [
-                (1, Value::Uint(n)),
-                (2, request),
-                (
-                    3,
-                    Value::Array(audiences.iter().map(|a| a.to_value()).collect()),
-                ),
-            ]
-            .into(),
-        ))
-        .unwrap_or_default();
+        let mut frame = BTreeMap::from([
+            (1, Value::Uint(n)),
+            (2, request),
+            (
+                3,
+                Value::Array(audiences.iter().map(|a| a.to_value()).collect()),
+            ),
+        ]);
+        if let Some(second) = since {
+            frame.insert(4, Value::Uint(second));
+        }
+        let frame = encode(&Value::Map(frame)).unwrap_or_default();
         if let Some(out) = &s.out {
             let _ = out.send(frame.clone());
         }
-        s.subs.insert(n, (frame, tx, behind, most, whose));
+        s.subs.insert(n, (frame, tx, behind, most, whose, since));
         (n, rx)
     }
 
     /// Ends a subscription.
     pub fn end(&self, n: u64) {
         self.state().end(n);
+    }
+
+    /// Lets every capture go, as a full queue does.
+    #[cfg(test)]
+    pub(crate) fn let_captures_go(&self) {
+        let mut s = self.state();
+        let captures: Vec<u64> = s
+            .subs
+            .iter()
+            .filter(|(_, sub)| sub.4 == A_CAPTURE)
+            .map(|(n, _)| *n)
+            .collect();
+        assert!(!captures.is_empty(), "a capture is subscribed");
+        captures.into_iter().for_each(|n| s.end(n));
     }
 
     /// Subscriptions held now.
@@ -174,8 +217,19 @@ impl Views {
     fn connected(&self) -> mpsc::UnboundedReceiver<Vec<u8>> {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut s = self.state();
-        for (frame, ..) in s.subs.values() {
-            let _ = tx.send(frame.clone());
+        for (frame, tx_sub, _, _, _, since) in s.subs.values() {
+            let again = since.and_then(|second| {
+                // The capture is told that the world was asked, for the world's word that all of it was sent.
+                let asked = encode(&Value::Map([(1, Value::Uint(12))].into())).ok()?;
+                let asked = encode(&Value::Map([(ITEM, Value::Bytes(asked))].into())).ok()?;
+                let _ = tx_sub.try_send(asked);
+                let Value::Map(mut m) = decode(frame).ok()?.value else {
+                    return None;
+                };
+                m.insert(4, Value::Uint(second));
+                encode(&Value::Map(m)).ok()
+            });
+            let _ = tx.send(again.unwrap_or_else(|| frame.clone()));
         }
         s.out = Some(tx);
         rx
@@ -194,15 +248,28 @@ impl Views {
         let Some(Value::Uint(n)) = m.remove(&1) else {
             return None;
         };
+        let mut second = None;
         let to_client = match (m.remove(&2), m.remove(&3)) {
-            (Some(item), _) => (ITEM, item),
+            (Some(item), _) => {
+                if let Value::Bytes(b) = &item {
+                    second = counted(b);
+                }
+                (ITEM, item)
+            }
             (None, Some(name)) => (REFUSED, name),
             _ => return None,
         };
-        let bytes = encode(&Value::Map([to_client].into())).unwrap_or_default();
+        let mut bytes = encode(&Value::Map([to_client].into())).unwrap_or_default();
         let mut s = self.state();
-        let (_, tx, behind, most, whose) = s.subs.get(&n)?;
+        let (_, tx, behind, most, whose, since) = s.subs.get_mut(&n)?;
         let whose = *whose;
+        if whose == A_CAPTURE && second.is_some() {
+            *since = second;
+        }
+        if bytes.len() > *most && whose == A_CAPTURE {
+            // Let go for it, the capture would be sent it again and let go again: an empty item is its gap.
+            bytes.clear();
+        }
         if bytes.len() > *most {
             s.end(n);
             return Some(whose);
@@ -295,19 +362,26 @@ mod tests {
         let views = Views::default();
         let mut sent = views.connected();
         // Its queue is full.
-        let (full, _rx) = views.subscribe_inbox(Value::Uint(1), &[]);
-        for _ in 0..8 {
+        let (full, _rx) = views.subscribe_inbox(Value::Uint(1), &[], None);
+        for _ in 0..CAPTURED {
             assert_eq!(views.route(&item(full, 1)), None);
         }
         assert!(ended(&mut sent).is_empty(), "a queue with room is kept");
         assert_eq!(views.route(&item(full, 1)), Some(A_CAPTURE));
         assert_eq!(ended(&mut sent), [full]);
         // An item is too long for it.
-        let (long, _rx) = views.subscribe_inbox(Value::Uint(1), &[]);
-        assert_eq!(views.route(&item(long, 17 * 1024)), Some(A_CAPTURE));
+        let (long, _rx) = views.subscribe(Value::Uint(1), &[], None);
+        assert_eq!(views.route(&item(long, FRAME_MOST)), Some(A_SOCKET));
         assert_eq!(ended(&mut sent), [long]);
+        // A capture is not let go for one: an empty item tells it of the gap.
+        let (kept, mut rx) = views.subscribe_inbox(Value::Uint(1), &[], None);
+        assert_eq!(views.route(&item(kept, 17 * 1024)), None);
+        assert_eq!(rx.try_recv(), Ok(Vec::new()));
+        assert!(ended(&mut sent).is_empty());
+        views.end(kept);
+        assert_eq!(ended(&mut sent), [kept]);
         // Its reader is gone.
-        let (gone, rx) = views.subscribe_inbox(Value::Uint(1), &[]);
+        let (gone, rx) = views.subscribe_inbox(Value::Uint(1), &[], None);
         drop(rx);
         assert_eq!(views.route(&item(gone, 1)), None);
         assert_eq!(ended(&mut sent), [gone]);
@@ -317,5 +391,41 @@ mod tests {
         }
         assert!(ended(&mut sent).is_empty());
         assert_eq!(views.held(), 0);
+    }
+
+    #[test]
+    fn i9515_a_capture_asks_again_from_its_last_second_when_the_world_is_back() {
+        let views = Views::default();
+        let mut sent = views.connected();
+        let since = |frame: Vec<u8>| {
+            let Ok(Value::Map(m)) = decode(&frame).map(|d| d.value) else {
+                panic!("a frame to the world")
+            };
+            m.get(&4).cloned()
+        };
+        let (capture, _rx) = views.subscribe_inbox(Value::Uint(1), &[], None);
+        assert_eq!(since(sent.try_recv().unwrap()), None, "nothing is owed yet");
+        let counts = encode(&Value::Map(
+            [
+                (1, Value::Uint(4)),
+                (3, Value::Uint(77)),
+                (4, Value::Uint(2)),
+            ]
+            .into(),
+        ))
+        .unwrap();
+        let routed = |n: u64| {
+            let frame = [(1, Value::Uint(n)), (2, Value::Bytes(counts.clone()))];
+            views.route(&encode(&Value::Map(frame.into())).unwrap())
+        };
+        assert_eq!(routed(capture), None);
+        let mut sent = views.connected();
+        assert_eq!(since(sent.try_recv().unwrap()), Some(Value::Uint(77)));
+        views.end(capture);
+        // A socket's subscription is a live view: it is sent nothing again.
+        let (socket, _rx) = views.subscribe(Value::Uint(1), &[], None);
+        assert_eq!(routed(socket), None);
+        let mut sent = views.connected();
+        assert_eq!(since(sent.try_recv().unwrap()), None);
     }
 }

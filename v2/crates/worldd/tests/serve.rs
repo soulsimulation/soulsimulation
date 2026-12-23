@@ -25,7 +25,7 @@ use worldd::answers::{self, STATE};
 mod full_pipe;
 mod world_child;
 use full_pipe::fill;
-use world_child::SpawnWorld;
+use world_child::{SpawnWorld, ended};
 
 thread_local! {
     /// The acts that had their one progress answer (C20) on this test's thread.
@@ -139,39 +139,6 @@ impl Served {
         // SIGKILL: no flush, no goodbye.
         let _ = self.child.kill();
         let _ = self.child.wait();
-    }
-}
-
-/// How the child `pid` ended, read without reaping it (its `Drop` still waits for it): an exit code or a signal, or
-/// that it is still running. Its pipes close as it exits, so the end is looked for a little while.
-// A real process on the real clock.
-#[allow(clippy::disallowed_methods)]
-fn ended(pid: u32) -> String {
-    let until = Instant::now() + Duration::from_secs(2);
-    loop {
-        // SAFETY: `info` is a zeroed siginfo_t that waitid fills; WNOWAIT leaves the child to be reaped by its owner.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        // SAFETY: si_pid and si_status are set by waitid for a child that changed state.
-        let (who, status) = unsafe { (info.si_pid(), info.si_status()) };
-        if r == 0 && who != 0 {
-            return match info.si_code {
-                libc::CLD_EXITED => format!("exited with code {status}"),
-                libc::CLD_KILLED | libc::CLD_DUMPED => format!("was ended by signal {status}"),
-                c => format!("ended ({c}, {status})"),
-            };
-        }
-        if r != 0 || Instant::now() > until {
-            return "is still running".to_owned();
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -1098,7 +1065,12 @@ fn a_served_public_part_is_synced_in_one_wait() {
         int(&health, "part_waits"),
     );
     println!("{parts} parts, {syncs} files synced, {waits} waits");
-    assert_eq!(waits, parts, "one wait a part");
+    // Never more waits than parts. Fewer when the disk held some up: what waits for it is synced together and shares
+    // one wait (#8092, `what_waits_for_a_slow_disk_is_written_in_one_wait`).
+    assert!(
+        (1..=parts).contains(&waits),
+        "one wait a part, or one for parts that waited together: {waits} waits for {parts} parts"
+    );
     assert!(
         syncs >= parts && syncs <= 8 * parts,
         "each of a part's files synced once: {syncs} for {parts} parts"
@@ -1615,10 +1587,19 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     w.line("listening");
     until("shipping", "current", Duration::from_secs(30));
     until("archive", "current", Duration::from_secs(30));
+    // `current` says that its archive is open, not that it wrote a bundle: the last start here reads one.
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.paths().iter().any(|p| p.contains("/bundles/")) {
+        assert!(
+            Instant::now() < end,
+            "the first start writes bundles: {:?}",
+            s.paths()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
     w.kill();
-    let bundles = s.paths().iter().any(|p| p.contains("/bundles/"));
     println!(
-        "the store after the first start: {} objects, bundles {bundles}",
+        "the store after the first start: {} objects",
         s.paths().len()
     );
     let _ = std::fs::remove_file(&health);
@@ -1699,7 +1680,6 @@ fn r17_a_world_whose_store_times_out_at_start_listens_serves_and_ships_once_it_a
     w.kill();
 
     // Production's exact read: only the archive's bundle reads held, 45 s, past the reads' own patience (about 34 s).
-    assert!(bundles, "the first start wrote bundles");
     let _ = std::fs::remove_file(&health);
     s.stall_reads(usize::MAX, Duration::from_secs(6), "/bundles/");
     let begun = Instant::now();

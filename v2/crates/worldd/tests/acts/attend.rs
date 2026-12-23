@@ -1089,19 +1089,29 @@ type Lock = (
 );
 
 fn attend_in_lockstep(then: &[(i64, Vec<u8>)]) -> Lock {
+    attend_until(None, then)
+}
+
+/// [`attend_in_lockstep`], the attend's time out in tick `until` when one is given.
+fn attend_until(until: Option<i64>, then: &[(i64, Vec<u8>)]) -> Lock {
     let (world, store, initial, _) = hall("lockstep", true);
+    let asked = intent_bytes(
+        w1(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let mut asked = Intent::read(&asked).unwrap();
+    if let Some(tick) = until {
+        asked.expiry = tick * 50_000;
+    }
     let attend = std::sync::mpsc::channel();
     world
         .events
         .send(answers::Event::ArrivalAt {
             tick: 1,
-            bytes: intent_bytes(
-                w1(),
-                1,
-                "eden:attend",
-                Some(hall_lecture()),
-                seat(east_bench(), 1),
-            ),
+            bytes: encode(&asked.to_value()).unwrap(),
             reply: attend.0,
         })
         .unwrap();
@@ -1248,6 +1258,35 @@ fn e14b_a_soul_that_leaves_mid_sit_is_free() {
         0,
         "walked off: not in the audience"
     );
+}
+
+/// #9477: an attend whose time runs out as it sits down. Before the seat is the body's, the act ends by its deadline
+/// and the body stands free, not in the audience; from the tick it is seated and listening on, the act is answered as
+/// done. No body that is seated is told its act ran out of time.
+#[test]
+fn i9477_an_attend_that_has_seated_its_body_is_never_told_it_ran_out_of_time() {
+    let (done, _, seated_at, ..) = attend_in_lockstep(&[]);
+    done.expect("attended");
+    let seated_at = seated_at.expect("seated");
+    let mut ends = BTreeSet::new();
+    for off in [-12, -6, -3, -2, -1, 0, 1, 2, 3, 5, 8, 12, 20] {
+        let (attend, _, first, seated, r) = attend_until(Some(seated_at + off), &[]);
+        let there = seated == [(w1(), east_bench())];
+        println!(
+            "#9477 the attend's time out {off} ticks from its seat: {attend:?}, first seated {first:?}, seated {seated:?}, listeners {}",
+            listeners(&r, hall_lecture())
+        );
+        assert_eq!(listeners(&r, hall_lecture()), usize::from(there), "{off}");
+        match &attend {
+            Ok(_) => assert!(there, "{off}: done, so seated"),
+            Err(e) => {
+                assert_eq!(e, answers::TIMED_OUT, "{off}");
+                assert!(!there, "{off}: ended, so not seated");
+            }
+        }
+        ends.insert(attend.is_ok());
+    }
+    assert_eq!(ends.len(), 2, "both ends are seen");
 }
 
 /// A final answer, the tick a run stands at, and the bodies seated.

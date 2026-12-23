@@ -1146,6 +1146,7 @@ mod delivery_tests {
                 op: None,
                 detail: None,
                 stand: None,
+                next: None,
             }
         } else {
             Answer::Receipt {
