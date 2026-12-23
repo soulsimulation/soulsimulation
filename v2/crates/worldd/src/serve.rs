@@ -5602,6 +5602,8 @@ fn serve(args: &[String]) -> R<()> {
     )
     .map_err(|e| format!("the text store: {}", refusal(e)))?;
     let text = Arc::new(text);
+    worldd::words::tell(&text, 0);
+    let mend = worldd::words::mend(&text);
     // A removal of a person's words asked while the world runs, taken on a thread of its own (W7, `worldd::removal`).
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
@@ -5717,7 +5719,7 @@ fn serve(args: &[String]) -> R<()> {
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.trim().is_empty());
     let ships = set(directoryd::backup::URL_ENV);
     let with = directoryd::backup::With {
-        mend: Some(worldd::words::mend()),
+        mend: Some(mend),
         standing: Some(Box::new(move |s| {
             measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
