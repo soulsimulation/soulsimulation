@@ -1,12 +1,10 @@
 //! Immutable public name bytes beside the canonical records that already authorize their references; and (#3703) the
 //! public words of the text references those records hold (`{21: id}`), read from K16's store as the public reads
 //! them, so a client reads a notice's or a board's words as a viewer of the public stream does.
-use crate::record_read::RecordRead;
-use replica::encode::{Value, encode};
+use replica::encode::{Value, decode, encode};
 use replica::ids::{Id, sha256};
 use replica::sync::wire;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 pub type PublicNames = BTreeMap<[u8; 32], String>;
 pub const PUBLIC_NAMES: u64 = 26;
@@ -15,21 +13,38 @@ pub const PUBLIC_WORDS: u64 = 27;
 // The existing gateway world-link frame limit; optional metadata never enlarges that contract.
 const FRAME_MOST: usize = 16 << 20;
 
-/// Adds, beside a records answer, the name of each record of `given` that everyone sees and `names` holds.
-pub(crate) fn attach(
-    reply: &mut BTreeMap<u64, Value>,
-    given: &[Arc<RecordRead>],
-    names: &PublicNames,
-) {
-    if reply.contains_key(&wire::REFUSED) || !reply.contains_key(&wire::RECORDS) {
+pub fn attach(reply: &mut BTreeMap<u64, Value>, names: &PublicNames) {
+    if reply.contains_key(&wire::REFUSED) {
         return;
     }
+    let Some(Value::Array(records)) = reply.get(&wire::RECORDS) else {
+        return;
+    };
     let mut found = BTreeMap::new();
-    for key in given.iter().filter_map(|r| r.name) {
-        if !found.contains_key(&key)
-            && let Some(text) = names
-                .get(&key)
-                .filter(|text| sha256(text.as_bytes()) == key)
+    for raw in records {
+        let Value::Bytes(bytes) = raw else { continue };
+        let Ok(decoded) = decode(bytes) else { continue };
+        let Value::Map(record) = decoded.value else {
+            continue;
+        };
+        let Some(Value::Map(audience)) = record.get(&5) else {
+            continue;
+        };
+        if audience.get(&1) != Some(&Value::Uint(1)) {
+            continue;
+        }
+        let Some(Value::Map(fields)) = record.get(&6) else {
+            continue;
+        };
+        let Some(Value::Bytes(reference)) = fields.get(&4) else {
+            continue;
+        };
+        let Ok(key) = <[u8; 32]>::try_from(reference.as_slice()) else {
+            continue;
+        };
+        if let Some(text) = names
+            .get(&key)
+            .filter(|text| sha256(text.as_bytes()) == key)
         {
             found.insert(key, text.as_bytes().to_vec());
         }
@@ -54,21 +69,38 @@ pub(crate) fn attach(
     }
 }
 
-/// Adds, beside a records answer, the words of each text reference (`{21: id}`) in the fields of a record of `given`
-/// that everyone sees, as `read` gives them to a reader with no ids (the public): words of any other audience, and
-/// removed words, are never given. The records themselves are unchanged. A sidecar past the frame limit is left out.
-pub(crate) fn attach_words(
-    reply: &mut BTreeMap<u64, Value>,
-    given: &[Arc<RecordRead>],
-    read: &dyn Fn(Id) -> Option<Vec<u8>>,
-) {
-    if reply.contains_key(&wire::REFUSED) || !reply.contains_key(&wire::RECORDS) {
+/// Adds, beside a records answer, the words of each text reference (`{21: id}`) in the fields of a record seen by
+/// everyone, as `read` gives them to a reader with no ids (the public): words of any other audience, and removed words,
+/// are never given. The records themselves are unchanged. A sidecar past the frame limit is left out.
+pub fn attach_words(reply: &mut BTreeMap<u64, Value>, read: &dyn Fn(Id) -> Option<Vec<u8>>) {
+    if reply.contains_key(&wire::REFUSED) {
         return;
     }
+    let Some(Value::Array(records)) = reply.get(&wire::RECORDS) else {
+        return;
+    };
     let mut found = BTreeMap::new();
-    for &r in given.iter().flat_map(|r| &r.words) {
-        if let Some(words) = read(r) {
-            found.insert(r, words);
+    for raw in records {
+        let Value::Bytes(bytes) = raw else { continue };
+        let Ok(decoded) = decode(bytes) else { continue };
+        let Value::Map(record) = decoded.value else {
+            continue;
+        };
+        let Some(Value::Map(audience)) = record.get(&5) else {
+            continue;
+        };
+        if audience.get(&1) != Some(&Value::Uint(1)) {
+            continue;
+        }
+        let Some(Value::Map(fields)) = record.get(&6) else {
+            continue;
+        };
+        for v in fields.values() {
+            if let Some(r) = replica::audience::reference(v)
+                && let Some(words) = read(r)
+            {
+                found.insert(r, words);
+            }
         }
     }
     if found.is_empty() {
@@ -92,18 +124,6 @@ pub(crate) fn attach_words(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// What is read of the records `reply` gives.
-    fn given(reply: &BTreeMap<u64, Value>) -> Vec<Arc<RecordRead>> {
-        let Some(Value::Array(records)) = reply.get(&wire::RECORDS) else {
-            return Vec::new();
-        };
-        let bytes = records.iter().filter_map(|r| match r {
-            Value::Bytes(b) => Some(b),
-            _ => None,
-        });
-        bytes.map(|b| Arc::new(RecordRead::of(b))).collect()
-    }
 
     fn record(text: &str, public: bool) -> Value {
         Value::Bytes(
@@ -143,8 +163,7 @@ mod tests {
             (wire::ASK, Value::Uint(7)),
             (wire::RECORDS, records.clone()),
         ]);
-        let read = given(&reply);
-        attach(&mut reply, &read, &names);
+        attach(&mut reply, &names);
         assert_eq!(reply.get(&wire::RECORDS), Some(&records));
         assert_eq!(reply.get(&wire::ASK), Some(&Value::Uint(7)));
         assert_eq!(
@@ -158,8 +177,7 @@ mod tests {
             BTreeMap::from([(wire::IDS, Value::Array(vec![]))]),
             BTreeMap::from([(wire::REFUSED, Value::Uint(1))]),
         ] {
-            let read = given(&reply);
-            attach(&mut reply, &read, &names);
+            attach(&mut reply, &names);
             assert!(!reply.contains_key(&PUBLIC_NAMES));
         }
     }
@@ -169,20 +187,16 @@ mod tests {
         let mut reply =
             BTreeMap::from([(wire::RECORDS, Value::Array(vec![record("Plaza", true)]))]);
         let original = reply.clone();
-        let read = given(&reply);
         attach(
             &mut reply,
-            &read,
             &PublicNames::from([(sha256(b"Plaza"), "wrong".into())]),
         );
         assert_eq!(reply, original);
         let text = "x".repeat(FRAME_MOST);
         let mut reply = BTreeMap::from([(wire::RECORDS, Value::Array(vec![record(&text, true)]))]);
         let original = reply.clone();
-        let read = given(&reply);
         attach(
             &mut reply,
-            &read,
             &PublicNames::from([(sha256(text.as_bytes()), text)]),
         );
         assert_eq!(reply, original);
@@ -233,8 +247,7 @@ mod tests {
             refer(hidden, false),
         ]);
         let mut reply = BTreeMap::from([(wire::RECORDS, records.clone())]);
-        let records_read = given(&reply);
-        attach_words(&mut reply, &records_read, &read);
+        attach_words(&mut reply, &read);
         assert_eq!(
             reply.get(&wire::RECORDS),
             Some(&records),
@@ -248,7 +261,7 @@ mod tests {
             ])]))
         );
         let mut refused = BTreeMap::from([(wire::REFUSED, Value::Uint(1))]);
-        attach_words(&mut refused, &[], &read);
+        attach_words(&mut refused, &read);
         assert!(!refused.contains_key(&PUBLIC_WORDS));
     }
 }

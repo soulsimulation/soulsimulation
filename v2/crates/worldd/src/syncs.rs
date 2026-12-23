@@ -28,7 +28,6 @@ use crate::answers::Reply;
 use crate::closed::MADE_MOST;
 use crate::closed::{Closed, Redaction, Withhold, actor_of_key};
 use crate::measures;
-use crate::record_read::{Reads, RecordRead};
 use crate::views::names::{self, PublicNames};
 use replica::apply::Replica;
 use replica::effects::Part;
@@ -95,7 +94,6 @@ pub(crate) fn start(
     thread::Builder::new().name("sync".into()).spawn(move || {
         let mut unsealed = false;
         let mut withhold = Withhold::new(closed);
-        let mut reads = Reads::default();
         // Parts not yet applied (#1960), and when the copy was last sealed (none: not since start).
         let mut held: Vec<Arc<Part>> = Vec::new();
         let mut sealed_at: Option<Instant> = None;
@@ -195,8 +193,6 @@ pub(crate) fn start(
                         withhold: &withhold,
                         redaction: withhold.redaction(asker),
                         asker,
-                        reads: &mut reads,
-                        given: Vec::new(),
                     };
                     let mut a = sync::answer(&mut src, &[place], &ask, now);
                     if matches!(a.get(&wire::REFUSED), Some(Value::Text(t)) if t.as_str() == "sync-unknown-hash")
@@ -204,12 +200,9 @@ pub(crate) fn start(
                         measures::SYNCS.unknown_hash();
                     }
                     a.insert(wire::ASK, n);
-                    names::attach(&mut a, &src.given, &public_names);
+                    names::attach(&mut a, &public_names);
                     // #3703: the public words of the text references these records hold.
-                    names::attach_words(&mut a, &src.given, &|r| {
-                        public_words(&library_words, &text, r)
-                    });
-                    measures::SYNCS.reads(reads.held());
+                    names::attach_words(&mut a, &|r| public_words(&library_words, &text, r));
                     if let Ok(frame) = encode(&Value::Map(a)) {
                         let _ = reply.send(frame);
                     }
@@ -227,21 +220,6 @@ struct Withheld<'a> {
     withhold: &'a Withhold,
     redaction: Option<&'a Redaction>,
     asker: Option<Actor>,
-    reads: &'a mut Reads,
-    /// What was read of each record given with its bytes, for what goes beside it.
-    given: Vec<Arc<RecordRead>>,
-}
-
-impl Withheld<'_> {
-    /// The record `bytes`, of hash `h`, as the asker gets it now: empty where it is withheld.
-    fn give(&mut self, h: &[u8], bytes: Vec<u8>) -> Vec<u8> {
-        let read = self.reads.of(h, &bytes);
-        if (self.withhold).withholds_record(self.served.tree, self.asker, &read) {
-            return Vec::new();
-        }
-        self.given.push(read);
-        bytes
-    }
 }
 
 impl Source for Withheld<'_> {
@@ -259,12 +237,13 @@ impl Source for Withheld<'_> {
     }
 
     fn records(&mut self, hashes: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Refusal> {
+        let tree: &Tree = self.served.tree;
         hashes
             .iter()
             .map(|h| {
                 // A record rewritten for an asker is served from those made; the real one it replaces never is.
-                if let Some(b) = self.withhold.made(self.asker, h) {
-                    return Ok(self.give(h, b));
+                if let Some(b) = self.withhold.made(tree, self.asker, h) {
+                    return Ok(b);
                 }
                 if self.redaction.is_some_and(|r| r.replaced(h)) {
                     return Ok(Vec::new());
@@ -274,7 +253,11 @@ impl Source for Withheld<'_> {
                     .records(std::slice::from_ref(h))?
                     .pop()
                     .unwrap_or_default();
-                Ok(self.give(h, r))
+                Ok(if self.withhold.withholds_record(tree, self.asker, &r) {
+                    Vec::new()
+                } else {
+                    r
+                })
             })
             .collect()
     }
@@ -319,17 +302,6 @@ mod tests {
     }
 
     fn sync_as(tree: &Tree, kept: &Records, w: &mut Withhold, asker: Option<Actor>) -> sync::Copy {
-        sync_with(tree, kept, w, asker, &mut Reads::default())
-    }
-
-    /// [`sync_as`] with the thread's `reads` of records.
-    fn sync_with(
-        tree: &Tree,
-        kept: &Records,
-        w: &mut Withhold,
-        asker: Option<Actor>,
-        reads: &mut Reads,
-    ) -> sync::Copy {
         {
             let served = Served {
                 tree,
@@ -354,8 +326,6 @@ mod tests {
             withhold: w,
             redaction: w.redaction(asker),
             asker,
-            reads,
-            given: Vec::new(),
         };
         let root = tree.node(tree.root()).unwrap().id();
         let mut copy = sync::Copy::default();
@@ -499,8 +469,6 @@ mod tests {
         use replica::encode::Name;
         use replica::pose::{Frame, Pose, Quat, Support, Vec3};
         use replica::world_model::{Audience, End};
-        // #8109: the thread's one store of what was read of records, over all of it.
-        let reads = std::cell::RefCell::new(Reads::default());
         let generated = testworld::generate(1, 8).expect("the synthetic world");
         let mut im = import_eden::load(&generated.text).expect("the imported world");
         let building = im.nodes["building"];
@@ -620,8 +588,6 @@ mod tests {
                 withhold: w,
                 redaction: w.redaction(asker),
                 asker,
-                reads: &mut reads.borrow_mut(),
-                given: Vec::new(),
             };
             copy.sync(&[root], &mut src).expect("the sync finishes");
         };
@@ -677,40 +643,6 @@ mod tests {
             held.iter().find_map(of)
         };
         let rule = parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
-        // One record of a thing in the building, asked for while no kind is closed, while this one is, and again.
-        let ask = |w: &Withhold, tree: &Tree, kept: &Records, asker, h: &[u8]| {
-            let mut src = Withheld {
-                served: Served {
-                    tree,
-                    records: kept,
-                },
-                withhold: w,
-                redaction: w.redaction(asker),
-                asker,
-                reads: &mut reads.borrow_mut(),
-                given: Vec::new(),
-            };
-            let got = src.records(&[h.to_vec()]).unwrap().remove(0);
-            assert_eq!(src.given.len(), usize::from(!got.is_empty()));
-            got
-        };
-        let hash_of = |tree: &Tree, id: Id| {
-            let h = tree.node(tree.handle(id).unwrap()).unwrap().sealed();
-            h.unwrap().to_bytes()
-        };
-        let anyone = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
-        let shut = Withhold::new(Closed::of(&[(kind.clone(), rule.clone())]));
-        let ajar = Withhold::new(Closed::of(&[]));
-        let inside = hash_of(&im.tree, floor);
-        for (w, given) in [(&ajar, true), (&shut, false), (&ajar, true), (&shut, false)] {
-            let got = ask(w, &im.tree, &kept, anyone, &inside);
-            assert_eq!(
-                !got.is_empty(),
-                given,
-                "the floor of a building shut or not"
-            );
-        }
-        assert_eq!(reads.borrow().read, 1, "read once");
         let mut w = Withhold::new(Closed::of(&[(kind, rule)]));
         let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
         let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
@@ -756,20 +688,6 @@ mod tests {
         sync(&im.tree, &kept, &mut w, 1, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 1, creator, &mut full);
         look(&im.tree, &before, &full, true);
-        // The token's own record, and the open thing's as rewritten for the Soul, which lists the link to the token.
-        let own = hash_of(&im.tree, token);
-        let tied = w.redaction(soul).unwrap().hash(open).unwrap().to_bytes();
-        let both = |w: &Withhold, tree: &Tree, kept: &Records, given: bool, when: &str| {
-            for h in [&own, &tied] {
-                let read = reads.borrow().read;
-                let got = ask(w, tree, kept, soul, h);
-                assert_eq!(!got.is_empty(), given, "{when}");
-                assert!(got.is_empty() || has(&got, token));
-                assert_eq!(reads.borrow().read, read, "{when}: not read again");
-            }
-            assert!(has(&ask(w, tree, kept, creator, &own), token), "{when}");
-        };
-        both(&w, &im.tree, &kept, true, "in the open");
         // Two other syncs begin: each is told the top's hash, and asks for the rest after the token is put away.
         let begin = |tree: &Tree, kept: &Records, w: &Withhold, copy: &mut sync::Copy| {
             let mut src = Withheld {
@@ -780,8 +698,6 @@ mod tests {
                 withhold: w,
                 redaction: w.redaction(soul),
                 asker: soul,
-                reads: &mut reads.borrow_mut(),
-                given: Vec::new(),
             };
             let top = src.hashes(&[root]).unwrap();
             let top = top.into_iter().map(|h| h.map(Hash::to_bytes)).collect();
@@ -797,8 +713,6 @@ mod tests {
                     withhold: w,
                     redaction: w.redaction(soul),
                     asker: soul,
-                    reads: &mut reads.borrow_mut(),
-                    given: Vec::new(),
                 };
                 loop {
                     let asked = copy.ask(&mut half, usize::MAX);
@@ -826,14 +740,12 @@ mod tests {
         ));
         let part = apply(&mut im.tree, &mut kept, hide);
         w.applied(&im.tree, &part);
-        both(&w, &im.tree, &kept, false, "just put away");
         // The first goes on before the Soul's redaction is made again: the record it asks for is one of its current
         // redaction, older than the tree. The second goes on after, and asks for a past one.
         finish(&im.tree, &kept, &w, &mut cut, half);
         sync(&im.tree, &kept, &mut w, 2, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 2, creator, &mut full);
         look(&im.tree, &before, &full, false);
-        both(&w, &im.tree, &kept, false, "inside");
         finish(&im.tree, &kept, &w, &mut late, last);
         let mut after = sync::Copy::default();
         sync(&im.tree, &kept, &mut w, 2, soul, &mut cut);
@@ -846,7 +758,6 @@ mod tests {
 
         let part = apply(&mut im.tree, &mut kept, carried(8, ground).to_vec());
         w.applied(&im.tree, &part);
-        both(&w, &im.tree, &kept, true, "taken out again");
         for (asker, copy) in [
             (soul, &mut before),
             (soul, &mut cut),
@@ -906,9 +817,8 @@ mod tests {
             ),
         ])))
         .unwrap();
-        let given = [Arc::new(RecordRead::of(&record))];
         let mut a = BTreeMap::from([(wire::RECORDS, Value::Array(vec![Value::Bytes(record)]))]);
-        names::attach_words(&mut a, &given, &|r| public_words(&library, &text, r));
+        names::attach_words(&mut a, &|r| public_words(&library, &text, r));
         let Some(Value::Array(pairs)) = a.get(&names::PUBLIC_WORDS) else {
             panic!("public words beside the record: {a:?}")
         };
@@ -928,98 +838,6 @@ mod tests {
                 (title, b"How the Library Began".to_vec()),
                 (said, b"a Soul's sign".to_vec())
             ])
-        );
-    }
-
-    /// Whom a record was withheld from, and what went beside it, as each was read from its bytes before #8109.
-    fn as_before(
-        w: &Withhold,
-        tree: &Tree,
-        asker: Option<Actor>,
-        record: &[u8],
-    ) -> (bool, Option<[u8; 32]>, Vec<Id>) {
-        let value = decode(record).map(|d| d.value);
-        let (id, chunk, ties) = match &value {
-            Ok(Value::Map(m)) => {
-                let mut ties = m.get(&9).map(crate::closed::ends_of).unwrap_or_default();
-                if let Some(fields) = m.get(&6) {
-                    replica::unnamed::ids(fields, &mut |id| ties.push(id));
-                }
-                (
-                    m.get(&1).and_then(|v| replica::effects::read_id(v).ok()),
-                    !m.contains_key(&1) && m.contains_key(&10),
-                    ties,
-                )
-            }
-            _ => (None, false, Vec::new()),
-        };
-        let withheld = match id {
-            None => !chunk,
-            Some(id) if tree.handle(id).is_none() => true,
-            Some(id) => {
-                w.withheld(tree, asker, id) || ties.into_iter().any(|e| w.withheld(tree, asker, e))
-            }
-        };
-        let Ok(Value::Map(m)) = value else {
-            return (withheld, None, Vec::new());
-        };
-        let Some(Value::Map(audience)) = m.get(&5) else {
-            return (withheld, None, Vec::new());
-        };
-        let Some(Value::Map(fields)) = m.get(&6) else {
-            return (withheld, None, Vec::new());
-        };
-        if audience.get(&1) != Some(&Value::Uint(1)) {
-            return (withheld, None, Vec::new());
-        }
-        let name = match fields.get(&4) {
-            Some(Value::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice()).ok(),
-            _ => None,
-        };
-        let words = fields.values().filter_map(replica::audience::reference);
-        (withheld, name, words.collect())
-    }
-
-    /// #8109: a record is read from its bytes once, whoever asks and however often, and what is read says of every
-    /// record of a world, for every asker, what three readings of it said.
-    #[test]
-    fn a_record_is_read_once_and_says_what_three_readings_said() {
-        let (tree, kept, mut w, _) = world_of(400, true);
-        let soul = |n| Some(Actor::Soul(Id::new(Scope([9; 16]), n).unwrap()));
-        let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
-        let mut reads = Reads::default();
-        let full = sync_with(&tree, &kept, &mut w, creator, &mut reads);
-        let all = full.reach().unwrap();
-        assert!(all.len() > 400);
-        assert_eq!(reads.read, all.len(), "each record once");
-        for asker in [creator, creator, Some(Actor::World)] {
-            sync_with(&tree, &kept, &mut w, asker, &mut reads);
-        }
-        assert_eq!(reads.read, all.len(), "and never again");
-        // A Soul's copy has the records rewritten for it besides.
-        sync_with(&tree, &kept, &mut w, soul(1), &mut reads);
-        let made = reads.read - all.len();
-        assert!((1..20).contains(&made), "{made} rewritten");
-        sync_with(&tree, &kept, &mut w, soul(3), &mut reads);
-        sync_with(&tree, &kept, &mut w, None, &mut reads);
-        assert!(reads.read <= all.len() + 2 * made, "alike for both");
-
-        let (mut withheld, mut named) = (0, 0);
-        let odd: [&[u8]; 3] = [b"", b"\xff", &[0xa0]];
-        let records = all.iter().map(|h| full.record(h).unwrap()).chain(odd);
-        for record in records {
-            let read = RecordRead::of(record);
-            for asker in [None, creator, Some(Actor::World), soul(1)] {
-                let (kept_from, name, words) = as_before(&w, &tree, asker, record);
-                assert_eq!(w.withholds_record(&tree, asker, &read), kept_from);
-                assert_eq!((read.name, &read.words), (name, &words));
-                withheld += usize::from(kept_from);
-                named += usize::from(name.is_some());
-            }
-        }
-        assert!(
-            withheld > 12 && named > 0,
-            "{withheld} withheld, {named} named"
         );
     }
 }

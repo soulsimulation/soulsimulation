@@ -32,7 +32,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod named;
 
-use crate::record_read::RecordRead;
 use replica::effects::{Actor, Body, Change, Part, TransferRec, read_id};
 use replica::encode::{Value, decode, encode};
 use replica::ids::{Hash, Id, Purpose};
@@ -487,28 +486,43 @@ impl Withhold {
         !in_audience(&Seen(&self.closed, tree), container, rule, soul)
     }
 
-    /// Whether the record's node is withheld from `asker`: closed, never open, on a doubt, so a record that does not
-    /// read, or one of a node no longer in the tree (a past place), is withheld too.
+    /// Whether the record's node (its field 1) is withheld from `asker`: closed, never open, on a doubt, so a record
+    /// that does not read, or one of a node no longer in the tree (a past place), is withheld too.
     pub(crate) fn withholds_record(
         &self,
         tree: &Tree,
         asker: Option<Actor>,
-        record: &RecordRead,
+        record: &[u8],
     ) -> bool {
         if self.closed.is_empty() {
             return false;
         }
-        match record.id {
+        let (id, chunk, ties) = match decode(record).map(|d| d.value) {
+            Ok(Value::Map(m)) => {
+                // What its links end at, and what its fields name.
+                let mut ties = m.get(&9).map(ends_of).unwrap_or_default();
+                if let Some(fields) = m.get(&6) {
+                    replica::unnamed::ids(fields, &mut |id| ties.push(id));
+                }
+                (
+                    m.get(&1).and_then(|v| read_id(v).ok()),
+                    !m.contains_key(&1) && m.contains_key(&10),
+                    ties,
+                )
+            }
+            _ => (None, false, Vec::new()),
+        };
+        match id {
             // A chunk of a node's children (#6675, `tree::CHUNK`) holds only their hashes: each child is withheld or
             // not when it is asked for, and a closed container's chunks are rewritten for an asker it withholds from
             // (`rewritten`), the real ones never served to it.
-            None => !record.chunk,
+            None => !chunk,
             Some(id) if tree.handle(id).is_none() => true,
             // One made before a thing it lists a link to was hidden, asked for since by its hash (#9213), or before
             // one a field of it names was (#9226).
             Some(id) => {
                 self.withheld(tree, asker, id)
-                    || record.ties.iter().any(|e| self.withheld(tree, asker, *e))
+                    || ties.into_iter().any(|e| self.withheld(tree, asker, e))
             }
         }
     }
@@ -671,14 +685,18 @@ impl Withhold {
     }
 
     /// A record made for `asker`, by its hash: from its current redaction, which is never let go while current, else
-    /// from the past ones kept. The caller asks [`Withhold::withholds_record`] of it, as of a real one: `asker` may not
-    /// see it now (it lists a link to a thing hidden since, #9213), for its current redaction too can be older than the
-    /// tree, between a sync's hashes and the next.
-    pub(crate) fn made(&self, asker: Option<Actor>, hash: &[u8]) -> Option<Vec<u8>> {
-        self.redaction(asker)
+    /// from the past ones kept. One that `asker` may not see now (it lists a link to a thing hidden since, #9213) is
+    /// answered empty, as a real one is: its current redaction too can be older than the tree, between a sync's hashes
+    /// and the next.
+    pub(crate) fn made(&self, tree: &Tree, asker: Option<Actor>, hash: &[u8]) -> Option<Vec<u8>> {
+        let past = self
+            .redaction(asker)
             .and_then(|r| r.records.get(hash))
-            .or_else(|| self.made.get(hash))
-            .cloned()
+            .or_else(|| self.made.get(hash))?;
+        if self.withholds_record(tree, asker, past) {
+            return Some(Vec::new());
+        }
+        Some(past.clone())
     }
 
     /// Fills the store of past records with `n` records no asker needs (tests).
@@ -798,7 +816,7 @@ fn hashed(m: BTreeMap<u64, Value>) -> Option<(Hash, Vec<u8>)> {
 }
 
 /// The ends of every link in a record's list of links (field 9: `[link, {2: [end, end], ..}]` each).
-pub(crate) fn ends_of(links: &Value) -> Vec<Id> {
+fn ends_of(links: &Value) -> Vec<Id> {
     let Value::Array(links) = links else {
         return Vec::new();
     };
