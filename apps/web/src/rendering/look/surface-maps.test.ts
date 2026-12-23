@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { mapsFor, type SubjectMaps } from './groups/surface.ts';
-import { lookPatches } from './registry.ts';
+import { lookFrames, lookPatches, type LookFrameContext } from './registry.ts';
 import { resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
@@ -24,5 +24,7 @@ test('never on phones, and on no material while the record names no subject', ()
   const patch = lookPatches().find((p) => p.id === 'surface-maps')!, m = head('kalama'), named = { surface: { maps } }, asks = (tier: 'full' | 'phone', ...layers: Parameters<typeof resolveLook>[1][]) => patch.applies(m.material as THREE.Material, m, resolveLook(tier, ...layers), tier);
   assert.deepEqual([asks('full', named), asks('phone', named), asks('full')], [true, false, false]);
   for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual(resolveLook('phone', world).surface.maps, [], `${id}: phones keep the usual sizes`);
+  const start = lookFrames().find((f) => f.id === 'surface-maps')!.start!, holds = (tier: 'full' | 'phone', ...layers: Parameters<typeof resolveLook>[1][]) => { const undo = start({ record: resolveLook(tier, ...layers), tier } as LookFrameContext); if (undo) undo(); return !!undo; };
+  assert.deepEqual([holds('full', named), holds('phone', named), holds('full')], [true, false, false], 'files are kept for nobody else');
   assert.equal(patch.patch, undefined); assert.equal(patch.uniforms, undefined, 'no shader text and no sampler');
 });

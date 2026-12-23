@@ -143,18 +143,13 @@ const resizeInWorker = (bmp: ImageBitmap, rw: number, rh: number) => inWorker({ 
 /** Largest side in pixels by material slot ({ map: 2048, roughnessMap: 2048 }); a slot not named keeps what it has. */
 export type MapSizes = Readonly<Partial<Record<'map' | 'emissiveMap' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'aoMap' | 'bumpMap' | 'alphaMap', number>>>;
 type Maps = Record<string, THREE.Texture | null>;
-/** The file a shrunk texture came from, to decode it again from. A loaded asset's file stays in memory anyway
- *  (gltf-assets.ts keeps the parsed GLTF); a floating head's would not, so it is held until something may ask for it, and
- *  for good only once something has (`asked`). */
+/** The file a shrunk texture came from, to decode it again from. Held only while a view asks for larger maps; else the
+ *  page keeps no file alive for this, and a texture whose file is gone keeps its usual size. */
 const files = new WeakMap<THREE.Texture, { file: WeakRef<GLTF>; held: GLTF | null }>();
-const HOLD_MS = 120_000;
-let asked = false;
-function remember(t: THREE.Texture, g: GLTF) {
-  const entry: { file: WeakRef<GLTF>; held: GLTF | null } = { file: new WeakRef(g), held: g }; files.set(t, entry);
-  if (!asked) (setTimeout(() => { if (!asked) entry.held = null; }, HOLD_MS) as { unref?: () => void }).unref?.();
-}
-/** Someone here raises maps: from now on the files of shrunk textures are kept. */
-export function keepMapFiles() { asked = true; }
+let asking = 0;
+const remember = (t: THREE.Texture, g: GLTF) => { files.set(t, { file: new WeakRef(g), held: asking ? g : null }); };
+/** This view gives subjects larger maps: until the undo, files are kept with the textures shrunk from them. */
+export function keepMapFiles(): () => void { let mine = true; asking++; return () => { if (mine) { mine = false; asking--; } }; }
 /** The picture a texture was made from, as its file holds it. */
 async function pictureOf(t: THREE.Texture, g: GLTF): Promise<Blob | null> {
   const { json, associations } = g.parser, index = associations.get(t)?.textures, def = index === undefined ? null : json.textures?.[index];

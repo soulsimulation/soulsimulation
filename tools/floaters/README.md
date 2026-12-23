@@ -68,8 +68,9 @@ with no network, archive or browser. CI's `floaters` job runs it on every change
   channel only; the other pictures and the geometry keep their bytes. The page draws every map at 1024 px (colour) or
   512 px (the rest), which hides some of the noise; a world's look can raise that for the subjects and maps it names
   (`surface.maps`, `apps/web/src/rendering/look/groups/surface.ts`). Colour and normals gain from it; a low-passed
-  roughness map does not, and one that is not low-passed gets worse. The files in the manifest today have not: `--roughness 0` rebuilds them as they are. A re-imported file has a
-  new hash, which the released body presets pin (`v2/tools/import-body/presets.ts`).
+  roughness map does not, and one that is not low-passed gets worse. The files in the manifest today have not been
+  through this step: `--roughness 0` rebuilds them as they are. A re-imported file has a new hash, which the released
+  body presets pin (`v2/tools/import-body/presets.ts`).
 - Defaults: radius 0.35 m, hover 1.45 m (head centre; face to face with a standing person).
 
 ## Limitations
