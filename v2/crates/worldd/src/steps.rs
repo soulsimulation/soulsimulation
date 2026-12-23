@@ -5029,6 +5029,49 @@ pub(super) struct Bracing {
     places: BTreeSet<u64>,
 }
 
+impl Bracing {
+    /// The build as it is at `now`: the `places` it can fill to let the leaves go, if it can; whether a crew has a part
+    /// `in_hand`; how many places are `filled`. Its minute starts again with each step on, and never ends on a part's
+    /// way in, however long that is.
+    fn read(&mut self, places: Option<BTreeSet<u64>>, in_hand: bool, filled: usize, now: Micros) {
+        if in_hand || filled != self.filled || (places.is_some() && !self.enough) {
+            self.since = now;
+        }
+        (self.filled, self.enough) = (filled, places.is_some());
+        let goes_on = now - self.since <= BRACING_MOST;
+        self.places = places.filter(|_| goes_on).unwrap_or_default();
+    }
+}
+
+/// #9983: a build goes on for a holder's leave as long as it gets on: for a minute with nothing in anybody's hands and
+/// nothing brought in, and never less than a part takes on its way.
+#[cfg(test)]
+#[test]
+fn i9983_the_minute_starts_again_with_each_step_on_and_never_ends_on_a_parts_way() {
+    let s = |n: i64| n * 1_000_000;
+    let mut b = Bracing {
+        since: 0,
+        filled: 2,
+        enough: false,
+        places: BTreeSet::new(),
+    };
+    let mut goes_on = |at: i64, can: bool, in_hand: bool, filled: usize| {
+        b.read(can.then(|| BTreeSet::from([3])), in_hand, filled, s(at));
+        !b.places.is_empty()
+    };
+    assert!(goes_on(0, true, false, 2));
+    assert!(goes_on(60, true, false, 2));
+    assert!(!goes_on(61, true, false, 2), "a minute with nothing done");
+    assert!(goes_on(62, true, true, 2), "a part is taken up");
+    assert!(goes_on(300, true, true, 2), "and is long on its way");
+    assert!(goes_on(360, true, false, 2), "a minute from when it was last held");
+    assert!(!goes_on(361, true, false, 2));
+    assert!(goes_on(362, true, false, 3), "a part in its place");
+    assert!(!goes_on(500, false, false, 3), "too few to brace it");
+    assert!(goes_on(501, true, false, 3), "another joined");
+    assert!(!goes_on(562, true, false, 3));
+}
+
 impl Engine {
     /// A current construction scope, distinct from the ordinary crew that owns the grips.
     fn scope(&self, tree: &Tree, parent: Id) -> Option<(Id, &[Member])> {
@@ -5101,16 +5144,10 @@ impl Engine {
         let b = self.bracing.entry(parent).or_insert(Bracing {
             since: now,
             filled,
-            enough: places.is_some(),
+            enough: false,
             places: BTreeSet::new(),
         });
-        if in_hand || filled != b.filled || (places.is_some() && !b.enough) {
-            b.since = now;
-        }
-        (b.filled, b.enough) = (filled, places.is_some());
-        b.places = places
-            .filter(|_| now - b.since <= BRACING_MOST)
-            .unwrap_or_default();
+        b.read(places, in_hand, filled, now);
     }
 
     /// The places whose parts brace what those hold who are leaving build `parent`, when it can bring them

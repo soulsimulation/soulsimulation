@@ -12,6 +12,8 @@ use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::Load;
 use worldd::assembly::in_slot;
 
+mod leave_braces;
+
 /// A thing nobody carries stands beside the way of the carrier who walks the part in. The feed finds no ground for that
 /// walk and the put is refused as out of reach, the feed's own refusal inside its words: its name and words are as
 /// they were, and it states that it was tested against what is at rest, which thing, and no body. The reason is on the
