@@ -82,8 +82,9 @@ fix.**
 | `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
 | `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
+| `words` | gateway set files of kept words aside at its start (`<name>.json.unread` in the world's `inbox` folder, #9923), awake or asleep: the message says how many Souls' words that is, and comes again when there are twice as many. Or that folder is there and cannot be opened: then the gateway does not start either (`service down`), and this says why. Over when a look finds none: taken back, or gone with its words, which the message cannot tell |
 
-When half of a machine's worlds or more (two at least) say one of these four at once, it is one message for the machine
+When half of a machine's worlds or more (two at least) say one of the four before it at once, it is one message for the machine
 (`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
 look has seen the good state itself: `current`, and for a lost setting any state but `off`. A world that stops, starts
 again or cannot tell yet stays in trouble until then. A machine's message ends with the worlds that are awake: one that
@@ -100,6 +101,11 @@ has the refusal (`archive.fault`): mend its cause first, then restart the world;
 kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
 machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
 each then ships everything it has.
+
+**What to do for `words`:** the gateway's journal names each file. When it is every Soul of a world, or the folder cannot be opened, look at the folder's
+owner and rights first (`ls -ln`: the files belong to the user the gateway runs as, mode 600), and at whether an older
+build was put back. Put that right and restart that world's gateway: it takes back what it can read. Do it the same day.
+Never open one or copy it elsewhere; it holds words said to one Soul.
 
 **A step for the owner alone, and only when the bucket was taken away on purpose:** let the watcher forget what it knew.
 Between two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next
@@ -149,10 +155,26 @@ wake). A stopped world's gateway, a disabled unit and a unit systemd does not kn
 | `service restarting` | a unit's restart counter (`NRestarts`) rose by 3 or more since the last run (an event, said once). A release restarts the directory and the origin once each, under the bar; a counter that falls (a unit stopped and started by hand) is learned, not told | the same: its journal says why it keeps ending |
 | `disk` | free bytes under 10 % of the total on all three looks (`--disk-pct` on the watcher; a state) | find what grew (`du -xh -d1 /var/lib/souls`); archive a world or clear old run outputs. A world that cannot write ends `disk-failed (exited 87)` |
 | `full` | no room for one more world by the directory's own rule (#5491): the slice's anon × 5/4 + a new world (1 GiB, `--new-world-gb`) × 5/4 + a reserve (2 GiB, `--reserve-gb`) over its memory cap, or its tasks + 45 over its task cap (a state) | on every machine: new worlds are being refused with "Every machine is full", and the message says to add a machine; on one machine while another has room: new worlds go to the next one. Add a machine, or archive a world nobody uses, or follow the scaling plan ([world-restarting.md](world-restarting.md)) |
+| `routes` | the table every world is reached by (`--routes`) cannot be read, or has rows no reader can use, on all three looks (a state). While it cannot be read the site goes on with the last table it read and no world can be made, archived or restored; a bad row costs its own world only. A program started meanwhile has no table and answers 503 | [mend the table](#the-routes-table) |
+| `routes lock` | a writer's lock on that table is three minutes old (a state). A writer holds it for a moment, and the next one takes over from one that surely died, so this one could not be told from a living writer | [look whose it is](#the-routes-table) |
 
 A message is a reason to look, never to restart: the watcher restarts nothing, and a restart by hand hides the cause.
 `-f mode=facts` prints each service's row, the disk's free share, the tasks and `room for N more worlds`; a gateway is
 named by its world's public name.
+
+### The routes table
+
+`worlds.json` in the routes folder is written by the placing, archiving and switching commands only
+(`v2/tools/ops/proxy/route-config.mjs`), by rename, and `worlds.json.before` beside it is the table as it was before the
+last change.
+
+- **The table is damaged or gone.** Compare the two files. Where only the last change is missing from `.before`, copy
+  it (`cp -p`) to `worlds.json.mended`, put that change in, and `mv` it over `worlds.json`: a reader never sees half a file. An
+  archived world's row must say `"archived": true`. The programs read it again by themselves; restart nothing.
+- **A row is bad.** Mend that row the same way. The writers refuse to publish beside it, so it is never dropped.
+- **The lock is old.** `readlink worlds.json.lock` names its owner: `pid`, and since when. A folder in its place was
+  left by a build from before the lock had an owner. Only when no placing, archiving or switching runs
+  (`systemctl list-units 'souls-place*'`, and nobody has such a command open) remove the lock, and nothing else.
 
 ## Unplanned restarts
 
