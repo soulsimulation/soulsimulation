@@ -1,0 +1,54 @@
+name: trial restart walk
+on:
+  push:
+    branches: [trial/restart-walk]
+permissions:
+  contents: read
+jobs:
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [6ce83a3b03a39ed534b3b54a96908c275510e5bf, v0.197]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: trial, sparse-checkout: v2/crates/worldd/tests }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ matrix.ref }}", path: at }
+      - name: Install the pinned Rust toolchain
+        working-directory: at/v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - name: The walk, three times
+        working-directory: at/v2
+        env: { REF: "${{ matrix.ref }}" }
+        run: |
+          set -uo pipefail
+          t=crates/worldd/tests/landing_stranger.rs
+          cat ../../trial/v2/crates/worldd/tests/landing_stranger/walk_while_held.rs.in >> $t
+          cargo test --locked -p worldd --test landing_stranger --no-run || exit 1
+          arm() { # <name> <0: must pass, 1: must fail>
+            local i rc bad=0
+            for i in 1 2 3; do
+              timeout 600 cargo test --locked -p worldd --test landing_stranger a_walk_while_a_restart_holds -- --nocapture > "$RUNNER_TEMP/$1-$i.txt" 2>&1; rc=$?
+              echo "== $1 $i: exit $rc"
+              grep -E "^SEEN|not set down|panicked|no-clear|stays held|stays where|^test |test result" "$RUNNER_TEMP/$1-$i.txt" | cut -c1-600
+              [ $((rc != 0)) = "$2" ] || bad=1
+            done
+            [ $bad = 0 ] && echo "ARM $1: as expected" || { echo "ARM $1: NOT as expected"; all=1; }
+          }
+          all=0
+          if [ "$REF" = v0.197 ]; then arm earlier 1; else
+            arm main 0
+            n=$(grep -c 'if let Some(why) = self.restart_holds(a) {' crates/worldd/src/engine.rs); [ "$n" = 1 ] || exit 1
+            sed -i 's/if let Some(why) = self.restart_holds(a) {/if let Some(why) = self.restart_holds(a).filter(|_| false) {/' crates/worldd/src/engine.rs
+            cargo test --locked -p worldd --test landing_stranger --no-run || exit 1
+            arm main-without-the-guard 1
+          fi
+          exit $all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "walk-${{ matrix.ref }}", path: "${{ runner.temp }}/*.txt", if-no-files-found: warn, retention-days: 14 }

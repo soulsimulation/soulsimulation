@@ -1,0 +1,49 @@
+
+/// The front of a crew whose load a restart still holds, a stranger under it, is told to walk on. Whatever the walk is
+/// answered, the load is not lost: once the stranger has stepped clear it lies on the ground, unasked, and the same
+/// crew can take it up again.
+#[test]
+fn a_walk_while_a_restart_holds_the_load_never_loses_it() {
+    let mut c = Case::under_load("walk-while-held");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    assert!(under(c.at(2), center), "the stranger stands under the load");
+    c.restart();
+    std::thread::sleep(Duration::from_secs(3));
+    let held = where_is(&c.w, c.nodes["crate"]);
+    println!("SEEN after the restart: {held:?}");
+    assert_eq!(held.0, Some(crew), "held over the stranger");
+    let front = c.at(0);
+    let got = c.aim(0, Vec3::new(front.x + 2 * M, 0, front.z));
+    println!("SEEN the walk's answer: {got:?}");
+    std::thread::sleep(Duration::from_secs(3));
+    println!(
+        "SEEN after the walk: load {:?}, crew's node {:?}, front {:?} (from {front:?}), back {:?}",
+        where_is(&c.w, c.nodes["crate"]),
+        where_is(&c.w, crew),
+        c.at(0),
+        c.at(1)
+    );
+    let got = c.aim(2, Vec3::new(center.x, 0, center.z - 4 * M));
+    println!("SEEN the stranger walks out: {got:?}, at {:?}", c.at(2));
+    let end = Instant::now() + Duration::from_secs(30);
+    let down = loop {
+        let at = where_is(&c.w, c.nodes["crate"]);
+        if at.0 == Some(c.w.ground) {
+            break true;
+        }
+        if Instant::now() > end {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    println!("SEEN down by itself: {down}, {:?}", where_is(&c.w, c.nodes["crate"]));
+    if !down {
+        let got = c.set_down(crew);
+        println!("SEEN asked to set it down: {got:?}, {:?}", where_is(&c.w, c.nodes["crate"]));
+    }
+    assert!(down, "the load came down once nobody was under it");
+}
