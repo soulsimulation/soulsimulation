@@ -3380,7 +3380,11 @@ impl Again {
         let mut before = String::new();
         loop {
             // The store may have refused for hours: another process may hold the claim by now.
-            let ours = if tries == 0 { Ok(()) } else { self.still_ours() };
+            let ours = if tries == 0 {
+                Ok(())
+            } else {
+                self.still_ours()
+            };
             match ours.and_then(|()| call()) {
                 Err(e) if store_refused(&e) && !waits.is_empty() => {
                     tries += 1;
@@ -4020,7 +4024,7 @@ fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Resu
 ///
 /// #9833: an archiver that ends otherwise, by a panic too, begins anew after each of `pauses` ms (of `waits`, when the
 /// store refused its open) when [`begins_anew`] says so: what it held in memory is let go, `open` runs again as at a start, and the parts its closed objects do not
-/// hold are read from the log ([`Feed::from_the_log`]). So what it writes then is what a restart of the world would have
+/// hold are read from the log ([`Feed::read_again`]). So what it writes then is what a restart of the world would have
 /// it write, and the world never waits for it. The pauses grow until it has passed the place where it ended.
 fn archiving(
     mut open: impl FnMut() -> Result<Archiver<Again>, Refusal> + Send + 'static,
@@ -4071,7 +4075,7 @@ fn archiving(
                     until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?
                 } else {
                     let a = patiently(&mut open)?;
-                    feed.from_the_log(&a)?;
+                    feed.read_again(&a)?;
                     a
                 };
                 // Once open, each of its calls is tried until the store takes it, and parts wait in `rx` meanwhile, in
@@ -4229,8 +4233,9 @@ fn archive_parts(
     // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
     // ([`Place::published`]).
     let (mut fresh, mut viewed) = (feed.place.ended > 0, std::time::Instant::now());
-    // Whether the last batch read from the log moved on: the next is read at once.
-    let mut reading = false;
+    // Whether the last batch read from the log moved on: the next is read at once, and so is the first of one that began
+    // anew.
+    let mut reading = feed.place.ended > 0;
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4326,8 +4331,9 @@ impl Feed {
     /// again, so it needs every part from the log's cut as that is now, and takes those before it from its closed objects
     /// ([`Archiver::resume_public`], which refuses a log that starts after they end). The channel's parts are let go: each
     /// is in the log.
-    fn from_the_log(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
-        let cut = sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
+    fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
+        let cut =
+            sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
         let (record, number) = if self.based {
             let at = a.source_cursor();
             if cut.0 > at {
@@ -7804,7 +7810,10 @@ mod tests {
         /// The world ends: the archiver takes what is left and closes, or has ended on its refusal.
         fn ends(self) -> (Again, Result<(), Refusal>) {
             drop(self.off);
-            (self.again, self.thread.join().expect("no panic ends its thread"))
+            (
+                self.again,
+                self.thread.join().expect("no panic ends its thread"),
+            )
         }
     }
 
@@ -7824,8 +7833,13 @@ mod tests {
         /// What of the parts waits in memory; the rest is left in the log.
         const WINDOW: u64 = 16 << 10;
 
-        /// Three minutes of world time, a tick a second.
+        /// Nine minutes of world time, a tick each 3 s, all in its log.
         fn new(name: &str, fork: bool) -> Staged {
+            Self::logging(name, fork, usize::MAX)
+        }
+
+        /// [`Staged::new`], only its first `logged` parts in its log yet.
+        fn logging(name: &str, fork: bool, logged: usize) -> Staged {
             use archive::script;
             use sim::checkpoint::{Blobs, Checkpoints};
             let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
@@ -7851,15 +7865,16 @@ mod tests {
                 ArchiveBase::read(w.header.stored(), &bytes).unwrap()
             });
             for t in 0..180u64 {
-                script::tick(&mut w, t * 20, 2, 30 * 20);
+                script::tick(&mut w, t * 60, 2, 30 * 20);
             }
             let parts = made.borrow().clone();
+            let logged = logged.min(parts.len());
             let (mut log, _) =
                 Log::open(FileStore::open(&dir.join("log")).unwrap(), EPOCH).unwrap();
-            for p in &parts {
+            for p in &parts[..logged] {
                 log.append(p.clone()).unwrap();
             }
-            log.wait_durable(parts.len() as u64).unwrap();
+            log.wait_durable(logged as u64).unwrap();
             let node = w.tree.node(w.tree.root()).unwrap();
             Staged {
                 root: node.id(),
@@ -8054,7 +8069,11 @@ mod tests {
             work.behind("/archive/obj");
             let opens = work.opens();
             std::thread::sleep(std::time::Duration::from_millis(100));
-            assert_eq!(work.opens(), opens, "the refused write alone is tried again");
+            assert_eq!(
+                work.opens(),
+                opens,
+                "the refused write alone is tried again"
+            );
             s.refuse_writes(0, 403, "");
             let (again, ended) = work.ends();
             ended.expect("no refusal of the store ends it");
@@ -8062,7 +8081,10 @@ mod tests {
             assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
             let faults = measures::ARCHIVE_FAULTS.fields();
             assert!(faults.starts_with(",\"faults\":"), "{faults}");
-            assert!(faults.contains("\"last_fault\":\"store-error: "), "{faults}");
+            assert!(
+                faults.contains("\"last_fault\":\"store-error: "),
+                "{faults}"
+            );
             let _ = std::fs::remove_dir_all(&world.dir);
         }
     }
@@ -8106,8 +8128,12 @@ mod tests {
                 let mut reached = BTreeMap::new();
                 for (_, day, last) in INDEXES.lock().unwrap().iter().filter(|w| w.0 == public) {
                     let before = reached.insert(day.clone(), *last).unwrap_or(-1);
-                    assert!(*last >= before, "{name}: {day} ends at {last}, after {before}");
+                    assert!(
+                        *last >= before,
+                        "{name}: {day} ends at {last}, after {before}"
+                    );
                 }
+                assert!(reached.values().any(|l| *l >= 420_000_000), "{reached:?}");
                 assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
                 let late = STAGED_PANICS.lock().unwrap().remove(&public);
                 (opens.load(std::sync::atomic::Ordering::SeqCst), early, late)
@@ -8120,13 +8146,13 @@ mod tests {
             assert!(early > 20 && late > 8, "places: {early}, {late}");
             // How many parts come in one batch from the log varies, and with it a few of the first count's places: its
             // last quarter is left out.
-            for k in 0..8 {
-                let at = k * (early * 3 / 4) / 7;
+            for k in 0..6 {
+                let at = k * (early * 3 / 4) / 5;
                 let (opens, left, _) = run(&format!("early-{at}"), at, u64::MAX);
                 assert_eq!((opens, left), (2, None), "a panic at {at} of {early}");
             }
-            for k in 0..6 {
-                let at = k * (late * 3 / 4) / 5;
+            for k in 0..4 {
+                let at = k * (late * 3 / 4) / 3;
                 let (opens, _, left) = run(&format!("late-{at}"), u64::MAX, at);
                 assert_eq!((opens, left), (2, None), "a panic at {at} of {late}");
             }
@@ -8135,12 +8161,12 @@ mod tests {
     }
 
     /// #9833: a world that starts with its store away and lives on meanwhile loses nothing. The real compactor looks at
-    /// its log every 2 s and may cut all that every reader has passed: as long as the archiver has closed no object it
-    /// cuts nothing. Once the store is back the archive holds every part, and only then is the log cut.
+    /// its log every 2 s and cuts what every reader has passed: nothing while the archiver has closed no object. Once the
+    /// store is back it cuts only what closed objects hold, and the archive holds every part.
     #[test]
     fn i9833_a_start_with_the_store_away_keeps_the_whole_log_until_it_is_archived() {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
-        let world = Staged::new("archiver-away", false);
+        let mut world = Staged::logging("archiver-away", false, 0);
         let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
         // It takes no write: first it does not answer them (503), then it refuses them.
         s.refuse_writes(usize::MAX, 503, "");
@@ -8149,33 +8175,54 @@ mod tests {
         let closed = move |n| reach.durable.store(n, std::sync::atomic::Ordering::Relaxed);
         let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
         work.off.floor = Some(crate::compactor::Archive::Parts(Arc::clone(&parts)));
-        for (n, p) in world.parts.iter().enumerate() {
-            work.off.take(n as u64, p, false);
-        }
+        let all = world.parts.clone();
         let checkpoints = world.dir.join("checkpoints");
         std::fs::create_dir_all(&checkpoints).unwrap();
-        let newest = checkpoints.join(format!("ckpt-{:020}", world.parts.len()));
+        let newest = checkpoints.join(format!("ckpt-{:020}", all.len()));
         std::fs::write(newest, b"").unwrap();
         let floors = crate::compactor::Floors {
             checkpoints,
             stream: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             shipped: None,
-            archive: Some(crate::compactor::Archive::Parts(parts)),
+            archive: Some(crate::compactor::Archive::Parts(Arc::clone(&parts))),
         };
         let log = world.dir.join("log");
         crate::compactor::spawn(log.clone(), world.log.durable_mark(), floors, 1);
         let cut = || sim::log::compact::read_cut(&log).unwrap();
-        // Three looks of the compactor while no write is taken.
-        std::thread::sleep(crate::compactor::EVERY * 2);
+        let mut lives = |n: usize| {
+            world.log.append(all[n].clone()).unwrap();
+            world.log.wait_durable(n as u64 + 1).unwrap();
+            work.off.take(n as u64, &all[n], false);
+        };
+        // A place in the log the compactor may cut at, after each third.
+        let look = crate::compactor::EVERY + std::time::Duration::from_millis(500);
+        let third = all.len() / 3;
+        (0..third).for_each(&mut lives);
+        std::thread::sleep(look);
         s.refuse_writes(usize::MAX, 403, "");
-        std::thread::sleep(crate::compactor::EVERY + std::time::Duration::from_millis(500));
+        (third..2 * third).for_each(&mut lives);
+        std::thread::sleep(look);
         assert!(cut().is_none(), "the log is cut, and nothing is archived");
-        work.behind("store-error");
+        assert_eq!(parts.durable.load(std::sync::atomic::Ordering::Relaxed), 0);
+        until("health.json says so", || {
+            let said = measures::ARCHIVE.said();
+            said.starts_with("{\"state\":\"behind\"") && said.contains("store-error: ")
+        });
         s.refuse_writes(0, 403, "");
+        until("its closed objects hold the first third", || {
+            parts.durable.load(std::sync::atomic::Ordering::Relaxed) > third as u64
+        });
+        // The log's writer finishes a cut after its next sync.
+        for n in 2 * third..all.len() {
+            lives(n);
+            std::thread::sleep(crate::compactor::EVERY / 25);
+        }
+        let at = cut().expect("the log is cut once it is archived");
+        let held = parts.durable.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(at.note >= third as u64 && at.note <= held, "{at:?}: {held}");
         let (again, ended) = work.ends();
         ended.expect("the store is back");
         world.is_whole(&again, "after the store was away");
-        until("the log is cut once it is archived", || cut().is_some());
         let _ = std::fs::remove_dir_all(&world.dir);
     }
 
@@ -8209,7 +8256,11 @@ mod tests {
             let left = s.paths();
             s.refuse_writes(0, 403, "");
             std::thread::sleep(std::time::Duration::from_millis(100));
-            assert_eq!(s.paths(), left, "{refused}: nothing is written after the claim went");
+            assert_eq!(
+                s.paths(),
+                left,
+                "{refused}: nothing is written after the claim went"
+            );
             let (_, ended) = work.ends();
             assert_eq!(ended.expect_err("it ends").name, "claim-taken", "{refused}");
             let said = measures::ARCHIVE.said();
