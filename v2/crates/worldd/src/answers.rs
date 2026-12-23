@@ -14443,12 +14443,12 @@ fn edit_checker(
                         // the answer stale. Nothing is waited for here ([`owed_map::ask`]).
                         let snapshot = walkers.current();
                         town.add(walkers.take());
-                        let needed = walkers.edited().max(ask.planned);
+                        let needed = walkers.edited();
                         let copy = publisher.wait_for(needed, Duration::ZERO);
                         let ground = buildsafe::open_ground(&copy);
                         let own = if copy.version() < needed {
                             Err(owed_map::NoMap::stale(
-                                "the world at the ask's tick is not built yet",
+                                "the world at the last edit is not published yet",
                             ))
                         } else {
                             match town.on(&copy, ground, false) {
