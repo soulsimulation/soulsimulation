@@ -1097,11 +1097,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
 /// with no record of the world has nobody else.
 fn another(root: &Path, p: &Place, token: Token) -> R<Option<String>> {
     let label = supervisor::generation(&p.dir).or_else(|e| refuse("generation-bad", e))?;
-    let store = Asked(Generation::new(
-        log_store(root)?,
-        p.world,
-        label.as_deref(),
-    ));
+    let store = Asked(Generation::new(log_store(root)?, p.world, label.as_deref()));
     let (lineage, zone) = (&p.world.lineage, p.world.zone);
     let Some(o) = store.get(&WorldRecord::key(lineage, zone))? else {
         return Ok(None);
