@@ -89,6 +89,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the fault named; no restart is needed. A degraded world does not sleep, and the records it makes meanwhile wait
   for the stream as below. A stream that ends after serving (a local fault, such as the disk) says
   `"state":"stopped"` with its fault; a restart starts it again.
+- **A public stream this build cannot read** (#9486). A world whose public stream began on a later build, switched back
+  to one that does not read that stream's format, is degraded as above with the fault `public-stream-format: baseline
+  format <n>: this build reads 1 to <m>` (a build from before #9486 says `public-stream-record: baseline identity`). The
+  store is not at fault and no later try reads it: the world serves its Souls with no viewers until it runs a build that
+  reads the format, so move it forward again. Nothing of its log is touched. A world whose stream began on the older
+  build keeps that format until its next generation begins, and is served.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
