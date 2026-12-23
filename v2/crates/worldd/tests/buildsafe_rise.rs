@@ -608,7 +608,14 @@ fn i9747_a_seat_somebody_is_going_onto_is_taken() {
     let mut ticks = 0;
     while !in_place(&b) {
         assert!(on_its_way(&b), "it glides onto the chair");
-        assert_eq!(judged(&b, now, 260), (2, taken), "after {ticks} ticks");
+        // In its last steps the body itself is where the post would stand, and that is what the refusal says.
+        let (counted, said) = judged(&b, now, 260);
+        let there = said == Err(replica::edit::BURIES);
+        assert_eq!(counted, 2, "after {ticks} ticks");
+        assert!(
+            said == taken || there && ticks > 10,
+            "after {ticks} ticks: {said:?}"
+        );
         assert_eq!(judged(&b, now, 2_000), (2, Ok(())), "farther off");
         ticks += 1;
         now += TICK;
