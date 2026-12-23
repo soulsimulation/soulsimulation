@@ -70,7 +70,10 @@ void test('orbs ask their pools for an order; a mirror map goes in the material\
   assert.equal(uniforms.uGlassGlow, filmLight.orbs); assert.deepEqual(filmLight.orbs.value.toArray(), [0, 0, 0, 0]);
   setFilmReflection('orbs', map, 1.5); assert.equal(own.envMap, map); assert.equal((uniforms.uGlassMirror.value as THREE.Vector4).x, 1.5);
   look.set(false); assert.equal(own.envMap, null); assert.equal(drawOrder.materials.size, 0);
-  look.set(true); assert.equal(own.envMap, map); setFilmReflection('orbs', null); assert.equal(own.envMap, null);
+  look.set(true); assert.equal(own.envMap, map);
+  const copy = new THREE.Mesh(b.geometry, own.clone()); copy.name = b.name; look.scan(copy); assert.equal((copy.material as THREE.MeshStandardMaterial).envMap, map);
+  setFilmReflection('orbs', null); assert.equal(own.envMap, null);
+  look.set(false); assert.equal((copy.material as THREE.MeshStandardMaterial).envMap, null, 'a copy made meanwhile does not keep it');
   look.dispose();
 });
 
