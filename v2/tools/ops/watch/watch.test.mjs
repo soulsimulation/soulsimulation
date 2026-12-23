@@ -476,6 +476,25 @@ test('#9769 worlds that go to sleep while the store is silent are no recovery of
   assert.match(m.sent[1], /^Souls recovered:\n- backups on a /);
 });
 
+test("#9769 a world that slept through the machine's silent store is not told of it in its next start", async (t) => {
+  const m = await off(t, 4), asleep = { state: 'stopped', frozen: true, ageMs: 600_000 };
+  const silent = { backup: { state: 'claim-unread', stores_behind: 3, behind_s: 1200 } }, start = { state: 'running', backup: { state: 'claim-unread' }, shipping: { state: 'degraded' }, frozen: false, ageMs: 0 };
+  m.a.set(W(1), start);
+  for (const i of [2, 3, 4]) m.a.set(W(i), silent);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backups on a: backup: 4 of 4 worlds are behind, /);
+  m.a.set(W(1), asleep);
+  for (let i = 0; i < 8; i++) assert.equal(await m.go(), 1, 'asleep while the line is told');
+  for (const i of [2, 3, 4]) m.a.set(W(i), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backups on a /);
+  m.a.set(W(1), start);
+  assert.equal(await m.go(), 2, 'the few seconds of a start');
+  m.a.set(W(1), { ...WELL, frozen: false, ageMs: 0 });
+  assert.equal(await m.go(), 2);
+  assert.deepEqual(m.state().checks, {});
+});
+
 test('#9769 a short spell, a world with no store or no bucket, and an older build send nothing', async (t) => {
   const no = { shipping: undefined, archive: undefined };
   const m = await off(t, 5, { 2: { backup: { state: 'no-store' }, ...no }, 3: { backup: { state: 'off' }, ...no }, 4: { backup: undefined, ...no }, 5: { backup: { state: 'off' } } });

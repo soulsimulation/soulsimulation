@@ -380,8 +380,8 @@ export function copies(instName, looks, state, down, t) {
       let right = false;
       for (const [r, p] of Object.entries(now[c])) {
         if (p.well) { right = true; delete first[r]; continue; }
-        // Not awake, or ended for good, before it was told: its time is not counted on.
-        if (!p.bad) { if (!told && (!awake || w.kept.archive?.state === 'stopped')) delete first[r]; continue; }
+        // Not awake before it was told by itself, or ended for good before it was told: its time is not counted on.
+        if (!p.bad) { if (awake ? !told && w.kept.archive?.state === 'stopped' : !down[key]) delete first[r]; continue; }
         first[r] = earlier.some((e) => e[c][r].well) ? t : (first[r] ?? t);
         bad.push({ why: p.bad, ms: p.ms ?? t - first[r] });
       }

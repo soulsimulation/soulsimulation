@@ -83,7 +83,8 @@ fix.**
 When half of a machine's worlds or more (two at least) say one of these four at once, it is one message for the machine
 (`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
 look has seen the good state itself: `current`, and for a lost setting any state but `off`. A world that stops, starts
-again or cannot tell yet stays in trouble until then.
+again or cannot tell yet stays in trouble until then. A machine's message ends with the worlds that are awake: one that
+sleeps through it is looked at afresh when it wakes.
 
 **What to do for `backup`, `claim` and `archive`:** [restore-stores.md](restore-stores.md) says what each state of a
 backup means. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine, the
@@ -95,7 +96,9 @@ folder that was started, or a folder left by a move) and stop the one that shoul
 has the refusal (`archive.fault`): mend its cause first, then restart the world; it archives on from its log, which has
 kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
 machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
-each then ships everything it has.
+each then ships everything it has. Was the bucket taken away on purpose, let the watcher forget what it knew: between
+two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next run is
+a first run: worlds without a bucket are not told, no "recovered" is sent, and other trouble that stands is told once more.
 
 Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
 (`ops support-ship --check` finds both).
