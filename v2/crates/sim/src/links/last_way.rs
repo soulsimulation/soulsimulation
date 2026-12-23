@@ -24,17 +24,28 @@
 //!   flight of a house that has another door, is not kept open. A doorway is never refused for room.
 //!
 //! What is kept is listed ([`kept_ways`]): each is a place a body still passes through something, to be mended.
+//!
+//! **What nothing holds** is listed beside it ([`own_ways`], #9127). A thing's own boxes are read with its floors, so a
+//! thing none of whose floors can be stood on has its crossings held against everything but itself, and one that leads
+//! through the thing stays open without a word: the step from the ladder on a wall's face to the floor beside it, where
+//! the wall goes on up.
 
-use super::{Building, End, Kind, Link, Open};
+use super::{Building, End, Kind, Link, Open, about, swept};
+use crate::ground::scene::solids_under;
 use crate::ground::sizes::too_narrow;
 use crate::ground::{Patch, SQUARE};
 use replica::ids::Id;
 use replica::pose::Vec3;
+use replica::tree::Tree;
 use replica::world_model::show;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The name of a crossing with no room that is offered all the same, as a floor's last way.
 pub const KEPT: &str = "link-no-room-kept";
+
+/// The name of a crossing that leads through its own thing's boxes, which nothing holds it against: the thing has no
+/// floor to stand on.
+pub const UNHELD: &str = "link-through-own";
 
 /// How far a doorway's or a step's end may lie off a piece and still be on it, mm: what the route map allows
 /// (`crate::routes`).
@@ -192,9 +203,12 @@ impl Joined {
     }
 }
 
-/// A crossing kept open though a whole body has no room on it ([`KEPT`]).
+/// A crossing that is open though a whole body has no room on it: kept ([`KEPT`]), or not held against what it meets
+/// ([`UNHELD`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeptWay {
+    /// [`KEPT`] or [`UNHELD`].
+    pub name: &'static str,
     /// The thing whose crossing it is, the crossing, its kind and the two nodes it joins.
     pub thing: Id,
     pub link: Id,
@@ -210,7 +224,8 @@ impl std::fmt::Display for KeptWay {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{KEPT}: {:?} {} of {} from {} to {} at ({}, {}) mm: a body reaches {} mm into what stands on it",
+            "{}: {:?} {} of {} from {} to {} at ({}, {}) mm: a body reaches {} mm into {}",
+            self.name,
             self.kind,
             show(self.link),
             show(self.thing),
@@ -218,7 +233,11 @@ impl std::fmt::Display for KeptWay {
             show(self.nodes[1]),
             self.at.x / 1000,
             self.at.z / 1000,
-            self.reaches / 1000
+            self.reaches / 1000,
+            match self.name {
+                UNHELD => "its own thing",
+                _ => "what stands on it",
+            }
         )
     }
 }
@@ -227,20 +246,45 @@ impl std::fmt::Display for KeptWay {
 /// the room check is not asked for.
 pub fn kept_ways(buildings: &[Building]) -> Vec<KeptWay> {
     let ways = |b: &Building| {
-        let of = (b.links.iter()).filter_map(|l| {
-            let foot = l.line.first().copied().unwrap_or(Vec3::ZERO);
-            Some(KeptWay {
-                thing: b.thing,
-                link: l.id,
-                kind: l.kind,
-                nodes: l.nodes,
-                at: b.place.point(foot).unwrap_or(foot),
-                reaches: l.kept?,
-            })
-        });
+        let of = (b.links.iter()).filter_map(|l| Some(way(KEPT, b, l, l.kept?)));
         of.collect::<Vec<_>>()
     };
     buildings.iter().flat_map(ways).collect()
+}
+
+fn way(name: &'static str, b: &Building, l: &Link, reaches: i64) -> KeptWay {
+    let foot = l.line.first().copied().unwrap_or(Vec3::ZERO);
+    KeptWay {
+        name,
+        thing: b.thing,
+        link: l.id,
+        kind: l.kind,
+        nodes: l.nodes,
+        at: b.place.point(foot).unwrap_or(foot),
+        reaches,
+    }
+}
+
+/// The open crossings of those of `buildings` with no floor to stand on that lead through the thing's own boxes, in the
+/// buildings' order; none where the room check is not asked for. A thing's boxes are read here alone, for this list.
+pub fn own_ways(tree: &Tree, buildings: &[Building]) -> Result<Vec<KeptWay>, String> {
+    let mut out = Vec::new();
+    for b in buildings.iter().filter(|b| b.floors.is_empty()) {
+        let (Some(room), Some(th)) = (&b.room, tree.handle(b.thing)) else {
+            continue;
+        };
+        let open = |l: &&Link| about::walked(l.kind) && l.blocked.is_none() && l.kept.is_none();
+        let mut open = b.links.iter().filter(open).peekable();
+        if open.peek().is_none() {
+            continue;
+        }
+        let own = solids_under(tree, th, th)?;
+        out.extend(open.filter_map(|l| {
+            let reaches = swept::no_room(&l.line, &own, room.radius)?;
+            Some(way(UNHELD, b, l, reaches))
+        }));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -1918,7 +1918,9 @@ impl Activities {
 
     /// The world's word of who holds which grip of `activity`'s load, and the same kept on its node (#5067:
     /// [`carry::grips`]): `souls:carry-grips` with `holds`' fields, and its field [`carry::grips::F_GRIPS`] set to them,
-    /// in one effect at the activity's node, to its audience, acted and caused as `by` says.
+    /// in one effect at the activity's node, to its audience, acted and caused as `by` says. The shares kept for holders
+    /// who went ([`replica::activity::F_KEPT`]) are of the hold on a part where it stands: with the node no longer at
+    /// that load, they end in the same effect (#9776).
     pub fn carry_grips(
         &mut self,
         tree: &mut Tree,
@@ -1937,6 +1939,18 @@ impl Activities {
             to: Value::Map(fields.clone()),
             by: None,
         };
+        let kept = replica::activity::F_KEPT;
+        let left = tree
+            .handle(activity)
+            .and_then(|h| tree.node(h))
+            .filter(|n| n.parent() != Some(holds.load))
+            .is_some_and(|n| matches!(n.fields().get(&kept), Some(Value::Uint(k)) if *k > 0));
+        let ended = left.then_some(Change::Set {
+            node: activity,
+            field: kept,
+            to: Value::Uint(0),
+            by: None,
+        });
         self.emit(
             tree,
             activity,
@@ -1944,7 +1958,7 @@ impl Activities {
             by,
             carry::grips::GRIPS,
             fields,
-            vec![set],
+            [set].into_iter().chain(ended).collect(),
         )
     }
 

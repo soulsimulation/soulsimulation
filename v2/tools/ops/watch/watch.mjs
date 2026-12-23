@@ -36,6 +36,17 @@
 // or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
 // both tests use the same table and each names the other.
 //
+// A world's copies off the machine (#9769), judged here from the look's `kept` (copies()), each a state: `backup` when its
+// backup, its log or its history has been behind, or its store has given no answer, for KEPT_MS (15 min); it heals by
+// itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
+// store, an older build) the time since the run that first saw it, begun again once a look has seen it well. `claim` at
+// once: another process holds the world's claim. `archive` at once: the thread that writes its history ended, for good,
+// and the log on the disk is never cut again. `backup setting` at once: a world that had a bucket has none; one that never
+// had one has chosen so. When half of the machine's worlds or more say the same at once (two at least), the cause is not
+// one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `backup settings`) and none for
+// each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
+// a world that stops, starts again or cannot tell while it is told stays told. One that stops before it was told is not.
+//
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
 // restart) is skipped and keeps the last verdict. And one daily message, the watcher's heartbeat: at the first run on
@@ -80,6 +91,9 @@ export const RESTARTS = 3;
 export const DISK_PCT = 10;
 /** #8431: how long a world's public stream may stay `degraded` (its recovery refused and tried again) before it is trouble. */
 export const DEGRADED_MS = 15 * 60_000;
+/** #9769: how long a world's copies off the machine may be behind before it is trouble. */
+export const KEPT_MS = 15 * 60_000;
+const SHIPPED_MS = 60_000;   // a log whose oldest record waits no longer than this is shipped: a piece is at most 10 s old when it is sent
 export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
 export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
 export const TASKS_PER_WORLD = 45;  // a world's ~30 threads and its gateway's
@@ -275,16 +289,16 @@ export function nextMachine(instances, results) {
 /** Three looks: `seen` `{[check]: [reason | null | undefined, ...]}` (undefined: not seen on that look), and each
  *  instance's last answered look. */
 export async function looks(instances, { sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ...opts } = {}) {
-  const seen = {}, bodies = {};
+  const seen = {}, bodies = {}, each = {};
   for (let i = 0; i < LOOKS; i++) {
     if (i) await sleep(GAP_MS);
     const results = nextMachine(instances, await Promise.all(instances.map((inst) => lookAt(inst, opts))));
     results.forEach((r, k) => {
-      if (r.body) bodies[instances[k].name] = r.body;
+      if (r.body) (each[instances[k].name] ??= []).push(bodies[instances[k].name] = r.body);
       for (const [c, v] of Object.entries(r.checks)) (seen[c] ??= Array(LOOKS).fill(undefined))[i] = v;
     });
   }
-  return { seen, bodies };
+  return { seen, bodies, each };
 }
 
 /** Edge-trigger: `{down, up, checks}`, `checks` the new {name: {since, reason}} of what is down. */
@@ -295,7 +309,7 @@ export function transitions(prev, seen, instances, now) {
   for (const [name, vals] of Object.entries(seen)) {
     if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
       checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push(`- ${name}: ${vals[LOOKS - 1]}${name.startsWith('late ticks') ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
+      down.push(`- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}`);
     } else if (vals.every((v) => v === null) && checks[name]) {
       up.push(`- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)`);
       delete checks[name];
@@ -304,7 +318,7 @@ export function transitions(prev, seen, instances, now) {
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of )?world .+|memory|service .+|disk|full) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push(`- ${name} (no longer on the machine)`);
       delete checks[name];
@@ -315,6 +329,90 @@ export function transitions(prev, seen, instances, now) {
 
 export const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 export const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+
+/** #9769: what one world's `kept` (look.mjs) says, by check and reason: `bad`, what is wrong, or null; `ms`, for how long by
+ *  the world's own count, or null when it gives none (a start that waits for its store has counted from that start only);
+ *  `well`, seen to be right. Neither is not known: a field that is not there yet, a log still catching up. */
+export function standing(kept) {
+  const b = kept?.backup, l = kept?.log, a = kept?.archive, silent = 'its store gives no answer';
+  const age = (x) => (Number.isFinite(x?.behind_s) ? x.behind_s * 1000 : null), starting = (x) => ['degraded', 'recovering'].includes(x?.state);
+  const of = (bad, ms, well) => ({ bad: bad || null, ms, well });
+  return {
+    backup: {
+      stores: of(b?.state === 'claim-unread' ? silent : b?.state === 'behind' && `its backup is behind${b.stores_behind ? ` (${b.stores_behind} of its stores)` : ''}`,
+        age(b), ['current', 'no-store'].includes(b?.state)),
+      // The last records always wait for their piece, up to 10 s: only an age over the bar is behind.
+      log: of(starting(l) ? silent : age(l) > KEPT_MS && 'its log is behind', starting(l) ? null : age(l), l?.state === 'current' && !(age(l) > SHIPPED_MS)),
+      history: of(starting(a) ? silent : a?.state === 'behind' && 'its history is behind', starting(a) ? null : age(a), a?.state === 'current'),
+    },
+    claim: { claim: of(b?.state === 'claim-taken' && 'taken', Infinity, b?.state === 'current') },
+    archive: { archive: of(a?.state === 'stopped' && 'ended', Infinity, a?.state === 'current') },
+    'backup setting': { bucket: of(b?.state === 'off' && 'gone', Infinity, !!b && b.state !== 'off') },
+  };
+}
+
+/** #9769: the checks of the copies off the machine for one run, `{seen, since, buckets}`. `looks` is the machine's answers
+ *  of this run, the last one judged; `down` the checks already told. Kept between runs in the state: `since` {check:
+ *  {reason: when first seen wrong}}, and `buckets` {world on machine: when it last had one}. A reason is over only when a
+ *  look has seen it right, and so is a check: not knowing ends neither. */
+export function copies(instName, looks, state, down, t) {
+  const seen = {}, since = {}, buckets = {}, all = (v) => Array(LOOKS).fill(v), body = looks.at(-1);
+  const kinds = ['backup', 'claim', 'archive', 'backup setting'], rows = Object.fromEntries(kinds.map((c) => [c, []]));
+  const unsure = Object.fromEntries(kinds.map((c) => [c, 0])), well = { ...unsure };
+  let judged = 0;
+  for (const w of body.worlds) {
+    const at = `${w.world} on ${instName}`, b = w.kept?.backup?.state, now = standing(w.kept);
+    const had = state.buckets?.[at], earlier = looks.slice(0, -1).flatMap((x) => x.worlds.filter((y) => y.world === w.world)).map((y) => standing(y.kept));
+    if ((b && b !== 'off') || had) buckets[at] = b && b !== 'off' ? t : had;
+    // A world with no bucket from the start has chosen so.
+    if (!had) now['backup setting'].bucket.bad = null;
+    const awake = !!w.kept && !!((b && (b !== 'off' || had)) || w.kept.log || w.kept.archive);
+    if (awake) judged += 1;
+    for (const c of kinds) {
+      const key = `${c} of world ${at}`, told = !!(down[key] || down[`${c}s on ${instName}`]), first = { ...state.behind?.[key] }, bad = [];
+      let right = false;
+      for (const [r, p] of Object.entries(now[c])) {
+        if (p.well) { right = true; delete first[r]; continue; }
+        // Not awake, or ended for good, before it was told: its time is not counted on.
+        if (!p.bad) { if (!told && (!awake || w.kept.archive?.state === 'stopped')) delete first[r]; continue; }
+        first[r] = earlier.some((e) => e[c][r].well) ? t : (first[r] ?? t);
+        bad.push({ why: p.bad, ms: p.ms ?? t - first[r] });
+      }
+      if (Object.keys(first).length) since[key] = first;
+      if (bad.length) {
+        const ms = Math.max(...bad.map((x) => x.ms));
+        rows[c].push({ key, ms, due: ms >= KEPT_MS, why: [...new Set(bad.map((x) => x.why))].join(', '), w });
+        continue;
+      }
+      const over = right && !since[key];
+      if (over) well[c] += 1; else if (awake && since[key]) unsure[c] += 1;
+      seen[key] = all(down[key] && !over ? undefined : null);
+    }
+  }
+  const most = (list) => [...new Set(list)].sort((x, y) => list.filter((v) => v === y).length - list.filter((v) => v === x).length)[0];
+  const one = {
+    backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
+    claim: (x) => `claim: another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup`,
+    archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
+    'backup setting': (x) => `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}`,
+  };
+  const sum = {
+    backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
+    claim: (r) => `claim: another process holds the claims of ${r.length} of ${judged} worlds`,
+    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
+    'backup setting': (r) => `backup: the setting of the bucket is gone, so nothing of ${r.length} of ${judged} worlds is copied off the machine any more`,
+  };
+  for (const c of kinds) {
+    const r = rows[c], whole = `${c}s on ${instName}`, half = (n) => n >= 2 && n * 2 >= judged;
+    // Once told, it stays while half of them or every one that is awake is not seen well; those asleep say nothing.
+    const n = r.length + unsure[c], stays = !!down[whole] && (half(n) || (n > 0 && n === judged) || !well[c]);
+    const together = stays || (half(r.length) && r.some((x) => x.due));
+    seen[whole] = all(!together ? null : r.length ? sum[c](r) : undefined);
+    // One told by itself before the others stays told until it is well.
+    for (const x of r) seen[x.key] = all(down[x.key] || (!together && x.due) ? one[c](x) : null);
+  }
+  return { seen, since, buckets };
+}
 
 /** The watcher's own silence (#6527): silence is never health. A gap over SILENT_MS since the last run is told by the
  *  next run (`gaps`, kept until delivered), and the daily line says how the watcher ran since the last one (`runs`:
@@ -336,7 +434,7 @@ const runsLine = (r) => `watcher: ${r.count} run${r.count === 1 ? '' : 's'} sinc
 /** One run: three looks, then the messages, then the daily message when it is due (`dailyHour`, UTC; null: none,
  *  the command line gives DAILY_HOUR). `send(text)` is true when delivered. Returns the new state. */
 export async function run(instances, state, send, { now = Date.now, dailyHour = null, slugs = null, ...io } = {}) {
-  const { seen, bodies } = await looks(instances, io);
+  const { seen, bodies, each } = await looks(instances, io);
   // A public sink (`github-issue`) is sent each message by public names only (#5640).
   const shown = send.public ? (m) => publicText(m, bodies, slugs) : (m) => m;
   const t = now(), ticked = {}, quiet = silence(state, t);
@@ -355,6 +453,15 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
       }
       seen[key] = Array(LOOKS).fill(v);
     }
+  }
+  // A machine that gives no answer on this run keeps what was known of it.
+  const keptOf = (was) => Object.fromEntries(Object.entries(was ?? {}).filter(([k]) => instances.some((i) => !bodies[i.name] && k.endsWith(` on ${i.name}`))));
+  const behind = keptOf(state.behind), buckets = keptOf(state.buckets);
+  for (const [name, answers] of Object.entries(each)) {
+    const c = copies(name, answers, state, state.checks ?? {}, t);
+    Object.assign(seen, c.seen);
+    Object.assign(behind, c.since);
+    Object.assign(buckets, c.buckets);
   }
   const { down, up, checks } = transitions(state.checks ?? {}, seen, instances.map((i) => i.name), t);
   const killed = [], unplanned = [], restarting = [], counted = { ...(state.kills ?? {}) };
@@ -395,7 +502,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
   // `door`: when the hourly check (door.mjs, #8113) was last asked for, carried for door.mjs `due`
   return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last,
-    ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}) };
+    ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}), ...(Object.keys(behind).length ? { behind } : {}), ...(Object.keys(buckets).length ? { buckets } : {}) };
 }
 
 /** One world's day: its share of time up (null when it was stopped or asleep all day), restarts, ticks on time

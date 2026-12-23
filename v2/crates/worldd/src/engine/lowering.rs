@@ -1,4 +1,5 @@
 //! Offset release and immediate retirement while a load is lowering.
+use super::let_down::{Hung, LettingDown, leans};
 use super::*;
 use replica::kinds::sizes::Size;
 use replica::pose::Quat;
@@ -10,12 +11,14 @@ use sim::edit::safety::Who;
 pub(super) struct LeftInAir {
     /// Whether this start has read them yet.
     read: bool,
-    /// Each, and the world time it was let go at: its node says so from the next tick on.
-    loads: BTreeMap<Id, Micros>,
+    /// Each, since when, and when it is looked at again: its node says so from the next tick on.
+    pub(super) loads: BTreeMap<Id, Hung>,
+    /// What is under way to bring one down.
+    pub(super) down: LettingDown,
 }
 
 /// Where and when `load`'s node says it was let go in the air ([`F_LEFT_IN_AIR`]).
-fn let_go_at(tree: &Tree, load: Id) -> Option<(Value, Micros)> {
+pub(super) fn let_go_at(tree: &Tree, load: Id) -> Option<(Value, Micros)> {
     let n = tree.node(tree.handle(load)?)?;
     let Value::Array(said) = n.fields().get(&F_LEFT_IN_AIR)? else {
         return None;
@@ -27,7 +30,7 @@ fn let_go_at(tree: &Tree, load: Id) -> Option<(Value, Micros)> {
 }
 
 /// Where `load` is now, as [`F_LEFT_IN_AIR`] holds it.
-fn pose_now(tree: &Tree, load: Id) -> Option<Value> {
+pub(super) fn pose_now(tree: &Tree, load: Id) -> Option<Value> {
     let n = tree.node(tree.handle(load)?)?;
     let at = n.place()?;
     let pose = replica::pose::Pose {
@@ -64,7 +67,7 @@ impl Engine {
             });
         match said {
             Ok(()) => {
-                self.in_air.loads.insert(load, now);
+                self.in_air.loads.insert(load, Hung::new(now, now));
             }
             Err(r) => eprintln!("worldd: {} left in the air was not said: {r}", show(load)),
         }
@@ -82,21 +85,22 @@ impl Engine {
                     continue;
                 };
                 if let Some((_, since)) = let_go_at(live, id) {
-                    self.in_air.loads.insert(id, since);
+                    self.in_air.loads.insert(id, Hung::new(since, now));
                 }
             }
         }
         if !self.in_air.loads.is_empty() {
             let loads = std::mem::take(&mut self.in_air.loads);
-            for (load, since) in loads {
+            for (load, mut hung) in loads {
                 let said = let_go_at(live, load);
                 let hangs = match &said {
                     Some((at, _)) => Some(at) == pose_now(live, load).as_ref(),
                     // Just let go: what it says is not applied yet.
-                    None => now < since + replica::time::MICROS_PER_SECOND,
+                    None => now < hung.since + replica::time::MICROS_PER_SECOND,
                 };
                 if hangs {
-                    self.in_air.loads.insert(load, since);
+                    hung.leans = leans(live, load);
+                    self.in_air.loads.insert(load, hung);
                 } else if said.is_some() {
                     let tr = tree.get_or_insert_with(|| live.frozen());
                     let none = vec![(F_LEFT_IN_AIR, Value::Array(Vec::new()))];
@@ -107,8 +111,11 @@ impl Engine {
             }
         }
         let loads = &self.in_air.loads;
-        let oldest = loads.values().min().map_or(0, |since| now - since);
-        crate::measures::loads_in_air(loads.len(), oldest);
+        let oldest = loads.values().map(|k| k.since).min();
+        let leaning = loads.values().filter(|k| k.leans).count();
+        let new = loads.values().filter(|k| !k.leans && k.looked.is_none());
+        let [all, leaning, new] = [loads.len(), leaning, new.count()].map(|n| n as u64);
+        crate::measures::loads_in_air(all, oldest.map_or(0, |since| now - since), leaning, new);
     }
 
     pub(super) fn offset_holder(
@@ -321,7 +328,7 @@ pub(super) struct Slow {
 }
 
 impl Slow {
-    fn new(crew: usize, now: Micros) -> Self {
+    pub(super) fn new(crew: usize, now: Micros) -> Self {
         Slow {
             crew,
             next: now,
@@ -335,12 +342,22 @@ impl Slow {
         self.near.iter().any(|(id, was)| at(id) != *was)
     }
 
-    fn judged(&mut self, c: &Controller, near: &BTreeSet<Id>, now: Micros) {
+    /// Whether its time has come, or one who was in its way has moved since.
+    pub(super) fn due(&self, c: &Controller, now: Micros) -> bool {
+        now >= self.next || self.moved(c)
+    }
+
+    pub(super) fn judged(&mut self, c: &Controller, near: &BTreeSet<Id>, now: Micros) {
         if self.moved(c) {
             self.pace = SLOW_FROM;
         }
         self.next = now + self.pace;
         self.pace = (self.pace * 2).min(SLOW_MOST);
+        self.watch(c, near);
+    }
+
+    /// Those in its way are `near`, where they stand now.
+    pub(super) fn watch(&mut self, c: &Controller, near: &BTreeSet<Id>) {
         let at = |id: &Id| c.body(*id).map(|b| b.pose.position);
         self.near = near.iter().map(|id| (*id, at(id))).collect();
     }
@@ -670,7 +687,7 @@ impl Engine {
         };
         let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
         // One who came back and asks to leave is not kept waiting for it.
-        s.crew != crew || now >= s.next || s.moved(c) || self.waiting_leave(activity).is_some()
+        s.crew != crew || s.due(c, now) || self.waiting_leave(activity).is_some()
     }
 
     /// Crew `activity`'s kept load was judged at `now` and still has nowhere to go: the next time comes later.
