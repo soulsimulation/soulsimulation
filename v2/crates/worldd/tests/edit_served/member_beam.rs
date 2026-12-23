@@ -412,6 +412,54 @@ fn i9356_only_a_still_open_leave_can_begin_the_checked_rest() {
     }
 }
 
+/// #9464: the world is stopped while a required carrier's leave waits. After the start both still hold the load (it is
+/// not the restart's to set down) until its checked rest, and then the leave that waited is done.
+#[test]
+fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
+    use super::super::member_wait::leave_wire;
+    use worldd::engine::steps::pending_member_leave_answers;
+    let (mut y, parent, child, _, stock, _) = one_part("member-beam-owed", false);
+    y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+    let limit = (world_tick(&y.w) + 4_000) * TICK_US;
+    leave_wire(&mut y.hands[5], parent, limit, false);
+    let kept = |w: &Seeded| pending_member_leave_answers(served_copy(w).0.tree()).len();
+    let end = Instant::now() + Duration::from_secs(20);
+    while kept(&y.w) == 0 {
+        assert!(Instant::now() < end, "the leave is kept");
+        pass(&y.w, Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&y.w, stock).0, Some(child), "still in their hands");
+    let tick = world_tick(&y.w);
+    drop(y._s);
+    y.hands.clear();
+    CLOCKS.lock().unwrap().remove(&y.w.dir);
+    y._s = super::member_part::restart_on_time(&y.w, tick);
+    y._s.line("listening ", 120);
+    let w = &y.w;
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let members = tree_members(w, child);
+        if where_is(w, stock).0 != Some(child) {
+            break;
+        }
+        assert_eq!(members, Some(2), "both hold it while it is held");
+        assert!(Instant::now() < end, "it comes down");
+        pass(w, Duration::from_millis(50));
+    }
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    let copy = served_copy(w).0;
+    let by_restart = copy
+        .tree()
+        .handle(child)
+        .and_then(|h| copy.tree().node(h))
+        .is_some_and(|n| n.fields().contains_key(&sim::activity::carry::F_SET_DOWN));
+    assert!(!by_restart, "by its own rest, not as the restart's");
+    while kept(w) > 0 || tree_members(w, parent) != Some(1) {
+        assert!(Instant::now() < end, "the leave is done");
+        pass(w, Duration::from_millis(50));
+    }
+}
+
 fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
     y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
     // Walk the load closer before asking for the fit. Both the Put and
