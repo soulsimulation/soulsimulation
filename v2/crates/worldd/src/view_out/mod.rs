@@ -698,7 +698,7 @@ pub fn set_aside<S: ObjectStore>(
             n: was
                 .map_or(0, |a| a.n)
                 .max(Anew::kept(spool).last().copied().unwrap_or(0))
-                + 1,
+                .saturating_add(1),
             state: ANEW_PENDING.to_owned(),
             at_ms: now_ms,
             why: why.to_owned(),
