@@ -11,6 +11,7 @@ use replica::encode::{Value, decode, encode, from_hex};
 use replica::ids::{Hash, Purpose};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
+use replica::views::SAMPLE_US;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -626,6 +627,8 @@ impl Runtime {
         // leaves a gap.
         let mut heard_to: Option<u64> = None;
         let mut owed = false;
+        // The second those were last asked from: a capture let go before it got any further is not asked for them again.
+        let mut asked = None;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -686,6 +689,7 @@ impl Runtime {
                                 }
                                 subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant), heard_to));
                                 owed = heard_to.is_some();
+                                asked = heard_to;
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
@@ -734,6 +738,8 @@ impl Runtime {
                                 self.heard(gw, grant);
                             }
                             if r.extract(&dummy,&item).is_some() {
+                                // Words come in the order they were said: this one's second is reached.
+                                heard_to = heard_to.max(heard_to.and(source_second(&item)));
                                 if source_sequence(&item).is_some() { waiting.push(item); } else { self.gap(grant); }
                             }
                         }
@@ -744,6 +750,7 @@ impl Runtime {
                     // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
                     if ended {
                         subscription = None;
+                        if owed && heard_to == asked { heard_to = None; }
                         if heard_to.is_none() { self.gap(grant); }
                     }
                 }
@@ -1031,15 +1038,27 @@ fn write_kept(
 }
 
 fn source_sequence(item: &[u8]) -> Option<u64> {
+    // The effect carries the envelope sequence directly in field 1.
+    match source_entry(item)?.remove(&1)? {
+        Value::Uint(n) => Some(n),
+        _ => None,
+    }
+}
+/// The world second before the one an entry was said in, all of which came before it (#9515).
+fn source_second(item: &[u8]) -> Option<u64> {
+    // The envelope's time, in microseconds, is the effect's field 2.
+    match source_entry(item)?.remove(&2)? {
+        Value::Uint(at) => (at / SAMPLE_US.unsigned_abs()).checked_sub(1),
+        _ => None,
+    }
+}
+fn source_entry(item: &[u8]) -> Option<BTreeMap<u64, Value>> {
     let v = decode(item).ok()?.value;
     let Value::Bytes(entry) = map(&v)?.get(&2)? else {
         return None;
     };
-    let entry = decode(entry).ok()?.value;
-    // The effect carries the envelope sequence directly in field 1.
-    let m = map(&entry)?;
-    match m.get(&1)? {
-        Value::Uint(n) => Some(*n),
+    match decode(entry).ok()?.value {
+        Value::Map(m) => Some(m),
         _ => None,
     }
 }
