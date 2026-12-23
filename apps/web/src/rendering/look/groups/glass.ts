@@ -1,3 +1,4 @@
-// #9594: glass follows the viewing angle.
-// Fields with neutral defaults go here; this file also registers the feature (../registry.ts) or imports the file that does.
-export const glass = {};
+// #9594: glass follows the viewing angle. The values, and what they do, are in ../glass-film.ts.
+import { glassFilm, registerGlassFilm } from '../glass-film.ts';
+export const glass = { ...glassFilm };
+registerGlassFilm('glass', 200, (record) => record.glass);
