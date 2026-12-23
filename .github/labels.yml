@@ -34,7 +34,7 @@
 - { name: "merge:ready", color: "0e8a16", description: "Hand the PR to the merge train (.github/workflows/merge-train.yml)" }
 - { name: "ci:run", color: "1d76db", description: "Open the CI window: run this ready PR's heavy CI jobs (docs/testing.md#ci-window)" }
 - { name: "needs:rebase", color: "e99695", description: "The merge train could not rebase cleanly; rebase by hand, then relabel merge:ready" }
-- { name: "approved:maintainer", color: "0e8a16", description: "Maintainer sign-off on a T3+ PR they authored (GitHub forbids self-approval)" }
+- { name: "approved:maintainer", color: "0e8a16", description: "Sign-off on a T3+ PR the merge train holds; who may give it: docs/process/agent-workflow.md" }
 - { name: "proof:waived", color: "fef2c0", description: "Maintainer waives the proof-ok check for this PR (say why in a comment)" }
 - { name: "needs:gene", color: "b60205", description: "Needs a maintainer decision or sign-off" }
 - { name: "status:triaged", color: "ededed", description: "Seen by triage: labelled, deduped, repro attempted" }

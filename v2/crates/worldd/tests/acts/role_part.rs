@@ -1639,6 +1639,8 @@ mod act_while_walked;
 mod band_places;
 #[path = "line_role.rs"]
 mod line_role;
+#[path = "place_asked_again.rs"]
+mod place_asked_again;
 #[path = "played_card.rs"]
 mod played_card;
 #[path = "table_leave.rs"]
