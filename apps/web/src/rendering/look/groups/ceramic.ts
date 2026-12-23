@@ -37,7 +37,7 @@ export const ceramic = {
   /** Pinholes. */
   pits: 1,
   /** Dust on what faces up, and its colour. */
-  dust: 0.45,
+  dust: 0.22,
   dustColour: '#b07a50',
   /** Rust on rims that water draws down from there: how much, and after how many metres a third of it is left. */
   threads: 0.8,
@@ -60,7 +60,7 @@ export const ceramic = {
   /** What holds the panes in the ceramic (seals, bars, fixings): what it is made of. The first entry that fits counts. */
   trim: [] as readonly { of: string; colour: string; rough: number; metal: number }[],
   /** Dust on it, where it faces up. */
-  trimDust: 0.6,
+  trimDust: 0.12,
   /** For the workshop: paint every surface by where the detail you see comes from. Blue: measured (the asset's own map
    *  has it). Orange: invented here. Grey: nowhere, the map is stretched or there is none. Green is kept for detail
    *  rearranged from photographs of the artist's work; there is none yet. */

@@ -13,11 +13,13 @@ export const FINE_SLOPE = 0.8;
 
 const NOISE = /* glsl */`
 varying vec2 vAt; uniform float uPx;
-vec2 hash2( vec2 p, float n, float s ) { p = mod( p, n ); vec3 q = fract( vec3( p.xyx + s * 17.13 ) * vec3( 0.1031, 0.1030, 0.0973 ) ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.xx + q.yz ) * q.zy ); }
-vec2 way( vec2 p, float n, float s ) { return hash2( p, n, s ) * 2.0 - 1.0; }
-// gradient noise that repeats after n cells, about -0.7 to 0.7
-float noise( vec2 p, float n, float s ) { vec2 i = floor( p ), f = p - i, u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
+vec2 hash2( vec2 p, vec2 n, float s ) { p = mod( p, n ); vec3 q = fract( vec3( p.xyx + s * 17.13 ) * vec3( 0.1031, 0.1030, 0.0973 ) ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.xx + q.yz ) * q.zy ); }
+vec2 hash2( vec2 p, float n, float s ) { return hash2( p, vec2( n ), s ); }
+vec2 way( vec2 p, vec2 n, float s ) { return hash2( p, n, s ) * 2.0 - 1.0; }
+// gradient noise that repeats after n cells (n is what the tile holds, or its border shows as a line), about -0.7 to 0.7
+float noise( vec2 p, vec2 n, float s ) { vec2 i = floor( p ), f = p - i, u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
 	return mix( mix( dot( way( i, n, s ), f ), dot( way( i + vec2( 1, 0 ), n, s ), f - vec2( 1, 0 ) ), u.x ), mix( dot( way( i + vec2( 0, 1 ), n, s ), f - vec2( 0, 1 ) ), dot( way( i + 1.0, n, s ), f - 1.0 ), u.x ), u.y ); }
+float noise( vec2 p, float n, float s ) { return noise( p, vec2( n ), s ); }
 float fbm( vec2 at, float n, float s ) { float v = 0.0, a = 0.6; for ( int i = 0; i < 4; i ++ ) { v += a * noise( at * n, n, s ); n *= 2.0; a *= 0.5; s += 3.7; } return v; }
 // a melt levels its small waves first: hardly anything finer than twice n, or its shine looks like foil
 float melt( vec2 at, float n, float s ) { return 0.6 * noise( at * n, n, s ) + 0.09 * noise( at * n * 2.0, n * 2.0, s + 3.7 ); }`;
@@ -71,10 +73,10 @@ void main() { float e = 0.7 / uPx, h = height( vAt ); vec2 slope = vec2( height(
 
 const BROAD = /* glsl */`
 float height( vec2 at ) { vec2 bent = at + 0.02 * vec2( fbm( at, 4.0, 41.0 ), fbm( at, 4.0, 42.0 ) );
-	return 0.030 * melt( at, 5.0, 43.0 ) + 0.0170 * melt( bent, 11.0, 46.0 ) + 0.0075 * melt( bent, 23.0, 44.0 ) + 0.0008 * melt( bent, 71.0, 45.0 ); }
+	return 0.030 * melt( at, 5.0, 43.0 ) + 0.0170 * melt( bent, 11.0, 46.0 ) + 0.0045 * melt( bent, 23.0, 44.0 ) + 0.0003 * melt( bent, 71.0, 45.0 ); }
 void main() { float e = 1.0 / uPx, h = height( vAt ); vec2 slope = vec2( height( vAt + vec2( e, 0 ) ) - h, height( vAt + vec2( 0, e ) ) - h ) / ( e * TILE );
 	vec2 bent = vAt + 0.012 * vec2( fbm( vAt, 6.0, 51.0 ), fbm( vAt, 6.0, 52.0 ) );
-	float run = noise( bent * vec2( 17.0, 5.0 ), 85.0, 53.0 ) + 0.5 * noise( bent * vec2( 44.0, 11.0 ), 484.0, 54.0 ), blot = noise( bent * 11.0, 11.0, 55.0 ) + 0.3 * noise( bent * 23.0, 23.0, 56.0 );
+	float run = noise( bent * vec2( 17.0, 5.0 ), vec2( 17.0, 5.0 ), 53.0 ) + 0.5 * noise( bent * vec2( 44.0, 11.0 ), vec2( 44.0, 11.0 ), 54.0 ), blot = noise( bent * 11.0, 11.0, 55.0 ) + 0.3 * noise( bent * 23.0, 23.0, 56.0 );
 	gl_FragColor = vec4( slope, clamp( 0.5 + 0.30 * run + 0.6 * blot, 0.0, 1.0 ), clamp( 0.5 + 0.8 * noise( bent * 5.0, 5.0, 57.0 ) + 0.3 * noise( bent * 12.0, 12.0, 58.0 ), 0.0, 1.0 ) ); }`;
 
 export type CeramicMaps = { fine: THREE.Texture; broad: THREE.Texture; dispose(): void };

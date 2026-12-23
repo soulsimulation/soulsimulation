@@ -46,10 +46,10 @@ const SURFACE = /* glsl */`{${PLACE}
 	if ( cNear > 0.0 ) { ceramicFine( cP, cDx, cDy, cShare, cFine, cMarks ); cFine = ( cFine - 0.5 * ( 1.0 - cShare ) ) * ${(2 * FINE_SLOPE).toFixed(3)}; }
 	float cSpeck = saturate( cMarks.y * 2.0 - 1.0 ) * cNear, cPit = saturate( 1.0 - cMarks.y * 2.0 ) * cNear * uCeramicMore.x;
 #if NUM_DIR_LIGHTS > 0
-	// in the sun's mirror image the glaze is all light: no speck is seen through it
+	// in the sun's mirror image the glaze is all light: no speck is seen through it, and a pinhole's steep wall is no hole in it
 	{ vec3 cAway = reflect( - normalize( vViewPosition ), nonPerturbedNormal ); float cGlare = 0.0;
-		for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) cGlare = max( cGlare, smoothstep( 0.86, 0.97, dot( cAway, directionalLights[ i ].direction ) ) );
-		cSpeck *= 1.0 - cGlare; cPit *= 1.0 - cGlare; }
+		for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) cGlare = max( cGlare, smoothstep( 0.74, 0.92, dot( cAway, directionalLights[ i ].direction ) ) );
+		cSpeck *= 1.0 - cGlare; cPit *= 1.0 - cGlare; cFine *= mix( 1.0, min( 1.0, 0.03 / max( 1e-4, length( cFine ) ) ), cGlare ); }
 #endif
 
 	// how thick the glaze lies: it leaves what stands out and gathers where limbs meet, and it ran a little by itself
@@ -91,8 +91,8 @@ const SURFACE = /* glsl */`{${PLACE}
 	cColour *= 1.0 - 0.6 * cJoint;
 	cColour *= 1.0 - 0.35 * cPit;
 	// dust lies on what faces up, more in hollows and where the glaze is rough
-	float cDust = smoothstep( 0.68, 1.12, cN.y + 0.7 * ( cSlow.y - 0.5 ) + 0.4 * cHollow - 0.5 * cOut ) * uCeramicMore.y;
-	cDust = saturate( cDust * ( 0.35 + 1.2 * cSlow.x ) + cPit * cDust );
+	float cDust = smoothstep( 0.60, 1.15, cN.y + 0.15 * ( cSlow.y - 0.5 ) + 0.4 * cHollow - 0.5 * cOut ) * uCeramicMore.y;
+	cDust = saturate( cDust * ( 0.75 + 0.5 * cSlow.x ) + cPit * cDust );
 	cColour = mix( cColour, uCeramicDust, cDust );
 	// from far away the colours are the asset's own
 	diffuseColor.rgb = mix( cColour, diffuseColor.rgb, smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
@@ -138,7 +138,7 @@ export const glintsDone = (shader: LookShader) => insertShaderText(shader, 'frag
  *  on what faces up. */
 const TRIM = /* glsl */`{${PLACE}
 	vec3 cBroad; vec2 cSlow; ceramicBroad( cP * 3.0, cDx * 3.0, cDy * 3.0, cShare, cBroad, cSlow );
-	float cWear = cSlow.x - 0.5, cDust = saturate( smoothstep( 0.35, 1.0, cN.y + 0.7 * ( cSlow.y - 0.5 ) ) * uCeramicTrim * ( 0.5 + cSlow.x ) );
+	float cWear = cSlow.x - 0.5, cDust = saturate( smoothstep( 0.35, 1.0, cN.y + 0.3 * ( cSlow.y - 0.5 ) ) * uCeramicTrim * ( 0.5 + cSlow.x ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb * ( 1.0 + 0.6 * cWear ), uCeramicDust, cDust );
 	roughnessFactor = mix( clamp( roughnessFactor + 0.35 * cWear, 0.05, 1.0 ), 0.95, cDust ); metalnessFactor *= 1.0 - cDust;
 	cBroad *= 0.25; normal = normalize( normal - ( viewMatrix * vec4( cBroad - dot( cBroad, cN ) * cN, 0.0 ) ).xyz );
