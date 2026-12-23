@@ -1727,17 +1727,16 @@ fn i9990_what_is_driven_from_a_place_names_that_place() {
             .expect_err("not in its place");
         println!("#9990 steer: {name}: {words}");
         assert_eq!(name, "not-permitted");
-        words
+        let (who, next) = words.split_once("; next: ").expect(&words);
+        assert!(who.contains("whoever sits in its nook"), "{words}");
+        next.to_owned()
     };
-    assert_eq!(
-        refused(&mut w, 1, 40),
-        "who may: whoever holds it; next: sit in its nook"
-    );
+    assert_eq!(refused(&mut w, 1, 40), "sit in its nook");
     w.one(41, 440, w2(), "test:lean", pegs(), none())
         .expect("the second Soul has the place");
     assert_eq!(
         refused(&mut w, 441, 480),
-        "who may: whoever holds it; next: ask whoever sits in its nook, or wait until it is free"
+        "ask whoever sits in its nook, or wait until it is free"
     );
     w.one(481, 600, w2(), "test:steer", pegs(), none())
         .expect("it drives");
