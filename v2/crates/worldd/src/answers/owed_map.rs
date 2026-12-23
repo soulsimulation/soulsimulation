@@ -13,37 +13,90 @@ use replica::world_model::show;
 /// How soon a map refused or gone stale is asked again: at first, and at most (each refusal doubles it).
 const AGAIN: Micros = 50_000;
 const AGAIN_MOST: Micros = 2_000_000;
+/// How long a map something stands in the way of waits when neither that nor the ground changes.
+const BLOCKED: Micros = 60_000_000;
 
 /// Where a thing lies: its frame's node and its place in it, in no slot.
 type Lies = (Id, Place);
 
-pub(super) struct Owed {
-    lies: Lies,
-    /// Its asks out at the checker: one at a time.
-    out: bool,
-    at: Micros,
-    wait: Micros,
-    /// The last reason said, so a wait is named once.
-    said: Option<&'static str>,
+/// What a refused map waits on: the ground it was refused on, and each body in its way as it stood then (none: only
+/// the ground). Either one changed is worth another ask; until then the answer would be the same.
+struct Waits {
+    ground: Arc<sim::ground::Versions>,
+    by: Vec<(Id, Option<Pose>)>,
 }
 
-/// The releases still owed their map, and the asks sent so far, which number their transfers.
+struct Owed {
+    lies: Lies,
+    /// Asked no sooner than this, and what a refusal waits on ([`BLOCKED`] at most). None: a stale answer, asked again.
+    at: Micros,
+    wait: Micros,
+    waits: Option<(Waits, Micros)>,
+    /// The reasons said, each once.
+    said: BTreeSet<&'static str>,
+}
+
+impl Owed {
+    fn due(&self, now: Micros, b: &Bodies) -> bool {
+        self.at <= now
+            && self.waits.as_ref().is_none_or(|(w, longest)| {
+                *longest <= now
+                    || !Arc::ptr_eq(&w.ground, &b.form_map)
+                    || w.by.iter().any(|(id, pose)| stands(b, *id) != *pose)
+            })
+    }
+}
+
+fn stands(b: &Bodies, body: Id) -> Option<Pose> {
+    Some(b.runner.controller.build_basis(body)?.moved.pose)
+}
+
+/// The releases still owed their map. One map is asked for at a time, each on the ground the last one left: maps
+/// prepared side by side would each make the others stale. A load that must wait lets the next one go first.
 #[derive(Default)]
 pub(super) struct Owing {
     loads: BTreeMap<Id, Owed>,
+    /// The asks sent so far, which number their transfers, and the one out.
     asks: u64,
+    out: Option<u64>,
+    /// Whether the bodies were asked for, for the next ask to read.
+    primed: bool,
 }
 
-/// One owed map asked of the edit checker: the load, where it lies, the transfer its part is written as (in no log),
-/// and the replica's version when asked.
+/// One owed map asked for: the load, where it lies, the transfer its part is written as (in no log), and the replica's
+/// version when asked.
 pub(super) struct Ask {
+    pub n: u64,
     pub load: Id,
     pub lies: Lies,
     pub transfer: Id,
     pub planned: u64,
 }
 
-pub(super) type Back = (Id, Result<PartMaps, crate::setdown::PartRefusal>);
+/// Why there is no map yet, and what that waits on (None: the ask was stale).
+pub(super) struct NoMap {
+    reason: Refusal,
+    waits: Option<Waits>,
+}
+
+impl NoMap {
+    pub(super) fn stale(detail: &str) -> NoMap {
+        NoMap {
+            reason: Refusal {
+                name: "edit.stale",
+                detail: detail.into(),
+            },
+            waits: None,
+        }
+    }
+}
+
+pub(super) struct Back {
+    n: u64,
+    load: Id,
+    lies: Lies,
+    map: Result<PartMaps, NoMap>,
+}
 
 /// The scope of the transfers only the walkers' trees are told, never the log's, named as a motion's are
 /// ([`motion_effects`]): an ask made again is a new transfer, which a tree told of an earlier one takes.
@@ -119,19 +172,32 @@ pub(super) fn unseen(town: &sim::walk::town::Town, ask: &Ask) -> bool {
     lies(&town.tree, ask.load) == Some(ask.lies)
 }
 
-/// Off the clock: the ground with the load on it and G2's guard on that change, both from the checker's own town, whose
-/// tree has the load where the walkers' has it. The published copy already has it at rest and would show no change.
-pub(super) fn prepare(
+/// Off the clock: the ground with the load on it and G2's guard on that change, both from a copy of the checker's own
+/// town, whose tree has the load where the walkers' has it. The published copy already has it at rest and would show no
+/// change.
+fn prepare(
     town: &sim::walk::town::Town,
     ask: &Ask,
-    souls: Vec<sim::edit::safety::Who>,
+    souls: Vec<Who>,
     source: &buildsafe::MapBasis,
     snapshot: &buildsafe::BodySnapshot,
-) -> Result<PartMaps, crate::setdown::PartRefusal> {
+) -> Result<PartMaps, NoMap> {
+    // Something is in the way: the bodies it names as the snapshot has them.
+    let blocked = |reason: Refusal, by: &[Id]| {
+        let stood = |id: &Id| {
+            let m = snapshot.movers.iter().find(|m| m.moved.id == *id);
+            (*id, m.map(|m| m.moved.pose))
+        };
+        let waits = (!prepared_again(reason.name)).then(|| Waits {
+            ground: Arc::clone(&source.stamp),
+            by: by.iter().map(stood).collect(),
+        });
+        NoMap { reason, waits }
+    };
     let header = &town.doors.header;
-    let p = part(header, ask, town.doors.next)?;
+    let p = part(header, ask, town.doors.next).map_err(|e| blocked(e, &[]))?;
     let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
-    let known = sim::edit::safety::Known::of(town);
+    let known = Known::of(town);
     let (guard, class_guards, found) = sim::edit::safety::check_on_classes(
         &town.tree,
         header,
@@ -140,21 +206,24 @@ pub(super) fn prepare(
         &known,
         &snapshot.classes,
     )
-    .map_err(|detail| Refusal {
-        name: "part.unsafe-check",
-        detail,
+    .map_err(|detail| {
+        let name = "part.unsafe-check";
+        blocked(Refusal { name, detail }, &[])
     })?;
-    crate::setdown::part_verdict(&found)?;
+    crate::setdown::part_verdict(&found)
+        .map_err(|e| blocked(e.reason, &in_the_way(&found, &bodies)))?;
+    let mut near = Vec::new();
     let maps = buildsafe::PreparedMaps::prepare_on(
         &town.tree,
         header,
         Arc::new(p),
         source,
         &snapshot.movers,
+        &mut near,
     )
-    .map_err(|r| Refusal {
-        name: r.name,
-        detail: r.detail,
+    .map_err(|r| {
+        let (name, detail) = (r.name, r.detail);
+        blocked(Refusal { name, detail }, &near)
     })?;
     Ok(PartMaps {
         ground_check: None,
@@ -164,6 +233,51 @@ pub(super) fn prepare(
         souls,
         holders: BTreeSet::new(),
     })
+}
+
+/// The bodies a guard's verdict names.
+fn in_the_way(found: &[edit::Unsafe], bodies: &[Who]) -> Vec<Id> {
+    let named: BTreeSet<Id> = found
+        .iter()
+        .filter_map(|u| bodies.iter().find(|w| w.soul == u.soul || w.body == u.soul))
+        .map(|w| w.body)
+        .collect();
+    named.into_iter().collect()
+}
+
+/// The edit checker's part of an ask, and all it does for one: it copies its town, whose ground is that of every edit
+/// committed (`town`), and waits for nothing. The map is prepared from the copy on a thread of its own, so an edit or a
+/// set-down that comes meanwhile is checked at once. Its answer always comes: `events` gets one for every ask.
+pub(super) fn ask(
+    ask: Ask,
+    town: Result<sim::walk::town::Town, NoMap>,
+    souls: Vec<Who>,
+    snapshot: Arc<buildsafe::BodySnapshot>,
+    events: &Sender<Event>,
+) -> Result<(), std::sync::mpsc::SendError<Event>> {
+    let (n, load, lies) = (ask.n, ask.load, ask.lies);
+    let back = move |map| Event::Owed(Box::new(Back { n, load, lies, map }));
+    let town = match town {
+        Ok(town) => town,
+        Err(e) => return events.send(back(Err(e))),
+    };
+    let to = events.clone();
+    let spawned = thread::Builder::new().name("owed-map".into()).spawn(move || {
+        let map = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &snapshot.map {
+            Some(source) => prepare(&town, &ask, souls, source, &snapshot),
+            None => Err(NoMap::stale("no walkers' map to add the load to")),
+        }));
+        let failed = |_| Err(NoMap::stale("preparing the map panicked"));
+        let _ = to.send(back(map.unwrap_or_else(failed)));
+    });
+    match spawned {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let e = NoMap::stale(&format!("no thread to prepare the map: {e}"));
+            let map = Err(e);
+            events.send(Event::Owed(Box::new(Back { n, load, lies, map })))
+        }
+    }
 }
 
 impl Clock {
@@ -184,22 +298,20 @@ impl Clock {
             }
             match lies(live, *node) {
                 Some(at) if lies(&b.town.tree, *node) != Some(at) => {
-                    let out = self.owed.loads.get(node).is_some_and(|o| o.out);
-                    self.owed.loads.insert(
-                        *node,
-                        Owed {
-                            lies: at,
-                            out,
-                            at: now,
-                            wait: AGAIN,
-                            said: None,
-                        },
-                    );
+                    let owed = Owed {
+                        lies: at,
+                        at: now,
+                        wait: AGAIN,
+                        waits: None,
+                        said: BTreeSet::new(),
+                    };
+                    self.owed.loads.insert(*node, owed);
                 }
                 _ => {}
             }
         }
         if self.owed.loads.is_empty() {
+            self.owed.primed = false;
             return;
         }
         // Taken up, moved by an edit or mapped with another change since: nothing is owed for where it lay.
@@ -207,71 +319,100 @@ impl Clock {
         self.owed
             .loads
             .retain(|id, o| lies(live, *id) == Some(o.lies) && lies(town, *id) != Some(o.lies));
-        let due: Vec<(Id, Lies)> = self
-            .owed
-            .loads
-            .iter()
-            .filter(|(_, o)| !o.out && o.at <= now)
+        if self.owed.out.is_some() {
+            return;
+        }
+        // The one that has waited longest, then by id.
+        let due = self.owed.loads.iter().filter(|(_, o)| o.due(now, b));
+        let Some((load, lies)) = due
+            .min_by_key(|(id, o)| (o.at, **id))
             .map(|(id, o)| (*id, o.lies))
-            .collect();
-        let planned = self.replica.version();
-        for (load, lies) in due {
-            self.owed.asks += 1;
-            let Some(transfer) = transfer(self.replica.header(), self.owed.asks) else {
-                return;
-            };
-            let ask = Ask {
-                load,
-                lies,
-                transfer,
-                planned,
-            };
-            let sent = self
-                .edits
-                .as_ref()
-                .is_some_and(|tx| tx.send(CheckJob::Owed(Box::new(ask))).is_ok());
-            if !sent {
-                return;
-            }
+        else {
+            self.owed.primed = false;
+            return;
+        };
+        let Some(edits) = &self.edits else { return };
+        // The bodies are built at a tick's commits when asked for: asked for now and read by the next tick's ask, so
+        // the checker's thread waits for none.
+        if !std::mem::replace(&mut self.owed.primed, true) {
+            edits.walkers.want();
+            return;
+        }
+        if edits.walkers.asked() {
+            return;
+        }
+        self.owed.primed = false;
+        self.owed.asks += 1;
+        let n = self.owed.asks;
+        let Some(transfer) = transfer(self.replica.header(), n) else {
+            return;
+        };
+        let ask = Ask {
+            n,
+            load,
+            lies,
+            transfer,
+            planned: self.replica.version(),
+        };
+        #[cfg(debug_assertions)]
+        if std::env::var_os("WORLDD_TEST_MAP").is_some() {
+            eprintln!("worldd: test-owed: {} is asked for", show(load));
+        }
+        if edits.send(CheckJob::Owed(Box::new(ask))).is_ok() {
             self.edit_job_out();
-            if let Some(o) = self.owed.loads.get_mut(&load) {
-                o.out = true;
-            }
+            self.owed.out = Some(n);
         }
     }
 
-    /// The owed maps back since the last tick, each installed whole or not at all.
+    /// An owed map came back, or word that there is none: counted once, and kept for the next tick.
+    pub(super) fn owed_back(&mut self, back: Back) {
+        if self.owed.out == Some(back.n) {
+            self.owed.out = None;
+            self.edit_job_back();
+            self.owed_back.push(back);
+        }
+    }
+
+    /// The checker's thread ended: its count is already taken off, and no late answer is counted again.
+    pub(super) fn owed_gone(&mut self) {
+        self.owed.out = None;
+    }
+
+    /// The owed map back since the last tick, installed whole or not at all, for a load still owed it.
     pub(super) fn owed_maps(&mut self, now: Micros) {
         let mut kept = Vec::new();
-        for (load, mut checked) in std::mem::take(&mut self.owed_back) {
-            let done = self.owed_map(load, &mut checked);
+        let mut backs = std::mem::take(&mut self.owed_back);
+        backs.sort_by_key(|b| b.load);
+        for mut back in backs {
+            let load = back.load;
+            let owed = self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
+            let done = owed.then(|| self.owed_map(load, &mut back.map));
             // Whatever was not installed is dropped off the clock.
-            if let Ok(pm) = &mut checked {
+            if let Ok(pm) = &mut back.map {
                 kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
             }
-            let Some(o) = self.owed.loads.get_mut(&load) else {
+            let (Some(done), Some(o)) = (done, self.owed.loads.get_mut(&load)) else {
                 continue;
             };
-            o.out = false;
-            match done {
-                Ok(()) => {
-                    self.owed.loads.remove(&load);
-                    eprintln!(
-                        "worldd: carry.map-installed: {} is on the walkers' map where it was let go",
-                        show(load)
-                    );
-                }
-                Err(r) => {
-                    o.at = now + o.wait;
-                    o.wait = (o.wait * 2).min(AGAIN_MOST);
-                    if !prepared_again(r.name) && o.said != Some(r.name) {
-                        o.said = Some(r.name);
-                        eprintln!(
-                            "worldd: carry.map-owed: {} is not on the walkers' map yet: {r}",
-                            show(load)
-                        );
-                    }
-                }
+            let Err(no) = done else {
+                self.owed.loads.remove(&load);
+                eprintln!(
+                    "worldd: carry.map-installed: {} is on the walkers' map where it was let go",
+                    show(load)
+                );
+                continue;
+            };
+            o.at = now + o.wait;
+            o.wait = (o.wait * 2).min(AGAIN_MOST);
+            // A stale answer is common and says nothing by itself: said once it has been so for as long as it waits.
+            let (say, name) = (no.waits.is_some() || o.wait == AGAIN_MOST, no.reason.name);
+            o.waits = no.waits.map(|w| (w, now + BLOCKED));
+            if say && o.said.insert(name) {
+                eprintln!(
+                    "worldd: carry.map-owed: {} is not on the walkers' map yet: {}",
+                    show(load),
+                    no.reason
+                );
             }
         }
         if !kept.is_empty()
@@ -281,45 +422,35 @@ impl Clock {
         }
     }
 
-    fn owed_map(
-        &mut self,
-        load: Id,
-        checked: &mut Result<PartMaps, crate::setdown::PartRefusal>,
-    ) -> R<()> {
-        let stale = |detail: &str| Refusal {
-            name: "edit.stale",
-            detail: detail.into(),
+    fn owed_map(&mut self, load: Id, checked: &mut Result<PartMaps, NoMap>) -> Result<(), NoMap> {
+        let refused = |r: Refused| NoMap {
+            reason: Refusal {
+                name: r.name,
+                detail: r.detail,
+            },
+            waits: None,
         };
-        let pm = checked.as_mut().map_err(|e| e.reason.clone())?;
-        let b = self
-            .bodies
-            .as_mut()
-            .ok_or_else(|| stale("no walkers to map for"))?;
-        let maps = pm.maps.as_ref().ok_or_else(|| stale("no map"))?;
-        // The map was cut for the load where it lay when it was asked. It must lie there still.
-        let cut = maps.part.effects.iter().find_map(|e| match &e.body {
-            Body::Transfer(TransferRec::Leave { node, pose, .. }) if *node == load => Some((
-                pose.frame.node,
-                Place {
-                    position: pose.position,
-                    orientation: pose.orientation,
-                    support: pose.support,
-                },
-            )),
-            _ => None,
-        });
-        if cut.is_none() || lies(self.replica.tree(), load) != cut {
-            return Err(stale("the load lies elsewhere now"));
-        }
-        let refused = |r: Refused| Refusal {
-            name: r.name,
-            detail: r.detail,
+        let pm = match checked {
+            Ok(pm) => pm,
+            Err(e) => return Err(std::mem::replace(e, NoMap::stale(""))),
         };
-        b.check_map(maps).map_err(refused)?;
+        let none = || NoMap::stale("no walkers to map for");
+        let b = self.bodies.as_mut().ok_or_else(none)?;
+        b.check_map(pm.maps.as_ref().ok_or_else(none)?)
+            .map_err(refused)?;
         let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
-        pm.commit_verdict(&bodies, &b.classes())
-            .map_err(|e| e.reason)?;
-        let mut maps = pm.maps.take().ok_or_else(|| stale("no map"))?;
+        pm.commit_verdict(&bodies, &b.classes()).map_err(|e| {
+            let by = in_the_way(&e.unsafe_bodies, &bodies);
+            let waits = (!prepared_again(e.reason.name)).then(|| Waits {
+                ground: Arc::clone(&b.form_map),
+                by: by.into_iter().map(|id| (id, stands(b, id))).collect(),
+            });
+            NoMap {
+                reason: e.reason,
+                waits,
+            }
+        })?;
+        let mut maps = pm.maps.take().ok_or_else(none)?;
         let part = Arc::clone(&maps.part);
         let checker = maps.checker.take();
         // The world has the load there already: only the map is written.

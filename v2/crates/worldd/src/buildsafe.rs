@@ -1078,15 +1078,41 @@ impl PreparedMaps {
         Self::prepare_rebuilt(copy, part, source, movers, None)
     }
 
-    /// The same preparation on a tree that is not the published copy's (#9369: the checker's own town's).
+    /// The same preparation on a tree that is not the published copy's (#9369: a copy of the checker's own town's), on a
+    /// thread that is not the checker's: its cuts are not counted with the checker's. `near` gets the bodies the change
+    /// must place again, of which a refusal to place one says no name.
     pub fn prepare_on(
         tree: &Tree,
         header: &replica::effects::Header,
         part: Arc<Part>,
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
+        near: &mut Vec<Id>,
     ) -> Result<Self, replica::edit::Refused> {
-        Self::rebuilt_on((tree, header), part, source, movers, None)
+        let rebuilt = Self::cut_on((tree, header), &part, source)?;
+        let affected = movers.iter().filter(|b| rebuilt.affects(b, source.ground));
+        near.extend(affected.map(|b| b.moved.id));
+        Self::rebound(rebuilt, part, source, movers)
+    }
+
+    fn cut_on(
+        (tree, header): (&Tree, &replica::effects::Header),
+        part: &Part,
+        source: &MapBasis,
+    ) -> Result<Rebuilt, replica::edit::Refused> {
+        sim::edit::safety::cut(
+            &mut tree.frozen(),
+            header,
+            source.ground,
+            &source.stamp,
+            &source.basis,
+            part,
+        )
+        .map_err(|detail| replica::edit::Refused {
+            op: None,
+            name: "edit.map-unchecked",
+            detail,
+        })
     }
 
     /// The ground for `part`: `kept` when the plan's guard already built it (#3743), else built here; then the rebinds.
@@ -1097,33 +1123,20 @@ impl PreparedMaps {
         movers: &[sim::controller::BuildBasis],
         kept: Option<Rebuilt>,
     ) -> Result<Self, replica::edit::Refused> {
-        Self::rebuilt_on((copy.tree(), copy.header()), part, source, movers, kept)
+        let rebuilt = match kept {
+            Some(r) => r,
+            None => Self::cut_on((copy.tree(), copy.header()), &part, source)?,
+        };
+        crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
+        Self::rebound(rebuilt, part, source, movers)
     }
 
-    fn rebuilt_on(
-        (tree, header): (&Tree, &replica::effects::Header),
+    fn rebound(
+        rebuilt: Rebuilt,
         part: Arc<Part>,
         source: &MapBasis,
         movers: &[sim::controller::BuildBasis],
-        kept: Option<Rebuilt>,
     ) -> Result<Self, replica::edit::Refused> {
-        let rebuilt = match kept {
-            Some(r) => r,
-            None => sim::edit::safety::cut(
-                &mut tree.frozen(),
-                header,
-                source.ground,
-                &source.stamp,
-                &source.basis,
-                &part,
-            )
-            .map_err(|detail| replica::edit::Refused {
-                op: None,
-                name: "edit.map-unchecked",
-                detail,
-            })?,
-        };
-        crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
         let (surfaces, rebinds) = rebuilt
             .prepare_rebind_surfaces(movers, source.ground)
             .map_err(|r| replica::edit::Refused {

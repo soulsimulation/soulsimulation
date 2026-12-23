@@ -149,10 +149,13 @@ fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
 
 /// The world served again, before a lift, where a client gone 1.5 s has left its activities.
 fn restart_gone_soon(c: &mut Case) {
+    restart_with(c, &[("WORLDD_GONE_AFTER_MS", "1500")]);
+}
+
+fn restart_with(c: &mut Case, envs: &[(&str, &str)]) {
     let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
     c.process.take();
-    let gone = [("WORLDD_GONE_AFTER_MS", "1500")];
-    let process = serve_env(&c.w, &c.socket, None, &gone);
+    let process = serve_env(&c.w, &c.socket, None, envs);
     process.line("listening ", 120);
     c.process = Some(process);
     for (i, sequence) in sequences.into_iter().enumerate() {
@@ -224,4 +227,39 @@ fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
     assert_eq!(late, None, "a map of where it lay");
     c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
     c.walk(2, inside);
+}
+
+/// An ordinary set-down whose landing is written with no prepared map (`GenericLanding` with a holder inside its
+/// footprint): it is owed its map like any release, and the map is not installed twice.
+#[test]
+fn i9369_an_ordinary_landing_written_without_its_map_gets_it() {
+    let mut c = Case::new("map-owed-landing");
+    restart_with(&mut c, &[("WORLDD_TEST_UNMAPPED_LANDING", "1")]);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(M, 8 * M));
+    assert_eq!(c.set_down(crew).kind, 1);
+    mapped(&c);
+    std::thread::sleep(Duration::from_secs(1));
+    let process = c.process.as_ref().unwrap();
+    let again = process.lines.try_iter().find(|l| l.contains("carry.map-installed"));
+    assert_eq!(again, None);
+}
+
+/// The map that waits is not prepared again while neither the Soul in its way nor the ground changes.
+#[test]
+fn i9369_a_map_that_waits_is_not_prepared_again_until_something_changes() {
+    let (mut c, _, at, _) = pen("map-owed-still");
+    both_retire(&mut c, [0, 1]);
+    let process = c.process.as_ref().unwrap();
+    process.line("worldd: carry.map-owed", 20);
+    process.lines.try_iter().for_each(drop);
+    std::thread::sleep(Duration::from_secs(6));
+    let asked = |c: &Case| {
+        let lines = c.process.as_ref().unwrap().lines.try_iter();
+        lines.filter(|l| l.starts_with("worldd: test-owed")).count()
+    };
+    assert_eq!(asked(&c), 0, "asked with nothing changed");
+    c.walk(2, Vec3::new(at.x, 0, at.z));
+    mapped(&c);
 }

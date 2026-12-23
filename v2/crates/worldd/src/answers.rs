@@ -2381,7 +2381,6 @@ impl EditQueue {
                 | CheckJob::Make(_)
                 | CheckJob::Held(_)
                 | CheckJob::Part(_)
-                | CheckJob::Owed(_)
         ) {
             self.walkers.want();
         }
@@ -13443,8 +13442,7 @@ pub fn start<S: Storage + 'static>(
                         c.made.push(*k);
                     }
                     Event::Owed(k) => {
-                        c.edit_job_back();
-                        c.owed_back.push(*k);
+                        c.owed_back(*k);
                     }
                     Event::Part(k) => {
                         c.edit_job_back();
@@ -13492,6 +13490,7 @@ pub fn start<S: Storage + 'static>(
                         );
                         c.outstanding = c.outstanding.saturating_sub(c.edits_out);
                         c.edits_out = 0;
+                        c.owed_gone();
                         c.forms.places_back(true);
                     }
                     Event::PlaceClassesFailed(why) => {
@@ -14366,6 +14365,13 @@ fn edit_checker(
                                         }
                                         Err(e) => return Err(refused(e)),
                                     };
+                                    // A served test's landing written as one whose holder is inside its footprint.
+                                    #[cfg(debug_assertions)]
+                                    let maps = maps.filter(|_| {
+                                        r.step != crate::assembly::Step::GenericLanding
+                                            || std::env::var_os("WORLDD_TEST_UNMAPPED_LANDING")
+                                                .is_none()
+                                    });
                                     if maps.is_none()
                                         && r.step == crate::assembly::Step::GenericLanding
                                     {
@@ -14402,44 +14408,31 @@ fn edit_checker(
                         continue;
                     }
                     CheckJob::Owed(ask) => {
-                        let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
-                            Ok(s) => (s, false),
-                            Err(s) => (s, true),
-                        };
-                        // Every commit the snapshot's map holds: this town's tree is the ask's tree before.
+                        // The snapshot first: the town then has every commit its map holds, and one more only makes
+                        // the answer stale. Nothing is waited for here ([`owed_map::ask`]).
+                        let snapshot = walkers.current();
                         town.add(walkers.take());
                         let needed = walkers.edited().max(ask.planned);
-                        let copy = publisher.wait_for(needed, Duration::from_secs(1));
+                        let copy = publisher.wait_for(needed, Duration::ZERO);
                         let ground = buildsafe::open_ground(&copy);
-                        let checked = match (&snapshot.map, town.on(&copy, ground, false)) {
-                            (Some(_), Some(t)) if owed_map::unseen(t, &ask) => {
-                                walkers.seed_again();
-                                Err(Refusal {
-                                    name: "edit.stale",
-                                    detail: "the checker's town is read from the walkers' again"
-                                        .into(),
+                        let own = if copy.version() < needed {
+                            Err(owed_map::NoMap::stale(
+                                "the world at the ask's tick is not built yet",
+                            ))
+                        } else {
+                            match town.on(&copy, ground, false) {
+                                Some(t) if owed_map::unseen(t, &ask) => {
+                                    walkers.seed_again();
+                                    Err(owed_map::NoMap::stale(
+                                        "the checker's town is read from the walkers' again",
+                                    ))
                                 }
-                                .into())
+                                Some(t) => Ok(t.duplicate()),
+                                None => Err(owed_map::NoMap::stale("no ground to add the load to")),
                             }
-                            (Some(source), Some(t)) if !late && copy.version() >= needed => {
-                                let souls = buildsafe::souls(&copy, &kinds);
-                                owed_map::prepare(t, &ask, souls, source, &snapshot)
-                            }
-                            (Some(_), Some(_)) => Err(Refusal {
-                                name: "edit.stale",
-                                detail: "the world at the ask's tick was not built in time".into(),
-                            }
-                            .into()),
-                            _ => Err(Refusal {
-                                name: "edit.map-unchecked",
-                                detail: "no walkers' map to add the load to".into(),
-                            }
-                            .into()),
                         };
-                        if events
-                            .send(Event::Owed(Box::new((ask.load, checked))))
-                            .is_err()
-                        {
+                        let souls = buildsafe::souls(&copy, &kinds);
+                        if owed_map::ask(*ask, own, souls, snapshot, &events).is_err() {
                             break;
                         }
                         continue;
