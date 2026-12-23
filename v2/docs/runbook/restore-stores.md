@@ -78,6 +78,9 @@ until then, this machine may hold the only copy of what its restore needs. `ops 
 the machine, with the settings the worlds have (`WORLDS_ROOT`, `SOULS_BACKUP_URL`, `SOULS_BACKUP_KEY_FILE`, `AWS_*`,
 `DIRECTORY_STORE_*`):
 
+**On a real machine only with a build that has both #9706 and the claim check that came after it (#9580).** One with #9706
+alone says `fits` for a reseeded world that would not come back, and a folder a world has left can replace its backup.
+
 ```sh
 v2/target/release/ops support-ship --check   # writes nothing: one line a world, and how much would go
 v2/target/release/ops support-ship   # puts what is missing into the bucket, reads each copy back, then the same lines
