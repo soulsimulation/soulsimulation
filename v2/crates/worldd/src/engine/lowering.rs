@@ -17,6 +17,9 @@ pub(super) struct LeftInAir {
     pub(super) down: LettingDown,
 }
 
+/// Trial only: the thing hoisted, and when.
+static TRIAL_TABLE: std::sync::Mutex<Option<(Id, Micros)>> = std::sync::Mutex::new(None);
+
 /// Where and when `load`'s node says it was let go in the air ([`F_LEFT_IN_AIR`]).
 pub(super) fn let_go_at(tree: &Tree, load: Id) -> Option<(Value, Micros)> {
     let n = tree.node(tree.handle(load)?)?;
@@ -73,6 +76,40 @@ impl Engine {
         }
     }
 
+    /// Trial only: the thing hoisted and all that is on it, as the world's own tree has them: once before it is lifted, then
+    /// once a second for 20 s.
+    fn trial_say(&self, live: &Tree, now: Micros, first: bool) {
+        let Some((load, since)) = *TRIAL_TABLE.lock().unwrap() else {
+            return;
+        };
+        if !first && ((now - since) % 1_000_000 != 0 || now - since > 20_000_000) {
+            return;
+        }
+        let ground = live.node(live.handle(load).unwrap()).unwrap().parent();
+        let mut stack = vec![live.handle(load).unwrap()];
+        while let Some(h) = stack.pop() {
+            stack.extend(live.children(h).into_iter().flatten());
+            let n = live.node(h).unwrap();
+            let at = ground.and_then(|g| {
+                let x = sim::ground::scene::xform_to(live, h, live.handle(g)?)?;
+                Some([x.pos.x / 1000, x.pos.y / 1000, x.pos.z / 1000])
+            });
+            eprintln!(
+                "TRIAL tree +{:.1}s {} {} parent {:?} slot {:?} own place {:?} on the ground's frame {at:?} mm",
+                (now - since) as f64 / 1e6,
+                show(n.id()),
+                n.kind().as_str().split('@').next().unwrap(),
+                n.parent().map(show),
+                n.slot(),
+                n.place().map(|p| [
+                    p.position.x / 1000,
+                    p.position.y / 1000,
+                    p.position.z / 1000
+                ]),
+            );
+        }
+    }
+
     /// Trial only, for the film: once the file `$TRIAL_HOIST` is there, the loose thing nearest the place in it (x, z in
     /// mm) is put that much higher (third number, mm) and let go there, as if its last carrier had just gone.
     #[allow(clippy::disallowed_methods)]
@@ -113,6 +150,8 @@ impl Engine {
             node.parent().unwrap(),
             node.audience(),
         );
+        TRIAL_TABLE.lock().unwrap().replace((load, now));
+        self.trial_say(live, now, true);
         eprintln!(
             "TRIAL hoist {} of kind {} {d} mm off, at {:?}, now {now}",
             show(load),
@@ -156,6 +195,7 @@ impl Engine {
     /// a start, then each compared with where it is. One that is anywhere else hangs no more, and its node no longer
     /// says so. Their number and how long the first of them has hung are in `health.json`.
     pub(super) fn count_in_the_air(&mut self, live: &Tree, tree: &mut Option<Tree>, now: Micros) {
+        self.trial_say(live, now, false);
         self.trial_hoist(live, tree, now);
         if !std::mem::replace(&mut self.in_air.read, true) && live.ever_held(F_LEFT_IN_AIR) {
             let mut stack = vec![live.root()];

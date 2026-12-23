@@ -1,6 +1,6 @@
 # Trial, never merged (#9493): a load that hangs in the air comes down, filmed live on the page, on a hosted runner.
-name: trial-left-film
-on: { push: { branches: [trial/9493-l20-film] } }
+name: trial-left-bowls
+on: { push: { branches: [trial/9493-l20-bowls] } }
 permissions: { contents: read, actions: read }
 defaults:
   run:
@@ -29,6 +29,15 @@ jobs:
           sha256sum "$out"/bin/*; tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/engine.tgz" engine
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: engine, path: '${{ runner.temp }}/engine.tgz', retention-days: 7 }
+      - name: What the loads cost the clock in a release build
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"; mkdir -p "$RUNNER_TEMP/cost"; cd v2
+          cargo test --release --locked -p worldd --test landing_stranger --no-run 2>&1 | tail -30 | tee "$RUNNER_TEMP/b.txt"
+          bin="$(sed -n 's/.*(\([^)]*landing_stranger[^)]*\)).*/\1/p' "$RUNNER_TEMP/b.txt" | tail -1)"; cd crates/worldd
+          BRAIN_MODE=fake SERVED_ECHO=1 SOULS_TEST_SCRATCH="$RUNNER_TEMP/cost" timeout 1500 "$bin" --exact trial_what_fifty_loads_cost --ignored --nocapture --test-threads 1 >"$RUNNER_TEMP/cost.txt" 2>&1 || true
+          grep -a "TRIAL arm\|test result\|panicked" "$RUNNER_TEMP/cost.txt" | cut -c1-420
+          for w in true false; do echo "searched $w: $(grep -a "TRIAL look" "$RUNNER_TEMP/cost.txt" | grep "searched $w" | awk '{print $3}' | sort -n | awk '{a[NR]=$1} END {print NR, "median", a[int((NR+1)/2)], "max", a[NR], "min", a[1]}')"; done
+          grep -a "TRIAL search" "$RUNNER_TEMP/cost.txt" | awk '{print $3}' | sort -n | awk '{a[NR]=$1} END {print "search", NR, "median", a[int((NR+1)/2)], "max", a[NR]}'
   film:
     needs: engine
     runs-on: ubuntu-24.04
@@ -68,7 +77,7 @@ jobs:
           export LV_CHROME_ARGS="--no-sandbox --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
           for _ in $(seq 40); do awk '{exit !($1<1)}' /proc/loadavg && break; sleep 5; done
           timeout 1500 node .github/trial/film.mjs "$OUT/film" 2>&1 | tee "$OUT/film.log" || echo "ended without its end"
-          grep -rhs "TRIAL\|hangs\|let down" .local/film --include='*.log' | tail -20 || true
+          grep -rhs "TRIAL tree\|TRIAL hoist" .local/film --include='*.log' | cut -c1-330 | head -80 || true
           find .local/film -name worldd.log -exec cp {} "$OUT/" \; || true
           find .local/film -name health.json -exec cp {} "$OUT/" \; || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
