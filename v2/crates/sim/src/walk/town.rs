@@ -1789,10 +1789,8 @@ impl Town {
         grounds(base, &ids, &mut touched);
         let kids = basis.index.children(base, &ids);
         // How far what holds the change may reach, as it was and as it is (#9451).
-        let mut beside = Beside {
-            fills: basis.index.fills(base, &ids),
-            ..Beside::default()
-        };
+        let mut beside = Beside::default();
+        beside.fills = basis.index.fills(base, &ids);
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
