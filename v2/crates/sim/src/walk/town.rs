@@ -1676,6 +1676,7 @@ impl Town {
         part: &Part,
     ) -> Result<Rebuilt, String> {
         crate::commit::off_clock();
+        let prof0 = std::time::Instant::now();
         // What the part changes is read in the tree before it is applied to it in place: no second copy (G3b).
         let prerequisites = Arc::new(Self::prerequisites(base, part));
         let words = Arc::new(Self::word_sets(base, part));
@@ -1735,6 +1736,7 @@ impl Town {
         // The open ground's scene as the part leaves it, read at most once for every class, and only when a class's cut
         // reaches the open ground's edge (#6290, [`Town::recut`]).
         let edge_scene = EdgeScene::new();
+        eprintln!("PROF 0 before-classes {}", prof0.elapsed().as_micros());
         // One class's ground on its own basis: the standard class's, and each prepared class's with the same cut of
         // its own squares and the same read of its buildings (S13b), each built whole only when it must be.
         let class = |basis: &Basis| -> Result<(Fresh, Basis, Option<&'static str>), String> {
@@ -1778,6 +1780,7 @@ impl Town {
                     )?)),
                 }
             };
+            let settle = std::time::Instant::now();
             let mut after = match &fresh {
                 Fresh::Whole(g) => g.3.clone(),
                 Fresh::Squares(_, next, _) => next.clone(),
@@ -1839,6 +1842,11 @@ impl Town {
                 after.reach = Arc::new(reaches);
                 after.ends = Arc::new(ends);
             }
+            eprintln!(
+                "PROF {} town.settle {}",
+                basis.size.radius_mm(),
+                settle.elapsed().as_micros()
+            );
             Ok((fresh, after, why))
         };
         // Each prepared class on a thread of its own beside the standard class's (#7076): a class reads the tree and its
@@ -1902,6 +1910,12 @@ impl Town {
         things: &BTreeSet<Id>,
         edge_scene: &EdgeScene,
     ) -> Result<Fresh, &'static str> {
+        let size = basis.size.radius_mm();
+        let mut at = std::time::Instant::now();
+        let mut lap = |what: &str| {
+            eprintln!("PROF {size} town.{what} {}", at.elapsed().as_micros());
+            at = std::time::Instant::now();
+        };
         let open = &basis.open;
         let cut = |sq: (i32, i32)| {
             if !open.squares.contains_key(&sq) {
@@ -1918,6 +1932,7 @@ impl Town {
         let r = basis
             .index
             .recut(before, after, ids, basis.size.radius_mm(), terrain, &cut)?;
+        lap("index");
         // The open ground is cut over the box of what stands on it (`OpenGround::squares`), so a change on a square at
         // that box's edge may move the edge in: a whole build would no longer cut the squares past it, and a body
         // standing there would have no ground (#6290). A change that moves it out already builds whole (a square not
@@ -1967,6 +1982,7 @@ impl Town {
                 }
             }
         }
+        lap("edge");
         let mut cut_open = (**open).clone();
         // The tops of the ground cover a body walks on (#5906): a change that brings, moves or takes cover gives the
         // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
@@ -1985,6 +2001,7 @@ impl Town {
                 cut_open.tops = Some(Arc::new(now));
             }
         }
+        lap("open.clone+tops");
         let tops_moved = !tops_at.is_empty();
         // The ground's doors (S13): a building placed or removed may bring or take one.
         cut_open.doors =
@@ -2031,6 +2048,7 @@ impl Town {
             cut_open.squares.insert(sq, Arc::new(pieces.clone()));
             squares.push((sq, pieces, on, wet));
         }
+        lap("squares");
         // In the order a whole cut lists them: by square, z then x, and in each square as cut.
         cut_open.meets.sort_by_key(|(s, _)| (s.1, s.0));
         let basis = Basis {
@@ -2082,6 +2100,7 @@ impl Town {
                 things.insert(*t);
             }
         }
+        lap(&format!("things({}) {:?}", things.len(), things));
         let mut basis = basis;
         let mut buildings = if things.is_empty() {
             Vec::new()
@@ -2091,6 +2110,7 @@ impl Town {
             basis.joined = Arc::new(joined);
             bs
         };
+        lap("read_again");
         // A link whose meets changed, or the pieces of a square it meets (#8213: a gate, as a step, has an end only
         // where its meet's middle lies on them), that no building holds, before the change or as read now, is the open
         // ground's own: a gate. The gates are read again, as a whole build reads them (without the links the buildings
@@ -2115,6 +2135,7 @@ impl Town {
                 Town::gates(after, ground, &basis, &known).ok_or("the gates cannot be read")?,
             );
         }
+        lap("gates");
         Ok(Fresh::Squares(squares, basis, buildings))
     }
 
@@ -2202,6 +2223,12 @@ impl Town {
         basis: &Basis,
         cut: Option<&BTreeSet<(i32, i32)>>,
     ) -> Option<Group> {
+        let size = basis.size.radius_mm();
+        let mut at = std::time::Instant::now();
+        let mut lap = |what: &str| {
+            eprintln!("PROF {size} again.{what} {}", at.elapsed().as_micros());
+            at = std::time::Instant::now();
+        };
         let gh = after.handle(ground)?;
         let open = &basis.open;
         let on =
@@ -2218,7 +2245,17 @@ impl Town {
                 doors: &open.doors,
                 terrain: open.tops.as_deref(),
             };
-            Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room).ok()
+            let t = std::time::Instant::now();
+            let b =
+                Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room)
+                    .ok();
+            eprintln!(
+                "PROF {size} again.read.{thing:?} {} floors {} links {}",
+                t.elapsed().as_micros(),
+                b.as_ref().map_or(0, |b| b.floors.len()),
+                b.as_ref().map_or(0, |b| b.links.len())
+            );
+            b
         };
         // Each building of the group as read now, none for one gone.
         let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
@@ -2279,6 +2316,7 @@ impl Town {
                 .collect()
         };
         // The buildings within reach of each one of the group, read, and the order a whole build reads buildings in.
+        lap(&format!("group({})", group.len()));
         let mut others: BTreeMap<Id, Building> = BTreeMap::new();
         let mut close_of: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         let order = tree_order(after, gh);
@@ -2341,6 +2379,7 @@ impl Town {
                 queue.push(o);
             }
         }
+        lap(&format!("others({}) group({})", others.len(), group.len()));
         // Each one's steps, found among it, the buildings within its reach and those of the group whose reach meets
         // its own as they are now, in a whole build's order.
         let reaches: BTreeMap<Id, Vec<[i64; 4]>> = group
@@ -2388,6 +2427,7 @@ impl Town {
                 joins.push((m, l));
             }
         }
+        lap("steps");
         let mut out = Vec::new();
         for (thing, b) in group {
             let Some(mut b) = b else {
@@ -2411,6 +2451,7 @@ impl Town {
                 .collect();
             out.push((b, surfaces));
         }
+        lap("surfaces");
         Some((out, joined))
     }
 
