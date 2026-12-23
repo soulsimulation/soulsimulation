@@ -450,6 +450,13 @@ fn route_of(route: Option<Value>, taken: u64) -> Option<(u64, Vec<Leg>)> {
     Some((*n, out))
 }
 
+/// Whether a walker keeps to a way round `n` (#9252): somebody who stands there. Not one waiting their turn at a link:
+/// they shift a little all the while, and each time would count as another place to go round. Nor a load held still,
+/// which is several points under one id; the world gives no distance at rest for it, nor for a body held in a seat.
+fn stands_there(host: &dyn Host, n: &Near) -> bool {
+    n.velocity == Vec3::ZERO && mark_of(host, n.id).is_none() && host.apart(n.id).is_some()
+}
+
 /// A body's waiting mark, `[link, distance]`, or none.
 fn mark_of(host: &dyn Host, body: Id) -> Option<(Id, i64)> {
     let Value::Array(a) = host.field(body, F_WAITING)? else {
@@ -1254,9 +1261,13 @@ impl Skill for Route {
         // from here.
         let shut = !self.out
             && self.round.is_some_and(|r| r.points > 0)
-            && self
-                .detour
-                .is_some_and(|(s, ..)| !clear_by(p, s, &near, space));
+            && self.detour.is_some_and(|(s, ..)| {
+                let still = (near.iter())
+                    .filter(|n| n.velocity == Vec3::ZERO)
+                    .copied()
+                    .collect::<Vec<_>>();
+                !clear_by(p, s, &still, space)
+            });
         let detour = match self.detour {
             Some((s, l, left))
                 if l == self.leg
@@ -1696,7 +1707,7 @@ impl Skill for Route {
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
             self.exit = exit;
-            self.round = self.begin_round(b, space(&b), (p, s), wait || exit.is_some());
+            self.round = self.begin_round(&*host, b, space(&b), (p, s), wait || exit.is_some());
         }
         // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
         // stands for the one it named, and a step back would end the giving uncounted (#6775).
@@ -1834,6 +1845,7 @@ impl Skill for Route {
                             self.detour = Some((s, self.leg, DETOUR_TICKS));
                             self.exit = exit;
                             self.round = self.begin_round(
+                                &*host,
                                 *b,
                                 space(b),
                                 (p, s),
@@ -1996,6 +2008,7 @@ impl Route {
     /// once it kept to one round that body where it stands.
     fn begin_round(
         &mut self,
+        host: &dyn Host,
         b: Near,
         space: i64,
         (p, s): (Vec3, Vec3),
@@ -2005,7 +2018,7 @@ impl Route {
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
             - i128::from(p.z - q.z) * i128::from(s.x - q.x);
-        (!no && !self.went_round(b.id)).then_some(Round {
+        (!no && stands_there(host, &b) && !self.went_round(b.id)).then_some(Round {
             at: b,
             space,
             side: if turn < 0 { 1 } else { -1 },
@@ -2048,8 +2061,9 @@ impl Route {
         };
         // A world that looks for ways off its clock answers with the walker's own place until it has one.
         if (aim.x, aim.z) == (p.x, p.z) {
+            let left = left.checked_sub(1)?;
             self.round = Some(r);
-            return left.checked_sub(1).map(|left| (s, left));
+            return Some((s, left));
         }
         let clear = |n: &Near, room| clear_by(p, aim, &[*n], |_| room);
         if clear(&r.at, r.space)
@@ -2059,14 +2073,17 @@ impl Route {
         {
             return None;
         }
+        let beside: Vec<Near> = (near.iter())
+            .filter(|n| {
+                let q = [n.position.x - b.x, n.position.z - b.z];
+                n.id != r.at.id && len(q) < r.space + spacing(n) && stands_there(&*host, n)
+            })
+            .copied()
+            .collect();
         while r.points < ROUND_MOST {
             r.points += 1;
-            let beside = |n: &&Near| {
-                let q = [n.position.x - b.x, n.position.z - b.z];
-                n.id != r.at.id && n.velocity == Vec3::ZERO && len(q) < r.space + spacing(n)
-            };
             let next = std::iter::once(r)
-                .chain(near.iter().filter(beside).map(|n| Round {
+                .chain(beside.iter().map(|n| Round {
                     at: *n,
                     space: spacing(n),
                     ..r
@@ -2223,3 +2240,7 @@ fn clear_by(p: Vec3, s: Vec3, near: &[Near], room: impl Fn(&Near) -> i64) -> boo
         at2 >= (room * room).min(now2)
     })
 }
+
+#[cfg(test)]
+#[path = "route_tests.rs"]
+mod tests;

@@ -107,7 +107,8 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    rest (#9252).** A walker held by a body standing in its way steps to a point beside it and keeps to that way: on
    from point to point round that body, and round one beside it that closes the next point, while the shortest way on,
    which knows no bodies, leads back into the room one of them keeps, as between a body and a wall. A body is gone
-   round once while it stands there; where neither side leads on, the walker is held as before. **Giving way (#6775).**
+   round once while it stands there; where neither side leads on, the walker is held as before. It keeps to no such way
+   round somebody waiting their turn at a link or held in a seat, nor round a carried load. **Giving way (#6775).**
    Two walkers that met head-on (each came toward the other while in the other's sight) and hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
    is within two rooms of them: the
    higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
