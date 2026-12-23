@@ -115,6 +115,15 @@ test('a body that holds a load above its head has both hands at it, standing and
         left = Math.max(left, f.gaps[0]); right = Math.max(right, f.gaps[1]); least = Math.min(least, f.gaps[1]);
       }
       ctx.diagnostic(JSON.stringify({ model, name, way, near: left, far: right, sways: right - least }));
+      if (way === 'stands') { // it lets go: the heels come down with the arms, not at once
+        const hands = { left: [0.25, y, 0], right: [0.45, y, 0] } as { left: P; right: P };
+        let last = draw({ hands, carryWeight: 1 }, 302).hips, drop = 0;
+        for (let k = 0; k <= 24; k++) {
+          const after = k / 60, w = Math.max(0, 1 - after / 0.3), now = draw({ ...(w ? { hands, carryWeight: w } : {}), stoop: { up: { hands, at: { p: [0, 0, 0], yaw: 0 }, after } } }, 302 + after).hips;
+          drop = Math.max(drop, last - now); last = now;
+        }
+        if (drop > 0.012) wrong.push(`${model} lets go of a ${name}: the hips drop ${drop.toFixed(3)} m between two pictures`);
+      }
       if (left > 0.04) wrong.push(`${model} ${way} under a ${name}: the near palm ${left.toFixed(3)} m from its point`);
       if (right > 0.14) wrong.push(`${model} ${way} under a ${name}: the far palm ${right.toFixed(3)} m from its point, beyond an arm's length`);
       if (right - least > 0.08) wrong.push( // its shoulder goes up and down with the steps
