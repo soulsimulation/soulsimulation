@@ -15,6 +15,11 @@ pub(super) fn member(k: usize) -> Id {
     id(720 + k as u64)
 }
 
+/// The Soul whose body member `k` is, in a world of Souls ([`Game::of_souls`]).
+fn soul(k: usize) -> Id {
+    id(830 + k as u64)
+}
+
 pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
 }
@@ -120,6 +125,8 @@ enum More {
     Ballot,
     /// #9214: one thing of content's with places of its own ([`Game::with_one`]).
     One(One),
+    /// Nothing, and each member is the body of a Soul of its own, which can leave the world ([`Game::of_souls`]).
+    Souls,
 }
 
 /// #9214: an entry of content's, read as written but for the words swapped, and its places by slot: each at its point
@@ -357,6 +364,7 @@ fn opened(
             .unwrap(),
         ));
     }
+    let souls: Vec<Id> = (0..starts.len()).map(soul).collect();
     let starts = starts.to_vec();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
@@ -490,7 +498,17 @@ fn opened(
         }
         Ok(b)
     }));
-    cfg.engine = Some((tree_rules(), Vec::new()));
+    let mut trees = tree_rules();
+    if more == More::Souls {
+        trees.souls.extend(souls);
+        cfg.join = Some(answers::Join {
+            entry: (ground(), table_at()),
+            family: humanoid(),
+            kind: name(&fullname(WALKER)),
+            per_tick: 8,
+        });
+    }
+    cfg.engine = Some((trees, Vec::new()));
     // #9143: the stand's world takes a Soul whose client is away 1 s as gone, once a test tells it who is here (a world
     // nobody tells takes nobody out).
     if more == More::Stand {
@@ -606,6 +624,20 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
     }
 
+    /// [`Game::from`], each member the body of a Soul of its own ([`soul`]), as a joined Soul's is: it can leave the world
+    /// for good (`life:leave`).
+    pub(super) fn of_souls(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Souls)
+    }
+
+    /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
+    fn actor(&self, k: usize) -> Id {
+        match self.more {
+            More::Souls => soul(k),
+            _ => member(k),
+        }
+    }
+
     /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
     pub(super) fn with_stand(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Stand)
@@ -681,7 +713,7 @@ impl Game {
             }
         }
         match more {
-            More::Nothing | More::Shipped | More::Ballot => {}
+            More::Nothing | More::Shipped | More::Ballot | More::Souls => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
             More::Band | More::Bed | More::One(_) => {
                 built.push(create(band(), CIRCLE, on, band_at()));
@@ -693,6 +725,18 @@ impl Game {
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
+        }
+        if more == More::Souls {
+            built.extend((0..starts.len()).map(|k| {
+                let body_of = Change::Link {
+                    link: id(840 + k as u64),
+                    ty: name("souls:body-of"),
+                    ends: [member(k), soul(k)],
+                    owner: replica::world_model::End::First,
+                    audience: Audience::Everyone,
+                };
+                (member(k), body_of)
+            }));
         }
         for (n, (node, k)) in closed
             .iter()
@@ -811,7 +855,7 @@ impl Game {
                 .events
                 .send(answers::Event::ArrivalAt {
                     tick: self.t + 1,
-                    bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
+                    bytes: intent_bytes(self.actor(k), self.seq[k], verb, target, args),
                     reply: tx.clone(),
                 })
                 .unwrap();
@@ -863,7 +907,7 @@ impl Game {
         }
         self.seq[k] += 1;
         let i = Intent {
-            actor: Actor::Soul(member(k)),
+            actor: Actor::Soul(self.actor(k)),
             verb: name("souls:queue"),
             target: Some(Target::Node(thing)),
             parameters,
@@ -928,7 +972,7 @@ impl Game {
                 .events
                 .send(answers::Event::ArrivalAt {
                     tick: self.t + 1 + gap,
-                    bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
+                    bytes: intent_bytes(self.actor(k), self.seq[k], verb, target, args),
                     reply: tx,
                 })
                 .unwrap();
@@ -970,7 +1014,7 @@ impl Game {
             .events
             .send(answers::Event::ArrivalAt {
                 tick: self.t + 1,
-                bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
+                bytes: intent_bytes(self.actor(k), self.seq[k], verb, target, args),
                 reply: tx,
             })
             .unwrap();
@@ -1186,6 +1230,11 @@ impl Game {
             .collect();
         let a = self.all(sent, 200);
         assert!(a.iter().all(Result::is_ok), "stood up: {a:?}");
+    }
+
+    /// The ticks the world has run.
+    pub(super) fn ticks(&self) -> i64 {
+        self.t
     }
 
     pub(super) fn now(&self) -> Replica {
