@@ -2695,7 +2695,11 @@ mod tests {
                 let case = format!("killed at {step}, digest kept: {served}");
                 killed(by, served, step);
                 swap_by(&state, true, by, &mut |_| {}).unwrap();
-                assert_eq!(sets(), are("new", Some("old"), None), "{case}, then forward");
+                assert_eq!(
+                    sets(),
+                    are("new", Some("old"), None),
+                    "{case}, then forward"
+                );
                 assert!(!state.join(ENTRIES_SWAPPING).exists(), "{case}");
                 swap_by(&state, false, by, &mut |_| {}).unwrap();
                 assert_eq!(sets(), are("old", None, Some("new")), "{case}, then back");
@@ -2703,7 +2707,12 @@ mod tests {
         }
         // Another release stages its set after the kill, as a stage does: what the kill left is settled first.
         killed(one, true, "exchanged");
-        let forward = |unserved| Some(Settled { forward: true, unserved });
+        let forward = |unserved| {
+            Some(Settled {
+                forward: true,
+                unserved,
+            })
+        };
         assert_eq!(settle_entries(&state), Ok(forward(true)));
         assert_eq!(sets(), are("new", Some("old"), None));
         write(ENTRIES_NEXT, "newer");
