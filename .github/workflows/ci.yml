@@ -19,8 +19,8 @@ jobs:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
-      MAIN: 2c134c297ffd075a7d61440012b1a97902438dd9
-      MINE: 490bdaff38dec41a950f9899d9d0a932a5649f77
+      MAIN: 3858e595b8a55f818c44c612f4f1ecc7d2c49ccf
+      MINE: dabdf27c0f06ba78496ee4a80d5772d92e340bd0
       SEVEN: content/kinds/garden/planter.json content/kinds/garden/basket.json content/kinds/camp/ash_bucket.json content/kinds/furniture/desk.json content/kinds/furniture/school_desk.json content/kinds/together/harvest_together.json content/kinds/food/coffee_mug.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +47,7 @@ jobs:
       - name: The quick check
         if: matrix.leg == 'quick'
         working-directory: engine
-        env: { V2_QUICK_BASE: 2c134c297ffd075a7d61440012b1a97902438dd9 }
+        env: { V2_QUICK_BASE: 3858e595b8a55f818c44c612f4f1ecc7d2c49ccf }
         run: |
           bad=0
           git fetch -q --depth 1 origin "$MAIN"
