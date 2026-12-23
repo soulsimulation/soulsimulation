@@ -673,7 +673,7 @@ pub(crate) struct Withhold {
     containers: Option<(u64, Vec<Id>, Vec<Id>)>,
     /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
     named: Option<named::Named>,
-    /// Each Soul's redaction at a version, until its Soul has gone ([`Withhold::let_go`]).
+    /// Each Soul's redaction at a version, until its Soul has gone ([`Withhold::keep`]).
     redactions: BTreeMap<Option<Id>, (u64, Redaction)>,
     /// Rewritten records by their hash, as made for any asker (a record with less in it shows no one more), and the
     /// order they were made in.
@@ -921,9 +921,10 @@ impl Withhold {
         self.redaction(asker).is_err()
     }
 
-    /// Lets go of `soul`'s redaction, made again at its next ask of any kind.
-    pub(crate) fn let_go(&mut self, soul: Id) {
-        self.redactions.remove(&Some(soul));
+    /// Holds the redactions of the Souls `keeps` names, and nobody's; any other is made again at its Soul's next ask of
+    /// any kind.
+    pub(crate) fn keep(&mut self, keeps: impl Fn(&Id) -> bool) {
+        (self.redactions).retain(|soul, _| soul.as_ref().is_none_or(&keeps));
     }
 
     /// The records left out since they do not read ([`Withhold::redact`]).

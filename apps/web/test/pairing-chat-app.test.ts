@@ -25,7 +25,7 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
       const calls: { path: string; body: any }[] = [];
       // What the directory answers a device's approval, one after another (#9850); any other is approved at once
       const approvals = mode === 'device' ? [() => Response.json({ refused: 'keys-unavailable' }, { status: 503 }),
-        () => { throw new Error('Failed to fetch'); }, () => Response.json({ refused: 'unknown-code' }, { status: 404 })] : [];
+        () => { throw new Error('Failed to fetch'); }, () => Response.json({ refused: 'too-many' }, { status: 409 }), () => Response.json({ refused: 'unknown-code' }, { status: 404 })] : [];
       const document = { title: '', getElementById: el };
       Object.assign(globalThis, {
         window: new EventTarget(), document, location: new URL('http://127.0.0.1/pair?code=BCDF-GHJK'),
@@ -72,8 +72,9 @@ test('#7750: the pairing card renders and approves chat apps without exposing th
           assert.equal(el('device').hidden, false); assert.equal(el('device').textContent, 'studio laptop');
           assert.equal(el('heading').textContent, mode === 'creator' ? 'An agent is asking for godmode in Hamlet' : 'A device is asking to act as your Soul');
           if (mode === 'device') {
-            // A fault of the directory's, or no answer, leaves the button to be pressed again; a refusal does not
-            for (const [said, off] of [[/^Not approved yet\. .*Try again in a few seconds\.$/, false], [/^Failed to fetch$/, false], [/no longer waiting/, true]] as const) {
+            // A fault of the directory's, no answer, or no room for a Soul (#9902) leaves the button to be pressed again; a refusal does not
+            for (const [said, off] of [[/^Not approved yet\. .*Try again in a few seconds\.$/, false], [/^Failed to fetch$/, false],
+              [/you have 20 Souls.*then approve this again/, false], [/no longer waiting/, true]] as const) {
               await el('approve').onclick();
               assert.match(el('said').textContent, said);
               assert.equal(el('approve').disabled, off, el('said').textContent);
