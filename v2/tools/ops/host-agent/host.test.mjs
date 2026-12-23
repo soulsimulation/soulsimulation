@@ -211,8 +211,9 @@ test('A1 status: by name and lineage, as directoryd reads it: placed, still plac
     await writeFile(f.config.worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'new-world': { canonical: true, gateway: 'http://127.0.0.1:7500', ...own } } }));
     assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.route, own);
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'none' });
-    // A status that cannot be parsed makes it not known, as directoryd's `placed` says.
-    await writeFile(join(status, 'b'.repeat(64)), 'null');
+    // A status that cannot be parsed may be any world's: one found in no other is not known (#9935: only that one).
+    await writeFile(join(status, '0'.repeat(64)), '{"request":"00'); await writeFile(join(status, 'b'.repeat(64)), 'null');
+    assert.equal((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.state, 'placed');
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'unknown', why: 'unreadable' });
   } finally { await f.close(); }
 });
