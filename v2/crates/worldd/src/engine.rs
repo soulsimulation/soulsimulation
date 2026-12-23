@@ -8187,12 +8187,14 @@ impl Engine {
     /// The second half of [`Engine::resume_rider`] (#9464): sets the load of `activity`, held since the restart, down.
     fn rider_down(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         self.owed.remove(&activity);
-        self.settling = Some(activity);
-        let (Some(carry), Some((why, here))) =
-            (self.carries.remove(&activity), self.kept.remove(&activity))
-        else {
+        // Its crew walked on with it since: a carry as any other, never taken from their hands here.
+        let Some((why, here)) = self.kept.remove(&activity) else {
             return;
         };
+        let Some(carry) = self.carries.remove(&activity) else {
+            return;
+        };
+        self.settling = Some(activity);
         self.waiting_said.remove(&activity);
         let load = carry.board;
         let work = self.work.clone();
@@ -8440,8 +8442,14 @@ impl Engine {
         }
     }
 
+    /// #9464: whether a restart still owes a load its first try: anything else that would set one down waits, so that a
+    /// tick's work stays one load's.
+    pub(crate) fn restart_owes(&self) -> bool {
+        !self.riding.is_empty() || !self.owed.is_empty()
+    }
+
     /// #9464: whether crew `a`'s load is held whatever its crew asks, until another build starts the world.
-    fn held_for_good(&self, a: Id) -> bool {
+    pub(crate) fn held_for_good(&self, a: Id) -> bool {
         self.left.get(&a).is_some_and(|l| l.asked)
     }
 
@@ -8603,8 +8611,10 @@ impl Engine {
         if !self.left.is_empty() {
             self.left_over(tree.get_or_insert_with(|| live.frozen()), now);
         }
-        let held = &self.carries;
-        self.owed.retain(|a| held.contains_key(a));
+        // One set down otherwise, or walked on with by its crew ([`Engine::walked`]), is owed nothing more.
+        let (held, kept) = (&self.carries, &self.kept);
+        self.owed
+            .retain(|a| held.contains_key(a) && kept.contains_key(a));
         // None at a first tick that left a load held: that is on the disk before another's work can end the process.
         let told = first && !self.left_now.is_empty();
         let turn = if told || self.kept.is_empty() || self.carries.is_empty() {
@@ -12494,9 +12504,7 @@ impl Engine {
     /// answer is read before it sleeps.
     /// #9464: nor while a restart still owes a load its first try.
     pub fn landing_judged(&self) -> bool {
-        !self.riding.is_empty()
-            || !self.owed.is_empty()
-            || self.carries.keys().any(|a| self.probe_out(*a))
+        self.restart_owes() || self.carries.keys().any(|a| self.probe_out(*a))
     }
 
     /// Whether crew `activity`'s landing was last refused by its guard (#7408), however long ago: a last member's leave

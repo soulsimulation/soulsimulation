@@ -2828,6 +2828,34 @@ pub(crate) mod support_tests {
         assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
     }
 
+    /// #9464: a crew that walks on with its load before the restart's turn for it keeps it: the turn never takes it out
+    /// of their hands.
+    #[test]
+    fn i9464_a_crew_that_walks_on_first_keeps_its_load() {
+        for walked in [false, true] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let town = town(&e, &tree, &act);
+            let key = act.target.unwrap();
+            let load = e.carries.remove(&key).unwrap().board;
+            e.activities.next = tree.next();
+            assert!(e.rider_held(&mut tree, &c, key, load, 6_000_000));
+            assert!(e.restart_owes());
+            if walked {
+                // As [`Engine::walked`] does.
+                assert!(e.no_break_off(key));
+                e.kept.remove(&key);
+                e.rider_down(&mut tree, &c, key, 6_000_000);
+                assert!(e.carries.contains_key(&key), "not by the turn itself");
+                e.owed.insert(key);
+            }
+            let mut slots = sim::slots::Slots::new();
+            e.tick(&tree, &mut c, &mut slots, &town, 6_050_000);
+            assert!(!e.restart_owes());
+            let carry = e.carries.get(&key).expect("never lost");
+            assert_eq!(carry.lowering(), !walked);
+        }
+    }
+
     /// #9464: of loads held one above another the lowest is set down first; the one above waits while that one is still
     /// to come down, and is never set down through one that stays held.
     #[test]
