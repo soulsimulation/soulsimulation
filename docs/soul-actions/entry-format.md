@@ -931,9 +931,10 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   A `thing` the act names is held to the same conditions as one the world picks: its selector's `in`, `kind` and `has`,
   asked before anything of the act is done, again as a walk to a seat ends, and again as the effects land if it was moved
   since. Otherwise it is refused by name with the next step: `thing.none-selected`, or `held-by-another` when it is in
-  another's hand; one the actor can't see is `thing-missing`. `here` is judged where the act takes the actor, so a thing
-  a step walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the
-  world never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
+  another's hand. One the actor names and can't see is `thing-missing`; one the world picks by itself needs not be seen
+  (a search of a closed stump finds what is in it). `here` is judged where the act takes the actor, so a thing a step
+  walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
+  never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
   (`@souls/form-rules`) do not yet.
   A thing slot's `fits_mm` (width, height, depth) is the room it has. A put, or a thing made into it, is refused
   `child-not-admitted` with both sizes when the thing's `geometry.bounds_mm` does not stand in it upright, as it is or
