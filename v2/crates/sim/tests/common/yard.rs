@@ -214,10 +214,10 @@ pub fn right() -> Way {
     stairs("b", [0, 1], [[8000, 0], [4000, 0]], [0, 3000])
 }
 
-/// A post beside `a`'s middle, its near face 338 mm from the line: 2 mm inside a standard body's 340.
-pub const POST_A: &str = "[-2000, 388, 50, 50, 0, 0, 3500]";
+/// A post beside `a`'s middle, its near face 278 mm from the line: 2 mm inside a standard body's 280.
+pub const POST_A: &str = "[-2000, 328, 50, 50, 0, 0, 3500]";
 /// The same beside `b`'s.
-pub const POST_B: &str = "[6000, 388, 50, 50, 0, 0, 3500]";
+pub const POST_B: &str = "[6000, 328, 50, 50, 0, 0, 3500]";
 
 /// A house whose flight `up` leads from its floor, 3 m up, to no floor of its own: it lands on the roof of the one
 /// beside it, 6 m up. A post stands beside the house's own flight from the ground and one beside `up`.
@@ -239,7 +239,7 @@ pub fn house_and_roof() -> [Thing; 2] {
 }
 
 /// A post beside the middle of [`house_and_roof`]'s `up`.
-pub const POST_UP: &str = "[2500, 388, 50, 50, 0, 3000, 6500]";
+pub const POST_UP: &str = "[2500, 328, 50, 50, 0, 3000, 6500]";
 
 /// `bodies`' effects, each on its node, as one part a god commits.
 pub fn part_of(t: &Town, bodies: Vec<(Id, EffectBody)>) -> Part {

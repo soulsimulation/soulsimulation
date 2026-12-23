@@ -60,7 +60,18 @@ enough) and claims nothing:
    moves, bodies, stock and `hatches/` as one of its stores (`support`, one copy read together), at its first start
    on a build that does and whenever a file of it has changed. When the bucket holds it, the restore takes the whole
    support from the bucket and nothing from `--from`, so it no longer depends on the template as the catalogue holds
-   it that day (each release makes `empty` and `pond-village` again with its own kinds). A world that has not yet
+   it that day (each release makes `empty` and `pond-village` again with its own kinds). Beside the newest the bucket
+   keeps every support the world has had, each under the claim and the record of its log from which it was in force
+   (`supports/<epoch>-<record>-<hash>`). The restore takes the newest that is not past the end of the log it restores,
+   that opens and that fits. `support: the world's own, from its stores: ...` names the one it took, and a line `...
+   not used: ...` each one it passed over, and why. The copy under `support` is the newest kept one written again. When
+   it is not, it is tried first, and its line says `its newest copy, not the same as <the kept one it goes before>`.
+   Nothing in the bucket tells the two reasons apart. Either something that keeps none wrote it last (0.197 or before, a
+   release for a world that sleeps, an operator): then it is the right one. Or the world was lost between its two
+   writes: then `support` may be older than the kept one named, or from past the end of the log. If the world that comes
+   back has the wrong entries, restore again from a copy of the bucket without that `support` object: the kept ones are
+   then taken in their order. A restore with the program of 0.197 or before knows none of this: it
+   needs `--from` or the wrapper's fork, whatever the bucket holds. A world that has not yet
    started on such a build still gets the template's fork, and `ops world-restore` then checks what the world's
    start checks first (the folder's `boot` names its facts, its header's kinds and its files, each by hash): a
    template that has changed since the world was made is refused (`restore-support-mismatch`) and nothing is left,
@@ -91,11 +102,11 @@ the machine is gone.
    kind when the library's change would not fit its state (`kept: entries...`).
 3. **Keep the scratch folder until the restored world has run well:** it has run for a day; its Souls came back where
    they were, and act; and it has shipped its own support, whole (in its log since the start no `backup: not shipped`
-   line without a later `backup: shipping again` for the same store). Not the same night. The bucket holds only the
-   newest copy of a world's support (a bucket with versions off, and R2 has none), and the world ships its folder's
-   support over that copy at its first start. The scratch folder is then the only other one: if the support turns out to
+   line without a later `backup: shipping again` for the same store). Not the same night. The world ships its folder's
+   support at its first start, and that one is then the newest in the bucket, the one step 1 takes. The ones before it
+   stay there (`supports/`), but no command here fetches one of them by name. So if the support turns out to
    be wrong, stop the world, move its folder away and do step 2 again, and its next start ships the right one again.
-   **Do not run step 1 again, and never empty or start this folder:** the bucket may already hold the wrong support. A
+   **Do not run step 1 again, and never empty or start this folder:** the bucket's newest may already be the wrong one. A
    refusal `restore-folder-not-empty` means an earlier step 1 wrote here and ended; the folder is good if that run said
    `support: the world's own, from its stores`. If it is needed again, give it another folder. The folder holds the
    world's words and tokens: keep it on the machine, readable by root only, and remove it when the three things above

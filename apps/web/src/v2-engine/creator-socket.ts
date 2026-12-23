@@ -33,10 +33,10 @@ export type Op =
  *  a `first` may be 0, so 0 never means the newest: #8936). */
 export type Asked = { undo: 'undo' | 'redo' } | { kept: number | null } | { sets: { node: string; field: number; value: string | number | number[] | IdValue | [] | Map<number, Uint8Array> }[] } | { ops: Op[] };
 /** An answer, as the panel reads it: a receipt lists the log entries that carried the edit out, and maps a place's batch name
- *  to its new id (`<scope hex>.<counter>`). */
+ *  to its new id (`<scope hex>.<counter>`); an undo's says in `left` what it left as it is, when it did (#9771). */
 export type Frame =
   | { t: 'outcome'; name: string }
-  | { t: 'receipt'; sequence: number; version: Version | null; entries: number[]; names: Map<number, string> }
+  | { t: 'receipt'; sequence: number; version: Version | null; entries: number[]; names: Map<number, string>; left?: string }
   | { t: 'refused'; sequence: number; version: Version | null; reason: string }
   | { t: 'kept'; sequence: number; version: Version | null; edits: KeptEdit[]; older: number }
   | { t: 'other' };
@@ -124,7 +124,7 @@ export function readFrame(v: unknown): Frame {
   if (kind === 1) {
     const names = new Map<number, string>();
     if (a.get(6) instanceof Map) for (const [n, id] of a.get(6) as Map<unknown, IdValue>) if (Array.isArray(id)) names.set(num(n), `${hex(id[0])}.${num(id[1])}`);
-    return { t: 'receipt', sequence, version, entries: Array.isArray(a.get(5)) ? (a.get(5) as unknown[]).map(num) : [], names };
+    return { t: 'receipt', sequence, version, entries: Array.isArray(a.get(5)) ? (a.get(5) as unknown[]).map(num) : [], names, ...(a.get(8) instanceof Uint8Array ? { left: new TextDecoder().decode(a.get(8) as Uint8Array) } : {}) };
   }
   if (kind === 6) return { t: 'kept', sequence, version, edits: readKept(a.get(4)), older: num(a.get(5)) };
   if (kind === 2 || kind === 5) return { t: 'refused', sequence, version, reason: String(a.get(4)) };
@@ -408,12 +408,13 @@ export class V2Creator {
   private entriesAsked: Promise<unknown[] | null> | null = null;
 
   /** The newest edit undone, or the newest undo redone, and what that took back or brought back, by name (#8862); the
-   *  general words when the world does not tell it. */
+   *  general words when the world does not tell it. Then what it left as it is, in the world's words (#9771). */
   async undo(which: 'undo' | 'redo'): Promise<string> {
     const s = await this.open(), f = await s.edit({ undo: which }), done = which === 'undo' ? 'Undid the newest edit.' : 'Redid the newest undone edit.';
     if (f.t !== 'receipt') throw new Error(f.t === 'refused' ? refusalText(f.reason) : 'The world did not answer.');
     const a = f.entries.length ? await keptPage(s, null) : null, e = a ? turnedBy(a.edits, which, f.entries) : null;
-    return e ? turnedNote(e, which, buildNodes()) : done;
+    const left = f.left ? ` ${f.left[0]!.toUpperCase()}${f.left.slice(1)}.` : '';
+    return (e ? turnedNote(e, which, buildNodes()) : done) + left;
   }
 
   /** #8862: this creator's edits the world still keeps for undo, newest first, back to world time `from` (µs), or null

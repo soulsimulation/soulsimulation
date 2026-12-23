@@ -1451,24 +1451,25 @@ impl ExportFaults {
 /// The public history's copies waiting for their own thread (`history_copies` in `health.json`, #8031): the keys the
 /// archive store holds whose copy into the world's public history directory is not placed yet, and their bytes. A key
 /// written again before its copy is placed waits once, with its newest bytes, so they are at most the public keys
-/// written since, never the writes. No field until the first copy waits.
-pub struct Copies(Mutex<Option<(u64, u64)>>);
+/// written since, never the writes. Past the most bytes kept in memory a key waits without them (`waiting_in_store`,
+/// #9795): above 0, the directory does not keep up. No field until the first copy waits.
+pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
 
 impl Copies {
-    /// `keys` copies wait now, `bytes` long in all.
-    pub fn waiting(&self, keys: u64, bytes: u64) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes));
+    /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.
+    pub fn waiting(&self, keys: u64, bytes: u64, in_store: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes, in_store));
     }
 
-    /// `,"history_copies":{"waiting":n,"waiting_bytes":b}`, or nothing before the first copy waits.
+    /// `,"history_copies":{"waiting":n,"waiting_bytes":b,"waiting_in_store":n}`, or nothing before the first copy waits.
     fn json(&self, o: &mut String) {
-        if let Some((keys, bytes)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let Some((keys, bytes, in_store)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
             let _ = write!(
                 o,
-                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes}}}"
+                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes},\"waiting_in_store\":{in_store}}}"
             );
         }
     }

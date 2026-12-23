@@ -917,7 +917,7 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     let now = b.now;
     let mut b = Bench::new();
     let (body, node) = b.add(&entry, Vec3::new(0, 0, 3_000_000), Vec3::ZERO);
-    b.forms = Forms::recover(&log, now);
+    b.forms = Forms::recover(&log, now, &|_| false);
     b.now = now;
     let after = b.ask(body, node, &entry, &form, limits, it);
     println!("a resend before the restart: {before:?}; after it: {after:?}");
@@ -936,6 +936,31 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     let r = b.ask(body, node, &entry, &form, limits, it);
     assert_eq!(r.map_err(|r| r.name), Err("intent-expired"));
     assert_eq!(effect_entries(&log).len(), 1);
+}
+
+/// #9728: a run whose body has gone out of the world, and its thing (a wave: the body is the thing), is told ended at a
+/// restart and writes nothing: the world has no node for its ending, and would refuse it at each restart.
+#[test]
+fn i9728_a_run_whose_body_is_gone_too_writes_no_ending_at_a_restart() {
+    let (entry, form) = effecting();
+    let mut b = Bench::new();
+    let (body, node) = b.add(&entry, Vec3::new(0, 0, 3_000_000), Vec3::ZERO);
+    let it = intent(body, 11);
+    assert!(matches!(
+        b.ask(body, node, &entry, &form, Limits::default(), it),
+        Ok(Asked::Started(_))
+    ));
+    let mut log = Vec::new();
+    b.tick();
+    b.flush(&mut log);
+    assert!(!b.forms.is_empty(), "it runs");
+    let told = |gone: &dyn Fn(Id) -> bool| {
+        let f = Forms::recover(&log, b.now, gone);
+        (f.ended.len(), f.out.len())
+    };
+    assert_eq!(told(&|_| false), (1, 1), "both there");
+    assert_eq!(told(&|n| n == node), (1, 1), "the thing gone: at the body");
+    assert_eq!(told(&|_| true), (1, 0), "both gone");
 }
 
 /// Whether entry `e` is a run's move record for viewers (#3741).
@@ -990,7 +1015,10 @@ fn a_runs_move_record_is_written_for_viewers_and_a_restart_ignores_it() {
     // A restart mid-run: the same endings, entries and runs with the record as without it.
     let now = b.now;
     let without: Vec<Effect> = log.iter().filter(|e| !is_move_record(e)).cloned().collect();
-    let (a, c) = (Forms::recover(&log, now), Forms::recover(&without, now));
+    let (a, c) = (
+        Forms::recover(&log, now, &|_| false),
+        Forms::recover(&without, now, &|_| false),
+    );
     assert_eq!(a.ended, c.ended);
     assert_eq!(a.out, c.out);
     assert_eq!((a.is_empty(), a.len()), (c.is_empty(), c.len()));
@@ -1096,7 +1124,7 @@ fn f2_a2_a3_ten_thousand_runs_with_resends_doubled_timers_and_kills_apply_each_e
                 let now = b.now;
                 b = Bench::new();
                 b.add(&entry, start, Vec3::ZERO);
-                b.forms = Forms::recover(&log, now);
+                b.forms = Forms::recover(&log, now, &|_| false);
                 b.now = now;
                 restarted = true;
             }

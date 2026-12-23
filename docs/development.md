@@ -122,13 +122,15 @@ v2/tools/dev/run.sh --copy pond-village
 
 **Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
 (the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler, and `gh`. `pnpm install` and the
-media are not needed. `run.sh` itself downloads the pinned Soul client with `gh`, so with your own GitHub sign-in when
-you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
+media are not needed. On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
+`caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client with `gh`,
+so with your own GitHub sign-in when you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
-world on this machine only, and pairs one test Soul with it. When it is up it prints five lines: `ready` (the
+world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul) and `end`. In a second terminal, with the folder the `soul` line names:
+that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with
+the folder the `soul` line names:
 
 ```sh
 <folder>/soul act life:join --wait        # its body stands in the world
@@ -136,19 +138,66 @@ that drives the test Soul) and `end`. In a second terminal, with the folder the 
 <folder>/soul act bank-bench --wait       # it walks there
 ```
 
+When the change is about what a world's creator does (an edit, or its refusal), act as the copy's creator. The commands
+are those of [the building guide](https://soul.game/docs/build-a-world), with `<folder>/god` in place of
+`node ~/.souls/soul.mjs god`:
+
+```sh
+<folder>/god describe                     # what is there; the ground is the thing of kind eden:ground
+<folder>/god place eden:bench --in <the ground's id> --at -6,0,-4
+```
+
+The first of them takes some seconds: it pairs the creator, a test person of this copy. Both commands are for this copy
+on this machine alone, and their sign-in is gone with it. They use the copy's own home and address and refuse any other:
+`--home`, an address of another world, `import` of a folder, and `cast up` without `--world <the copy's address>`.
+Give a file by its full path: the commands run in the copy's folder, not in yours. Their answers name `<folder>/soul`;
+where one still says `soul.mjs`, type `<folder>/soul` all the same, for `~/.souls/soul.mjs` is your own Soul's client.
+
+To catch the Soul on its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
+
 To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
-from) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
-says "about 57 s left" on the way to that bench where it said "about 27 s left".
+from; its first build is a whole one) and compare the answers. For example, with the speed of `WALK` halved in
+`v2/crates/sim/src/gaits/mod.rs`, `look` says "about 57 s left" on the way to that bench where it said "about 27 s left".
+
+To see your change in a world of your own, made at whatever release, give `--copy` the file its creator's client wrote
+(`node ~/.souls/soul.mjs god export mine.souls.json`):
+
+```sh
+v2/tools/dev/run.sh --copy mine.souls.json
+```
+
+Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
+shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
+
+To keep what you built in a copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short name
+is written into the copy's own folder, and goes away with it.
+
+What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
+held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
+some (a hand of cards). Nor is whose a thing is, so nothing in the copy is private to anybody. A world may be exported
+while Souls talk or carry: what they were doing stays out, and their load is laid back where it first lay, before any
+crew took it up, or left out by name. (On open ground, something else may stand there by now.) One more line, `from`,
+counts what came and what was left out.
+
+There is one exception. Whether a container is closed stands in its kind's entry, so of a kind this checkout has no entry
+for (the file is from a newer release, say) nobody can tell. What is in such a thing is in the copy, and `from` names
+the kind. Look at that line before you show the copy, or anything from it, to somebody else.
+
+A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
+or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+`v2/tools/dev/export-file.mjs` holds the whole rule.
 
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
-  changed. A hosted machine with 4 processors and nothing installed needed 7 to 10 minutes for a first local world.
+  changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy, and
+  as long again in a second checkout.
   Disk: about 2.1 GB with the checkout, besides the toolchain (0.7 GB) and what cargo downloads. A copy itself is about
   50 MB while it runs. Not measured on a Mac.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
-  a wrong name lists those there are), never from a served world. Its name is `<template>-copy-<build>`, the Soul's
+  a wrong name lists those there are) or from your export file, never from a served world or a world's folder. Its
+  name is `<template>-copy-<build>` (of a file, `world` in the template's place), the Soul's
   `status` gives that name and the whole build, and every answer carries the header `X-Souls-Copy`.
 - **What stays out.** Its programs get none of your shell's environment, so no key or sign-in set there reaches them;
   its accounts are local test ones; it listens on this machine's loopback address only. Its Soul has a home inside the

@@ -70,7 +70,10 @@ void test('orbs ask their pools for an order; a mirror map goes in the material\
   assert.equal(uniforms.uGlassGlow, filmLight.orbs); assert.deepEqual(filmLight.orbs.value.toArray(), [0, 0, 0, 0]);
   setFilmReflection('orbs', map, 1.5); assert.equal(own.envMap, map); assert.equal((uniforms.uGlassMirror.value as THREE.Vector4).x, 1.5);
   look.set(false); assert.equal(own.envMap, null); assert.equal(drawOrder.materials.size, 0);
-  look.set(true); assert.equal(own.envMap, map); setFilmReflection('orbs', null); assert.equal(own.envMap, null);
+  look.set(true); assert.equal(own.envMap, map);
+  const copy = new THREE.Mesh(b.geometry, own.clone()); copy.name = b.name; look.scan(copy); assert.equal((copy.material as THREE.MeshStandardMaterial).envMap, map);
+  setFilmReflection('orbs', null); assert.equal(own.envMap, null);
+  look.set(false); assert.equal((copy.material as THREE.MeshStandardMaterial).envMap, null, 'a copy made meanwhile does not keep it');
   look.dispose();
 });
 
@@ -78,5 +81,16 @@ void test('a body\'s own light is held back by day and whole at night', () => {
   const b = pane('x:round'), look = view('full', b), share = () => (compile(b).uniforms.uGlassMirror.value as THREE.Vector4).z, frame = (night: number) => { look.frame({ night, light: { setLookScale() {} } } as unknown as LookFrameContext); return share(); };
   look.values({ orbs: { glowByDay: 0.2 } });
   assert.deepEqual([0, 0.5, 1].map((n) => +frame(n).toFixed(3)), [0.2, 0.6, 1]);
+  look.dispose();
+});
+
+void test('lamps glow from the middle with the page\'s night lights, in the colour of the light they throw, and not at all by day', () => {
+  const b = pane('x:round'), look = view('full', b), glow = compile(b).uniforms.uGlassGlow.value as THREE.Vector4;
+  const frame = (night: number) => { look.frame({ night, light: { setLookScale() {} } } as unknown as LookFrameContext); return glow.toArray().map((n) => +n.toFixed(3)); };
+  assert.deepEqual(frame(1), [0, 0, 0, 0], 'neutral by default');
+  look.values({ night: { glow: 2, middle: 0.8, tight: 7 }, volume: { color: '#ff0000' } });
+  assert.deepEqual([0, 0.5, 1].map(frame), [[0, 0, 0, 0], [1, 0, 0, 0.4], [2, 0, 0, 0.8]]);
+  assert.equal(compile(b).uniforms.uGlassTight.value, 7);
+  look.set(false); assert.deepEqual(glow.toArray(), [0, 0, 0, 0]);
   look.dispose();
 });
