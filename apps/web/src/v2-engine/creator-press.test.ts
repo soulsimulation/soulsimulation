@@ -88,21 +88,19 @@ for (const [what, held] of [['the connection never opens', false], ['the sign-in
   });
 }
 
-test('a prayer\'s request nobody answers drops the dead connection too, but never one a press still waits on', async () => {
+test('a connection on which only the prayers go unanswered (the directory is out of reach) stays, and a press on it is answered', async () => {
   const { creator, done } = await page();
   try {
-    const list = press(creator.prayers()); await settle();
-    Ws.made[0]!.signsIn(); await settle(); await pass(1000);
-    const edit = press(creator.edit(remove, 'Removed.')); await settle();
-    await pass(PRAYER_WITHIN_MS - 1000);
-    assert.equal(list.now, prayerRefusal('prayer.unanswered'));
-    assert.equal(Ws.made[0]!.closing, false);
-    Ws.made[0]!.receipt(); await settle();
+    let list = press(creator.prayers()); await settle();
+    Ws.made[0]!.signsIn(); await settle();
+    for (let i = 0; i < 6; i++) {
+      await pass(PRAYER_WITHIN_MS);
+      assert.equal(list.now, prayerRefusal('prayer.unanswered'));
+      list = press(creator.prayers()); await settle();
+    }
+    const edit = press(creator.edit(remove, 'Removed.')); await settle(); Ws.made[0]!.receipt(); await settle();
     assert.equal(edit.now, 'Removed.');
-    press(creator.prayers()); await settle(); await pass(PRAYER_WITHIN_MS);
-    assert.equal(Ws.made[0]!.closing, true);
-    press(creator.prayers()); await settle();
-    assert.equal(Ws.made.length, 2, 'trying again uses a new connection');
+    assert.deepEqual([Ws.made.length, Ws.made[0]!.closing], [1, false]);
   } finally { done(); }
 });
 

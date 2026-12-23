@@ -247,16 +247,13 @@ export class CreatorSession {
 
   /** G11 (#3335; #5006 row 15): a prayer request as a text frame (`{"prayers": {"n", "all"}}`, `{"answer": {"n", "id",
    *  "text"}}`), which the gateway passes to the directory with this socket's grant; the directory's reply comes back
-   *  on this socket alone, matched by `n`. A reply not come within `within` ms is refused `prayer.unanswered`. */
+   *  on this socket alone, matched by `n`. A reply not come within `within` ms is refused `prayer.unanswered`; that alone
+   *  drops no socket (#10039): the gateway is silent too while the directory is out of reach. */
   ask(kind: 'prayers' | 'answer', body: Record<string, unknown>, within = PRAYER_WITHIN_MS): Promise<PrayerReply> {
     if (this.state !== 'open') return Promise.reject(new Error('the creator is not signed in'));
     const n = ++this.askN;
     return new Promise((ok) => {
-      const t = setTimeout(() => {
-        done({ ok: false, refused: 'prayer.unanswered' });
-        // #10039: so that trying again does not use the same dead socket; while anything else waits on it, that decides
-        if (!this.asks.size && [...this.waiting.values()].every((w) => 'kept' in w.asked)) this.lost();
-      }, within);
+      const t = setTimeout(() => done({ ok: false, refused: 'prayer.unanswered' }), within);
       const done = (r: PrayerReply) => { clearTimeout(t); this.asks.delete(n); ok(r); };
       this.asks.set(n, done);
       this.sock.send(JSON.stringify({ [kind]: { ...body, n } }));
