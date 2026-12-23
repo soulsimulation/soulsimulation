@@ -4335,7 +4335,8 @@ fn sought(
         }
     }
     let what = ids.join(" or ");
-    if nowhere && !far && !any && select.get("in").and_then(Json::str) == Some("here") {
+    // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
+    if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
         return format!(
             "{key}: no {what}{holds} is out anywhere in this world now, so walking finds none; next: choose another act"
         );
@@ -4366,10 +4367,11 @@ pub const HERE_REACH_MM: i64 = 20_000;
 /// total order, so the order a cell keeps its nodes in reaches nothing.
 pub(crate) struct Here {
     cells: BTreeMap<(i64, i64), Vec<(replica::tree::Handle, Vec3)>>,
-    /// #8122: the kinds, by plain name and by entry, of the nodes with a place that lie in no closed container: what
-    /// is out in the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none
-    /// near reads whether walking could find one without a second walk of the tree. What a closed container holds is
-    /// left out, as a `here` selector leaves it out: whether one is hidden there changes no word.
+    /// #8122: the kinds, by plain name and by entry, of the nodes with a place that a `here` selector could name
+    /// ([`named_here`]: seen by everyone, no body, no named place) and that lie in no closed container: what is out in
+    /// the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none near reads
+    /// whether walking could find one without a second walk of the tree. A thing kept from anyone (a private
+    /// audience, a closed container) is left out, as the selector leaves it out: whether one exists changes no word.
     out: BTreeSet<String>,
 }
 
@@ -4384,6 +4386,14 @@ impl Here {
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
         let mut out = BTreeSet::new();
+        // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
+        let closes: BTreeSet<&str> = kinds
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|(_, e)| e.get("closed").is_some())
+            .map(|(k, _)| k.as_str())
+            .collect();
         let mut stack = vec![(tree.root(), Vec3::ZERO, false)];
         while let Some((h, above, shut)) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
@@ -4408,15 +4418,14 @@ impl Here {
             };
             let (kind, entry) = (plain(n.kind()), entry_of(&n));
             let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
-            let closed = kinds.get(kind).and_then(|e| e.get("closed")).is_some();
+            let closed = closes.contains(kind);
             let below = tree.children(h).unwrap_or(&[]).iter();
             stack.extend(below.map(|c| (*c, step, shut || closed)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
-                for k in [kind, entry] {
-                    if !shut && !out.contains(k) {
-                        out.insert(k.to_owned());
-                    }
+                // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
+                if !shut && [kind, entry].iter().any(|k| !out.contains(*k)) && named_here(tree, &n) {
+                    out.extend([kind.to_owned(), entry.to_owned()]);
                 }
             }
         }
@@ -4443,6 +4452,19 @@ impl Here {
             .filter_map(|c| self.cells.get(&c))
             .flatten()
     }
+}
+
+/// Whether a selector over what is near (`in: here`) may name node `n` at all, wherever it is and whoever asks (#8122):
+/// everyone may see it, it is no body, and no named place or room. The one rule for [`ranked_things`], which picks among
+/// such nodes, and for [`Here::has_out`], which says whether any of a kind is out in the world: the two cannot differ,
+/// so a refusal's words never turn on a thing the asker may not see.
+fn named_here(tree: &Tree, n: &replica::tree::NodeRef<'_>) -> bool {
+    n.audience() == replica::world_model::Audience::Everyone
+        && replica::arrival::middle(n.fields()).is_none()
+        && !tree
+            .links_at(n.id())
+            .iter()
+            .any(|e| plain(tree.ty(e)) == "souls:body-of")
 }
 
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
@@ -5097,7 +5119,11 @@ fn ranked_things_at(
         })
         // After the reach: an entry lookup per candidate costs only for those near the anchor (#5202).
         .filter(|(n, _)| has_field(n))
-        .filter(|(n, _)| !is_body(n.id()))
+        // Near: by the rule the index of what is out goes by ([`named_here`]; the two tests before it are parts of it).
+        .filter(|(n, _)| match here {
+            true => named_here(tree, n),
+            false => !is_body(n.id()),
+        })
         .filter(|(n, _)| !here || (same_place(n.id()) && !closed_above(n.id())))
         .map(|(n, p)| (anchor.zip(p).map(|(a, p)| d2(a, p)), n.id()))
         .collect();
