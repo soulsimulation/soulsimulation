@@ -872,3 +872,26 @@ fn e10b_a_carried_vehicle_is_the_carriers_alone_not_its_riders() {
         "not-permitted"
     );
 }
+
+/// #9480: nobody speaks at a lecture. The act that steps down is refused with that and with what to do; so is one that
+/// gives up no part, without the step: another act may lead to it.
+#[test]
+fn i9480_giving_up_a_part_nobody_has_names_the_next_step() {
+    let (kinds, _) = soul_actions();
+    let said = |kind: &str, form: &str| {
+        let case = parse(&format!(
+            r#"{{"act": {{"this": "t", "form": "{form}"}}, "state": {{"actor": "a", "nodes": {{
+              "a": {{"hands": {{}}, "links": {{"soul": ["s1"]}}}}, "t": {{"kind": "{kind}"}}}}}}}}"#
+        ))
+        .expect("JSON");
+        server(&kinds, &case).0.expect_err("nobody has the part")
+    };
+    assert_eq!(
+        said("eden:hall_lecture", "step_down"),
+        "who may: its speaker, and it has none now; it is only for giving that up; next: choose another act"
+    );
+    assert_eq!(
+        said("eden:chess_table", "resign_white"),
+        "who may: its white, and it has none now"
+    );
+}
