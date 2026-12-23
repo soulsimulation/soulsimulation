@@ -21,7 +21,7 @@
 //!   activity on a part, with its membership links, as its holders), or the node's track ended at rest. Holders let go
 //!   with B5's leave, which B18 refuses by name until the part stands.
 //! - **Refused before anyone moves** ([`Seating::check`]): `crew.size`, `slot.occupied` (another part in the slot),
-//!   `reach.too-high` (the slot's height above the crew's standing reach), and B18's refusals of the seating as it
+//!   `reach.too-high` (the slot higher above the crew's feet than they reach), and B18's refusals of the seating as it
 //!   would be committed, and `site.occupied` when a body stands where the part would be (N19, #3341). Every commit
 //!   here goes through [`Seating::write`], the structure rule's guarded write, which asks for G3's rebuild of the
 //!   ground when one is kept ([`Seating::rebuild`]): a seated part is fixed geometry to walkers.
@@ -87,8 +87,8 @@ pub struct Target {
     /// Its pose in that frame: zero and unturned in a slot, where it lies on the ground.
     pub place: Vec3,
     pub turn: Quat,
-    /// Where the crew's node is when the part reaches it, µm in the ground's frame; its height is the slot's height
-    /// above the ground the crew stand on.
+    /// Where the crew's node is when the part reaches it, µm in the ground's frame. How high that is for its crew is
+    /// counted from their feet ([`Seating::check`]).
     pub at: Vec3,
     /// The joints it makes: each a link type and the part it joins.
     pub joins: Vec<(Name, Id)>,
@@ -271,9 +271,11 @@ impl Seating {
     }
 
     /// The refusals before anyone moves, for `part` to go to `target` with `activity`'s crew, whose standing reach is
-    /// `reach` µm: `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a body stands where the part would
-    /// be, N19; `walking`, the crew's carriers who will walk beside the part on its set-in track, are left out until the
-    /// track ends, #5067), then B18's on the seating as it would be committed. Not a way out: G2 judges that at the commit.
+    /// `reach` µm above their feet, which are at height `feet` in the ground's frame (#9963: a floor upstairs, a hill):
+    /// `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a
+    /// body stands where the part would be, N19; `walking`, the crew's carriers who will walk beside the part on its
+    /// set-in track, are left out until the track ends, #5067), then B18's on the seating as it would be committed. Not
+    /// a way out: G2 judges that at the commit.
     /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own radius).
     #[allow(clippy::too_many_arguments)]
     pub fn check(
@@ -284,7 +286,7 @@ impl Seating {
         activity: Id,
         part: Id,
         target: &Target,
-        reach: i64,
+        (feet, reach): (i64, i64),
         walking: &[Id],
     ) -> R<()> {
         self.check_by(
@@ -294,7 +296,7 @@ impl Seating {
             activity,
             part,
             target,
-            reach,
+            (feet, reach),
             walking,
             &|_| HUMAN_RADIUS,
         )
@@ -311,7 +313,7 @@ impl Seating {
         activity: Id,
         part: Id,
         target: &Target,
-        reach: i64,
+        (feet, reach): (i64, i64),
         walking: &[Id],
         radius: &dyn Fn(Id) -> i64,
     ) -> R<()> {
@@ -341,13 +343,11 @@ impl Seating {
                 ),
             );
         }
-        if target.at.y > reach {
+        let above = target.at.y - feet;
+        if above > reach {
             return refuse(
                 "reach.too-high",
-                format!(
-                    "{} µm above the ground, standing reach {reach} µm",
-                    target.at.y
-                ),
+                format!("{above} µm above its carriers' feet, standing reach {reach} µm"),
             );
         }
         let body = |k: &str| self.rules.kinds.get(k).is_some_and(|d| d.owner == "family");
