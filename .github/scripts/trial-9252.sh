@@ -3,6 +3,7 @@
 set -uo pipefail
 mkdir -p out
 export CARGO_TERM_COLOR=never
+if [[ $1 == crowd4 ]]; then set -- crowd; export FORMS=4; fi
 if [[ $1 == crowd ]]; then
   (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -2)
   cargo test --release --locked -q -p worldd --test acts --no-run 2>&1 | tail -20
@@ -58,6 +59,11 @@ if [[ $1 == served ]]; then
     L2V=$v t -p worldd --test acts trial_served -- --ignored --nocapture >"out/served-$v.txt" 2>&1; tail -3 "out/served-$v.txt"
   done
   paste -d '|' <(grep -a S9252 out/served-0.txt) <(grep -a S9252 out/served-1.txt)
+fi
+if [[ $1 == bound* ]]; then
+  export L2FROM=$((${1#bound} * 400 - 299)) L2N=400 L2V=4
+  t -p sim --test turns trial_more_seeds -- --ignored --nocapture 2>&1 | grep -a "SEED\|test result" | sort -k2n >"out/more-4.txt"
+  echo "form 4 from $L2FROM: $(awk '/SEED/{a+=$(NF-1);e+=$NF;n++}END{print a, "of", 100*n, "arrive,", e, "by the ends"}' out/more-4.txt)"
 fi
 if [[ $1 == more* ]]; then
   export L2FROM=$((${1#more} * 200 - 99)) L2N=200
