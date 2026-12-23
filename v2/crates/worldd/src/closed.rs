@@ -1940,7 +1940,7 @@ mod tests {
         if let Change::Create { audience, .. } = &mut made {
             *audience = Audience::Of(hider);
         }
-        let mut own = changes(lone, vec![made]);
+        let mut own = changes(zone, vec![made]);
         own.envelope.audience = Audience::Of(hider);
         let at = apart.next();
         apart.apply(&h, &part(&h, at, vec![own])).unwrap();
