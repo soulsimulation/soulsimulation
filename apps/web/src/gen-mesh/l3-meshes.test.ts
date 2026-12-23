@@ -147,3 +147,21 @@ test('a corner piece lies between two paths that are really there (#9953)', () =
   const { loose } = paving(w, ['through', 'short'], [-18, -3, -6, 8]);
   assert.ok(loose < 0.1, `short: ${loose.toFixed(2)} m² of paving lies beside both paths`);
 });
+
+test('a short end past another path is drawn where it is all there is, or leads on (#9953)', () => {
+  const plain = { maxGrade: 0, autoBridge: false, edging: false, material: 'gravel', width: 2 };
+  const bare = (paths: Record<string, [number, number][]>, box: [number, number, number, number]) => {
+    const w = world(); for (const [name, path] of Object.entries(paths)) placeP(w, 'core/footpath@1', name, { path }, plain);
+    return paving(w, Object.keys(paths), box).bare;
+  };
+  const street: [number, number][] = [[-20, 0], [20, 0]];
+  // a front path from the street's middle to a door 1.8 m past its edge: nothing of it lies on the other side
+  const front = bare({ street, front: [[0, 0], [0, 2.8]] }, [-1, 1, 1, 2.8]);
+  assert.ok(front < 0.3, `front path: ${front.toFixed(2)} of 3.60 m² is drawn by none`);
+  // a path that crosses the street and ends 1.8 m past its edge, where a third one goes on
+  const third = bare({ street, cross: [[0, -10], [0, 2.8]], on: [[0, 2.8], [9, 2.8]] }, [-1, 1, 1, 2.8]);
+  assert.ok(third < 0.3, `third path: ${third.toFixed(2)} of 3.60 m² is drawn by none`);
+  // a loop whose two ends meet 1.5 m past the street's edge
+  const loop = bare({ street, loop: [[0, 2.5], [0, -10], [9, -10], [9, 2.5], [0.4, 2.5]] }, [-1, 1, 1, 2.5]);
+  assert.ok(loop < 0.3, `loop: ${loop.toFixed(2)} of 3.00 m² is drawn by none`);
+});

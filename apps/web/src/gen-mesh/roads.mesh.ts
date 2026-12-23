@@ -105,6 +105,7 @@ function tipsPast(L: Line, w: number, juncs: Junction[], others: Other[]): [numb
     let k = 0; while (k < Math.min(w, L.total) && !on(k)) k += 0.1;
     if (!on(k)) continue;
     let inner = 0; while (k + inner < L.total && on(k + inner)) inner += 0.1;
+    if (k + inner >= L.total) continue; // it comes from nowhere else: this is the whole path, a door's front path
     // up to where the other's surface still lies under this road's whole width
     const wide = (q: number) => [w / 2, -w / 2].every((t) => paves(j.other, ...at(L, back ? L.total - q : q, t)));
     let cut = k; for (let q = k; q <= k + Math.min(w, inner / 2); q += 0.1) if (wide(q)) cut = q;
