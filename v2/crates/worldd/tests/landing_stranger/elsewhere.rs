@@ -186,7 +186,8 @@ fn i9665_one_who_arrives_under_a_load_set_straight_down_walks_out() {
     goes_or_comes(&mut c, "life:leave");
     goes_or_comes(&mut c, "life:join");
     let arrives = stands(&c);
-    goes_or_comes(&mut c, "life:leave");
+    // In the world until the crate is there, well out of its way.
+    c.walk(2, Vec3::new(arrives.x - 4 * M, 0, arrives.z));
     let from = middle_of(c.at(0), c.at(1));
     println!("one arrives at {arrives:?}, the crate is held at {from:?}");
     c.carry(Vec3::new(arrives.x - from.x, 0, arrives.z - from.z));
@@ -194,6 +195,7 @@ fn i9665_one_who_arrives_under_a_load_set_straight_down_walks_out() {
     assert!(distance(middle, arrives) < 200_000, "held at {middle:?}");
     c.hands[1].send("carry:set-down", crew, BTreeMap::new());
     going_down(&c, crew);
+    goes_or_comes(&mut c, "life:leave");
     goes_or_comes(&mut c, "life:join");
     let under = stands(&c);
     println!("it arrives at {under:?}");

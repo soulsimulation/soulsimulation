@@ -11,6 +11,7 @@ import type { Souls } from '../useSouls.ts';
 import { watchCameraStream } from '../camera/stream-tap.ts'; // C08: the new camera reads the same stream (?camera=new)
 import type { V2Bridge } from './bridge.ts';
 import { followsConnection, PlayDelay } from '../play-delay.ts';
+import { FurtherBack } from '../further-back.ts';
 import { framesAt, handOver } from './hand-over.ts';
 import { setHandStep } from './hand-step.ts';
 import { wireHands } from './picture-hands.ts';
@@ -107,7 +108,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const hour = /^([01]\d|2[0-3]):[0-5]\d$/.exec(new URLSearchParams(location.search).get('hour') ?? '')?.[0];
       const frame = { rulesVersion: scene?.renderSceneRef?.rulesVersion ?? 'souls-v2/1', ...(scene?.renderSceneRef ? { renderSceneRef: scene.renderSceneRef } : {}) };
       const made = bridge = new V2Bridge(frame, hour);
-      if (followsConnection(location.search)) made.view.follow = new PlayDelay(PLAY_DELAY); // #8093
+      if (followsConnection(location.search)) { made.view.follow = new PlayDelay(PLAY_DELAY); made.view.back = new FurtherBack(); } // #8093, #9657
       made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
@@ -160,6 +161,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
     const t = setInterval(() => {
       if (bridge) {
         const v = bridge.view;
+        bridge.goOn(); // #9657: a still world's next chunk, before the playhead comes to it
         handOver(bridge, st, setNativeBodyEntities);
         if (v.takes.chunks.length) arrivalMark('stream-first-take');   // the speed probes: when the page has its first live chunk
         // what the Souls said aloud, and (R3) private turns with their words withheld: one list while neither changes

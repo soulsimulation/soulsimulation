@@ -2122,6 +2122,13 @@
          "per_s": 1,
          "set_us": 0
         }
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "tray",
+        "n": 32,
+        "to": 1
        }
       ],
       "events": [
@@ -2144,6 +2151,13 @@
         "node": "p1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:tray_refilled",
+        "node": "p1",
+        "changes": [
+         3
         ]
        }
       ],
@@ -2177,7 +2191,8 @@
        "value": 0,
        "per_s": 1,
        "set_us": 0
-      }
+      },
+      "tray": 1
      }
     }
    }
@@ -2340,6 +2355,13 @@
          "per_s": 1,
          "set_us": 172800000000
         }
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "tray",
+        "n": 32,
+        "to": 1
        }
       ],
       "events": [
@@ -2362,6 +2384,13 @@
         "node": "p1",
         "changes": [
          2
+        ]
+       },
+       {
+        "event": "eden:tray_refilled",
+        "node": "p1",
+        "changes": [
+         3
         ]
        }
       ],
@@ -2395,7 +2424,398 @@
        "value": 0,
        "per_s": 1,
        "set_us": 172800000000
+      },
+      "tray": 1
+     }
+    }
+   }
+  },
+  {
+   "name": "a_planter_with_no_seedling_left_is_cleared_and_planted_from_its_tray",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "fruiting",
+       "fruit": 3,
+       "water": {
+        "value": 4000000,
+        "per_s": -15,
+        "set_us": 0
+       },
+       "tray": 0
       }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "tug": {
+      "reach_mm": 600
+     },
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "clear"
+     },
+     "now_us": 0,
+     "receipt": "rc1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "stage",
+        "n": 29,
+        "to": "bare"
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "fruit",
+        "n": 31,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 0
+        }
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "tray",
+        "n": 32,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:cleared",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:fruit_cleared",
+        "node": "p1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:ripening_restarted",
+        "node": "p1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:tray_refilled",
+        "node": "p1",
+        "changes": [
+         3
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "plant"
+     },
+     "now_us": 0,
+     "receipt": "rp1",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "p1": {
+     "kind": "eden:planter",
+     "fields": {
+      "stage": "sprout",
+      "fruit": 0,
+      "water": {
+       "value": 4000000,
+       "per_s": -15,
+       "set_us": 0
+      },
+      "ripening": {
+       "value": 0,
+       "per_s": 1,
+       "set_us": 0
+      },
+      "tray": 0
+     }
+    }
+   }
+  },
+  {
+   "name": "a_planter_with_no_seedling_left_wilts_and_is_planted_from_its_tray",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "p1"
+      ]
+     },
+     "p1": {
+      "kind": "eden:planter",
+      "fields": {
+       "stage": "flowering",
+       "water": {
+        "value": 4000000,
+        "per_s": -15,
+        "set_us": 0
+       },
+       "ripening": {
+        "value": 0,
+        "per_s": 1,
+        "set_us": 0
+       },
+       "tray": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "tug": {
+      "reach_mm": 600
+     },
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "p1",
+      "form": "fruit"
+     },
+     "now_us": 86400000000,
+     "receipt": "rf1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "stage",
+        "n": 29,
+        "to": "fruiting"
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "fruit",
+        "n": 31,
+        "to": 3
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 86400000000
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:fruited",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:ripe",
+        "node": "p1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:ripening_restarted",
+        "node": "p1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:wilt_due",
+        "node": "p1",
+        "changes": []
+       }
+      ],
+      "timers": [
+       {
+        "node": "p1",
+        "form": "wilt",
+        "after_us": 86400000000,
+        "event": 3
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "wilt"
+     },
+     "now_us": 172800000000,
+     "receipt": "rw1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "stage",
+        "n": 29,
+        "to": "bare"
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "fruit",
+        "n": 31,
+        "to": 0
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "ripening",
+        "n": 30,
+        "to": {
+         "value": 0,
+         "per_s": 1,
+         "set_us": 172800000000
+        }
+       },
+       {
+        "change": "set",
+        "node": "p1",
+        "field": "tray",
+        "n": 32,
+        "to": 1
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:wilted",
+        "node": "p1",
+        "changes": [
+         0
+        ]
+       },
+       {
+        "event": "eden:fruit_spoiled",
+        "node": "p1",
+        "changes": [
+         1
+        ]
+       },
+       {
+        "event": "eden:ripening_restarted",
+        "node": "p1",
+        "changes": [
+         2
+        ]
+       },
+       {
+        "event": "eden:tray_refilled",
+        "node": "p1",
+        "changes": [
+         3
+        ]
+       }
+      ],
+      "timers": []
+     }
+    },
+    {
+     "act": {
+      "this": "p1",
+      "form": "plant"
+     },
+     "now_us": 172800000000,
+     "receipt": "rp1",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "p1": {
+     "kind": "eden:planter",
+     "fields": {
+      "stage": "sprout",
+      "fruit": 0,
+      "water": {
+       "value": 4000000,
+       "per_s": -15,
+       "set_us": 0
+      },
+      "ripening": {
+       "value": 0,
+       "per_s": 1,
+       "set_us": 172800000000
+      },
+      "tray": 0
      }
     }
    }

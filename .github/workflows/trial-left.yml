@@ -1,5 +1,5 @@
 # TRIAL, never merged: a load somebody stops on its way down (#9665). Runs on this branch only.
-name: trial-elsewhere-4
+name: trial-elsewhere-5
 on:
   push:
     branches: ['trial/9665-l10']
@@ -10,6 +10,9 @@ defaults:
     shell: bash -eo pipefail {0}
 jobs:
   repeat:
+    strategy:
+      fail-fast: false
+      matrix: { leg: [mend, main, edit-0, edit-1] }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -31,12 +34,22 @@ jobs:
           restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
       - working-directory: v2
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Half of the edit tests
+        if: ${{ startsWith(matrix.leg, 'edit-') }}
+        run: bash v2/tools/ci.sh "worldd-${{ matrix.leg }}"
+      - name: The code of main under the new tests
+        if: ${{ matrix.leg == 'main' }}
+        run: |
+          git fetch -q --depth 1 origin 3858e595b8a55f818c44c612f4f1ecc7d2c49ccf
+          git checkout -q 3858e595b8a55f818c44c612f4f1ecc7d2c49ccf -- v2/crates/worldd/src v2/crates/sim/src
       - name: Build
+        if: ${{ !startsWith(matrix.leg, 'edit-') }}
         working-directory: v2
         run: |
           cargo test -p worldd --locked --test landing_stranger --no-run 2>&1 | tail -150 | tee /tmp/build.txt
           echo "BIN=$PWD/$(sed -n 's/.*(\(target[^)]*\)).*/\1/p' /tmp/build.txt | tail -1)" >> "$GITHUB_ENV"
       - name: The runner of one test
+        if: ${{ env.BIN != '' }}
         run: |
           mkdir -p /tmp/out /tmp/run
           cat >/tmp/one.sh <<'SH'
@@ -60,27 +73,26 @@ jobs:
           exit "${bad:-0}"
           SH
       - name: Clippy
-        if: ${{ !cancelled() && env.BIN != '' }}
+        if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: |
           cd v2 && rustup component add clippy && cargo clippy -p sim -p worldd --locked --lib --bins --test landing_stranger -- -D warnings 2>&1 | tail -60
       - name: The unit tests of the loads' room, the carry and the lowering
-        if: ${{ !cancelled() && env.BIN != '' }}
+        if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: |
           cd v2 && cargo test -p worldd --locked --lib engine:: 2>&1 | tee /tmp/out/unit.txt | tail -60
       - name: The new tests, 3 times each
-        if: ${{ !cancelled() && env.BIN != '' }}
+        if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
         run: bash /tmp/new.sh mend
-      - name: The new tests on the code of main
-        if: ${{ !cancelled() && env.BIN != '' }}
+      - name: All of landing_stranger, once
+        if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'mend' }}
+        run: cd v2/crates/worldd && "$BIN" --test-threads=4 2>&1 | tee /tmp/out/all.txt | grep -a '^test \|panicked\|test result'
+      - name: The new tests on the code of main (the two of the issue must fail each time)
+        if: ${{ !cancelled() && env.BIN != '' && matrix.leg == 'main' }}
         run: |
-          git fetch -q --depth 1 origin 4c5e1957f3ad42b99b1f3564a474ea12d5f8b8a8
-          git checkout -q 4c5e1957f3ad42b99b1f3564a474ea12d5f8b8a8 -- v2/crates/worldd/src v2/crates/sim/src
-          cd v2 && cargo test -p worldd --locked --test landing_stranger --no-run 2>&1 | tail -20 | tee /tmp/build2.txt
-          export BIN="$PWD/$(sed -n 's/.*(\(target[^)]*\)).*/\1/p' /tmp/build2.txt | tail -1)"
           bash /tmp/new.sh before || true
           for t in i9665_a_load_looks_for_another i9665_one_who_arrives_under; do
             grep -q " $t.* ok=0 " /tmp/out/before.txt && ! grep -q " $t.* ok=1 " /tmp/out/before.txt
           done
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: out, path: /tmp/out, retention-days: 7 }
+        with: { name: "out-${{ matrix.leg }}", path: /tmp/out, retention-days: 7 }

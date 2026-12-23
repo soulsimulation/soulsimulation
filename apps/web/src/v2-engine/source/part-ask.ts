@@ -20,6 +20,10 @@ export const FIND_MS = 20;
 /** The waits before a part that was not there is asked for again, ms, each varied by a fifth so viewers do not ask in
  *  step. After them the page stops asking ahead until the pointer names a new part. */
 export const WAITS = [60, 120, 240, 480] as const;
+/** #9657: a part not there this many times is late, or nothing happened in its half second and it will never be: "not there"
+ *  is the same answer for both. The pointer says which, so it is read beside the asks, which go on. Not at the first: the
+ *  lag settles where one part in thirty is not there yet, and the next ask finds it. */
+export const MISSING = 2;
 /** A world is moving while its newest part ended less than this many periods ago, this page's least lag taken off. */
 export const MOVING = 3;
 /** This many asks answered "not there" with no part there at its first ask between them, more than one late part can
@@ -148,6 +152,9 @@ export class PartAsk {
     if (this.tries < WAITS.length) { this.again = now + varied(WAITS[this.tries++]!, this.random); return; }
     this.stop();
   }
+
+  /** #9657: the part now asked for has been not there MISSING times or more. */
+  missing(): boolean { return this.tries >= MISSING; }
 
   /** No more asks until the pointer names a new part. */
   stop(): void { this.stopped = true; this.going = false; this.tries = 0; this.look = null; }
