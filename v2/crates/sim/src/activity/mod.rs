@@ -119,6 +119,14 @@ type R<T> = Result<T, Refusal>;
 /// One more effect in an activity's part (B10): its node, its audience and its changes.
 type Bound = (Id, Audience, Vec<Change>);
 
+/// One a word names: None for one a member may not see, said as `souls:somebody` (#9552).
+type Named = Option<Id>;
+
+/// `who` as a word says it.
+fn said_as(who: Named) -> Value {
+    who.map_or_else(|| Value::Text(name("souls:somebody")), |id| id.to_value())
+}
+
 /// The conversation's kind, by its plain name (E26): it claims one voice, so a Soul in one still walks, sits and does
 /// any other activity with the same or another Soul (trial of 25 Nov: a follow offered by two Souls who were talking
 /// never started). Its holds are kept apart from every other activity's ([`Activities::talking`]).
@@ -501,8 +509,8 @@ pub struct WaitSaid<'a> {
     /// `5: souls:somebody`. The node's record then has no 5.
     pub somebody: bool,
     /// The bodies whose leaves wait for this (#9545), or waited, when it says the wait is over: `9: [body, ...]` on the
-    /// event, left out when there are none.
-    pub leaving: &'a BTreeSet<Id>,
+    /// event, left out when there are none. None is one a member may not see, said as `souls:somebody` (#9552).
+    pub leaving: &'a [Option<Id>],
 }
 
 /// Who turns to face its activity's middle (#423, [`Activities::turns`]).
@@ -1940,76 +1948,69 @@ impl Activities {
         )
     }
 
-    /// The world's word that `load`, held by `activity`, was kept as it stands, and `why` (0.135 A2: its last holder
-    /// left and setting it down would leave a joined part hanging): `souls:hold-kept`, `{1: activity, 2: load, 3: why}`,
-    /// as [`Activities::carry_set_down`] says it.
+    /// The world's word to `holder`, a member of `activity` that holds `load`, that the hold is kept as it stands
+    /// ([`replica::activity::HOLD_KEPT`], one entry a holder; `holder` None when no member holds it, and nobody is
+    /// told). `why`: its last holder left and setting it down would leave a joined part hanging (0.135 A2), or letting
+    /// go would drop it with Soul `missing` gone (#5378, [`MEMBER_GONE`]) or its claims not taken back at a restart
+    /// ([`CLAIMS_NOT_RESTORED`], #7773). `missing` None inside: one a member may not see, said as somebody (#9552).
     pub fn hold_kept(
         &mut self,
         tree: &mut Tree,
         activity: Id,
         load: Id,
-        why: &'static str,
-        by: (Micros, Actor, Cause),
-    ) -> R<()> {
-        self.load_word(tree, activity, load, "souls:hold-kept", why, by)
-    }
-
-    /// The world's word that crew `activity` keeps holding `load` up because member `missing` (a Soul) is gone and
-    /// letting go would drop it (#5378): `souls:hold-kept`, `{1: activity, 2: load, 3: why, 4: the Soul missing}`, why
-    /// [`MEMBER_GONE`], or [`CLAIMS_NOT_RESTORED`] for one whose claims were not taken back at a restart (#7773).
-    pub fn hold_kept_missing(
-        &mut self,
-        tree: &mut Tree,
-        activity: Id,
-        load: Id,
-        (missing, why): (Id, &'static str),
+        (why, missing): (&'static str, Option<Named>),
+        holder: Option<Id>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self
             .live
             .get(&activity)
             .map_or(Audience::Everyone, |l| l.audience);
-        let fields = BTreeMap::from([
+        let mut fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, load.to_value()),
             (3, Value::Text(name(why))),
-            (4, missing.to_value()),
         ]);
-        self.emit(
-            tree,
-            activity,
-            audience,
-            by,
-            "souls:hold-kept",
-            fields,
-            Vec::new(),
-        )
+        let somebody = || Value::Text(name("souls:somebody"));
+        fields.extend(missing.map(|m| (4, m.map_or_else(somebody, |m| m.to_value()))));
+        fields.extend(holder.map(|b| (5, b.to_value())));
+        let node = if tree.handle(activity).is_some() {
+            activity
+        } else {
+            load
+        };
+        let event = replica::activity::HOLD_KEPT;
+        self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
     /// The world's word that member `body` of Soul `soul` was taken out of `activity`, its Soul's client away since
     /// `since` (#5378, [`MEMBER_GONE`]), said to `audience` at the activity's node, or at the body when the node went
-    /// with the member.
+    /// with the member. Not `named`: one a member may not see, said as `souls:somebody` (#9552), and where the activity
+    /// was (`under`) when its node went with it.
     #[allow(clippy::too_many_arguments)]
     pub fn member_gone(
         &mut self,
         tree: &mut Tree,
-        activity: Id,
+        (activity, under): (Id, Option<Id>),
         audience: Audience,
-        body: Id,
-        soul: Id,
+        (body, soul, named): (Id, Id, bool),
         since: Micros,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
+        let who = |id: Id| match named {
+            true => id.to_value(),
+            false => Value::Text(name("souls:somebody")),
+        };
         let fields = BTreeMap::from([
             (1, activity.to_value()),
-            (2, body.to_value()),
-            (3, soul.to_value()),
+            (2, who(body)),
+            (3, who(soul)),
             (4, Value::Uint(u64::try_from(since).unwrap_or(0))),
         ]);
-        let node = if tree.handle(activity).is_some() {
-            activity
-        } else {
-            body
+        let beside = if named { Some(body) } else { under };
+        let mut at = [Some(activity), beside].into_iter().flatten();
+        let Some(node) = at.find(|n| tree.handle(*n).is_some()) else {
+            return Ok(());
         };
         self.emit(tree, node, audience, by, MEMBER_GONE, fields, Vec::new())
     }
@@ -2167,7 +2168,7 @@ impl Activities {
             fields.insert(5, Value::Text(name("souls:somebody")));
         }
         if !said.leaving.is_empty() {
-            let who = said.leaving.iter().map(|b| b.to_value()).collect();
+            let who = said.leaving.iter().map(|b| said_as(*b)).collect();
             fields.insert(9, Value::Array(who));
         }
         if let Some((slot, _)) = summary {
@@ -2242,8 +2243,8 @@ impl Activities {
     /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
     /// `full`: its hands are full too (`6: souls:hands-full`), so it frees them first: a hold is taken with both hands.
     /// `holders`: who does hold the part with this crew now (`7: [bodies]`, left out when nobody does; #9470).
-    /// `by_way`: who stands in its way there, when no other point its end is reached from is clear (`8: body`, or
-    /// `souls:somebody` for one kept from a member).
+    /// `by_way`: who stands in its way there, when no other point its end is reached from is clear (`8: body`).
+    /// None in either: one a member may not see, said as `souls:somebody` (#9552).
     /// Said at the crew's node to its audience.
     pub fn hold_out_of_reach(
         &mut self,
@@ -2251,7 +2252,7 @@ impl Activities {
         activity: Id,
         part: Id,
         body: Id,
-        (ground, at, full, holders, by_way): (Id, Vec3, bool, &[Id], Option<Option<Id>>),
+        (ground, at, full, holders, by_way): (Id, Vec3, bool, &[Named], Option<Named>),
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self
@@ -2279,20 +2280,18 @@ impl Activities {
         if full {
             fields.insert(6, Value::Text(name("souls:hands-full")));
         }
+        let somebody = || Value::Text(name("souls:somebody"));
+        let who = |b: &Named| b.map_or_else(somebody, |b| b.to_value());
         if !holders.is_empty() {
-            let who = holders.iter().map(|b| b.to_value()).collect();
-            fields.insert(7, Value::Array(who));
+            fields.insert(7, Value::Array(holders.iter().map(who).collect()));
         }
-        if let Some(b) = by_way {
-            let who = b.map_or_else(|| Value::Text(name("souls:somebody")), |b| b.to_value());
-            fields.insert(8, who);
-        }
+        fields.extend(by_way.map(|b| (8, who(&b))));
         self.emit(
             tree,
             activity,
             audience,
             by,
-            "souls:hold-out-of-reach",
+            replica::activity::HOLD_OUT_OF_REACH,
             fields,
             Vec::new(),
         )
@@ -2302,12 +2301,12 @@ impl Activities {
     /// `activity` it has left (#9201). `souls:stepping-clear`, `{1: activity, 2: body, 3: ground, 4: [x, y, z], 5: far,
     /// 6: souls:own-order-ends-it}`: the point on `ground` it is walked to and how far that is, µm. The walk is the last
     /// move its join causes; any order its Soul gives its body ends it where it stands. Said at the build's node to
-    /// its audience.
+    /// its audience. `body` None: one they may not see, said as `souls:somebody` (#9552).
     pub fn stepping_clear(
         &mut self,
         tree: &mut Tree,
         activity: Id,
-        body: Id,
+        body: Option<Id>,
         (ground, at, far): (Id, Vec3, i64),
         by: (Micros, Actor, Cause),
     ) -> R<()> {
@@ -2320,7 +2319,7 @@ impl Activities {
         };
         let fields = BTreeMap::from([
             (1, activity.to_value()),
-            (2, body.to_value()),
+            (2, said_as(body)),
             (3, ground.to_value()),
             (
                 4,
@@ -2345,7 +2344,8 @@ impl Activities {
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:
     /// [in_way], 6: leaver, 7: [x, z]}`, said at the crew's node to its audience. Field 7 (#7270): the load is not kept
     /// but set down that far aside on the plan, µm, on the nearest clear ground (a carrier gone from the world). Its
-    /// members are told (#8109): of `in_way`, None is a body kept from one of them, said as `souls:somebody`.
+    /// members are told (#8109): of `in_way`, None is a body kept from one of them, said as `souls:somebody`; so is a
+    /// `leaver` None inside (#9552).
     #[allow(clippy::too_many_arguments)]
     pub fn set_down_waiting(
         &mut self,
@@ -2353,7 +2353,7 @@ impl Activities {
         activity: Id,
         load: Id,
         why: &'static str,
-        what: (Option<Id>, Option<[i64; 2]>),
+        what: (Option<Option<Id>>, Option<[i64; 2]>),
         in_way: &[Option<Id>],
         by: (Micros, Actor, Cause),
     ) -> R<()> {
@@ -2370,12 +2370,10 @@ impl Activities {
         activity: Id,
         load: Id,
         (rule, why): (&'static str, &'static str),
-        (leaver, aside): (Option<Id>, Option<[i64; 2]>),
+        (leaver, aside): (Option<Option<Id>>, Option<[i64; 2]>),
         in_way: &[Option<Id>],
         by: (Micros, Actor, Cause),
     ) -> R<()> {
-        let somebody = || Value::Text(name("souls:somebody"));
-        let who = |b: &Option<Id>| b.map_or_else(somebody, |b| b.to_value());
         let audience = self
             .live
             .get(&activity)
@@ -2385,10 +2383,13 @@ impl Activities {
             (2, load.to_value()),
             (3, Value::Bytes(rule.as_bytes().to_vec())),
             (4, Value::Text(name(why))),
-            (5, Value::Array(in_way.iter().map(who).collect())),
+            (
+                5,
+                Value::Array(in_way.iter().map(|b| said_as(*b)).collect()),
+            ),
         ]);
         if let Some(leaver) = leaver {
-            fields.insert(6, leaver.to_value());
+            fields.insert(6, said_as(leaver));
         }
         if let Some(xz) = aside {
             let int = |v: i64| {

@@ -2709,6 +2709,102 @@ pub(crate) fn solids_on(
     Ok(())
 }
 
+/// What stands on the open ground about a building's crossings (#8498), read in the ground's frame. How far each of the
+/// ground's children may reach ([`may_fill`]) is read once, so that a crossing reads only what may lie by it and many
+/// buildings ask of one list.
+pub struct About<'a> {
+    tree: &'a Tree,
+    ground: Handle,
+    reach: Vec<(Handle, [i64; 4])>,
+}
+
+impl<'a> About<'a> {
+    pub fn of(tree: &'a Tree, ground: Handle) -> About<'a> {
+        let kids = tree.children(ground).unwrap_or(&[]).iter();
+        About {
+            tree,
+            ground,
+            reach: kids.map(|&c| (c, may_fill(tree, ground, c))).collect(),
+        }
+    }
+
+    /// Appends the boxes that meet `bb` (x and z, µm: least, then most) of everything on the ground but `thing` and
+    /// what it holds, each where it is and as it is turned: parts seated in the same assembly, what stands on another
+    /// thing's floor, walls. As a floor's scene reads its own thing's: what is carried is passed over with what it
+    /// holds, and a door is its doorway's.
+    pub fn boxes(&self, thing: Handle, bb: [i64; 4], out: &mut Vec<Solid>) -> Result<(), String> {
+        let near = self.reach.iter().filter(|(_, r)| meets(*r, bb));
+        for &(top, _) in near {
+            standing(self.tree, self.ground, top, Some(thing), &mut |b| {
+                if meets(bounds_of(&b.ring), bb) {
+                    out.push(b);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Round each box of the nodes `ids` and what they hold, as [`About::boxes`] reads them: where a change to them may
+    /// put something by a crossing or take it away. Box by box: an orchard fills its trees' places, not all between.
+    /// What rests on something carried, or is not on the ground, fills nothing ([`fixed`]).
+    pub fn filled(tree: &Tree, ground: Handle, ids: &[Id]) -> Result<Vec<[i64; 4]>, String> {
+        let mut out = Vec::new();
+        for h in ids.iter().filter_map(|&n| tree.handle(n)) {
+            if h != ground && fixed(tree, ground, h) {
+                standing(tree, ground, h, None, &mut |b| out.push(bounds_of(&b.ring)))?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Gives `each` box of `top` and what it holds, but for `thing` and what that holds ([`About::boxes`]).
+fn standing(
+    tree: &Tree,
+    ground: Handle,
+    top: Handle,
+    thing: Option<Handle>,
+    each: &mut dyn FnMut(Solid),
+) -> Result<(), String> {
+    let root = tree.node(ground).ok_or("a node that is gone")?.id();
+    let mut stack = vec![top];
+    while let Some(h) = stack.pop() {
+        if Some(h) == thing || carried(tree, h) {
+            continue;
+        }
+        let n = tree.node(h).ok_or("a node that is gone")?;
+        let (k, f) = (plain(n.kind().as_str()), n.fields());
+        let holds = f.contains_key(&F_SOLIDS) && !f.contains_key(&F_OPEN_DOOR_LINK);
+        if holds && k != FLOOR && k != ROOM && k != WINDOW && k != PLACE {
+            // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
+            let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
+            let x = match shaped && n.parent() == Some(root) {
+                true => Xform::IDENTITY,
+                false => xform_to(tree, h, ground)?,
+            };
+            let mut own = Vec::new();
+            solids_of(tree, h, &x, &mut own)?;
+            own.into_iter().for_each(&mut *each);
+        }
+        stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+    }
+    Ok(())
+}
+
+/// Whether node `h` stands on `ground`, and neither it nor anything that holds it is [`carried`]: what a reading down
+/// from the ground comes to.
+fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
+    let mut at = h;
+    while at != ground {
+        let up = tree.node(at).and_then(|n| n.parent());
+        match up.and_then(|p| tree.handle(p)) {
+            Some(p) if !carried(tree, at) => at = p,
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is
 /// carried, so neither it nor what it holds is fixed geometry; a part seated in a bay's slot (a point) is. Nor is a
 /// floor it holds a floor to walk (racks T9): a sheet with a floor of its own is one only where it lies or is seated.

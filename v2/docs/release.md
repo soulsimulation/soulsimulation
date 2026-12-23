@@ -247,7 +247,9 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    and `release.sh placement <sha> run` does it later. The run's summary warns of it. A template in the catalogue that
    cannot be made again, having no entry point, holds the placement too. A world with nothing to ship (its folder is broken) is named by
    the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there may be missing, and
-   one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A release from before this
+   one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A copy in the
+   bucket that does not fit or does not open is replaced and the old one kept: the log counts them, and
+   `/etc/souls/support-replaced.txt` names each and where the old one lies. A release from before this
    carries no `ops` and goes on without the call. Nothing
    creates meanwhile: while `.placement.renaming` stands, the host agent (`souls-host.service`, which places the
    directory's creates, #6591) refuses new placement and archive requests (`host-worlds-paused`) and goes on with the
@@ -295,6 +297,13 @@ and `release.yml`'s publish makes them once, after both releases passed and Eden
 else is refused before anything is touched; the folder before is kept as `client.previous`, and put back when the
 world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
 The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
+
+## What a run prints
+
+A run's log and summary are public, so a command run on the machine (`release.sh remote`) prints no world, folder, host,
+address or port of it: a world is `[world]`, a path its last name, and lines about worlds that then read the same are
+one line with its count. Each line as it was is in `release-log.txt` beside `placement.json` on the machine (readable
+by its owner only, the last 20,000 lines).
 
 ## A rollback
 

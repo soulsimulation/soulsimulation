@@ -35,8 +35,8 @@
 //!   for the lower run of that climb, though nothing says the two runs lie side by side; and beside a carried
 //!   pass the body may meet the solid for its own width along the line.
 //!
-//! Not here: which solids are near a crossing (`Building::read_sized` gives the owning building's and what stands
-//! in it; what stands beside it on the open ground or on a neighbour is #8498).
+//! Not here: which solids are near a crossing (`Building::read_checked` gives the owning building's and what stands
+//! in it, and what stands about it on the open ground and on other things, #8498).
 
 use crate::ground::scene::Solid;
 use crate::ground::{BODY_HIGH, BODY_LOW};
@@ -86,6 +86,14 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
     let mut out = met(line, solids, reach);
     out.retain(|m| !carries(line, &solids[m.solid], reach));
     out
+}
+
+/// How far a body of `reach` µm following `line` gets into what is in its way among `solids` ([`in_the_way`],
+/// [`depth`]), µm; none where it has room.
+pub fn worst(line: &[Vec3], solids: &[Solid], reach: i64) -> Option<i64> {
+    let way = in_the_way(line, solids, reach);
+    let of = way.iter().map(|m| depth(line, &solids[m.solid], reach));
+    of.max()
 }
 
 /// How far apart the points of a line are that [`depth`] looks at, µm.

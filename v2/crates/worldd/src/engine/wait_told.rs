@@ -1,4 +1,5 @@
-//! What an activity's members are told of a wait (#9545). `souls:member-waiting` goes to every member, wherever it
+//! What an activity's members are told of a wait (#9545), and who may be named to them ([`Engine::told_of`], which the
+//! words on a kept or a missing hold go by too, #9552). `souls:member-waiting` goes to every member, wherever it
 //! stands, so what it says is judged for all of them in one place, as it is written: a body in the way is named only
 //! when each of them may see it, else it is `souls:somebody`, and the words hold no id that one of them may not see.
 //! It says whose leaves wait too (field 9), so that a client can tell the one who asked.
@@ -44,26 +45,42 @@ pub(super) struct LeaveSaid {
     pub(super) bodies: BTreeSet<Id>,
 }
 
-impl Engine {
-    /// Whether every member of `activity` may be told of `id`, a body or a thing: it and all it is in are open to
-    /// them, it is in no closed container and, unless it is one of them, it is private to nobody. Not even to one of
-    /// them: who stands near reads the wait too, a build's is on its node, and others join later
-    /// ([`Engine::open_obstacle`]). What is not in the world is not told of.
-    fn told_of(&self, tree: &Tree, activity: Id, id: Id) -> bool {
-        use replica::world_model::Audience;
-        let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
-        let own = node(activity).map(|n| n.audience());
-        let mut at = Some(id);
-        while let Some(n) = at {
-            let Some(n) = node(n) else { return false };
-            if n.audience() != Audience::Everyone && Some(n.audience()) != own {
-                return false;
-            }
-            at = n.parent();
+/// Whether everyone told of what goes on at `at` may be told of `id`, a body or a thing: it and all it is in are open to
+/// them, it is in no container of a kind in `closed` and, unless it is a `member` there, it is private to nobody. What
+/// is not in the world is not told of.
+pub(crate) fn told_of(
+    tree: &Tree,
+    closed: &BTreeSet<String>,
+    at: Id,
+    member: bool,
+    id: Id,
+) -> bool {
+    use replica::world_model::Audience;
+    let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+    let own = node(at).map(|n| n.audience());
+    let mut up = Some(id);
+    while let Some(n) = up {
+        let Some(n) = node(n) else { return false };
+        if n.audience() != Audience::Everyone && Some(n.audience()) != own {
+            return false;
         }
-        shown_as(tree, Some(&self.closed), id) == id
-            && (self.member(activity, id)
-                || !matches!(replica::who_may::ownership(tree, id), Some((_, true, _))))
+        up = n.parent();
+    }
+    shown_as(tree, Some(closed), id) == id
+        && (member || !matches!(replica::who_may::ownership(tree, id), Some((_, true, _))))
+}
+
+impl Engine {
+    /// Whether every member of `activity` may be told of `id` ([`told_of`]). Private to one of them it is not told
+    /// either: who stands near reads the wait too, a build's is on its node, and others join later
+    /// ([`Engine::open_obstacle`]).
+    pub(super) fn told_of(&self, tree: &Tree, activity: Id, id: Id) -> bool {
+        told_of(tree, &self.closed, activity, self.member(activity, id), id)
+    }
+
+    /// `id` as a word on `activity` names it: None for one that not every member may be told of.
+    pub(super) fn as_told(&self, tree: &Tree, activity: Id, id: Id) -> Option<Id> {
+        self.told_of(tree, activity, id).then_some(id)
     }
 
     fn is_body(&self, tree: &Tree, id: Id) -> bool {
@@ -192,6 +209,8 @@ impl Engine {
         leaving: &BTreeSet<Id>,
         (kept, summary): (bool, Option<(u64, &str)>),
     ) -> R<()> {
+        let leaving = leaving.iter().map(|b| self.as_told(tree, activity, *b));
+        let leaving: Vec<_> = leaving.collect();
         self.activities.next = tree.next();
         self.activities.member_wait(
             tree,
@@ -202,9 +221,23 @@ impl Engine {
                 kept,
                 summary,
                 somebody: told.somebody,
-                leaving,
+                leaving: &leaving,
             },
         )
+    }
+
+    /// Says that `body`, which has left build `activity`, is walked clear of its work ([`Activities::stepping_clear`]).
+    pub(super) fn say_stepping_clear(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        body: Id,
+        to: (Id, Vec3, i64),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let who = self.as_told(tree, activity, body);
+        self.activities.next = tree.next();
+        self.activities.stepping_clear(tree, activity, who, to, by)
     }
 
     /// Kept leave `intent` has ended: its crew is told that what was said of it is over, when its member is still

@@ -516,12 +516,19 @@ named() { sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$ETC/support-missing" 2> /dev/
 but() { awk 'NR == FNR { those[$1] = 1; next } NF && !($1 in those)' <(echo "$2") <(echo "$1"); }
 # support_ship <rel> [instance...]: every world's support (these worlds', when any is named) to the bucket where none lies
 # yet. It never stops a release: whether the templates may be replaced is supported()'s to say, by asking the bucket.
+# A copy there that does not fit or does not open is replaced and the old one kept: how many is said here, and which
+# and where goes to $ETC/support-replaced.txt, a line each, for good.
 support_ship() {
   local s=0 why out rel=$1 only=() w
   shift
   for w; do only+=(--world "$w"); done
   if why=$(no_support "$rel"); then echo "support: not shipped: $why"; return 0; fi
   out=$(support_ops "$rel" ${only[@]+"${only[@]}"} 2> /dev/null) || s=$?
+  why=$(grep '^replaced ' <<< "$out" || true)
+  if [ -n "$why" ]; then
+    (umask 077; sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /" <<< "$why" >> "$ETC/support-replaced.txt") || true
+    echo "support: $(wc -l <<< "$why" | tr -d ' ') in the bucket did not fit or did not open: replaced, the old copies kept (support-replaced.txt names them)"
+  fi
   if [ "$s" = 0 ]; then echo "support: shipped for every world that had none in the bucket"
   elif [ "$s" = 1 ] && [ -n "$(missing_of "$out")" ] && [ -z "$(but "$(missing_of "$out")" "$(named)")" ]; then
     echo "support: shipped for every world that had none in the bucket, but those named in support-missing"
@@ -574,7 +581,7 @@ supported() {
 # here; one that begins otherwise is `other`.
 reasons() {
   awk '{ n++; w = $0; sub(/^[^ ]* /, "", w)
-      if (match(w, /^(not in the bucket|there but does not fit|nothing left to ship)(:|$)/)) { w = substr(w, 1, RLENGTH); sub(/:$/, "", w) } else w = "other"
+      if (match(w, /^(not in the bucket|there but does not fit|nothing left to ship|could not be judged)(:|$)/)) { w = substr(w, 1, RLENGTH); sub(/:$/, "", w) } else w = "other"
       if (!(w in c)) order[++k] = w; c[w]++ }
     END { for (i = 1; i <= k; i++) { if (i > 1) t = t ", "; t = t c[order[i]] " " order[i] }
       s = "s"; if (n == 1) s = ""; printf "%d world%s (%s)", n, s, t }' <<< "$1"
@@ -591,7 +598,7 @@ const list = Array.isArray(b.worlds) ? b.worlds : [b], set = list.filter((w) => 
 for (const w of set) w.bodiesDir = dir;
 if (set.length) { const st = fs.statSync(file), tmp = `${file}.bodies.new`; fs.writeFileSync(tmp, JSON.stringify(b, null, 2) + "\n", { mode: st.mode & 0o777 });
   if (process.getuid() === 0) fs.chownSync(tmp, st.uid, st.gid); fs.renameSync(tmp, file); }
-console.log(`bodies: the binding serves ${dir} for ${set.length ? set.map((w) => w.canonicalSlug).join(", ") : "no other world"}; ${list.length - set.length} already named a catalogue`);'
+console.log(`bodies: the binding serves ${dir} for ${set.length || "no other"} world${set.length > 1 ? "s" : ""}; ${list.length - set.length} already named a catalogue`);'
 
 bodies_worlds() {
   local tarball=$1 tmp new f w
@@ -2108,16 +2115,74 @@ publish() {
   fi
 }
 
+# What a run prints is public (its log and its summary), so a command `remote` runs on the machine prints through here:
+# no world, folder, host, address or port of the machine. A world is `[world]`, a run of them `[3 worlds]`, another id
+# `[id]`, a path its last name only. Lines about worlds that then read the same are one line with its count, `(3 worlds)`.
+# <file>, when given, gets each line as it was (0600, the last 20,000 lines): the names are read there, on the machine.
+# One line is let through: the front door's install command, for a person to run as v2/docs/release.md writes it.
+# The commands themselves are free to name a world: nothing they print reaches the log another way.
+public() {
+  local keep=/dev/null u=-u id='[0-9a-f]{32}' n e=() end='([^A-Za-z0-9.-]|$)'
+  local shown='sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh'
+  if [ -n "${1:-}" ] && (umask 077 && { tail -n 20000 "$1" 2> /dev/null || true; date -u '+== %FT%TZ'; } > "$1.new" && mv "$1.new" "$1") 2> /dev/null; then keep=$1; fi
+  sed -u p < /dev/null > /dev/null 2>&1 || u=-l
+  # a world's folder under a name of its own, not lineage-zone-generation
+  for n in $(every_world); do
+    if [ ${#n} -ge 8 ] && [[ $n =~ ^[A-Za-z0-9._-]+$ ]]; then e+=(-e "s#${n//./\\.}#[world]#g"); fi
+  done
+  e+=(-e "s#$id-$id-[0-9]+#[world]#g" -e "s#[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}#[id]#g")
+  # twice: two ids side by side share the character between them
+  for n in 1 2; do e+=(-e "s#(^|[^0-9A-Za-z])$id([^0-9A-Za-z]|\$)#\1[id]\2#g"); done
+  e+=(-e "s#$shown#<front door install>#g")
+  for n in "$ETC" "$LIB" "$DATA" "$WORLDS_ROOT" "$UNITS" "$CADDY_ETC"; do
+    if [[ $n =~ ^/[A-Za-z0-9/._-]+$ ]]; then e+=(-e "s#${n//./\\.}/([^][:space:]\"'\`(),;:]+/)*##g" -e "s#${n//./\\.}([^A-Za-z0-9._-]|\$)#${n##*/}\1#g"); fi
+  done
+  e+=(-e "s#(^|[^][A-Za-z0-9_.<>/-])/(etc|var|usr|srv|opt|home|root|tmp|mnt|media|run|data|proc|private|Users|Volumes)/([^][:space:]\"'\`(),;:/]+/)*#\1#g")
+  for n in $(hostname -f 2> /dev/null || true) $(hostname 2> /dev/null || true) $(hostname -s 2> /dev/null || true); do
+    if [ ${#n} -ge 3 ] && [ "$n" != localhost ] && [[ $n =~ ^[A-Za-z0-9.-]+$ ]]; then e+=(-e "s#(^|[^A-Za-z0-9.-])${n//./\\.}$end#\1<host>\2#g"); fi
+  done
+  # addresses (an IPv6 one has `::` or four groups, which a time of day has not), then hosts, then ports
+  e+=(-e 's#[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?(:[0-9]+)?#<address>#g'
+    -e 's#(^|[^0-9A-Za-z[])\[?([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}\]?(:[0-9]+)?(/[0-9]{1,3})?#\1<address>#g'
+    -e 's#(^|[^0-9A-Za-z[])\[?(([0-9A-Fa-f]{1,4}:)+:([0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)?|::[0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4})*)\]?(:[0-9]+)?(/[0-9]{1,3})?#\1<address>#g'
+    -e 's#([a-z][a-z0-9+.-]*://)([^@/[:space:]]*@)?[A-Za-z0-9._-]+(:[0-9]+)?#\1<host>#g'
+    -e 's#[A-Za-z0-9_.-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}#<host>#g'
+    -e "s#[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\.(com|net|org|io|dev|art|game|cloud|local|lan|internal|home|localdomain|ts)(:[0-9]+)?$end#<host>\4#g"
+    -e "s#[A-Za-z0-9-]+\.(local|lan|internal|home|localdomain)(:[0-9]+)?$end#<host>\3#g"
+    -e 's#[A-Za-z][A-Za-z0-9.-]*:[0-9]{2,5}([^0-9]|$)#<host>:<port>\1#g'
+    -e 's#([Pp]ort[ =:]+)[0-9]{2,5}#\1<port>#g'
+    -e "s#<front door install>#$shown#g")
+  # each line hidden, then the same line as it was: how many worlds a hidden line stands for
+  tee -a "$keep" | LC_ALL=C sed $u -E -e h "${e[@]}" -e G | LC_ALL=C awk -v kept="$([ "$keep" = /dev/null ] || echo "${keep##*/}")" '
+    function flush(  i) {
+      for (i = 1; i <= k; i++) print order[i] (c[order[i]] > 1 ? " (" c[order[i]] " worlds)" : "")
+      split("", c); split("", seen); k = 0
+    }
+    function runs(s,  t, m) {
+      while (match(s, /\[world\]([ ,]+\[world\])+/)) {
+        m = substr(s, RSTART, RLENGTH); t = t substr(s, 1, RSTART - 1)
+        s = substr(s, RSTART + RLENGTH); t = t "[" gsub(/\[world\]/, "", m) " worlds]"
+      }
+      return t s
+    }
+    NR % 2 { shown = $0; next }
+    shown != $0 { hid = 1 }
+    index(shown, "[world]") { shown = runs(shown); if (!(shown in c)) order[++k] = shown; if (!((shown, $0) in seen)) c[shown]++; seen[shown, $0] = 1; next }
+    { flush(); print shown; fflush() }
+    END { flush(); if (hid && kept != "") print "names: hidden here ([world], [id], <host>, <address>); each line as it was is in " kept " on the machine" }'
+}
+
 remote() {
   local target=${RELEASE_TARGET:?set RELEASE_TARGET to the machine} cmd
   local ssh=${RELEASE_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=20}
   if [ "$1" = stage ]; then
     [ -f "$2/manifest.json" ] || die "remote stage <bundle>"
-    cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; tar -xzf - -C \"\$d\"; bash \"\$d/release.sh\" stage \"\$d\""
+    cmd="set -e; d=\$(mktemp -d); trap 'rm -rf \"\$d\"' EXIT; tar -xzf - -C \"\$d\"; RELEASE_LOG=public bash \"\$d/release.sh\" stage \"\$d\""
     # shellcheck disable=SC2086 # RELEASE_SSH is a command with its options
-    COPYFILE_DISABLE=1 tar -C "$2" -czf - . | $ssh "$target" "$cmd"
+    COPYFILE_DISABLE=1 tar -C "$2" -czf - . | $ssh "$target" "$cmd" 2>&1 | public
   else
-    # this file, fed to bash on the machine; the front door's choice (#6558) goes with it
+    # this file, fed to bash on the machine, which hides its names there (`public`); here ssh's own words are hidden.
+    # The front door's choice (#6558) goes with it
     local with=
     if [ -n "${RELEASE_FRONT_DOOR:-}" ]; then
       case $RELEASE_FRONT_DOOR in
@@ -2130,7 +2195,7 @@ remote() {
       esac
     fi
     # shellcheck disable=SC2086
-    $ssh "$target" "${with}bash -s -- $(printf '%q ' "$@")" < "$0"
+    $ssh "$target" "RELEASE_LOG=public ${with}bash -s -- $(printf '%q ' "$@")" < "$0" 2>&1 | public
   fi
 }
 
@@ -2177,4 +2242,5 @@ main() {
   esac
 }
 
-main "$@"
+# RELEASE_LOG=public (remote): what the command prints goes to a public log
+if [ "${RELEASE_LOG:-}" = public ]; then unset RELEASE_LOG; main "$@" 2>&1 | public "$ETC/release-log.txt"; else main "$@"; fi

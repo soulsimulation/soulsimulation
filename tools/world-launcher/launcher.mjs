@@ -801,6 +801,12 @@ export async function openLauncher(cfg = {}) {
     // MS (0.132.1): a moved world's Souls are the new engine's, listed by its directory; its old store is not read
     const moved = new Map(all.flatMap((w) => { const v2 = cutover?.v2World(w); return v2 ? [[v2, w]] : []; }));
     const worlds = all.filter((w) => ![...moved.values()].includes(w));
+    // #9693: and those of a world with no old twin, running or archived; an archived one says so, and is named as the
+    // directory last listed it (it lists no archived world), else by its address
+    const made = cutover?.routeOnly() ?? [], gone = new Set(cutover?.archived() ?? []);
+    if ((made.length || gone.size) && !directory.at) await directoryWorlds();
+    for (const w of made.map(routeOnlyWorld)) if (w) moved.set(w.slug, w);
+    for (const slug of gone) moved.set(slug, { slug, name: directory.rows.get(slug)?.label?.trim?.() || slug, ...moved.get(slug), archived: true });
     const newEngine = moved.size ? movedSouls(tok, moved) : Promise.resolve([]);
     const opts = { file: (w) => join(registry.worldDir(w.slug), 'sim.db'), worldId: worldIdOf, url: (w) => describe(w).url,
       photo: (w, id, hash) => `${B}/__sim/soul-photo/${w.slug}/${encodeURIComponent(id)}/${hash}.png` };
@@ -819,14 +825,15 @@ export async function openLauncher(cfg = {}) {
   }
   // MS (0.132.1): the directory's list of the person's own Souls (`POST /v1/account/souls`), asked with their own sign-in
   // as the directory checks it (a local dev sign-in as its test person, as the page's view-token exchange does), so it
-  // answers that account's Souls and no one else's. `moved` maps a new-engine world name to its launcher world.
+  // answers that account's Souls and no one else's. `moved` maps a new-engine world name to its launcher world, or to
+  // `{ slug, name }` (and `archived`) of a world with no old twin.
   const directoryUrl = (cfg.v2DirectoryUrl ?? process.env.SOULS_V2_DIRECTORY ?? 'http://127.0.0.1:7310').replace(/\/$/, '');   // the install's (v2/docs/runbook/install.md)
   async function movedSouls(tok, moved) {
     const dev = !auth && tok.startsWith('dev:');
     try {
       const r = await fetch(`${directoryUrl}/v1/account/souls`, { method: 'POST', signal: AbortSignal.timeout(3000),
         headers: { 'content-type': 'application/json', ...(dev ? {} : { authorization: `Bearer ${tok}` }) }, body: JSON.stringify(dev ? { test_person: tok.slice(4, 40) } : {}) });
-      return r.ok ? directorySouls((await r.json())?.souls, moved, (w) => describe(w).url) : [];
+      return r.ok ? directorySouls((await r.json())?.souls, moved, (w) => (auth ? `${wp(w.slug)}/` : `${wp(w.slug)}/?dev=1`)) : [];
     } catch { return []; }   // the directory unreachable: the moved world's Souls are not listed, every other world's are
   }
   /** A world the new engine runs: the signed-in person's agents (the page's "your agents", join-api.ts) are the directory's
