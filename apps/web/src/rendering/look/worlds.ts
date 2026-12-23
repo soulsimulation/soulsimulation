@@ -53,6 +53,22 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // halos, #9602
     halos: { strength: 0.3, reach: 2.7, start: 0.3, crowd: 1 },
 
+    // ceramic, #9607
+
+    // plants, #9941
+
+    // ground, #9942
+
+    // bloom, #9616
+
+    // occlusion, #9943
+
+    // air, #9944
+
+    // bounce, #9945
+
+    // motion, #9946
+
     // levels of detail, #9606
     detail: {},
 
