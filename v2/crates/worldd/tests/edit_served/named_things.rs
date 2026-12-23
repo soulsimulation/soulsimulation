@@ -633,7 +633,7 @@ async fn lockers_hold_what_is_put_in_and_open_for_their_keeper() {
         ("eden:unlock_unkept", "already_linked"),
         ("eden:open", "field_differs"),
         ("eden:look_in", "field_differs"),
-        ("eden:take_out", "not_permitted"),
+        ("eden:take_out", "not-permitted"),
     ] {
         let got = r.act(1, verb, "lockers", &[]);
         assert_eq!((got.kind, got.reason.as_str()), (2, why), "{verb}: {got:?}");
@@ -645,7 +645,7 @@ async fn lockers_hold_what_is_put_in_and_open_for_their_keeper() {
     let got = r.act(1, "eden:take_out", "lockers", &[]);
     assert_eq!(
         (got.kind, got.reason.as_str()),
-        (2, "not_permitted"),
+        (2, "not-permitted"),
         "{got:?}"
     );
     r.done(1, "eden:look_in", "lockers", &[]);
