@@ -108,7 +108,7 @@ TO=$ROOT/worlds/$INSTANCE
 
 # Written beside its place and moved in only once checked, so a refused restore leaves nothing to clear.
 STAGE=$ROOT/worlds/.restoring-$INSTANCE
-[ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one stopped; remove it to run again"
+[ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one was cut off. If none is running, move it aside (mv $STAGE $STAGE.cut-off), run this again, and leave it until the world runs"
 # A support given by hand is used as given (--from-only); a created world's fork only when the bucket holds no support
 # of the world's own, and then only if it fits (ops world-restore checks it as the world's start does, #9580).
 FROM=()
