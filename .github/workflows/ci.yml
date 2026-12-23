@@ -10,9 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: names-debug-a, what: names, flag: '' }
-          - { name: names-debug-b, what: names, flag: '' }
-          - { name: names-release, what: names, flag: '--release' }
+          - { name: files-switches, what: files, flag: '--release', switches: 'yes' }
+          - { name: files-plain, what: files, flag: '--release' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -41,6 +40,7 @@ jobs:
             # The two debug-only switches read in this build too; nothing else changes.
             sed -i 's/no_routes: cfg!(debug_assertions)$/no_routes: true/' crates/worldd/src/engine.rs
             sed -i '/^fn test_step() -> Micros {$/,/^}$/{/cfg(debug_assertions)/d}' crates/worldd/src/answers.rs
+            python3 ../raise.py
             git diff --stat; git diff -- crates/worldd/src | grep '^[-+]'
           fi
           code=0
@@ -54,6 +54,9 @@ jobs:
               cp ../two.txt /tmp/out/
               cargo test $FLAG -p worldd --locked --lib --bins -- s10c_a_lockstep --nocapture > ../s10c.txt 2>&1 || code=1
               grep -aE 'S10c: (sha|logs)|^test |panicked' ../s10c.txt | cut -c1-250 || true ;;
+            files)
+              cargo test $FLAG -p worldd --locked --no-fail-fast --test stage_restart --test carry_served -- i8 i9 > /tmp/out/tests.txt 2>&1 || code=1
+              grep -aE '^test |^error' /tmp/out/tests.txt | cut -c1-200; grep -aE -A1 'panicked at' /tmp/out/tests.txt | cut -c1-260 | head -40 || true ;;
             names)
               cargo test $FLAG -p worldd --locked --test edit_served -- --show-output --exact $(cat ../names.txt) > /tmp/out/tests.txt 2>&1 || code=1
               grep -aE '^test |panicked' /tmp/out/tests.txt | cut -c1-200; gzip /tmp/out/tests.txt ;;
