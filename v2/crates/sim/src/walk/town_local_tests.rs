@@ -3159,7 +3159,8 @@ fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
     let Change::Create { pose, .. } = &mut made[0].change else {
         unreachable!()
     };
-    pose.orientation = Quat::from_yaw_mdeg(1_000).unwrap();
+    let yaw = std::env::var("LOW_YAW").map_or(1_000, |v| v.parse().unwrap());
+    pose.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
     // These may widen the open ground, which is built whole. Its edge is high from x 7 m, where the short one ends.
     apply(&mut t, &long);
     let short = platform(&t, &kind, at(6), (1000, 2000), 150, 310);

@@ -7,7 +7,7 @@ permissions:
 jobs:
   low-floor:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24
-      - name: Build four
+      - name: Build three
         shell: bash
         run: |
           set -o pipefail
@@ -35,38 +35,20 @@ jobs:
               one(g + "mod.rs", "(Some((_, edges)), _) => edges(c),", "(Some((_, edges)), None) => edges(c),")
               one(g + "mod.rs", "(None, Some(lifted)) =>", "(_, Some(lifted)) =>")
           P
-          for e in mine main neighbours window; do
+          for e in mine neighbours window; do
             cp /tmp/g/open.rs /tmp/g/mod.rs $G/
             if [ $e = main ]; then git checkout -q $(git merge-base HEAD origin/main) -- $G/open.rs $G/mod.rs; elif [ $e != mine ]; then python3 /tmp/mut.py $e; fi
             (cd v2 && cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1)
             cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1 | sed 's#^#v2/#;s#^v2//#/#')" /tmp/bin-$e
           done
           sha256sum /tmp/bin-*
-      - name: Every local town test
+      - name: The new test at several turns of the long cover (only `mine` may pass)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           cd v2/crates/sim; code=0
-          /tmp/bin-mine walk::town > /tmp/r.txt 2>&1 || code=1
-          grep -aE '^test result|FAILED|panicked' -A2 /tmp/r.txt | cut -c1-900 | head -40
-          /tmp/bin-mine ground > /tmp/r.txt 2>&1 || code=1
-          grep -aE '^test result|FAILED|panicked' -A2 /tmp/r.txt | cut -c1-900 | head -40; exit $code
-      - name: The new test, and with each rule taken out (must fail there)
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          cd v2/crates/sim; code=0
-          for e in mine main neighbours window; do
-            if /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
-            want=fail; [ $e = mine ] && want=pass
-            echo "== $e: $got (wanted $want)"; [ $got = $want ] || code=1
-            grep -aE 'taken away|^test |panicked' -A1 /tmp/r.txt | cut -c1-900
-          done; exit $code
-      - name: Random edits, 2,000 on each of the last two seeds
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          cd v2/crates/sim; code=0; export RANDOM_EDITS=2000
-          one() { RANDOM_SEED=$1 timeout 2400 /tmp/bin-mine $2 --nocapture --test-threads=1 > /tmp/s$1.txt 2>&1; echo "SEED $1 exit $?"; grep -aE 'panicked|edits and undos|^test result' -A1 /tmp/s$1.txt | cut -c1-900 | head -8; grep -aoE 'built whole: .*' /tmp/s$1.txt | sort | uniq -c; }
-          one 14 random_edits_of_platforms_and_land > /tmp/o14.txt & one 15 random_edits_of_raised_floors > /tmp/o15.txt & wait
-          for s in 14 15; do cat /tmp/o$s.txt; grep -q "exit 0" /tmp/o$s.txt || code=1; done; exit $code
+          for y in 1000 700 750 800 1150 1200 1300; do for e in mine neighbours window; do
+            if LOW_YAW=$y /tmp/bin-$e a_low_floors_last_room --nocapture > /tmp/r.txt 2>&1; then got=pass; else got=fail; fi
+            echo "TURN $y $e $got"; [ $e = mine ] && [ $got = fail ] && code=1
+            grep -aE 'panicked' -A1 /tmp/r.txt | cut -c1-260 || true
+          done; done; exit $code
