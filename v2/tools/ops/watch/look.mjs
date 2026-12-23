@@ -335,7 +335,8 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
   await pause(PAUSE_MS);
   const t = now();
-  const notUp = json(join(root, 'not-up.json')) ?? {};  // #9931: the alarm daemon's word (supervisor's wake.rs)
+  // #9931: the alarm daemon's word (supervisor's wake.rs), which alone knows its record where the directory is a bucket
+  const notUp = json(join(root, 'not-up.json')) ?? {}, noAlarm = json(join(root, 'no-alarm.json')) ?? {};
   const named = names(routes), cost = costDay(root, t, prices);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
@@ -356,6 +357,11 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
     // Not one that serves: with the daemon away at its start, its word of being up was not heard and its line stays.
     if (state === 'asleep' && sup?.state !== 'running' && t - notUp[world] > NOT_UP_MS) {
       return { ...row, trouble: 'not-waking', detail: `asked for ${Math.round((t - notUp[world]) / 60_000)} min ago and still not up` };
+    }
+    // Its line was lost, so nothing starts it again. The daemon looks once a minute, so the entry of one just stopped, or
+    // just asleep, may be old: only what the record still says counts.
+    if (sup?.state === 'asleep' && !sleeping.has(world) && t - noAlarm[world] > NOT_UP_MS) {
+      return { ...row, trouble: 'no-alarm', detail: 'asleep, and the alarm daemon has no line for it: no alarm and no act starts it' };
     }
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };

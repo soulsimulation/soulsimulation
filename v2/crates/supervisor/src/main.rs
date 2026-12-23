@@ -339,7 +339,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                     eprintln!("alarms: damaged line {line}");
                 }
                 Daemon::new(record)
-                    .telling(root.join("not-up.json"), supervisor::archive_fences())
+                    .telling(root.clone(), supervisor::archive_fences())
                     .run(&rx, waker.as_mut(), now_us);
                 Ok::<_, String>(())
             })??;
@@ -350,7 +350,9 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         Some("stopped") => {
-            sleep::stopped(&root.join("alarms.sock"), &world_arg(args)?.name())?;
+            let name = world_arg(args)?.name();
+            sleep::stopped(&root.join("alarms.sock"), &name)?;
+            health::stopped(&root, &name, now_ms()).map_err(|e| e.to_string())?;
             Ok(0)
         }
         Some("hash") => {

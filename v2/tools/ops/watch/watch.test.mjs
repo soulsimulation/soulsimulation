@@ -149,6 +149,20 @@ test('a world asked for that does not come up is told after a minute, until it d
   assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
 });
 
+test('a world asleep that nothing wakes is told after a minute, a stopped one never', async () => {
+  const m = machine(), t = Date.now();
+  for (const i of [1, 2, 3, 4]) m.set(W(i), { state: i === 3 ? 'stopped' : 'asleep', frozen: true, ageMs: 600_000 });
+  m.sleep(W(4));
+  const troubles = async () => Object.fromEntries((await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() })).worlds.map((w) => [w.world, w.trouble]));
+  const none = { [W(1)]: null, [W(2)]: null, [W(3)]: null, [W(4)]: null };
+  assert.deepEqual(await troubles(), none, 'no such file, as before the daemon that writes it');
+  // Seen 5 minutes ago; 40 s ago; stopped since; asleep anew since.
+  writeFileSync(join(m.root, 'no-alarm.json'), JSON.stringify({ [W(1)]: t - 300_000, [W(2)]: t - 40_000, [W(3)]: t - 300_000, [W(4)]: t - 300_000 }));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'no-alarm' });
+  writeFileSync(join(m.root, 'no-alarm.json'), '{"cut');
+  assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
+});
+
 test('no look wakes a world: no request is made and a sleeping world\'s files are left as they are (A3)', async () => {
   const m = machine();
   m.set(W(1), { state: 'stopped', frozen: true, ageMs: 600_000 });
