@@ -1030,6 +1030,36 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
+/// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
+/// what to do next.
+fn not_seated(on_way: Option<&'static str>) -> Refusal {
+    Refusal {
+        name: "not-seated",
+        detail: on_way
+            .unwrap_or(
+                "you are in no place to get up from; next: walk as you are, or sit or lie down somewhere first",
+            )
+            .to_owned(),
+    }
+}
+
+/// The refusal `place-unknown` of a sit on `thing`, which has no place for a body, or, by `slot`, none in that slot.
+fn place_unknown(thing: Id, slot: Option<u64>) -> Refusal {
+    let thing = show(thing);
+    Refusal {
+        name: "place-unknown",
+        detail: match slot {
+            Some(slot) => format!(
+                "{thing} has no place for a body in its slot {slot}; next: ask for {thing} and name no slot, and you are \
+                 given a free one"
+            ),
+            None => format!(
+                "{thing} has no place for a body to sit, lie or stand in; next: choose a thing that has one, then ask again"
+            ),
+        },
+    }
+}
+
 /// Refuses [`THING_IN_USE`] when one of `used` (a thing, its user) is `thing` or rests on it in `tree`.
 fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
     let on = |t: Id| {
@@ -2778,9 +2808,7 @@ impl Slots {
                 .free_unless(c, r.body, r.thing, &|s| !self.at_own_stop(r.thing, s, now))
             {
                 Some(s) => s,
-                None if self.place(r.thing).is_none() => {
-                    return refuse("place-unknown", show(r.thing));
-                }
+                None if self.place(r.thing).is_none() => return Err(place_unknown(r.thing, None)),
                 // A slot is free but its cabin is away: say when the next is back.
                 None if self.free(c, r.body, r.thing).is_some() => {
                     self.boardable_seat(r.thing, now)?;
@@ -2800,7 +2828,8 @@ impl Slots {
         };
         let key = (r.thing, slot);
         let Some(at) = self.places.get(&key) else {
-            return refuse("place-unknown", format!("{} slot {slot}", show(r.thing)));
+            let slot = self.place(r.thing).map(|_| slot);
+            return Err(place_unknown(r.thing, slot));
         };
         if let Some(e) = self.ground_refused(r.body, r.thing, Some(slot)) {
             return Err(e);
@@ -3057,7 +3086,8 @@ impl Slots {
             None => self.place(thing),
         };
         let Some(place) = place else {
-            return refuse("place-unknown", show(thing));
+            let slot = slot.filter(|_| self.place(thing).is_some());
+            return Err(place_unknown(thing, slot));
         };
         let n = place.place.slot;
         let free = |k: u32| !self.held.contains_key(&(thing, n, k));
@@ -3315,15 +3345,24 @@ impl Slots {
         now: Micros,
     ) -> R<Instance> {
         self.rise_near.remove(&body);
-        let not_seated = || refuse("not-seated", show(body));
         let Some(&key) = self.by_body.get(&body) else {
-            return not_seated();
+            return Err(not_seated(None));
         };
         let Some(hold) = self.held.get(&key).copied() else {
-            return not_seated();
+            return Err(not_seated(None));
         };
-        let State::Seated(driver) = hold.state else {
-            return not_seated();
+        let driver = match hold.state {
+            State::Seated(driver) => driver,
+            State::Lowering { .. } => {
+                return Err(not_seated(Some(
+                    "you are still on your way into your place; next: wait until you are in it, then rise",
+                )));
+            }
+            State::Rising(_) => {
+                return Err(not_seated(Some(
+                    "you are getting up already; next: wait until you stand, then walk where you like",
+                )));
+            }
         };
         self.leavable(key.0, now)?;
         self.at_rest(key.0)?;
@@ -4015,7 +4054,13 @@ impl Slots {
         };
         // Where it sits and where it goes, on the seats' floor's frame, height and all.
         let Some(left) = self.places.get(&seat_of(from)).cloned() else {
-            return refuse("place-unknown", show(r.thing));
+            return refuse(
+                "place-unknown",
+                format!(
+                    "the place of {} you are in is not known any more; next: rise from it, then ask again",
+                    show(r.thing)
+                ),
+            );
         };
         let here = left
             .point
