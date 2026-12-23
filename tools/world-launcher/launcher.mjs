@@ -562,7 +562,7 @@ export async function openLauncher(cfg = {}) {
     const all = [...registry.worlds, ...routeOnlyWorlds()], souls = new Map(all.map((w) => [w, soulsOf(w)]));
     const shown = publicWorlds(all, (w) => souls.get(w));
     await lookGateways(shown);
-    return { contract: 'local-worlds/1', launcher: 'world-launcher/1', worlds: shown.map((w) => (w.routeOnly ? describeRouteOnly(w) : describe(w))), templates: offeredTemplates(), limits: { maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, childPorts: range }, auth: auth ? auth.public : { provider: 'dev' } };
+    return { contract: 'local-worlds/1', launcher: 'world-launcher/1', worlds: shown.map((w) => (w.routeOnly ? describeRouteOnly(w) : describe(w))), templates: offeredTemplates(), ...(v2CreateOn() ? { createAsk: true } : {}), limits: { maxWorlds: MAX_WORLDS, maxRunning: prod.maxRunning, childPorts: range }, auth: auth ? auth.public : { provider: 'dev' } };
   }
 
   /** A world the site admin marked not claimable, while it still has no god: nobody may claim it or mint for it. */
@@ -1067,7 +1067,9 @@ export async function openLauncher(cfg = {}) {
   // {key, name, template, label}) as that person, so the world is theirs from its name record on. Each request asks
   // with the token it carries and stays under a minute (a Clerk session token lives about 60 s; Cloudflare gives a
   // request 100 s), so a create that takes longer is resumable:
-  // - the first ask mints the click's key and the world's address (slug); every answer that is not final carries both;
+  // - the first ask carries the click's key, made by the page (`ask`, #9899; without one it is made here), and the world's
+  //   address (slug) is chosen for it; every answer that is not final carries both. An `ask` sent again, its first answer
+  //   lost, is the same create: the same address while this launcher remembers it, else the one the directory made for it;
   // - `world-starting` (placement forks the template, starts the world and registers its route), or a route not yet in
   //   the routes file, answers 202 `world.starting`: the page asks again with the same key and slug and a fresh token,
   //   and the directory answers that key with the same world (never a second one, never `<slug>-2`);
@@ -1089,7 +1091,9 @@ export async function openLauncher(cfg = {}) {
   function resumable(name, key, slug) {
     if (typeof key !== 'string' || !KEY_RE.test(key) || typeof slug !== 'string' || !SLUG_RE.test(slug)) return false;
     const known = issued.get(key);
-    if (known && known.slug !== slug) return false;
+    return !(known && known.slug !== slug) && couldBe(name, slug);
+  }
+  function couldBe(name, slug) {
     const base = slugFor(name), n = slug.startsWith(`${base}-`) ? slug.slice(base.length + 1) : null;
     if (slug !== base && !(n && /^[1-9][0-9]{0,3}$/.test(n) && Number(n) >= 2)) return false;
     return !registry.slugs().has(slug) && !archivedSlugs(dataDir).has(slug);
@@ -1102,25 +1106,33 @@ export async function openLauncher(cfg = {}) {
     const name = typeof body?.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
     if (!name || name.length > 40) return [400, { ok: false, code: 'invalid', message: 'name: 1–40 characters' }];
     const template = typeof body?.template === 'string' && body.template ? body.template : 'empty';
-    const resume = body?.key !== undefined || body?.slug !== undefined;
+    const resume = body?.key !== undefined || body?.slug !== undefined, ask = typeof body?.ask === 'string' && KEY_RE.test(body.ask) ? body.ask : null;
     if (resume && !resumable(name, body.key, body.slug))
       return [400, { ok: false, code: 'invalid', message: 'key and slug: the ones a 202 or 503 answer for this world gave' }];
     let key = body?.key, slug = body?.slug;
     if (!resume) {
       await directoryWorlds();
       const taken = new Set([...registry.slugs(), ...archivedSlugs(dataDir), ...cutover.routeOnly(), ...directory.rows.keys()]);
-      slug = slugFor(name, taken); key = randomBytes(16).toString('hex');
+      key = ask ?? randomBytes(16).toString('hex');
+      const known = issued.get(key)?.slug;
+      slug = known && resumable(name, key, known) ? known : slugFor(name, taken);
+      if (ask) issued.set(key, { slug, at: issued.get(key)?.at ?? Date.now() });   // from now on: its answer may be lost
     }
+    // #9899: an `ask` this launcher no longer remembers, its world made or begun: the name is taken by that world, so the
+    // address above is another. The directory knows the key and refuses the other address; the creates of this name are
+    // then asked for with the key, and it answers its own alone.
+    const others = ask && !resume ? [...new Set([...cutover.routeOnly(), ...directory.rows.keys()])].filter((n) => n !== slug && (directory.rows.get(n)?.label ?? name) === name && couldBe(name, n)).slice(0, 8) : [];
     // the directory's test sign-in stands for the local dev sign-in (as My Souls asks it); a provider token goes as it is
     const bearer = !auth ? `test:${tok.slice(4)}` : tok;
     const until = Date.now() + (cfg.v2CreateBudgetMs ?? 60_000), poll = cfg.v2CreatePollMs ?? 1000;
-    const starting = [202, { ok: true, code: 'world.starting', starting: true, key, slug, retry_after: 2,
+    const starting = () => [202, { ok: true, code: 'world.starting', starting: true, key, slug, retry_after: 2,
       message: 'Your world is still starting. It will appear on the world list when it is ready.' }];
     let r = null, d = {};
     for (;;) {
       r = await fetch(`${directoryUrl}/v1/worlds`, { method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' },
         body: JSON.stringify({ key, name: slug, template, label: name, ...(isTimeZone(body?.timeZone) ? { time_zone: body.timeZone } : {}) }), signal: AbortSignal.timeout(Math.max(1000, Math.min(20_000, until - Date.now()))) }).catch(() => null);
       d = await r?.json().catch(() => ({})) ?? {};
+      if (d.refused === 'create-key-reused' && others.length) { slug = others.shift(); continue; }
       if (!transientAnswer(r, d) || until - Date.now() <= poll) break;
       await pause(poll);
     }
@@ -1129,7 +1141,7 @@ export async function openLauncher(cfg = {}) {
       return [503, { ok: false, code: 'worlds.machine-unreachable', key, slug, retry_after: 5, message: 'The machine that makes new worlds does not answer. Ask again: the same world is asked for, never a second one.' }];
     if (transientAnswer(r, d))
       return [503, { ok: false, code: 'directory.unreachable', key, slug, retry_after: 5, message: 'The directory did not answer in time. Ask again: the same world is asked for, never a second one.' }];
-    if (r.status === 503 && d.refused === 'world-starting') return starting;
+    if (r.status === 503 && d.refused === 'world-starting') return starting();
     // #9694: a release pauses new worlds for some minutes; asked again with this key and address, the same world is made
     if (r.status === 503 && d.refused === 'worlds-paused')
       return [503, { ok: false, code: 'worlds.paused', key, slug, retry_after: 10, message: 'New worlds are paused for some minutes while the site is updated. Keep this window open: yours is made as soon as they are back.' }];
@@ -1139,7 +1151,7 @@ export async function openLauncher(cfg = {}) {
     }
     // placement registers the route; the world is served and listed from the moment the routes file names it
     while (!cutover.routeOnly().includes(slug)) {
-      if (Date.now() + poll > until) return starting;
+      if (Date.now() + poll > until) return starting();
       await pause(poll);
     }
     // the list's copy of the directory's rows, from an ask that starts after the row exists
@@ -2019,7 +2031,7 @@ export async function openLauncher(cfg = {}) {
         // W1: asking again for a world this launcher began (the key it gave back, within 10 minutes) is not another create
         for (const [k, v] of issued) if (Date.now() - v.at > 10 * 60_000) issued.delete(k);
         const v2Create = v2CreateOn();
-        const again = v2Create && typeof body?.key === 'string' && issued.get(body.key)?.slug === body.slug;
+        const again = v2Create && (typeof body?.key === 'string' ? issued.get(body.key)?.slug === body.slug : typeof body?.ask === 'string' && issued.has(body.ask));
         if (!again && recent.length >= createLimit) { json(res, 429, { ok: false, code: 'slow-down', message: `at most ${createLimit} new worlds per 10 minutes from one place` }, { 'retry-after': '120' }); return; }
         // counted from the ask, so creates still in flight count; given back (this one slot) when the answer is a plain
         // refusal or the create throws
@@ -2033,7 +2045,7 @@ export async function openLauncher(cfg = {}) {
           out = await run;
         } finally { if (!again && (!out || (out[0] >= 400 && !out[1].key))) giveBack(); }
         if (out[1].key) issued.set(out[1].key, { slug: out[1].slug, at: issued.get(out[1].key)?.at ?? Date.now() });
-        else issued.delete(body?.key);   // made (201) or finally refused: nothing left to resume
+        else if (out[0] !== 201) { issued.delete(body?.key); issued.delete(body?.ask); }   // finally refused: nothing left to resume; a 201 may be lost on its way (#9899)
         if (out[0] === 201) worldsCreated++;
         json(res, out[0], out[1], out[1].retry_after ? { 'retry-after': String(out[1].retry_after) } : {}); return;
       }
