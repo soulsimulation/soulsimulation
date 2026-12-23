@@ -253,6 +253,71 @@ fn i9470_a_last_holder_out_of_reach_walks_back_to_its_part_and_nowhere_else() {
     p.stands(site, "held");
 }
 
+/// With every point its end is reached from taken, a member that holds nothing is told who stands where it would: by id,
+/// or as somebody when that body is kept from it. Once that one has gone, it is told where to stand and nobody's name.
+#[test]
+fn i9470_with_no_clear_point_left_it_is_told_who_stands_in_its_way() {
+    let mut p = Pair::new("k9470-w", true);
+    p.sends(0, FAR[0]);
+    assert_eq!(p.ends(0).kind, 1, "one of two may go");
+    // The end's own place, past the end of the part; the others stand between its posts and on either side of it.
+    let own = (1_250, -1_500);
+    let round = [(4, (400, -1_500)), (5, (800, -900)), (6, (800, -2_100))];
+    p.y.walk(&round, "round its end");
+    p.y.walk(&[(0, own)], "on the end's own place");
+    let first = body_of(&p.y.w, p.y.w.souls[0]);
+    for (k, (x, z)) in [(0, own)].into_iter().chain(round) {
+        let at = body_at(&p.y.w, body_of(&p.y.w, p.y.w.souls[k]));
+        let off = sim::spots::flat(at, p.y.at(x, z));
+        assert!(
+            off <= skills::route::AT_SPOT,
+            "SETUP: Soul {}: {off}",
+            k + 1
+        );
+    }
+    let tells = |p: &mut Pair, to: (i64, i64), what: &str| {
+        p.y.walk(&[(1, to)], what);
+        pass(&p.y.w, Duration::from_millis(200));
+        let got = told_to_stand(&p.y.w, p.crew, p.body(0));
+        println!("K9470 k9470-w: {what}: told to stand at {got:?}");
+        got
+    };
+    let place = p.y.at(own.0, own.1);
+    let got = tells(&mut p, (2_500, -3_500), "all taken");
+    assert_eq!(got, (place, Some(first.to_value())), "who is in the way");
+
+    // The same body kept from it by its creator's mark.
+    let stopped = stop(&mut p.y, &[p.crew]);
+    let private = replica::who_may::F_ACCESS;
+    plant(&p.y.w, &[first], private, Value::Uint(2));
+    start(&mut p.y, &stopped);
+    pass(&p.y.w, Duration::from_secs(1));
+    {
+        let (copy, _) = served_copy(&p.y.w);
+        let kept = replica::who_may::private_to(copy.tree(), first, p.y.w.souls[1]);
+        assert!(kept.is_some(), "SETUP: kept from the one that is told");
+    }
+    let from = logged(&p.y.w).len();
+    let got = tells(&mut p, (2_500, -4_000), "all taken, one kept from it");
+    let somebody = Value::Text(Name::new("souls:somebody").unwrap());
+    assert_eq!(got, (place, Some(somebody)), "somebody, not who");
+    let named = logged(&p.y.w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:hold-out-of-reach")
+        .any(|ev| ev.fields.values().any(|v| *v == first.to_value()));
+    assert!(!named, "its id is in no field");
+
+    p.y.walk(&[(0, (4_500, -1_500))], "the one in the way goes");
+    let got = tells(&mut p, (2_500, -3_500), "its own place is clear");
+    assert_eq!(got, (place, None), "a point, and nobody in the way");
+    p.y.walk(&[(1, own)], "to the point the world named");
+    pass(&p.y.w, Duration::from_millis(200));
+    assert_eq!(p.named(), p.bodies([0, 1]), "both hold it again");
+    holders_were_there(&p.y.w);
+}
+
 /// While one of two is walking off, the one that stays goes too: by its own leave, or its client is gone for good.
 /// What a last holder's going does is done, and said: its leave waits while there is no room to lay the part down
 /// (`souls:member-waiting`), a client that is gone keeps its hold (`souls:hold-kept`). The part never stands unheld.
