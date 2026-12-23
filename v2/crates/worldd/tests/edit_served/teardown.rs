@@ -686,11 +686,17 @@ impl Bay {
     fn frames_down(&mut self, crews: [Id; 2]) {
         for (f, (c, (a, b))) in crews.into_iter().zip([(2, 3), (4, 5)]).enumerate() {
             let z = FRAME_Z[f];
-            // They change sides one after the other (#9470): the footer, its hands on the frame, steps out of the
-            // lifter's place, the lifter comes round and holds there, and then the footer goes round.
-            let aside = Bay::at(740, z + z.signum() * 630);
-            let (lifts, foots) = (Bay::at(LOWER_SIDE, z), Bay::at(-LOWER_SIDE, z));
-            for (k, to) in [(b, aside), (a, lifts), (b, foots)] {
+            // They change sides one after the other (#9470): the lifter walks round the footer, who holds the frame
+            // alone meanwhile, and takes hold on its other side, a little out from its place (beside the second frame
+            // there is no room at the place itself while the footer stands in front); then the footer goes round, and
+            // the lifter steps to its place.
+            let off = |x: i64, out: i64| Bay::at(x, z + z.signum() * out);
+            for (k, to) in [
+                (a, off(1_700, 900)),
+                (a, off(1_200, 112)),
+                (b, off(-LOWER_SIDE, 0)),
+                (a, off(LOWER_SIDE, 0)),
+            ] {
                 self.walk(
                     &[(k, to)],
                     "a frame's lifter, then its footer, beside its base",
