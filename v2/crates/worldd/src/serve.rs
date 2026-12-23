@@ -3183,30 +3183,36 @@ impl Copies {
     }
     /// The day's index `key`, waiting itself, sorts its day's waiting bundles (#9795). An open window's bundle is written
     /// under its content's hash (`bundles/<day>/<start>-<hash>`) at each publish, and the index names only the newest of
-    /// a start: one whose start it names under another key is dropped, and returned; those it names go before it. So the
-    /// folder's index never names a bundle whose copy still waits. A bundle whose start has no row stays: a remake
-    /// writes its bundles before the index that names them, and an empty index of the next day may come between. The
-    /// index keeps its place: at the end of a slow folder's queue each time, it might never be reached.
+    /// a start: one is dropped, and returned, when the key named for its start waits too and was written no earlier;
+    /// those the index names go before it. So the folder's index never names a bundle whose copy still waits. Any other
+    /// bundle stays: a remake writes its bundles before the index that names them, and an index of the next day with no
+    /// row, or of the same day with the old rows, may come between. The index keeps its place: at the end of a slow
+    /// folder's queue each time, it might never be reached.
     fn sorted_by(&mut self, key: &str, index: &replica::history::DayIndex) -> Vec<(String, u64)> {
         let Some(day) = key.strip_suffix("index") else {
             return Vec::new();
         };
         let named: std::collections::BTreeSet<&str> =
             index.bundles.iter().map(|(_, k, _)| k.as_str()).collect();
-        let starts: std::collections::BTreeSet<i64> =
-            index.bundles.iter().map(|(start, _, _)| *start).collect();
-        let older = |k: &str| {
-            !named.contains(k)
-                && k.strip_prefix(day)
-                    .and_then(|name| name.rsplit_once('-'))
-                    .and_then(|(start, _)| start.parse::<i64>().ok())
-                    .is_some_and(|start| starts.contains(&start))
+        let newest: std::collections::BTreeMap<i64, &str> = index
+            .bundles
+            .iter()
+            .map(|(start, k, _)| (*start, k.as_str()))
+            .collect();
+        let older = |k: &str, write: u64| {
+            k.strip_prefix(day)
+                .and_then(|name| name.rsplit_once('-'))
+                .and_then(|(start, _)| start.parse::<i64>().ok())
+                .and_then(|start| newest.get(&start))
+                .filter(|named| **named != k)
+                .and_then(|named| self.copy.get(*named))
+                .is_some_and(|(at, copy)| *at >= write && !matches!(copy, Waiting::Gone))
         };
-        let passed: Vec<String> = self
+        let passed: std::collections::BTreeSet<String> = self
             .copy
             .range(day.to_owned()..)
             .take_while(|(k, _)| k.starts_with(day))
-            .filter(|(k, (_, copy))| older(k) && !matches!(copy, Waiting::Gone))
+            .filter(|(k, (write, copy))| !matches!(copy, Waiting::Gone) && older(k, *write))
             .map(|(k, _)| k.clone())
             .collect();
         self.order.retain(|k| !passed.contains(k));
@@ -8336,11 +8342,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #9795: an index drops a waiting bundle only for another of the same start. A remake writes its bundles before any
-    /// index names them, and an empty index of the next day may come between: they still wait, and stand before the
-    /// index once it names them. A removal is never dropped, and an index waits with its bytes however little room.
+    /// #9795: an index drops a waiting bundle only for a newer one of its start that waits too. A remake writes its
+    /// bundles before any index names them, and an empty index of the next day, or one of the same day with its old
+    /// rows, may come between: they still wait, and stand before the index once it names them. A removal is never
+    /// dropped, and an index waits with its bytes however little room.
     #[test]
-    fn i9795_an_index_drops_no_bundle_it_has_no_row_for() {
+    fn i9795_an_index_drops_a_bundle_only_for_a_newer_one_that_waits() {
         use replica::history::DayIndex;
         let dir = std::env::temp_dir().join(format!("copies-ahead-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -8364,6 +8371,7 @@ mod tests {
         let order = || copier.lock().order.iter().cloned().collect::<Vec<_>>();
         hand("bundles/2/200-a", Some(b"made"));
         hand("bundles/2/200-gone", None);
+        hand("bundles/2/index", Some(&index(&[(200, "bundles/2/200-old")])));
         hand("bundles/2/index", Some(&index(&[])));
         assert_eq!(
             order(),
@@ -8399,6 +8407,13 @@ mod tests {
                 "bundles/2/index"
             ]
         );
+        // An index with the row from before, while the older one waits as well: the newer stays.
+        hand("bundles/2/200-d", Some(b"made"));
+        hand(
+            "bundles/2/index",
+            Some(&index(&[(200, "bundles/2/200-c"), (260, "bundles/2/260-b")])),
+        );
+        assert!(order().contains(&"bundles/2/200-d".to_owned()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
