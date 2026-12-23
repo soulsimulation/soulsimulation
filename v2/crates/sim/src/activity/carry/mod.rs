@@ -2215,9 +2215,16 @@ impl Fixed {
     /// same have the same standing there (#10083).
     pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
         let [x0, z0, x1, z1] = bounds(q);
-        let near = self.near([x0 - far, z0 - far, x1 + far, z1 + far]);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
         let mut all: Vec<_> = (near.into_iter())
             .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
             .collect();
         all.sort_unstable();
         all

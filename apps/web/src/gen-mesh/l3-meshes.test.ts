@@ -74,6 +74,29 @@ test('every L3 def draws within budget on a small world', () => {
   console.log(JSON.stringify(counts));
 });
 
+test('#10101: a football goal is drawn at its solid posts, on a long pitch, a short one and a turned one', () => {
+  const w = world(), post = new THREE.Color('#f4f4f0');
+  const areas: [number, number][][] = [[[-50, -32], [50, -32], [50, 32], [-50, 32]], [[100, 0], [150, 0], [150, 30], [100, 30]], [[-60, 60], [-20, 90], [-38, 114], [-78, 84]]];
+  for (const [i, area] of areas.entries()) {
+    placeP(w, 'core/football-pitch@1', `goal-${i}`, { area });
+    const e = w.get(`goal-${i}`)!, solid = w.bake(w.resolvedDef(e.def)!, e.params ?? {}, e.seed ?? 0, e.shape).colliders.filter((c) => c.tag === 'goal-post');
+    assert.equal(solid.length, 4);
+    // the post-coloured corners near the ground belong to a post; the crossbar is up at the top
+    const feet = new Set<number>(); let top = 0;
+    draw(w, `goal-${i}`)!.traverse((o) => {
+      const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.attributes.position, c = g.attributes.color;
+      for (let v = 0; v < p.count; v++) {
+        if (Math.abs(c.getX(v) - post.r) + Math.abs(c.getY(v) - post.g) + Math.abs(c.getZ(v) - post.b) > 0.01) continue;
+        const near = solid.findIndex((q) => Math.hypot(p.getX(v) - q.c[0], p.getZ(v) - q.c[1]) < q.half[0] * 1.5);
+        if (p.getY(v) < 0.5) { assert.ok(near >= 0, `a post is drawn at ${p.getX(v).toFixed(2)}, ${p.getZ(v).toFixed(2)}, where none is solid`); feet.add(near); }
+        top = Math.max(top, p.getY(v));
+      }
+    });
+    assert.equal(feet.size, 4, 'each solid post is drawn');
+    assert.ok(Math.abs(top - solid[0].y1) < 0.1, `drawn ${top.toFixed(2)} m high, solid ${solid[0].y1}`);
+  }
+});
+
 test('the road picture sits on the graded ground; river water at its frozen levels', () => {
   const w = world();
   applyBatch(w, { ops: [{ op: 'place', def: 'core/hill@1', name: 'hill', p: [0, 0], params: { height: 14, radius: 45 } }] }, 'god', 0);

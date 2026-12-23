@@ -403,6 +403,8 @@ pub(super) struct Again {
     pub(super) near: BTreeMap<Id, Stand>,
     /// The things that stood about it, and the reading they are from.
     about: Option<(Fixed, Things)>,
+    /// Something not watched kept it from a place at one of the looks since the last change ([`Barred::more`]).
+    more: bool,
 }
 
 impl Again {
@@ -416,7 +418,13 @@ impl Again {
             leave: None,
             near: BTreeMap::new(),
             about: None,
+            more: false,
         }
+    }
+
+    /// Held by one whose client is lost, and nobody asks to leave: it is judged as seldom as #9493 has it.
+    fn left_alone(&self) -> bool {
+        self.lost && self.leave.is_none()
     }
 }
 
@@ -861,6 +869,8 @@ impl Engine {
         };
         let grounds = Grounds::default();
         let changed = self.stirred(s, tree, c, activity, now, &grounds);
+        // Judged with no look at the places near: what refused it is not known here.
+        let unseen = barred.is_none();
         let Barred { mut by, more } = barred.unwrap_or_default();
         by.extend(self.waiting_said.get(&activity).into_iter().flatten());
         let members = self.activities.everyone(activity).into_iter().flatten();
@@ -869,25 +879,28 @@ impl Engine {
         let fixed = grounds.into_inner().remove(&ground);
         let fixed = fixed.unwrap_or_else(|| Fixed::of(tree, ground).ok());
         let about = fixed.map(|f| (f.clone(), self.things_about(activity, &f)));
+        let more = more || unseen || about.is_none();
         let (leave, looks_on) = (self.waiting_leave(activity), self.looks_on(activity));
         let Some(s) = self.slow.get_mut(&activity) else {
             return;
         };
         if changed {
-            (s.at_once, s.pace) = (ROUND, SLOW_FROM);
+            (s.at_once, s.pace, s.more) = (ROUND, SLOW_FROM, false);
             s.near.clear();
         }
+        s.more |= more;
         (s.crew, s.leave, s.about) = (crew, leave, about);
         s.near.extend(near);
         s.at_once = s.at_once.saturating_sub(1);
         if s.at_once > 0 || looks_on {
             return;
         }
-        if more {
+        let alone = s.left_alone();
+        if s.more && !alone {
             s.pace = SLOW_FROM;
         }
         s.next = now + s.pace;
-        s.pace = (s.pace * 2).min(if s.lost { SLOW_MOST } else { KEPT_MOST });
+        s.pace = (s.pace * 2).min(if alone { SLOW_MOST } else { KEPT_MOST });
     }
 
     /// Crew `activity`'s load is judged and brought down from the next tick on, as when a carrier has left the others
@@ -1034,6 +1047,8 @@ impl Engine {
         self.carries.insert(a, plan);
         self.elsewhere.remove(&a);
         self.landing_waits.remove(&a);
+        // What its first landing could not do says nothing of this one: it is written with the walkers' maps again.
+        self.landings_unmapped.remove(&a);
         let rule = (replica::edit::BURIES, why);
         self.say_waiting(tree, (a, load), rule, (None, aside), in_way, world);
         self.activities.next = tree.next();
@@ -1183,6 +1198,35 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::{fixture, town};
     use super::*;
+
+    /// #9665: a load whose first landing could not be prepared, and that another place is found for, is landed there
+    /// through the walkers' maps as any other, not on the clock.
+    #[test]
+    fn i9665_a_load_that_goes_elsewhere_is_landed_through_the_maps_again() {
+        use super::super::turning::support_tests::board_fixture;
+        use replica::pose::Quat;
+        let under = Some(Vec3::ZERO);
+        let (mut e, mut tree, c, act) = board_fixture(under, 400_000, 0, 0, true, false);
+        let a = act.target.unwrap();
+        let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        let mut carry = e.carries.remove(&a).unwrap();
+        let (now, ground) = (6_000_000, carry.ground);
+        // As thick as its box says, as in `a_lowering_that_waits_for_somebody_under_it_says_who`.
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        carry
+            .release(&tree, now, ground, None, "souls:partner-left")
+            .unwrap();
+        assert_eq!(carry.aside, None, "SETUP: it goes straight down");
+        e.carries.insert(a, carry);
+        e.landing_unmapped(a);
+        assert!(e.landings_unmapped.contains(&a));
+        let found = e.look_elsewhere(&c, &mut tree, a, now, BTreeSet::from([who]));
+        assert!(found, "SETUP: another place is found");
+        assert!(!e.landings_unmapped.contains(&a));
+    }
 
     #[test]
     fn i9397_a_return_probe_cannot_release_a_later_ordinary_order() {
