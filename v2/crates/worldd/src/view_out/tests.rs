@@ -7630,10 +7630,11 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
     assert!(!i3948_names(&out.baseline.clone(), hidden));
     UNNAMES_NEW.set(super::UNNAMES_NEW);
     let old = out.generation_dir();
-    out.generation_parts = 2;
-    let p = w3e_packet(&h, vec![name(4, 42, hidden.to_value())]);
+    out.generation_parts = 1;
+    let both = Value::Array(vec![crate_.to_value(), hidden.to_value()]);
+    let p = w3e_packet(&h, vec![name(4, 42, both)]);
     actual.apply_bytes(&p).unwrap();
-    out.push(1, &p).unwrap();
+    out.push(0, &p).unwrap();
     out.flush().unwrap();
     assert_ne!(out.generation_dir(), old, "rolled over");
     assert!(out.handoff.is_none(), "another rule: no hand-off");
