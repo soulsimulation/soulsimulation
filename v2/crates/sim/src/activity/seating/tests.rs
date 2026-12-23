@@ -1230,8 +1230,8 @@ fn a5_a_crew_with_a_side_moves_a_part() {
 }
 
 /// #9963: the same place, for crews who stand at other heights: how high it is, is counted from their feet. The high
-/// beam's slot for a crew that reaches 1 m: too high from the ground the bay stands on, not from 1 m up beside it; for
-/// one that reaches 2 m: too high from a hollow 1 m down.
+/// beam's slot, 0.86 m up, for a crew that reaches 0.8 m: too high from the ground the bay stands on, not from 1 m up
+/// beside it; for one that reaches 2 m: too high from a hollow 1.3 m down.
 #[test]
 fn i9963_a_place_is_as_high_as_it_is_over_the_crews_feet() {
     let mut w = world();
@@ -1242,10 +1242,10 @@ fn i9963_a_place_is_as_high_as_it_is_over_the_crews_feet() {
     let t = w.in_bay("beam_high_l", vec![fa, fb], false);
     let mut m = w.mint.clone();
     for (feet, reach, high) in [
-        (0, 1_000_000, true),
-        (1_000_000, 1_000_000, false),
+        (0, 800_000, true),
+        (1_000_000, 800_000, false),
         (0, REACH, false),
-        (-1_000_000, REACH, true),
+        (-1_300_000, REACH, true),
     ] {
         let r =
             named(

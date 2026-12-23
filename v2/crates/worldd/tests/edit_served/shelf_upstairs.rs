@@ -56,7 +56,7 @@ fn i9963_a_shelf_is_put_up_on_the_first_floor() {
     upstairs(things, "shade-site", (0, 0));
     upstairs(things, "timber-bent-1", (0, -1_500));
     upstairs(things, "timber-bent-2", (0, 1_500));
-    upstairs(things, "timber-rail-1", (-2_000, 0));
+    upstairs(things, "timber-rail-1", (-1_750, 0));
     let facts = facts.to_json();
     let nodes = served_nodes(&d, &facts);
     let w = seed_entries(&d, &facts, 4, (-48, -14), Some(&entries));
@@ -120,18 +120,21 @@ fn i9963_a_shelf_is_put_up_on_the_first_floor() {
     let place = into(&y, "bent_b");
     y.ok(0, "part:put", second, place, "the second side put in");
     y.leave(0, second);
-    // The board onto both, 1.9 m over the floor. A place 2.5 m over it is too high for them there.
-    go(&mut y, [(0, (-2_100, -2_000)), (3, (-2_100, 2_000))]);
+    // The board onto both, 1.9 m over the floor. A place 2.5 m over it is too high for them there; the floor is at 3 m
+    // in its building's frame.
+    go(&mut y, [(0, (-1_850, -2_000)), (3, (-1_850, 2_000))]);
     let third = y.crew(0, &[3]);
     y.ok(0, "part:take", third, Yard::part(board), "the board taken");
     pass(&y.w, Duration::from_secs(2));
-    let p = y.at(-2_000, 0);
+    let p = y.at(-1_750, 0);
     let high = BTreeMap::from([
         (1, floor.to_value()),
-        (3, Value::Array(vec![int(p.x), int(2_500_000), int(p.z)])),
+        (3, Value::Array(vec![int(p.x), int(UP * 1_000 + 2_500_000), int(p.z)])),
     ]);
     let got = y.act(0, "part:put", third, high, "2.5 m over the floor");
-    assert_eq!(got.kind, 2, "too high for them: {got:?}");
+    let why = (got.kind, got.reason.as_str());
+    assert_eq!(why, (2, "part.grip-out-of-reach"), "too high for them: {got:?}");
+    assert!(got.detail.contains("mm below it"), "for its height: {got:?}");
     assert_eq!(where_is(&y.w, board).0, Some(third), "still in their hands");
     let place = into(&y, "rail_l");
     y.ok(0, "part:put", third, place, "the board put on");
