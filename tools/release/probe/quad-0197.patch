@@ -1,0 +1,42 @@
+diff --git a/v2/crates/sim/src/ground/headroom.rs b/v2/crates/sim/src/ground/headroom.rs
+index 7e1c6f7..3ad86d1 100644
+--- a/v2/crates/sim/src/ground/headroom.rs
++++ b/v2/crates/sim/src/ground/headroom.rs
+@@ -342,6 +342,7 @@ impl Headroom {
+                     continue;
+                 }
+                 if !limit.terrain {
++                    eprintln!("SHUT by {:?} mm, {} µm up", limit.bounds, limit.gap);
+                     return false;
+                 }
+                 let Some(t) = t else {
+@@ -357,6 +358,7 @@ impl Headroom {
+                     blocked |= crosses(&square_ring([x - 1, z - 1, u + 1, v + 1]), a, b);
+                 });
+                 if blocked {
++                    eprintln!("SHUT by {:?} mm, {} µm up", limit.bounds, limit.gap);
+                     return false;
+                 }
+             }
+diff --git a/v2/crates/sim/src/walk/town.rs b/v2/crates/sim/src/walk/town.rs
+index 3ba1658..e83ad70 100644
+--- a/v2/crates/sim/src/walk/town.rs
++++ b/v2/crates/sim/src/walk/town.rs
+@@ -5003,7 +5003,16 @@ impl<'a> View<'a> {
+             .ok_or_else(|| refusal("no-surface", show(node)))?;
+         let p = body.pose.position;
+         // In one second, at the velocity that is the whole way: the controller's dry run, moving nothing.
+-        let b = Controller::probe(s, body, walk([to[0] - p.x, to[1] - p.z]), 1_000_000, 0)?;
++        let b = match Controller::probe(s, body, walk([to[0] - p.x, to[1] - p.z]), 1_000_000, 0) {
++            Err(e) if e.name == "no-route" => {
++                eprintln!("LOOK refused at {:?} mm toward {:?} mm", [p.x / 1000, p.z / 1000], to.map(|v| v / 1000));
++                if std::env::var_os("TRIAL_MEND").is_some() {
++                    return Ok(false);
++                }
++                return Err(e);
++            }
++            b => b?,
++        };
+         Ok(dist2_xz([b.pose.position.x, b.pose.position.z], to) <= sq(within))
+     }
+ 

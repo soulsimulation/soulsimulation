@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [tests, many, many-mended]
+        leg: [quad-0197]
     name: ladder ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: "${{ matrix.leg != 'tests' && 'bb37ac24c0a0c11d788d774e2e5fa1864fefce24' || 'agent/8061-ladder-way' }}", persist-credentials: false }
+        with: { path: engine, ref: v0.197, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -39,21 +39,12 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
           git -C .. log -1 --format='engine at %H %s'
           cargo fmt --check -p worldd -p sim && echo 'fmt: clean' || echo 'fmt: DIFFERS'
-      - name: The headroom tests, with the mend and without
-        if: matrix.leg == 'tests'
-        working-directory: engine/v2
-        run: |
-          cargo test --release --locked -p sim --test walkable_tops headroom -- --nocapture
-          cargo test --release --locked -p sim --lib headroom
-          sed -i '/Err(e) if e.name == "no-route" => return Ok(false),/d' crates/sim/src/walk/town.rs
-          git diff --stat
-          echo 'WITHOUT THE MEND, the two new tests:'
-          cargo test --release --locked -p sim --test walkable_tops headroom_o -- --nocapture || echo 'failed, as it should'
-      - name: Twelve Souls to the barn, served
-        if: startsWith(matrix.leg, 'many')
+      - name: Twelve Souls from the quad on 0.197, as it is and with the look mended
         working-directory: engine
         run: |
-          git apply ../trial/tools/release/probe/what-shuts.patch
-          if [ '${{ matrix.leg }}' = many-mended ]; then sed -i '/static TRIAL/s/false/true/' v2/crates/sim/src/walk/town.rs; fi
-          grep -n 'static TRIAL' v2/crates/sim/src/walk/town.rs
-          cd v2 && cargo test --release --locked -p worldd --test eden -- --ignored --exact trial_8061_many --nocapture
+          git apply ../trial/tools/release/probe/quad-0197.patch
+          cat ../trial/tools/release/probe/eden-quad.rs >> v2/crates/worldd/tests/eden.rs
+          cd v2
+          run() { cargo test --release --locked -p worldd --test eden -- --ignored --exact trial_8061_many --nocapture; }
+          echo 'AS IT IS'; run
+          echo 'MENDED'; TRIAL_MEND=1 run
