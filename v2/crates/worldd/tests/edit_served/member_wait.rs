@@ -152,6 +152,13 @@ pub(super) fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool)
     clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, hand.sequence);
 }
 
+#[test]
+#[ignore = "nightly: watched, 90 s of world time each"]
+fn i9356_a_leave_asked_over_a_beam_laid_under_the_carried_part() {
+    waits("member-leave-offset-350", None);
+    waits("member-leave-offset-550", None);
+}
+
 /// The same on a timber shade: no rule of it is the deck's.
 #[test]
 fn i9356_a_blocked_departure_on_a_shade_expires_or_cancels_without_surrendering_a_hand() {
@@ -922,6 +929,88 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
+
+    // #9356: once the crew carries its part, a creator lays a beam on the ground under it, across it, this far
+    // from its middle, and a carrier asks to leave. The part cannot come straight down there.
+    if let Some(off) = tag
+        .strip_prefix("member-leave-offset-")
+        .and_then(|s| s.parse::<i64>().ok())
+    {
+        use sim::activity::carry::grips;
+        use worldd::engine::steps::pending_member_leave_answers;
+        let start = world_tick(&w);
+        let (child, held) = loop {
+            pass(&w, Duration::from_millis(50));
+            assert!(world_tick(&w) - start < 800, "{tag}: no carry");
+            if let (Some(child), Some(_), _) = where_is(&w, stock)
+                && let Some(h) = worldd::engine::holds_on(served_copy(&w).0.tree(), child)
+                && h.phase == grips::CARRY
+            {
+                break (child, h);
+            }
+        };
+        let mut beam = ground(open, *dx + off, joist_z);
+        let Op::Place { at, name, .. } = &mut beam else {
+            unreachable!()
+        };
+        *name = 1;
+        at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+        edit_more(&w, &socket, author, &[beam]);
+        let k = bodies
+            .iter()
+            .position(|b| held.of(*b).is_some())
+            .unwrap();
+        let asked = world_tick(&w);
+        crew[k].send("activity:leave", parent, BTreeMap::new());
+        let mut notices = Vec::new();
+        let mut down = None;
+        let mut out = None;
+        for tick in 1..=1800 {
+            pass(&w, Duration::from_millis(50));
+            let (snap, _) = served_copy(&w);
+            let t = snap.tree();
+            let pending = pending_member_leave_answers(t);
+            let place = place_in(t, w.ground, stock);
+            let said = looked(t).map(|v| v.name);
+            if notices.last() != Some(&said) {
+                eprintln!("{tag}: t{tick} kept leaves {} says {said:?}", pending.len());
+                notices.push(said);
+            }
+            if place.0 == Some(child) {
+                assert!(down.is_none(), "{tag}: t{tick} taken up again");
+                let now = worldd::engine::holds_on(t, child).unwrap();
+                assert_eq!(now.holds, held.holds, "{tag}: t{tick}");
+                for h in &now.holds {
+                    let on = sim::slots::hands::on_load(t, h.body).unwrap();
+                    assert_eq!(
+                        (on.activity, on.load, on.hands),
+                        (child, stock, h.needs()),
+                        "{tag}: t{tick}"
+                    );
+                }
+                assert!(joined(t).iter().any(|m| m.body == bodies[k]), "{tag}: t{tick}");
+            } else if down.is_none() {
+                eprintln!(
+                    "{tag}: t{tick} the part left the hands: on the ground {}, slot {:?}, at {:?}",
+                    place.0 == Some(w.ground),
+                    place.1,
+                    place.2
+                );
+                down = Some(tick);
+            }
+            if out.is_none() && !joined(t).iter().any(|m| m.body == bodies[k]) {
+                eprintln!("{tag}: t{tick} the leaver is out");
+                out = Some(tick);
+            }
+            if down.is_some() && out.is_some() && pending.is_empty() {
+                break;
+            }
+        }
+        eprintln!(
+            "{tag}: asked at tick {asked}; part out of the hands after {down:?} ticks, leaver out after {out:?}"
+        );
+        return NOWHERE;
+    }
 
     if blocker == Some(Blocker::Pickup) && (own || shade) && !holds {
         if shade {

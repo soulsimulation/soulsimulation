@@ -183,7 +183,6 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expi
 
 /// As above, the stock the other way round.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
 fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_the_other_way_round() {
     let (stock, no_rest) = (Stock::Off(200, 3), true);
     let v = Variant {
