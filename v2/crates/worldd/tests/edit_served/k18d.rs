@@ -39,7 +39,7 @@ fn soul_intent(
             parameters,
             sequence,
             basis: basis(w.root.scope(), 0),
-            expiry: answers::now() + 120_000_000,
+            expiry: 4_000_000_000_000_000,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,

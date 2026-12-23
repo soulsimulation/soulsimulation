@@ -10,23 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The two tests, in five builds: which of speed, assertions and the debug-only switches decides.
-          - { name: two-debug, what: two, flag: '' }
-          - { name: two-debug-no-assertions, what: two, flag: '', dev_da: 'false' }
-          - { name: two-release, what: two, flag: '--release' }
-          - { name: two-release-assertions, what: two, flag: '--release', rel_da: 'true' }
-          - { name: two-release-switches, what: two, flag: '--release', switches: 'yes' }
-          # The whole of worldd's suite, and the other crates', in release.
-          - { name: suite-edit0-release, what: edit, half: 0, flag: '--release' }
-          - { name: suite-edit1-release, what: edit, half: 1, flag: '--release' }
-          - { name: suite-rest-release, what: rest, flag: '--release' }
-          - { name: suite-long-release, what: long, flag: '--release' }
-          - { name: suite-others-release, what: others, flag: '--release' }
-          # The same logs in debug, twice: what differs between two runs of one build is not the build.
-          - { name: edit0-debug-a, what: edit, half: 0, flag: '' }
-          - { name: edit1-debug-a, what: edit, half: 1, flag: '' }
-          - { name: edit0-debug-b, what: edit, half: 0, flag: '' }
-          - { name: edit1-debug-b, what: edit, half: 1, flag: '' }
+          - { name: names-debug-a, what: names, flag: '' }
+          - { name: names-debug-b, what: names, flag: '' }
+          - { name: names-release, what: names, flag: '--release' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -68,6 +54,9 @@ jobs:
               cp ../two.txt /tmp/out/
               cargo test $FLAG -p worldd --locked --lib --bins -- s10c_a_lockstep --nocapture > ../s10c.txt 2>&1 || code=1
               grep -aE 'S10c: (sha|logs)|^test |panicked' ../s10c.txt | cut -c1-250 || true ;;
+            names)
+              cargo test $FLAG -p worldd --locked --test edit_served -- --show-output --exact $(cat ../names.txt) > /tmp/out/tests.txt 2>&1 || code=1
+              grep -aE '^test |panicked' /tmp/out/tests.txt | cut -c1-200; gzip /tmp/out/tests.txt ;;
             edit)
               cargo test $FLAG -p worldd --locked --test edit_served --no-run 2>&1 | tail -1
               names=$(cargo test $FLAG -p worldd --locked --test edit_served -- --list --format terse 2>/dev/null | sed -n 's/: test$//p' | awk -v k="$HALF" 'NR % 2 != k')

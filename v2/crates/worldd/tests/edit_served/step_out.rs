@@ -161,6 +161,9 @@ pub(super) fn rest(w: &Seeded, bodies: &[Id]) -> Vec<Vec3> {
     let t0 = Instant::now();
     let mut last: Option<Vec<Vec3>> = None;
     loop {
+        // TRIAL: the log's file is written by then.
+        #[allow(clippy::disallowed_methods)]
+        std::thread::sleep(Duration::from_millis(400));
         let at = answers::now();
         let seen = live(w, bodies);
         let still: Option<Vec<Vec3>> = bodies

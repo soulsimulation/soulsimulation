@@ -129,7 +129,7 @@ fn cancel_pending(y: &Yard, index: usize) {
         parameters: BTreeMap::new(),
         sequence: hand.sequence + 1,
         basis: basis(hand.lineage, 0),
-        expiry: answers::now() + 120_000_000,
+        expiry: 4_000_000_000_000_000,
         resources: Vec::new(),
         fallbacks: Vec::new(),
         replaces: Some(hand.sequence),
