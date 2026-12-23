@@ -558,7 +558,8 @@
      "t1": {
       "kind": "eden:petanque_piste",
       "fields": {
-       "side_b_score": 1
+       "side_b_score": 1,
+       "turn": "side_b"
       },
       "links": {}
      },
