@@ -1020,6 +1020,26 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     eprintln!("the stranger's walk out: {got:?}");
 }
 
+/// #10083: a load that hung for longer than the longest time between two looks is still down as soon as the one in its
+/// way has gone: the same pen, one carrier's leave taken, and the stranger walks out after 40 s.
+#[test]
+fn i10083_a_load_that_hung_long_comes_down_as_soon_as_its_place_is_free() {
+    let (mut c, _, stood) = held_over_a_stranger("hung-long", &[]);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
+    c.process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.no-clear-ground", 20);
+    std::thread::sleep(Duration::from_secs(40));
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "it hangs all the while");
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+    comes_down(&c, "crate", 4);
+}
+
 /// #7353's pen: walls north, south and east of a place 4 m east of where the crew lifts its crate, open only to the
 /// west, where the crate held across its mouth would close it. The stranger stands inside; the crew carries the crate
 /// to the mouth. µm.
