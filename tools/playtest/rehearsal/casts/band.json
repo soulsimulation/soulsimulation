@@ -11,7 +11,7 @@
   "ahead_min": 15,
   "lasts_min": 7,
   "after_min": 2.5,
-  "things": {"band": {"kind": "eden:band"}, "piano": {"kind": "eden:piano_bench"}, "drums": {"kind": "eden:drum_kit"}},
+  "things": {"band": {"kind": "eden:band"}, "piano": {"kind": "eden:piano_bench", "near": [102, 60]}, "drums": {"kind": "eden:drum_kit", "near": [102, 60]}},
   "event": {"text": "The band plays tonight in the music room. Come and listen.", "place": "band"},
   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],
   "seats": [
@@ -36,7 +36,7 @@
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's a band playing tonight; go and listen if you like"}],
-      "stand_in": [{"arrive_s": -15, "to": "band", "do": ["join", "{band}", "listener"]}]
+      "stand_in": [{"arrive_s": -15, "to": "band", "do": ["join", "{band}", "listener"]}, {"at_s": 60, "do": ["look"]}]
     },
     {
       "soul": "Moss",
