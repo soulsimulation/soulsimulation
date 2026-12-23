@@ -10,6 +10,8 @@
 
 include!("landing_stranger/support.rs");
 
+use worldd::stalled::Tried;
+
 fn scratch(tag: &str) -> PathBuf {
     let root = std::env::var_os("SOULS_TEST_SCRATCH").map_or_else(
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/restart-owed"),
@@ -37,10 +39,15 @@ fn crate_entry() -> json::Value {
     .unwrap()
 }
 
-const CRATES: i64 = 3;
-const AT: [i64; CRATES as usize] = [-40, -36, -32];
+const CRATES: usize = 3;
 
-fn facts(d: &Path) -> String {
+/// Where crate `n` lies, m.
+fn at(n: usize) -> [i64; 2] {
+    let n = i64::try_from(n).unwrap();
+    [-40 + 4 * (n % 5), 38 + 10 * (n / 5)]
+}
+
+fn facts(d: &Path, crates: usize) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -69,13 +76,13 @@ fn facts(d: &Path) -> String {
             );
         }
         if key == "things" {
-            for (n, x) in AT.iter().enumerate() {
+            for n in 0..crates {
+                let [x, z] = at(n).map(|m| m * 1000);
                 rows.push(
                     json::parse(&format!(
                         r#"{{"id":"crate{n}","ref":"crate@1","def":"crate@1","parent":null,
-                          "pose":[{},0,38000,0],"scale_ppm":1000000,"name":"crate{n}",
-                          "solids":[[0,0,300,1000,0,0,600,5,0]]}}"#,
-                        x * 1000
+                          "pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"crate{n}",
+                          "solids":[[0,0,300,1000,0,0,600,5,0]]}}"#
                     ))
                     .unwrap(),
                 );
@@ -106,8 +113,12 @@ enum End {
 
 impl Held {
     fn new(tag: &str) -> Held {
+        Held::of(tag, CRATES)
+    }
+
+    fn of(tag: &str, crates: usize) -> Held {
         let d = scratch(tag);
-        let text = facts(&d);
+        let text = facts(&d, crates);
         let nodes: BTreeMap<String, Id> = import_eden::load(&text)
             .unwrap()
             .nodes
@@ -116,14 +127,14 @@ impl Held {
         let w = seed_entries(
             &d,
             &text,
-            2 * CRATES as u64 + 1,
+            2 * crates as u64 + 1,
             (-42, 35),
             Some(&d.join("entries")),
         );
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let mut h = Held {
             sequences: vec![0; w.souls.len()],
-            loads: (0..CRATES).map(|n| nodes[&format!("crate{n}")]).collect(),
+            loads: (0..crates).map(|n| nodes[&format!("crate{n}")]).collect(),
             w,
             socket,
             process: None,
@@ -133,10 +144,11 @@ impl Held {
         let [back, front] = sim::activity::carry::Load::of(&crate_entry())
             .unwrap()
             .places();
-        for (n, x) in AT.iter().enumerate() {
+        for n in 0..crates {
+            let [x, mid] = at(n);
             for (i, z) in [(2 * n, front), (2 * n + 1, back)] {
                 for dx in [-2, 0] {
-                    h.walk(i, Vec3::new((x + dx) * M, 0, 38 * M + z));
+                    h.walk(i, Vec3::new((x + dx) * M, 0, mid * M + z));
                 }
             }
             let guest = body_of(&h.w, h.w.souls[2 * n + 1]).to_value();
@@ -157,7 +169,7 @@ impl Held {
         }
         // The lifts' tracks end.
         std::thread::sleep(Duration::from_secs(4));
-        assert_eq!(h.held(), 3, "each crew holds its crate");
+        assert_eq!(h.held(), crates, "each crew holds its crate");
         h.stop();
         h
     }
@@ -245,12 +257,52 @@ impl Held {
         worldd::stalled::Left::of(served_copy(&self.w).0.tree(), self.crews[n])
     }
 
-    fn health_left(&self) -> Option<i128> {
+    /// What `health.json` says of the loads left held: how many, and how many for good.
+    fn health_left(&self) -> Option<[i128; 2]> {
         let text = std::fs::read_to_string(self.w.dir.join("health.json")).ok()?;
-        match json::parse(&text).ok()?.get("left_held")?.get("loads")? {
+        let health = json::parse(&text).ok()?;
+        let left = health.get("left_held")?;
+        let int = |key: &str| match left.get(key)? {
             json::Value::Int(n) => Some(*n),
             _ => None,
+        };
+        Some([int("loads")?, int("for_good")?])
+    }
+
+    /// The note of a run of `build` that ended itself on crate `n`.
+    fn note_of(&self, build: &str, n: usize, unix_ms: u64) -> String {
+        let id = |id: Id| {
+            let scope = replica::encode::to_hex(&id.scope().0);
+            format!("{scope}-{}", id.counter())
+        };
+        format!(
+            r#"{{"format":"souls/tick-stalled/1","build":"{build}","crew":"{}","load":"{}","at_unix_ms":{unix_ms}}}"#,
+            id(self.crews[n]),
+            id(self.loads[n])
+        )
+    }
+
+    /// Two runs of build `one` have ended themselves on crate 1, the last as its crew asked, and it is up again with
+    /// that crate too slow to set down.
+    fn for_good(tag: &str) -> Held {
+        let mut h = Held::new(tag);
+        let slow = format!("60000@{}", replica::world_model::show(h.loads[1]));
+        let env = [("WORLDD_TEST_SET_DOWN_MS", &*slow), ("WORLDD_BUILD", "one")];
+        for unix_ms in [7, 8] {
+            std::fs::write(h.note(), h.note_of("one", 1, unix_ms)).unwrap();
+            h.start(&env);
+            h.up();
+            h.until("the note is gone", |h| !h.note().exists());
+            if unix_ms == 7 {
+                h.stop();
+            }
         }
+        h.until("the other two come down", |h| h.held() == 1);
+        assert_eq!(h.left(1).map(|l| l.tried), Some(Tried::Asked));
+        h.until("health.json counts it", |h| {
+            h.health_left() == Some([1, 1])
+        });
+        h
     }
 
     /// Every crate lies on the ground, and each of its carriers walks off.
@@ -264,8 +316,9 @@ impl Held {
             assert!(at.y.abs() < 1000, "crate {n} rests on the ground: {at:?}");
         }
         for i in 0..2 * self.loads.len() {
-            let z = if i % 2 == 0 { 42 } else { 34 };
-            self.walk(i, Vec3::new((AT[i / 2] - 1) * M, 0, z * M));
+            let [x, z] = at(i / 2);
+            let z = if i % 2 == 0 { z + 4 } else { z - 4 };
+            self.walk(i, Vec3::new((x - 1) * M, 0, z * M));
         }
     }
 }
@@ -283,7 +336,8 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
     // The gateway sends each crew's unfinished walk again after a restart: none takes a load that waits for its turn out
     // of the restart's hands, and each is answered why (#5665).
     let mut waiting = 0;
-    for (n, x) in AT.iter().enumerate() {
+    for n in 0..CRATES {
+        let [x, _] = at(n);
         let mut hand = h.hand(2 * n);
         hand.crew = Some(h.crews[n]);
         hand.walk_to(h.w.ground, Vec3::new((x - 1) * M, 0, 42 * M));
@@ -352,10 +406,10 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
         .left(1)
         .expect("the crew's node says its load is left held");
     assert_eq!(
-        (left.load, &*left.build, left.asked),
-        (Some(h.loads[1]), "one", false)
+        (left.load, &*left.build, left.tried),
+        (Some(h.loads[1]), "one", Tried::No)
     );
-    h.until("health.json says so", |h| h.health_left() == Some(1));
+    h.until("health.json says so", |h| h.health_left() == Some([1, 0]));
     // A replay reads it from the inputs, not from the note.
     let records = sim::log::recover(&std::fs::read(h.w.dir.join("log")).unwrap())
         .unwrap()
@@ -381,7 +435,7 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
         h.start(&env);
         h.up();
         h.until("the note is gone", |h| !h.note().exists());
-        assert!(h.left(1).is_some_and(|l| l.asked), "{start}");
+        assert!(h.left(1).is_some_and(|l| l.tried == Tried::Asked), "{start}");
         let got = h.act(2, "carry:set-down", h.crews[1], BTreeMap::new());
         assert!(
             got.kind == 2 && got.why.starts_with(worldd::stalled::TOO_LONG),
@@ -410,22 +464,8 @@ fn i9464_a_load_that_never_fits_ends_the_world_at_most_twice() {
 #[test]
 fn i9464_a_damaged_or_stale_note_stops_nothing() {
     let mut h = Held::new("notes");
-    let id = |id: Id| {
-        format!(
-            "{}-{}",
-            replica::encode::to_hex(&id.scope().0),
-            id.counter()
-        )
-    };
-    let note = |build: &str, crew: Id, load: Id| {
-        format!(
-            r#"{{"format":"souls/tick-stalled/1","build":"{build}","crew":"{}","load":"{}","at_unix_ms":7}}"#,
-            id(crew),
-            id(load)
-        )
-    };
     let env = [("WORLDD_BUILD", "one")];
-    std::fs::write(h.note(), &note("one", h.crews[0], h.loads[0])[..40]).unwrap();
+    std::fs::write(h.note(), &h.note_of("one", 0, 7)[..40]).unwrap();
     h.start(&env);
     h.process
         .as_ref()
@@ -434,8 +474,8 @@ fn i9464_a_damaged_or_stale_note_stops_nothing() {
     h.all_down_and_free();
     h.stop();
     for text in [
-        note("one", h.crews[0], h.loads[0]),
-        note("zero", h.crews[1], h.loads[1]),
+        h.note_of("one", 0, 7),
+        h.note_of("zero", 1, 7),
     ] {
         std::fs::write(h.note(), text).unwrap();
         h.start(&env);
@@ -445,4 +485,102 @@ fn i9464_a_damaged_or_stale_note_stops_nothing() {
         assert_eq!(h.held(), 0);
         assert!((0..3).all(|n| h.left(n).is_none()));
     }
+}
+
+/// The last holder of a load held for good is no captive: its leave has the set-down worked out beside the clock. Too
+/// slow there, the world goes on, the load is held and the leave waits, across a restart too; once it is quick, the
+/// same build sets the load down and the leave that waited is done.
+#[test]
+fn i9464_the_last_holder_of_a_load_held_for_good_is_let_go_once_it_can_be_set_down() {
+    let mut h = Held::for_good("last-holder");
+    let got = h.act(2, "carry:set-down", h.crews[1], BTreeMap::new());
+    assert!(
+        got.kind == 2 && got.why.contains("next: activity:leave"),
+        "the refusal says what will end it: {got:?}"
+    );
+    let got = h.act(3, "activity:leave", h.crews[1], BTreeMap::new());
+    assert_eq!(got.kind, 1, "one of two is let go at once: {got:?}");
+    let _last = h.ask(2, "activity:leave", h.crews[1]);
+    assert_eq!(h.ends(18), End::Up, "the trial holds up nobody");
+    h.walk(6, Vec3::new(-42 * M, 0, 36 * M));
+    assert!(h.is_held(1), "never set down unseen");
+    h.stop();
+
+    // What made it slow is over: the build is the same, and nobody asks again.
+    h.start(&[("WORLDD_BUILD", "one")]);
+    h.up();
+    let since = Instant::now();
+    h.until("it is set down", |h| h.held() == 0);
+    println!("#9464: down {} ms after the start", since.elapsed().as_millis());
+    std::thread::sleep(Duration::from_secs(3));
+    let (parent, _, at) = where_is(&h.w, h.loads[1]);
+    assert_eq!(parent, Some(h.w.ground));
+    assert!(at.y.abs() < 1000, "it rests on the ground: {at:?}");
+    h.walk(2, Vec3::new(-37 * M, 0, 42 * M));
+    let records = sim::log::recover(&std::fs::read(h.w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    let fits = sim::recorder::inputs(&records)
+        .unwrap()
+        .into_iter()
+        .flat_map(|(_, i)| i)
+        .any(|i| {
+            matches!(&i, sim::recorder::Input::Edit { field, to, .. }
+                if *field == sim::activity::carry::F_LEFT_HELD
+                    && worldd::stalled::Left::read(to).is_some_and(|l| l.tried == Tried::Fits))
+        });
+    assert!(fits, "a replay sets it down at the same tick with no trial");
+}
+
+/// A body that leaves the world while it holds such a load is let go at once, first one of the two and then the last.
+/// The load is left where they held it, out of the crew (#7270), and nothing works it out on the clock, then or at
+/// the next start.
+#[test]
+fn i9464_a_body_that_leaves_the_world_with_a_load_held_for_good_is_let_go() {
+    let mut h = Held::for_good("retired");
+    let before = where_is(&h.w, h.loads[1]);
+    for i in [3, 2] {
+        let mut hand = h.hand(i);
+        hand.send_to("life:leave", None, BTreeMap::new());
+        h.sequences[i] = hand.sequence;
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "Soul {i} leaves the world: {got:?}");
+        assert_eq!(h.is_held(1), i == 3, "the other still holds it");
+        assert_eq!(h.ends(18), End::Up, "and the world goes on");
+    }
+    let after = where_is(&h.w, h.loads[1]);
+    println!("#9464: held {before:?}, left {after:?}");
+    assert_eq!(after.0, Some(h.w.ground));
+    h.until("health.json counts none", |h| h.health_left().is_none_or(|n| n == [0, 0]));
+    h.stop();
+    let slow = format!("60000@{}", replica::world_model::show(h.loads[1]));
+    h.start(&[("WORLDD_TEST_SET_DOWN_MS", &*slow), ("WORLDD_BUILD", "one")]);
+    h.up();
+    h.walk(6, Vec3::new(-42 * M, 0, 36 * M));
+    assert_eq!(h.ends(18), End::Up);
+    assert_eq!(where_is(&h.w, h.loads[1]), after, "nothing moves it");
+}
+
+/// How long the last of twenty crews waits, its walk refused, for its load to be set down after a restart.
+#[test]
+#[ignore = "a measurement"]
+fn i9464_measure_twenty_crews_after_a_restart() {
+    let mut h = Held::of("twenty", 20);
+    h.start(&[]);
+    h.up();
+    let since = Instant::now();
+    let mut down = vec![None; h.loads.len()];
+    while down.iter().any(Option::is_none) && since.elapsed() < Duration::from_secs(200) {
+        let copy = served_copy(&h.w).0;
+        for (n, at) in down.iter_mut().enumerate() {
+            let parent = copy.tree().handle(h.loads[n]);
+            let parent = parent.and_then(|x| copy.tree().node(x)).and_then(|x| x.parent());
+            if at.is_none() && parent != Some(h.crews[n]) {
+                *at = Some(since.elapsed().as_millis());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!("#9464: ms from listening until each load lies: {down:?}");
+    assert!(down.iter().all(Option::is_some));
 }

@@ -40,6 +40,7 @@
 //!
 //! Not here: the view tier addressing an offer to the bodies asked (#3368's follow-up).
 
+use crate::stalled::Tried;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -1002,8 +1003,10 @@ pub struct Engine {
     left: BTreeMap<Id, crate::stalled::Left>,
     /// #9464: what the start's note says the run before ended itself on, until the first tick takes it.
     note: Option<crate::stalled::Note>,
-    /// #9464: a replay's word of the loads its start left held, from the recording's inputs: neither a note nor this
-    /// build's name is asked then.
+    /// #9464: the trials of loads held for good whose last holder asks to leave ([`Engine::trials`]).
+    trials: BTreeMap<Id, crate::stalled::Trial>,
+    /// #9464: a replay's word of the loads left held at this tick, from the recording's inputs: no note, build or trial
+    /// is asked then.
     replayed: Option<BTreeMap<Id, crate::stalled::Left>>,
     /// #9464: the loads this start left held, for the recorder: each crew, and what its node says.
     pub(crate) left_now: Vec<(Id, Value)>,
@@ -3170,7 +3173,7 @@ impl WorkSite {
 }
 
 /// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
-type Here = ((Vec3, replica::pose::Quat), Option<i64>);
+pub(crate) type Here = ((Vec3, replica::pose::Quat), Option<i64>);
 
 /// Count only an automatic stop on the way. A recovered carry has an explicit
 /// landing pose. A Soul's request (including a departure) has its own cause.
@@ -3944,6 +3947,7 @@ impl Engine {
             kept_last: None,
             left: BTreeMap::new(),
             note: None,
+            trials: BTreeMap::new(),
             replayed: None,
             left_now: Vec::new(),
             build: String::new(),
@@ -5081,7 +5085,8 @@ impl Engine {
                 // and (#7353) while its landing is judged, the load held.
                 // #9352: the last real hand keeps the same request until
                 // transfer even with other, empty-handed members present.
-                // #9464: and while this build leaves the load held for good: somebody has to hold it.
+                // #9464: and while this build leaves the load held for good: somebody has to hold it. The leave that
+                // waits has the set-down tried beside the clock ([`Engine::trials`]).
                 let lowering = self.carries.get(&activity).is_some_and(Carry::lowering)
                     || self.held_for_good(activity)
                     || self.judging(activity, now);
@@ -6623,14 +6628,23 @@ impl Engine {
                     }
                     // #9464: this build ended itself on this load twice, the last time as its crew asked.
                     let board = carry.board;
-                    if self.left.get(&activity).is_some_and(|l| l.asked) {
+                    let tried = self.left.get(&activity).map(|l| l.tried);
+                    if let Some(tried) = tried.filter(|t| t.for_good()) {
                         return Err(refusal(
                             crate::stalled::TOO_LONG,
                             format!(
-                                "{}: working out where {} can rest has ended the world twice, so it stays held; it is \
-                                 tried again once another build of the world starts; next: leave the crew, or wait",
+                                "{}: working out where {} can rest has ended the world {}",
                                 show(activity),
-                                show(board)
+                                show(board),
+                                if tried == Tried::Ended {
+                                    "three times, so it stays held, and the leave of its last holder waits, until \
+                                     another build of the world starts; next: wait for that"
+                                } else {
+                                    "twice, so it stays held; next: activity:leave. A leave is done at once while \
+                                     another holds on; for the last holder's the world works it out beside its clock, \
+                                     once a minute, and sets it down as soon as that is quick; until then, or until \
+                                     another build of the world starts, that leave waits"
+                                }
                             ),
                         ));
                     }
@@ -8312,10 +8326,13 @@ impl Engine {
                 (Some(n), held) => Some(crate::stalled::Left {
                     load: Some(load),
                     build: n.build.clone(),
-                    asked: held.is_some(),
+                    tried: held.map_or(Tried::No, |h| h.tried.at_start(true)),
                     at: n.at,
                 }),
-                (None, held) => held,
+                (None, held) => held.map(|h| crate::stalled::Left {
+                    tried: h.tried.at_start(false),
+                    ..h
+                }),
             });
             let owed = self.rider_held(tr, c, activity, load, now);
             let Some(left) = left.filter(|_| owed) else {
@@ -8335,10 +8352,12 @@ impl Engine {
                 crate::stalled::TOO_LONG,
                 show(load),
                 show(activity),
-                if left.asked {
-                    ", and again when its crew asked; tried again by another build only"
-                } else {
-                    "; tried again when its crew asks or leaves, or by another build"
+                match left.tried {
+                    Tried::No => "; tried again when its crew asks or leaves, or by another build",
+                    Tried::Ended => ", also once it had been seen to be quick; tried again by another build only",
+                    _ =>
+                        ", and again when its crew asked; tried again beside the clock when its last holder leaves, or \
+                         by another build",
                 }
             );
             let world = (now, Actor::World, Cause::World);
@@ -8353,7 +8372,93 @@ impl Engine {
             );
             self.left.insert(activity, left);
         }
-        crate::stalled::LEFT.store(self.left.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        self.count_left();
+    }
+
+    /// #9464: the loads left held, for `health.json`.
+    fn count_left(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let good = self.left.values().filter(|l| l.tried.for_good()).count();
+        crate::stalled::LEFT.store(self.left.len() as u64, Relaxed);
+        crate::stalled::FOR_GOOD.store(good as u64, Relaxed);
+    }
+
+    /// #9464: a replay's word of the loads left held at the tick about to run ([`crate::answers::Config::left_held`]).
+    pub(crate) fn replay_left(&mut self, left: BTreeMap<Id, crate::stalled::Left>) {
+        self.replayed = Some(left);
+    }
+
+    /// #9464: a leave is always taken, so a load held for good is no end: while its last holder's leave waits, its
+    /// set-down is worked out beside the clock on a copy, once a minute, where it can hold up nobody. Quick there, it is
+    /// owed again and set down from the next tick on as any other, its landing judged as ever, and the leave is done
+    /// once it lies. That it was quick is on the crew's node first, so a run that still ends itself on it is the last.
+    fn trials(&mut self, tr: &mut Tree, now: Micros) {
+        let left = &self.left;
+        self.trials
+            .retain(|a, _| left.get(a).is_some_and(|l| l.tried == Tried::Asked));
+        let mut quick: Vec<Id> = Vec::new();
+        if let Some(r) = &self.replayed {
+            quick.extend(r.iter().filter(|r| r.1.tried == Tried::Fits).map(|r| *r.0));
+        } else {
+            let asks: Vec<Id> = self
+                .left
+                .iter()
+                .filter(|(_, l)| l.tried == Tried::Asked)
+                .map(|(a, _)| *a)
+                .filter(|a| {
+                    self.held
+                        .get(a)
+                        .is_some_and(|acts| acts.iter().any(|x| x.verb == Verb::Leave))
+                })
+                .collect();
+            for a in asks {
+                match self.trials.get_mut(&a).map(|t| (t.answer(), t.out(), t.again)) {
+                    Some((Some(true), ..)) => quick.push(a),
+                    Some((Some(false), ..)) => {
+                        if let Some(load) = self.carries.get(&a).map(|k| k.board) {
+                            eprintln!(
+                                "worldd: {}: {} is still too slow to set down, so the leave of its last holder waits; \
+                                 tried again beside the clock in a minute, or by another build",
+                                crate::stalled::TOO_LONG,
+                                show(load)
+                            );
+                        }
+                    }
+                    Some((None, true, _)) => {}
+                    Some((None, false, again)) if now < again => {}
+                    _ => {
+                        if let (Some(k), Ok(transfer)) =
+                            (self.carries.get(&a), self.mint.clone().mint())
+                        {
+                            let here = self.kept.get(&a).and_then(|k| k.1);
+                            let (carry, tree) = (k.planning_copy(), tr.frozen());
+                            let t = crate::stalled::Trial::begin(carry, tree, here, now, transfer);
+                            self.trials.insert(a, t);
+                        }
+                    }
+                }
+            }
+        }
+        for a in quick {
+            let Some(l) = self.left.get_mut(&a) else {
+                continue;
+            };
+            l.tried = Tried::Fits;
+            let to = l.to_value();
+            self.trials.remove(&a);
+            self.owed.insert(a);
+            self.left_now.push((a, to.clone()));
+            let set = vec![(sim::activity::carry::F_LEFT_HELD, to)];
+            if let Err(r) = self.set_goal(tr, now, a, set) {
+                eprintln!("worldd: {}'s load was not said to be quick: {r}", show(a));
+            }
+            self.count_left();
+        }
+    }
+
+    /// #9464: whether crew `a`'s load is one the clock leaves alone unless asked.
+    fn left_out(&self, a: &Id) -> bool {
+        self.left.get(a).is_some_and(|l| l.tried != Tried::Fits)
     }
 
     /// #9464: the one kept load judged at this tick, so that however many are held a tick's work is one's: first one
@@ -8361,7 +8466,7 @@ impl Engine {
     /// held is never judged unasked, and one whose verdict is still out is not judged again before it comes.
     fn kept_turn(&mut self, tr: &mut Tree, now: Micros) -> Option<Id> {
         let clear = self.kept.keys().copied().find(|a| {
-            !self.left.contains_key(a)
+            !self.left_out(a)
                 && !self.probe_out(*a)
                 && self.probes.get(a).is_some_and(|p| {
                     p.iter()
@@ -8408,7 +8513,7 @@ impl Engine {
         let ready = |a: &Id| {
             let why = self.kept.get(a).map(|k| k.0);
             !self.owed.contains(a)
-                && !self.left.contains_key(a)
+                && !self.left_out(a)
                 && (why == Some(LIFT_RETURN) || !self.probe_out(*a))
                 && (why != Some(RESTARTED) || self.held_below(*a).is_none())
         };
@@ -8475,8 +8580,7 @@ impl Engine {
             let Some(l) = self.left.remove(&a) else {
                 continue;
             };
-            let n = self.left.len() as u64;
-            crate::stalled::LEFT.store(n, std::sync::atomic::Ordering::Relaxed);
+            self.count_left();
             if tr.handle(a).is_none() {
                 continue;
             }
@@ -8498,11 +8602,11 @@ impl Engine {
     /// load down and its old walk is refused. Let through here, that walk would take the load out of the restart's
     /// hands, to be worked out wherever it ends, beside other crews' or again where it ended the world before.
     fn restart_holds(&self, a: Id) -> Option<String> {
-        if let Some(left) = self.left.get(&a) {
-            let next = if left.asked {
-                "only another build of the world tries again"
-            } else {
-                "carry:set-down tries once more"
+        if let Some(left) = self.left.get(&a).filter(|_| self.left_out(&a)) {
+            let next = match left.tried {
+                Tried::No => "carry:set-down tries once more",
+                Tried::Ended => "only another build of the world tries again",
+                _ => "it is tried again beside the clock when its last holder leaves, or by another build of the world",
             };
             return Some(format!(
                 "it was not set down after a restart, as that took too long, and is left held: {next}"
@@ -8523,7 +8627,7 @@ impl Engine {
 
     /// #9464: whether crew `a`'s load is held whatever its crew asks, until another build starts the world.
     pub(crate) fn held_for_good(&self, a: Id) -> bool {
-        self.left.get(&a).is_some_and(|l| l.asked)
+        self.left.get(&a).is_some_and(|l| l.tried.for_good())
     }
 
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
@@ -8695,6 +8799,10 @@ impl Engine {
         } else {
             self.kept_turn(tree.get_or_insert_with(|| live.frozen()), now)
         };
+        // Found quick, one is owed from the next tick on: that is on the disk first.
+        if !self.left.is_empty() {
+            self.trials(tree.get_or_insert_with(|| live.frozen()), now);
+        }
         let mut judged = turn;
         if let Some(a) = turn {
             self.kept_last = Some(a);
@@ -12586,9 +12694,11 @@ impl Engine {
 
     /// Whether any crew's landing is being judged off the clock (#7408): the world is not still meanwhile, so its
     /// answer is read before it sleeps.
-    /// #9464: nor while a restart still owes a load its first try.
+    /// #9464: nor while a restart still owes a load its first try, or one is tried beside the clock.
     pub fn landing_judged(&self) -> bool {
-        self.restart_owes() || self.carries.keys().any(|a| self.probe_out(*a))
+        self.restart_owes()
+            || self.carries.keys().any(|a| self.probe_out(*a))
+            || self.trials.values().any(crate::stalled::Trial::out)
     }
 
     /// Whether crew `activity`'s landing was last refused by its guard (#7408), however long ago: a last member's leave

@@ -4,6 +4,9 @@
 //! beside the log ([`FILE`]), and the next start reads it: the same build leaves that load held, which it writes on
 //! the crew's node ([`Left`]), so from then on the log alone says it. A note of another build, of a load that is no
 //! longer held, or one that does not read changes nothing: it is said once and removed. No other end writes one.
+//!
+//! A load whose crew's ask ended the world again is never worked out on the clock unseen: once its last holder asks to
+//! leave, the same work is done on a copy beside the clock ([`Trial`]), and the clock does it only if that was quick.
 
 use crate::measures::steady_us;
 use replica::encode::{Name, Value, from_hex, to_hex};
@@ -11,8 +14,10 @@ use replica::ids::{Id, Scope};
 use replica::rules::json;
 use replica::tree::Tree;
 use replica::world_model::show;
+use sim::activity::carry::{Carry, Fixed};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// The note's file, in the world's folder.
@@ -200,18 +205,133 @@ pub fn remove(dir: &Path) {
 
 /// What the note this start found said, for `health.json`.
 static BEFORE: OnceLock<String> = OnceLock::new();
-/// How many loads this world leaves held.
+/// How many loads this world leaves held, and how many of them whatever their crews ask ([`Tried::for_good`]).
 pub static LEFT: AtomicU64 = AtomicU64::new(0);
+pub static FOR_GOOD: AtomicU64 = AtomicU64::new(0);
 
-/// `,"left_held":{"loads":n,"ended_before":{...}}`; nothing where there is neither.
+/// `,"left_held":{"loads":n,"for_good":n,"ended_before":{...}}`; nothing where there is neither.
 pub(crate) fn json(o: &mut String) {
     let (n, before) = (LEFT.load(Ordering::Relaxed), BEFORE.get());
     if n > 0 || before.is_some() {
-        o.push_str(&format!(",\"left_held\":{{\"loads\":{n}"));
+        let good = FOR_GOOD.load(Ordering::Relaxed);
+        o.push_str(&format!(
+            ",\"left_held\":{{\"loads\":{n},\"for_good\":{good}"
+        ));
         if let Some(b) = before {
             o.push_str(&format!(",\"ended_before\":{b}"));
         }
         o.push('}');
+    }
+}
+
+/// How far this build has got with a load it left held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tried {
+    /// Left out by a start: its crew's ask or leave has it tried once more.
+    No,
+    /// A run ended itself so again as the crew asked or left: tried beside the clock only.
+    Asked,
+    /// Seen to be quick beside the clock ([`Trial`]): the clock sets it down.
+    Fits,
+    /// A run ended itself even so: tried by another build only.
+    Ended,
+}
+
+impl Tried {
+    /// At the next start of the same build, `told` by a new note that the run before ended itself on this load.
+    pub fn at_start(self, told: bool) -> Tried {
+        match (self, told) {
+            (Tried::No, true) | (Tried::Fits, false) => Tried::Asked,
+            (Tried::Fits, true) => Tried::Ended,
+            (t, _) => t,
+        }
+    }
+
+    /// Held whatever its crew asks.
+    pub fn for_good(self) -> bool {
+        matches!(self, Tried::Asked | Tried::Ended)
+    }
+
+    fn of(n: u64) -> Option<Tried> {
+        [Tried::No, Tried::Asked, Tried::Fits, Tried::Ended]
+            .into_iter()
+            .find(|t| *t as u64 == n)
+    }
+}
+
+/// The longest a set-down may take beside the clock for the clock to take it on, µs: a fifteenth of the watchdog's
+/// limit, as the clock works some of it out more than once.
+pub const QUICK: u64 = 1_000_000;
+/// How long after one trial of a load the next begins, µs of world time.
+pub const TRIAL_EVERY: i64 = 60_000_000;
+
+/// A set-down worked out on a copy of the world, on a thread of its own: how long it takes, and nothing else. The
+/// landing itself is judged as every one is, once the clock takes it on.
+pub struct Trial {
+    /// None once it is back.
+    back: Option<Mutex<Receiver<u64>>>,
+    /// When the next may begin.
+    pub again: i64,
+}
+
+impl Trial {
+    /// Begins one of `carry`'s break-off at `now`, `here` where its crew's node was found.
+    pub fn begin(
+        mut carry: Carry,
+        mut tree: Tree,
+        here: Option<super::engine::Here>,
+        now: i64,
+        transfer: Id,
+    ) -> Trial {
+        let (tx, rx) = channel();
+        let on = std::thread::Builder::new()
+            .name("set-down-trial".into())
+            .spawn(move || {
+                // The clock keeps the ground's boxes between readings, so the first here is not counted.
+                let _ = Fixed::of(&tree, carry.ground);
+                let from = steady_us();
+                #[cfg(debug_assertions)]
+                test_slow(carry.board);
+                if let Ok(fixed) = Fixed::of(&tree, carry.ground) {
+                    let _ = carry.release_borne(&fixed, here);
+                    // Every place beside, none taken: the most that search can cost.
+                    let nobody = |_: &_| std::collections::BTreeSet::new();
+                    let _ = carry.clear_asides(here, &fixed, nobody, |_, _| false, 1);
+                }
+                let ground = carry.ground;
+                if let Ok(Some((_, end))) =
+                    carry.release(&tree, now, ground, here, "souls:world-restarted")
+                {
+                    let _ = carry.lower(&mut tree, end, || Ok(transfer));
+                }
+                let _ = tx.send(steady_us().saturating_sub(from));
+            });
+        Trial {
+            back: on.is_ok().then(|| Mutex::new(rx)),
+            again: now.saturating_add(TRIAL_EVERY),
+        }
+    }
+
+    /// Whether it is still at work.
+    pub fn out(&self) -> bool {
+        self.back.is_some()
+    }
+
+    /// Whether the set-down was quick, once, when it is back.
+    pub fn answer(&mut self) -> Option<bool> {
+        let got = self
+            .back
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .try_recv();
+        let quick = match got {
+            Ok(took) => took <= QUICK,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => false,
+        };
+        self.back = None;
+        Some(quick)
     }
 }
 
@@ -221,8 +341,7 @@ pub struct Left {
     /// The load; none once it is out of the crew's slot.
     pub load: Option<Id>,
     pub build: String,
-    /// A run ended itself so again when the crew asked or left: held whatever they ask, until another build.
-    pub asked: bool,
+    pub tried: Tried,
     /// The note that said so.
     pub at: u64,
 }
@@ -235,7 +354,7 @@ impl Left {
                 load.to_value(),
                 Value::Text(Name::new(TOO_LONG_NAME).expect("a name")),
                 Value::Bytes(self.build.as_bytes().to_vec()),
-                Value::Uint(u64::from(self.asked)),
+                Value::Uint(self.tried as u64),
                 at,
             ],
             None => vec![at],
@@ -262,19 +381,19 @@ impl Left {
             [Value::Uint(at)] => Some(Left {
                 load: None,
                 build: String::new(),
-                asked: false,
+                tried: Tried::No,
                 at: *at,
             }),
             [
                 load,
                 Value::Text(_),
                 Value::Bytes(build),
-                Value::Uint(asked),
+                Value::Uint(tried),
                 Value::Uint(at),
             ] => Some(Left {
                 load: Some(replica::effects::read_id(load).ok()?),
                 build: String::from_utf8(build.clone()).ok()?,
-                asked: *asked == 1,
+                tried: Tried::of(*tried)?,
                 at: *at,
             }),
             _ => None,
@@ -288,6 +407,24 @@ mod tests {
 
     fn id(n: u64) -> Id {
         Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    #[test]
+    fn i9464_what_was_tried_reads_back_and_a_quick_one_that_ends_a_run_is_the_last() {
+        use Tried::*;
+        for tried in [No, Asked, Fits, Ended] {
+            let left = Left {
+                load: Some(id(2)),
+                build: "b".into(),
+                tried,
+                at: 5,
+            };
+            assert_eq!(Left::read(&left.to_value()), Some(left));
+        }
+        let told = [No, Asked, Fits, Ended].map(|t| t.at_start(true));
+        assert_eq!(told, [Asked, Asked, Ended, Ended]);
+        let untold = [No, Asked, Fits, Ended].map(|t| t.at_start(false));
+        assert_eq!(untold, [No, Asked, Asked, Ended]);
     }
 
     #[test]

@@ -1312,8 +1312,9 @@ pub struct Config {
     pub build: String,
     /// #9464: what the start's note says the run before ended itself on.
     pub note: Option<crate::stalled::Note>,
-    /// #9464: a replay's loads left held at its start: the recorder's `Edit` inputs of the crews' nodes. `None` live.
-    pub left_held: Option<BTreeMap<Id, crate::stalled::Left>>,
+    /// #9464: a replay's word of the loads left held, by tick: the recorder's `Edit` inputs of the crews' nodes.
+    /// `None` live.
+    pub left_held: Option<BTreeMap<u64, BTreeMap<Id, crate::stalled::Left>>>,
     /// #9464: what the clock is working on, which the watchdog reads.
     pub work: Arc<crate::stalled::Work>,
     /// The most bytes of waiting ticks one batch takes to the disk ([`BATCH_BYTES`]; a test sets fewer).
@@ -2236,6 +2237,8 @@ struct Clock {
     newest_due: Option<Micros>,
     /// A replay's late ticks ([`Config::late`]), until each is run.
     late_at: BTreeMap<i64, Micros>,
+    /// #9464: a replay's [`Config::left_held`].
+    left_at: Option<BTreeMap<u64, BTreeMap<Id, crate::stalled::Left>>>,
     /// Whether this tick's `Late` input is recorded already: one a tick, at the first act counted from past its start.
     late_said: bool,
     auditor: Auditor,
@@ -11012,8 +11015,12 @@ impl Clock {
         self.tick = n;
         // #8614: a replay's tick that ran late live counts its acts' open time from where the live run did.
         self.late_said = false;
-        if let Some(e) = &self.engine {
+        if let Some(e) = self.engine.as_mut() {
             e.work.tick();
+            if let Some(left) = self.left_at.as_mut() {
+                let n = u64::try_from(n).unwrap_or(0);
+                e.replay_left(left.remove(&n).unwrap_or_default());
+            }
         }
         if let Some(due) = self.late_at.remove(&n) {
             self.newest_due = Some(due);
@@ -11279,7 +11286,8 @@ impl Clock {
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
-        // #9464: the loads this start left held, so a replay holds them with neither the note nor this build.
+        // #9464: the loads this start left held and those seen since to be quick to set down, so a replay does the same
+        // at the same ticks with neither the note, this build nor a trial.
         for (crew, left) in self.engine.iter_mut().flat_map(|e| e.left_now.drain(..)) {
             self.inputs.push(Input::Edit {
                 by: crew,
@@ -12855,7 +12863,7 @@ pub fn start<S: Storage + 'static>(
     let tick = cfg.tick;
     let planner_wait = cfg.planner_wait;
     let (build, note) = (std::mem::take(&mut cfg.build), cfg.note.take());
-    let (left_held, work) = (cfg.left_held.take(), cfg.work.clone());
+    let (left_at, work) = (cfg.left_held.take(), cfg.work.clone());
     let late_at: BTreeMap<i64, Micros> = std::mem::take(&mut cfg.late)
         .into_iter()
         .map(|(tick, due)| {
@@ -13275,7 +13283,7 @@ pub fn start<S: Storage + 'static>(
                     // 0.135 A2: crews seat parts by the joined-part rule of the world's entries.
                     .with_structure(&engine_entries)
                     .with_judges(judges)
-                    .with_note(build, note, left_held, work)
+                    .with_note(build, note, None, work)
             }),
         engine_acts: Vec::new(),
         engine_done: Vec::new(),
@@ -13302,6 +13310,7 @@ pub fn start<S: Storage + 'static>(
         edits_out: 0,
         newest_due: None,
         late_at,
+        left_at,
         late_said: false,
         auditor: Auditor::new(),
         tally: Tally::default(),

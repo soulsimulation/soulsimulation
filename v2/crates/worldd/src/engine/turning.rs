@@ -2859,11 +2859,16 @@ pub(crate) mod support_tests {
         // Its turn came, and its landing is judged off the clock, or found no room.
         e.owed.clear();
         refused(walk(&e, &tree), "once it can rest there");
-        for (asked, next) in [(false, "carry:set-down tries"), (true, "another build")] {
+        use crate::stalled::Tried;
+        for (tried, next) in [
+            (Tried::No, "carry:set-down tries"),
+            (Tried::Asked, "when its last holder leaves"),
+            (Tried::Ended, "only another build"),
+        ] {
             let left = crate::stalled::Left {
                 load: Some(load),
                 build: "b".into(),
-                asked,
+                tried,
                 at: 1,
             };
             e.left.insert(key, left);
@@ -2916,7 +2921,7 @@ pub(crate) mod support_tests {
         let left = crate::stalled::Left {
             load: None,
             build: String::new(),
-            asked: false,
+            tried: crate::stalled::Tried::No,
             at: 1,
         };
         e.left.insert(lower, left);

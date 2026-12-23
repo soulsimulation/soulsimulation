@@ -194,10 +194,10 @@ pub const F_SET_DOWN: u64 = 151;
 /// which keeps no carry, sets a load still held down on that floor. Only on the node, so it survives a restart. 164:
 /// the next free after [`F_HELD`] (163).
 pub const F_FLOOR: u64 = 164;
-/// A crew's load a start leaves held (#9464), a field of its activity node: `[load id, why, build, asked, at]` while it
+/// A crew's load a start leaves held (#9464), a field of its activity node: `[load id, why, build, tried, at]` while it
 /// is: an earlier start of the same `build` ended itself while it worked out where to set that load down (its tick
-/// passed the watchdog's limit), told by the note of unix ms `at`; `asked` is 1 once one ended so again when the crew
-/// asked or left. `[at]` once the load is out of the crew's slot, so the same note is never taken twice. Only on the
+/// passed the watchdog's limit), told by the note of unix ms `at`; `tried` is 1 once one ended so again when the crew
+/// asked or left, 2 once the work was seen to be quick beside the clock, 3 once one ended so even then. `[at]` once the load is out of the crew's slot, so the same note is never taken twice. Only on the
 /// node, so a restart reads it with no note, and it goes with its crew. 166: the next free after worldd's 165.
 pub const F_LEFT_HELD: u64 = 166;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
