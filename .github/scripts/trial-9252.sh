@@ -98,6 +98,19 @@ if [[ $1 == lost ]]; then
     done
   done
 fi
+if [[ $1 == m8875 ]]; then
+  for v in 1 8; do
+    export L2V=$v
+    t -p sim --test stair_meeting -- --ignored --nocapture 2>&1 | sed 's/^\.*//' >"out/meet-$v.txt"
+    echo "== form $v meetings"; grep -a "^CLOSE\|test result\|panicked" "out/meet-$v.txt"
+    grep -a "^MEET" "out/meet-$v.txt" | awk '{split($0,a,"nearest="); split(a[2],b," "); split($0,c,"inside="); split(c[2],d," "); t[$3]++; if (d[1]+0>0) {n[$3]++; if (!($3 in m)||b[1]+0<m[$3]) m[$3]=b[1]+0}; if ($0 !~ /both=\[true, true\]/) s[$3]++} END {for (k in t) print k, t[k], "meetings, close", n[k]+0, "nearest of them", m[k]+0, "not both arrive", s[k]+0}'
+    t -p sim --test spiral_landing -- --ignored --nocapture 2>&1 | sed 's/^\.*//' >"out/land-$v.txt"
+    echo "== form $v landings"; grep -a "^CLOSE [0-9]\|test result\|panicked" "out/land-$v.txt"
+  done
+  export L2FROM=1 L2N=100
+  t -p sim --test turns trial_more_seeds -- --ignored --nocapture 2>&1 | grep -a "SEED" | sort -k2n >out/more-8.txt
+  echo "form 8 seeds 1-100: $(awk '/SEED/{a+=$(NF-1);e+=$NF;n++}END{print a, "of", 100*n, "arrive,", e, "by the ends"}' out/more-8.txt)"
+fi
 if [[ $1 == vseeds ]]; then
   export L2FROM=1 L2N=100
   for v in 2 3 4 5; do

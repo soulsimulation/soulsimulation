@@ -176,6 +176,8 @@ pub fn count(k: usize) {
 /// How far round a body at rest each point of a way kept to round it lies from the last, thousandths (cosine, sine),
 /// the farthest first (#9252): 60, 45, 30 and 20 degrees.
 const ROUND: [(i64, i64); 4] = [(500, 866), (707, 707), (866, 500), (940, 342)];
+/// TRIAL #8875: ticks running a walker refuses a step an edge turns toward a body on the move.
+const TURNED: u32 = 60;
 /// The most points one way round a body takes (#9252): once round it, at 30 degrees each.
 const ROUND_MOST: u32 = 12;
 /// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
@@ -260,6 +262,8 @@ pub struct Route {
     exit: Option<Vec3>,
     /// The body its way round goes round (#9252): set with a detour beside it, and gone with it.
     round: Option<Round>,
+    /// TRIAL #8875: ticks running it refused such a step.
+    turned: u32,
     /// The bodies at rest it kept to a way round, and where each stood: each once while it stands there (#9252). After
     /// that the walk goes on as with any body in its way, so nobody goes round one for ever.
     rounded: Vec<(Id, Vec3)>,
@@ -347,6 +351,7 @@ impl Route {
             detour: None,
             exit: None,
             round: None,
+            turned: 0,
             rounded: Vec::new(),
             resting: Vec::new(),
             retry: None,
@@ -1500,6 +1505,26 @@ impl Skill for Route {
             && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride)
         {
             step = surface_step(host, p, step, self.tick, &near, clearance);
+        } else if step != [0, 0] && std::env::var("L2V").as_deref() == Ok("8") {
+            // TRIAL #8875: the step an edge would turn toward a body on the move is not taken, for [`TURNED`] ticks
+            // running at most; against one at rest, and after that, the walk is as it was.
+            let moving: Vec<Near> = near
+                .iter()
+                .filter(|n| {
+                    dist(n) <= clearance(n) + 2 * stride
+                        && !(self.resting.iter()).any(|(i, k)| *i == n.id && *k >= STANDING)
+                })
+                .copied()
+                .collect();
+            if moving.is_empty() {
+                self.turned = 0;
+            } else if self.turned < TURNED && host.step_position(walking(step), self.tick).is_some()
+            {
+                let kept =
+                    surface_step(host, p, step, self.tick, &moving, |n| clearance(n) + SLACK);
+                self.turned = if kept == step { 0 } else { self.turned + 1 };
+                step = kept;
+            }
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
