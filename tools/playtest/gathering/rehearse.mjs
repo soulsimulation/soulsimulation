@@ -7,7 +7,9 @@
 // construction, no creator edit after the world starts. A rehearsal that passes shows the steps can be done; it is not
 // a voluntary return (#8659) and its "return" is minutes later, not a real day (#8649).
 //
-//   node tools/playtest/gathering/rehearse.mjs --dir .local/<fresh folder>
+//   node tools/playtest/gathering/rehearse.mjs --dir .local/<fresh folder> [--history]
+//
+// --history: the world keeps its history (as a hosted world does), so the evening can be filmed from its folder afterwards.
 //
 // The room is the reading hall of the committed district template (`worlds/templates/eden-district.json`). The stock
 // is what that world already holds (the houses' kitchen chairs) plus two things the scenario's setup stores outside
@@ -500,7 +502,7 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   return { rows, room, observed, interrupted: interrupted?.name ?? null };
 }
 
-export async function rehearse({ directory, log = (l) => console.error(`gathering: ${l}`) }) {
+export async function rehearse({ directory, history = false, log = (l) => console.error(`gathering: ${l}`) }) {
   directory = resolve(directory);
   assert(!existsSync(directory), 'use a fresh output directory');
   assert(directory.startsWith(join(REPO_ROOT, '.local') + '/'), 'outputs belong in this checkout\'s ignored .local/');
@@ -510,7 +512,7 @@ export async function rehearse({ directory, log = (l) => console.error(`gatherin
   const run = servedRun({ log });   // every client and the world end with the run, however it ends
   try {
     const facts = gatheringFacts(join(directory, 'stage'));
-    const world = await startWorld({ template: STAGE.template, facts, dir: join(directory, 'world'), signal: run.signal });
+    const world = await startWorld({ template: STAGE.template, facts, dir: join(directory, 'world'), history, signal: run.signal });
     run.onStop(() => stopWorld(world));
     log(`world up in ${(world.bootMs / 1000).toFixed(1)} s`);
     const seats = [];
@@ -536,8 +538,8 @@ export async function rehearse({ directory, log = (l) => console.error(`gatherin
 
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
-  if (!args.includes('--dir')) { console.error('usage: rehearse.mjs --dir .local/<fresh folder>'); process.exit(2); }
-  const report = await rehearse({ directory: args[args.indexOf('--dir') + 1] });
+  if (!args.includes('--dir')) { console.error('usage: rehearse.mjs --dir .local/<fresh folder> [--history]'); process.exit(2); }
+  const report = await rehearse({ directory: args[args.indexOf('--dir') + 1], history: args.includes('--history') });
   const { steps, failed: count, late, copies, unjudged, byClass, first, firstDefect } = report.summary;
   console.log(JSON.stringify({ complete: report.complete, steps, failed: count, late: late.length, copies, unjudged, byClass, first, firstDefect }));
   process.exit(0);
