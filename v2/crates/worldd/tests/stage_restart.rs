@@ -495,12 +495,7 @@ fn born(dir: &Path, n: u64, lineage: Scope) -> (Client, Id) {
 }
 
 /// [`born`], in a world on `clock` when there is one.
-fn born_on(
-    dir: &Path,
-    n: u64,
-    lineage: Scope,
-    clock: Option<&Arc<Mutex<Clock>>>,
-) -> (Client, Id) {
+fn born_on(dir: &Path, n: u64, lineage: Scope, clock: Option<&Arc<Mutex<Clock>>>) -> (Client, Id) {
     let had: Vec<Id> = last_rows(dir).into_keys().collect();
     let mut s = connect(dir, n, 0, lineage);
     s.5 = clock.cloned();
@@ -775,10 +770,11 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     const S: i64 = 1_000_000;
     const RIDES: [&str; 2] = ["carousel", "cable_car"];
     // The rides' seats' runs, once the world served in `dir` has written them.
-    let runs_in = |dir: &Path, things: &BTreeMap<String, Id>| -> BTreeMap<&str, BTreeMap<u64, Table>> {
+    type Runs = BTreeMap<&'static str, BTreeMap<u64, Table>>;
+    let runs_in = |dir: &Path, things: &BTreeMap<String, Id>| -> Runs {
         let from = answers::now();
         loop {
-            let got: BTreeMap<&str, BTreeMap<u64, Table>> = RIDES
+            let got: Runs = RIDES
                 .iter()
                 .filter_map(|r| match last_set(dir, things[*r], F_SEAT_COURSES) {
                     Some(Value::Map(m)) => Some((
@@ -846,8 +842,8 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     drop(served);
     let (served, clock) = serve_clocked(&dir);
     let now = || clock.lock().unwrap().at();
-    let [mut carousel, mut cable] = [(1, "carousel", "bowl"), (2, "cable_car", "bowl_2")].map(
-        |(n, name, held)| {
+    let [mut carousel, mut cable] =
+        [(1, "carousel", "bowl"), (2, "cable_car", "bowl_2")].map(|(n, name, held)| {
             let (mut soul, body) = born_on(&dir, n, lineage, Some(&clock));
             let (ride, bowl) = (things[name], things[held]);
             soul.act("eden:pick_up", Some(body), item(bowl))
@@ -855,8 +851,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             soul.act("eden:board", Some(ride), BTreeMap::new())
                 .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
             (soul, body, name, ride, bowl)
-        },
-    );
+        });
     // Runs the world tick by tick until `when` holds of its time.
     let until = |what: &str, when: &dyn Fn(i64) -> bool| {
         let from = now();
@@ -923,11 +918,12 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     // a rider stood there is not on it.
     let landed = |name: &str, ride: Id, bowl: Id, run: &Table, station: usize, stand: [i64; 2]| {
         let mut faults = Vec::new();
+        let rode = last_put(&dir, bowl);
         let from = now();
         let (put, at) = loop {
             let put = last_put(&dir, bowl);
-            // Off the ride, not "elsewhere than at the first look": it may be down already.
-            if put.is_some_and(|(on, _)| on != ride) {
+            // Off the ride at the first look too: a set-down that was not refused put it down already.
+            if put != rode || put.is_some_and(|(on, _)| on != ride) {
                 break (put, now());
             }
             if now() - from > 150 * S {
@@ -945,7 +941,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             ));
         }
         match put {
-            Some((_, p)) => {
+            Some((on, p)) if on != ride => {
                 let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
                 let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
                 if !(250..=2_000).contains(&far) {
@@ -954,7 +950,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
                     ));
                 }
             }
-            None => unreachable!("put down"),
+            other => faults.push(format!("{name}: bowl at {other:?}, not on the floor")),
         }
         faults
     };
