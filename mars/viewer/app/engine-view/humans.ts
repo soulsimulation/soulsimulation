@@ -297,7 +297,7 @@ type View = {
   gait?: GaitChoice;
   /** todo (leisure): the dock bicycle under a cycling body, metres ridden (turns the cranks), when it last cycled (s). */
   bike?: THREE.Group; ridden?: number; bikeAt?: number;
-  /** `arm`: whose palm it was put at, if it is in one hand. */
+  /** `arm`: whose palm it was put at, if it is in one hand (what lies across both goes with neither). */
   prop?: { kind: PropKind; obj: THREE.Object3D; arm?: Arm };
   /** Soul Actions entry 38: the poster in the hands while it goes up or comes down (sheet on the wall, roll between the palms). */
   sheet?: { key: string; group: THREE.Group; flat: THREE.Mesh; roll: THREE.Mesh; tapes: THREE.Mesh[] };
@@ -2121,7 +2121,7 @@ export class HumanViews {
       // placeProp wrote a world matrix: express it in the holder's frame (the prop is the holder's child)
       v.prop.obj.matrix.premultiply(_inv.copy(h.matrixWorld).invert());
       const at = V().setFromMatrixPosition(v.prop.obj.matrix);
-      v.prop.arm = v.arms.find((a) => h.worldToLocal(palm(a, V())).distanceTo(at) < 1e-3);
+      v.prop.arm = !namedHand && spansHands(wantProp, [L, R]) ? undefined : v.arms.find((a) => h.worldToLocal(palm(a, V())).distanceTo(at) < 1e-3);
     };
     putProp?.();
     heldSheet(v, h, tSec);
