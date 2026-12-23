@@ -312,6 +312,8 @@ pub struct Basis {
     reach: Arc<BTreeMap<Id, [i64; 4]>>,
     /// Where each building's links stand on the open ground ([`ground_ends`]): the tops there place their ends.
     ends: Arc<BTreeMap<Id, [i64; 4]>>,
+    /// Where each building's loose steps may land on another's floor ([`loose_steps`]); none for one without any.
+    steps: Arc<BTreeMap<Id, Vec<[i64; 4]>>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
     /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
@@ -351,6 +353,7 @@ impl Basis {
             && Arc::ptr_eq(&self.known, &other.known)
             && Arc::ptr_eq(&self.reach, &other.reach)
             && Arc::ptr_eq(&self.ends, &other.ends)
+            && Arc::ptr_eq(&self.steps, &other.steps)
             && Arc::ptr_eq(&self.joined, &other.joined)
             && self.classes.len() == other.classes.len()
             && self
@@ -476,6 +479,48 @@ fn reach(b: &Building) -> Option<[i64; 4]> {
             r[3] + JOIN_REACH,
         ]
     })
+}
+
+/// Where building `b`'s loose steps ([`Building::loose`]) may land on another building's floor: a box each (x and z on
+/// the open ground, µm), of the step's end on its floor or its flight's top, grown by [`JOIN_REACH`] as [`reach`] is. A
+/// step lands on no building whose [`reach`] is apart from its box, both grown for a wide body, so an edit reads only
+/// the buildings that a step of theirs, or one onto them, may join (#8366).
+///
+/// What is kept holds for a building the edit does not read. It is loose by its own floors and solids, which the edit
+/// did not change, and by the open ground:
+/// - an outline step by its own meets there and the pieces under them, and whoever holds a link whose meets or their
+///   pieces changed is read again (`Town::recut`);
+/// - a flight by where its foot finds the ground, which moves its line past its own solids. That building is read again
+///   only for a link with an end there, so for one whose link ends nowhere and is not loose the whole reach is kept:
+///   it is read whenever it is near, as it always was.
+fn loose_steps(b: &Building) -> Vec<[i64; 4]> {
+    let mut out: Vec<[i64; 4]> = b
+        .loose
+        .iter()
+        .map(|s| {
+            let at = match &s.stair {
+                Some(t) => [t.top; 2],
+                None => [s.end.a, s.end.b],
+            };
+            let [Ok(p), Ok(q)] = at.map(|p| b.place.point(p)) else {
+                // Not placed: it may land anywhere.
+                return [i64::MIN / 4, i64::MIN / 4, i64::MAX / 4, i64::MAX / 4];
+            };
+            [
+                p.x.min(q.x) - JOIN_REACH,
+                p.z.min(q.z) - JOIN_REACH,
+                p.x.max(q.x) + JOIN_REACH,
+                p.z.max(q.z) + JOIN_REACH,
+            ]
+        })
+        .collect();
+    let dropped = |l: &crate::links::Link| {
+        l.ends.iter().all(Option::is_none) && !b.loose.iter().any(|s| s.link == l.id)
+    };
+    if b.links.iter().any(dropped) {
+        out.extend(reach(b));
+    }
+    out
 }
 
 /// The building whose floor's outline step is `link` (its id is derived from the floor and the edge,
@@ -1810,6 +1855,7 @@ impl Town {
                 let mut known = (*basis.known).clone();
                 let mut reaches = (*basis.reach).clone();
                 let mut ends = (*basis.ends).clone();
+                let mut steps = (*basis.steps).clone();
                 for (building, surfaces) in buildings {
                     // Removed floors are absent from the canonical tree; stale immutable sources cannot be selected.
                     floors.retain(|id, _| base.handle(*id).is_some());
@@ -1820,6 +1866,7 @@ impl Town {
                         known.remove(&building.thing);
                         reaches.remove(&building.thing);
                         ends.remove(&building.thing);
+                        steps.remove(&building.thing);
                     } else if building.thing != ground {
                         known.insert(building.thing, own_links(building));
                         match reach(building) {
@@ -1830,6 +1877,10 @@ impl Town {
                             Some(r) => ends.insert(building.thing, r),
                             None => ends.remove(&building.thing),
                         };
+                        match loose_steps(building) {
+                            s if s.is_empty() => steps.remove(&building.thing),
+                            s => steps.insert(building.thing, s),
+                        };
                     }
                 }
                 after.layout = Arc::new(layout);
@@ -1838,6 +1889,7 @@ impl Town {
                 after.known = Arc::new(known);
                 after.reach = Arc::new(reaches);
                 after.ends = Arc::new(ends);
+                after.steps = Arc::new(steps);
             }
             Ok((fresh, after, why))
         };
@@ -2278,7 +2330,10 @@ impl Town {
                 .map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
                 .collect()
         };
-        // The buildings within reach of each one of the group, read, and the order a whole build reads buildings in.
+        let wider = |b: [i64; 4]| [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+        // The buildings within reach of each one of the group that a step may join to it, read (#8366: one that no
+        // step can join to it says nothing about their steps, so it is not read), and the order a whole build reads
+        // buildings in.
         let mut others: BTreeMap<Id, Building> = BTreeMap::new();
         let mut close_of: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
         let order = tree_order(after, gh);
@@ -2292,9 +2347,27 @@ impl Town {
                 .filter(|(o, r)| **o != m && mine.iter().any(|b| overlap(*b, **r)))
                 .map(|(o, _)| *o)
                 .collect();
-            for &o in &close {
-                if !group.contains_key(&o) && !others.contains_key(&o) {
-                    others.insert(o, read(o)?);
+            // The steps that may join it and a building within its reach: its own as it is read now, and each of
+            // theirs that may land on it. A step lands on the first building it meets in a whole build's order, so
+            // every building one of these may land on is read, with those that hold them.
+            let own = group.get(&m).and_then(Option::as_ref).map(loose_steps);
+            let mut landing: Vec<[i64; 4]> =
+                own.unwrap_or_default().into_iter().map(wider).collect();
+            let mut needed: BTreeSet<Id> = BTreeSet::new();
+            for o in close.iter().filter(|o| !group.contains_key(o)) {
+                for s in basis.steps.get(o).into_iter().flatten().copied().map(wider) {
+                    if mine.iter().any(|b| overlap(*b, s)) {
+                        needed.insert(*o);
+                        landing.push(s);
+                    }
+                }
+            }
+            needed.extend(close.iter().filter(|o| {
+                !group.contains_key(o) && landing.iter().any(|s| overlap(*s, basis.reach[o]))
+            }));
+            for o in needed {
+                if let std::collections::btree_map::Entry::Vacant(e) = others.entry(o) {
+                    e.insert(read(o)?);
                 }
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
@@ -2382,7 +2455,7 @@ impl Town {
                 .iter()
                 .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
                 .collect();
-            let i = ids.iter().position(|id| *id == m)?;
+            let i = bs.iter().position(|b| b.thing == m)?;
             for l in steps_from(&bs, i) {
                 joined.extend(step_owners(&bs, i, &l));
                 joins.push((m, l));
@@ -2986,6 +3059,12 @@ impl Town {
             .filter(|b| b.thing != ground)
             .filter_map(|b| Some((b.thing, ground_ends(b, ground, size.radius_mm())?)))
             .collect();
+        let steps = buildings
+            .iter()
+            .filter(|b| b.thing != ground)
+            .map(|b| (b.thing, loose_steps(b)))
+            .filter(|(_, s)| !s.is_empty())
+            .collect();
         let basis = Basis {
             layout: Arc::new(SurfaceLayout {
                 count: surfaces[&ground].pieces().len() as u32,
@@ -3014,6 +3093,7 @@ impl Town {
             known: Arc::new(known),
             reach: Arc::new(reach),
             ends: Arc::new(ends),
+            steps: Arc::new(steps),
             joined: Arc::new(joined),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))

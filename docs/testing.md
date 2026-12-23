@@ -522,12 +522,29 @@ tool refuses to run outside CI, because it installs a real OS job. Restart and l
 gh workflow run away-native.yml --ref main -f idle_minutes=60
 ```
 
+## Memory over hours (#8107)
+
+`node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
+that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
+restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use, proportional set size
+with swapped pages for the others. The table gives each process at minute 20 and at the end, and its slope: the
+least-squares line of the 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs
+<folder>` makes the table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
+file has the machine's load beside every reading.
+
+`--snapshots <minute>,<minute>` keeps heap snapshots, and `heap.mjs <snapshot>` names their largest holders. A run that is
+judged takes none: a Node process is two to three times its size from its first snapshot on.
+
+`client.mjs` measures one real Soul client, one after another for each client source named, idle or with `--busy <n>`
+scripted Souls around it.
+
 ## The page with many Souls (#8116)
 
 `node tools/bench/capacity/page/page.mjs` measures the world's page in a real browser with 12, 50, 200 and 500 Souls
 walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
-laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director,
-and writes frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
+laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director
+(`--cameras free,follow` adds one Soul's own link), and writes when the loading card lifts, how long bodies stand as
+plain figures after it, frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
 profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
 
 The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
