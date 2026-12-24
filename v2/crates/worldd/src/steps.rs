@@ -958,6 +958,13 @@ pub(super) fn led_seen(
     }
 }
 
+/// Whether a leader `off` from where it leads its crew's part is counted as on its way there: its walk goes, or waits to
+/// be tried again (`walks`), or it ended where a member counts as on its place and the part does not (#9142): its walk is
+/// sent again and ends there again, for as long as nobody counts.
+fn led_on(off: i64, walks: bool) -> bool {
+    off > skills::route::AT_SPOT && (walks || off <= crate::bodies::ON_PLACE)
+}
+
 /// What a led walk that has come no nearer since `since` is owed `now` (#9201).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Stalled {
@@ -980,6 +987,20 @@ pub(super) fn led_stalled(since: Micros, now: Micros) -> Stalled {
 #[cfg(test)]
 mod led_tests {
     use super::*;
+
+    #[test]
+    fn i9142_a_leader_whose_walk_ends_beside_its_point_is_counted() {
+        for (off, walks, counted) in [
+            (0, true, false),
+            (50_000, true, false),
+            (99_000, false, true),
+            (250_000, false, true),
+            (250_001, false, false),
+            (3_000_000, true, true),
+        ] {
+            assert_eq!(led_on(off, walks), counted, "{off}, {walks}");
+        }
+    }
 
     /// #9201: a leader that shuffles within 100 mm for half a minute is said at 10 s and given up at 30 s; one that
     /// comes 100 mm nearer, or is sent to another goal, starts the count again.
@@ -8253,10 +8274,9 @@ impl Engine {
                 .get(&crew)
                 .is_some_and(|l| led_stalled(l.2, now) > Stalled::Going);
             match led_goal.filter(|g| {
-                apart(front, *g) > skills::route::AT_SPOT
-                    && (said
-                        || walking.contains(&(crew, m.body))
-                        || b.retrying_place(crew, m.body, *g))
+                let walks =
+                    walking.contains(&(crew, m.body)) || b.retrying_place(crew, m.body, *g);
+                led_on(apart(front, *g), walks || said)
             }) {
                 Some(goal) => {
                     let seen = led_seen(
