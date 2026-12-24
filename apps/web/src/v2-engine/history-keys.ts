@@ -32,13 +32,14 @@ export function dayIndexOf(m: Map<number, unknown>): DayIndex {
 
 /** V4's walk, the worker's seek: the last bundle that starts at or before `at`, back over days with no bundle before it
  *  or no index at all to the newest day that has one, and where the bundle after it starts (`later`: on over the days
- *  after, to now's, null when none is written yet). `thinned`: bundles between the two may be gone. The archiver writes a day's index with its first bundle and the next
+ *  after, to now's, null when none is written yet). The archiver writes a day's index with its first bundle and the next
  *  day's, empty, ahead of it (v2/docs/archive.md), so the day after a day with a bundle has one from its first minute;
  *  a day after a still day has none until its first bundle, and the walk asks for it and goes on past it. Bounded by the
  *  world's first day (`floor`, its first moment, the page's), else a year back, never before day 0; and by now (`nowUs`,
  *  the world's time as the page has it): no day after now's is asked for. World time is the world's own, from its start
  *  (v2/docs/time.md rule 1), never the wall's: a world made through New world is in its day 0 whatever the date (only an
- *  imported world's clock reads as the wall's), so the wall's day is one its export will not reach for years. */
+ *  imported world's clock reads as the wall's), so the wall's day is one its export will not reach for years.
+ *  `thinned`: bundles between the two may be gone (#10378), so what the first shows is older than `at`. */
 export async function walk(at: number, nowUs: number, floor: number | undefined, dayIndex: (day: number) => Promise<DayIndex | null>):
   Promise<{ day: number; key: string; sha: Uint8Array; thinned: boolean; later: () => Promise<number | null> } | null> {
   const now = Math.floor(nowUs / DAY_US);
