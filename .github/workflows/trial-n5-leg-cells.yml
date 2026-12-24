@@ -21,13 +21,17 @@ jobs:
         run: cd v2 && cargo fmt -p sim && git diff -- . && git diff --quiet -- . || echo "format differs"
       - name: The comparison
         run: cd v2 && cargo test --locked -p sim --lib legs -- --nocapture
-      - name: Without the touching cell, then without the touching tile, it must fail
+      - name: Without the touching cell, the touching tile, the covers, the few tiles, it must fail
         run: |
           cd v2; f=crates/sim/src/ground/scene.rs; cp $f /tmp/scene.rs; bad=0
           sed -i 's/of(lo - 1) as usize/of(lo) as usize/' $f; ! cmp -s $f /tmp/scene.rs || bad=1
           if cargo test --locked -p sim --lib legs > /tmp/a 2>&1; then echo "cell: NOT caught"; bad=1; else grep -m2 "assertion\|panicked" -A1 /tmp/a || { tail -20 /tmp/a; bad=1; }; fi
           cp /tmp/scene.rs $f; sed -i 's/let first = (lo - 1).div_euclid(side);/let first = lo.div_euclid(side);/' $f; ! cmp -s $f /tmp/scene.rs || bad=1
           if cargo test --locked -p sim --lib legs > /tmp/b 2>&1; then echo "tile: NOT caught"; bad=1; else grep -m2 "assertion\|panicked" -A1 /tmp/b || { tail -20 /tmp/b; bad=1; }; fi
+          cp /tmp/scene.rs $f; sed -i 's/all || meets(0, b) \&\& meets(1, b)/all/' $f; ! cmp -s $f /tmp/scene.rs || bad=1
+          if cargo test --locked -p sim --lib legs > /tmp/c 2>&1; then echo "covers: NOT caught"; bad=1; else grep -m2 "assertion\|panicked" -A1 /tmp/c || { tail -20 /tmp/c; bad=1; }; fi
+          cp /tmp/scene.rs $f; sed -i 's/is_some_and(|n| n <= self.tiles.len() as i128)/is_some()/' $f; ! cmp -s $f /tmp/scene.rs || bad=1
+          if cargo test --locked -p sim --lib legs > /tmp/d 2>&1; then echo "few tiles: NOT caught"; bad=1; else grep -m2 "assertion\|panicked" -A1 /tmp/d || { tail -20 /tmp/d; bad=1; }; fi
           cp /tmp/scene.rs $f; exit $bad
       - name: Everything of sim
         run: cd v2 && cargo test --locked -p sim
