@@ -1,0 +1,48 @@
+name: trial-n23-round-13
+on:
+  push:
+    branches: [trial/n23-round-13]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BASE: 76ae5ae7fa822b50440694c4d1260bc7dd94b136
+jobs:
+  words:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 100 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          R=crates/skills/src/route.rs
+          go() { echo "ARM $1"; cargo test --locked -p worldd --test join -- --nocapture motion_history_is_bit 2>&1 | grep -a 'motion history:\|test result\|^error\|left:\|right:'; git checkout -q HEAD -- .; }
+          go mine; go "mine again"
+          git checkout -q "$BASE" -- crates; go main
+          git checkout -q "$BASE" -- $R; go "mine with main's route.rs"
+          sed -i 's/(step != want || turn != 0 || !pushers.is_empty() || self.detour.is_some())/(step != want || self.detour.is_some())/' $R; git diff --stat; go "mine without the push mend"
+          python3 - <<'P'
+          import re
+          p='crates/skills/src/route.rs'; s=open(p).read(); i=s.index('// A waiting walker\'s steps keep off middles alone'); j=s.index('A step the world refuses ends a walk',i)
+          t=s[i:j]; n=t.count('                    &near,\n                    2 * self.room + SLACK')+t.count('                                &near,\n                                2 * self.room + SLACK'); print('near', n)
+          t=t.replace('&near,\n                    2 * self.room','&kept,\n                    2 * self.room').replace('&near,\n                                2 * self.room','&kept,\n                                2 * self.room')
+          open(p,'w').write(s[:i]+t+s[j:])
+          P
+          git diff --stat; go "mine with heads and feet in a waiting walker's steps"
