@@ -28,6 +28,7 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         weather_stays: false,
         stays,
         beside: Default::default(),
+        stopped: Vec::new(),
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
 }
@@ -119,4 +120,45 @@ fn i10401_many_that_were_left_are_counted() {
     assert!(all.words.contains(" stays (100): "), "{}", all.words);
     assert!(all.words.len() <= replica::intents::DETAIL_MOST);
     assert_eq!(all.stays.len(), STAYED_MOST);
+}
+
+/// #10422: what has no undo is said apart from what was changed since, and what was in motion is back at rest.
+#[test]
+fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
+    let (live, on) = world();
+    let [a, b] = [on[0], on[1]];
+    let open = |_: &Tree, _: Id| false;
+    let both = vec![
+        stays(a, Fact::Field(77), Why::Never),
+        stays(a, Fact::Field(31), Why::Changed(None)),
+    ];
+    let all = left(&live, &open, both);
+    println!("{}", all.words);
+    let a_is = format!("the place {}", show(a));
+    let says = format!(
+        "nothing is taken back; what was changed since stays: {a_is}'s wind up; what has no undo stays: {a_is}'s \
+         field 77; next: change by hand what should be otherwise"
+    );
+    assert_eq!(all.words, says);
+    assert_eq!(all.left, [name(CHANGED), name(NO_UNDO)]);
+    let whys: Vec<_> = all.stays.iter().map(|s| s.why.as_str()).collect();
+    assert_eq!(whys, ["no-undo", "changed"]);
+
+    let r = Reversed {
+        part: crate::undo::part_on(&live, Vec::new()).unwrap().into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: Vec::new(),
+        beside: Default::default(),
+        stopped: vec![b],
+    };
+    let entries = parse(ENTRIES).unwrap();
+    let all = said(live.tree(), &entries, &open, &r, false).expect("it says so");
+    println!("{}", all.words);
+    assert!(all.words.contains(&show(b)));
+    assert!(all.words.ends_with(" was in motion and is back at rest, where it was"));
+    assert_eq!(all.left, [name(AT_REST)]);
+    let fact = &all.stays[0];
+    let fact = (fact.thing, fact.fact.as_str(), fact.why.as_str());
+    assert_eq!(fact, (b, "place", "stopped"));
 }

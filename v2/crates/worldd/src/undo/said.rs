@@ -31,6 +31,11 @@ pub const CHANGED: &str = "souls:changed-since";
 /// And what stands beside its place, for something else stands there by now.
 pub const BESIDE: &str = "souls:put-beside";
 
+/// And what the world has no way back from.
+pub const NO_UNDO: &str = "souls:no-undo";
+/// And what was in motion when it was taken away, and is back at rest.
+pub const AT_REST: &str = "souls:at-rest";
+
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
 
@@ -39,6 +44,15 @@ pub struct Said {
     pub left: Vec<Name>,
     pub words: String,
     pub stays: Vec<Stayed>,
+}
+
+impl Said {
+    /// `more` after the words so far, as much of it as an answer holds.
+    fn adds(&mut self, more: &str) {
+        let sep = if self.words.is_empty() { "" } else { "; " };
+        let all = format!("{}{sep}{more}", self.words);
+        self.words = answer_detail(&all).unwrap_or(all);
+    }
 }
 
 fn name(n: &str) -> Name {
@@ -68,9 +82,7 @@ pub fn said(
     }
     if !r.beside.is_empty() {
         out.left.push(name(BESIDE));
-        let sep = if out.words.is_empty() { "" } else { "; " };
-        let all = format!("{}{sep}{}", out.words, beside(tree, hidden, r));
-        out.words = answer_detail(&all).unwrap_or(all);
+        out.adds(&beside(tree, hidden, r));
         let facts = r.beside.iter().take(STAYED_MOST);
         let facts = facts.map(|(thing, a)| Stayed {
             thing: *thing,
@@ -81,37 +93,63 @@ pub fn said(
         });
         out.stays = facts.collect();
     }
+    if let Some(thing) = r.stopped.first() {
+        out.left.push(name(AT_REST));
+        let more = match r.stopped.len() - 1 {
+            0 => String::new(),
+            n => format!(" (and {n} more)"),
+        };
+        let says = format!(
+            "{} was in motion and is back at rest, where it was{more}",
+            the(tree, *thing, None)
+        );
+        out.adds(&says);
+        let room = STAYED_MOST - out.stays.len();
+        out.stays.extend(r.stopped.iter().take(room).map(|thing| Stayed {
+            thing: *thing,
+            fact: name("place"),
+            field: None,
+            why: name("stopped"),
+            other: None,
+        }));
+    }
     if r.stays.is_empty() {
         return (!out.left.is_empty()).then_some(out);
     }
-    out.left.push(name(CHANGED));
-    let first = r.stays.iter().take(NAMED_MOST);
-    let first: Vec<String> = first.map(|s| words(tree, entries, hidden, s)).collect();
-    // The count comes before the names, which are cut first where they are long.
-    let many = match r.stays.len() {
-        n if n > NAMED_MOST => format!(" ({n})"),
-        _ => String::new(),
-    };
-    let rest = match (r.part.effects.is_empty(), redo) {
+    let (never, changed): (Vec<&Stays>, Vec<&Stays>) =
+        r.stays.iter().partition(|s| s.why == Why::Never);
+    let mut says = match (r.part.effects.is_empty(), redo) {
         (true, false) => "nothing is taken back",
         (false, false) => "the rest is taken back",
         (true, true) => "nothing is done again",
         (false, true) => "the rest is done again",
-    };
+    }
+    .to_owned();
+    for (what, named, all) in [
+        (CHANGED, "what was changed since stays", &changed),
+        (NO_UNDO, "what has no undo stays", &never),
+    ] {
+        if all.is_empty() {
+            continue;
+        }
+        out.left.push(name(what));
+        let first = all.iter().take(NAMED_MOST);
+        let first: Vec<String> = first.map(|s| words(tree, entries, hidden, s)).collect();
+        // The count comes before the names, which are cut first where they are long.
+        let many = match all.len() {
+            n if n > NAMED_MOST => format!(" ({n})"),
+            _ => String::new(),
+        };
+        says = format!("{says}; {named}{many}: {}", first.join("; "));
+    }
     let by_hand = |s: &Stays| !matches!(s.why, Why::Gone | Why::Nowhere);
-    let next = match r.stays.iter().any(by_hand) {
-        true => "; next: change by hand what should be otherwise",
-        false => "",
-    };
-    let sep = if out.words.is_empty() { "" } else { "; " };
-    let all = format!(
-        "{}{sep}{rest}; what was changed since stays{many}: {}{next}",
-        out.words,
-        first.join("; ")
-    );
-    out.words = answer_detail(&all).unwrap_or(all);
-    let facts = r.stays.iter().take(STAYED_MOST - out.stays.len());
-    out.stays.extend(facts.map(|s| fact(tree, hidden, s)));
+    if r.stays.iter().any(by_hand) {
+        says.push_str("; next: change by hand what should be otherwise");
+    }
+    out.adds(&says);
+    let room = STAYED_MOST - out.stays.len();
+    out.stays
+        .extend(r.stays.iter().take(room).map(|s| fact(tree, hidden, s)));
     Some(out)
 }
 
@@ -168,6 +206,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
         Why::Gone => ("gone", None),
         Why::Nowhere => ("nowhere", None),
         Why::With(what) => ("with", Some(what)),
+        Why::Never => ("no-undo", None),
     };
     Stayed {
         thing: s.thing,
@@ -208,7 +247,7 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
             }
             _ => "by the world".to_owned(),
         },
-        Why::Changed(_) => return what,
+        Why::Changed(_) | Why::Never => return what,
         Why::Holds(other) if hidden(tree, other) => "somebody put something in it".to_owned(),
         Why::Holds(other) => format!("it holds {}", the(tree, other, None)),
         Why::InUse => "things are still of it".to_owned(),

@@ -61,6 +61,8 @@ pub enum Why {
     Nowhere,
     /// It only makes sense with this, which stays.
     With(Id),
+    /// The world has no way back from it: a field's first value, where no value reads as none.
+    Never,
 }
 
 /// A fact that an undo or a redo left as it is.

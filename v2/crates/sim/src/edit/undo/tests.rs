@@ -658,7 +658,7 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
     assert_eq!(fields.get(&F_CLAIMS), Some(&Value::Array(Vec::new())));
     // The older batch behind it is not blocked.
     w.undo(&mut ok()).expect("the furnishing is undone");
-    // A field with no unset value still has no inverse.
+    // A field with no unset value has no inverse: it stays, and is named (#10422).
     let mut w = W::new(KEPT_MOST);
     let (_, cr, _, _) = w.furnish(None);
     w.edit(
@@ -669,10 +669,10 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
         }],
         None,
     );
-    assert_eq!(
-        w.undo(&mut ok()).expect_err("no inverse").name,
-        "undo.no-inverse"
-    );
+    let r = w.undo(&mut ok()).expect("no inverse");
+    assert_eq!(facts(&r), [(cr, Fact::Field(77))]);
+    assert_eq!(field(&w, cr, 77), Some(Value::Uint(1)));
+    w.undo(&mut ok()).expect("the furnishing is undone");
     // Nor a sky field's number on a thing: its unset is the world root's alone (`sky::unset_on_world`).
     let mut w = W::new(KEPT_MOST);
     let (_, cr, _, _) = w.furnish(None);
@@ -684,10 +684,8 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
         }],
         None,
     );
-    assert_eq!(
-        w.undo(&mut ok()).expect_err("no inverse on a thing").name,
-        "undo.no-inverse"
-    );
+    let r = w.undo(&mut ok()).expect("no inverse on a thing");
+    assert_eq!(facts(&r), [(cr, Fact::Field(replica::sky::F_WEATHER_UNTIL))]);
 }
 
 /// #9804: every field the engine keeps on the world's own node, a node's words and the world's words for its kinds, set
@@ -695,7 +693,7 @@ fn a4_a_batch_that_added_a_claim_list_is_undone_to_the_empty_list() {
 /// leaves out a field at its unset value; that its readers take that value as none is not asked here), the edit before it
 /// is undone too, and both are redone. Before, the first `time HH:MM` of a world, its first palette or its first title
 /// ended undo for good. Not so for the calendar's and the clock's settings and what the sky's timers write, which a world
-/// with a sky holds from its start: there the undo is refused in plain words. Nor for the two fields only the world
+/// with a sky holds from its start: there the field stays and is named (#10422). Nor for the two fields only the world
 /// writes, which no edit sets.
 #[test]
 fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time() {
@@ -742,8 +740,9 @@ fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time()
         let (at, actor) = (w.at, w.creator());
         (w.history).record(&before, &w.live, &part, None, When { at, actor });
         let set = now(&w);
-        match w.undo(&mut ok()) {
-            Ok(_) => {
+        let r = w.undo(&mut ok()).expect("undone");
+        match facts(&r)[..] {
+            [] => {
                 assert_ne!(set, blank, "field {field} counts");
                 assert_eq!(now(&w), blank, "field {field}: the root reads as before");
                 let r = w.undo(&mut ok());
@@ -752,10 +751,11 @@ fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time()
                 w.redo().expect("and the field");
                 assert_eq!(now(&w), set, "field {field} is redone");
             }
-            Err(e) => {
-                assert_eq!(e.name, "undo.no-inverse", "field {field}");
-                let says = format!("its first value of field {field}, and the world can change");
-                assert!(e.detail.contains(&says), "field {field}: {}", e.detail);
+            _ => {
+                assert_eq!(facts(&r), [(root, Fact::Field(field))]);
+                assert_eq!(r.stays[0].why, Why::Never, "field {field}");
+                assert_eq!(now(&w), set, "field {field} stays");
+                w.undo(&mut ok()).expect("the edit before it");
                 from_the_start.push(field);
             }
         }
@@ -790,7 +790,8 @@ fn first_set(node: Id, field: u64, to: Value) -> Vec<Op> {
 /// #9876: the first value of each state of a thing's kind, of its hours and of a named place's building: the edit is
 /// undone to what reads as none, a state's to its default in the kind's entry (which a thing may borrow, by field 27);
 /// the edits before it are undone too, and all are redone; and the log gives the same state on a fresh replica. A text
-/// that defaults to the kind's own words, a schedule, a field that is no state and a kind with no entry stay refused.
+/// that defaults to the kind's own words, a schedule, a field that is no state and one of a kind with no entry stay, and
+/// are named (#10422).
 #[test]
 fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
     use replica::schedule::F_HOURS;
@@ -861,18 +862,166 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
         assert_eq!(replayed, w.state(), "field {k}: the log replayed");
     }
     // What has no value that reads as none; and, with no entry for its kind, every state.
-    let refused = |entries: &J, k: u64| {
+    let stays = |entries: &J, k: u64| {
         let mut w = W::new(KEPT_MOST);
         w.history = History::of(entries);
         let (_, cr, _, _) = w.furnish(None);
         w.edit(first_set(cr, k, Value::Uint(1)), None);
-        let e = w.undo(&mut ok()).expect_err("no inverse");
-        assert_eq!(e.name, "undo.no-inverse", "field {k}");
+        let r = w.undo(&mut ok()).expect("no inverse");
+        assert_eq!(facts(&r), [(cr, Fact::Field(k))]);
+        w.undo(&mut ok()).expect("the edit before it");
     };
     for k in [35, 36, 37] {
-        refused(&entries, k);
+        stays(&entries, k);
     }
-    refused(&J::Obj(Vec::new()), 28);
+    stays(&J::Obj(Vec::new()), 28);
+}
+
+/// #10422: an edit that gave a field with no way back, moved the thing and set another: the field stays and is named by
+/// every undo of it, the rest goes back and forth, and so does the edit before it. The log replayed is the same world.
+#[test]
+fn i10422_what_has_no_undo_stays_and_is_named_and_shuts_nothing() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, made) = w.furnish(None);
+    let mut parts = vec![made.part];
+    let never = [(cr, Fact::Field(77))];
+    let old = w.hashes(&[key]);
+    parts.push(w.set(key, 9, None).part);
+    let (node, at) = (Ref::Node(cr), spot(7, None));
+    let mut ops = first_set(cr, 77, Value::Uint(1));
+    ops.extend(first_set(cr, FIELD, Value::Uint(4)));
+    ops.push(Op::Move { node, at });
+    parts.push(w.edit(ops, None).part);
+    let set = w.hashes(&[room, cr, key]);
+    let x = |w: &W| {
+        let t = w.live.tree();
+        let n = t.node(t.handle(cr).unwrap()).unwrap();
+        n.place().unwrap().position.x
+    };
+    for round in 0..2 {
+        let r = w.undo(&mut ok()).expect("undone");
+        assert_eq!(facts(&r), never, "round {round}");
+        assert_eq!(r.stays[0].why, Why::Never);
+        assert_eq!((x(&w), field(&w, cr, FIELD)), (2, Some(Value::Uint(1))));
+        assert_eq!(field(&w, cr, 77), Some(Value::Uint(1)), "it stays");
+        parts.push(r.part);
+        let r = w.undo(&mut ok()).expect("the one before");
+        assert_eq!((facts(&r), w.hashes(&[key])), (vec![], old.clone()));
+        parts.push(r.part);
+        for _ in 0..2 {
+            let r = w.redo().expect("redone");
+            assert_eq!(facts(&r), [], "round {round}");
+            parts.push(r.part);
+        }
+        assert_eq!(w.hashes(&[room, cr, key]), set);
+    }
+    let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+    let mut fresh = Replica::start(&bytes).expect("a replica");
+    for p in &parts {
+        fresh.apply(p).expect("applied");
+    }
+    let replayed = state_hash(fresh.tree()).expect("a hash");
+    assert_eq!(replayed, w.state(), "the log replayed");
+}
+
+/// #10422: the entry a thing borrows for the first time has no way back, and with it stays what the edit gave the thing
+/// by it: one word for the thing. Its place goes back.
+#[test]
+fn i10422_a_first_borrowed_entry_stays_with_what_came_by_it() {
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    let entry = Value::Text(Name::new("souls:crate").expect("a name"));
+    let mut ops = first_set(cr, F_BORROWS, entry.clone());
+    ops.extend(first_set(cr, FIELD, Value::Uint(4)));
+    let (node, at) = (Ref::Node(cr), spot(7, None));
+    ops.push(Op::Move { node, at });
+    w.edit(ops, None);
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!(facts(&r), [(cr, Fact::Field(F_BORROWS))]);
+    assert_eq!(field(&w, cr, F_BORROWS), Some(entry));
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(4)), "it goes with it");
+    assert!(!r.part.effects.is_empty(), "its place goes back");
+    assert_eq!(facts(&w.undo(&mut ok()).expect("the one before")), []);
+}
+
+/// #10422: a thing taken away while it was in motion comes back at rest where it was then, and is named so.
+#[test]
+fn i10422_a_thing_in_motion_comes_back_at_rest_where_it_was() {
+    use replica::pose::{HandOff, Owner, Track};
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, _, _) = w.furnish(None);
+    let pose = spot(9, None).pose(room);
+    let linear = Vec3::new(1_000_000, 0, 0);
+    w.foreign(
+        cr,
+        Change::Motion(HandOff {
+            node: cr,
+            at: w.at,
+            from: Owner::Track(Track::Rest),
+            to: Owner::Mover,
+            pose,
+            linear,
+            angular: Vec3::ZERO,
+        }),
+    );
+    let node = Ref::Node(cr);
+    w.edit(vec![Op::Remove { node }], None);
+    let moving = |w: &W| {
+        let t = w.live.tree();
+        let n = t.node(t.handle(cr).expect("it is back")).unwrap();
+        (n.place().unwrap().position, n.moved().is_some())
+    };
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!((facts(&r), &r.stopped), (vec![], &vec![cr]));
+    assert_eq!(moving(&w), (pose.position, false));
+    // Taken away again it was at rest: nothing to say.
+    w.redo().expect("redone");
+    let r = w.undo(&mut ok()).expect("undone again");
+    assert!(r.stopped.is_empty() && facts(&r).is_empty());
+    assert_eq!(moving(&w), (pose.position, false));
+    w.undo(&mut ok()).expect("the one before");
+}
+
+/// #10422: taking away a thing that holds as many as one edit may take, each joined to the next, is undone: what an undo
+/// writes for the links is no second count of the things.
+#[test]
+fn i10422_a_removal_as_large_as_an_edit_may_be_is_undone() {
+    const MANY: usize = 2_500;
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, _, _) = w.furnish(None);
+    let kind = kind(&w.header, "souls:key");
+    let ids: Vec<Id> = (0..2 * MANY).map(|_| w.minter.mint().unwrap()).collect();
+    let (things, links) = ids.split_at(MANY);
+    let one = |change| ChangeRec {
+        change,
+        rest: Rest::new(),
+    };
+    let made = things.iter().enumerate().map(|(k, id)| {
+        one(Change::Create {
+            node: *id,
+            kind: kind.clone(),
+            pose: spot(k as i64, None).pose(room),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        })
+    });
+    let mut bodies = vec![(room, Body::Changes(made.collect()))];
+    bodies.extend(things.iter().zip(links).map(|(id, link)| {
+        let join = Change::Link {
+            link: *link,
+            ty: Name::new("souls:near").expect("a name"),
+            ends: [*id, cr],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        (*id, Body::Changes(vec![one(join)]))
+    }));
+    w.writes(Actor::World, bodies);
+    let old = w.state();
+    let node = Ref::Node(room);
+    w.edit(vec![Op::Remove { node }], None);
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!((facts(&r), w.state()), (vec![], old));
 }
 
 /// #9876: a state somebody else changed after a creator's first set of it stays as they left it, and so does nothing else
