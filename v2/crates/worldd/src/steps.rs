@@ -5353,66 +5353,94 @@ pub fn pending_member_leave_answers(tree: &Tree) -> Vec<PendingLeaveAnswer> {
 /// Why the leave waits of one who holds a standing part that is not braced, while its build brings what braces it.
 const LEAVE_BRACING: &str = "member.leave-bracing";
 
-/// How long a build in which a holder's leave waits goes on with nothing in a crew's hands and nothing brought into its
-/// place, µs of world time ([`Engine::decide_bracing`]).
+/// How long a build in which a holder's leave waits goes on with nothing in a crew's hands, between one part brought
+/// into its place and the next, µs of world time ([`Engine::decide_bracing`]).
 const BRACING_MOST: Micros = 60_000_000;
+
+/// How long after that a leave is met as if nothing could brace the part, before the build tries again: time to begin
+/// to lay the part down where there is room.
+const BRACING_RESTS: Micros = 10_000_000;
 
 /// A build in which a leave waits ([`Engine::decide_bracing`]). In memory only: after a restart it is read anew.
 pub(super) struct Bracing {
-    /// Since when nothing has gone on: no part in a crew's hands, none brought into its place, no hands too few before.
-    since: Micros,
+    /// How long, since a part was last brought into its place, it could have gone on and had nothing in hand.
+    idle: Micros,
+    /// When it was last read.
+    read: Micros,
     /// How many of the plan's places are filled.
     filled: usize,
-    /// Whether the build can bring what lets the leaves go, the time aside.
-    enough: bool,
     /// The places it goes on to fill; none while it stands still.
     places: BTreeSet<u64>,
 }
 
 impl Bracing {
     /// The build as it is at `now`: the `places` it can fill to let the leaves go, if it can; whether a crew has a part
-    /// `in_hand`; how many places are `filled`. Its minute starts again with each step on, and never ends on a part's
-    /// way in, however long that is.
+    /// `in_hand`; how many places are `filled`. Its minute stands still on a part's way in, however long that is, and
+    /// starts again only with a part in its place: one taken up and set down short again and again keeps nobody.
     fn read(&mut self, places: Option<BTreeSet<u64>>, in_hand: bool, filled: usize, now: Micros) {
-        if in_hand || filled != self.filled || (places.is_some() && !self.enough) {
-            self.since = now;
+        if filled != self.filled || self.idle > BRACING_MOST + BRACING_RESTS {
+            self.idle = 0;
+        } else if places.is_some() && !in_hand {
+            self.idle += now - self.read;
         }
-        (self.filled, self.enough) = (filled, places.is_some());
-        let goes_on = now - self.since <= BRACING_MOST;
+        (self.read, self.filled) = (now, filled);
+        let goes_on = self.idle <= BRACING_MOST;
         self.places = places.filter(|_| goes_on).unwrap_or_default();
     }
 }
 
-/// #9983: a build goes on for a holder's leave as long as it gets on: for a minute with nothing in anybody's hands and
-/// nothing brought in, and never less than a part takes on its way.
+/// #9983: a build goes on for a holder's leave as long as it gets on: for a minute with nothing in anybody's hands
+/// between two parts brought in, not counting a part's time on its way.
 #[cfg(test)]
 #[test]
-fn i9983_the_minute_starts_again_with_each_step_on_and_never_ends_on_a_parts_way() {
-    let s = |n: i64| n * 1_000_000;
-    let mut b = Bracing {
-        since: 0,
-        filled: 2,
-        enough: false,
-        places: BTreeSet::new(),
+fn i9983_the_minute_stands_still_on_a_parts_way_and_starts_again_with_one_in_its_place() {
+    let goes_on = |steps: &[(i64, bool, bool, usize)]| -> Vec<bool> {
+        let mut b = Bracing {
+            idle: 0,
+            read: 0,
+            filled: 2,
+            places: BTreeSet::new(),
+        };
+        // From one step to the next it is as the later one says.
+        let pass = |&(at, can, in_hand, filled): &(i64, bool, bool, usize)| {
+            for t in b.read / 1_000_000 + 1..=at {
+                let places = can.then(|| BTreeSet::from([3]));
+                b.read(places, in_hand, filled, t * 1_000_000);
+            }
+            !b.places.is_empty()
+        };
+        steps.iter().map(pass).collect()
     };
-    let mut goes_on = |at: i64, can: bool, in_hand: bool, filled: usize| {
-        b.read(can.then(|| BTreeSet::from([3])), in_hand, filled, s(at));
-        !b.places.is_empty()
-    };
-    assert!(goes_on(0, true, false, 2));
-    assert!(goes_on(60, true, false, 2));
-    assert!(!goes_on(61, true, false, 2), "a minute with nothing done");
-    assert!(goes_on(62, true, true, 2), "a part is taken up");
-    assert!(goes_on(300, true, true, 2), "and is long on its way");
-    assert!(
-        goes_on(360, true, false, 2),
-        "a minute from when it was last held"
-    );
-    assert!(!goes_on(361, true, false, 2));
-    assert!(goes_on(362, true, false, 3), "a part in its place");
-    assert!(!goes_on(500, false, false, 3), "too few to brace it");
-    assert!(goes_on(501, true, false, 3), "another joined");
-    assert!(!goes_on(562, true, false, 3));
+    let nothing_done = [(60, true, false, 2), (61, true, false, 2)];
+    assert_eq!(goes_on(&nothing_done), [true, false]);
+    let long_way = [
+        (50, true, false, 2),
+        (300, true, true, 2),
+        (310, true, false, 2),
+        (311, true, false, 2),
+    ];
+    assert_eq!(goes_on(&long_way), [true, true, true, false]);
+    let one_in_its_place = [
+        (50, true, true, 2),
+        (51, true, false, 3),
+        (111, true, false, 3),
+        (112, true, false, 3),
+    ];
+    assert_eq!(goes_on(&one_in_its_place), [true, true, true, false]);
+    // Taken up and set down short, passed over for most of a minute, and the same again.
+    let again_and_again = [
+        (30, true, true, 2),
+        (85, true, false, 2),
+        (115, true, true, 2),
+        (120, true, false, 2),
+        (121, true, false, 2),
+    ];
+    assert_eq!(goes_on(&again_and_again), [true, true, true, true, false]);
+    let too_few = [(500, false, false, 2), (501, true, false, 2)];
+    assert_eq!(goes_on(&too_few), [false, true], "enough joined");
+    // The part did not come down in the time for it: there was no room, and the build tries again.
+    let rests = [(61, true, false, 2), (71, true, false, 2), (72, true, false, 2)];
+    assert_eq!(goes_on(&rests), [false, false, true]);
 }
 
 impl Engine {
@@ -5461,7 +5489,8 @@ impl Engine {
     /// a leave is asked (by `asks`, not on its node yet), so that every reader has one answer. It does when each leave
     /// that waits is that of somebody who holds a standing part not braced yet, the members, the leaving ones among
     /// them, are enough to brace it, what braces it lies ready or is in a crew's hands, and no crew brings a standing
-    /// part back or down. For [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could.
+    /// part back or down. For [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could,
+    /// and only when it still waits after [`BRACING_RESTS`] does the build go on again.
     fn decide_bracing(&mut self, tree: &Tree, parent: Id, asks: Option<Id>, now: Micros) {
         if asks.is_none() && !self.leave_pending(tree, parent) {
             self.bracing.remove(&parent);
@@ -5485,9 +5514,9 @@ impl Engine {
         });
         let places = self.brings_what_braces(tree, parent, &crews, asks);
         let b = self.bracing.entry(parent).or_insert(Bracing {
-            since: now,
+            idle: 0,
+            read: now,
             filled,
-            enough: false,
             places: BTreeSet::new(),
         });
         b.read(places, in_hand, filled, now);
