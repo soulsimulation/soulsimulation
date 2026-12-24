@@ -100,6 +100,18 @@ void test('a seal with a metre between its rings is as near in the middle as at 
   const step = sliced(beside({ count: 13, at: (i, out) => out.set([0.1 * i, -0.2, 0]) }, [seal], 0.8)); assert.ok(step());
   for (let i = 0; i < 13; i++) { assert.ok(Math.abs(step.value![4 * i + 3] - (1 - 0.2 / 0.8)) < 1e-5, `${step.value![4 * i + 3]}`); assert.ok(Math.abs(step.value![4 * i]) < 1e-5 && Math.abs(step.value![4 * i + 1] - 0.2) < 1e-5); }
 });
+void test('the line beside a strip that dips under a fine ceramic has no bites: a pixel reads its distance to a centimetre', () => {
+  // points 5 cm apart; under them a strip 5 cm wide with a metre between its rings, 1 cm above the ceramic at one end and 6 cm below it at the other
+  const n = 25, at = (i: number, o: Float64Array) => { o.set([0.05 * (i % n) + 0.013 * (Math.floor(i / n) % 2), 0, 0.05 * Math.floor(i / n)]); }, tris = Array.from({ length: (n - 1) ** 2 }, (_, k) => { const i = k + Math.floor(k / (n - 1)); return [i, i + n, i + 1, i + 1, i + n, i + n + 1]; }).flat();
+  const rings = [-0.5, 0.5, 1.5], down = (z: number) => 0.01 - 0.07 * (z + 0.5) / 2, corners = [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5], strip = { count: 6, corners: 12, corner: (i: number) => corners[i], at: (i: number, o: Float64Array) => { o.set([0.575 + 0.05 * (i % 2), down(rings[i >> 1]), rings[i >> 1]]); } };
+  const step = sliced(beside({ count: n * n, at, corners: tris.length, corner: (i) => tris[i] }, [strip], 1.2)); assert.ok(step()); const got = step.value!, p = new Float64Array(3); let worst = 0, read = 0;
+  for (let c = 0; c < tris.length; c += 3) for (const b of [[1 / 3, 1 / 3, 1 / 3], [0.6, 0.2, 0.2], [0.2, 0.2, 0.6]]) { // as the glaze blends the three corners' places
+    const here = [0, 0, 0], place = [0, 0, 0]; let bend = 0; for (let k = 0; k < 3; k++) { const i = tris[c + k]; at(i, p); bend += b[k] * 1.2 * (1 - got[4 * i + 3]); for (let q = 0; q < 3; q++) { here[q] += b[k] * p[q]; place[q] += b[k] * (p[q] + got[4 * i + q]); } }
+    const tilt = Math.atan(0.035), across = Math.max(0, Math.abs(here[0] - 0.6) - 0.025), truth = Math.hypot(across, down(here[2]) * Math.cos(tilt)); if (truth > 0.15) continue;
+    worst = Math.max(worst, Math.abs(Math.max(Math.hypot(...here.map((x, q) => x - place[q])), bend / 2) - truth)); read++;
+  }
+  assert.ok(read > 500, `${read}`); assert.ok(worst < 0.01, `${worst}`);
+});
 /** A pot with a seal beside it, as the page's list of drawn things has them, and how often each geometry's points were asked for. */
 const VALUES_READ = { rims: 0.25, hollows: 1.6, drawn: 0.5, beside: 0.5 };
 const wall = (make: () => Worker | null = () => null) => {

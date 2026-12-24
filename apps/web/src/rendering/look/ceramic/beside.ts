@@ -4,8 +4,8 @@
  *  The place itself, not only how far it is: along a straight seal it is linear in the vertex, so between vertices a metre
  *  apart a pixel still finds its own distance, and the line of glaze has no beads (../ceramic/glaze.ts).
  *
- *  A generator in small pieces, as curvature.ts has it. The other thing is its points and those of its triangles' edges that
- *  are long: a swept seal has a metre between its rings. */
+ *  A generator in small pieces, as curvature.ts has it. The other thing is its faces: a strip five centimetres
+ *  wide under the ceramic is as near in its middle as at its edges, and with the edges alone neighbours chose one or the other, a bite in the line each. */
 export type Points = { count: number; at: (i: number, out: Float64Array) => void; corners?: number; corner?: (i: number) => number };
 
 /** A list of numbers that grows by a half in one copy of bytes: a plain array of a million takes a whole picture's time now and then. */
@@ -18,30 +18,34 @@ class Grown<A extends Float64Array | Int32Array> {
  *  A cell is one reach wide: on 1.1 million vertices looking into finer ones cost more than the points it spared. */
 const STEPS = [-1, 0, 1], AROUND = Float64Array.from(STEPS.flatMap((x) => STEPS.flatMap((y) => STEPS.map((z) => [x, y, z]))).sort((a, b) => Math.hypot(...a) - Math.hypot(...b)).flat());
 
+const FACE = 15; // numbers a face
 /** Four numbers a vertex: the way to the nearest place, in metres, and 1 where they touch down to 0 from `reach` metres on.
  *  A shape with triangles looks no farther from a vertex than its longest edge and a bit: a point in a triangle that close to the other thing
  *  has corners no farther than that, and the glaze asks for no more. A finer shape so takes less work a vertex. */
 export function* beside(shape: Points, others: readonly Points[], reach: number): Generator<void, Float32Array> {
-  const near = new Float32Array(4 * shape.count), a = new Float64Array(3), b = new Float64Array(3), long = reach / 8, bit = reach / 6, step = reach / 2;
+  const near = new Float32Array(4 * shape.count), a = new Float64Array(3), b = new Float64Array(3), e = new Float64Array(3), bit = reach / 6, step = reach / 2, slack = 0.6 * step;
   if (!(reach > 0) || !others.some((o) => o.count)) return near;
   yield;
-  // segments from a, along d (nothing: a point); each lies in every cell that a point of it, at least each half cell, falls in: a chain a cell
-  const total = others.reduce((n, o) => n + o.count, 0), seg = new Grown((n) => new Float64Array(n), 12 * total), chain = new Grown((n) => new Int32Array(n), 6 * total); // of a chain: the next, and its segment
+  // faces: a corner, the two sides from it, the normal, and what a point's place on it is worked out with (a point alone: all nothing); each lies in every
+  // cell that a point of it falls in, looked at every half cell: a chain a cell. No place on it is farther than `slack` from such a point.
+  const total = others.reduce((n, o) => n + (o.corners ? o.corners / 3 : o.count), 0), seg = new Grown((n) => new Float64Array(n), FACE * total), chain = new Grown((n) => new Int32Array(n), 4 * total); // of a chain: the next, and its face
   const slots = 1 << Math.ceil(Math.log2(4 * total + 2)), first = new Int32Array(slots);
   yield;
   const slot = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & (slots - 1), cell = (x: number) => Math.floor(x / reach);
   const lay = (length: number) => {
-    const s = seg.length, parts = Math.ceil(length / step); seg.room(6); chain.room(2 * parts + 2); const { list } = seg, links = chain.list; seg.length += 6;
-    for (let k = 0; k < 3; k++) { list[s + k] = a[k]; list[s + 3 + k] = b[k] - a[k]; }
-    for (let p = 0; p <= parts; p++) { const t = parts && p / parts, h = slot(cell(a[0] + t * (b[0] - a[0])), cell(a[1] + t * (b[1] - a[1])), cell(a[2] + t * (b[2] - a[2]))); const c = chain.length; links[c] = first[h]; links[c + 1] = s; chain.length += 2; first[h] = c + 1; }
+    const s = seg.length, parts = Math.ceil(length / step); seg.room(FACE); chain.room((parts + 1) * (parts + 2)); const { list } = seg, links = chain.list; seg.length += FACE;
+    let uu = 0, uv = 0, vv = 0; for (let k = 0; k < 3; k++) { const u = b[k] - a[k], v = e[k] - a[k]; list[s + k] = a[k]; list[s + 3 + k] = u; list[s + 6 + k] = v; uu += u * u; uv += u * v; vv += v * v; }
+    const flat = uu * vv - uv * uv; if (flat > 1e-9 * uu * vv) { const n = 1 / Math.sqrt(flat); for (let k = 0; k < 3; k++) { const l = (k + 1) % 3, m = (k + 2) % 3; list[s + 9 + k] = n * (list[s + 3 + l] * list[s + 6 + m] - list[s + 3 + m] * list[s + 6 + l]); } list[s + 12] = uu / flat; list[s + 13] = uv / flat; list[s + 14] = vv / flat; } // else a line or a point: its sides alone
+    let before = -1; for (let p = 0; p <= parts; p++) for (let q = 0; q <= parts - p; q++) {
+      const t = parts && p / parts, r = parts && q / parts, h = slot(cell(a[0] + t * list[s + 3] + r * list[s + 6]), cell(a[1] + t * list[s + 4] + r * list[s + 7]), cell(a[2] + t * list[s + 5] + r * list[s + 8]));
+      if (h === before || (first[h] && links[first[h]] === s)) continue; before = h; const c = chain.length; links[c] = first[h]; links[c + 1] = s; chain.length += 2; first[h] = c + 1;
+    }
   };
   for (const o of others) {
-    for (let i = 0; i < o.count; i++) { o.at(i, a); b.set(a); lay(0); if (i % 256 === 255) yield; }
-    if (o.corner) for (let c = 0; c + 2 < o.corners!; c += 3) {
-      for (let k = 0; k < 3; k++) {
-        const i = o.corner(c + k), j = o.corner(c + (k + 1) % 3); if (i > j) continue; // once from each side is enough
-        o.at(i, a); o.at(j, b); const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); if (length > long && length < 64 * reach) lay(length);
-      }
+    if (!o.corners) for (let i = 0; i < o.count; i++) { o.at(i, a); b.set(a); e.set(a); lay(0); if (i % 256 === 255) yield; }
+    else for (let c = 0; c + 2 < o.corners; c += 3) {
+      o.at(o.corner!(c), a); o.at(o.corner!(c + 1), b); o.at(o.corner!(c + 2), e);
+      const length = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), Math.hypot(e[0] - a[0], e[1] - a[1], e[2] - a[2]), Math.hypot(e[0] - b[0], e[1] - b[1], e[2] - b[2])); if (length < 64 * reach) lay(length);
       if (c % 768 === 765) yield;
     }
   }
@@ -55,20 +59,25 @@ export function* beside(shape: Points, others: readonly Points[], reach: number)
     if (c % 768 === 765) yield;
   }
   const v = a, best = b, segs = seg.list, links = chain.list, off = (x: number, c: number, d: number) => d < 0 ? x - c * reach : d > 0 ? (c + 1) * reach - x : 0;
-  let least = 0, last = 0, found = 0; // the segment found last: a vertex' neighbour mostly has the same or one beside it, and most cells need no look
-  const meet = (s: number) => {
-    const dx = segs[s + 3], dy = segs[s + 4], dz = segs[s + 5], l = dx * dx + dy * dy + dz * dz; let wx = segs[s] - v[0], wy = segs[s + 1] - v[1], wz = segs[s + 2] - v[2];
-    if (l) { const t = Math.min(1, Math.max(0, -(wx * dx + wy * dy + wz * dz) / l)); wx += t * dx; wy += t * dy; wz += t * dz; }
+  let least = 0, last = 0, found = 0; // the face found last: a vertex' neighbour mostly has the same or one beside it, and most cells need no look
+  const side = (s: number, wx: number, wy: number, wz: number, dx: number, dy: number, dz: number) => { // w: from the point to the side's start
+    const l = dx * dx + dy * dy + dz * dz; if (l) { const t = Math.min(1, Math.max(0, -(wx * dx + wy * dy + wz * dz) / l)); wx += t * dx; wy += t * dy; wz += t * dz; }
     const d = wx * wx + wy * wy + wz * wz; if (d < least) { least = d; found = s; best[0] = wx; best[1] = wy; best[2] = wz; }
+  };
+  const meet = (s: number) => {
+    const wx = segs[s] - v[0], wy = segs[s + 1] - v[1], wz = segs[s + 2] - v[2], nx = segs[s + 9], ny = segs[s + 10], nz = segs[s + 11], h = wx * nx + wy * ny + wz * nz; if (h * h >= least) return; // its plane is farther already
+    const ux = segs[s + 3], uy = segs[s + 4], uz = segs[s + 5], tx = segs[s + 6], ty = segs[s + 7], tz = segs[s + 8], wu = -(wx * ux + wy * uy + wz * uz), wv = -(wx * tx + wy * ty + wz * tz), p = segs[s + 14] * wu - segs[s + 13] * wv, q = segs[s + 12] * wv - segs[s + 13] * wu;
+    if (segs[s + 14] && p >= 0 && q >= 0 && p + q <= 1) { least = h * h; found = s; best[0] = h * nx; best[1] = h * ny; best[2] = h * nz; return; }
+    side(s, wx, wy, wz, ux, uy, uz); side(s, wx, wy, wz, tx, ty, tz); side(s, wx + ux, wy + uy, wz + uz, tx - ux, ty - uy, tz - uz);
   };
   for (let i = 0; i < shape.count; i++) {
     shape.at(i, v); const x = cell(v[0]), y = cell(v[1]), z = cell(v[2]); const most = Math.min(reach, Math.sqrt(own[i]) + bit) ** 2; least = most; meet(last);
-    let far = Math.sqrt(least) + step / 2; far *= far; // a segment is found by a point of it up to half a step from its nearest
+    let far = Math.sqrt(least) + slack; far *= far;
     for (let c = 0; c < AROUND.length; c += 3) {
       const p = AROUND[c], q = AROUND[c + 1], r = AROUND[c + 2], ox = off(v[0], x, p), oy = off(v[1], y, q), oz = off(v[2], z, r); if (ox * ox + oy * oy + oz * oz >= far) continue;
       let k = first[slot(x + p, y + q, z + r)]; if (!k) continue;
       for (; k; k = links[k - 1]) meet(links[k]);
-      far = Math.sqrt(least) + step / 2; far *= far;
+      far = Math.sqrt(least) + slack; far *= far;
     }
     if (least < most) { near.set(best, 4 * i); near[4 * i + 3] = 1 - Math.sqrt(least) / reach; last = found; }
     if (i % 32 === 31) yield;
