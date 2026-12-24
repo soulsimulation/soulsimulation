@@ -1,7 +1,7 @@
-name: trial-n5-fold
+name: trial-n5-fold2
 on:
   push:
-    branches: [trial/n5-fold]
+    branches: [trial/n5-fold2]
 permissions:
   contents: read
 defaults:
@@ -44,18 +44,6 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          cargo test --locked -p sim --test walkable_tops -- i8109 i9252_somebody --nocapture --test-threads 1 2>&1 | grep -E '^I|^error|test result|panicked' | cut -c1-200
+          cargo test --locked -p sim --test walkable_tops -- i8109 i9252_somebody --nocapture --test-threads 1 2>&1 | grep -E '^I|^error|test result|panicked' | cut -c1-300
           cargo test --locked -p worldd --test acts -- round_on_a_slope --nocapture 2>&1 | grep -E '^#9252|^error|test result|panicked' | cut -c1-260
           true
-      - name: All of sim, skills
-        if: matrix.arm == 'change'
-        working-directory: v2
-        run: cargo test --locked -p sim -p skills --no-fail-fast 2>&1 | grep -E 'test result|FAILED|failed|panicked|error' | tail -60
-      - name: Strangers and acts
-        if: matrix.arm == 'change'
-        working-directory: v2
-        run: cargo test --locked -p worldd --test landing_stranger --test acts --no-fail-fast 2>&1 | grep -E 'test result|FAILED|failed|panicked|error' | tail -60
-      - name: Clippy
-        if: matrix.arm == 'change'
-        working-directory: v2
-        run: cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings 2>&1 | tail -40

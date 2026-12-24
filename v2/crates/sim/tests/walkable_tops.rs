@@ -1831,6 +1831,8 @@ fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
             );
             let ring = [[-20, -1000], [20, -1000], [20, 1000], [-20, 1000]];
             load.outline = Some((ring.map(um), [800_000, 1_000_000]));
+            let points = load.points.clone();
+            let mut to_point = (i64::MAX, [0, 0], 0);
             r.carrying(vec![load]);
             let side = if back { 4000 } else { -4000 };
             let [from, to] = [[side, 0], [-side, 0]].map(turn);
@@ -1853,13 +1855,16 @@ fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
                 let far = |a: i64, b: i64| (a.pow(2) + b.pow(2)).isqrt();
                 to_load = to_load.min(far((a.abs() - 20).max(0), (b.abs() - 1000).max(0)));
                 to_carrier = to_carrier.min(far(a, b.abs() - 1200));
+                for q in &points {
+                    to_point = to_point.min((far(p.x - q.x, p.z - q.z) / 1000, [a, b], ticks));
+                }
                 ticks += 1;
             }
             let how = r.ended.get(&id(1)).map(|(_, p)| format!("{p:?}"));
             let done = how.as_deref() == Some("Done");
             println!(
                 "I8109 {what}, {slope} mm a metre, back {back}: {how:?} after {ticks} ticks, nearest {to_load} mm to \
-                 the load, {to_carrier} mm to a carrier"
+                 the load, {to_carrier} mm to a carrier, {to_point:?} to a point of it"
             );
             if done != open || to_load < 240 || to_carrier < 290 {
                 wrong.push((what.to_owned(), slope, back, how, to_load, to_carrier));
