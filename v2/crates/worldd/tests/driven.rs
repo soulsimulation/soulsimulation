@@ -711,12 +711,21 @@ fn whoever_asks_to_get_off_all_the_while_steps_off_where_it_stands() {
         }
         let taken = (0..asks).filter(|_| a.answer("eden:stand").is_ok());
         assert!(taken.count() > 0, "SETUP: it stood before the asking ended");
-        let (end, on) = (place.stands(Duration::from_secs(1)).now().at, last_at(&place.on_foot(me)));
+        let (end, on) = (
+            place.stands(Duration::from_secs(1)).now().at,
+            last_at(&place.on_foot(me)),
+        );
         let [x, z] = [on[0] - end[0], on[1] - end[1]];
         off.push(((x * x + z * z) as f64).sqrt() / 1e6);
-        println!("ride {k}: it stands at {end:?}, they stepped off {:.2} m from there", off[k]);
+        println!(
+            "ride {k}: it stands at {end:?}, they stepped off {:.2} m from there",
+            off[k]
+        );
     }
-    assert!(off.iter().all(|m| *m < 1.5), "beside it each time: {off:.2?} m");
+    assert!(
+        off.iter().all(|m| *m < 1.5),
+        "beside it each time: {off:.2?} m"
+    );
     drop(served);
     place.end();
 }
