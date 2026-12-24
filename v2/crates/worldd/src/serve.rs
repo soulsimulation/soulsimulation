@@ -2994,6 +2994,23 @@ impl Again {
             path
         }
     }
+    /// #10008: whether `key` is a day's index that names a minute the export directory does not have, in a start that has
+    /// not copied the store's keys yet: the store had the minute, so it was not sent, and in a new folder it is not there.
+    /// Such an index stays pending, and [`Again::restore_public`] places it after its minutes.
+    fn ahead_of_its_minutes(&self, key: &str, bytes: &[u8]) -> bool {
+        if !(key.starts_with("bundles/") && key.ends_with("/index")) {
+            return false;
+        }
+        let waiting = match self.pending.lock() {
+            s if s.restored => return false,
+            s => s.failed.clone(),
+        };
+        replica::history::DayIndex::read(bytes).is_ok_and(|index| {
+            let there = |k: &String| std::fs::symlink_metadata(self.public_path(k)).is_ok();
+            let mut named = index.bundles.iter().map(|(_, k, _)| k);
+            named.any(|k| !waiting.contains(k) && !there(k))
+        })
+    }
     /// #10267: the bundles that the export directory's own indexes name while a newer index is not placed there (a full
     /// disk). Its readers go by the older one, so what that names stays, in the store too.
     fn named_behind(&self) -> std::collections::BTreeSet<String> {
@@ -3629,7 +3646,9 @@ impl Store for Again {
                 detail: "staged kill after the store write (test)".into(),
             });
         }
-        self.mirrored(key, bytes, write)?;
+        if !self.ahead_of_its_minutes(key, bytes) {
+            self.mirrored(key, bytes, write)?;
+        }
         Ok(result)
     }
     /// #8939: a public key deleted from the store (a bundle a remake no longer has) is taken from the export directory
@@ -8441,6 +8460,54 @@ mod tests {
             assert!(again.pending.lock().failed.is_empty(), "nothing is pending");
             let _ = std::fs::remove_dir_all(&world.dir);
         }
+    }
+
+    /// #10008: a fork is started in a new folder, as after a restore, and its store has the minutes it makes again: they
+    /// are not sent, so they come into the folder only as the start copies the store's keys. No index there names a minute
+    /// before that one is there.
+    #[test]
+    fn i10008_an_index_waits_in_a_new_folder_for_the_minutes_it_names() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-new-folder", true);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let folder = |name: &str| {
+            std::fs::create_dir_all(world.dir.join(name)).unwrap();
+            let public = world.dir.join(name).join("history");
+            Again::new(
+                Staged::store(&s, "w"),
+                public,
+                world.header.stored().to_vec(),
+            )
+        };
+        let mut a = world.open(folder("old")).unwrap();
+        for (n, p) in world.parts.iter().enumerate() {
+            a.push(n as u64, p.clone()).unwrap();
+        }
+        a.flush().unwrap();
+        let again = folder("new");
+        // The minutes that the folder's indexes name, each of them there.
+        let named = || {
+            let mut named = 0;
+            for key in again.list("bundles/").unwrap() {
+                let Ok(bytes) = std::fs::read(again.public.join(&key)) else {
+                    continue;
+                };
+                if !key.ends_with("/index") {
+                    continue;
+                }
+                for (_, k, _) in replica::history::DayIndex::read(&bytes).unwrap().bundles {
+                    assert!(again.public.join(&k).exists(), "{key} names {k}");
+                    named += 1;
+                }
+            }
+            named
+        };
+        let a = world.open(again.clone()).unwrap();
+        assert!(a.shelf.found > 0, "the store had them");
+        named();
+        again.restore_public().unwrap();
+        assert!(named() as u64 >= a.shelf.found, "all are there now");
+        let _ = std::fs::remove_dir_all(&world.dir);
     }
 
     /// #10267: a folder that cannot take a day's newer index keeps what its own index names, and the other older copies
