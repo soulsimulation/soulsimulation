@@ -69,7 +69,7 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   x = copy(e); x.ride.turn_mm = 0; refused(x, 'ride.turn_mm');
   x = copy(e); x.ride.ground = 'air'; refused(x, 'ride.ground', 'drawn way');
   x = copy(e); delete x.ride.returns; refused(x, 'ride.returns');
-  x = copy(e); x.points.step_2.at_mm[0] = -1900; refused(x, 'ride.seats', 'one side');
+  x = copy(e); x.points.step_2.at_mm[0] = 1900; refused(x, 'ride.seats', 'one side');
   x = copy(e); x.ride.seats.pop(); refused(x, 'ride.seats', 'seat_4');
   // A ride with stops of its own keeps its keys: a line's are refused there.
   x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');

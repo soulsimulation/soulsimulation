@@ -4335,6 +4335,8 @@ mod entries_back;
 mod field_audience;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
+#[path = "edit_served/lines.rs"]
+mod lines;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
 #[path = "edit_served/member_bay.rs"]
