@@ -85,13 +85,15 @@ vec2 relief( vec2 uv ) {
   }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
     vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), middle = plateAt, part = plates( bent, 11, 191 );
-    float worn = 0.05 + 0.16 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), split = mix( 1.0, smoothstep( 0.0, 0.05, part.x ), step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.45, 0.6, noise( uv, 13, 207 ) ) ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
+    float worn = 0.05 + 0.16 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
+    // a crack is one line, here wider and there narrower, and runs out
+    float some = step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.42, 0.62, noise( uv, 13, 207 ) ), wide = some * ( 0.014 + 0.030 * noise( uv, 47, 209 ) ), crack = some * ( 1.0 - smoothstep( 0.4 * wide, wide + 1e-4, part.x ) );
     // no two slabs are as high as each other: the sand that lies between them covers the lower ones, and nothing is a net
-    float away = smoothstep( 0.0, 0.06 + 0.12 * noise( uv, 9, 206 ), slab.x - 0.03 ), high = 0.10 + 0.90 * fract( slab.y * 7.31 ), step_ = 2.2 * fbm( uv, 6, 197, 6 ) * 3.0, way = 6.2832 * fract( slab.y * 29.7 ), bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 6.0;
+    float away = smoothstep( 0.0, 0.03 + 0.07 * noise( uv, 9, 206 ), slab.x - 0.03 ), high = 0.10 + 0.90 * fract( slab.y * 7.31 ), step_ = 2.2 * fbm( uv, 6, 197, 6 ) * 3.0, way = 6.2832 * fract( slab.y * 29.7 ), bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 6.0;
     // about one in three lies aslant, and goes down into the sand on one side
     high *= 1.0 - 0.85 * step( 0.62, fract( slab.y * 13.7 ) ) * smoothstep( -0.40, 0.35, dot( middle, vec2( cos( way ), sin( way ) ) ) + 0.25 * ( fbm( uv, 9, 211, 5 ) - 0.5 ) );
-    float body = away * ( 0.62 * high + 0.30 * bed * joint ) * mix( 0.86, 1.0, split );
-    return vec2( 0.088 * body - 0.004 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
+    float body = away * ( 0.62 * high + 0.30 * bed * joint ) * ( 1.0 - 0.10 * crack );
+    return vec2( 0.088 * body - 0.004 * pits + 0.010 * fbm( uv, 33, 199, 5 ), ( 0.25 + 0.75 * clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) ) * ( 1.0 - crack ) ); // its tone, from a quarter up; below that it is a crack
   }
   // wind ripples, some 14 cm from crest to crest, steep on the lee side. The crests are long and wander, stand closer here and wider
   // there, and end or join a neighbour; each has a height of its own, which changes slowly along it. What changes the height is read at
