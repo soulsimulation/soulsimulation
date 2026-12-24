@@ -366,12 +366,14 @@ pub fn held_box_kinds(entries: &replica::rules::json::Value) -> std::collections
 /// The kinds that are closed containers ([`crate::closed::Closed::closes`]): what is in one is kept from the public,
 /// so a refusal never names it (#8717).
 pub fn closed_kinds(entries: &replica::rules::json::Value) -> std::collections::BTreeSet<String> {
+    let entries = entries.obj().unwrap_or(&[]);
+    let kind = |e: &replica::rules::json::Value| Some(e.get("kind")?.str()?.to_owned());
+    let has = |k: &str| entries.iter().any(|(_, e)| kind(e).as_deref() == Some(k));
     entries
-        .obj()
-        .unwrap_or(&[])
         .iter()
         .filter(|(_, e)| crate::closed::Closed::closes(e))
-        .filter_map(|(_, e)| Some(e.get("kind")?.str()?.to_owned()))
+        .filter_map(|(_, e)| kind(e))
+        .chain(crate::closed::kept::closed(has))
         .collect()
 }
 
@@ -1274,7 +1276,7 @@ impl Stall {
             Some(Tested::AtRest { loose: false, .. }) => (Stall::AtRest, STALLED_AT_REST),
             Some(Tested::AtRest { loose: true, .. }) => (Stall::Loose, STALLED_CLEARABLE),
             Some(Tested::Body(body)) => (Stall::PutBody(body), STALLED_CLEARABLE),
-            None => (Stall::Unstated, STALLED_CLEARABLE),
+            Some(Tested::Members { .. }) | None => (Stall::Unstated, STALLED_CLEARABLE),
         }
     }
 }
@@ -7475,8 +7477,10 @@ impl Assembly {
         let (thing, stood) = match reason.tested {
             Some(Tested::AtRest { thing, .. }) => (thing.map(|t| (t, rested(tree, t))), None),
             Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
-            None => (None, None),
+            Some(Tested::Members { .. }) | None => (None, None),
         };
+        // A place that waits for more members (`Tested::Members`, #10180) is refused as it is chosen and is not passed
+        // over, so it is not met here; if one were, a join would have it tried again.
         let again = reason
             .tested
             .is_none()
@@ -10665,6 +10669,7 @@ mod tests {
                         speed: 1_000_000,
                         t0: 0,
                         within: 1_000_000_000,
+                        going: Default::default(),
                     };
                     BTreeMap::from([(replica::schedule::F_COURSE, course.to_value())])
                 }

@@ -68,6 +68,8 @@ mod asked_way;
 mod carrier_way;
 mod carry_room;
 mod contact;
+/// Things driven over the ground (#4932).
+pub mod driven;
 mod fit_return;
 mod fit_room;
 mod holder_there;
@@ -612,11 +614,14 @@ pub struct CarryJoint<'a> {
     loads: BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
     /// #9097: where each place a body is held in is, read once a tick of the controller, when a crew is first admitted.
     places_at: Option<carry_room::PlacesAt>,
+    /// #4932: the ground the things on their way have booked at this step.
+    booked: driven::Booked,
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
-    fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
+    fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)> {
         let e = &*self.e;
+        self.booked = e.booked(at);
         // Sample before the first crew moves. Unprocessed and refused crews
         // still occupy their old material pose in either admission order.
         self.loads.clear();
@@ -669,6 +674,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
         order: &dyn Fn(Id) -> Option<Id>,
     ) {
         let e = &mut *self.e;
+        // #4932: a thing on its way brakes or goes on by where the bodies stand now, before they step.
+        e.drive_on(self.live, c, at);
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
@@ -711,10 +718,13 @@ impl sim::controller::Joint for CarryJoint<'_> {
     }
 
     fn has_obstacles(&self) -> bool {
-        !self.loads.is_empty()
+        !self.loads.is_empty() || self.booked.any()
     }
 
     fn passes(&self, c: &Controller, step: [sim::mover::Body; 2]) -> bool {
+        if self.booked.stops(c, &step).is_some() {
+            return false;
+        }
         self.loads.iter().all(|(&key, (ground, sample))| {
             let Some(carry) = self
                 .e
@@ -794,6 +804,20 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let Some(carry) = e.carries.get_mut(&key) else {
             return true;
         };
+        // #4932: nor does a crew with its load step onto ground a thing on its way has booked.
+        if self.booked.any() {
+            let bodies = e.activities.members(key).unwrap_or_default().iter().take(2);
+            let bodies = bodies
+                .map(|m| m.body)
+                .chain(carry.sides.iter().map(|s| s.0));
+            let steps: Vec<_> = bodies.filter_map(path).collect();
+            let reach = driven::reach_of(&carry.load);
+            if self.booked.stops_crew(controller, &steps, reach).is_some() {
+                lift_held(&mut e.lift_holds, key, None, at);
+                carry.hold_lift(at);
+                return false;
+            }
+        }
         let crew = e
             .activities
             .members(key)
@@ -931,6 +955,10 @@ pub struct Engine {
     edited: bool,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
+    /// The things that go from stop to stop (#10182).
+    lines: crate::lines::Lines,
+    /// The things driven over the ground now (#4932).
+    road: driven::Road,
     /// Whether the rides' seat courses (N14) were written to their things at this start.
 
     /// The moves an activity's roles may name (0.134 T1): content's, [`crate::moves::library`].
@@ -1126,6 +1154,9 @@ pub struct Engine {
     lift_holds: LiftHolds,
     /// The last reported reason a joined build waits, cleared when it changes.
     build_waits: BTreeMap<Id, steps::BuildWait>,
+    /// #10180: each build that too few have joined to begin: when it was last asked how many more it needs, and who was
+    /// in it then. In memory only.
+    counted: BTreeMap<Id, (Micros, Vec<Id>)>,
     /// The unanswered put of a joined build. Begins afresh after a restart.
     room_checks: BTreeMap<Id, steps::RoomCheck>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
@@ -1509,6 +1540,8 @@ pub use route::{CrewAsk, CrewWay};
 pub enum Search {
     Lift(Box<WayAsk>),
     Crew(Box<CrewAsk>),
+    /// A driven thing's (#4932).
+    Drive(Box<driven::DriveAsk>),
 }
 
 /// The holds kept on `activity`'s node (#5067, [`grips::F_GRIPS`]), if it keeps any.
@@ -1846,7 +1879,8 @@ fn one_floor(tree: &Tree, activity: Id, ground: Id, members: Option<Id>) -> R<()
     }
     let mut up = Some(ground);
     while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
-        if n.fields().contains_key(&replica::schedule::F_COURSE) {
+        let course = n.fields().get(&replica::schedule::F_COURSE);
+        if course.is_some_and(|c| replica::schedule::course::Course::read(c).is_some()) {
             return Err(refusal(
                 "carry-floor-moves",
                 bounded(format!(
@@ -4104,6 +4138,8 @@ impl Engine {
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
+            lines: crate::lines::Lines::default(),
+            road: Default::default(),
 
             asm: None,
             raise_specs: BTreeMap::new(),
@@ -4197,6 +4233,7 @@ impl Engine {
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
             build_waits: BTreeMap::new(),
+            counted: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             bracing: BTreeMap::new(),
@@ -4365,6 +4402,8 @@ impl Engine {
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
     /// (#5067), in order: each to be run again and answered then.
     pub fn reruns(&mut self) -> Vec<Act> {
+        // #10060: a load whose landing was just written is out of its crew's hands for the acts that waited for it.
+        self.ends_over();
         // #7250: a leave waiting for bodies to clear where its load would rest is asked again each tick; one no longer
         // held (answered, or its crew gone) waits no more.
         let held = &mut self.held;
@@ -4429,6 +4468,7 @@ impl Engine {
     /// Lift `id`'s deadline passed while it waited for its way: it waits no longer, and whether it was waiting.
     pub fn way_late(&mut self, id: Id) -> bool {
         self.found.remove(&id);
+        self.road.late(id);
         self.waiting.remove(&id).is_some()
     }
 
@@ -4731,6 +4771,19 @@ impl Engine {
                 self.set_down.insert(a);
             }
         }
+        // #10060: and it goes on with the ends it had. A raise's holds say who lifts and who foots: no ends.
+        for (a, load) in self.riding.clone() {
+            let carried = [
+                grips::LIFT,
+                grips::CARRY,
+                grips::SET_IN,
+                grips::RETURN,
+                grips::SUPPORTED_RETURN,
+            ];
+            if holds_on(live, a).is_some_and(|h| carried.contains(&h.phase.as_str())) {
+                self.keep_ends(live, a, load);
+            }
+        }
         self.restore_finishing(live);
         self.restore_member_leaves(live);
         Ok(())
@@ -4858,6 +4911,9 @@ impl Engine {
             Verb::Stop => Some(crate::carrier::Ask::Stop),
             _ => None,
         } {
+            if let Some(t) = a.target.filter(|t| self.is_driven(live, *t)) {
+                return self.drive_act(live, c, slots, town, (a, t, ask), now);
+            }
             let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
             let e = crate::carrier::act(live, slots, ask, a.body, a.target, &a.params, now, by)?;
             if let Some(t) = a.target {
@@ -5587,7 +5643,7 @@ impl Engine {
             }
             Verb::Steer | Verb::Land | Verb::Stop => {}
             Verb::Goal => {
-                // #5373: the crew's opener (its first member) names the bay slot its load goes to: 1 the bay, 2 the
+                // #5373: the crew's opener (its first to join) names the bay slot its load goes to: 1 the bay, 2 the
                 // slot's number. Refused for a slot that is filled or does not admit the load; the same goal named
                 // again is already done.
                 let activity = target("goal-needs-a-crew")?;
@@ -5605,11 +5661,9 @@ impl Engine {
                 }) {
                     return Err(refusal("not-a-carry", plain(&kind).to_owned()));
                 }
-                let opener = e
-                    .members(activity)
-                    .ok_or_else(|| refusal("activity-missing", show(activity)))?
-                    .first()
-                    .map(|m| m.body);
+                e.members(activity)
+                    .ok_or_else(|| refusal("activity-missing", show(activity)))?;
+                let opener = e.joined(activity).first().copied();
                 if opener != Some(a.body) {
                     return Err(refusal(
                         "goal.not-the-opener",
@@ -7657,12 +7711,15 @@ impl Engine {
         };
         let entries = Arc::clone(&self.entries);
         let with = (&*entries, by.0);
-        let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            let there = crate::setdown::landing_blockers(t, with, c, ground, q, band);
+        let around = fit_return::Around::default();
+        let rests = |q: &sim::activity::carry::Quad, [y0, y1]: [i64; 2]| {
+            let q = replica::kinds::solid::Solid { ring: *q, y0, y1 };
+            let there = (around.standing(t, with, c, ground))
+                .and_then(|standing| crate::setdown::blockers_among(standing, &[q], 0).ok());
             let mut barred = barred.borrow_mut();
-            barred.more |= there.is_err();
+            barred.more |= there.is_none();
             barred.by.extend(there.iter().flatten());
-            there.is_ok_and(|v| v.is_empty())
+            there.is_some_and(|v| v.is_empty())
         };
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
@@ -7766,7 +7823,10 @@ impl Engine {
                     planned.ok().flatten().ok_or(None)?;
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
-                    let there = self.physical_blockers(tree, &plan, c, now, 0);
+                    let there = match plan.ground == ground {
+                        true => self.blockers_about(&around, tree, &plan, c, now, 0),
+                        false => self.physical_blockers(tree, &plan, c, now, 0),
+                    };
                     if let Some(id) = there.map_err(|_| None)?.first() {
                         return Err(Some(*id));
                     }
@@ -8582,6 +8642,7 @@ impl Engine {
             live,
             loads: BTreeMap::new(),
             places_at: None,
+            booked: Default::default(),
         }
     }
 
@@ -9222,6 +9283,7 @@ impl Engine {
             eprintln!("worldd: the ground's fixed geometry was not read: {e}");
         }
         self.landed.clear();
+        self.ends_over();
         self.retain_departures();
         self.settle_departures(live, c);
         self.say_back(live, now);
@@ -9229,6 +9291,9 @@ impl Engine {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
         }
+        let home = |t: Id| Some(live.node(live.handle(t)?)?.place()?.position);
+        slots.near_on_the_way(c, &home, now);
+        self.drives_tick(live, c, slots, town, now);
         // #5374: at the start's first tick, each assembly's facts where they are absent or not what they are now; E209:
         // again after a creator's edit.
         if let Some(asm) = self.asm.as_mut() {
@@ -14153,7 +14218,13 @@ impl Engine {
     /// A crew's lift was written with the walkers' maps or refused (#7128): written, its carry begins now, its
     /// track said from now for as long as it was to take; refused, nothing of it was written and the crew holds
     /// nothing. Either way the acts held meanwhile run again.
-    fn lift_written(&mut self, r: &crate::assembly::Ready, written: bool, now: Micros) {
+    fn lift_written(
+        &mut self,
+        r: &crate::assembly::Ready,
+        written: bool,
+        now: Micros,
+        live: &Tree,
+    ) {
         self.retried.remove(&r.activity);
         if self
             .carry_commits
@@ -14177,9 +14248,44 @@ impl Engine {
             if let Some(last) = carry.track.last_mut() {
                 last.0 = now;
             }
+            self.keep_ends(live, r.activity, carry.board);
             self.carries.insert(r.activity, carry);
         }
         self.unhold(r.activity);
+    }
+
+    /// #10060: crew `activity` carries `load` from here with the ends its take or lift gave it, its first two holders
+    /// (R107, [`grips::holders_first`]) by its holds on `tree`, until it carries it no more ([`Engine::ends_over`]).
+    /// Every step reads who is its front and its back from [`Activities::members`], which answers so meanwhile: read as
+    /// they joined, the ends of a crew whose second to join held first changed places, and the load turned in its hands.
+    /// Nothing is kept of a crew that holds as it joined. The holds are on the crew's own node, so a restart reads them
+    /// the same ([`Engine::restore`]).
+    fn keep_ends(&mut self, tree: &Tree, activity: Id, load: Id) {
+        let holds = holds_on(tree, activity);
+        let joined = self.activities.joined(activity);
+        let order = grips::holders_first(&joined, holds.as_ref(), load);
+        self.activities.carry_as(activity, &order);
+    }
+
+    /// The crews that carry no more, at the tick's start and before its acts, are read as they joined again
+    /// ([`Engine::keep_ends`]): no load of theirs is in their hands, on its way into a place or back, or yet to be found
+    /// again after a restart.
+    fn ends_over(&mut self) {
+        let fits = |a: Id| {
+            let mut fitting = self.asm.iter().flat_map(|asm| asm.fitting());
+            fitting.any(|(k, _)| k == a)
+        };
+        let carries = |a: Id| {
+            carrying(&self.carries, &self.carry_commits, &self.carry_landings, a)
+                || self.riding.iter().any(|(r, _)| *r == a)
+                || fits(a)
+        };
+        let over: Vec<Id> = (self.activities.carried_as())
+            .filter(|a| !carries(*a))
+            .collect();
+        for a in over {
+            self.activities.carry_as(a, &[]);
+        }
     }
 
     /// A crew's landing was written with the walkers' maps or refused (#7128). Written, the load rests and the carry
@@ -14247,7 +14353,7 @@ impl Engine {
             return;
         }
         if r.step == crate::assembly::Step::GenericLift {
-            self.lift_written(r, written, now);
+            self.lift_written(r, written, now, live);
             return;
         }
         if r.step == crate::assembly::Step::LetDown {
@@ -14412,6 +14518,10 @@ impl Engine {
                 Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!("worldd: a kept hold did not end at a take: {e}"),
             }
+        }
+        // #10060: from here to where the carry is over its ends are those the take read, as its holds are said next.
+        if written && let Some(p) = part {
+            self.keep_ends(live, r.activity, p);
         }
         // #8511: a part whose way out of its place has more than one leg leaves on the track a refused set-in goes
         // back on, and is handed to its crew's carry where that ends ([`Engine::came_back`]).
@@ -14801,11 +14911,7 @@ impl Engine {
             ));
         }
         // With a goal, one who is not the opener walks the crew only to it; the opener may go round anything.
-        let opener = self
-            .activities
-            .members(a)
-            .and_then(|m| m.first())
-            .map(|m| m.body);
+        let opener = self.activities.joined(a).first().copied();
         if opener != Some(body)
             && let Some((bay, slot)) = goal_of(live, a)
         {
@@ -15989,10 +16095,33 @@ impl Engine {
         std::mem::take(&mut self.waits)
     }
 
+    /// The lines' part of a tick (#10182), before the acts' and after [`Engine::lines_asked`]: `coming` is who walks to a
+    /// place of a thing.
+    pub(crate) fn lines_tick(
+        &mut self,
+        live: &Tree,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        (now, tick): (Micros, Micros),
+        coming: &dyn Fn(Id) -> Option<Id>,
+        told: &dyn Fn(Id) -> bool,
+    ) {
+        let on = crate::lines::On {
+            live,
+            kinds: &self.entries,
+            town,
+            now,
+            tick,
+            told,
+        };
+        self.out.extend(self.lines.tick(&on, slots, coming));
+    }
+
     /// A creator's edit was committed (E209): at the next tick, every assembly whose facts it changed has them written
     /// ([`crate::assembly::Assembly::facts`]).
     pub fn edited(&mut self, live: &Tree) {
         self.edited = true;
+        self.lines.edited();
         if let Some(asm) = self.asm.as_mut() {
             asm.reset_filled(live);
         }
@@ -17021,6 +17150,7 @@ mod feet_tests {
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         run.load().expect("the run loads");
         let header = Header::read(&imported.log.0).expect("the import's header");
@@ -17714,6 +17844,7 @@ mod one_floor_tests {
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         let header = Header::read(&im.log.0).expect("the import's header");
         let set = Effect {
@@ -18990,6 +19121,62 @@ mod kept_reads_tests {
     use replica::ids::Minter;
     use replica::pose::{Frame, Pose, Quat, Support};
 
+    /// `more` boxes standing on `carry`'s ground, 500 m from it and farther off, each of its load's kind.
+    pub(super) fn far_boxes(e: &Engine, tree: &mut Tree, carry: &Carry, more: i64) {
+        let ground = carry.ground;
+        let board = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+        let kind = board.kind().clone();
+        let mut mint = Minter::new(Scope([0x73; 16]));
+        let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
+        let creates: Vec<ChangeRec> = (0..more)
+            .map(|k| ChangeRec {
+                change: Change::Create {
+                    node: mint.mint().unwrap(),
+                    kind: kind.clone(),
+                    pose: Pose {
+                        frame: Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: ground,
+                            height: 0,
+                        },
+                    },
+                    audience: replica::world_model::Audience::Everyone,
+                    fields: BTreeMap::from([(
+                        sim::ground::scene::F_SOLIDS,
+                        Value::Array(vec![row.clone()]),
+                    )]),
+                },
+                rest: Rest::new(),
+            })
+            .collect();
+        if more > 0 {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 5_000_000,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: replica::world_model::Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(creates),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Value::Map(BTreeMap::from([
+                (1, Value::Bytes(e.header.hash().to_bytes())),
+                (2, Value::Array(vec![effect.to_value()])),
+            ]));
+            let part = Part::read(&encode(&part).unwrap()).unwrap();
+            tree.commit(&e.header, &part, &e.rules).unwrap();
+        }
+    }
+
     /// The nodes read from the tree in one tick's look at a load held after its partner left, by each of the two
     /// functions that take that look, with `more` boxes standing 500 m and farther off.
     fn read(more: i64) -> [u64; 2] {
@@ -18997,59 +19184,8 @@ mod kept_reads_tests {
             let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
             let activity = act.target.unwrap();
             let carry = e.carries.remove(&activity).unwrap();
-            let (ground, kind) = (carry.ground, {
-                let n = tree.node(tree.handle(carry.board).unwrap()).unwrap();
-                n.kind().clone()
-            });
-            let mut mint = Minter::new(Scope([0x73; 16]));
-            let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
-            let creates: Vec<ChangeRec> = (0..more)
-                .map(|k| ChangeRec {
-                    change: Change::Create {
-                        node: mint.mint().unwrap(),
-                        kind: kind.clone(),
-                        pose: Pose {
-                            frame: Frame {
-                                node: ground,
-                                slot: None,
-                            },
-                            position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
-                            orientation: Quat::IDENTITY,
-                            support: Support::Surface {
-                                surface: ground,
-                                height: 0,
-                            },
-                        },
-                        audience: replica::world_model::Audience::Everyone,
-                        fields: BTreeMap::from([(
-                            sim::ground::scene::F_SOLIDS,
-                            Value::Array(vec![row.clone()]),
-                        )]),
-                    },
-                    rest: Rest::new(),
-                })
-                .collect();
-            if more > 0 {
-                let effect = Effect {
-                    envelope: Envelope {
-                        sequence: tree.next(),
-                        at: 5_000_000,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience: replica::world_model::Audience::Everyone,
-                        node: ground,
-                    },
-                    body: Body::Changes(creates),
-                    events: None,
-                    rest: Rest::new(),
-                };
-                let part = Value::Map(BTreeMap::from([
-                    (1, Value::Bytes(e.header.hash().to_bytes())),
-                    (2, Value::Array(vec![effect.to_value()])),
-                ]));
-                let part = Part::read(&encode(&part).unwrap()).unwrap();
-                tree.commit(&e.header, &part, &e.rules).unwrap();
-            }
+            let ground = carry.ground;
+            far_boxes(&e, &mut tree, &carry, more);
             let by = (6_000_000, Actor::World, Cause::World);
             let why = "souls:partner-left";
             // Its lift read the ground.

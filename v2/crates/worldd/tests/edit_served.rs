@@ -230,6 +230,12 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
     let mut all = envs.to_vec();
     all.push(("WORLDD_TEST_CLOCK", "1"));
     let s = serve_env(w, socket, None, &all);
+    on_test_clock(w, socket);
+    s
+}
+
+/// The world of `w`, served on `socket` with the test clock, is run by the test from here.
+fn on_test_clock(w: &Seeded, socket: &Path) {
     CLOCKED.lock().unwrap().insert(socket.to_owned());
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
@@ -241,7 +247,6 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
             answered: Default::default(),
         })),
     );
-    s
 }
 
 /// `d` of world time: on the test clock the world runs that many ticks on; on the wall clock, a sleep.
@@ -4265,8 +4270,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     );
     let seat = replica::world_model::show(chair);
     assert!(
-        jumped.detail.contains(&format!("held sitting by {seat}"))
-            && jumped.detail.contains("a rise ends it"),
+        jumped.detail.contains(&format!("sitting in {seat}"))
+            && jumped.detail.contains("next: rise, then ask again"),
         "the refusal names the seat and the rise: {}",
         jumped.detail
     );
@@ -4356,6 +4361,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/driven_ground.rs"]
+mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
@@ -4364,6 +4371,10 @@ mod edit_order;
 mod entries_back;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/kinds_shown.rs"]
+mod kinds_shown;
+#[path = "edit_served/lines.rs"]
+mod lines;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
@@ -4396,6 +4407,8 @@ mod put_off_surface;
 mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
+#[path = "edit_served/roams.rs"]
+mod roams;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]
@@ -4406,6 +4419,8 @@ mod take_entry;
 mod two_bays;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_places.rs"]
+mod undo_places;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {

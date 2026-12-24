@@ -137,6 +137,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         // #3915: a cart with a place on it, and a sign to tie to one.
         "test:cart",
         "test:sign",
+        // #9134: the ladle a meal's cook takes with the pot.
+        "eden:ladle",
     ]
     .iter()
     .enumerate()
@@ -2150,12 +2152,18 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/one_standing_point.rs"]
+mod one_standing_point;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
 #[path = "acts/put_reach.rs"]
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+// Its worlds are set up through hooks that only a debug build has.
+#[cfg(debug_assertions)]
+#[path = "acts/same_moment.rs"]
+mod same_moment;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]

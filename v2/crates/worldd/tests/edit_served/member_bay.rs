@@ -98,13 +98,18 @@ fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 /// #8145: two of them with two of the usual height, who walk and stand under what the others go round: each is judged by
 /// its own head, in whichever order they joined.
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
     tall("mixed-bay", BAY, ["tall", "usual", "tall", "usual"]);
     tall(
         "mixed-bay-tall-last",
         BAY,
         ["usual", "usual", "tall", "tall"],
+    );
+    tall(
+        "mixed-bay-tall-first",
+        BAY,
+        ["tall", "tall", "usual", "usual"],
     );
 }
 
@@ -130,6 +135,18 @@ fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_bay() {
 #[ignore = "gap: #8145"]
 fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
     tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
+}
+
+/// The shade by the two tall ones first: it stops before the cloth. The tall ones stand between the end frames, the usual
+/// ones walk to and fro between two pairs of places at the cloth, and nobody takes it up. Why is not known yet.
+#[test]
+#[ignore = "gap: #8145"]
+fn two_tall_bodies_first_and_two_usual_ones_fill_every_place_of_a_shade() {
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
+    );
 }
 
 type Whole = (&'static str, &'static str, (usize, usize));
@@ -310,6 +327,41 @@ pub(super) fn try_edit_from(
         return got;
     }
     panic!("stale setup")
+}
+
+/// The creator takes back what they did last, asked from intent `first` on.
+pub(super) fn undo_from(w: &Seeded, socket: &Path, author: (Id, Actor), first: u64) -> Got {
+    asks_from(w, socket, author, first, &Asked::Undo)
+}
+
+/// The creator's undo or redo, asked from intent `first` on.
+pub(super) fn asks_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    asked: &Asked,
+) -> Got {
+    let mut maker = connect_socket(socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    for seq in first..first + 20 {
+        let bytes = asked_intent(w, author.1, seq, basis, asked);
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason == "edit.stale" || got.reason == "edit.body-stale" {
+            basis = got.version;
+            continue;
+        }
+        return got;
+    }
+    panic!("the world went on at each")
 }
 
 // A proposal names its place. Its Create change names the activity that must start.

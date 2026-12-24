@@ -34,6 +34,7 @@ price are the owner's (C4 on #2636).
    | Request | Status | `Cache-Control` |
    |---|---|---|
    | A part (`<stream>/<n>`) or a bundle's header (`…/headers/<hash>`) | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | A file of a large world's ground (`…/g/<generation>/f/<hash>`, item 7) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | A part's words (`<stream>/<n>.text`, a generation's `baseline.text`): written again whole when a person's words are removed (W7, `worldd remove-words`) | 200 | `public, max-age=60, no-transform` |
    | Joined parts (`…/g/<generation>/<from>-<to>.parts`, item 6) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | Joined words (`…/g/<generation>/<from>-<to>.words`, item 6) | 200 | `public, max-age=60, no-transform` |
@@ -136,6 +137,26 @@ price are the owner's (C4 on #2636).
      with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
      on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
      origin's 404 does the same, and an older page asks for none of this.
+7. **A large world's ground in files of its own (#10197).** A generation's baseline holds the world's whole public state,
+   and with it the ground: 86 MB at 4 km a side, more than a page can unpack. A world whose ground lies in more than 49
+   squares of 256 m (above 1.5 to 1.8 km a side, as it lies on them) and whose header keeps tiles in blocks writes its
+   generations in format 4: the state names the ground's **sheets** in place of its tiles, with the box the ground
+   covers, a sheet names its **squares**,
+   and both are files beside the generation's parts. Every other world's stream is as it was, byte for byte
+   (`replica::stream::far`, `worldd::view_out::grounds`).
+   - **A sheet** is 2,048 m a side: the ground every 32 m, its slopes, and for each of its 64 squares the name, the size
+     and how far the sheet lies from the true ground there. 2.6 KB packed on even ground, 9 KB on hills. A page reads all
+     sheets before its first picture, and waits for them at most a second.
+   - **A square** is the full ground of 256 m: 0.6 KB packed on even ground, 1.9 KB on hills, 270 KB where every sample
+     is noise. A page reads those it wants, nearest first, four at a time (`apps/web/src/v2-engine/source/far-ground.ts`).
+   - **A name is the hash of what the file holds**, so a file never changes and a cache keeps it for good
+     under its address. The address holds the generation, so the next generation's is another: an open page asks for
+     no file it has, by the name alone, and a page that opens later fetches its own. A land edit
+     makes new files for the squares and sheets it touched; the part that carries the edit names the new sheets.
+   - **Who may read them:** whoever may read the parts beside them. The hash is no key: it opens nothing in another
+     generation, world or stream. Only a ground that everybody may see is written so.
+   - **They go when their generation goes.** The next generation takes over the files it still names by a second name on
+     the disk, so an unchanged ground is there once, and an older generation still served keeps every file it names.
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 

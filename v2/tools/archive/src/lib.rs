@@ -17,6 +17,7 @@
 //!    writes nothing** more, and a day after a still day has no index until its first bundle ([`seek`] walks back
 //!    over it).
 //!    A bundle is stored deflated ([`bundle_stored`], #3284); its day index names the SHA-256 of its bytes before.
+//!    A large ground is not in it: it names the ground's files, stored once each ([`Shelf::put_files`], #10197).
 //! 4. **No words** (T8): records hold text by reference, and so do objects and bundles; [`words`] scans for them.
 //! 5. **Restore** ([`fetch`], [`restore`]) reads the head, the manifests and the objects, checks each against its
 //!    hash and checksum, and replays the records from the root with K5's [`replay`]: no local file is read.
@@ -28,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
-use directoryd::directory::store::{Store, When};
+use directoryd::directory::store::{Store, Tag, When};
 use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use replica::audience::{REFERENCE, WORDS};
@@ -39,6 +40,8 @@ use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
 use replica::ids::{Id, sha256};
 use replica::kinds::defined::defines;
+use replica::stream::far::File;
+use replica::stream::named::Named;
 use replica::stream::public::{Projection, project, touched};
 use replica::tree::Tree;
 use replica::views::{Key, Level, Redactions, View};
@@ -234,6 +237,10 @@ impl<S: Store> Store for Shared<S> {
 
     fn list(&self, prefix: &str) -> R<Vec<String>> {
         self.0.list(prefix)
+    }
+
+    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
+        self.0.listed(prefix)
     }
 
     fn delete(&self, key: &str) -> R<()> {
@@ -549,8 +556,8 @@ pub struct Packer<S: Store> {
     head_etag: Option<String>,
     base: Option<[u8; 32]>,
     pub writes: Writes,
-    /// For [`Packer::took`]: the based manifests' rows, and the last closed object read (its first record, its
-    /// records), kept while records already taken are sent again.
+    /// For [`Packer::took`]: the manifests' rows, and the last closed object read (its first record, its records), kept
+    /// while records already taken are sent again.
     rows: Option<Vec<Row>>,
     read: Option<(u64, Vec<Vec<u8>>)>,
 }
@@ -703,10 +710,10 @@ impl<S: Store> Packer<S> {
         Ok(())
     }
 
-    /// Whether a based archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
+    /// Whether the archive took record `n` as `bytes` (M20, #5554): from the open object, or from the closed one
     /// that holds it, read back from the store and checked against its manifest. A start sends again the records
-    /// since the log's last cut, in order, so the based manifests' rows are read once and the last object read is
-    /// kept, until a new record comes.
+    /// since the log's last cut, in order, so the manifests' rows from there on are read once and the last object read
+    /// is kept, until the last closed record is sent again or a new one comes.
     fn took(&mut self, n: u64, bytes: &[u8]) -> R<bool> {
         if n >= self.next {
             return Ok(false);
@@ -723,8 +730,9 @@ impl<S: Store> Packer<S> {
             .as_ref()
             .is_some_and(|(first, records)| n >= *first && n - first < records.len() as u64)
         {
-            if self.rows.is_none() {
-                self.rows = Some(self.closed_rows()?);
+            let covers = |rows: &Vec<Row>| rows.last().is_some_and(|r| r.first <= n);
+            if !self.rows.as_ref().is_some_and(covers) {
+                self.rows = Some(self.closed_rows(n)?);
             }
             let Some(r) = self
                 .rows
@@ -734,6 +742,8 @@ impl<S: Store> Packer<S> {
             else {
                 return Ok(false);
             };
+            // The object read before goes first: two are never held at once.
+            self.read = None;
             let object = get(&self.store, &r.key)?;
             if sha256(&object) != r.sha256 {
                 return refuse("archive-hash", r.key.clone());
@@ -741,24 +751,33 @@ impl<S: Store> Packer<S> {
             let s = Segment::read(&object)?;
             self.read = Some((s.first, s.records));
         }
-        Ok(self.read.as_ref().is_some_and(|(first, records)| {
+        let same = self.read.as_ref().is_some_and(|(first, records)| {
             n.checked_sub(*first)
                 .and_then(|i| records.get(i as usize))
                 .map(Vec::as_slice)
                 == Some(bytes)
-        }))
+        });
+        if n + 1 == self.open_first {
+            (self.rows, self.read) = (None, None);
+        }
+        Ok(same)
     }
 
-    /// Every closed object's row, read from the newest manifest back to the first: newest first.
-    fn closed_rows(&self) -> R<Vec<Row>> {
-        let mut rows = Vec::new();
+    /// The row of each closed object of this epoch from the one that holds record `from` on, read from the newest
+    /// manifest back: newest first.
+    fn closed_rows(&self, from: u64) -> R<Vec<Row>> {
+        let mut rows: Vec<Row> = Vec::new();
         let mut manifest = self.day.as_ref().map(|(m, _)| m.clone());
         while let Some(m) = manifest {
+            let own = m.rows.into_iter().rev().filter(|r| r.epoch == self.epoch);
+            rows.extend(own);
+            if rows.last().is_some_and(|r| r.first <= from) {
+                break;
+            }
             manifest = match &m.previous {
                 Some(key) => Some(Manifest::read(&get(&self.store, key)?)?),
                 None => None,
             };
-            rows.extend(m.rows.into_iter().rev());
         }
         Ok(rows)
     }
@@ -929,6 +948,8 @@ pub struct Bundler {
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
     stale: bool,
+    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
+    grounds: Option<Named>,
 }
 
 impl Bundler {
@@ -945,6 +966,7 @@ impl Bundler {
             based: None,
             public: None,
             stale: false,
+            grounds: None,
         }
     }
 
@@ -974,6 +996,7 @@ impl Bundler {
             }),
             public: None,
             stale: false,
+            grounds: None,
         })
     }
     /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
@@ -999,10 +1022,26 @@ impl Bundler {
 
     /// What the public is told instead of `e`; none for `e` as it is.
     fn told(&mut self, header: &Header, e: &Effect) -> R<Option<Vec<Effect>>> {
-        match &mut self.shown {
-            Some(shown) => shown.follow(header, e, &self.after),
-            None => Ok(None),
+        if self.grounds.is_none() && header.tiles_in_blocks() {
+            let mut grounds = Named::default();
+            grounds.begin(&mut self.after)?;
+            self.before = self.after.clone();
+            self.grounds = Some(grounds);
         }
+        let told = match &mut self.shown {
+            Some(shown) => shown.follow(header, e, &self.after)?,
+            None => None,
+        };
+        let Some(grounds) = &mut self.grounds else {
+            return Ok(told);
+        };
+        let list = told.as_deref().unwrap_or(std::slice::from_ref(e));
+        Ok(grounds.told(list, &self.after)?.or(told))
+    }
+
+    /// The files of large grounds named by the bundles since this was last asked, to be stored before them (#10197).
+    pub fn files(&mut self) -> Vec<File> {
+        self.grounds.as_mut().map(Named::take).unwrap_or_default()
     }
 
     /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
@@ -1346,6 +1385,16 @@ struct Shelved {
     hash: [u8; 32],
 }
 
+/// A bundle object that a start found in the store: its window's start, and what the store's list says it holds.
+struct Found {
+    start: i64,
+    tag: Tag,
+}
+
+/// The most older copies one call of [`Shelf::let_go`] removes. A store that refused for a day leaves thousands due at
+/// once; what is to be saved, and a stop's last window, wait for one call and not for all of them.
+pub const LET_GO_MOST: usize = 16;
+
 /// How far an older copy of an open minute is on its way out ([`Shelf::let_go`]).
 enum Older {
     /// The stored index may name it still.
@@ -1367,14 +1416,22 @@ pub struct Shelf<S: Store> {
     /// The ETag of each view written here (V4's event index and coarse levels), to write over it.
     etags: BTreeMap<String, String>,
     pub writes: Writes,
+    /// The bundles made again that the store has as they were made, by its list, so neither sent nor read (#10008).
+    pub found: u64,
     based: bool,
-    /// #8939: the bundle objects a start found, each with its window's start, that this run has not written again.
-    /// Once the run has passed a window it did not write, its object is gone from its day's index and the store
-    /// ([`Shelf::drop_stale`]).
-    stale: BTreeMap<String, i64>,
+    /// #8939: the bundle objects a start found that this run has not made again. Once the run has passed a window it did
+    /// not make, its object is gone from its day's index and the store ([`Shelf::drop_stale`]).
+    stale: BTreeMap<String, Found>,
+    /// The files of large grounds in the store, by key, once it was asked for them.
+    grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
     older: BTreeMap<String, Older>,
 }
+
+/// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them. A
+/// new form of these files takes a folder of its own: a build that does not know the form counts them as damaged here,
+/// and a start removes damaged ones (#10378).
+pub const GROUNDS: &str = "history/f/";
 
 impl<S: Store> Shelf<S> {
     pub fn new(store: S, prefix: &str) -> Shelf<S> {
@@ -1385,29 +1442,53 @@ impl<S: Store> Shelf<S> {
             ahead: None,
             etags: BTreeMap::new(),
             writes: Writes::default(),
+            found: 0,
             based: false,
             stale: BTreeMap::new(),
+            grounds: None,
             older: BTreeMap::new(),
         }
     }
 
+    /// Stores the files of large grounds that are not there yet, before a bundle that names them. A start names all of
+    /// a ground's again, so the store is asked once which it has.
+    pub fn put_files(&mut self, files: Vec<File>) -> R<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let under = format!("{}{GROUNDS}", self.prefix);
+        let there = match &mut self.grounds {
+            Some(there) => there,
+            none => none.insert(self.store.list(&under)?.into_iter().collect()),
+        };
+        for (hash, file) in files {
+            let key = format!("{under}{}", replica::encode::to_hex(&hash.to_bytes()));
+            if !there.contains(&key) {
+                immutable_store(&self.store, &key, &file)?;
+                there.insert(key);
+            }
+        }
+        Ok(())
+    }
+
     /// #8939: every bundle object in the store, by key, with its window's start (`<start>` or `<start>-<hash>`).
-    fn bundle_objects(&self) -> R<BTreeMap<String, i64>> {
+    fn bundle_objects(&self) -> R<BTreeMap<String, Found>> {
         Ok(self
             .store
-            .list(&format!("{}bundles/", self.prefix))?
+            .listed(&format!("{}bundles/", self.prefix))?
             .into_iter()
-            .filter_map(|key| {
+            .filter_map(|(key, tag)| {
                 let name = key.rsplit('/').next()?;
                 let start = hashed_start(&key).unwrap_or(name);
                 let start = start.parse::<i64>().ok()?;
-                Some((key, start))
+                Some((key, Found { start, tag }))
             })
             .collect())
     }
 
     /// #10267: removes the older copies of open minutes that the stored index has not named for `grace` at `now` (the
-    /// caller's clock, counted from the first call after that index), once `may` allows it; how many. A running world
+    /// caller's clock, counted from the first call after that index), once `may` allows it, at most [`LET_GO_MOST`] of them,
+    /// and none that `named` says another index than the stored one names still; how many. A running world
     /// publishes its open minute every few seconds, each time whole and under a new hash, and only a start removed what
     /// it left. Never what the index names, nor a finished minute under its start alone. At the first refusal it ends:
     /// that copy and the others due are due again after `grace` once more. What a stop leaves, the next start removes
@@ -1416,6 +1497,7 @@ impl<S: Store> Shelf<S> {
         &mut self,
         now: std::time::Instant,
         grace: std::time::Duration,
+        named: impl FnOnce(&S) -> BTreeSet<String>,
         may: impl FnOnce(&S) -> R<()>,
     ) -> R<usize> {
         let mut due = Vec::new();
@@ -1428,12 +1510,18 @@ impl<S: Store> Shelf<S> {
                 Older::Named | Older::Since(_) => {}
             }
         }
+        if !due.is_empty() {
+            let named = named(&self.store);
+            due.retain(|key| !named.contains(key));
+        }
         if due.is_empty() {
             return Ok(0);
         }
         let mut gone = 0;
         let done = may(&self.store).and_then(|()| {
-            for key in &due {
+            for key in due.iter().take(LET_GO_MOST) {
+                // Whatever the answer is, or if it is lost, it may be gone: made again, it is written again (#10008).
+                self.stale.remove(key);
                 match self.store.delete(key) {
                     Err(e) if e.name != "store-cannot-delete" => return Err(e),
                     _ => gone += 1,
@@ -1444,8 +1532,10 @@ impl<S: Store> Shelf<S> {
         for key in &due[..gone] {
             self.older.remove(key);
         }
-        for key in &due[gone..] {
-            self.older.insert(key.clone(), Older::Since(now));
+        if done.is_err() {
+            for key in &due[gone..] {
+                self.older.insert(key.clone(), Older::Since(now));
+            }
         }
         done
     }
@@ -1461,8 +1551,8 @@ impl<S: Store> Shelf<S> {
         let gone: Vec<(String, i64)> = self
             .stale
             .iter()
-            .filter(|(_, start)| start.saturating_add(WINDOW) <= reached)
-            .map(|(k, s)| (k.clone(), *s))
+            .filter(|(_, found)| found.start.saturating_add(WINDOW) <= reached)
+            .map(|(k, found)| (k.clone(), found.start))
             .collect();
         let mut days: BTreeMap<i64, std::collections::BTreeSet<&str>> = BTreeMap::new();
         for (key, start) in &gone {
@@ -1589,11 +1679,17 @@ impl<S: Store> Shelf<S> {
             self.day = None;
         }
         let key = self.bundle_key(b, hashed);
-        self.stale.remove(&key);
-        if hashed {
-            immutable_store(&self.store, &key, &bundle_stored(b))?;
+        let stored = bundle_stored(b);
+        // #10008: a start makes every window again, and the store's list says which of them it has as they were made.
+        if self.stale.remove(&key).is_some_and(|f| f.tag.is(&stored)) {
+            self.found += 1;
         } else {
-            put(&self.store, &key, &bundle_stored(b), None)?;
+            if hashed {
+                immutable_store(&self.store, &key, &stored)?;
+            } else {
+                put(&self.store, &key, &stored, None)?;
+            }
+            self.writes.bundles += 1;
         }
         self.index_row(Shelved {
             start: b.start,
@@ -1618,10 +1714,16 @@ impl<S: Store> Shelf<S> {
 
     /// A bundle written under its content hash, which no index names yet (#7722): a re-derivation writes each one as
     /// it is made and keeps only its row, so what it holds does not grow with the history. Its day index is written
-    /// with [`Shelf::index_row`] once every bundle is made.
-    fn put_unindexed(&self, b: &Bundle) -> R<Shelved> {
-        let key = self.bundle_key(b, true);
-        immutable_store(&self.store, &key, &bundle_stored(b))?;
+    /// with [`Shelf::index_row`] once every bundle is made, and until then `stale` keeps it. One that the store has as
+    /// it was made is not sent (#10008).
+    fn put_unindexed(&mut self, b: &Bundle) -> R<Shelved> {
+        let (key, stored) = (self.bundle_key(b, true), bundle_stored(b));
+        if self.stale.get(&key).is_some_and(|f| f.tag.is(&stored)) {
+            self.found += 1;
+        } else {
+            immutable_store(&self.store, &key, &stored)?;
+            self.writes.bundles += 1;
+        }
         Ok(Shelved {
             start: b.start,
             key,
@@ -1637,7 +1739,6 @@ impl<S: Store> Shelf<S> {
             self.write_index()?;
             self.day = None;
         }
-        self.writes.bundles += 1;
         if self.day.is_none() {
             let existing = if self.based {
                 self.store.get(&self.index_key(day))?
@@ -1880,7 +1981,8 @@ impl<S: Store> Archiver<S> {
         // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
         let mut rows = Vec::new();
         let mut unhashed = Vec::new();
-        let mut keep = |shelf: &Shelf<S>, made: Vec<Bundle>| -> R<()> {
+        let mut keep = |shelf: &mut Shelf<S>, files: Vec<File>, made: Vec<Bundle>| -> R<()> {
+            shelf.put_files(files)?;
             for b in made {
                 if b.observation.is_some() {
                     rows.push(shelf.put_unindexed(&b)?);
@@ -1902,14 +2004,15 @@ impl<S: Store> Archiver<S> {
                 let part = Part::read(raw)?;
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
                 let unseen = indexer.unseen(&part.effects, bundler.world());
-                keep(
-                    &self.shelf,
-                    bundler.feed_based(&self.header, first + offset as u64, raw)?,
-                )?;
+                let made = bundler.feed_based(&self.header, first + offset as u64, raw)?;
+                if !made.is_empty() {
+                    keep(&mut self.shelf, bundler.files(), made)?;
+                }
                 views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
-        keep(&self.shelf, bundler.finish()?.into_iter().collect())?;
+        let made = bundler.finish()?.into_iter().collect();
+        keep(&mut self.shelf, bundler.files(), made)?;
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
@@ -1969,9 +2072,7 @@ impl<S: Store> Archiver<S> {
                 ),
             );
         }
-        let epoch = self.packer.epoch;
-        let mut rows = self.packer.closed_rows()?;
-        rows.retain(|r| r.epoch == epoch);
+        let mut rows = self.packer.closed_rows(0)?;
         rows.reverse();
         let mut at = 0;
         for r in rows {
@@ -2011,6 +2112,7 @@ impl<S: Store> Archiver<S> {
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
         if let Some(bundle) = self.bundler.open_bundle()? {
+            self.shelf.put_files(self.bundler.files())?;
             self.shelf.put_open(&bundle)?;
         }
         for (k, v) in self.indexer.clone().finish()? {
@@ -2072,6 +2174,9 @@ impl<S: Store> Archiver<S> {
         } else {
             self.bundler.feed(&self.header, bytes)?
         };
+        if !bundles.is_empty() {
+            self.shelf.put_files(self.bundler.files())?;
+        }
         for bundle in bundles {
             self.shelf.put(&bundle)?;
         }
@@ -2081,17 +2186,18 @@ impl<S: Store> Archiver<S> {
         }
         Ok(())
     }
+    /// Takes record `n` of the log. One already archived has to be the one that is archived (#9833): a log that differs is
+    /// refused, `archive-source-mismatch`, never passed over, or the archive would go on from another life of the world.
     pub fn push(&mut self, n: u64, bytes: Vec<u8>) -> R<()> {
+        if n < self.packer.next && !self.packer.took(n, &bytes)? {
+            return refuse(
+                "archive-source-mismatch",
+                format!("record {n} is archived with other bytes"),
+            );
+        }
         if let Some((tree, _)) = &mut self.based {
             if n < self.packer.next {
-                return if self.packer.took(n, &bytes)? {
-                    Ok(())
-                } else {
-                    refuse(
-                        "archive-source-mismatch",
-                        "duplicate physical source differs",
-                    )
-                };
+                return Ok(());
             }
             if n != self.packer.next {
                 return refuse("archive-gap", "physical source does not follow");
@@ -2112,6 +2218,7 @@ impl<S: Store> Archiver<S> {
     pub fn flush(&mut self) -> R<()> {
         self.packer.flush()?;
         if let Some(b) = self.bundler.finish()? {
+            self.shelf.put_files(self.bundler.files())?;
             self.shelf.put(&b)?;
         }
         let views = if self.based.is_some() {
