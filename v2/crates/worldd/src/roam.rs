@@ -70,6 +70,8 @@ const LEVEL: i64 = 250_000;
 const STEPS: usize = 800;
 /// How many places compared with somebody's take as long as one of those steps.
 const COMPARED: usize = 100;
+/// How many such places a look takes for each of those it passes over.
+const PASSED_OVER: usize = 4;
 /// How far ahead a thing whose walk is being checked must have open ground, µs: its glide to a stand, and two ticks.
 const OPEN: Micros = GLIDE + 100_000;
 /// Somebody who has not moved for this long stands, µs.
@@ -82,6 +84,10 @@ const CROWD_LEFT: Micros = 60_000_000;
 const ENOUGH: usize = 5;
 /// The fastest anybody walks or runs, µm a second: how soon somebody far off could be here.
 const FASTEST: i64 = 4_000_000;
+/// How near to it somebody who stands may set out right at it, µm.
+const SETS_OUT: i64 = 3_000_000;
+/// How much more room it leaves on its walk to who stands than to who walks, µm: they may set out as it passes.
+const STILL_MORE: i64 = 300_000;
 /// How far round it somebody matters to its next seconds, µm.
 const NEAR: i64 = 25_000_000;
 /// How far past its ways the ground and who stands there matter, µm.
@@ -136,6 +142,12 @@ struct Yard<'a> {
 }
 
 impl Yard<'_> {
+    /// All `n` of those about are passed over once.
+    fn passes(&self, n: usize) {
+        self.steps.set(self.steps.get() + 1);
+        self.compared(n * PASSED_OVER);
+    }
+
     /// The ground at `p`, on the ground's own plan.
     fn on(&self, p: [i64; 2]) -> Option<Body> {
         let node = self.town.ground;
@@ -217,6 +229,8 @@ struct Thing {
     moved: Option<Moved>,
     /// When it looks round again.
     look: Micros,
+    /// Who stood near as it last looked: as one of them sets out, it looks at once.
+    beside: Vec<Id>,
     /// Its node says why it has no walk.
     said: bool,
     /// Its walk is to be chosen, from `not_before` on.
@@ -238,6 +252,8 @@ struct Thing {
 struct About {
     movers: Vec<Mover>,
     stills: Vec<Still>,
+    /// Who does not move now, and where.
+    stand: Vec<(Id, [i64; 2])>,
 }
 
 /// What a kind's entry says that matters here.
@@ -376,6 +392,13 @@ impl Roaming {
         now: Micros,
         out: &mut Out,
     ) {
+        let c = &b.runner.controller;
+        for t in self.things.values_mut().filter(|t| !t.beside.is_empty()) {
+            let sets_out = |id: &Id| c.body(*id).is_some_and(|m| m.linear != Vec3::ZERO);
+            if t.beside.iter().any(sets_out) {
+                (t.look, t.beside) = (now, Vec::new());
+            }
+        }
         if !self.things.values().any(|t| t.due(now)) {
             return;
         }
@@ -399,6 +422,8 @@ impl Roaming {
                 });
             }
         }
+        // However many looked: half of a tick's steps is for checks and choices.
+        steps.set(steps.get().min(STEPS / 2));
         for id in ids() {
             let begins = |t: &Thing| t.begins(now) && steps.get() < STEPS;
             let begins = self.things.get(id).is_some_and(begins);
@@ -643,6 +668,7 @@ impl Roaming {
             check: was.is_some().then(Check::default),
             moved: was,
             look: looks_at(id, now, OFTEN),
+            beside: Vec::new(),
             said,
             must: !fits || stood,
             not_before: now,
@@ -716,7 +742,7 @@ impl Roaming {
     /// Everybody on the open ground, whoever sits or lies in a place there too, and of them those who stay where they are.
     fn about(&mut self, b: &Bodies, loads: &[Carried], now: Micros) -> About {
         let ground = b.town.ground;
-        let (mut movers, mut stills) = (Vec::new(), Vec::new());
+        let (mut movers, mut stills, mut stand) = (Vec::new(), Vec::new(), Vec::new());
         let mut seen = BTreeMap::new();
         for m in b.runner.controller.bodies() {
             let met = sim::host::met_at(&b.runner.controller, m, ground);
@@ -726,7 +752,14 @@ impl Roaming {
             let speed = dist([0, 0], flat(m.linear));
             let ahead = match b.town.corners_left(m.id) {
                 _ if speed == 0 => Vec::new(),
-                Some((node, corners)) if node == ground => corners,
+                Some((node, mut corners)) if node == ground => {
+                    // On a way round somebody, it goes on to its leg's end from there.
+                    let leg = b.unstuck.ladder.leg(m.id).map(|(_, l)| flat(l.to));
+                    if cut("ROAM_C") {
+                        corners.extend(leg.filter(|to| corners.last() != Some(to)));
+                    }
+                    corners
+                }
                 _ => vec![onward(at, m.linear)],
             };
             let since = match self.seen.get(&m.id) {
@@ -734,11 +767,12 @@ impl Roaming {
                 _ => now,
             };
             seen.insert(m.id, (at, since));
+            if speed == 0 {
+                stand.push((m.id, at));
+            }
             if speed == 0 && now - since >= STANDS {
-                stills.extend(met.iter().map(|p| Still {
-                    at: flat(*p),
-                    room: ROOM,
-                }));
+                let room = ROOM + if cut("ROAM_B") { STILL_MORE } else { 0 };
+                stills.extend(met.iter().map(|p| Still { at: flat(*p), room }));
             }
             // The head and the feet of one who lies.
             movers.extend(met[1..].iter().map(|p| Mover {
@@ -767,7 +801,11 @@ impl Roaming {
             }));
         }
         self.seen = seen;
-        About { movers, stills }
+        About {
+            movers,
+            stills,
+            stand,
+        }
     }
 }
 
@@ -1103,6 +1141,7 @@ impl Thing {
                 self.not_before = now + CROWD_LEFT;
             }
             let reads = self.reads(now);
+            yard.passes(movers.len());
             let near = self.here_of(&self.near(movers, reads.at));
             let begun = walk.load().map(|roam| {
                 let change = onto(&reads, now, first, &roam, &self.wants, &near, yard)?;
@@ -1139,10 +1178,15 @@ impl Thing {
     /// Looks for somebody in its way.
     fn looks(&mut self, id: Id, yard: &Yard, about: &About, now: Micros, out: &mut Out) {
         let reads = self.reads(now);
+        yard.passes(about.movers.len());
         let near = self.near(&about.movers, reads.at);
         let on = self.there(reads.at);
         let next = next_look(on, near.iter().copied(), &self.wants, FASTEST);
         self.look = looks_at(id, now, next);
+        if cut("ROAM_A") {
+            let beside = about.stand.iter().filter(|(_, p)| within(*p, on, SETS_OUT));
+            self.beside = beside.take(8).map(|(id, _)| *id).collect();
+        }
         let heeds = heeds(on, reads.speed, &self.wants, near.iter().copied());
         let Some(moved) = &self.moved else { return };
         let stood = self.stills(&about.stills);
@@ -1175,4 +1219,18 @@ impl Thing {
             }
         }
     }
+}
+
+/// TRIAL ONLY.
+fn cut(name: &str) -> bool {
+    use std::sync::OnceLock;
+    static A: OnceLock<bool> = OnceLock::new();
+    static B: OnceLock<bool> = OnceLock::new();
+    static C: OnceLock<bool> = OnceLock::new();
+    let of = match name {
+        "ROAM_A" => &A,
+        "ROAM_B" => &B,
+        _ => &C,
+    };
+    *of.get_or_init(|| std::env::var(name).is_ok())
 }
