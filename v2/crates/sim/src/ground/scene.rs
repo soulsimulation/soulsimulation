@@ -1349,12 +1349,10 @@ pub fn slot_most(slots: &Value, n: u64) -> Option<u64> {
 
 /// Every place of slot `n` as [`slot_spot`] gives one (offsets from the slot's point, µm), with the turn what it holds
 /// is given; `None` when the slot is not in the field. Whether the slot names places or hangs: its row is longer than
-/// six values.
+/// six values. Of a thing that names very many, the first [`SLOT_PLACES_MOST`] of each slot are given and
+/// [`PLACES_MOST`] in all, in the order of its rows; one is given of every slot. What stands at another stays there.
 pub fn slot_spots(slots: &Value, n: u64) -> Option<(Vec<Vec3>, Quat)> {
-    let r = row(slots)
-        .iter()
-        .map(row)
-        .find(|r| r.first().and_then(int) == i64::try_from(n).ok())?;
+    let (r, most) = places_row(slots, n)?;
     let at = |k: usize| r.get(k).and_then(um);
     let point = Vec3::new(at(1)?, at(2)?, at(3)?);
     let drop = r.get(6).and_then(um).unwrap_or(0);
@@ -1362,6 +1360,7 @@ pub fn slot_spots(slots: &Value, n: u64) -> Option<(Vec<Vec3>, Quat)> {
     let places: Vec<Vec3> = match r.get(8..).filter(|p| p.len() >= 3) {
         Some(p) => p
             .chunks_exact(3)
+            .take(most)
             .map(|c| Some(Vec3::new(um(&c[0])?, um(&c[1])?, um(&c[2])?)))
             .collect::<Option<_>>()?,
         None => vec![point],
@@ -1382,8 +1381,38 @@ pub fn slot_spots(slots: &Value, n: u64) -> Option<(Vec<Vec3>, Quat)> {
     Some((spots, turn))
 }
 
+/// The most places [`slot_spots`] gives of one slot; the library's most is 20.
+pub const SLOT_PLACES_MOST: usize = 64;
+/// The most places [`slot_spots`] gives of all a thing's slots; the library's most is 43.
+pub const PLACES_MOST: usize = 256;
+
+/// How many places a slot's row names: from its ninth value on, three values each.
+fn named(row: &[Value]) -> usize {
+    row.len().saturating_sub(8) / 3
+}
+
+/// Slot `n`'s row, and how many of the places it names [`slot_spots`] gives: at least one.
+fn places_row(slots: &Value, n: u64) -> Option<(&[Value], usize)> {
+    let mut left = PLACES_MOST;
+    for r in row(slots).iter().map(row) {
+        let gives = named(r).min(SLOT_PLACES_MOST).min(left);
+        if r.first().and_then(int) == i64::try_from(n).ok() {
+            return Some((r, gives.max(1)));
+        }
+        left -= gives;
+    }
+    None
+}
+
+/// How many places slot `n` has, given by [`slot_spots`] or not: one when it names none, 0 when it is not in the field.
+pub fn slot_places(slots: &Value, n: u64) -> usize {
+    places_row(slots, n).map_or(0, |(r, _)| named(r).max(1))
+}
+
 /// Within a millimetre on every axis is the same place in a slot.
 pub fn same_spot(a: Vec3, b: Vec3) -> bool {
+    #[cfg(test)]
+    crate::compare::COMPARED.set(crate::compare::COMPARED.get() + 1);
     a.apart(b) < 1_000
 }
 
