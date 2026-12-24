@@ -1180,7 +1180,7 @@ fn held_over_a_stud(
 }
 
 /// Where the two of [`held_over_a_stud`] go in the end.
-const CLEAR: [(usize, (i64, i64)); 2] = [(2, (-1_600, 2_000)), (3, (-1_600, -9_000))];
+const CLEAR: [(usize, (i64, i64)); 2] = [(2, (-1_600, 2_000)), (3, (-1_600, -7_400))];
 
 /// How often a build has said that its part is carried aside.
 fn asides(words: &[String]) -> usize {
