@@ -325,7 +325,10 @@ impl Deck {
         from: (i64, i64),
         above: &[(usize, (i64, i64))],
     ) {
-        let up = above.iter().map(|a| a.0).collect::<std::collections::BTreeSet<_>>();
+        let up = above
+            .iter()
+            .map(|a| a.0)
+            .collect::<std::collections::BTreeSet<_>>();
         let up = up.len();
         let (crew, part) = self.lifted(n, name, [(0, lies[0]), (1, lies[1])], above);
         self.carry(crew, from);
@@ -576,7 +579,9 @@ const WAIT: [(usize, (i64, i64)); 3] = [(2, (0, -4_400)), (3, (0, -5_400)), (4, 
 
 /// How far outside its place a beam's crew puts it in from, mm.
 fn beam_out() -> i64 {
-    entry_crew("construction/deck_beam.json").put_off_mm.unwrap()
+    entry_crew("construction/deck_beam.json")
+        .put_off_mm
+        .unwrap()
 }
 
 /// The stands on the deck. One comes there from the ladder, some by a second walk along the deck's edge: a walk ends up
@@ -586,21 +591,17 @@ type Stands<const N: usize> = [(usize, (i64, i64)); N];
 const BEAM_WEST: Stands<2> = [(2, (-572, -1_400)), (3, (-572, -2_280))];
 const BEAM_EAST: Stands<2> = [(2, (572, -620)), (3, (572, -1_500))];
 /// A 2x4: two at the deck's edge either side of its line, the third where it comes over the middle.
-const JOIST_WEST: Stands<4> = [
-    (2, (-572, -1_600)),
-    (2, (-572, -1_300)),
-    (3, (-572, -1_800)),
-    (4, (300, -1_600)),
-];
-const JOIST_FROM: (i64, i64) = (-2_040, -1_450);
+const JOIST_WEST: Stands<3> = [(2, (-572, -1_300)), (3, (-572, -1_800)), (4, (300, -1_600))];
+/// Between the two at the edge, and slid across to its line: they reach it farther out so.
+const JOIST_FROM: (i64, i64) = (-2_040, -1_545);
 /// A sheet: two at the edge, one before each end of its short side, the third by the far edge: it holds the first end
 /// that comes over until it lies.
 const SHEET_WEST: Stands<5> = [
+    (4, (440, -1_590)),
     (3, (-572, -1_500)),
     (3, (-572, -2_300)),
     (2, (-572, -1_350)),
     (2, (-572, -1_700)),
-    (4, (440, -1_590)),
 ];
 /// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle: 30 mm farther out those
 /// at the deck's edge do not reach its end.
@@ -663,17 +664,30 @@ fn i9142_a_beam_those_above_let_go_is_not_seated() {
             assert_eq!(gone.kind, 1, "Soul {soul} leaves: {gone:?}");
             gone.entries.iter().copied().min().expect("a leave's entry")
         });
+        let times = |of: &[u64]| -> Vec<(u64, i64)> {
+            let log = logged_all(&k.w);
+            let all = log.iter().flat_map(|p| &p.effects);
+            all.map(|e| (e.envelope.sequence, e.envelope.at))
+                .filter(|e| of.contains(&e.0))
+                .collect()
+        };
         println!(
-            "LEFT {left} µm before its place, at {gone:?}; the put: {} {} {} {:?}",
-            got.kind, got.reason, got.detail, got.entries
+            "LEFT {left} µm before its place, at {:?}; the put: {} {} {}",
+            times(&gone),
+            got.kind,
+            got.reason,
+            got.detail
         );
         let (copy, _) = served_copy(&k.w);
         let seated = in_slot(copy.tree(), k.row, k.number(name));
         if got.kind == 1 {
-            let seat = got.entries.iter().max().expect("the seat's entry");
+            // Heard in the tick it is seated in: they held it until then. Nothing of the seat is later than they left.
+            let left = times(&gone).iter().map(|e| e.1).min().unwrap();
+            let seat = times(&got.entries);
+            println!("SEATED {:?}", &seat[seat.len().saturating_sub(8)..]);
             assert!(
-                gone.iter().all(|g| g > seat),
-                "seated at {seat} with those above gone at {gone:?}"
+                seat.iter().all(|e| e.1 <= left),
+                "seated after those above left at {left}: {seat:?}"
             );
             break;
         }
@@ -759,5 +773,11 @@ fn i9142_trial_a_sheet_alone() {
     k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
     k.fill(&["joist_1_1_upper", "joist_1_2_upper", "joist_1_3_upper"]);
     k.walk(&WAIT, "outside the end frame");
-    k.hand_up(0, "sheet_1_1_upper", ends(1_200, lies), SHEET_FROM, &SHEET_WEST);
+    k.hand_up(
+        0,
+        "sheet_1_1_upper",
+        ends(1_200, lies),
+        SHEET_FROM,
+        &SHEET_WEST,
+    );
 }

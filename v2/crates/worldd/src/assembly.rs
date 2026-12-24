@@ -10378,7 +10378,17 @@ mod tests {
         let mut s = Setting {
             taken: vec![(id, Vec3::ZERO, 0, None)],
             above: vec![up],
-            ..Setting::new(id, target, (id, id), id, reach, ends.0, ends.1, 0, Vec::new())
+            ..Setting::new(
+                id,
+                target,
+                (id, id),
+                id,
+                reach,
+                ends.0,
+                ends.1,
+                0,
+                Vec::new(),
+            )
         };
         assert!(within_reach(place, s.reach_at_end()).is_ok());
         s.drop_hold(id);
