@@ -50,6 +50,7 @@ fn ride() -> Table {
         speed: 3_000_000,
         t0: 0,
         within: 60_000_000,
+        going: Default::default(),
     }
     .load()
     .unwrap()

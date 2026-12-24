@@ -488,6 +488,19 @@ is, never how the engine moves it. `vehicle`: `drive` (a slot admitting one body
 other body slot is a passenger seat), `steer` (a form of this kind, `who` is `holder`, with a `move` step: whoever holds
 the drive seat steers), `speed_mm_s` (whole millimetres per second above zero), `ground` (`level`: ground without doors,
 stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geometry.bounds_mm`, which is required.
+**Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
+`v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
+(`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
+is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
+on ground level enough for it. With no such way the
+steer is refused `no-way-for-its-size`, naming the nearest place a way was found to, and
+nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
+`no-way-in-time`, which says that there may be one all the same. On its way it keeps the
+ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
+waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
+ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
+(`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
+where to, and, while it waits, since when, until when at most and for whom, where everybody may be told of that one.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
@@ -734,6 +747,7 @@ A crew already reporting a refusal keeps that reason while it checks again.
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
 | 8 | the planned place number for an interrupted delivery, on the event and on the node when kept |
 | 9 | on the event of a crew, the bodies whose leaves wait for this reason, or waited for it when the reason is empty. Absent when there are none |
+| 10 | how many more members the build's next step needs, on the event and on the node ([#10180](https://github.com/soulsimulation/soulsimulation/issues/10180)). Absent, with 4, when it has enough and some are busy |
 
 A body inside a closed container is never named: the outermost such container is, as the thing in the way. What a
 member may not see is in neither the fields nor the words, which say "somebody" or "something" there. Nor is anything
