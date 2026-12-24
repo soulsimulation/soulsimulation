@@ -112,9 +112,11 @@ struct Fared {
     step: i64,
 }
 
+/// `comers` in the world until tick `until`; `goes`: who walks where (mm from the dance's middle), sent at which tick.
 fn played(
     make: fn() -> Result<Bodies, replica::effects::Refusal>,
     comers: &[Comer],
+    goes: &[(usize, [i64; 2], i64)],
     until: i64,
 ) -> Vec<Fared> {
     let g = ground();
@@ -157,6 +159,20 @@ fn played(
             })
             .unwrap();
         asked.push(Some(rx));
+    }
+    let mut gone = Vec::new();
+    for (k, to, tick) in goes {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(dancer(*k), 1, "test:walk", Some(g), point(about(*to)));
+        run.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: *tick,
+                bytes,
+                reply,
+            })
+            .unwrap();
+        gone.push(rx);
     }
     let mut heard: Vec<Option<(i64, Vec<u8>)>> = vec![None; comers.len()];
     for tick in (20..=until).step_by(20) {
@@ -235,6 +251,56 @@ fn all_in(comers: &[Comer], fared: &[Fared]) -> usize {
     out
 }
 
+/// Nine Souls who stand shoulder to shoulder all round place 2 and stay, and one who asks for that place.
+fn shut_in() -> Vec<Comer> {
+    let mut all: Vec<Comer> = vec![([-4_000, 0], Some((2, 1)))];
+    for [x, z] in [
+        [800, 0],
+        [613, 514],
+        [139, 788],
+        [-400, 693],
+        [-752, 274],
+        [-752, -274],
+        [-400, -693],
+        [139, -788],
+        [613, -514],
+    ] {
+        all.push(([-800 + x, z], None));
+    }
+    all
+}
+
+/// A place nobody can get to is no wait without an end: the walk goes on for a minute at most, then the join is refused
+/// `out-of-reach` with what to do next, the Soul never moved but on its own feet and not in the place.
+#[test]
+fn i10315_a_place_shut_in_by_others_is_refused_within_its_time() {
+    let fared = played(|| standing(&shut_in()), &shut_in(), &[], 2_400);
+    all_in(&shut_in(), &fared);
+    let f = &fared[0];
+    let (tick, answer) = f.answer.as_ref().expect("answered in the end");
+    assert_eq!(answer, &Err("out-of-reach".to_owned()));
+    assert!((1_200..1_600).contains(tick), "after a minute of trying, not at once: {tick}");
+    assert!(f.words.contains("next: "), "{}", f.words);
+    assert_ne!(f.place.0, Some(reel()));
+    assert!(f.step <= STEP_MOST, "on its own feet: {}", f.step);
+}
+
+/// The farthest a body comes in one row on foot, µm: a tenth of a second at a brisk walk.
+const STEP_MOST: i64 = 250_000;
+
+/// And one of those in the way leaves after half a minute: the Soul that kept trying takes its place, with nothing asked
+/// again.
+#[test]
+fn i10315_once_one_in_the_way_leaves_the_place_is_taken() {
+    let goes = [(5, [-6_000, 2_000], 600), (6, [-6_000, -2_000], 600)];
+    let fared = played(|| standing(&shut_in()), &shut_in(), &goes, 2_400);
+    let left = all_in(&shut_in(), &fared);
+    assert_eq!(left, 0, "in its place once the way was clear");
+    let (tick, _) = fared[0].answer.as_ref().expect("answered");
+    assert!((600..1_300).contains(tick), "{tick}");
+    assert!(fared[0].step <= STEP_MOST, "on its own feet: {}", fared[0].step);
+}
+
 static SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn drawn(seed: u64) -> Vec<Comer> {
@@ -265,6 +331,7 @@ fn sweep_who_gets_in() {
         let fared = played(
             || standing(&drawn(SEED.load(std::sync::atomic::Ordering::SeqCst))),
             &comers,
+            &[],
             2_400,
         );
         println!("SEED {seed}");

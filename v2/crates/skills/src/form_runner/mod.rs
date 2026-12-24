@@ -2479,6 +2479,9 @@ pub enum Woke {
     Moved(Name),
     /// The move the runner asked for reached its contact instant (B2: the end of its first phase).
     Contact,
+    /// The crowd ended the walk short of the place the sit in progress takes, out of its reach (#10315): the walk is
+    /// planned again from where the body stands ([`Runner::walked_in`]).
+    Crowded,
     /// The Soul leaves the run.
     Leave,
 }
@@ -2794,6 +2797,15 @@ impl Runner {
     pub fn last_walk(&self) -> bool {
         !self.again
             && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
+    }
+
+    /// Whether the step in progress takes a place right after the walk to it (#10315): the crowd may have ended that
+    /// walk short, and the run may walk on ([`Woke::Crowded`]).
+    pub fn walked_in(&self) -> bool {
+        let before = self.at.checked_sub(1).and_then(|i| self.steps.get(i));
+        !self.leaving
+            && matches!(self.step(), Some(Step::Sit { .. }))
+            && matches!(before, Some(Step::WalkTo { .. }))
     }
 
     /// The steps still to come, the one in progress first; none once the run has ended.
@@ -3261,6 +3273,15 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
+            (Woke::Crowded, _) if self.walked_in() => {
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.at -= 1;
+                (self.again, self.arm, self.planning) = (false, ArmPlan::Here, true);
+                Next::Planning
+            }
             // The places for what the run makes were not given in time (#6520).
             (Woke::Timer(id), None) if self.timer == Some(id) => {
                 self.timer = None;
