@@ -247,3 +247,33 @@ test('where two roads of the same look cross, the rim of the round patch lies on
   };
   assert.ok(Math.abs(rimAt('dirt') - 0.052) < 1e-3); assert.ok(Math.abs(rimAt('gravel') - 0.075) < 1e-3);
 });
+
+test('a worn road is ragged at its edges and as the ground is there, whole where roads meet, and no heavier than a new one', () => {
+  const made = (more: Record<string, unknown>) => {
+    const w = world(), look = { width: 8, material: 'asphalt', color: '#7d7871', kerb: false, lines: false, shoulder: 0, maxGrade: 0, ...more };
+    placeP(w, 'core/road@1', 'one', { path: [[-60, 0], [60, 0]] }, look); placeP(w, 'core/road@1', 'cross', { path: [[-30, -40], [-30, 40]] }, look); placeP(w, 'core/road@1', 'tee', { path: [[30, 0], [30, 40]] }, look);
+    return w;
+  };
+  const worn = made({ wear: 1 }), fresh = made({}), names = ['one', 'cross', 'tee'];
+  /** The corners of `one` between its crossings: how far out they lie, and how bright they are. */
+  const corners = (w: WorldModel) => { const out: { z: number; b: number }[] = []; draw(w, 'one')!.traverse((o) => { const g = (o as THREE.Mesh).geometry; if (!g) return; const p = g.attributes.position, c = g.attributes.color; for (let i = 0; i < p.count; i++) if (Math.abs(p.getX(i)) < 20) out.push({ z: Math.abs(p.getZ(i)), b: c.getY(i) }); }); return out; };
+  const edge = (w: WorldModel) => corners(w).filter((c) => c.z > 3.05), middle = (w: WorldModel) => corners(w).filter((c) => c.z < 1.5), mean = (l: { b: number }[]) => l.reduce((s, c) => s + c.b, 0) / l.length;
+  assert.ok(edge(fresh).every((c) => Math.abs(c.z - 4) < 1e-6), 'new: straight');
+  const out = edge(worn).map((c) => c.z); assert.ok(Math.max(...out) - Math.min(...out) > 0.3 && Math.max(...out) <= 4 + 1e-6 && Math.min(...out) >= 3 - 1e-6, `edge ${Math.min(...out)} to ${Math.max(...out)}`);
+  const apart = (w: WorldModel) => mean(edge(w)) - mean(middle(w));
+  assert.ok(apart(worn) > 0.04 && Math.abs(apart(fresh)) < 0.01, `its edge is greener, as the grass beside it: ${apart(worn)}, new ${apart(fresh)}`);
+  for (const at of [[-32.9, -8, -27.1, 8], [27.1, -2.9, 32.9, 8]] as [number, number, number, number][]) { const { bare } = paving(worn, names, at); assert.ok(bare < 0.6, `${bare.toFixed(2)} m² bare where they meet`); }
+  assert.ok(names.reduce((s, n) => s + tris(draw(worn, n)), 0) <= names.reduce((s, n) => s + tris(draw(fresh, n)), 0));
+});
+
+test('a way that is only a line draws nothing, and the road it runs on is whole and has no crossing with it', () => {
+  const made = (lane: Record<string, unknown> | null) => {
+    const w = world(), plain = { kerb: false, lines: false, shoulder: 0, maxGrade: 0 };
+    placeP(w, 'core/road@1', 'street', { path: [[-40, 0], [40, 0]] }, { ...plain, width: 8, material: 'asphalt' });
+    if (lane) placeP(w, 'core/track@1', 'lane', { path: [[-30, -12], [-10, 2.5], [10, 2.5], [30, -12]] }, { ...plain, width: 3, material: 'gravel', ...lane });
+    return w;
+  };
+  const alone = tris(draw(made(null), 'street')), line = made({ surface: false });
+  assert.equal(draw(line, 'lane'), null); assert.equal(tris(draw(line, 'street')), alone);
+  const seen = made({}); assert.ok(tris(draw(seen, 'lane')) > 0); assert.notEqual(tris(draw(seen, 'street')) + tris(draw(seen, 'lane')), alone);
+});
