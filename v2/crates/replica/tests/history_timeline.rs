@@ -319,8 +319,9 @@ fn a_first_record_from_before_the_minute_plays_at_its_start() {
     for observed in [false, true] {
         let b = bundle_from(START, &h, &s, &es(START - 50_000), observed);
         let t = read(&h, &b, START);
+        assert!(t.initial.contains_key(&a), "there from the start on");
         let at: Vec<_> = t.transitions.iter().map(|t| t.at).collect();
-        assert_eq!(at, [START, START + 1_000_000]);
+        assert_eq!(at, [START + 1_000_000]);
         assert_eq!((t.stats.late.count, t.stats.late.first), (1, Some(0)));
         parity(&h, &b, START, &[START, START + 1_000_000]);
         let b = bundle_from(START, &h, &s, &es(START - 1_000_001), observed);

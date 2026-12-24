@@ -29,13 +29,13 @@ jobs:
         run: cargo test -p archive --locked --test archive i10267 -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 120
       - name: The older copies in the server
         if: always()
-        run: cargo test -p worldd --locked --lib i10267 -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 120
+        run: cargo test -p worldd --locked --bin worldd i10267 -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 120
       - name: The archive's other tests
         if: always()
         run: cargo test -p archive --locked 2>&1 | grep -v "Compiling" | tail -n 120
       - name: The server's
         if: always()
-        run: cargo test -p worldd --locked --lib serve 2>&1 | grep -v "Compiling" | tail -n 60
+        run: cargo test -p worldd --locked --bin worldd serve 2>&1 | grep -v "Compiling" | tail -n 60
   legs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
