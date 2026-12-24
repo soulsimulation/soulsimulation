@@ -16059,7 +16059,10 @@ impl Engine {
             tick,
             told,
         };
+        let began = std::time::Instant::now();
         self.out.extend(self.lines.tick(&on, slots, coming));
+        crate::trial_cost::took("a tick's own part", began);
+        crate::trial_cost::marked();
     }
 
     /// A creator's edit was committed (E209): at the next tick, every assembly whose facts it changed has them written
