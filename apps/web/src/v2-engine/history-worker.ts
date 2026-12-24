@@ -11,7 +11,7 @@ import { coursePlaces, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
-import { dayKeeper, once } from './history-keep.ts';
+import { dayKeeper, named, once } from './history-keep.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -114,11 +114,14 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const head = header(base);
   // V4's walk (history-keys.ts): back over days with no index (a still world's) to the newest that has one, asking for
   // no day after the world's own today (`now`, the page's world time) nor before its first (`floor`)
-  const today = Math.floor(now / DAY_US), found = await walk(at, now, floor, (day) => dayIndex(base, day, today));
-  if (!found) throw new Error(`no history in the year before ${at} µs`);
-  if (under?.key === found.key) Object.assign(under, { stopped: false, wanted: true });
-  // a read ahead stopped before the seek knew it wanted that bundle: read it again
-  const stored = await bundle(base, found.key).catch(() => bundle(base, found.key));
+  const today = Math.floor(now / DAY_US);
+  // read again when a read ahead stopped before the seek knew it wanted that bundle, or the copy it names has gone
+  const got = await named(() => walk(at, now, floor, (day) => dayIndex(base, day, today)), (key) => {
+    if (under?.key === key) Object.assign(under, { stopped: false, wanted: true });
+    return bundle(base, key);
+  }, days.forget);
+  if (!got) throw new Error(`no history in the year before ${at} µs`);
+  const { found, read: stored } = got;
   await ready();
   const inflated=await inflate(stored);
   // Read the extent only to request the validated API. No node/effect is exposed before it validates the entire batch.
