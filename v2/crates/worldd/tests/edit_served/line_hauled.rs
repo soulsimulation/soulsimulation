@@ -707,21 +707,32 @@ fn i10182_measures_a_whole_train() {
             pass(&l.w, Duration::from_secs(5));
             mark(what);
         };
+        // Every one of them signs in and walks to where it stays: the first twenty after these two beside a carpet each, the
+        // others between the near stop and the carpets.
+        let mut hands = Vec::new();
+        for k in 1..souls as usize {
+            let mut one = Hand::new(&l.socket, &l.w, l.w.souls[k]);
+            let to = match k {
+                2..=21 => carpets[k - 2].1.map(|v| v + 2_500),
+                _ => {
+                    let n = if k == 1 { 0 } else { k as i64 - 21 };
+                    [-44_000 + 3_000 * (n % 15), -106_500 - 2_300 * (n / 15)]
+                }
+            };
+            goes(&l, &mut one, to);
+            hands.push(one);
+        }
         let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
         let a = goes(&l, &mut ada, [-45_000, -103_000]);
         l.at("near");
         boards_on(&l, l.ids["car_1"], &mut ada, a);
-        lap("a lap, nobody on a thing but the rider");
+        lap("a lap, all but the rider stand");
         if souls > 2 {
-            let mut hands = Vec::new();
-            for (k, (name, [x, z])) in carpets.iter().enumerate() {
-                let mut one = Hand::new(&l.socket, &l.w, l.w.souls[k + 2]);
-                goes(&l, &mut one, [x + 2_500, z + 2_500]);
-                let got = one.act("eden:sit", l.ids[name.as_str()], BTreeMap::new());
+            for (k, (name, _)) in carpets.iter().enumerate() {
+                let got = hands[k + 1].act("eden:sit", l.ids[name.as_str()], BTreeMap::new());
                 assert_eq!(got.kind, 1, "{k} sits down: {got:?}");
-                hands.push(one);
             }
-            lap("a lap, twenty more sit on things");
+            lap("a lap, twenty of them sit on things");
         }
         println!("#10182 there and back takes {} s", l.table().period / M);
         drop(server);
