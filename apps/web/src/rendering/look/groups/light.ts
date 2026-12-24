@@ -1,4 +1,5 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes.
+import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { BodyShadows } from '../body-shadows.ts';
 import { registerLookFrame } from '../registry.ts';
 export const light = {
@@ -20,5 +21,5 @@ const bodies = new WeakMap<object, BodyShadows>();
 registerLookFrame({
   id: 'body-shadows', order: -30,
   start: ({ scene }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); }; },
-  frame: ({ scene, record }) => { bodies.get(scene)!.update(record.subjects.bodies); },
+  frame: ({ scene, record }) => { bodies.get(scene)!.update(record.subjects.bodies, arrivalGate.pending()); },
 });

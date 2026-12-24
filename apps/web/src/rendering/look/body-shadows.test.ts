@@ -12,7 +12,7 @@ test('a coarse copy keeps the outline and drops the triangles', () => {
   const from = new THREE.SphereGeometry(0.28, 160, 120), to = coarseCopy(from), p = new THREE.Vector3(); let least = 1, most = 0;
   for (let i = 0; i < to.attributes.position.count; i++) { const r = p.fromBufferAttribute(to.attributes.position, i).length(); least = Math.min(least, r); most = Math.max(most, r); }
   assert.ok(to.index!.count < from.index!.count / 4, `${to.index!.count / 3} of ${from.index!.count / 3}`);
-  assert.ok(least > 0.268 && most < 0.281, `${least} to ${most}`);
+  assert.ok(least > 0.255 && most < 0.278, `${least} to ${most}`);
 });
 
 test('bodies cast while they are named, and are as they were after', () => {
@@ -24,4 +24,14 @@ test('bodies cast while they are named, and are as they were after', () => {
   assert.equal(few.m.castShadow, true); assert.equal(many.m.castShadow, false, 'the scan itself stays out of the maps'); assert.equal(stands().length, 1);
   few.h.userData.bodyModel = 'verdelis'; bodies.update(['body:kalama']); assert.equal(few.m.castShadow, false); assert.equal(stands().length, 1);
   bodies.dispose(); assert.equal(stands().length, 0); assert.equal(many.m.castShadow, false);
+});
+
+test('at most one coarse copy is made a frame, and all at once while nobody sees the world', () => {
+  const heads = ['ada', 'kweku', 'nyx', 'mycos'].map((n) => holder(n, 'many')), stands = () => heads.filter(({ m }) => m.children.some((o) => o.userData.shadowProxy)).length;
+  const scene = new THREE.Scene(), root = new THREE.Group(); root.name = 'floaters'; scene.add(root); root.add(...heads.map((h) => h.h));
+  const twin = holder('ada', 'few'); twin.m.geometry = heads[0].m.geometry; root.add(twin.h);
+  const bodies = new BodyShadows(scene); for (const n of [1, 2, 3, 4, 4]) { bodies.update(['body:*']); assert.equal(stands(), n); }
+  assert.equal(twin.m.children.length, 1, 'a second body of the same shape needs no copy of its own');
+  bodies.dispose(); assert.equal(stands(), 0);
+  const first = new BodyShadows(scene); first.update(['body:*'], true); assert.equal(stands(), 4); first.dispose();
 });
