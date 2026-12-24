@@ -1,0 +1,182 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:open_bus",
+  "owner": "thing",
+  "state": {},
+  "points": {
+    "step_1": {"role": "stand", "at_mm": [-1900, 0, -2000], "yaw_mdeg": 90000},
+    "step_2": {"role": "stand", "at_mm": [-1900, 0, -500], "yaw_mdeg": 90000},
+    "step_3": {"role": "stand", "at_mm": [-1900, 0, 1000], "yaw_mdeg": 90000},
+    "step_4": {"role": "stand", "at_mm": [-1900, 0, 2500], "yaw_mdeg": 90000}
+  },
+  "slots": {
+    "seat_1": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [700, 1000, -2000],
+      "stand": "step_1",
+      "row": "seats",
+      "place": 1,
+      "end": "first"
+    },
+    "seat_2": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [700, 1000, -500],
+      "stand": "step_2",
+      "row": "seats",
+      "place": 2
+    },
+    "seat_3": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [700, 1000, 1000],
+      "stand": "step_3",
+      "row": "seats",
+      "place": 3
+    },
+    "seat_4": {
+      "admits": "body",
+      "posture": "sit",
+      "most": 1,
+      "at_mm": [700, 1000, 2500],
+      "stand": "step_4",
+      "row": "seats",
+      "place": 4,
+      "end": "last"
+    }
+  },
+  "geometry": {"bounds_mm": [2560, 3050, 10130]},
+  "forms": {
+    "board": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
+      },
+      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}],
+      "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
+      "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "boarded"}]
+    }
+  },
+  "ride": {
+    "seats": ["seat_1", "seat_2", "seat_3", "seat_4"],
+    "line": {
+      "along": ["eden:road", "eden:street", "eden:track"],
+      "calls_at": ["eden:tram_stop"],
+      "stands_ms": 20000,
+      "waits_ms": 60000
+    },
+    "returns": false,
+    "speed_mm_s": 8000,
+    "turn_mm": 10000,
+    "ground": "level"
+  },
+  "motion": {"how": "fixed"},
+  "loose": {"ever": true},
+  "looks": {
+    "model": "look:open_bus",
+    "shape": {
+      "shapes": [
+        {
+          "kind": "extrude",
+          "at": [0, 280, 0],
+          "polygon": [[-1220, -4970], [1220, -4970], [1220, 4970], [-1220, 4970]],
+          "h": 320,
+          "tint": "paint"
+        },
+        {"kind": "box", "at": [1200, 1050, 0], "size": [60, 900, 9900], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [0, 750, 4980], "size": [2440, 900, 40], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [0, 1500, -4940], "size": [2440, 2400, 60], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [0, 1950, 5010], "size": [2200, 1200, 20], "round": 0, "tint": "glass"},
+        {
+          "kind": "extrude",
+          "at": [0, 2800, 0],
+          "polygon": [[-1270, -5040], [1270, -5040], [1270, 5040], [-1270, 5040]],
+          "h": 150,
+          "tint": "roof"
+        },
+        {"kind": "box", "at": [-1200, 1700, -4900], "size": [70, 2250, 70], "round": 0, "tint": "stripe"},
+        {"kind": "box", "at": [-1200, 1700, -2900], "size": [70, 2250, 70], "round": 0, "tint": "stripe"},
+        {"kind": "box", "at": [-1200, 1700, 4900], "size": [70, 2250, 70], "round": 0, "tint": "stripe"},
+        {"kind": "box", "at": [1200, 1700, -4900], "size": [70, 2250, 70], "round": 0, "tint": "stripe"},
+        {"kind": "box", "at": [1200, 1700, -2900], "size": [70, 2250, 70], "round": 0, "tint": "stripe"},
+        {"kind": "box", "at": [1200, 1700, 4900], "size": [70, 2250, 70], "round": 0, "tint": "stripe"},
+        {"kind": "box", "at": [700, 940, -2040], "size": [900, 90, 460], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 940, -540], "size": [900, 90, 460], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 940, 960], "size": [900, 90, 460], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 940, 2460], "size": [900, 90, 460], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 1250, -2280], "size": [900, 620, 70], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 1250, -780], "size": [900, 620, 70], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 1250, 720], "size": [900, 620, 70], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 1250, 2220], "size": [900, 620, 70], "round": 0, "tint": "seat"},
+        {
+          "kind": "cyl",
+          "at": [-1050, 480, -3200],
+          "r": 480,
+          "h": 300,
+          "segments": 10,
+          "tint": "tyre",
+          "roll": 90000,
+          "role": "wheel"
+        },
+        {
+          "kind": "cyl",
+          "at": [-1050, 480, 3200],
+          "r": 480,
+          "h": 300,
+          "segments": 10,
+          "tint": "tyre",
+          "roll": 90000,
+          "role": "wheel"
+        },
+        {
+          "kind": "cyl",
+          "at": [1050, 480, -3200],
+          "r": 480,
+          "h": 300,
+          "segments": 10,
+          "tint": "tyre",
+          "roll": 90000,
+          "role": "wheel"
+        },
+        {
+          "kind": "cyl",
+          "at": [1050, 480, 3200],
+          "r": 480,
+          "h": 300,
+          "segments": 10,
+          "tint": "tyre",
+          "roll": 90000,
+          "role": "wheel"
+        },
+        {"kind": "sphere", "at": [-850, 750, 5000], "r": 60, "segments": 5, "tint": "lamp"},
+        {"kind": "sphere", "at": [850, 750, 5000], "r": 60, "segments": 5, "tint": "lamp"}
+      ],
+      "round": 20,
+      "palette": {
+        "paint": "#2f6b8b",
+        "glass": "#8fa9b5",
+        "stripe": "#f2ead8",
+        "roof": "#e8e4dc",
+        "lamp": "#fff2c4",
+        "tyre": "#2b2623",
+        "seat": "#8a5a3a"
+      },
+      "tags": ["transport", "vehicle", "road", "bus", "moving"]
+    }
+  },
+  "text": {
+    "card": "A bus that goes from stop to stop by itself; it waits for whoever is getting on.",
+    "getting_around": "transport",
+    "bus": "bus",
+    "coach": "coach",
+    "shuttle": "shuttle bus",
+    "howto_board": "Wait at a stop until it stands there, then take a seat; rise at the stop where you get off."
+  },
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["bus", "coach", "shuttle"]},
+  "howtos": {"board": {"text": "howto_board", "steps": [{"form": "board"}]}}
+}

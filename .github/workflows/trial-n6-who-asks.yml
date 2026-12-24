@@ -24,7 +24,7 @@ jobs:
       - name: The line's
         if: always()
         run: |
-          for t in only_a_creators an_undo_whose_check_panics undos_past an_edit_whose_time undo_twice a_check_only_edit s10c i8788 g1b_edits; do
+          for t in only_a_creators an_undo_whose_check_panics an_edit_that_has_ended undos_past an_edit_whose_time undo_twice a_check_only_edit s10c i8788 g1b_edits; do
             cargo test -p worldd --locked --lib --bins -- --nocapture $t 2>&1 | grep -v "Compiling" | tail -n 40
           done
       - name: Red without it
@@ -36,12 +36,14 @@ jobs:
           def r(a,b,n):
               s=open(p).read(); assert s.count(a)==n,(s.count(a),a); open(p,'w').write(s.replace(a,b,1))
           if sys.argv[1]=='1': r("Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {","Taken::Edit(_) if false => {",1)
+          elif sys.argv[1]=='3': r("named_step = step;","if let Some((build, name)) = step { self.steps.insert(id, sim::edit::undo::Step { build, name }); }",1)
+          elif sys.argv[1]=='4': r("name: \"edit.not-the-creator\",\n                    detail: detail.into(),","name: \"edit.not-the-creator\",\n                    detail: String::new(),",1)
           else: r("|p| Err(check_panicked(&mut town, p.as_ref()))","|p| std::panic::resume_unwind(p)",2)
           P
-          for n in 1 2; do
+          for n in 1 2 3 4; do
             python3 /tmp/r.py $n
             cargo test -p worldd --locked --lib --no-run 2>&1 | tail -n 2
-            if timeout 240 cargo test -p worldd --locked --lib -- only_a_creators an_undo_whose_check_panics > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
+            if timeout 240 cargo test -p worldd --locked --lib -- only_a_creators an_undo_whose_check_panics an_edit_that_has_ended > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
             echo "RED $n"; grep -h "^test .*\(FAILED\|ok\)\|test result\|panicked\|left:\|right:\|over 60" -A1 red.txt || tail -n 20 red.txt
             git checkout -q -- crates
           done
