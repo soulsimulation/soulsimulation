@@ -609,13 +609,19 @@ mod tests {
             ("one of each", vec![is[1].clone(), cells[0].clone()]),
             ("a row as it is", vec![was[2].clone()]),
             ("one of two as it is", vec![was[2].clone(), is[0].clone()]),
-            ("the last of two stands", vec![is[0].clone(), was[0].clone()]),
+            (
+                "the last of two stands",
+                vec![is[0].clone(), was[0].clone()],
+            ),
             ("no row", Vec::new()),
         ];
         let unsaid: [(&str, Vec<Value>); 5] = [
             ("a row added", vec![is[0].clone(), elsewhere]),
             ("a row too short", vec![short.clone()]),
-            ("a cells row twice", vec![cells[0].clone(), cells[0].clone()]),
+            (
+                "a cells row twice",
+                vec![cells[0].clone(), cells[0].clone()],
+            ),
             ("whole and cells", vec![is[0].clone(), cells[0].clone()]),
             ("no cells row", vec![Value::Map(BTreeMap::new())]),
         ];

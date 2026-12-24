@@ -745,10 +745,9 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                         let m = (*id, spot.slot, spot.position, spot.orientation);
                         for r in &below {
                             match r {
-                                Ref::Node(d) => add(
-                                    &mut t,
-                                    node_points(tree, *d, fields_of(tree, *d), Some(m)),
-                                ),
+                                Ref::Node(d) => {
+                                    add(&mut t, node_points(tree, *d, fields_of(tree, *d), Some(m)))
+                                }
                                 // A node placed in this batch on one that moves is carried as its spot is.
                                 Ref::New(n) => {
                                     if let Some(x) = placed.get_mut(n)
