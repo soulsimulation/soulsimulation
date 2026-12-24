@@ -5,7 +5,7 @@
 // and how much processor time the page's process and the browser's graphics process used. One arm of each speed more is
 // profiled: the first 20 s, a steady 10 s, and a 4 s trace. `away` looks from the same place with the crowd behind it.
 //   node tools/bench/capacity/page/crowd.mjs --souls 200 [--plan desktop:free,laptop:free,...] [--out <dir>] [--browser-cpus 24-31]
-// A plan's arm is <desktop|laptop>:<free|away>[:profile|nogap|turns|plain]. Needs what page.mjs needs. Loopback only, never a live world.
+// A plan's arm is <desktop|laptop>:<free|away>[:profile|nogap|turns|plain|light]. Needs what page.mjs needs. Loopback only, never a live world.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { serialize } from 'node:v8';
@@ -24,7 +24,7 @@ const { values: o } = parseArgs({ options: { souls: { type: 'string', default: '
   seconds: { type: 'string', default: '60' }, radius: { type: 'string', default: '30' }, out: { type: 'string' }, 'browser-cpus': { type: 'string' }, hour: { type: 'string', default: '12:00' }, 'gather-sec': { type: 'string', default: '120' }, 'allow-software': { type: 'boolean', default: false } } });
 const SECONDS = Number(o.seconds), VIEWPORT = { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 };
 const TIER = { desktop: { slow: 1 }, laptop: { slow: 2 } }, CAMERA = { free: 'eye=0,16,36&at=0,0,0', away: 'eye=0,16,36&at=0,0,120' };
-const PLAN = o.plan.split(',').map((x) => { const [tier, camera, profile] = x.split(':'); if (!TIER[tier] || !CAMERA[camera] || (profile && !['profile', 'nogap', 'turns', 'plain'].includes(profile))) throw new Error(`--plan: ${x}`); return { tier, camera, profile: profile === 'profile', what: profile === 'profile' ? undefined : profile }; });
+const PLAN = o.plan.split(',').map((x) => { const [tier, camera, profile] = x.split(':'); if (!TIER[tier] || !CAMERA[camera] || (profile && !['profile', 'nogap', 'turns', 'plain', 'light'].includes(profile))) throw new Error(`--plan: ${x}`); return { tier, camera, profile: profile === 'profile', what: profile === 'profile' ? undefined : profile }; });
 const OUT = resolve(o.out ?? join(ROOT, '.local/bench/page', new Date().toISOString().replace(/[:.]/g, '-')));
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms))), log = (s) => console.error(`[page ${new Date().toISOString().slice(11, 19)}] ${s}`);
@@ -90,7 +90,7 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], bodies: [], skinned: 0, shades: 0, calls: [], took: {}, kept: [], keep: false, gap: true, turns: false, same: false, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
+  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], ran: [], bodies: [], skinned: 0, shades: 0, calls: [], took: {}, kept: [], keep: false, gap: true, turns: false, same: false, light: false, bones: 0, copies: 0, on: true, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
   const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([t, P.draws, P.tris]); } P.draws = 0; P.tris = 0;
@@ -100,10 +100,16 @@ const INIT = `(() => {
     raf(tick); };
   // the bodies of the last picture: how many there are, stand in the camera's view, had a bone moved, and their draws (the picture's own and the shadows')
   const seen = new WeakMap(), hooked = new WeakSet(); let humans = null, hookedAt = 0;
+  // what-if \`light\`: three.js finds nothing to draw under a body's bones (they carry only bones), so it need not walk them in each picture; and the plain
+  // records a picture reads are copied by plain code, not by the browser's structuredClone
+  const only = (o) => o.isBone && o.children.every(only), done = new WeakSet();
+  const unwalked = (g) => { for (const h of g.children) if (!done.has(h)) { let tops = []; h.traverse((o) => { if (o.isBone && !o.parent.isBone) tops.push(o); }); if (!tops.length) continue; done.add(h); for (const b of tops) if (only(b)) { b.visible = false; b.traverse(() => P.bones++); } } };
+  if (P.light) { const whole = window.structuredClone.bind(window), copy = (v) => { if (v === null || typeof v !== 'object') return v; if (Array.isArray(v)) return v.map(copy); const q = Object.getPrototypeOf(v); if (q !== Object.prototype && q !== null) return whole(v); const o = {}; for (const k in v) o[k] = copy(v[k]); return o; };
+    window.structuredClone = (v, o) => { P.copies++; return o ? whole(v, o) : copy(v); }; }
   const crowd = (t) => {
     const w = window.__soulsEntity; if (!w?.scene || !w.camera) return;
     if (!humans?.parent) { if (t - hookedAt < 500) return; hookedAt = t; humans = w.scene.getObjectByName('engine humans') ?? null; if (!humans) return; }
-    if (t - hookedAt > 500) { hookedAt = t; for (const h of humans.children) if (!hooked.has(h) || t < 0) h.traverse((o) => { if (!o.isSkinnedMesh || hooked.has(o)) return; hooked.add(o); hooked.add(h); const a = o.onBeforeRender, b = o.onBeforeShadow; o.onBeforeRender = function (...x) { P.skinned++; return a.apply(this, x); }; o.onBeforeShadow = function (...x) { P.shades++; return b.apply(this, x); }; }); }
+    if (t - hookedAt > 500) { hookedAt = t; if (P.light) unwalked(humans); for (const h of humans.children) if (!hooked.has(h) || t < 0) h.traverse((o) => { if (!o.isSkinnedMesh || hooked.has(o)) return; hooked.add(o); hooked.add(h); const a = o.onBeforeRender, b = o.onBeforeShadow; o.onBeforeRender = function (...x) { P.skinned++; return a.apply(this, x); }; o.onBeforeShadow = function (...x) { P.shades++; return b.apply(this, x); }; }); }
     const m = w.camera.matrixWorldInverse.elements, q = w.camera.projectionMatrix.elements; let view = 0, moved = 0;
     for (const h of humans.children) {
       const x = h.position.x, y = h.position.y + 0.9, z = h.position.z, ex = m[0] * x + m[4] * y + m[8] * z + m[12], ey = m[1] * x + m[5] * y + m[9] * z + m[13], ez = m[2] * x + m[6] * y + m[10] * z + m[14];
@@ -207,7 +213,7 @@ function split(profile, name) {
 async function arm(browser, url, { tier, camera, profile, what }, file) {
   const ctx = await browser.newContext({ ...VIEWPORT, locale: 'en-US' });
   try {
-    await ctx.addInitScript(INIT.replace('keep: false', `keep: ${profile && camera === 'free'}`).replace('gap: true', `gap: ${!['nogap', 'turns'].includes(what)}`).replace('same: false', `same: ${what === 'plain'}`).replace('turns: false', `turns: ${what === 'turns'}`));
+    await ctx.addInitScript(INIT.replace('keep: false', `keep: ${profile && camera === 'free'}`).replace('gap: true', `gap: ${!['nogap', 'turns'].includes(what)}`).replace('same: false', `same: ${what === 'plain'}`).replace('light: false', `light: ${what === 'light'}`).replace('turns: false', `turns: ${what === 'turns'}`));
     const page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), sys = await browser.newBrowserCDPSession(), errors = [];
     page.on('pageerror', (e) => errors.push(String(e?.message ?? e).slice(0, 200)));
     if (TIER[tier].slow > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: TIER[tier].slow });
@@ -228,7 +234,7 @@ async function arm(browser, url, { tier, camera, profile, what }, file) {
     const d = await page.evaluate(() => {
       const P = window.__pageBench, w = window.__soulsEntity, s = w?.stats?.() ?? {}, all = w?.residents?.() ?? []; P.on = false;
       const cam = w?.camera, V = cam?.position?.constructor, inView = V ? all.filter((r) => { const v = new V(r.p[0], r.p[1] + 1, r.p[2]).project(cam); return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1; }).length : null;
-      return { frames: P.frames, ran: P.ran, perFrame: P.perFrame, bodies: P.bodies, parts: P.parts, long: P.long, plain: P.plain, calls: P.calls, took: P.took, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null, geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, inView,
+      return { bones: P.bones, copies: P.copies, frames: P.frames, ran: P.ran, perFrame: P.perFrame, bodies: P.bodies, parts: P.parts, long: P.long, plain: P.plain, calls: P.calls, took: P.took, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null, geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, inView,
         marks: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), +(m.startTime / 1000).toFixed(1)]) };
     });
     await page.screenshot({ path: `${file}.png` }).catch(() => {});
@@ -250,7 +256,7 @@ async function arm(browser, url, { tier, camera, profile, what }, file) {
     // every wait for pixels to come back, by size (a Soul's portrait is 96 x 96 = 36,864 bytes), and what else held the page
     const back = {}; for (const [t, name, ms, bytes] of d.calls) if (['readPixels', 'getBufferSubData', 'toDataURL'].includes(name)) { const k = `${name} ${bytes} ${t < card ? 'before' : 'after'} the card`, x = back[k] ??= { n: 0, ms: 0, most: 0 }; x.n++; x.ms = +(x.ms + ms).toFixed(1); x.most = +Math.max(x.most, ms).toFixed(1); }
     const held = {}; for (const [t, name, ms] of d.calls) if (t >= card && ms > 2) { const x = held[name] ??= { n: 0, ms: 0, most: 0 }; x.n++; x.ms = +(x.ms + ms).toFixed(1); x.most = +Math.max(x.most, ms).toFixed(1); }
-    return { back, held, card: r1(card / 1000), profilerLateMs: Math.round(late), pillarsMost: Math.max(0, ...d.plain.map(([, n]) => n)), pillarsGoneAfterCard: !d.plain.length ? 0 : d.plain.at(-1)[1] ? null : r1(Math.max(0, d.plain.at(-1)[0] - card) / 1000), souls: d.souls, inView: d.inView, heapMb: r1(d.heapMb), geometries: d.geometries, textures: d.textures, marks: d.marks, windows, cpu, profiles, errors: errors.slice(0, 5) };
+    return { back, held, ...(d.bones ? { bonesUnwalked: d.bones, copies: d.copies } : {}), card: r1(card / 1000), profilerLateMs: Math.round(late), pillarsMost: Math.max(0, ...d.plain.map(([, n]) => n)), pillarsGoneAfterCard: !d.plain.length ? 0 : d.plain.at(-1)[1] ? null : r1(Math.max(0, d.plain.at(-1)[0] - card) / 1000), souls: d.souls, inView: d.inView, heapMb: r1(d.heapMb), geometries: d.geometries, textures: d.textures, marks: d.marks, windows, cpu, profiles, errors: errors.slice(0, 5) };
   } finally { await ctx.close().catch(() => {}); }
 }
 
