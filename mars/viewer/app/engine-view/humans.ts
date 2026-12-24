@@ -72,7 +72,7 @@ import type {ShoreContactV1} from '../../../../packages/engine-contract/src/shor
 import type { DepictionBeat } from './station-depiction.ts';
 import { sleepGoal, sleepHands, sleepHeadPitch, sleepRestWeight, sleepHeadRestLift } from './sleep.ts';
 import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
-import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
+import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
@@ -280,7 +280,7 @@ type View = {
   /** Native public observation, retained separately from the legacy visual/contact owner. */
   heldEntries?: HeldSet;
   nativeHands?: NativeHands;
-  /** Native consume observations only; pose code does not read this field. */
+  /** The last begun native consume move (a bite, a sip): the hand it names goes to the mouth by its phases (#10373). */
   consumeMove?: ConsumeMove;
   /** Take time (s) the body began to carry its prop in one hand (the carry pose eases in from it). */
   carrySince?: number;
@@ -315,6 +315,8 @@ type View = {
   pointAimTime?: number;
   /** #6028: the hand the world recorded for the one-hand gesture now drawn (or returning); absent: none named. */
   gestureHand?: 'left' | 'right';
+  /** #10373: the hand the world recorded for the looped move under way (eating), also while the other hand does something else. */
+  loopHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
   handAt?: [number, number, number];
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
@@ -411,7 +413,7 @@ export type SampledHuman = {
   /** Native held metadata; absent on legacy takes, entries:[] only after observing no held things. */
   heldEntries?: HeldSet;
   nativeHands?: NativeHands;
-  /** Native consume observations only; pose code does not read this field. */
+  /** The last begun native consume move (a bite, a sip): the hand it names goes to the mouth by its phases (#10373). */
   consumeMove?: ConsumeMove;
   /** Public recorded Soul association, never inferred from a display name/id. */
   publicSoulKey?:string;
@@ -502,6 +504,8 @@ export type SampledHuman = {
   pointAimTime?: number;
   /** #6028: the hand the world recorded for the one-hand gesture now drawn (or returning); absent: none named. */
   gestureHand?: 'left' | 'right';
+  /** #10373: the hand the world recorded for the looped move under way (eating), also while the other hand does something else. */
+  loopHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
   handAt?: [number, number, number];
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
@@ -1178,7 +1182,7 @@ export class HumanViews {
       v.activity = act;
       if(v.handActuator&&!f.handActuator)v.lastHandActuator=v.handActuator;else if(f.handActuator)v.lastHandActuator=undefined;
       v.handActuator=f.handActuator;v.handActuatorTime=f.handActuatorTime;v.watering=f.watering;v.wateringTime=f.wateringTime;v.letGo=f.letGo;v.letGoTime=f.letGoTime;v.cup=f.cup;v.cupTime=f.cupTime;v.transfer=f.transfer;v.transferTime=f.transferTime;
-      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
+      v.itemPose=f.itemPose; v.formPress=formPresses(f.formPress); v.pointAim=pointAimOf(f.pointAim); v.pointAimTime=f.pointAimTime; v.gestureHand=f.gestureHand; v.loopHand=f.loopHand; v.handAt=f.handAt; v.otherAt=f.otherAt; v.takenAt=f.takenAt; v.reaches=f.reaches; v.lows=f.lows; v.onBeat=f.onBeat; v.gestureSpan=f.gestureSpan; v.gestureSpanTime=f.gestureSpanTime;
       v.sleepPose = f.sleepPose;
       v.shore = f.shore;
       v.shoreTime = f.shoreTime;
@@ -1370,7 +1374,7 @@ export class HumanViews {
     const drawnAct=RETURNS.has(v.activity)&&v.since===undefined?'idle':v.activity;
     const point = v.pointAim, pointNow = v.pointAimTime;
     // #6028: a one-hand gesture's frame on the arm the world recorded (the point below is aimed on its own recorded arm).
-    const handed = (f: ActivityFrame | null, gesture: string) => ONE_HAND_GESTURES.has(gesture) ? onRecordedHand(f, v.gestureHand) : f;
+    const handed = (f: ActivityFrame | null, gesture: string) => ONE_HAND_GESTURES.has(gesture) ? onRecordedHand(f, v.gestureHand) : LOOPED.has(gesture) ? onRecordedHand(f, v.loopHand) : f;
     const pointEnd = point ? Math.min(point.ends.at(-1)!, point.cut ?? Infinity) : 0;
     const pointOwned = pointFree && point && pointNow !== undefined && Number.isFinite(pointNow) && pointNow >= point.start && pointNow < pointEnd + GESTURE_RETURN * 1e6
       && ['point','idle','sit'].includes(v.activity);
@@ -1764,7 +1768,14 @@ export class HumanViews {
     const workAt = v.activity === 'reach' ? v.otherAt : act0?.mouth !== undefined ? v.handAt : undefined;
     // Getting up or sitting down, both go with how high the drawn hips are, to none standing: `sitW` is one half all the way.
     let lapTop: number | undefined, seated = 0;
+    // #10373: a bite or a sip takes the hand that holds the thing to the mouth, wherever the body is and whatever its other hand does
+    const bite = consumePress(v.consumeMove), biteK = bite ? pressWeight(bite,tSec) : 0;
     const holdPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
+      const t = carryPoint(i,current,entry);
+      return biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head ? t.lerp(mouthPalm(i),biteK) : t;
+    };
+    const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
+    const carryPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
       const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
         .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
@@ -1989,7 +2000,9 @@ export class HumanViews {
         // #8301: away from the mouth it is at the point the world says it touches (its own bowl), the palm just above it
         // #8653: while a reach is drawn that point is the other move's own (`otherAt`), never the thing reached for
         const mouthAt=v.activity==='reach'?v.otherAt:v.handAt;
-        if(act.mouth!==undefined&&!left&&mouthAt)t.set(mouthAt[0],mouthAt[1]+EAT_PALM_OVER,mouthAt[2]);
+        // #10373: the eating hand is the one the record names
+        const eats=armSide(v,i)===(v.loopHand??'right');
+        if(act.mouth!==undefined&&eats&&mouthAt)t.set(mouthAt[0],mouthAt[1]+EAT_PALM_OVER,mouthAt[2]);
         // #8364: a take's or a put's reach puts the palm on the thing's grip where the world has it rest
         // #8439: a hand that holds the thing (a put's before its moment, a take's after) reaches from, and comes back to,
         // the carry point it is drawn at holding (CARRY_HAND), not from hanging: no drop of the arm and the thing between
@@ -2004,7 +2017,7 @@ export class HumanViews {
             t.copy(_s).addScaledVector(_fwd,CARRY_HAND[0]).addScaledVector(_right,(left?-1:1)*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]).lerp(goal,out.k);
           } else if(at)t.lerp(at,out.k);
         }
-        if(act.mouth&&!left&&v.spine?.head){const head=v.spine.head.getWorldPosition(V());t.lerp(head.addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,EAT_PALM.side),act.mouth);}
+        if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
@@ -2036,6 +2049,7 @@ export class HumanViews {
       if (i >= 0) {
         const arm = v.arms[i], out = side === 'left' ? -1 : 1;
         const t = arm.upper.getWorldPosition(V()).addScaledVector(_fwd, CARRY_HAND[0]).addScaledVector(_right, out * CARRY_HAND[1]).addScaledVector(UP, CARRY_HAND[2]);
+        if (biteK > 0 && side === bite!.hand && v.spine?.head) t.lerp(mouthPalm(i), biteK);
         targets[i] = t;
         armTo(arm, t, carryW * seatOwnerShare, 0.98, h, V().copy(_right).multiplyScalar(out * 0.6).addScaledVector(UP, -0.5).addScaledVector(_fwd, -0.2));
         curlHand(arm, smooth((0.6 * carryW - 0.3) / 0.5) * seatOwnerShare);

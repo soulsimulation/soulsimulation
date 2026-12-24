@@ -2160,6 +2160,8 @@ mod place_on_another;
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+// Its worlds are set up through hooks that only a debug build has.
+#[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]
 mod same_moment;
 #[path = "acts/seat_held.rs"]
