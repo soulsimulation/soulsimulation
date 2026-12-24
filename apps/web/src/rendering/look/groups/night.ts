@@ -13,6 +13,8 @@ export const night = {
   middle: 0,
   /** How tightly both keep to the middle: from 1, the whole body, to about 12, a small bright core. The rim stays glass. */
   tight: 5,
+  /** 0: one even fall. Towards 1 a small core, nearly white, with deeper colour around it at a third of the strength. */
+  core: 0,
 };
 
 const colour = new THREE.Color(), dark = () => { filmLight.orbs.value.set(0, 0, 0, 0); };
@@ -20,7 +22,7 @@ registerLookFrame({
   id: 'night',
   start: () => dark,
   frame({ record: { night: v, volume }, night: now, changed }) {
-    if (changed) filmLight.tight.value = v.tight;
+    if (changed) { filmLight.tight.value = v.tight; filmLight.core.value = v.core; }
     if (!(now > 0)) { dark(); return; }
     colour.set(volume.color).multiplyScalar(v.glow * now);
     filmLight.orbs.value.set(colour.r, colour.g, colour.b, v.middle * Math.min(1, now));

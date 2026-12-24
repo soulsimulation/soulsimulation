@@ -313,6 +313,12 @@ impl Body {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`Surface::keeps`] read every triangle of a surface.
+    pub(crate) static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn cell(v: i128) -> i64 {
     (v as i64).div_euclid(SQUARE * 1000)
 }
@@ -460,6 +466,20 @@ impl Surface {
             return refuse("no-route", "not enough headroom");
         }
         Ok(())
+    }
+
+    /// Whether nothing hangs too low for `body` on the straight way from `a` to `b` (#8145).
+    pub fn head_clear(&self, body: &Body, a: Vec3, b: Vec3) -> bool {
+        let terrain = self.cut.terrain.as_deref();
+        let (a, b) = ([a.x, a.z], [b.x, b.z]);
+        self.cut.headroom.permits(terrain, body.extent(), a, b)
+    }
+
+    /// The outlines about `bb` (µm), grown by its radius, of what hangs too low for `body` alone:
+    /// [`crate::ground::Headroom::low`].
+    pub(crate) fn low_over(&self, body: &Body, bb: [i64; 4]) -> Vec<Vec<crate::ground::scene::Xz>> {
+        let terrain = self.cut.terrain.as_deref();
+        self.cut.headroom.low(terrain, body.extent(), bb)
     }
 
     /// Refused where something hangs too low for `body` over `at` itself, wherever it stands now (#9691).
@@ -623,6 +643,29 @@ impl Surface {
                     && (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
             })
         })
+    }
+
+    /// Whether `crate::ground::exits::nearest` gives `at` back: a triangle holds it, or it is a triangle's centre as
+    /// rounded to whole µm, which can lie just off a very thin one. Off every triangle `nearest` gives no other point
+    /// of its own, so only for such a centre is every triangle of the surface read: elsewhere off the ground the answer
+    /// is no from the point's own cell.
+    pub fn keeps(&self, at: Vec3) -> bool {
+        self.holds([at.x, at.z])
+            || self.centres([i128::from(at.x), i128::from(at.z)]) && {
+                #[cfg(test)]
+                WHOLE_READS.set(WHOLE_READS.get() + 1);
+                crate::ground::exits::nearest(self.pieces(), at).is_some_and(|(_, p)| p == at)
+            }
+    }
+
+    /// Whether `p` is the rounded centre of a triangle. A centre lies within its triangle's least and most along each
+    /// axis, rounded too, so the cell it is in has the triangle's piece.
+    fn centres(&self, p: [i128; 2]) -> bool {
+        let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])));
+        qs.into_iter()
+            .flat_map(|qs| qs.iter())
+            .flat_map(|&q| &self.cut.pieces[q as usize].tris)
+            .any(|(v, ..)| (0..2).all(|k| (v[0][k] + v[1][k] + v[2][k]) / 3 == p[k]))
     }
 
     /// The piece and triangle holding `p`, other than piece `not`.

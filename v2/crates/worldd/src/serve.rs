@@ -2533,6 +2533,10 @@ fn public_history_live(dir: &Path, name: &str, header: &Header, key: &Key) -> R<
 /// How often a running world's open event index is written, at most (R16b): a question sees acts this old.
 const VIEWS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// #10267: how long an older copy of the open minute stays once the day's index names a newer one: a page keeps the
+/// index it has 5 s (`history-keep.ts`), then gives one read of a bundle 30 s at most (`history-worker.ts`).
+const OLDER_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Exact public keys only: private archive/source/checkpoint objects never enter the export tree.
 fn history_public_key(key: &str) -> bool {
     let number = |s: &str| {
@@ -4296,6 +4300,8 @@ fn archive_parts(
     // Whether the last batch read from the log moved on: the next is read at once, and so is the first of one that began
     // anew.
     let mut reading = feed.place.ended > 0;
+    // Whether older copies stayed when they were due ([`older_go`]).
+    let mut kept = false;
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4367,6 +4373,26 @@ fn archive_parts(
             a.publish_open()?;
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
+        }
+        older_go(&mut a, std::time::Instant::now(), &mut kept);
+    }
+}
+
+/// The older copies of the open minute that no reader needs any more removed (#10267), at `now`, while this world still
+/// holds its claim. Each call is tried once: when the store refuses one the copies stay, `kept` and told once, and they
+/// are due again a minute later; what is to be saved never waits for it.
+fn older_go(a: &mut Archiver<Again>, now: std::time::Instant, kept: &mut bool) {
+    match persistently(&[], || a.shelf.let_go(now, OLDER_KEPT, Again::still_ours)) {
+        Ok(0) => {}
+        Ok(_) => *kept = false,
+        Err(e) => {
+            if !std::mem::replace(kept, true) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "worldd: older copies of the public history's open minute stay for now, the saving goes on: {}",
+                    refusal(e)
+                );
+            }
         }
     }
 }
@@ -8183,6 +8209,100 @@ mod tests {
                 faults.contains("\"last_fault\":\"store-error: "),
                 "{faults}"
             );
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #10267: the older copies of an open minute leave the store and the folder a minute after the index names a newer
+    /// one. A store that refuses to delete, or a claim that is not answered, keeps them for another minute, and the
+    /// saving goes on; the folder's index names only what is there all the while.
+    #[test]
+    fn i10267_older_copies_go_from_store_and_folder_and_a_refusal_stops_no_saving() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for fork in [false, true] {
+            let world = Staged::new("archiver-older", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let public = world.dir.join("w").join("history");
+            let silent = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let silent = Arc::clone(&silent);
+                move || match silent.load(SeqCst) {
+                    false => Ok(()),
+                    true => Err(Refusal {
+                        name: "store-error",
+                        detail: "staged: no answer".into(),
+                    }),
+                }
+            };
+            let again = Again::new(
+                Staged::store(&s, "w"),
+                public.clone(),
+                world.header.stored().to_vec(),
+            )
+            .claimed(Box::new(ours));
+            std::fs::create_dir_all(world.dir.join("w")).unwrap();
+            again
+                .put("header", world.header.stored(), When::Absent)
+                .unwrap();
+            let mut a = world.open(again.clone()).unwrap();
+            // The bundles there and those the day's indexes name, the same in the store and in the folder.
+            let there = || {
+                let stored: std::collections::BTreeSet<String> = again
+                    .list("bundles/")
+                    .unwrap()
+                    .into_iter()
+                    .filter(|k| !k.ends_with("/index"))
+                    .collect();
+                assert_eq!(stored, again.exported_bundles().into_iter().collect());
+                let mut named = std::collections::BTreeSet::new();
+                for key in again.list("bundles/").unwrap() {
+                    if key.ends_with("/index") {
+                        let bytes = std::fs::read(public.join(&key)).unwrap();
+                        let index = replica::history::DayIndex::read(&bytes).unwrap();
+                        named.extend(index.bundles.into_iter().map(|(_, k, _)| k));
+                    }
+                }
+                assert!(named.is_subset(&stored), "the index names what is there");
+                (stored, named)
+            };
+            let mut left = world.parts.iter().enumerate();
+            let mut save = |a: &mut Archiver<Again>| {
+                for (n, p) in left.by_ref().take(10) {
+                    a.push(n as u64, p.clone()).unwrap();
+                }
+                a.publish_open().unwrap();
+            };
+            let (began, mut kept) = (std::time::Instant::now(), false);
+            let at = |s: u64| began + std::time::Duration::from_secs(s);
+            (0..4).for_each(|_| save(&mut a));
+            older_go(&mut a, at(0), &mut kept);
+            let (stored, named) = there();
+            let older = stored.len() - named.len();
+            assert!(older >= 2, "fork {fork}: {older} older copies");
+            older_go(&mut a, at(59), &mut kept);
+            assert_eq!(there().0, stored, "a reader may still come for them");
+            // The store refuses, then the claim's holder is not told.
+            s.refuse_deletes(usize::MAX, 403, "/bundles/");
+            older_go(&mut a, at(60), &mut kept);
+            assert!(kept);
+            assert_eq!(there().0, stored);
+            save(&mut a);
+            assert!(there().0.len() > stored.len(), "the saving goes on");
+            s.refuse_deletes(0, 403, "");
+            silent.store(true, SeqCst);
+            older_go(&mut a, at(120), &mut kept);
+            assert!(kept);
+            assert!(there().0.is_superset(&stored));
+            silent.store(false, SeqCst);
+            older_go(&mut a, at(179), &mut kept);
+            assert!(there().0.is_superset(&stored), "a minute later, not before");
+            older_go(&mut a, at(240), &mut kept);
+            assert!(!kept);
+            let (stored, named) = there();
+            assert_eq!(stored, named, "fork {fork}: only what the index names");
+            assert_eq!(again.pending.before(), None, "no start copied here");
+            assert!(again.pending.lock().failed.is_empty(), "nothing is pending");
             let _ = std::fs::remove_dir_all(&world.dir);
         }
     }

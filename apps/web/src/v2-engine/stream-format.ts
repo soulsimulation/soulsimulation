@@ -6,8 +6,10 @@
 
 /** The baseline formats this bundle reads. A page released ahead of a new format lists both. Format 2 (2 Dec 2026):
  *  the generation's parts carry their context packed, which a page of format 1 cannot read, so it reloads. Format 3
- *  (#8923): the projection's digest is bucketed by id, which an older page's replica cannot work out, so it reloads. */
-export const STREAM_FORMATS: readonly number[] = [1, 2, 3];
+ *  (#8923): the projection's digest is bucketed by id, which an older page's replica cannot work out, so it reloads.
+ *  Format 4 (#10197), written only for a world with a large ground: the ground's tiles are files of their own
+ *  (source/far-ground.ts), which an older page does not ask for, so it reloads. */
+export const STREAM_FORMATS: readonly number[] = [1, 2, 3, 4];
 /** How long the notice shows before the reload, and the least time between two reloads for one format (a page whose
  *  new bundle is not served yet tries again a minute later, never in a loop). #8808: each reload for one format that did
  *  not help doubles that time, up to RELOAD_AGAIN_MAX_MS. */

@@ -15,7 +15,7 @@
     "seat_2": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-414, 470, 708], "yaw_mdeg": 149683, "stand": "by_seat_2" },
     "seat_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-402, 470, -715], "yaw_mdeg": 29346, "stand": "by_seat_3" }
   },
-  "geometry": { "bounds_mm": [2300, 2490, 2300], "front": "none" },
+  "geometry": { "bounds_mm": [2300, 2490, 2300], "tops": [{ "top_mm": 740, "size_mm": [310, 670], "at_mm": [-190, 0] }, { "top_mm": 740, "size_mm": [310, 670], "at_mm": [190, 0] }], "front": "none" },
   "forms": {
     "wipe": {
       "who": "anyone",
