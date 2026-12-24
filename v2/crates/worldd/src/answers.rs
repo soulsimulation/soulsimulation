@@ -3083,7 +3083,10 @@ fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
 /// lowering (#9351), or a thing that is driven (#4932). Its carriers keep holding, and the clock lands it once that has
 /// gone on ([`Engine::direct_landing_clear`]).
 fn held_off(name: &str) -> bool {
-    matches!(name, "carry.lowering-occupied" | engine::driven::GROUND_IN_USE)
+    matches!(
+        name,
+        "carry.lowering-occupied" | engine::driven::GROUND_IN_USE
+    )
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
