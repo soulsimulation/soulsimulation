@@ -556,6 +556,40 @@ fn i10401_a_removed_thing_comes_back_with_its_timers() {
     }
 }
 
+/// A thing given another entry to borrow keeps its timers, but one that comes due meanwhile finds no form of its name and
+/// is cleared: with its own entry back it has that one again.
+#[test]
+fn i10401_a_thing_that_borrows_its_own_entry_again_has_its_timers() {
+    use replica::effects::TimerRec;
+    for fired in [false, true] {
+        let mut w = W::new(KEPT_MOST);
+        let (_, cr, ..) = w.furnish(None);
+        let text = |n: &str| Value::Text(Name::new(n).expect("a name"));
+        let set = |to: &str| Op::Set {
+            node: Ref::Node(cr),
+            field: replica::tree::F_BORROWS,
+            to: text(to),
+        };
+        w.edit(vec![set("souls:crate")], None);
+        let timer = w.minter.mint().expect("an id");
+        let refill = TimerRec::Set {
+            timer,
+            due: 60_000_000,
+            name: Name::new("souls:refill").expect("a name"),
+        };
+        w.writes(Actor::World, vec![(cr, Body::Timers(vec![refill]))]);
+        let had = w.live.tree().timers().clone();
+        w.edit(vec![set("souls:key")], None);
+        assert_eq!(w.live.tree().timers(), &had);
+        if fired {
+            let clear = TimerRec::Clear { timer };
+            w.writes(Actor::World, vec![(cr, Body::Timers(vec![clear]))]);
+        }
+        assert_eq!(facts(&w.undo(&mut ok()).expect("undone")), []);
+        assert_eq!(w.live.tree().timers(), &had, "fired: {fired}");
+    }
+}
+
 // --- A4 ---------------------------------------------------------------------------------------------------------------
 
 #[test]

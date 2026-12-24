@@ -20,7 +20,8 @@
 //!   `v2/docs/ids.md` rule 4), so a redo of an undone place gives back the id the place minted, and later batches still
 //!   point at what they named. A thing that was on its way comes back where it was put down last, not where its course has
 //!   come to since. The timers of its forms, which its removal dropped, come back with it, due when they were: a count
-//!   that refills refills, a wheel that was spun stops, at once where that time went by while the thing was gone.
+//!   that refills refills, a wheel that was spun stops, at once where that time went by while the thing was gone. So
+//!   do those of a thing that borrows its own entry again.
 //! - **Checked like any batch.** An undo or redo passes G1's gate (the world's one creator, at most
 //!   [`replica::edit::NODES_MOST`] changed nodes) and the caller's rule: G2's guard and judge (#2761) where wired. A
 //!   refusal changes nothing, neither the world nor the history.
@@ -74,7 +75,7 @@ use replica::schedule::calls::F_CALLS;
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky;
 use replica::time::Micros;
-use replica::tree::Tree;
+use replica::tree::{F_BORROWS, Tree};
 use replica::world_model::{Audience, End, plain, show};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -128,7 +129,7 @@ struct Batch {
     sky: Vec<Sky>,
     /// The changes that reverse it, or why there are none.
     inverse: Result<Vec<Write>, Refused>,
-    /// The timers that were pending on each thing its inverse brings back.
+    /// The timers that were pending on each thing its inverse brings back, or gives the entry back that it borrowed.
     timers: BTreeMap<Id, Vec<TimerRec>>,
     step: Option<Step>,
     /// What the edit did, which its undo and its redo keep.
@@ -813,26 +814,44 @@ fn effects(
         .collect()
 }
 
+/// The thing whose timers go back with `change`: one brought back, and one given the entry back whose forms they are of
+/// (another entry knows no such form, so one that came due meanwhile came to nothing).
+fn has_timers(change: &Change) -> Option<Id> {
+    match change {
+        Change::Create { node, .. } => Some(*node),
+        Change::Set { node, field, .. } if *field == F_BORROWS => Some(*node),
+        _ => None,
+    }
+}
+
 impl Batch {
-    /// `writes` of its inverse as effects from sequence `first`, then the timers of each thing they bring back, due when
-    /// they were: the time a thing was gone counts, so one that came due meanwhile fires at once.
+    /// `writes` of its inverse as effects on `live`, then the timers that go back with them ([`has_timers`]) and are not
+    /// pending, due when they were: the time a thing was gone counts, so one that came due meanwhile fires at once.
     fn effects(
         &self,
         writes: &[Write],
-        first: u64,
+        live: &Replica,
         at: Micros,
         actor: Actor,
         event: &str,
     ) -> Vec<Effect> {
         let cause = Cause::Effect(self.first);
+        let first = live.version();
         let mut all = effects(writes, first, at, cause, actor, Some(event));
         for w in writes {
-            let Change::Create { node, .. } = w.change else {
+            let Some(node) = has_timers(&w.change) else {
                 continue;
             };
-            let Some(timers) = self.timers.get(&node) else {
-                continue;
+            let pending = live.tree().timers();
+            let gone = |t: &&TimerRec| match t {
+                TimerRec::Set { timer, .. } => !pending.contains_key(timer),
+                TimerRec::Clear { .. } => false,
             };
+            let timers = self.timers.get(&node).into_iter().flatten();
+            let timers: Vec<_> = timers.filter(gone).cloned().collect();
+            if timers.is_empty() {
+                continue;
+            }
             all.push(Effect {
                 envelope: Envelope {
                     sequence: first + all.len() as u64,
@@ -842,7 +861,7 @@ impl Batch {
                     audience: w.audience,
                     node,
                 },
-                body: Body::Timers(timers.clone()),
+                body: Body::Timers(timers),
                 events: None,
                 rest: Rest::new(),
             });
@@ -1072,7 +1091,7 @@ impl History {
         };
         let b = b.ok_or_else(|| self.none(redo, actor))?;
         let writes = self.admit(b, live, world, actor, at)?.writes;
-        Ok(b.effects(&writes, live.version(), at, actor, named(redo)))
+        Ok(b.effects(&writes, live, at, actor, named(redo)))
     }
 
     /// The step names of the batches that can be undone, oldest first (a build's steps, as `history` lists them).
@@ -1204,7 +1223,7 @@ impl History {
             weather_stays,
         } = self.admit(b, live, world, actor, at)?;
         let tree = live.tree();
-        let list = b.effects(&writes, live.version(), at, actor, event);
+        let list = b.effects(&writes, live, at, actor, event);
         rule(live, &list)?;
         let before = Before::of(tree, reads(tree, &writes));
         let part = write(live, &list).map_err(|r| Refused {
@@ -1337,16 +1356,15 @@ impl History {
                 .map(|e| encode(&e.to_value()).map_or(0, |b| b.len()))
                 .sum()
         });
-        let creates = writes.iter().filter_map(|w| match &w.change {
-            Change::Create { node, .. } => Some(*node),
-            _ => None,
+        let pending = writes.iter().filter_map(|w| {
+            let id = has_timers(&w.change)?;
+            Some((id, before.nodes.get(&id)?.timers.clone()))
         });
-        let pending = creates.filter_map(|id| Some((id, before.nodes.get(&id)?.timers.clone())));
         let timers: BTreeMap<_, _> = pending.filter(|(_, t)| !t.is_empty()).collect();
         // An id in each batch that names it, and what the history sees of it; and each timer.
         let ids: usize = left.iter().map(|l| l.within().count()).sum();
-        let pending: usize = timers.values().map(Vec::len).sum();
-        let kept = kept + ids * 32 + pending * 64;
+        let set: usize = timers.values().map(Vec::len).sum();
+        let kept = kept + ids * 32 + set * 64;
         let mut b = Batch {
             // `nothing` when it wrote nothing: its own number, or that of the batch it undoes or redoes.
             first: part

@@ -388,9 +388,9 @@ where it stepped off.
     within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
-    named (rule 8, #10401). It is in the log as the changes it wrote, so a replay never works it out again. For the
-    question, nothing is written: no part, no log row, no kept answer, and the creator's own mailbox calls it a question, not an
-    edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
+    named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
+    log as the changes it wrote, so a replay never works it out again. For the question, nothing is written: no part,
+    no log row, no kept answer, and the creator's own mailbox calls it a question, not an edit (#8881). The history is in memory, so a start has none: a creator who edited before it and has no edit since is
     refused an undo or a redo `undo.before-start` (#10099), whose detail says that those edits stand and are changed by
     hand; `undo.nothing` and `undo.nothing-to-redo` are for one with none at all. A world
     before it refuses the question unread, `intent.edit-not-a-batch`.
