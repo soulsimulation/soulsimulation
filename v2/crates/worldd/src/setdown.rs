@@ -1066,7 +1066,7 @@ fn beside<'a>(
         })
 }
 
-/// A thing that a form brings to rest and that is not written yet ([`landing`]): the node it goes to, where in that
+/// A thing that a form or a crew brings to rest and that is not written yet ([`landing`]): the node it goes to, where in that
 /// node's frame, and whether it is only made then.
 pub struct Landing {
     thing: Id,
@@ -1128,7 +1128,7 @@ impl Landing {
 
 /// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
 /// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
-/// changes nothing. `lands` is what forms put there and is written after it, counted the same way; one only made then is
+/// changes nothing. `lands` is what is put there and written after it, counted the same way; one only made then is
 /// not there to be measured, and counts wherever it is near. All of it is compared as a choice of place compares what
 /// lies there ([`Pairs`]).
 pub fn came(tree: &Tree, rules: &Rules, c: &Checked, lands: &[Landing]) -> bool {
@@ -1140,12 +1140,31 @@ pub fn came(tree: &Tree, rules: &Rules, c: &Checked, lands: &[Landing]) -> bool 
     let to = [c.parent, c.surface];
     beside(tree, to, c.at, (c.thing, &c.souls)).any(|(id, rests)| {
         c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, own)
-    }) || lands.iter().any(|l| {
+    }) || land(tree, rules, lands, (c.thing, to, c.at), own)
+}
+
+/// Whether one of `lands` comes to rest where `thing` goes: at `at` of the first of `to`, put on the second, over `own`.
+fn land(
+    tree: &Tree,
+    rules: &Rules,
+    lands: &[Landing],
+    (thing, to, at): (Id, [Id; 2], Vec3),
+    own: (&Boxes<sim::activity::carry::Quad>, &Pairs),
+) -> bool {
+    lands.iter().any(|l| {
         let there = (l.thing, l.on, l.at, l.turn);
-        l.thing != c.thing
-            && l.near(tree, to, c.at)
-            && (l.made || e4::will_meet(rules, tree, there, c.parent, own))
+        l.thing != thing
+            && l.near(tree, to, at)
+            && (l.made || e4::will_meet(rules, tree, there, to[0], own))
     })
+}
+
+/// Whether one of `lands`, not written yet, comes to rest where the world would put a thing down by `p` ([`came`]).
+pub fn lands_there(tree: &Tree, rules: &Rules, p: &e4::SetDown, lands: &[Landing]) -> bool {
+    let (c, pairs) = (&p.chosen, Pairs::default());
+    let goes = (c.thing, [c.parent, c.surface], c.pose.position);
+    Boxes::outlines(p.outline.clone())
+        .is_some_and(|own| land(tree, rules, lands, goes, (&own, &pairs)))
 }
 
 /// Which of `on` are private to someone other than `soul`.
@@ -1243,4 +1262,86 @@ fn near_on(tree: &Tree, c: &Checked, on: Id, from: Vec3) -> Result<(), Told> {
         ),
         None => words(e4::WALK_NEARER),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::effects::Envelope;
+    use replica::world_model::Audience;
+
+    /// #10498: what the world puts down from a ride waits while something else comes to rest there in the same tick, and
+    /// not for what comes to rest farther off, or is the same thing.
+    #[test]
+    fn i10498_what_lands_there_in_the_same_tick_is_seen() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let (ground, left, new) = (id(1), id(2), id(3));
+        let tree = Tree::start(ground, Name::new("souls:zone").unwrap());
+        let rules = Rules {
+            kinds: BTreeMap::new(),
+            souls: std::collections::BTreeSet::new(),
+            audiences: BTreeMap::new(),
+            plain: BTreeMap::new(),
+            lends: BTreeMap::new(),
+            sizes: BTreeMap::new(),
+        };
+        let pose = |x: i64| Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let goes = e4::SetDown {
+            chosen: e4::Chosen {
+                thing: left,
+                parent: ground,
+                pose: pose(1_000_000),
+                surface: ground,
+                ring: 0,
+                k: 0,
+            },
+            entries: Vec::new(),
+            hand_off: None,
+            walk: false,
+            outline: vec![[[0, 0], [2_000_000, 0], [2_000_000, 9_000], [0, 9_000]]],
+            rest: None,
+        };
+        let lands = |node: Id, x: i64| {
+            let made = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node,
+                        kind: Name::new("test:cup").unwrap(),
+                        pose: pose(x),
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let lands = landing(&tree, std::iter::once(&made));
+            assert_eq!(lands.len(), 1);
+            lands_there(&tree, &rules, &goes, &lands)
+        };
+        assert!(lands(new, 1_500_000));
+        assert!(!lands(new, 60_000_000), "far off");
+        assert!(!lands(left, 1_500_000), "itself");
+        assert!(!lands_there(&tree, &rules, &goes, &[]));
+    }
 }

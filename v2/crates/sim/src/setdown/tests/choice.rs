@@ -5,7 +5,7 @@ use super::sized::{lying, spot, world};
 use super::*;
 use crate::compare::{BOXES_MOST, Boxes, COMPARED, PAIRS_MOST, Pairs, few};
 use crate::edit::safety::through;
-use crate::forms::amounts::{Asks, View, boxes, place_blocked, spot_now};
+use crate::forms::amounts::{Around, Asks, SHAPES, View, boxes, place_blocked, spot_now};
 use crate::ground::scene::{
     F_SLOTS, F_SOLIDS, PLACES_MOST, SLOT_PLACES_MOST, slot_places, slot_point, slot_spot,
     slot_spots, xform_to,
@@ -210,6 +210,33 @@ fn of_places(each: &[i64], at: impl Fn(i64) -> [i64; 2]) -> Value {
     Value::Array((1..).zip(each).map(row).collect())
 }
 
+/// A thing standing in slot `slot` of `on`, `x` mm along from the slot's point.
+fn stands_in(e: &mut Eden, on: Id, slot: u64, x: i64) {
+    let kind = e.names[4].clone();
+    let node = e.mint.mint().unwrap();
+    let pose = Pose {
+        frame: Frame {
+            node: on,
+            slot: Some(slot),
+        },
+        position: Vec3::new(x * 1000, 0, 0),
+        orientation: Quat::IDENTITY,
+        support: Support::Slot,
+    };
+    let change = replica::effects::Change::Create {
+        node,
+        kind,
+        pose,
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let rest = replica::effects::Rest::new();
+    let made = vec![replica::effects::ChangeRec { change, rest }];
+    let body = replica::effects::Body::Changes(made);
+    let p = e.world_part(vec![(on, Audience::Everyone, body)]);
+    e.commit(p);
+}
+
 /// Where `thing` goes in the first slot of `on`, mm, and how many comparisons that took.
 fn chosen(e: &Eden, thing: Id, on: Id) -> ([i64; 2], usize) {
     COMPARED.set(0);
@@ -258,6 +285,63 @@ fn a_choice_of_place_compares_so_much_and_no_more() {
         boxed(&mut e, comb(64), on, Vec3::new(-6_000_000, 700_000, 0));
     }
     assert_eq!(chosen(&e, thing, on), ([0, 0], 100));
+}
+
+/// A choice among many slots looks round their holder once: the boxes of what goes there and of each thing that
+/// lies there are read once, however many slots are asked of and how often, and each slot is answered as when it is asked
+/// of alone. Another holder is looked round once more.
+#[test]
+fn a_choice_among_many_slots_looks_around_once() {
+    let mut e = world();
+    let g = e.ground;
+    let small = e.names[4].as_str().to_owned();
+    let kinds = &mut e.town.doors.rules.kinds;
+    kinds.get_mut(&small).expect("the small thing").hands = Some(1);
+    let slots = of_places(&[1; 40], |_| [0, 0]);
+    let on = holder(&mut e, slots.clone(), 0);
+    let other = holder(&mut e, slots, 0);
+    let thing = boxed(&mut e, comb(3), g, Vec3::new(9_000_000, 0, 0));
+    for _ in 0..25 {
+        boxed(&mut e, comb(7), on, Vec3::new(0, 700_000, 0));
+    }
+    let (tree, rules) = (&e.town.tree, &e.town.doors.rules);
+    let by = Asks { hands: 2, soul: g };
+    let around = Around::thing(tree, rules, thing).expect("a thing");
+    let asked = |on| {
+        let mut read = 0;
+        for slot in (1..=40).chain(1..=40) {
+            let alone = place_blocked(tree, rules, by, thing, on, slot);
+            SHAPES.set(0);
+            assert_eq!(around.blocked(by, on, slot), alone, "slot {slot}");
+            read += SHAPES.get();
+            assert_eq!(alone.is_some(), on != other, "slot {slot}");
+        }
+        read
+    };
+    assert_eq!(asked(on), 26, "what goes there, and 25 that lie there");
+    assert_eq!(asked(other), 0, "nothing lies on it");
+}
+
+/// Of a slot of more places than are looked at, with those taken, none is free, as a put finds it; another slot's are.
+#[test]
+fn i10498_a_slot_whose_first_places_are_taken_is_full() {
+    let most = i64::try_from(SLOT_PLACES_MOST).unwrap();
+    let mut e = world();
+    let on = holder(&mut e, of_places(&[100, 2], |k| [k * 40, 0]), 0);
+    let g = e.ground;
+    let thing = boxed(&mut e, comb(1), g, Vec3::new(9_000_000, 0, 0));
+    let full = |e: &Eden| {
+        let around = Around::thing(&e.town.tree, &e.town.doors.rules, thing).unwrap();
+        [1, 2].map(|slot| around.full(on, slot))
+    };
+    for k in 0..most {
+        assert_eq!(full(&e), [false, false], "{k} stand there");
+        stands_in(&mut e, on, 1, k * 40);
+    }
+    assert_eq!(full(&e), [true, false], "{most} of 100 stand there");
+    let (tree, rules) = (&e.town.tree, &e.town.doors.rules);
+    assert_eq!(spot_now(tree, rules, thing, on, 1), None);
+    assert!(spot_now(tree, rules, thing, on, 2).is_some());
 }
 
 /// A place in the gap between a thing's boxes is clear while its boxes are compared one by one, and counts as taken where
@@ -388,6 +472,12 @@ fn the_one_row_round_many_covers_them() {
         assert!((0..2_000).contains(&(hi - all_hi)), "{hi} for {all_hi}");
     }
     assert_eq!((one[0].y0, one[0].y1), (-64_000, 104_000));
+    // As far as a row may reach, 1,000 km, and no farther: a row that can be read.
+    let far = 1_000_000_000;
+    let ends = |k| [if k == 0 { -far } else { far }, 0, far, 1, 0, 0, 1];
+    let one = read(few(rows((0..65).map(ends))).unwrap());
+    let um = far * 1000;
+    assert_eq!((one[0].ring[0][0], one[0].ring[1][0]), (-um, um));
     let bad = rows([[i64::MAX, 0, 1, 1, 0, 0, 1]; 65].into_iter());
     assert_eq!(few(bad), None, "rows that can't be read");
 }
