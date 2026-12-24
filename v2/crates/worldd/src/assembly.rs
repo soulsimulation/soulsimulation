@@ -5627,7 +5627,8 @@ impl Assembly {
                         let place = std::cell::OnceCell::new();
                         let mut whence = || {
                             let reads = || Some((feed.reads)(tree));
-                            if !brought {
+                            // #9142: with members of it above, a build's crew looks as a Soul's own does.
+                            if !brought || !feed.apart.is_empty() {
                                 let fed =
                                     || *place.get_or_init(|| fed_from(&*tree, end, from.0, feed));
                                 if feed.apart.is_empty() {
