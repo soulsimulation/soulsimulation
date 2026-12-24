@@ -295,18 +295,24 @@ fn built(comers: &[Comer]) -> Replica {
 
 /// [`built`] served in lockstep on the log `store` holds.
 fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
-    begun_on(what, what.entry(), comers, built(comers), store)
+    begun_on(what, what.entry(), comers, built(comers), None, store)
 }
 
-/// [`begun`] on the world `made`, the thing's kind being `entry`.
+/// [`begun`] on the world `made`, the thing's kind being `entry`; with a `creator`, who may edit it, the walkers' maps are
+/// prepared before a thing they go round is moved.
 fn begun_on(
     what: &Together,
     entry: Json,
     comers: &[Comer],
     made: Replica,
+    creator: Option<Id>,
     store: Mem,
 ) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
+    cfg.edits = creator.map(|creator| replica::edit::World {
+        creator,
+        kinds: tree_rules().kinds,
+    });
     cfg.lockstep = true;
     let (of, who) = (what.clone(), comers.to_vec());
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -918,7 +924,8 @@ fn i10487_a_refused_timer_names_nobody_kept_from_everyone() {
         for at in 2..=84 {
             let store = Mem::with(Vec::new());
             let made = solid_built(&comers, hidden);
-            let run = begun_on(&what, wound(&what), &comers, made, store.clone());
+            let (entry, host) = (wound(&what), Some(dancer(1)));
+            let run = begun_on(&what, entry, &comers, made, host, store.clone());
             let wind = intent_bytes(dancer(1), 1, "test:wind", Some(reel()), BTreeMap::new());
             let _wound = arrive(&run, 1, wind);
             let _sat = arrive(&run, at, join_bytes(&what, 0, 1, 2));
