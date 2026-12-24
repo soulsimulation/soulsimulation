@@ -15,7 +15,7 @@ export function lighter(record: LookRecord): LookRecord {
     picture: { ...picture, edges: most(picture.edges, 2) },
     glints: { ...glints, lamps: most(glints.lamps, 3) },
     // fewer small stones, and simpler ones
-    ground: { ...ground, coarse: least(ground.coarse, 2) },
+    ground: { ...ground, coarse: least(ground.coarse, 1.4) },
     plants: { ...plants, strayPx: least(plants.strayPx, 4) },
   };
 }
