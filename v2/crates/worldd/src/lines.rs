@@ -738,6 +738,12 @@ impl Lines {
             .filter_map(|(&id, k)| Some((id, k.under.as_ref()?)))
     }
 
+    /// Each one, and whether somebody is about where it is: always, for one that runs no line and stands.
+    pub(crate) fn comes_and_goes(&self) -> impl Iterator<Item = (Id, bool)> + '_ {
+        let near = |k: &Kept| k.under.as_ref().is_none_or(|u| u.near);
+        self.kept.iter().map(move |(&id, k)| (id, near(k)))
+    }
+
     /// Where each one under way is at `at`, and how far about there anything has to be for it to matter now, µm.
     pub(crate) fn about(&self, at: Micros) -> Vec<(Id, Xz, i64)> {
         let one = |(id, u): (Id, &Under)| {
