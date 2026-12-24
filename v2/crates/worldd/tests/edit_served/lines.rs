@@ -1294,8 +1294,8 @@ fn i10182_riders_hear_each_other_on_the_way() {
     l.between(3_000);
     let hear = heard_by(&l, &mut ada, a, "on the way");
     assert!(!hear.contains(&b), "Bea stayed at the stop: {hear:?}");
-    // She gets on at the last stop of the lap.
-    goes(&l, &mut bea, [6_000, EDGES[3] + 6_000]);
+    // She gets on at the last stop of the lap, from the end of it Ada sits at, and so in the place next to hers.
+    goes(&l, &mut bea, [-6_000, EDGES[3] + 6_000]);
     l.at("stop_4");
     boards(&l, &mut bea, b);
     l.between(3_000);

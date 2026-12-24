@@ -1164,6 +1164,10 @@ impl Kept {
             && on.now >= stood
         {
             let free = held.free.is_some_and(|f| on.now - f >= CLEAR);
+            if free && !between {
+                // From here on it waits for whoever gets on no longer than at any stop.
+                u.line.until.get_or_insert(on.now.saturating_add(waits));
+            }
             if free
                 && u.line.waiting.is_none()
                 && slots.unsettled(thing).is_none()
