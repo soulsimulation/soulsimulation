@@ -11,14 +11,18 @@ let last = -1;
 export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { last = nowMs; shared.uTime.value = nowMs / 1000; } }
 
 const cache = new Map<string, THREE.MeshStandardMaterial>();
-/** Where water that goes on past the view's end is let go, in parts of the camera's far end: whole up to the first, gone at
- *  the second, short of where the camera cuts it off in a line (#10314). The first lies past the end of the far land's
- *  ground (scenery.mesh.ts, `viewPast`): let go earlier, the sea bed's round end shows through the water. */
+/** Where water that goes on past the view's end is let go (#10314), in parts of the camera's far end: whole up to the
+ *  first, gone at the second, short of where the camera cuts it off in a line. Never before the line of sight has left the
+ *  sea bed drawn under it (`letGo`, a disc: middle and radius), whose round end would show through. */
 export const LET_GO = [0.84, 0.99] as const;
-/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the end). */
-export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: boolean } = {}): THREE.MeshStandardMaterial {
-  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, letGo = opts.letGo === true;
-  const key = `${flow}|${color}|${opacity}|${letGo}`;
+const LET_GO_GLSL = `{ vec2 wo = cameraPosition.xz - uBed.xy, wr = vWaterWorld.xz - cameraPosition.xz; float wa = max(dot(wr, wr), 1.0), wb = dot(wo, wr), wd = length(vWaterWorld - cameraPosition);
+  float bedEnd = (sqrt(max(wb * wb - wa * (dot(wo, wo) - uBed.z * uBed.z), 0.0)) - wb) / wa * wd;
+  diffuseColor.a *= 1.0 - smoothstep(clamp(bedEnd, ${LET_GO[0]} * uViewEnd, 0.97 * uViewEnd), ${LET_GO[1]} * uViewEnd, wd); }`;
+export type SeaBed = { x: number; z: number; r: number };
+/** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the view's end). */
+export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: SeaBed | null } = {}): THREE.MeshStandardMaterial {
+  const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, bed = opts.letGo ?? null;
+  const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
   const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
@@ -58,12 +62,12 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
       // W5: the cap comes before the fog, so it caps the glint, not the fog: after it, a far lake in rain or fog was
       // clamped back to blue-grey and drew as a flat unfogged quad while the land around it faded into the fog
       .replace('#include <fog_fragment>', '  gl_FragColor.rgb = min(gl_FragColor.rgb, uFlow > 0.0 ? vec3(0.58, 0.74, 0.84) : mix(vec3(0.7, 0.8, 0.87), vec3(0.42, 0.56, 0.66), smoothstep(45.0, 150.0, length(vWaterWorld - cameraPosition))));\n#include <fog_fragment>');
-    if (!letGo) return;
-    shader.uniforms.uViewEnd = shared.uViewEnd;
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;')
-      .replace('#include <opaque_fragment>', `diffuseColor.a *= 1.0 - smoothstep(${LET_GO[0]} * uViewEnd, ${LET_GO[1]} * uViewEnd, length(vWaterWorld - cameraPosition));\n#include <opaque_fragment>`);
+    if (!bed) return;
+    shader.uniforms.uViewEnd = shared.uViewEnd; shader.uniforms.uBed = { value: new THREE.Vector3(bed.x, bed.z, bed.r) };
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uViewEnd;\nuniform vec3 uBed;')
+      .replace('#include <opaque_fragment>', LET_GO_GLSL + '\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${letGo ? '-let-go' : ''}`;
+  m.customProgramCacheKey = () => `l3-water-${flow > 0 ? 'flow' : 'still'}${bed ? '-let-go' : ''}`;
   cache.set(key, m);
   return m;
 }

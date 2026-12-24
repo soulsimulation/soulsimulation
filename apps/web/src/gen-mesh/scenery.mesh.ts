@@ -328,7 +328,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   if (sea) {
     const shape = new THREE.Shape(sea.poly.map(([x, z]) => new THREE.Vector2(x, z)));
     const geo = new THREE.ShapeGeometry(shape); geo.rotateX(Math.PI / 2); geo.translate(0, sea.level, 0);
-    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: 0.86, letGo: largeGround(m.ground().extent) }), 'far land: sea');
+    const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: 0.86, letGo: largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
   }
   group.userData.farLand = stats;
