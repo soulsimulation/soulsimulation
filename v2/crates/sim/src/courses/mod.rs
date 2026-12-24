@@ -22,6 +22,7 @@
 //! Not here: steering a frame freely (E12), the frame's slots (B3), the timetable an agent reads
 //! (`replica::schedule::stops`, E7), a frame that turns (N14), drawing.
 
+pub mod driven;
 pub mod punts;
 pub mod rides;
 
