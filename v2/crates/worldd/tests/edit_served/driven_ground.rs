@@ -35,11 +35,11 @@ struct Yard {
 fn load_entry() -> json::Value {
     let text = r#"{"format": "souls-entry/1", "kind": "test:load", "owner": "thing",
       "points": {
-        "left": {"role": "grip", "at_mm": [0, 150, -500]},
+        "left": {"role": "grip", "at_mm": [0, 150, -550]},
         "middle": {"role": "grip", "at_mm": [0, 150, 0]},
-        "right": {"role": "grip", "at_mm": [0, 150, 500]}
+        "right": {"role": "grip", "at_mm": [0, 150, 550]}
       },
-      "geometry": {"bounds_mm": [1000, 300, 1000], "solids_mm": [[0, 0, 500, 500, 0, 0, 300]]},
+      "geometry": {"bounds_mm": [1000, 300, 1100], "solids_mm": [[0, 0, 500, 550, 0, 0, 300]]},
       "motion": {"how": "two_hands"}, "loose": {"ever": true}}"#;
     json::parse(text).expect("an entry")
 }
@@ -101,7 +101,7 @@ fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
         ),
     ];
     if load {
-        let solid = "[0,0,500,500,0,0,300,5,0]";
+        let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
     }
     for (key, value) in top.iter_mut() {
@@ -411,15 +411,17 @@ fn i4932_where_a_ride_began_others_walk_while_it_goes_on() {
     goes(&y, &mut bea, [START[0] + 5_000, START[1]]);
     rides(&y, &mut ada);
     pass(&y.w, Duration::from_secs(3));
+    let said: Vec<String> = (server.lines.try_iter())
+        .filter(|l| l.contains("worldd: test-"))
+        .collect();
+    println!("#4932 {said:#?}");
     goes(&y, &mut bea, START);
     assert_eq!(y.does(), Some(0), "SETUP: it is still on its way");
     let bea = body_of(&y.w, y.w.souls[1]);
     let (at, _) = last_row_in(&logged_all(&y.w), bea).expect("a row");
     let off = [at.x / 1_000 - START[0], at.z / 1_000 - START[1]];
     assert!(off.iter().all(|v| v.abs() < 20), "{off:?} mm from it");
-    let maps: Vec<String> = (server.lines.try_iter())
-        .filter(|l| l.contains("test-map "))
-        .collect();
+    let maps: Vec<&String> = said.iter().filter(|l| l.contains("test-map ")).collect();
     assert!(!maps.is_empty(), "the ground was never cut again");
     assert!(maps.iter().all(|l| l.contains("differ=0 ")), "{maps:#?}");
 }
