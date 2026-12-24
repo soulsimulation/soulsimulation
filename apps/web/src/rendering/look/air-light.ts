@@ -51,8 +51,9 @@ float airShadeBeside( vec3 world, vec2 aside ) {
 }
 // 1 looking towards the sun, 0 aside: there the air is a glow, here it shows only as beams between shade
 float airIntoSun( vec3 dir ) { return smoothstep( 0.35, 0.9, dot( dir, uAirToSun ) ); }
-// how far an eye that looks this way sees beams from the side: 0 up to about 50 degrees from the sun, 1 from 80
-float airFromSide( vec3 dir ) { return uAirSide.y * ( 1.0 - smoothstep( 0.2, 0.65, dot( dir, uAirToSun ) ) ); }
+// how far an eye that looks this way sees beams from the side: 0 up to 63 degrees from the sun, 1 from 75. Nearer to the sun they
+// lie one behind the other, and all that is lit far away would add up to mist over the ground
+float airFromSide( vec3 dir ) { return uAirSide.y * ( 1.0 - smoothstep( 0.25, 0.45, dot( dir, uAirToSun ) ) ); }
 // how much of it comes to an eye that looks this way: all into the sun, little aside, none with the sun behind
 float airTowardsSun( vec3 dir ) {
 	float g = uAirShape.x, c = dot( dir, uAirToSun ), k = ( 1.0 - g ) * ( 1.0 - g ) / ( 1.0 + g * g - 2.0 * g * c );

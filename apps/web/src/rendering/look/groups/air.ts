@@ -35,15 +35,15 @@ export const air = {
   crisp: 5,
   /** The same looking across the sun, where the air should show as beams and not as a veil. */
   shaft: 8,
-  /** Beams seen from the side, more than 50 degrees from the sun: there they lie side by side before a wall, where against the sun
+  /** Beams seen from the side, more than 63 degrees from the sun: there they lie side by side before a wall, where against the sun
    *  they add up to one glow. So many times `beams` in place of `aside`; 0: no such light, and nothing below counts. It stays
    *  off the ground, where it would be mist: none up to 2 metres above the foot of `subjects.box`, all from 4.5. */
   side: 0,
   /** The sun's height in degrees up to which there is none of it; whole from half as high again. */
   sideFrom: 0,
-  /** In place of `clear` and `through`: beams stand close by, and what is lit far behind them is mist. */
+  /** In place of `clear` and `through`: beams also stand close by. */
   sideClear: 4,
-  sideThrough: 20,
+  sideThrough: 50,
   /** In place of `shaft`: less, and more of the beams is left, with a softer edge. */
   sideShaft: 4,
   /** In place of `tint`: a beam should have the colour of the patch it leaves on a wall; '': as `tint`. */
@@ -104,7 +104,7 @@ registerLookPass({
     still ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
     const none = { uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) } };
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
-    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 }, uAirSwell: { value: new THREE.Vector3(0, 14, 0) }, uAirNear: { value: new THREE.Vector2(4, 20) }, uAirStripes: { value: 0 } });
+    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 }, uAirSwell: { value: new THREE.Vector3(0, 14, 0) }, uAirNear: { value: new THREE.Vector2(4, 50) }, uAirStripes: { value: 0 } });
     across = passMaterial(ACROSS_FRAG, { ...uniforms, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() } });
     blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirBare: { value: 1 }, uAirTint: { value: new THREE.Color() }, uAirSideTint: { value: new THREE.Color() } });
     return () => { march?.dispose(); across?.dispose(); blur?.dispose(); march = across = blur = null; };
