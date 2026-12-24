@@ -1592,7 +1592,11 @@ impl Away {
         let gw = crate::Gateway::new(tokens, vec![], Arc::new(|_| {}));
         let profiles = scratch.join("profiles");
         let runtime = Runtime::open(scratch.join("kept"), profiles.clone()).unwrap();
-        runtime.beats.set(super::runtime::Beats::new()).ok().unwrap();
+        runtime
+            .beats
+            .set(super::runtime::Beats::new())
+            .ok()
+            .unwrap();
         gw.inbox.set(runtime.clone()).ok().unwrap();
         let away = Away {
             tasks: vec![
@@ -1621,7 +1625,10 @@ impl Away {
             .unwrap();
         // No beat has been given yet: the first one finds it gone for so long.
         away.runtime.left(grant(), ms);
-        until("the world is connected", || away.gw.link.asks_bodies().0 > 0).await;
+        until("the world is connected", || {
+            away.gw.link.asks_bodies().0 > 0
+        })
+        .await;
         away
     }
     fn named(&self, name: &str) {
@@ -1641,7 +1648,10 @@ impl Away {
     /// The world is asked in each of the next three beats.
     async fn asks_every_beat(&self, why: &str) {
         for nth in 1..=3 {
-            assert!(self.beat().await > 0, "{why}: asked every beat, not in {nth}");
+            assert!(
+                self.beat().await > 0,
+                "{why}: asked every beat, not in {nth}"
+            );
         }
     }
     /// The question comes to rest after the beat that a word or a name may owe (one more if the world was too slow to
