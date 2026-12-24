@@ -3629,6 +3629,129 @@ fn a_seated_body_is_near_where_it_sits() {
     );
 }
 
+/// #10258: one who lies is near by three points, its middle first, then toward the feet and toward the head, 570 mm
+/// from it: the feet the way its place faces, turned as the place's own turn says. One who sits there, or stands, is
+/// near by one point. Before, one who lay was a point too, and who walked by walked over the legs.
+#[test]
+fn i10258_one_who_lies_is_near_by_the_head_the_middle_and_the_feet() {
+    let bed = |yaw, turns: Vec<i64>| {
+        let place = chair();
+        let point = Vec3::new(0, place.height, 2_000_000);
+        let mut w = world_with(place, point, -5_000, 2_300_000);
+        let at = w.slots.place(w.chair).unwrap().clone();
+        let at = PlaceAt { yaw, turns, ..at };
+        w.slots.replace(w.chair, vec![at]).unwrap();
+        w
+    };
+    let points = |w: &World, of: Id| -> Vec<(bool, i64, i64)> {
+        let floor = w.slots.place(w.chair).unwrap().floor;
+        crate::host::near_bodies(&w.c, w.bodies[1], floor, [0, 2_000_000], 2_500_000)
+            .iter()
+            .filter(|n| n.id == of)
+            .map(|n| (n.end, n.position.x, n.position.z))
+            .collect()
+    };
+    for (yaw, turns, [x, z]) in [
+        (0, Vec::new(), [0, 570_000]),
+        (90_000, Vec::new(), [570_000, 0]),
+        (0, vec![90_000], [570_000, 0]),
+        (90_000, vec![90_000], [0, -570_000]),
+    ] {
+        let mut w = bed(yaw, turns.clone());
+        let b = w.bodies[0];
+        assert_eq!(points(&w, b).len(), 1, "it stands");
+        assert!(w.sit(&[0], &mv("souls:sit"))[0].1.is_ok(), "seated");
+        run_near(&mut w, i64::MAX);
+        assert_eq!(points(&w, b), vec![(false, 0, 2_000_000)], "it sits");
+
+        let mut w = bed(yaw, turns.clone());
+        let (b, lie) = (w.bodies[0], mv("souls:lie"));
+        let req = Request {
+            body: b,
+            thing: w.chair,
+            slot: None,
+            mv: &lie,
+            stance: Stance::Lie,
+        };
+        let floors = &w.floors;
+        w.slots
+            .commit(
+                &mut w.c,
+                &mut w.due,
+                &mut w.mint,
+                &mut w.moves,
+                &Near,
+                floors,
+                &[req],
+                0,
+            )
+            .remove(0)
+            .1
+            .expect("it lies down");
+        run_near(&mut w, i64::MAX);
+        let near_mm = |got: Vec<(bool, i64, i64)>| -> Vec<(bool, i64, i64)> {
+            let mm = |v: i64| (v + v.signum() * 500) / 1000;
+            got.iter().map(|&(e, x, z)| (e, mm(x), mm(z))).collect()
+        };
+        assert_eq!(
+            near_mm(points(&w, b)),
+            vec![
+                (false, 0, 2_000),
+                (true, x / 1000, 2_000 + z / 1000),
+                (true, -x / 1000, 2_000 - z / 1000),
+            ],
+            "the seat turned {yaw}, its place {turns:?}: the middle, the feet, the head"
+        );
+    }
+}
+
+/// #10258: one who lies on the ground, in no place, is near by three points along the way it faced; up again, by one.
+#[test]
+fn i10258_one_who_lies_on_the_ground_is_near_along_the_way_it_faced() {
+    let mut w = world(chair());
+    let (b, other) = (w.bodies[0], w.bodies[1]);
+    let p = w.c.body(b).expect("a body").pose;
+    let front = p.orientation.rotate(Vec3::new(570_000, 0, 0)).unwrap();
+    let points = |w: &World| -> Vec<Vec3> {
+        let at = [p.position.x, p.position.z];
+        crate::host::near_bodies(&w.c, other, p.frame.node, at, 1_000_000)
+            .iter()
+            .filter(|n| n.id == b)
+            .map(|n| n.position)
+            .collect()
+    };
+    let shape = replica::bodies::SkillShape {
+        name: Name::new("test:lie").unwrap(),
+        claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+        blocks: vec![],
+        cancelled_by: vec![],
+    };
+    let d = w.c.claim(b, &shape).expect("nothing else holds it");
+    w.c.set(b, d, Part::Stance(Stance::Lie))
+        .expect("it lies down");
+    let [middle, feet, head] = points(&w)[..] else {
+        panic!("three points")
+    };
+    let to = |s: i64| {
+        Vec3::new(
+            p.position.x + s * front.x,
+            p.position.y,
+            p.position.z + s * front.z,
+        )
+    };
+    let off = |a: Vec3, b: Vec3| {
+        (a.x - b.x)
+            .abs()
+            .max((a.y - b.y).abs())
+            .max((a.z - b.z).abs())
+    };
+    assert_eq!(middle, p.position);
+    assert!(off(feet, to(1)) <= 1_000, "the feet: {feet:?}");
+    assert!(off(head, to(-1)) <= 1_000, "the head: {head:?}");
+    w.c.release(b, d).expect("it lets go");
+    assert_eq!(points(&w), vec![p.position], "up again");
+}
+
 /// Review of #5409: a sit beyond the move's reach is refused `out-of-reach` by the move, as before, whoever stands on
 /// its long line to the seat; the way is judged only for a sit that would otherwise start.
 #[test]

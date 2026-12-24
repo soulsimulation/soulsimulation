@@ -212,6 +212,7 @@ impl Host for OnPlane<'_> {
                         id: *k,
                         position: *p,
                         velocity: *v,
+                        end: false,
                     })
                     .collect(),
             )),

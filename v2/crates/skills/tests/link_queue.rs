@@ -76,6 +76,7 @@ impl Host for Ground {
                 id: resting(),
                 position: self.rest,
                 velocity: Vec3::ZERO,
+                end: false,
             }])),
             Ask::Distance { .. } => None,
         }
