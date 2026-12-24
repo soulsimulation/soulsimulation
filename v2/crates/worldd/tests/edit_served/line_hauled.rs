@@ -193,21 +193,34 @@ fn i10182_whichever_comes_first_stops_before_who_is_on_the_rails() {
             let half = if id == l.bus { FIRST } else { CAR };
             l.near_of(id, half, b)
         });
-        println!("#10182 nearest to her, there {to_far}: {near:?} um");
         assert!(
             near.iter().all(|&n| n >= 280_000),
             "none touched her: {near:?}"
         );
+        // Where each stands before her now, along the rails, straight there.
+        let now = l.now();
+        let gaps = [0, 1, 2].map(|k| {
+            let at = tables(&l)[k].at(now).expect("where it is").0;
+            at.x.abs() - if k == 0 { FIRST[1] } else { CAR[1] }
+        });
+        println!("#10182 before her, there {to_far}: {gaps:?} um; ever: {near:?} um");
         goes(&l, &mut bea, [0, -108_000]);
         l.until("it goes on", |c| c.waits.is_none());
-        near
+        gaps
     };
+    // It comes up to her: as near as the second of its way that it keeps free before it, and what it brakes gently.
     let there = stands(true);
-    assert!(there[0] < 3 * M, "the first one stands before her");
+    assert!(
+        there[0] < 10 * M && there[0] < there[1] && there[1] < there[2],
+        "the first one stands before her: {there:?}"
+    );
     l.at("far");
     l.between(1_000);
     let back = stands(false);
-    assert!(back[2] < 3 * M, "the last one stands before her");
+    assert!(
+        back[2] < 10 * M && back[2] < back[1] && back[1] < back[0],
+        "the last one stands before her: {back:?}"
+    );
     l.at("near");
 }
 

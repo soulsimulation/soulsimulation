@@ -377,12 +377,15 @@ impl Line {
     }
 }
 
-/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's.
+/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's, once no other
+/// thing is owed its own.
 fn maps(server: &Served) -> usize {
     let said = server.lines.try_iter();
     let maps: Vec<String> = said.filter(|l| l.contains("test-map ")).collect();
-    let same = |l: &&String| l.contains("differ=0 ");
-    assert!(maps.iter().all(|l| same(&l)), "a start's map: {maps:#?}");
+    let same = |l: &String| l.contains("differ=0 ") || !l.ends_with(" others=0");
+    assert!(maps.iter().all(same), "a start's map: {maps:#?}");
+    let last = maps.last().is_none_or(|l| l.ends_with(" others=0"));
+    assert!(last, "the last of them is whole: {maps:#?}");
     maps.len()
 }
 
