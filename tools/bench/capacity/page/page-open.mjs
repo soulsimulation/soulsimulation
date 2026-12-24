@@ -273,7 +273,6 @@ try {
       if (camera === 'follow' && !someone) row = { error: 'no Soul to follow: no arm before this one saw any' };
       else if (never.get(v.name) <= TIER[tier].slow) row = { error: `not waited for again: at this size a page slowed ${never.get(v.name)} times did not arrive in 300 s` };
       else row = await opened(`${page.page}${q ? `?${q}` : ''}`, join(OUT, `${name}-r${repeat}`));
-      catch (e) { row = { error: String(e?.message ?? e).split('\n')[0].slice(0, 600) }; if (/did not arrive/.test(row.error)) never.set(v.name, Math.min(never.get(v.name) ?? Infinity, TIER[tier].slow)); }
       someone = row.lastSoul ?? someone;
       res.rows.push({ souls, tier, camera, variant: v.name, repeat, load, card, ...row });
       log(`${name} r${repeat}: ${row.error ?? `p50 ${row.frame.p50} p95 ${row.frame.p95} worst ${row.frame.worst} ms, ${row.inView} in view of ${row.soulsInPage}, ${row.cameraMode}, load ${load}, card ${card ?? '-'} %`}`);
