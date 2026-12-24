@@ -204,6 +204,20 @@ impl Step {
     pub(crate) fn seating(self) -> bool {
         matches!(self, Self::Seated | Self::ExplicitPut)
     }
+
+    /// Whether it ends what a crew or a load is in the middle of (#10418): the load comes to rest. Not one that begins it.
+    pub(crate) fn ends(self) -> bool {
+        !matches!(
+            self,
+            Self::GenericLift | Self::Together | Self::Taken | Self::Probe
+        )
+    }
+
+    /// Whether it goes where that was chosen as it was asked for, whatever came to lie there since (#10418). A landing
+    /// and a load let down are looked at again as they are written, and choose anew.
+    pub(crate) fn keeps_its_place(self) -> bool {
+        self.ends() && !matches!(self, Self::GenericLanding | Self::LetDown)
+    }
 }
 
 /// A take or a seating, to be committed through the walkers' maps: its intent and Soul, its crew, its entries.
