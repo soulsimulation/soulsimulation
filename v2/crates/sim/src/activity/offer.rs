@@ -160,7 +160,7 @@ impl Activities {
     /// the caller as they are now: one, several, or [`present`] in a room). One effect: the node with the asker in its
     /// role, its membership link and `souls:offer`; its lapse is set for the kind's `proposal_lasts`.
     /// `activity-kind-unknown`, `offer-kind-proposed-only` (its first role takes several places), `role-unknown`,
-    /// `offer-to-nobody`, `place-missing`.
+    /// `offer-to-nobody`, `place-missing`, `activity-open-here` (#10278).
     #[allow(clippy::too_many_arguments)]
     pub fn offer(
         &mut self,
@@ -190,6 +190,10 @@ impl Activities {
         else {
             return refuse("activity-kind-unknown", kind.as_str());
         };
+        // #10278: an offer opens its activity as it is made; a give opens none.
+        if given.is_none() {
+            self.no_second(tree, kind, place, ask.at)?;
+        }
         if k.offerer().is_none() {
             let first = k.roles.first().map_or_else(
                 || "none".to_owned(),
