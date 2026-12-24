@@ -407,9 +407,10 @@ fn ring(tag: &str) -> Line {
             r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[{solid}]}}"#
         ));
     };
+    // The other first: whoever took what stands nearest, the first of them where they stand alike, would take its.
     for (engine, cars, mut x) in [
-        ("engine", CARS, -13_000),
         ("other", ["other_1", "other_2"], 27_000),
+        ("engine", CARS, -13_000),
     ] {
         let first = "[0,0,1120,4025,0,0,3200,0,0]";
         add(engine, "locomotive", [x, -80_000], 90_000, first);

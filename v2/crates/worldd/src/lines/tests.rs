@@ -170,8 +170,9 @@ fn i10182_two_lines_whose_ways_cross_keep_the_world_awake() {
     assert!(lines.meet(), "one crosses both");
 }
 
-/// Three things coupled one behind the other on a straight way that rises 3 in 100, going to a stop `at` cm along it, with
-/// one behind them and one after it.
+/// Three things coupled one behind the other on a straight way, going to a stop `at` cm along it, with one behind them and
+/// one after it. The way rises 3 in 100 and is level from a little before the last stop on: those behind go up more of it
+/// from the one to the other than the first does, and leave sooner to come there with it.
 fn coupled(at: i64) -> Under {
     let made = |[x, z]: [i64; 2]| {
         let solid = Solid {
@@ -210,7 +211,7 @@ fn coupled(at: i64) -> Under {
         doors: vec![[1_300_000, 0]],
     })
     .into();
-    let height = |p: Xz| p[1] * 3 / 100;
+    let height = |p: Xz| p[1].min(210 * M) * 3 / 100;
     let laid = lines::lay(&section, &cars, &way, &stops, height).unwrap();
     let course = lines::begun(&laid, &cars[0].make, cars[0].at, lines::MEET, 0).unwrap();
     let own = laid.follow(&course).into_iter().zip(&laid.behind);
