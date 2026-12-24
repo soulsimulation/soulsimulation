@@ -300,9 +300,11 @@ fn a_choice_among_many_slots_looks_around_once() {
     let slots = of_places(&[1; 40], |_| [0, 0]);
     let on = holder(&mut e, slots.clone(), 0);
     let other = holder(&mut e, slots, 0);
-    let thing = boxed(&mut e, comb(3), g, Vec3::new(9_000_000, 0, 0));
+    // Wider than two things may touch.
+    let boards = |n: i64| rows((0..n).map(|k| [k * 40, 0, 12, 500, 0, 0, 100]));
+    let thing = boxed(&mut e, boards(3), g, Vec3::new(9_000_000, 0, 0));
     for _ in 0..25 {
-        boxed(&mut e, comb(7), on, Vec3::new(0, 700_000, 0));
+        boxed(&mut e, boards(7), on, Vec3::new(0, 700_000, 0));
     }
     let (tree, rules) = (&e.town.tree, &e.town.doors.rules);
     let by = Asks { hands: 2, soul: g };
@@ -327,6 +329,12 @@ fn a_choice_among_many_slots_looks_around_once() {
 fn i10498_a_slot_whose_first_places_are_taken_is_full() {
     let most = i64::try_from(SLOT_PLACES_MOST).unwrap();
     let mut e = world();
+    let weight = e.names[3].as_str().to_owned();
+    let kinds = &mut e.town.doors.rules.kinds;
+    let holds = &mut kinds.get_mut(&weight).expect("the weight").slots;
+    for slot in [1, 2] {
+        holds.entry(slot).or_default().insert("thing".to_owned());
+    }
     let on = holder(&mut e, of_places(&[100, 2], |k| [k * 40, 0]), 0);
     let g = e.ground;
     let thing = boxed(&mut e, comb(1), g, Vec3::new(9_000_000, 0, 0));

@@ -8589,9 +8589,10 @@ impl Clock {
         let forms = &self.forms.forms;
         let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
         let held = self.held.values().flat_map(|h| &h.first);
-        let crews = self.seated.iter().filter(|(r, checked, _)| {
-            checked.is_ok() && r.step != crate::assembly::Step::Probe
-        });
+        let crews = self
+            .seated
+            .iter()
+            .filter(|(r, checked, _)| checked.is_ok() && r.step != crate::assembly::Step::Probe);
         let crews = crews.flat_map(|(r, ..)| &r.effects);
         let all = forms.out.iter().chain(solid).chain(held).chain(crews);
         crate::setdown::landing(self.replica.tree(), all)

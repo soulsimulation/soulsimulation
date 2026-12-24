@@ -40,9 +40,13 @@ fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
 #[test]
 fn i10498_a_slot_with_no_free_place_is_passed_over() {
     let of = |text: &str| replica::rules::json::parse(text).unwrap();
-    let entry = of(r#"{ "slots": { "near": { "admits": "thing", "at_mm": [0, 0, 0], "most": 100 },
-        "far": { "admits": "thing", "at_mm": [2000, 0, 0] } } }"#);
-    let take = of(r#"{ "type": "slot", "select": { "of": "free_slots", "in": "this", "order": "nearest", "rank": 1 } }"#);
+    let entry = of(
+        r#"{ "slots": { "near": { "admits": "thing", "at_mm": [0, 0, 0], "most": 100 },
+        "far": { "admits": "thing", "at_mm": [2000, 0, 0] } } }"#,
+    );
+    let take = of(
+        r#"{ "type": "slot", "select": { "of": "free_slots", "in": "this", "order": "nearest", "rank": 1 } }"#,
+    );
     let id = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
     let tree = Tree::start(id, Name::new("souls:zone").unwrap());
     let pick = |shut: &[(u64, Shut)]| {

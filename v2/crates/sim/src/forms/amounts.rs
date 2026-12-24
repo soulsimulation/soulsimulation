@@ -1078,21 +1078,14 @@ impl Cx<'_> {
     /// places or hangs what it holds takes it at a free place ([`Around::spot`]), with its pose there; every place taken
     /// is `slot-occupied`. Any other slot takes it at its point while it holds fewer than its `most`
     /// ([`Cx::free_slot`]), with no pose of its own (`None`).
-    fn slot_place(
-        &self,
-        around: &Around,
-        into: Id,
-        slot: u64,
-    ) -> R<(Frame, Option<(Vec3, Quat)>)> {
+    fn slot_place(&self, around: &Around, into: Id, slot: u64) -> R<(Frame, Option<(Vec3, Quat)>)> {
         let slots = self.view.field(into, crate::ground::scene::F_SLOTS);
         let Some(v) = slots.filter(|v| crate::ground::scene::slot_has_places(v, slot)) else {
             return Ok((self.free_slot(into, slot)?, None));
         };
         let taken = self.view.taken_in(into, slot).len();
         let places = crate::ground::scene::slot_places(&v, slot);
-        let spot = (taken < places)
-            .then(|| around.spot(into, slot))
-            .flatten();
+        let spot = (taken < places).then(|| around.spot(into, slot)).flatten();
         let Some(spot) = spot else {
             // Of very many places the first ones are looked at: with those taken it holds what it holds.
             let read = crate::ground::scene::slot_spots(&v, slot).map_or(0, |(s, _)| s.len());
@@ -1890,7 +1883,9 @@ impl<'a> Around<'a> {
     pub fn full(&self, into: Id, slot: u64) -> bool {
         let slots = self.view.read(into, crate::ground::scene::F_SLOTS);
         slots.is_some_and(|v| crate::ground::scene::slot_has_places(v, slot))
-            && self.free(into, slot).is_some_and(|(free, _)| free.is_empty())
+            && self
+                .free(into, slot)
+                .is_some_and(|(free, _)| free.is_empty())
     }
 
     /// [`Around::clear`]: `None` when nothing `by` could take away is in the way there now.
