@@ -583,6 +583,8 @@ async fn a_soul_puts_into_the_mended_place_what_had_no_room_there() {
         ],
     )
     .await;
+    // Beside the crate first: from where it is made it walks 10 m, most of what an act may take.
+    r.walk(0, -30, 30);
     r.again(as_made_from_a_template);
     r.done(0, "test:take", "crate", &[]);
     let no = "child-not-admitted";
