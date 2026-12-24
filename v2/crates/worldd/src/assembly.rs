@@ -1473,8 +1473,7 @@ impl About {
         joins: &std::collections::BTreeSet<Id>,
         body_at: &dyn Fn(Id) -> Option<Vec3>,
     ) -> bool {
-        (self.bodies.iter())
-            .any(|&(b, was)| self.member(b, joins) && moved_off(was, body_at(b)))
+        (self.bodies.iter()).any(|&(b, was)| self.member(b, joins) && moved_off(was, body_at(b)))
     }
 
     #[cfg(test)]
@@ -8666,7 +8665,11 @@ mod tests {
         let stood = Vec3::new(4_000_000, 0, 0);
         let gone = |_: Id| Some(Vec3::new(4_390_000, 0, 0));
         let (soon, minute) = (TRIED_AFTER_A_MOVE, TRIED_AGAIN_AFTER);
-        let later = [(soon, false), (soon + minute - 1, false), (soon + minute, true)];
+        let later = [
+            (soon, false),
+            (soon + minute - 1, false),
+            (soon + minute, true),
+        ];
         for (named, joins, looks) in [
             (true, &all, &later[..]),
             (false, &all, &later[..]),
