@@ -79,6 +79,8 @@ struct Variant {
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
     /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
     onlookers: bool,
+    /// The same two walk to these points (mm from the plan), inside it, before the four join, and stay there (#9242).
+    within: Option<[(i64, i64); 2]>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
     /// The plan, its stock and everybody's places are turned this far round the plan's point, thousandths of a degree.
@@ -123,6 +125,7 @@ const PLAIN: Variant = Variant {
     stranger: None,
     walks_in: None,
     onlookers: false,
+    within: None,
     bystander: false,
     turned: 0,
     no_rest: false,
@@ -422,6 +425,26 @@ fn variant_shade_two_come_to_see_and_stay() {
         ..PLAIN
     };
     run("onlookers, the shade", "vsh3", v);
+}
+
+/// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay: they walked to a
+/// point, so nobody sent them beside it. The build goes on to its end about them, and never moves them.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_12_two_stand_inside_the_plan_and_stay() {
+    let within = Some([(0, 0), (700, 0)]);
+    run("two inside", "v12in", Variant { within, ..PLAIN });
+}
+
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_two_stand_inside_it_and_stay() {
+    let v = Variant {
+        plan: SHADE,
+        within: Some([(0, 0), (700, 0)]),
+        ..PLAIN
+    };
+    run("two inside the shade", "vshin", v);
 }
 
 #[test]
@@ -877,6 +900,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         off
     };
     let beside = v.onlookers.then(|| [4, 5].map(|k| see(&mut hands[k]))[1]);
+    let inside = v.within.map(|at| {
+        for (k, (dx, dz)) in [4, 5].into_iter().zip(at) {
+            let to = v3((x + dx) * 1000, 0, (z + dz) * 1000);
+            go(&mut hands[k], to, "one who stands inside");
+        }
+        [4, 5].map(|k| body_at(&w, bodies[k]))
+    });
 
     // The build, read from the log as the world writes it.
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
@@ -1566,6 +1596,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 off / 1000
             ));
         }
+    }
+    if inside.is_some_and(|at| at != [4, 5].map(|k| body_at(&w, bodies[k]))) {
+        row.faults.push("one who stands inside was moved".into());
     }
     if v.walks_in.is_some() {
         eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);
