@@ -53,7 +53,8 @@ registerLookPatch({
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeN = transformNormalByInverseViewMatrix( normal, viewMatrix );
-  vec3 volumeAt = ( vEdenNightWorld + volumeN * uVolumePush - uVolumeMin ) / uVolumeSize;
+  // the cell is chosen by the shape's own normal: moved about by a bump, the lookup would ripple wherever the light changes from cell to cell
+  vec3 volumeAt = ( vEdenNightWorld + transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ) * uVolumePush - uVolumeMin ) / uVolumeSize;
   if ( all( equal( volumeAt, clamp( volumeAt, 0.0, 1.0 ) ) ) ) {
     vec4 volumeCell = textureLod( uVolume, volumeAt, 0.0 );
     irradiance += max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) * uVolumeLight;
@@ -184,5 +185,5 @@ function refill(all: readonly VolumeLamp[], { volume: v }: LookFrameContext['rec
   const shell = walls, out = (l: VolumeLamp) => !!shell?.outside(l.x, l.y, l.z), next = all.filter((l) => !out(l)), key = `${lampsKey(all)}|${shell ? shellFound : ''}`;
   if (key === found) return;
   found = key;
-  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.at(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
+  filling = { lamps: next, outside: all.filter(out), fill: new VolumeFill(box, next, { ...v, ...(shell && { mask: (x: number, y: number, z: number) => shell.share(x, y, z) }) }, THREE.DataUtils.toHalfFloat) };
 }
