@@ -62,6 +62,7 @@ opt-level = 1
 opt-level = 1
 
 [profile.release]
+debug = "line-tables-only"
 panic = "unwind"
 # Integer overflow panics in release builds too (the WASM build included), as it does in the tests.
 overflow-checks = true
