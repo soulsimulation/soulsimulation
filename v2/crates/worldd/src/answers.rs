@@ -2544,7 +2544,7 @@ enum CheckJob {
     Release(Vec<sim::walk::town::RebindSurfaces>),
     /// #10197: committed edits with the ground their guards were judged on, dropped here for the same reason: in a world
     /// 4 km a side that takes 9 to 15 ms.
-    Spent(Vec<(Planned, crate::edit_places::Projection)>),
+    Spent(Vec<Planned>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
     PlaceClasses(Box<(Vec<sim::slots::PlaceAt>, BTreeSet<Id>)>),
 }
@@ -6650,8 +6650,7 @@ impl Clock {
                         let entries = k.receipts.entries(id).to_vec();
                         edit_receipt((actor, sequence, id), entries, c.names, brought)
                     });
-                    // Together: each holds the same ground, and the last to let go of it pays.
-                    spent.push((planned, places));
+                    spent.push(planned);
                 }
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
             }
