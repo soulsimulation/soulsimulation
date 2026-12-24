@@ -11,7 +11,7 @@ import { duskShare, skyShares } from './sky-light.ts';
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
 const { Daylight } = await import('../../../daylight.ts');
 
-const TUNING = { sky: 1, skyHue: 1, nightColour: '', ground: '#c08040', bounce: 0.5, nightSky: 1.5 };
+const TUNING = { sky: 1, skyHue: 1, nightColour: '', nightCool: 1, ground: '#c08040', bounce: 0.5, nightSky: 1.5 };
 function now(sunY: number, intensity: number, daylight: number, sky: [number, number, number]): SkyNow {
   const sun = new THREE.DirectionalLight(0xffffff, intensity), dome = new SkyDome().uniforms;
   sun.position.set(Math.sqrt(1 - sunY * sunY), sunY, 0); dome.uZenith.value.setRGB(...sky); dome.uHorizon.value.setRGB(...sky);
