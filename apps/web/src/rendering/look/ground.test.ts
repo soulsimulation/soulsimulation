@@ -8,7 +8,7 @@ import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
-import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline } from './ground/skyline.ts';
+import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline, walkedOf } from './ground/skyline.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
@@ -188,4 +188,21 @@ test('a range throws its shadow away from the sun, the farther the lower the sun
   assert.ok(Math.abs(shadowOver(0, 0, [range], east(11.31)) - 0) < 20); // 8 km high, 40 km away: its shadow ends just here
   assert.ok(shadowOver(20000, 0, [range], east(11.31)) > 3900 && shadowOver(-20000, 0, [range], east(11.31)) < 0); assert.ok(shadowOver(0, 0, [range], east(5)) > 4000);
   assert.equal(shadowOver(0, 0, [range], east(-3)), -Infinity); assert.ok(shadowOver(20000, 0, [range], new THREE.Vector3(-1, 0.2, 0)) === -Infinity, 'none towards the sun'); assert.equal(shadowOver(20000, 0, [range], east(5), range), -Infinity);
+});
+test('the plain keeps clear of the land one walks on, whatever its size, and a small one keeps the plain it had', () => {
+  /** A ring of land as the page makes it: spokes from the land's edge outward, but never a point at the very corner. */
+  const ring = (hx: number, hz: number, out: number) => { const points: [number, number][] = []; for (let s = 0; s < 300; s++) { const a = s / 300 * Math.PI * 2, c = Math.cos(a), n = Math.sin(a), d = Math.min(hx / Math.max(1e-9, Math.abs(c)), hz / Math.max(1e-9, Math.abs(n))); for (let k = 0; k <= 10; k++) { const r = d + k / 10 * Math.max(50, out - d); points.push([500 + c * r, n * r]); } } return points; };
+  const small = walkedOf(ring(1024, 512, 2400), 500, 0); assert.ok(Math.abs(small[0] - 1024) < 1 && Math.abs(small[1] - 512) < 1, `${small}`);
+  for (let b = 0; b < 360; b += 3) for (let r = 900; r < 6000; r *= 1.03) { const x = r * Math.sin(b / 57.3), z = r * Math.cos(b / 57.3); assert.equal(risesAt(x, z, r, small), risesAt(x, z, r), 'as without a word about its size'); }
+  for (const half of [1600, 2000]) {
+    const land = walkedOf(ring(half, half, 2300), 500, 0); assert.ok(Math.abs(land[0] - half) < 1 && Math.abs(land[1] - half) < 1, `${land}`);
+    for (const inner of [half + 100, half * 0.9]) {
+      const p = plainGeometry(500, 0, 0, inner, () => 0, 360, land).attributes.position; let side = 0, corner = 0;
+      for (let i = 0; i < p.count; i++) {
+        const x = Math.abs(p.getX(i) - 500), z = Math.abs(p.getZ(i)), off = Math.hypot(Math.max(x - half, 0), Math.max(z - half, 0)), y = p.getY(i);
+        if (off < 100) assert.ok(y <= 0, `${half}: ${y} m high ${off.toFixed(0)} m from the land`); else if (off > 1100 && off < 2500) { if (Math.min(x, z) < half * 0.5) side = Math.max(side, y); else if (Math.abs(x - z) < half * 0.2) corner = Math.max(corner, y); }
+      }
+      assert.ok(side > 8 && corner > 8, `it rises beyond the sides and the corners alike: ${side}, ${corner}`);
+    }
+  }
 });

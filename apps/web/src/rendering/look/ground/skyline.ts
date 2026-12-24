@@ -78,21 +78,29 @@ ${rock ? /* glsl */`float farLeft = min( 1.0, 1.3 * exp( - vRock.w * uFarAir.x *
   shader.fragmentShader = `${AIR_UNIFORMS}\nuniform vec4 uFarAir, uSun, uDusk; uniform vec3 uHorizon, uZenith;\n${AIR_BEHIND}${shader.fragmentShader}`; return true;
 }
 
-/** Metres from the middle at which the plain may rise: just outside what feet reach, and where it is flat ground no more. */
-const LOW = 1250, RISES = 2300;
+/** The land one walks on, half its sides in metres: the plain rises from 100 m outside its edge on and does so wholly 1,000 m farther out.
+ *  Round a small land it begins no nearer to the middle than LOW, and is whole at RISES. */
+export type Walked = readonly [number, number];
+const LOW = 1250, RISES = 2300, CLEAR = 100;
+const outside = (x: number, z: number, away: number, [hx, hz]: Walked, over: number, small: number) => Math.min(ease(LOW, small, away), ease(CLEAR, CLEAR + over, Math.hypot(Math.max(Math.abs(x) - hx, 0), Math.max(Math.abs(z) - hz, 0))));
+/** Half the sides of the land that a ring of land about (cx, cz) leaves open: of all that lies in one direction, its rim is the nearest. */
+export function walkedOf(points: Iterable<readonly [number, number]>, cx: number, cz: number): [number, number] {
+  const rim = new Map<number, [number, number, number]>(); for (const [px, pz] of points) { const x = px - cx, z = pz - cz, away = Math.hypot(x, z), at = Math.round(Math.atan2(x, z) / DEG * 2); if (away < (rim.get(at)?.[2] ?? Infinity)) rim.set(at, [x, z, away]); }
+  let hx = 0, hz = 0; for (const [x, z] of rim.values()) { hx = Math.max(hx, Math.abs(x)); hz = Math.max(hz, Math.abs(z)); } return [hx, hz];
+}
 /** Height of the plain over its level, metres: nothing where one walks, then low rises and dunes, broader and higher the farther
  *  off. The first of them stand where the ring of land about the world still is: without them that would end in a ruled line. */
-export function risesAt(x: number, z: number, away: number): number {
-  const near = ease(LOW, RISES, away), far = ease(8000, 24000, away); if (near <= 0) return 0;
+export function risesAt(x: number, z: number, away: number, land: Walked = [0, 0]): number {
+  const near = outside(x, z, away, land, 1000, RISES), far = ease(8000, 24000, away); if (near <= 0) return 0;
   const broad = noise(x / 3300 + 7, z / 3300, 71), some = noise(x / 1150, z / 1150, 72), small = noise(x / 430, z / 430, 73), dune = 1 - Math.abs(2 * noise(x / 760 + z / 2100, z / 900, 76) - 1);
   return near * (30 * ease(0.42, 0.95, broad) * ease(1800, 5000, away) + 12 * ease(0.30, 0.85, some) + 3.5 * small + 6 * dune * dune) + far * (85 * ease(0.45, 0.95, noise(x / 9500, z / 9500, 74)) + 30 * noise(x / 4100, z / 4100, 75));
 }
 /** The plain as a wheel about the world's middle. `foot`: metres it climbs towards a range that stands there (bearing, distance). */
-export function plainGeometry(cx: number, cz: number, level: number, inner: number, foot: (bearing: number, away: number) => number, sectors = 900): THREE.BufferGeometry {
+export function plainGeometry(cx: number, cz: number, level: number, inner: number, foot: (bearing: number, away: number) => number, sectors = 900, land: Walked = [0, 0]): THREE.BufferGeometry {
   const radii: number[] = []; for (let r = inner; r < LOW; r *= 1.16) radii.push(r);
-  for (let r = LOW; r < 62000; r *= r < 9000 ? 1.03 : 1.05) radii.push(r); radii.push(66000);
+  for (let r = Math.max(LOW, inner); r < 62000; r *= r < 9000 ? 1.03 : 1.05) radii.push(r); radii.push(66000);
   const n = radii.length, position = new Float32Array(sectors * n * 3), normal = new Float32Array(sectors * n * 3), index = new Uint32Array(sectors * (n - 1) * 6);
-  const high = (x: number, z: number, r: number, b: number) => risesAt(x, z, r) + foot(b, r) - 0.4 * (1 - ease(LOW, LOW + 200, r)) - 160 * ease(52000, 66000, r);
+  const high = (x: number, z: number, r: number, b: number) => risesAt(x, z, r, land) + foot(b, r) - 0.4 * (1 - outside(x, z, r, land, 200, LOW + 200)) - 160 * ease(52000, 66000, r);
   for (let s = 0; s < sectors; s++) {
     const b = s / sectors * Math.PI * 2, dx = Math.sin(b), dz = -Math.cos(b);
     for (let k = 0; k < n; k++) {
@@ -211,15 +219,16 @@ export class Skyline {
   }
   private put(mesh: THREE.Mesh, order: number) { mesh.frustumCulled = false; mesh.renderOrder = order; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.lookFar = true; mesh.userData.cameraTransparent = true; mesh.matrixAutoUpdate = false; this.group.add(mesh); return mesh; }
   private *make(ranges: Range[], ring: THREE.Mesh | null, atOnce: boolean): Generator<void, void, void> {
-    let cx = 0, cz = 0, inner = 600;
+    let cx = 0, cz = 0, inner = 600, land: Walked = [0, 0];
     if (ring) { // the plain begins under it, just outside the land one walks on
       ring.updateWorldMatrix(true, false); const p = ring.geometry.attributes.position, v = new THREE.Vector3(), box = new THREE.Box3(), at = (i: number) => v.fromBufferAttribute(p, i).applyMatrix4(ring.matrixWorld);
       for (let i = 0; i < p.count; i++) box.expandByPoint(at(i)); box.getCenter(v); cx = v.x; cz = v.z;
-      let least = Infinity, most = 0; for (let i = 0; i < p.count; i++) { at(i); const away = Math.hypot(v.x - cx, v.z - cz); least = Math.min(least, away); most = Math.max(most, away); } inner = Math.min(least * 1.45, most * 0.8);
+      const all = Array.from({ length: p.count }, (_, i) => { at(i); return [v.x, v.z] as const; }), aways = all.map(([x, z]) => Math.hypot(x - cx, z - cz)), least = aways.reduce((a, b) => Math.min(a, b)), most = aways.reduce((a, b) => Math.max(a, b));
+      land = walkedOf(all, cx, cz); inner = Math.min(least * 1.45, most * 0.8, Math.max(LOW, least + CLEAR)); // before it rises anywhere
     }
     // at a range's foot what has come down from it lies as a long slope, here more and there less
     const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, crestAt(r, b / DEG) * (0.012 + 0.022 * noise(b / DEG * 0.6, r.layer, 81) + 0.006 * noise(b / DEG * 2.6, r.layer, 82)) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
-    this.floor = this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot), this.plain), 1e6 - 2); this.floor.name = 'look far plain'; this.middle.set(cx, cz); yield; yield* this.shadePlain();
+    this.floor = this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot, 900, land), this.plain), 1e6 - 2); this.floor.name = 'look far plain'; this.middle.set(cx, cz); yield; yield* this.shadePlain();
     for (const scale of atOnce ? [1] : [ROUGH, 1]) {
       for (const range of ranges) { yield* this.side(range, scale); yield* this.shade(this.sun, this.shown.get(range)!); }
       this.ready = true;
