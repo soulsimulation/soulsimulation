@@ -170,11 +170,12 @@ export type StemShape = {
   wood?: Rgb;
 };
 /** How far a root's skin is from the stem's, `off` radians beside its middle and `h` above the ground. Its back falls from
- *  `high` to `tip` over its length; across, it is half an ellipse; the end is a quarter of a ball. */
+ *  `high` to `tip` over its length, and leaves the stem along it, without a corner; across, it is half an ellipse,
+ *  soon so narrow that no skirt hangs between two roots; the end is a quarter of a ball. */
 function rootReach(off: number, h: number, stemR: number, long: number, high: number, tip: number, uneven: number): number {
   let near = 0, far = long;
   for (let n = 0; n < 12; n++) {
-    const s = (near + far) / 2, left = 1 - s / long, end = clamp((s - long + tip) / tip), round_ = Math.sqrt(1 - end * end), tall = (tip + high * left * left * left) * round_, wide = (tip * 1.15 + (stemR * 0.95 - tip * 1.15) * left * left) * round_ * (1 + 0.22 * sin((s / stemR) * 2.6 + uneven));
+    const s = (near + far) / 2, left = 1 - s / long, end = clamp((s - long + tip) / tip), round_ = Math.sqrt(1 - end * end), tall = (tip + high * pow(1 - Math.sqrt(s / long), 1.6)) * round_, wide = (tip * 1.15 + (stemR * 0.8 - tip * 1.15) * left * left * left) * round_ * (1 + 0.22 * sin((s / stemR) * 2.6 + uneven));
     const x = ((stemR + s) * off) / wide, y = h / tall; if (x * x + y * y <= 1) near = s; else far = s;
   }
   return near;
