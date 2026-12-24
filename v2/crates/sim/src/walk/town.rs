@@ -826,8 +826,15 @@ impl Rebuilt {
             .filter(|b| self.affects(b, ground))
             .cloned()
             .collect();
-        for before in &affected {
-            let key = (before.build.size, before.moved.pose.frame.node);
+        let mut keys: Vec<_> = affected
+            .iter()
+            .map(|b| (b.build.size, b.moved.pose.frame.node))
+            .collect();
+        // The squares cut again are few: kept with nobody on them too, for who comes there before the write (#10418).
+        if matches!(self.fresh, Fresh::Squares(..)) {
+            keys.push((Size::Standard, ground));
+        }
+        for key in keys {
             if let std::collections::btree_map::Entry::Vacant(entry) = surfaces.entry(key) {
                 let prepared = if key == (Size::Standard, ground) {
                     if let Fresh::Squares(sq, basis, _) = &self.fresh {
@@ -953,12 +960,12 @@ impl RebindSurfaces {
     }
 
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
-    /// class or node has no kept surface, or the placing would change its support.
+    /// class or node has no kept surface, or the placing would change its support. A few lookups for each, no rule
+    /// check and no search: the clock places those again who walked on since (#10418).
     pub fn place(
         &self,
         bases: &[crate::controller::BuildBasis],
     ) -> Result<Vec<crate::controller::PreparedRebind>, NotPlaced> {
-        crate::commit::off_clock();
         let mut out = Vec::with_capacity(bases.len());
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);

@@ -6010,7 +6010,7 @@ impl Clock {
                 Actor::Soul(s) => s,
                 _ => o.body,
             };
-            if let (Ok((_, Some(maps))), Some(b)) = (&checked, &self.bodies)
+            if let (Ok((_, Some(maps))), Some(b)) = (&mut checked, &self.bodies)
                 && let Err(r) = b.check_map(maps)
             {
                 keep(&mut checked);
@@ -6559,7 +6559,7 @@ impl Clock {
             // #7128: a lift written after the tick it was prepared for starts now.
             engine::Engine::lift_from(&mut r.effects, now);
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
-                && let Some(maps) = &pm.maps
+                && let Some(maps) = &mut pm.maps
                 && let Err(e) = b.check_map(maps)
             {
                 kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -7065,7 +7065,7 @@ impl Clock {
                 continue;
             }
             // As an edit's (#10418): its bodies placed again, or looked at again whole.
-            let maps = checked.as_ref().ok().and_then(|k| k.maps.as_ref());
+            let maps = checked.as_mut().ok().and_then(|k| k.maps.as_mut());
             let walked = match (&self.bodies, maps) {
                 (Some(b), Some(maps)) => b.check_map_or_walked(maps),
                 _ => Ok(None),
@@ -7349,7 +7349,7 @@ impl Clock {
             }
             // Every guard first; bodies that walked on, came or went send the same edit back to have them placed again
             // (B12b), and a map that changed meanwhile has it looked at again whole (#10418).
-            let walked = match (&self.bodies, &checked) {
+            let walked = match (&self.bodies, &mut checked) {
                 (Some(b), Ok((.., Some(maps), _, _, _))) => b.check_map_or_walked(maps),
                 _ => Ok(None),
             };
@@ -11290,7 +11290,7 @@ impl Clock {
                     }
                 }
             }
-            let stale = match (&checked, &self.bodies) {
+            let stale = match (&mut checked, &self.bodies) {
                 (Ok(Some(maps)), Some(b)) => b.check_map(maps).err().map(|r| Refusal {
                     name: r.name,
                     detail: r.detail,

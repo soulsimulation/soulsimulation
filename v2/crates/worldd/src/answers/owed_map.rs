@@ -710,7 +710,7 @@ impl Clock {
         };
         let none = || NoMap::stale("no walkers to map for");
         let b = self.bodies.as_mut().ok_or_else(none)?;
-        let maps = pm.maps.as_ref().ok_or_else(none)?;
+        let maps = pm.maps.as_mut().ok_or_else(none)?;
         if let Some(bases) = b.check_map_or_walked(maps).map_err(refused)? {
             return Ok(Done::Walked(bases));
         }

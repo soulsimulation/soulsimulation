@@ -1172,6 +1172,15 @@ impl PreparedMaps {
         })
     }
 
+    /// On the clock (#10418): the bodies the change concerns, `current`, placed as they stand now on the kept surfaces, a
+    /// few lookups for each. None when one of them has no place there.
+    pub fn placed_here(
+        &self,
+        current: &[sim::controller::BuildBasis],
+    ) -> Option<Vec<sim::controller::PreparedRebind>> {
+        self.surfaces.place(current).ok()
+    }
+
     /// Off the clock (B12b): places the bodies the change concerns again, as they stand now, on the kept surfaces. Others
     /// than were first prepared (#10418) may stand where no surface was kept: those are built then. Nothing else changes:
     /// the map, the part and the bodies judged are the ones first prepared, and the commit judges whoever is there.
