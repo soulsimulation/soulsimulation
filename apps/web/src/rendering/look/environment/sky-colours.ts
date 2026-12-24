@@ -13,6 +13,8 @@ export type SkyNow = {
   sun: THREE.DirectionalLight;
   /** 0 night .. 1 day. */
   daylight: number;
+  /** How much more the eye makes of a light at night than now (groups/tone.ts, `toNight`); left out: the same. */
+  toNight?: number;
 };
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -34,7 +36,7 @@ export function readSky(now: SkyNow, k: SkyTuning, out: SkyColours): SkyColours 
     out.dusk.setRGB(d.x, d.y, d.z).multiplyScalar(d.w * (1 - veil));
   } else { out.zenith.copy(now.background); out.horizon.copy(now.background); out.dusk.setRGB(0, 0, 0); }
   // light and drawn sky fall together: the least only shows once the drawn sky has gone below it
-  const drawn = Math.max(1e-4, (lum(out.zenith) + lum(out.horizon)) / 2), least = Math.hypot(drawn, k.nightLeast * (1 - smooth(0.5, 1, now.daylight))) / drawn;
+  const drawn = Math.max(1e-4, (lum(out.zenith) + lum(out.horizon)) / 2), eye = 1 + ((now.toNight ?? 1) - 1) * (1 - smooth(0, 0.6, now.daylight)), least = Math.hypot(drawn, k.nightLeast * eye * (1 - smooth(0.5, 1, now.daylight))) / drawn;
   const level = k.sky * least * (k.nightSky + (1 - k.nightSky) * now.daylight);
   tint(hue(out.zenith, k.skyHue), k.nightColour, k.nightCool * (1 - now.daylight)).multiplyScalar(level); tint(hue(out.horizon, k.skyHue), k.nightColour, k.nightCool * (1 - now.daylight)).multiplyScalar(level); out.dusk.multiplyScalar(level);
   toSun.copy(now.sun.position).sub(now.sun.target.position).normalize();

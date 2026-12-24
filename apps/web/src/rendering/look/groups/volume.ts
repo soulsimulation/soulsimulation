@@ -9,6 +9,7 @@ import { lampClusters, VolumeFill, volumeGrid, type LampCluster, type VolumeLamp
 import { ShellMask, type ShellPart } from '../shell-mask.ts';
 import { lightKey, publishedLights, shareNightLights, type NightShare } from '../../../WorldNightLights.ts';
 import { lookMatches } from './subjects.ts';
+import { toNight } from './tone.ts';
 
 export const volume = {
   /** Brightness at full night, times the page's night-light strength; 0: no volume, no sampler. */
@@ -40,6 +41,13 @@ export const volume = {
   pool: 0.2,
   poolSize: 5,
 };
+
+/** Degrees the sun sinks below the horizon while the lamps come up, where its own light ends there (`light.sunsetFrom`). */
+const LAMPS_UP = 4;
+/** The lamps' share of their full strength. By the page's night lights they would come up with the dark and, on the screen,
+ *  with the opening eye too, and a hall they light would be brightest at night. So where sunset is known they come up with it,
+ *  and then look the same all night. */
+export const lampsUp = (night: number, height: number | null, toNight: number) => height === null ? night : THREE.MathUtils.smoothstep(-height, 0, LAMPS_UP) * toNight;
 
 const uniforms = {
   uVolume: { value: null as THREE.Data3DTexture | null },
@@ -160,7 +168,7 @@ function forget() {
 registerLookFrame({
   id: 'volume',
   start: () => forget,
-  frame({ scene, record, tier, night, changed, dt, shot }) {
+  frame({ renderer, scene, record, tier, night, daylight, light: sun, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
     if (changed) { found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
@@ -189,7 +197,7 @@ registerLookFrame({
     if (!uniforms.uVolume.value) return;
     fade = shot ? 1 : Math.min(1, fade + dt / FADE_IN_S);
     const back = uniforms.uVolumeGround.value.set(record.environment.ground); back.multiplyScalar(1 / Math.max(back.r, back.g, back.b, 1e-3));
-    light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
+    light.set(v.color).multiplyScalar(v.strength * lampsUp(night, record.light.sunsetFrom > 0 ? sun.elevation ?? null : null, toNight(renderer, daylight, record.tone)) * fade * Math.PI);
   },
 });
 /** Add the lamps up again if they changed. A lamp outside the shell is the painted map's, not the volume's. */

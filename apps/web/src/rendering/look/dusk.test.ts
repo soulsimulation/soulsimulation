@@ -9,15 +9,17 @@ import { setEquatorSun, sunSite } from '../../sun-site.ts';
 import { lookExposure } from '../WorldLook.ts';
 import { readSky, skyColours } from './environment/sky-colours.ts';
 import { sunLeft } from './groups/light.ts';
-import { opens } from './groups/tone.ts';
+import { lookedExposure, nightOver } from './groups/tone.ts';
+import { lampsUp } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
 import { airNow, airOf, luma, readAir } from './sky/air.ts';
 import { heightFor, starsBefore } from './sky/weather-now.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
-/** What the open sky lays on level ground as the screen shows it, before the curve; no sun, no lamps. */
+/** What the open sky lays on level ground as the screen shows it, before the curve, without the sun; and the lamps' share of
+ *  what they give at night. */
 function dusk(from: number, to: number, step: number) {
-  const k = resolveLook('full', Object.values(WORLD_LOOKS).find((w) => (w.tone?.late ?? 0) > 0)!), dome = new SkyDome().uniforms, air = airNow(), days = createEdenDaylight(), out: { at: string; light: number }[] = [];
+  const k = resolveLook('full', Object.values(WORLD_LOOKS).find((w) => (w.tone?.late ?? 0) > 0)!), dome = new SkyDome().uniforms, air = airNow(), days = createEdenDaylight(), out: { at: string; light: number; lamps: number }[] = [];
   dome.uCloud.value.x = 0; dome.uBow.value.w = 0;
   setEquatorSun(true);
   try {
@@ -25,8 +27,9 @@ function dusk(from: number, to: number, step: number) {
       const at = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, time = `2026-06-21T${at}:00`, sun = solarPosition(time, ...sunSite(time), 0).elevationDeg;
       const day = days(time, { daylight: 0, warmth: 0, blueHour: 0 }).daylight;
       readAir(airOf(k.sky.kind)!, heightFor(sun, day), 0, air); dome.uZenith.value.copy(air.zenith); dome.uHorizon.value.copy(air.horizon); dome.uDusk.value.set(0, 0, 0, 0);
-      const { zenith, horizon } = readSky({ dome, background: new THREE.Color(), sun: new THREE.DirectionalLight(0xffffff, 0), daylight: day }, k.environment, skyColours());
-      out.push({ at, light: (luma(zenith) + luma(horizon)) / 2 * lookExposure(day, 1.4) * (k.tone.nightExposure + (k.tone.exposure - k.tone.nightExposure) * opens(day, k.tone.late)) });
+      const page = lookExposure(day, 1.4), shown = lookedExposure(page, day, k.tone), toNight = nightOver(page, day, k.tone);
+      const { zenith, horizon } = readSky({ dome, background: new THREE.Color(), sun: new THREE.DirectionalLight(0xffffff, 0), daylight: day, toNight }, k.environment, skyColours());
+      out.push({ at, light: (luma(zenith) + luma(horizon)) / 2 * shown, lamps: lampsUp((1 - day) ** 1.5, sun, toNight) * shown / (1.4 * k.tone.nightExposure) });
     }
   } finally { setEquatorSun(false); }
   return out;
