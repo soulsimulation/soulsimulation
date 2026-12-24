@@ -35,7 +35,10 @@ fn told(w: &Seeded, thing: Id, t: i64) -> Vec<Said> {
     let mut out: Vec<Said> = Vec::new();
     let mut now = (None, None);
     if let Some(n) = row(player.state(), thing) {
-        now = (n.fields.get(&F_ROAM).cloned(), n.fields.get(&F_ROAM_NOW).cloned());
+        now = (
+            n.fields.get(&F_ROAM).cloned(),
+            n.fields.get(&F_ROAM_NOW).cloned(),
+        );
         out.push((i64::MIN, i64::MIN, now.0.clone(), now.1.clone()));
     }
     for n in 0..=pointer.newest.unwrap() {
@@ -49,9 +52,14 @@ fn told(w: &Seeded, thing: Id, t: i64) -> Vec<Said> {
             for c in cs {
                 match &c.change {
                     Change::Create { node, fields, .. } if *node == thing => {
-                        now = (fields.get(&F_ROAM).cloned(), fields.get(&F_ROAM_NOW).cloned());
+                        now = (
+                            fields.get(&F_ROAM).cloned(),
+                            fields.get(&F_ROAM_NOW).cloned(),
+                        );
                     }
-                    Change::Set { node, field, to, .. } if *node == thing => {
+                    Change::Set {
+                        node, field, to, ..
+                    } if *node == thing => {
                         let to = Some(to.clone());
                         match *field {
                             F_ROAM => now.0 = to,
@@ -143,8 +151,14 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     // Nobody is near: it wanders, and after its first walk is written not a word more.
     let quiet = placed + 25_000_000;
     let first = told(&w, thing, quiet);
-    let begun = first.iter().find(|s| moved(s).is_some()).expect("its walk is written");
-    println!("roams served: its walk stands in the log {} ms after it was placed", (begun.0 - placed) / 1_000);
+    let begun = first
+        .iter()
+        .find(|s| moved(s).is_some())
+        .expect("its walk is written");
+    println!(
+        "roams served: its walk stands in the log {} ms after it was placed",
+        (begun.0 - placed) / 1_000
+    );
     let walks = |all: &[Said]| all.iter().filter(|s| moved(s).is_some()).count();
     assert_eq!(walks(&first), 1, "one walk, written once: {first:?}");
     let mut was: Option<Reading> = None;
@@ -163,13 +177,19 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
         );
         if let Some(b) = was {
             let step = ((r.at.x - b.at.x) as f64).hypot((r.at.z - b.at.z) as f64);
-            assert!(step <= 26_000.0, "a tenth of a second is no jump: {step} um at {t}");
+            assert!(
+                step <= 26_000.0,
+                "a tenth of a second is no jump: {step} um at {t}"
+            );
         }
         far = far.max((r.at.x - home.x).abs().max((r.at.z - home.z).abs()));
         was = Some(r);
     }
     println!("roams served: up to {} mm from its home", far / 1_000);
-    assert!((300_000..=4_000_000).contains(&far), "it walked, inside its circle: {far}");
+    assert!(
+        (300_000..=4_000_000).contains(&far),
+        "it walked, inside its circle: {far}"
+    );
 
     // The Soul walks up to where it is.
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
@@ -194,7 +214,10 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
             let (old, new) = (at(&after[..after.len() - 1], t), m.at(t));
             if let Some(old) = old {
                 let off = ((old.at.x - new.at.x) as f64).hypot((old.at.z - new.at.z) as f64);
-                println!("roams served:   {} ms: the walk before and the one after are {off} um apart", t / 1_000);
+                println!(
+                    "roams served:   {} ms: the walk before and the one after are {off} um apart",
+                    t / 1_000
+                );
             }
         }
     }
@@ -211,7 +234,12 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
     let n = t.node(t.handle(thing).unwrap()).unwrap();
-    let on = Moved::of(n.fields()).expect("its walk after a restart").at(last);
-    println!("roams served: after a restart it was at {:?} at that moment, before it {:?}", on.at, place.at);
+    let on = Moved::of(n.fields())
+        .expect("its walk after a restart")
+        .at(last);
+    println!(
+        "roams served: after a restart it was at {:?} at that moment, before it {:?}",
+        on.at, place.at
+    );
     drop(s);
 }

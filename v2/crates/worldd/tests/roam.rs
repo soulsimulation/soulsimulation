@@ -77,6 +77,9 @@ fn dist(a: [i64; 2], b: [i64; 2]) -> i64 {
     (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
 }
 
+/// The walks that ended in a tick, and how.
+type Ended = Vec<(Id, Result<(), String>)>;
+
 struct W {
     live: Replica,
     root: Id,
@@ -209,7 +212,7 @@ impl W {
 
     /// One tick of the world's: the bodies' step, then the things it moves itself, `effects` the tick's own so far. How
     /// many effects were written, and the walks that ended.
-    fn tick(&mut self, effects: &[Effect]) -> (usize, Vec<(Id, Result<(), String>)>) {
+    fn tick(&mut self, effects: &[Effect]) -> (usize, Ended) {
         self.now += TICK;
         let ended = self.bodies.step(self.now);
         let entries = Arc::clone(&self.entries);

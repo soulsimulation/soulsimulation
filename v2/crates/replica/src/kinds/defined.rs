@@ -621,6 +621,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
     super::crew::Crew::read(&entry).or_else(invalid)?;
+    super::roams::Roams::read(&entry).or_else(invalid)?;
     let name = entry.get("kind").and_then(Json::str).unwrap_or("");
     let Some((ns, _)) = name.split_once(':') else {
         return invalid("kind is namespace:name");
@@ -1463,7 +1464,12 @@ pub fn under_open(entry: &Json) -> bool {
 /// frame: field 12's rows, as the import writes a seeded thing's from its model) gives those instead, so a thing with
 /// gaps (a rack frame's two posts) is walked through where a seeded one is. A list [`read`] would refuse gives none:
 /// a creator's record with one is never committed, and a content entry's are checked by its tests.
+///
+/// A thing the world itself moves (`roams`, #10179) has none: it goes out of everybody's way and is in nobody's.
 pub fn solids_of(entry: &Json) -> Option<Value> {
+    if entry.get("roams").is_some() {
+        return None;
+    }
     let g = entry.get("geometry")?;
     if let Some(v) = g.get("solids_mm") {
         return own_solids(v).ok();

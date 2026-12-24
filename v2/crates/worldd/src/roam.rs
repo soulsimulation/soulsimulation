@@ -21,6 +21,7 @@ use std::sync::Arc;
 use replica::effects::{Actor, Body as Rec, Cause, Change, Effect, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
+use replica::kinds::roams::Roams;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
 use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, ONE, Reading, mix, unit};
 use replica::rules::json::Value as Json;
@@ -86,24 +87,13 @@ const TAG_SEED: u64 = 31;
 
 /// What `entry` says of a kind that roams (`roams`, entry section 12), or `None` for one that does not.
 pub fn wants_of(entry: &Json) -> Option<Wants> {
-    let int = |v: &Json| match v {
-        Json::Int(n) => i64::try_from(*n).ok(),
-        _ => None,
-    };
-    let ints = |v: &Json| v.arr()?.iter().map(int).collect::<Option<Vec<_>>>();
-    let roams = entry.get("roams")?;
-    let mm = |k: &str| roams.get(k).and_then(int)?.checked_mul(1_000);
-    let [least, most] = ints(roams.get("rest_us")?)?.try_into().ok()?;
-    let speed = mm("speed_mm_s")?;
-    let [wide, _, long] = ints(entry.get("geometry")?.get("bounds_mm")?)?
-        .try_into()
-        .ok()?;
+    let r = Roams::read(entry).ok()??;
     Some(Wants {
-        within: mm("within_mm")?,
-        speed,
-        hurry: mm("hurry_mm_s").unwrap_or(2 * speed),
-        rest: [least, most],
-        half: i64::max(wide, long).checked_mul(500)?,
+        within: r.within_mm * 1_000,
+        speed: r.speed_mm_s * 1_000,
+        hurry: r.hurry_mm_s * 1_000,
+        rest: r.rest_us,
+        half: r.side_mm * 500,
     })
 }
 
