@@ -127,7 +127,7 @@
     "side_a_has_won": "The game is over: side A has 13 and won. Leave the piste, or play again: new_game sets both counts back to 0.",
     "side_b_has_won": "The game is over: side B has 13 and won. Leave the piste, or play again: new_game sets both counts back to 0.",
     "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",
-    "a_side_has_13": "A side has 13 and has won: nobody throws again, and the piste ends the game in a moment by itself.",
+    "a_side_has_13": "A side has 13 and has won: nobody throws again. The piste ends the game in a moment by itself; if it stays at 13, new_game begins the next one from 0 for both sides.",
     "turn_of_side_a": "It is side A's turn to throw. If nobody plays on side A, send take_turn_side_b.",
     "turn_of_side_b": "It is side B's turn to throw. If nobody plays on side B, send take_turn_side_a.",
     "on_side_a": "You play on side A: leave it first.",

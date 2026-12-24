@@ -839,7 +839,7 @@
     "side_a_has_won": "The game is over: side A has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
     "side_b_has_won": "The game is over: side B has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
     "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",
-    "a_side_has_5": "A side has 5 and has won: no more votes, and the board ends the game in a moment by itself.",
+    "a_side_has_5": "A side has 5 and has won: no more votes. The board ends the game in a moment by itself; if it stays at 5, new_game begins the next one from 0 for both sides.",
     "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",
     "you_asked": "You asked this question, so others vote on it.",
     "no_votes_yet": "Nobody has voted on this question yet."

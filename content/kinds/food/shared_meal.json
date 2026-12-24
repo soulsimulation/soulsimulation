@@ -484,6 +484,12 @@
             "arg": "place"
           },
           "event": "stood_at_the_pot"
+        },
+        {
+          "change": "set",
+          "field": "eaten",
+          "to": false,
+          "event": "table_set_again"
         }
       ]
     },
@@ -854,27 +860,6 @@
           "field": "eaten",
           "to": true,
           "event": "meal_eaten"
-        }
-      ]
-    },
-    "set_the_table_again": {
-      "who": "anyone",
-      "starts": "act",
-      "needs": [
-        {
-          "need": "state",
-          "field": "eaten",
-          "is": true,
-          "says": "nothing_to_clear"
-        }
-      ],
-      "steps": [],
-      "effects": [
-        {
-          "change": "set",
-          "field": "eaten",
-          "to": false,
-          "event": "table_set_again"
         }
       ]
     }
@@ -1436,12 +1421,11 @@
     "lunch": "lunch",
     "eat": "eat",
     "serve": "serve",
-    "howto_cook": "Take the pot and serve the meal once; it ends by itself two minutes later, also when you are gone. Then step away from the pot to go; for another meal, set the table again and serve.",
+    "howto_cook": "Take the pot and serve the meal once; it ends by itself two minutes later, also when you are gone. Then step away from the pot to go; for another meal, a cook takes the pot anew and serves.",
     "howto_eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl; take the bread from beside you and set it down beyond you for your neighbour; leave the table to go.",
     "already_served": "the meal is served already",
-    "meal_is_over": "The meal is over: everyone has eaten. Leave the table; for another meal, anyone sends set_the_table_again and the cook serves.",
-    "meal_was_eaten": "the meal is over: for another one, set_the_table_again first, which anyone may send",
-    "nothing_to_clear": "the table is set: the cook can serve",
+    "meal_is_over": "The meal is over: everyone has eaten. Leave the table; for another meal, a cook takes the pot anew and serves.",
+    "meal_was_eaten": "the meal is over: for another one, step away from the pot; whoever takes it next sets the table and serves",
     "not_served_yet": "the cook has not served yet",
     "no_bread_to_lay": "there is no bread to lay out until the cook serves",
     "bread_out_already": "a roll is out at the head of the table already"
