@@ -55,10 +55,12 @@ jobs:
           npm ci --prefix v2/web --no-audit --no-fund
           (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { repository: soulsimulation/soul, ref: 1915ba339e8015eb404048204d4b2c4f2655637e, path: .local/soul, persist-credentials: false }
+        with: { repository: soulsimulation/soul, ref: 3ec0dd9dbdf9b4d7a10da47a310f51f5c4b42518, path: .local/soul, persist-credentials: false }
       - name: The newest client, reading this engine's course
         run: |
+          node tools/kit/pack.mjs pack --version 2.999 --commit "$GITHUB_SHA" --platform linux-x64 --bin "$V2_BIN" --pkg "$SOULS_REPLICA_PKG" --out "$RUNNER_TEMP/kit"
           cd .local/soul
+          SOULS_KIT="$RUNNER_TEMP/kit/souls-kit-2.999.tar.gz" node tools/kit.mjs fetch
           [ ! -f package-lock.json ] || npm ci --no-audit --no-fund 2>&1 | tail -1
           echo "SOUL_CLIENT_SRC=$PWD/src" >> "$GITHUB_ENV"
       - name: The bus
@@ -69,3 +71,6 @@ jobs:
         if: always()
         timeout-minutes: 15
         run: timeout --kill-after=30s 840 node .github/trial/film/line.mjs train --no-film
+      - name: What the Souls' programs said, where a ride failed
+        if: failure()
+        run: find .local/film-bus .local/film-train -name 'daemon*.log' | head -4 | while read -r f; do echo "== $f"; tail -c 1500 "$f"; done
