@@ -22,12 +22,13 @@ export const glow = {
   rim: 0.02,
   /** How bright the middle is for the lens (bloom.ts), in times white, as `bloom.lamps` is for glass: the soft light around it. */
   halo: 5,
-  /** The soft light in the air around it (halos.ts), so that it has no hard edge: how bright it starts, 0 to 1, how far it
+  /** The soft light in the air around it (halos.ts), so that it has no hard edge: how bright it is where it starts, how far it
    *  reaches and where it starts, in radii from the middle: at 3 it is gone one more ball's width out. The rim keeps next to
-   *  nothing for it, or an edge would show through. 0: none. */
-  air: 0.75,
+   *  nothing for it, or an edge would show through. It lies over the ball too, and comes in over the first part of its way: it
+   *  starts before the middle, or the middle would be a darker spot. 0: none. */
+  air: 1.5,
   airReach: 3,
-  airStart: 0.2,
+  airStart: -0.55,
 };
 const around = new BodyHalos();
 const uniforms = { /** day, white, middle, rim */ uGlowShape: { value: new THREE.Vector4(1, 0, 1, 1) }, /** night, skin, halo, milk */ uGlowNow: { value: new THREE.Vector4(0, 1, 0, 0) } };

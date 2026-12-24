@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook, LOOK_DEFAULTS } from './record.ts';
 import { findBodies } from './groups/halos.ts';
+import { COMES_IN } from './lamp-halos.ts';
 
 const patch = () => lookPatches().find((p) => p.id === 'glow')!;
 const record = resolveLook('full', { subjects: { lamps: ['*kit:paint:4*', 'entity bubble-*'], orbs: ['*kit:glass:4'] }, glow: { on: true } });
@@ -33,4 +34,8 @@ void test('a small body of light has a halo of its own, and the lamps of glass k
   bubble.name = 'entity bubble-1'; scene.add(ball, bubble);
   assert.deepEqual(findBodies(scene, record, glows).map((l) => l.object), [ball, ball]);
   assert.deepEqual(findBodies(scene, record, (m, o) => !glows(m, o)).map((l) => l.object), [bubble]);
+});
+
+void test('the light around a ball is all there in its middle, so that the middle is no darker spot', () => {
+  const { airStart, airReach } = LOOK_DEFAULTS.glow; assert.ok(-airStart / (airReach - airStart) >= COMES_IN);
 });

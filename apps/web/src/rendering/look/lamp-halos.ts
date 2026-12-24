@@ -22,6 +22,8 @@ void main() {
 	at.xyz *= 1.0 - min( 0.9, aLamp.w / away ); // drawn as if at the front of the glass: the same picture, but what the body stands on does not cut it
 	gl_Position = aLamp.w > 0.0 && away > aLamp.w * 1.1 ? projectionMatrix * at : vec4( 0.0, 0.0, 2.0, 1.0 );
 }`;
+/** The first part of its way, as a share, over which a halo comes in. */
+export const COMES_IN = 0.15;
 const FRAG = /* glsl */`
 uniform vec3 uColour;
 uniform vec2 uShape;
@@ -32,7 +34,7 @@ void main() {
 	if ( out01 <= 0.0 || out01 >= 1.0 ) discard;
 	float left = 1.0 - out01;
 	// gone below the body's foot, before the ground there would cut it in a line
-	gl_FragColor = vec4( uColour * ( vShare * left * left * left * smoothstep( 0.0, 0.15, out01 ) * ( 1.0 - smoothstep( 0.7, 1.5, vRing.z ) ) ), 1.0 );
+	gl_FragColor = vec4( uColour * ( vShare * left * left * left * smoothstep( 0.0, ${COMES_IN}, out01 ) * ( 1.0 - smoothstep( 0.7, 1.5, vRing.z ) ) ), 1.0 );
 }`;
 
 /** What a lamp's halo keeps of its strength with `near` others (each counted by how close it is, 0 to 1) around it. */
