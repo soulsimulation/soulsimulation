@@ -76,13 +76,16 @@ vec3 paneSunOn( vec3 c ) {
 	float left = dot( c, seen ), gain = 1.0 + uPaneSunOnThings.y * clamp( ( 1.0 - left ) / uPaneSunOnThings.z, 0.0, 1.0 );
 	return thin * left * gain / dot( thin, seen );
 }
-// what panes leave of the sun's light on its way to this place
+// what panes leave of the sun's light on its way to this place. Behind the shell it has gone out through a second pane, which
+// the picture does not know: about as deep a one as the first, and this one is not made lighter
 vec3 paneSunlight( vec3 at ) {
 	if ( uPaneSunHow.z <= 0.0 ) return vec3( 1.0 );
 	vec3 left = all( greaterThan( at, uPaneSunMin ) ) && all( lessThan( at, uPaneSunMax ) ) ? uPaneSunMean : vec3( 1.0 );
 	vec3 p = ( uPaneSun * vec4( at, 1.0 ) ).xyz;
 	if ( uPaneSunHow.x > 0.0 && all( greaterThan( p.xy, vec2( 0.0 ) ) ) && all( lessThan( p.xy, vec2( 1.0 ) ) ) ) {
 		vec4 pane = textureLod( uVolume, vec3( p.xy, 0.5 ), 0.0 );
+		vec3 past = max( max( uPaneSunMin - at, at - uPaneSunMax ), 0.0 );
+		pane.rgb *= mix( vec3( 1.0 ), 0.35 * pane.rgb, smoothstep( 0.0, 4.0, length( past ) ) );
 		left = mix( left, mix( vec3( 1.0 ), pane.rgb, smoothstep( uPaneSunHow.y, 3.0 * uPaneSunHow.y, p.z - pane.a ) ), uPaneSunHow.x );
 	}
 	return mix( vec3( 1.0 ), left, uPaneSunHow.z );
