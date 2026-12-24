@@ -6575,8 +6575,7 @@ impl Town {
         }
         let most = LAND.min(size.radius_mm() * 1000);
         let (_, q) = s.nearest_within(at, most, &|_| true)?;
-        (flat2(q, at) <= i128::from(most).pow(2) && s.land(body, q).is_ok())
-        .then_some(q)
+        (flat2(q, at) <= i128::from(most).pow(2) && s.land(body, q).is_ok()).then_some(q)
     }
 }
 

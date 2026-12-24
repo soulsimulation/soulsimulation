@@ -1068,7 +1068,10 @@ fn class_guard_and_atomic_install_preserve_each_actual_footprint() {
         .name,
         "paired-refusal"
     );
-    assert!(rejected.is_some(), "a refusal leaves the ground with its caller");
+    assert!(
+        rejected.is_some(),
+        "a refusal leaves the ground with its caller"
+    );
     assert_eq!(town.tree.to_state(), before);
     assert_eq!(town.versions, versions);
     let place = |town: &Town, size| {

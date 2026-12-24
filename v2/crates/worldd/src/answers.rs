@@ -19048,7 +19048,11 @@ mod tests {
             "a check-only edit the world would take is a receipt"
         );
         assert!(entries.is_empty(), "a check writes no entry");
-        assert_eq!(over(), 1, "and what it was judged on is dropped off the clock");
+        assert_eq!(
+            over(),
+            1,
+            "and what it was judged on is dropped off the clock"
+        );
         let Value::Map(m) = decode(&checked).unwrap().value else {
             panic!("a frame")
         };
