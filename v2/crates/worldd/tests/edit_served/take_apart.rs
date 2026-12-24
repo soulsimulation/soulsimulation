@@ -576,9 +576,17 @@ fn all_down(y: &Yard) {
             let feet = y.bodies.iter().take(4).map(|b| {
                 let (on, _, p) = where_is(&y.w, *b);
                 let away = if on == Some(y.w.ground) { "" } else { "*" };
-                format!("{away}({}, {})", p.x / 1000 - testworld::SITE_X, p.z / 1000 - testworld::YARD_Z)
+                format!(
+                    "{away}({}, {})",
+                    p.x / 1000 - testworld::SITE_X,
+                    p.z / 1000 - testworld::YARD_Z
+                )
             });
-            println!("{:?}: {}", world_since(&y.w, from), feet.collect::<Vec<_>>().join(" "));
+            println!(
+                "{:?}: {}",
+                world_since(&y.w, from),
+                feet.collect::<Vec<_>>().join(" ")
+            );
         }
         for k in y.down() {
             if home(&k) && seen.insert(k.clone()) {

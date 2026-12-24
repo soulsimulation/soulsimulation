@@ -1016,17 +1016,35 @@ fn i7794_of_two_sent_round_one_thing_the_one_in_the_others_way_sets_out_second()
     // its own place, but not once the first is past it, has stopped or has arrived.
     let near = || sent(p(-3_000, -400), west, None);
     let round = [p(-938, 2_000), p(938, 2_000), east];
-    assert_eq!(wait(&[sent(p(-3_000, -1_200), east, None), near()]), [None, Some(0)]);
-    assert_eq!(wait(&[sent(p(-3_000, -1_200), east, Some(&[])), near()]), [None, Some(0)]);
+    assert_eq!(
+        wait(&[sent(p(-3_000, -1_200), east, None), near()]),
+        [None, Some(0)]
+    );
+    assert_eq!(
+        wait(&[sent(p(-3_000, -1_200), east, Some(&[])), near()]),
+        [None, Some(0)]
+    );
     let by = [p(-938, -500), round[0], round[1], round[2]];
-    assert_eq!(wait(&[sent(p(-2_000, -900), east, Some(&by)), near()]), [None, Some(0)]);
-    assert_eq!(wait(&[sent(p(-900, 1_900), east, Some(&round[1..])), near()]), [None, None]);
+    assert_eq!(
+        wait(&[sent(p(-2_000, -900), east, Some(&by)), near()]),
+        [None, Some(0)]
+    );
+    assert_eq!(
+        wait(&[sent(p(-900, 1_900), east, Some(&round[1..])), near()]),
+        [None, None]
+    );
     assert_eq!(wait(&[sent(east, east, None), near()]), [None, None]);
     // Round the other end nobody's place is in the way: both walk at once.
     let other = [p(-938, -2_000), p(938, -2_000), east];
-    assert_eq!(wait(&[sent(p(-3_000, -1_200), east, Some(&other)), near()]), [None, None]);
+    assert_eq!(
+        wait(&[sent(p(-3_000, -1_200), east, Some(&other)), near()]),
+        [None, None]
+    );
     // As far each: one of them, never both.
-    assert_eq!(wait(&[sent(p(0, 3_000), east, None), sent(p(0, 3_000), west, None)]), [None, Some(0)]);
+    assert_eq!(
+        wait(&[sent(p(0, 3_000), east, None), sent(p(0, 3_000), west, None)]),
+        [None, Some(0)]
+    );
 }
 
 /// The public settling observation and the obstruction at the first
@@ -2033,8 +2051,7 @@ impl Engine {
         self.build_waits.retain(|a, _| active(a));
         self.room_checks.retain(|a, _| active(a));
         self.told_walks.retain(|a, _| self.activities.started(*a));
-        self.take_round
-            .retain(|a, _| self.activities.started(*a));
+        self.take_round.retain(|a, _| self.activities.started(*a));
         self.let_pass
             .retain(|_, (_, since)| now - *since <= 3 * LETS_PASS);
         self.lay_tries.retain(|a, _| self.activities.started(*a));
@@ -2712,7 +2729,8 @@ impl Engine {
                     });
                     // A line kept from another walk leads elsewhere.
                     let way = way.filter(|w| {
-                        w.last().is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
+                        w.last()
+                            .is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
                     });
                     Some((
                         m.body,
@@ -4645,7 +4663,8 @@ impl Engine {
         let middle = sim::ground::scene::xform_to(tree, tree.handle(plan)?, gh)
             .ok()?
             .pos;
-        let off = |across: i64| ends(across).map_or(0, |(f, k)| apart(f, middle) + apart(k, middle));
+        let off =
+            |across: i64| ends(across).map_or(0, |(f, k)| apart(f, middle) + apart(k, middle));
         (0..=5)
             .flat_map(|k: i64| {
                 let (a, b) = (k * 100_000, -k * 100_000);
@@ -4774,9 +4793,8 @@ impl Engine {
                 Vec3::new(x, y, z)
             };
             // Never beyond a grip's reach of its own grip on the plan, as a take asks.
-            let reaches = |grip: i64, p: Vec3| {
-                apart(at(grip, 0, p.y), p) <= sim::activity::carry::GRIP_REACH
-            };
+            let reaches =
+                |grip: i64, p: Vec3| apart(at(grip, 0, p.y), p) <= sim::activity::carry::GRIP_REACH;
             let ends = [(front, load.grips[1]), (back, load.grips[0])];
             let level = stands(c, hands[0].body)?.1.y;
             let both = |across: i64| {
@@ -8869,8 +8887,7 @@ impl Engine {
                 .and_then(|p| sim::ground::scene::xform_to(tree, p, gh).ok())
                 .ok_or_else(stale)?
                 .pos;
-            let face =
-                sim::activity::carry::yaw_toward([middle.x - point.x, middle.z - point.z])?;
+            let face = sim::activity::carry::yaw_toward([middle.x - point.x, middle.z - point.z])?;
             return Ok(Some(ApproachWalk::Lead(h, ground, point, face)));
         }
         let asked = hands

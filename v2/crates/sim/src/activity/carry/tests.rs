@@ -2737,9 +2737,16 @@ mod turning {
         let fixed = Fixed::with_heights(quads, vec![[0, 1_800_000]; 2]);
         let at = |x: i64| ([x, 1_940_000], [x, -1_940_000]);
         let clear = |x| turn::stands_clear(&load, &fixed, at(x));
-        assert_eq!([0, 100_000, 300_000, -300_000].map(clear), [false, false, true, true]);
+        assert_eq!(
+            [0, 100_000, 300_000, -300_000].map(clear),
+            [false, false, true, true]
+        );
         // One of them askew brings it back to a post.
-        assert!(!turn::stands_clear(&load, &fixed, ([0, 1_940_000], [300_000, -1_940_000])));
+        assert!(!turn::stands_clear(
+            &load,
+            &fixed,
+            ([0, 1_940_000], [300_000, -1_940_000])
+        ));
     }
 
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
