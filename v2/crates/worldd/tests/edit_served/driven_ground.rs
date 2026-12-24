@@ -15,12 +15,12 @@ const START: [i64; 2] = [20_000, 22_000];
 const TO: [i64; 2] = [20_000, -60_000];
 const BESIDE: [i64; 2] = [26_000, -20_000];
 const ASIDE: [i64; 2] = [45_000, -90_000];
-/// Where a thing stands that nobody moves: a ground with no terrain ends where its things do, so with nothing left out
-/// there it would end short of [`TO`] once it is built whole again.
-const LAST: [i64; 2] = [60_000, -95_000];
+/// Where two things stand that nobody moves: a ground with no terrain ends where its things do, so with nothing left out
+/// there it would end short of [`TO`], and of [`START`] once the bicycle is gone, when it is cut again.
+const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
-const LOAD: [i64; 2] = [21_250, -18_700];
+const LOAD: [i64; 2] = [21_250, -17_500];
 
 struct Yard {
     w: Seeded,
@@ -69,11 +69,13 @@ fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
     };
     let more = |id: &str, kind: &str, [x, z]: [i64; 2], solid: &str, n: u64| {
         let of = if kind == "load" { "test" } else { "core" };
+        // The bicycle stands with its front to where it goes, millidegrees.
+        let yaw = if kind == "bicycle" { 180_000 } else { 0 };
         let row = format!(
             r#"{{"ref":"core-{kind}@1","hash":"{n:064x}","name":"{of}:{kind}","form":"point"}}"#
         );
         let thing = format!(
-            r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":[{solid}]}}"#
+            r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[{solid}]}}"#
         );
         [row, thing].map(|t| json::parse(&t).expect("a row"))
     };
@@ -92,14 +94,10 @@ fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
             "[0,0,300,300,0,0,1000,0,0]",
             0x4932_0002,
         ),
-        more(
-            "last",
-            "plinth",
-            LAST,
-            "[0,0,300,300,0,0,1000,0,0]",
-            0x4932_0002,
-        ),
     ];
+    for (id, at) in ["one-end", "other-end"].into_iter().zip(ENDS) {
+        rows.push(more(id, "plinth", at, "[0,0,300,300,0,0,1000,0,0]", 0x4932_0002));
+    }
     if load {
         let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
@@ -111,8 +109,9 @@ fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
             _ => continue,
         };
         if let json::Value::Arr(a) = value {
-            // The two boxes are of one kind.
-            let some = rows.iter().enumerate().filter(|(n, _)| k == 1 || *n != 2);
+            // The boxes are of one kind.
+            let some = rows.iter().enumerate();
+            let some = some.filter(|(n, _)| k == 1 || ![2, 3].contains(n));
             a.extend(some.map(|(_, r)| r[k].clone()));
         }
     }
@@ -372,18 +371,22 @@ fn i4932_a_crews_load_is_not_set_down_where_one_that_waits_needs_the_ground() {
     rides(&y, &mut hands[2]);
     steps_in(&y, &mut hands[3]);
     y.until(&server, Some(1));
-    let stood = y.now();
-    println!("#4932 it waits at {stood:?}, the load is held at {LOAD:?}");
-    assert!((stood[1] - LOAD[1]).abs() < 500, "SETUP: beside the load");
     let from = world_tick(&y.w);
     hands[0].send("carry:set-down", crew, BTreeMap::new());
+    let mut stood = None;
     while held(&y.w) {
         let since = world_since(&y.w, from);
         assert!(since < Duration::from_secs(60), "never set down");
+        if y.does() == Some(1) {
+            stood = Some(y.now());
+        }
         pass(&y.w, Duration::from_millis(50));
     }
     let (after, does) = (world_since(&y.w, from), y.does());
     println!("#4932 it lies there {after:?} after it was asked for, as the bicycle does {does:?}");
+    println!("#4932 it waited at {stood:?}, the load was held at {LOAD:?}");
+    let beside = stood.is_some_and(|s| (s[1] - LOAD[1]).abs() < 500);
+    assert!(beside, "SETUP: it waited beside the load");
     assert_ne!(does, Some(1), "set down beside it as it waits");
     let why = Value::Bytes(b"ground-in-use".to_vec());
     let told = logged(&y.w)
