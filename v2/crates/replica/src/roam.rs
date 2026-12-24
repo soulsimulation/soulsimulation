@@ -955,7 +955,11 @@ impl Change {
             ),
             heads: if speed > 0 { unit(v) } else { now.heads },
             speed,
-            doing: if now.speed > 0 { now.doing } else { Doing::Walks },
+            doing: if now.speed > 0 {
+                now.doing
+            } else {
+                Doing::Walks
+            },
             sees: None,
             ..now
         }

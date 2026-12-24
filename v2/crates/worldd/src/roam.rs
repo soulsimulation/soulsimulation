@@ -264,7 +264,11 @@ impl Out {
     }
 
     /// The tick's records, each thing's by itself, or why it can have none.
-    fn records(self, tree: &Tree, now: Micros) -> impl Iterator<Item = (Id, Result<Effect, String>)> {
+    fn records(
+        self,
+        tree: &Tree,
+        now: Micros,
+    ) -> impl Iterator<Item = (Id, Result<Effect, String>)> {
         self.0.into_iter().map(move |(id, set)| {
             let set = set.into_iter();
             let set = set.map(|(f, v)| crate::carrier::set(id, f, v)).collect();
@@ -581,14 +585,7 @@ impl Roaming {
     }
 
     /// Takes up `id` as the tree has it, or lets it go.
-    fn take_up(
-        &mut self,
-        tree: &Tree,
-        b: &Bodies,
-        id: Id,
-        out: &mut Out,
-        now: Micros,
-    ) {
+    fn take_up(&mut self, tree: &Tree, b: &Bodies, id: Id, out: &mut Out, now: Micros) {
         let was = self.things.remove(&id);
         let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) else {
             return;

@@ -9,7 +9,9 @@
 use std::cell::Cell;
 
 use replica::pose::Vec3;
-use replica::roam::{self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
+use replica::roam::{
+    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit,
+};
 use replica::time::Micros;
 
 use super::choose::BOW;

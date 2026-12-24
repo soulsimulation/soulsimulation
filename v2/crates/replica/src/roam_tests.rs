@@ -276,7 +276,10 @@ fn one_that_hurries_goes_as_it_turns() {
             let now = c.read(t + k).expect("it is on its way");
             let run = Way::new(from, soon, 1, [0, 0]).len;
             let [a, b, d] = [c.from, from, soon].map(|p| Way::new(p, now.at, 1, [0, 0]).len);
-            assert!(b <= far.max(run) + 10 && a <= far + run + 10 && d <= far + run + 10, "case {n}");
+            assert!(
+                b <= far.max(run) + 10 && a <= far + run + 10 && d <= far + run + 10,
+                "case {n}"
+            );
             assert!(now.went >= went, "case {n}: {} then {}", went, now.went);
             went = now.went;
         }
