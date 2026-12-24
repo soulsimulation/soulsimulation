@@ -999,7 +999,11 @@ fn i10490_the_ground_grows_edge_to_edge_and_to_16_km_at_most() {
         })
     };
     let two = row(0..2);
-    assert_eq!(said(&two, &row(0..250)), Ok(()), "16 km, the tiles between too");
+    assert_eq!(
+        said(&two, &row(0..250)),
+        Ok(()),
+        "16 km, the tiles between too"
+    );
     assert_eq!(said(&two, &row(0..251)), Err(TOO_LARGE), "one more");
     assert_eq!(said(&two, &row(-1..2)), Ok(()), "the other way");
     for (far, what) in [
@@ -1011,7 +1015,11 @@ fn i10490_the_ground_grows_edge_to_edge_and_to_16_km_at_most() {
         assert_eq!(said(&two, &now), Err(APART), "{what}");
     }
     assert_eq!(said(&[], &[(0, 0), (9, 9)]), Ok(()), "the first ground");
-    assert_eq!(said(&[], &[(0, 0), (900, 0)]), Err(TOO_LARGE), "too far across");
+    assert_eq!(
+        said(&[], &[(0, 0), (900, 0)]),
+        Err(TOO_LARGE),
+        "too far across"
+    );
     for far in [i64::MAX, i64::MIN] {
         let now = [&two[..], &[(far, far)]].concat();
         assert_eq!(said(&two, &now), Err(TOO_LARGE), "as far as a number goes");
@@ -1021,7 +1029,10 @@ fn i10490_the_ground_grows_edge_to_edge_and_to_16_km_at_most() {
     assert_eq!(said(&large, &large), Ok(()));
     assert_eq!(said(&large, &two), Ok(()));
     assert_eq!(said(&large, &[&large[..], &[(2, 0)]].concat()), Ok(()));
-    assert_eq!(said(&large, &[&large[..], &[(901, 5)]].concat()), Err(TOO_LARGE));
+    assert_eq!(
+        said(&large, &[&large[..], &[(901, 5)]].concat()),
+        Err(TOO_LARGE)
+    );
     assert_eq!(GROUND_MOST, 250 * side);
 }
 
@@ -1034,7 +1045,12 @@ fn i10490_a_tile_apart_from_the_ground_is_refused_by_name() {
         vec![Op::Rows {
             node: Ref::Node(e.ground),
             field: F_TILES,
-            rows: vec![Value::Array(vec![int(tx), int(0), Value::Bytes(h), Value::Bytes(c)])],
+            rows: vec![Value::Array(vec![
+                int(tx),
+                int(0),
+                Value::Bytes(h),
+                Value::Bytes(c),
+            ])],
         }]
     };
     let v0 = e.live.version();
@@ -1045,7 +1061,8 @@ fn i10490_a_tile_apart_from_the_ground_is_refused_by_name() {
         assert!(r.detail.contains("; next: "), "{}", r.detail);
     }
     assert_eq!(e.live.version(), v0, "a refusal changes nothing");
-    e.run(add(&e, TILES), &[], 1_000).expect("beside the ground");
+    e.run(add(&e, TILES), &[], 1_000)
+        .expect("beside the ground");
     assert!(e.live.version() > v0);
 }
 

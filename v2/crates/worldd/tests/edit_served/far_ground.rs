@@ -27,7 +27,12 @@ fn i10490_a_world_with_ground_far_off_starts_and_takes_no_more_of_it() {
     };
     let built = send(1, 0, wall(&w, -20 * M, -20 * M));
     assert_eq!(built.kind, 1, "a wall: {built:?}");
-    let tile = [int(9), int(0), Value::Bytes(vec![0; 16]), Value::Bytes(vec![0])];
+    let tile = [
+        int(9),
+        int(0),
+        Value::Bytes(vec![0; 16]),
+        Value::Bytes(vec![0]),
+    ];
     let apart = Op::Rows {
         node: Ref::Node(w.ground),
         field: sim::ground::scene::F_TILES,
