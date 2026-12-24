@@ -115,6 +115,7 @@ const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.p
 const PAVED = { material: 'asphalt', color: '#6b7078', wear: 0.4, kerb: false, shoulder: 0, lines: false };
 const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
 const [[west, north], [east, south]] = L.TOWN_BOX;
+const campingTrack = path('core/track@1', 'camping-track', T.CAMPING.track, { width: 4, material: 'dirt', shoulder: 0, maxGrade: 0 });
 const lanes = T.LANES.flatMap((line, i) => path('core/track@1', `lane-${i + 1}`, line, { width: T.LANE_WIDTH, material: 'dirt', shoulder: 0, maxGrade: 0 },
   { title: ['First Lane', 'Second Lane'][i], what: `The small dirt lane behind the lots, between ${['1st and 2nd', '2nd and 3rd'][i]} Street.`, aliases: [`lane ${i + 1}`, 'back lane'], kind: 'street', role: 'minor', salience: 1 }));
 const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing, height: 9, wires: 2 }));
@@ -144,7 +145,7 @@ const roads = [
       : { title: 'Halt Track', what: 'The straight track from the tyre ring over the flats and the highway to the train’s halt.', aliases: ['way to the train', 'way to the camp halt'], kind: 'path', role: 'minor', salience: 1 })),
   ...path('core/power-line@1', 'power-line', L.POWER, { spacing: 60, height: 11, wires: 3 },
     { title: 'Power Line', what: 'A line of wooden poles with wires, beside the railway.', aliases: ['power poles', 'electric line'], kind: 'line', role: 'minor', salience: 1 }),
-  ...poles, ...lanes,
+  ...poles, ...lanes, ...campingTrack,
 ];
 /** The train at its halt by the town, as it stands there: the engine and two wagons, their doors abreast of the shelter. */
 const HALT = { town: ['Bombay Beach Halt', 'by the railway, across the highway from the top of Avenue A'], camp: ['Camp Halt', 'by the railway, where it comes nearest to the camp'] };
@@ -236,13 +237,19 @@ const driveIn = [
 ];
 const places = [
   { op: 'place', def: 'core/bar@1', name: 'the-inn', p: T.INN.at, r: r3(yawOf[T.INN.front]), params: { roofPitch: 14, wall: '#b4674c', trim: '#7a4634', roofColor: '#7d6a5c', material: 'plaster' },
-    about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A at 1st Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
+    about: { title: 'The Inn', what: 'The town’s low roadside bar and kitchen, on Avenue A near 2nd Street, where people sit at the counter.', aliases: ['inn', 'the bar'], kind: 'inn', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/cafe@1', name: 'the-cafe', p: T.CAFE.at, r: r3(yawOf[T.CAFE.front]), params: { roofPitch: 16 },
     about: { title: 'The Café', what: 'The town’s small café on 2nd Street, with tables inside and a porch.', aliases: ['cafe', 'the cafe', 'coffee'], kind: 'cafe', role: 'landmark', salience: 3 } },
   place('core/pier@1', 'the-pier', { path: [L.PIER.from, L.PIER.to] }, { width: 3, height: 0.9, rails: false, platform: 6 },
     { title: 'The Pier', what: 'A wooden pier out over the Salton Sea, south of the town.', aliases: ['pier', 'jetty'], kind: 'pier', role: 'landmark', salience: 3 }),
   { op: 'place', def: 'core/corner-shop@1', name: 'the-market', p: T.MARKET.at, r: r3(yawOf[T.MARKET.front]), params: { roof: 'flat', roofPitch: 0, wall: '#d2583a', trim: '#8a3a28', roofColor: '#a98a78', porch: 1.2 },
     about: { title: 'The Market', what: 'The town’s one shop, a low orange-red box on Avenue A at 3rd Street with a wide bare forecourt.', aliases: ['market', 'shop', 'store', 'the shop'], kind: 'shop', role: 'landmark', salience: 3 } },
+  { op: 'place', def: sign('market-sign', ['The Market', 'cold drinks'], '#f1e3c2'), p: [T.MARKET.at[0] - 14, T.MARKET.at[1] + 13], r: r3(-Math.PI / 2 - 0.5), s: 2 },
+  ...[[-10, -4, 0.1], [-11, 5, 3.2]].map(([x, z, r], k) => ({ op: 'place', def: 'core/pickup-truck@1', p: [T.MARKET.at[0] + x, T.MARKET.at[1] + z], r, params: { condition: 'worn', paint: k ? '#7a5140' : '#e4e2dc' } })),
+  { op: 'place', def: 'core/hall@1', name: 'the-little-theatre', p: T.THEATRE.at, r: r3(yawOf[T.THEATRE.front]), params: { w: 9, d: 12, floorHeight: 3.6, roof: 'gable', roofPitch: 12, wall: '#4f7f96', trim: '#e0b64c', roofColor: '#8d8a82', porch: 1.6 },
+    about: { title: 'The Little Theatre', what: 'A small blue hall on Avenue E below 4th Street, where the town makes music and plays.', aliases: ['theatre', 'theater', 'little theatre', 'music hall'], kind: 'theatre', role: 'landmark', salience: 2 } },
+  ...T.CAMPING.vans.map(([x, z, r], k) => ({ op: 'place', def: 'core/caravan@1', p: [T.CAMPING.at[0] + x, T.CAMPING.at[1] + z], r, params: { paint: k % 2 ? '#dfe6e4' : '#efe8d8', condition: 'worn' } })),
+  { op: 'place', def: 'core/campfire@2', name: 'the-camping-ground', p: T.CAMPING.at, about: { title: 'The Camping Ground', what: 'Bare sand west of Avenue A where travellers leave their caravans round a fire.', aliases: ['campground', 'camping', 'camp site', 'caravan park'], kind: 'campground', role: 'minor', salience: 2 } },
   { op: 'place', def: 'welcome-board@1', name: 'welcome-sign', p: T.WELCOME.at, r: T.WELCOME.yaw, about: { title: 'The Welcome Sign', what: 'The painted board under a small roof beside Avenue A, where it leaves the highway for the town.', aliases: ['welcome sign', 'welcome board', 'town sign'], kind: 'sign', role: 'landmark', salience: 2 } },
   { op: 'place', def: 'wall-of-old-sets@1', name: 'the-old-sets', p: T.SETS.at, r: r3(yawOf[T.SETS.front]), about: { title: 'The Wall of Old Televisions', what: 'Dozens of dead television sets stacked beside 4th Street, between Avenue G and Avenue H.', aliases: ['televisions', 'old televisions', 'the tv wall', 'wall of tvs', 'old sets'], kind: 'artwork', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/hall@1', name: 'community-hall', p: T.COMMUNITY_HALL.at, r: r3(yawOf[T.COMMUNITY_HALL.front]), params: { w: 20, d: 16, floorHeight: 3.4, roof: 'gable', roofPitch: 7, wall: '#d9d3c4', trim: '#7a8a86', roofColor: '#a9a59b', porch: 2 },

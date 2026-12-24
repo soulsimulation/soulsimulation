@@ -15,6 +15,8 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Welcome Sign | 2.0 km | a painted board under a small roof beside Avenue A, near the highway |
 | The Community Hall and its park | 1.9 km | 3rd Street at Avenue C, round trees down the avenue |
 | The Wall of Old Televisions | 1.7 km | 4th Street between Avenues G and H |
+| The Little Theatre | 2.0 km | Avenue E below 4th Street, a small blue hall |
+| The Camping Ground | 2.2 km | bare sand west of Avenue A below 3rd Street: caravans round a fire |
 | The Church | 1.7 km | 4th Street at Avenue H, plain and white |
 | The Fire House, the Mast | 2.0 km | 3rd Street near Avenue B; 2nd Street |
 | The Veterans’ Hall | 1.4 km | north of 1st Street, long, low and white, with a flagpole |
