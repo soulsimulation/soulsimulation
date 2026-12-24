@@ -28,16 +28,7 @@ export type SkyAir = {
 const row = (sun: number, zenith: string, horizon: string, around: string, glow: number, near: string, light: string): Row => ({ sun, zenith, horizon, around, glow, near, light });
 
 export const SKIES = {
-  /** As the rovers' cameras show it in natural colour. */
-  mars: { dust: '#b48a5e', reach: [0.42, 0.42], rows: [
-    row(40, '#8c7359', '#cab493', '#e6d2ae', 0.3, '#fff6e2', '#fff1dc'),
-    row(16, '#836e5a', '#c0a789', '#cfc6b8', 0.36, '#fbf6ea', '#fdf0de'),
-    row(6, '#7a6e5e', '#b6a285', '#5a9bc8', 0.72, '#e2ebff', '#eef0f2'),
-    row(-1, '#484239', '#867664', '#4a95ca', 0.7, '#bcd6f9', '#e2e9f2'),
-    row(-8, '#292623', '#403b35', '#2a5a7a', 0.2, '#4a7fa4', '#e2e9f2'),
-    row(-16, '#1e1b18', '#2c2824', '#000000', 0, '#2c2824', '#e2e9f2'),
-  ] },
-  /** The same with less brown in it, and cooler and lighter overhead. */
+  /** The softened one the owner chose: browner than the Earth's, but cooler and lighter overhead than a rover's pictures. */
   'mars-held': { dust: '#bb9a76', reach: [0.5, 0.42], rows: [
     row(40, '#746d63', '#cbbea9', '#e8dec9', 0.36, '#fffaf0', '#fff3e2'),
     row(16, '#75706a', '#c6b7a2', '#d2d0c9', 0.4, '#fbf9f4', '#fef2e2'),

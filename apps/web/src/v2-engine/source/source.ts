@@ -67,6 +67,8 @@ export type NodeRec = {
   tiles?: [number, number, Uint8Array, Uint8Array][];
   /** #10197: in a large world, in place of `tiles`, the names of its ground's sheets (far-ground.ts, which reads them). */
   far?: SheetName[];
+  /** With `far`: the box the ground covers, `[x0, z0, x1, z1]` m, known before any sheet is here. */
+  farBox?: number[];
   /** A body's public name and one-line description (fields 30, 31, by reference; V1b), null while unknown. */
   name?: string | null;
   description?: string | null;

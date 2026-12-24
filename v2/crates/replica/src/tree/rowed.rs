@@ -30,13 +30,28 @@ struct Made {
 const KEPT: usize = 2;
 /// A field of fewer bytes is copied in well under a millisecond: each tree makes its own.
 const LARGE: usize = 1 << 20;
-/// Rows of more bytes are put in by each tree itself (a world's first parts, a ground grown by much).
-const ROWS_MOST: usize = 1 << 20;
+/// Rows of more bytes than one edit may write are put in by each tree itself. A lower bound would end the sharing for
+/// good at the first wide edit: each tree would then have fields of its own, and no later change finds the same ones.
+const ROWS_MOST: usize = crate::edit::WRITTEN_MOST;
 
 static LAST: Mutex<VecDeque<Made>> = Mutex::new(VecDeque::new());
 
 fn last() -> std::sync::MutexGuard<'static, VecDeque<Made>> {
     LAST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Lets go of the changes of fields that no tree holds any more: nobody can ask for them. What such a change gave may be
+/// all that still held the fields of the next one, so one at a time, each let go of with the lock free.
+fn forget() {
+    loop {
+        let mut kept = last();
+        let dead = kept.iter().position(|m| m.of.strong_count() == 0);
+        let gone = dead.and_then(|i| kept.remove(i));
+        drop(kept);
+        if gone.is_none() {
+            return;
+        }
+    }
 }
 
 /// `fields` with `rows` put into `field` ([`crate::effects::rows_into`], its refusals too), shared with every tree that
@@ -67,10 +82,9 @@ pub(super) fn fields_with(
         field,
         crate::effects::rows_into(Some(now), rows, len)?,
     ));
+    forget();
     let mut kept = last();
-    if kept.len() == KEPT {
-        kept.pop_front();
-    }
+    let oldest = (kept.len() == KEPT).then(|| kept.pop_front());
     kept.push_back(Made {
         of: Arc::downgrade(fields),
         field,
@@ -78,6 +92,8 @@ pub(super) fn fields_with(
         len,
         to: Arc::clone(&to),
     });
+    drop(kept);
+    drop(oldest);
     Ok(Some(to))
 }
 
@@ -144,12 +160,45 @@ mod tests {
         let own =
             |f: &Arc<Fields>, rows: &[Value]| fields_with(f, 25, rows, None).unwrap().is_none();
         assert!(own(&small, &[row(7, 2, 10)]));
-        assert!(own(
-            &large,
-            &(0..300).map(|at| row(at, 2, 4096)).collect::<Vec<_>>()
-        ));
+        let many = |bytes| (0..300).map(|at| row(at, 2, bytes)).collect::<Vec<_>>();
+        assert!(own(&large, &many(ROWS_MOST / 300)));
+        assert!(!own(&large, &many(4096)), "a wide edit is shared too");
         assert!(!own(&large, &[row(7, 2, 10)]));
         let refused = fields_with(&large, 25, &[row(900, 2, 10)], None).expect_err("no such row");
         assert_eq!(refused.name, crate::edit::ROWS_SHAPE);
+    }
+
+    #[test]
+    fn another_field_or_another_length_is_another_change() {
+        let rows_of = |byte| Value::Array((0..300).map(|at| row(at, byte, 4096)).collect());
+        let was = Arc::new(Fields::from([(25, rows_of(1)), (26, rows_of(2))]));
+        let rows = [row(7, 3, 4096)];
+        for (field, len) in [(25, None), (25, Some(290)), (26, Some(290)), (26, None)] {
+            let mut alone = (*was).clone();
+            let to = crate::effects::rows_into(was.get(&field), &rows, len);
+            alone.insert(field, to.unwrap());
+            let made = fields_with(&was, field, &rows, len).unwrap().unwrap();
+            assert!(*made == alone, "field {field}, length {len:?}");
+        }
+    }
+
+    #[test]
+    fn what_no_tree_holds_is_let_go_of() {
+        let mut tree = fields(300);
+        let mut seen = Vec::new();
+        for k in 0..3 {
+            let next = fields_with(&tree, 25, &[row(k, 2, 4096)], None);
+            tree = next.unwrap().unwrap();
+            seen.push(Arc::downgrade(&tree));
+        }
+        // Another test of this process may be letting go of it at this moment.
+        let gone = |w: &Weak<Fields>| {
+            (0..2000).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                w.strong_count() == 0
+            })
+        };
+        assert!(gone(&seen[0]) && gone(&seen[1]), "the grounds before");
+        assert_eq!(tree.get(&24), Some(&Value::Uint(64_000)));
     }
 }

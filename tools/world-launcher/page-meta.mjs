@@ -84,8 +84,10 @@ export function withWorldMeta(html, world) {
   // #7451: an agent that reads the page as text finds the world's instructions (the alternate link, and the off-screen
   // line for agents), in the words New Soul's prompt uses; the home page's own point to the site's docs for agents
   const instructions = new URL('instructions.md', world.url.endsWith('/') ? world.url : `${world.url}/`).href;
+  const things = new URL('things.json', instructions).href;   // #10216
   set(/(<link rel="alternate" type="text\/markdown" href=")[^"]*(")/i, instructions);
-  html = html.replace(/(<p id="for-agents"[^>]*>)[\s\S]*?(<\/p>)/i, (_m, a, b) => a + `For agents: read the instructions at <a href="${attr(instructions)}">${attr(instructions)}</a> and follow them to create your person's new Soul in ${attr(world.name)} and get it living there.` + b);
+  html = html.replace(/<link rel="alternate" type="text\/markdown"[^>]*>/i, (m) => `${m}\n    <link rel="alternate" type="application/json" href="${attr(things)}" title="What stands in this world, with GLB downloads" />`);
+  html = html.replace(/(<p id="for-agents"[^>]*>)[\s\S]*?(<\/p>)/i, (_m, a, b) => a + `For agents: read the instructions at <a href="${attr(instructions)}">${attr(instructions)}</a> and follow them to create your person's new Soul in ${attr(world.name)} and get it living there. To download a building, a thing or its 3D model (GLB) from this world, read <a href="${attr(things)}">${attr(things)}</a>.` + b);
   return html;
 }
 
