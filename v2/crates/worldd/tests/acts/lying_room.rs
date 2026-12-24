@@ -160,22 +160,22 @@ fn scene_in((town, ground): (Town, Id), standing: &[Vec3], beds: &[Bed]) -> Bodi
 
 /// Everybody of `beds` lies down (`standing` stand before them in [`who`]'s order).
 fn lie_down(b: &mut Bodies, standing: usize, beds: &[Bed]) {
+    take_places(b, standing, beds, |thing| Ask::Lie { thing });
+}
+
+/// Everybody of `beds` takes their place there as `how` asks.
+fn take_places(b: &mut Bodies, standing: usize, beds: &[Bed], how: fn(Id) -> Ask) {
     for k in 0..beds.len() {
-        asked(
-            b,
-            who(standing + k),
-            900 + k as u64,
-            Ask::Lie { thing: thing(k) },
-        );
+        asked(b, who(standing + k), 900 + k as u64, how(thing(k)));
     }
     let mut down = 0;
     let until = b.runner.now + 5_000_000;
     while down < beds.len() {
         for (i, r) in tick(b) {
-            assert!(r.is_ok(), "{i:?} lies down: {r:?}");
+            assert!(r.is_ok(), "{i:?} is in its place: {r:?}");
             down += 1;
         }
-        assert!(b.runner.now < until, "{down} of {} lie", beds.len());
+        assert!(b.runner.now < until, "{down} of {} are", beds.len());
     }
 }
 
@@ -717,14 +717,16 @@ fn i10258_a_sit_past_one_lying_across_a_passage_is_done() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// #10258: who closes a walk's way is said of somebody lying there too, in a place or on the ground, by the head and the
-/// feet as by the middle; never of one the line passes a walker's room from.
+/// #10258: who closes a walk's way is said of somebody lying there too, in a place (by [`sim::walk::stall::placed_closers`],
+/// #10423) or on the ground, by the head and the feet as by the middle; never of one the line passes a walker's room from.
 #[test]
 fn i10258_one_who_lies_in_the_way_is_named() {
-    let named = |b: &Bodies, off: i64| {
+    use sim::walk::stall::{closers, placed_closers};
+    let named = |b: &Bodies, off: i64, in_place: bool| {
         let (here, aim) = (at(off, -400), at(off, 3_000));
         let c = &b.runner.controller;
-        let by = sim::walk::stall::closers(c, who(0), ground(), [here.x, here.z], [aim.x, aim.z]);
+        let list = if in_place { placed_closers } else { closers };
+        let by = list(c, who(0), ground(), [here.x, here.z], [aim.x, aim.z]);
         by.into_iter().map(|(who, ..)| who).collect::<Vec<_>>()
     };
     let beds = [bed(0, 0, 1)];
@@ -737,17 +739,59 @@ fn i10258_one_who_lies_in_the_way_is_named() {
         }
         for off in [0, 300, 570, 850, -850] {
             assert_eq!(
-                named(&b, off),
+                named(&b, off, on_a_mat),
                 [who(1)],
                 "on a mat {on_a_mat}, {off} mm off"
             );
         }
         for off in [900, -900] {
             assert!(
-                named(&b, off).is_empty(),
+                named(&b, off, on_a_mat).is_empty(),
                 "on a mat {on_a_mat}, {off} mm off"
             );
         }
+    }
+}
+
+/// #10258 beside #10423: whoever is in a walk's way is in one of the two lists it is said from, never in both and never in
+/// neither: whoever stands there or lies on the ground in the one, whoever sits or lies in a place in the other.
+#[test]
+fn i10258_whoever_is_in_the_way_is_in_one_list_alone() {
+    use sim::walk::stall::{closers, placed_closers};
+    let beds = [bed(0, 0, 1)];
+    let ways: [(&str, fn(&mut Bodies, &[Bed]), bool); 4] = [
+        ("stands", |_, _| (), false),
+        (
+            "sits in a place",
+            |b, beds| take_places(b, 1, beds, |thing| Ask::Sit { thing }),
+            true,
+        ),
+        ("lies in a place", |b, beds| lie_down(b, 1, beds), true),
+        (
+            "lies on the ground",
+            |b, _| lies_on_the_ground(b, who(1)),
+            false,
+        ),
+    ];
+    for (how, does, in_place) in ways {
+        let mut b = scene(&[at(0, -3_000)], &beds);
+        does(&mut b, &beds);
+        let c = &b.runner.controller;
+        let held = c.body(who(1)).expect("a body").pose.support == replica::pose::Support::Slot;
+        assert_eq!(held, in_place, "{how}");
+        let (here, aim) = (at(0, -400), at(0, 3_000));
+        let named = [closers, placed_closers].map(|list| {
+            let by = list(c, who(0), ground(), [here.x, here.z], [aim.x, aim.z]);
+            by.into_iter().map(|(id, ..)| id).collect::<Vec<_>>()
+        });
+        println!("#10258 one who {how}: {named:?}");
+        let (one, none) = (vec![who(1)], Vec::new());
+        let expected = if in_place {
+            [none, one]
+        } else {
+            [one, none]
+        };
+        assert_eq!(named, expected, "one who {how}");
     }
 }
 
