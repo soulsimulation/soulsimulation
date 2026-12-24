@@ -4327,6 +4327,7 @@ impl Engine {
     /// Lift `id`'s deadline passed while it waited for its way: it waits no longer, and whether it was waiting.
     pub fn way_late(&mut self, id: Id) -> bool {
         self.found.remove(&id);
+        self.road.late(id);
         self.waiting.remove(&id).is_some()
     }
 
