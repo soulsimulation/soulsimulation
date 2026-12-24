@@ -12,7 +12,7 @@ use common::{arrived, id, walk};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::defined::{carried_kind, solids_of};
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::host::Runner;
 use sim::mover::Body;
@@ -1833,4 +1833,142 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     .unwrap();
     assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
     assert_eq!(c.body(who).unwrap().pose.position, free);
+}
+
+/// A walk from `from` to `to` (mm) on `yard_on`'s ground, bodies standing at `standing` (mm) all the while, with no
+/// ladder: its places, how it ended, and the least it came to one of them, mm.
+fn past_them(
+    things: &[Placed],
+    slope: i64,
+    [from, to]: [[i64; 2]; 2],
+    standing: &[[i64; 2]],
+) -> (Vec<Vec3>, Option<String>, i64) {
+    let (mut t, g, _) = yard_on(things, [-9000, -9000, 9000, 9000], slope, Entries::AtImport);
+    let mut r = Runner::new(TICK);
+    for (k, p) in (100..).zip(standing) {
+        let still = stood(&t, g, id(k), p[0], p[1]).expect("ground to stand on");
+        r.add_body(common::humanoid(), still).unwrap();
+    }
+    let body = stood(&t, g, id(1), from[0], from[1]).expect("ground to start from");
+    let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+    walk(&mut r, &mut t, body, SPEED, g, goal).expect("a plan");
+    let (mut places, mut least) = (vec![body.pose.position], i64::MAX);
+    while r.running(id(1)) && places.len() <= 500 {
+        r.tick(&mut t).unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+        let p = r.controller.body(id(1)).unwrap().pose.position;
+        for s in standing {
+            let off = [p.x / 1000 - s[0], p.z / 1000 - s[1]];
+            least = least.min((off[0].pow(2) + off[1].pow(2)).isqrt());
+        }
+        places.push(p);
+    }
+    let how = r.ended.get(&id(1)).map(|(_, p)| format!("{p:?}"));
+    (places, how, least)
+}
+
+/// #9252: who may walk over a piece of ground may walk round somebody who stands on it. On ground that rises 0 to 100 mm
+/// a metre, up it, down it and across: past somebody straight ahead in the open, past somebody off the corner of a
+/// block, and on a raised pavement by a wall past somebody whom only a step off its edge and back passes. Before, any
+/// height between the walker and the point beside them shut that way: it stood there.
+#[test]
+fn i9252_somebody_on_a_slope_is_walked_round_as_on_level_ground() {
+    let block = || {
+        let solid = "[0,0,2500,2500,0,-1500,2400]";
+        boxes("block", [0, 0], [2500, 2500], 2400, solid)
+    };
+    let street = || {
+        vec![
+            boxes("wall", [-800, 0], [100, 6000], 2400, "[0,0,100,6000,0,-1500,2400]"),
+            Placed {
+                name: "pavement".into(),
+                entry: kit_box("pavement", [1400, 100, 12000]),
+                at: [0, 0],
+            },
+        ]
+    };
+    let scenes: [(&str, Vec<Placed>, [[i64; 2]; 2], [i64; 2], &[i64]); 5] = [
+        ("ahead, along the slope", vec![], [[-4000, 0], [4000, 0]], [0, 0], &[0, 1, 5, 10, 30, 100]),
+        ("ahead, across the slope", vec![], [[0, -4000], [0, 4000]], [0, 0], &[0, 1, 5, 10, 30, 100]),
+        ("ahead, a little aside", vec![], [[-4000, 0], [4000, 0]], [0, 60], &[0, 1, 5, 10, 30, 100]),
+        ("a corner", vec![block()], [[500, -4500], [-4500, 500]], [-2890, -2890], &[0, 1, 5, 10, 30]),
+        ("a pavement", street(), [[-200, -4500], [-200, 4500]], [-200, 0], &[0]),
+    ];
+    let mut wrong = Vec::new();
+    for (what, things, ends, at, slopes) in scenes {
+        for &slope in slopes {
+            for back in [false, true] {
+                let way = if back { [ends[1], ends[0]] } else { ends };
+                let (places, how, least) = past_them(&things, slope, way, &[at]);
+                let (low, high) = places.iter().fold((i64::MAX, i64::MIN), |(a, b), p| {
+                    (a.min(p.y / 1000), b.max(p.y / 1000))
+                });
+                println!(
+                    "I9252 {what}, {slope} mm a metre, back {back}: {how:?} after {} ticks, nearest {least} mm, \
+                     heights {low} to {high} mm",
+                    places.len() - 1
+                );
+                if how.as_deref() != Some("Done") || least < 290 {
+                    wrong.push((what, slope, back, how, least));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same places are open on a slope as on level ground ([`sim::ground::scene`]'s cut is the same in plan), and on
+/// level ground a place is open exactly when a step as long as the way there ends on it: past a wall, a corner, a gap
+/// too narrow and under something too low, nothing is.
+#[test]
+fn i9252_a_slope_opens_nothing_that_is_shut_on_level_ground() {
+    let things = || {
+        vec![
+            boxes("wall", [1500, 0], [100, 3000], 2400, "[0,0,100,3000,0,-1500,2400]"),
+            boxes("post", [-1500, 500], [150, 150], 2400, "[0,0,150,150,0,-1500,2400]"),
+            boxes("near", [-1500, 1200], [150, 150], 2400, "[0,0,150,150,0,-1500,2400]"),
+            boxes("low", [0, -2500], [1200, 300], 1500, "[0,0,1200,300,0,1000,1500]"),
+        ]
+    };
+    let area = [-9000, -9000, 9000, 9000];
+    let on = |slope| yard_on(&things(), area, slope, Entries::AtImport);
+    let (level, g, _) = on(0);
+    let slopes = [1, 10, 100].map(on);
+    // xorshift, so that every run asks the same.
+    let mut x = 0x9252_u64;
+    let mut draw = |n: i64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        i64::try_from(x % (2 * n as u64 + 1)).unwrap() - n
+    };
+    let (mut open, mut shut, mut short) = (0, 0, 0);
+    for _ in 0..40_000 {
+        let from = [draw(4_000), draw(4_000)];
+        let Some(b) = stood(&level, g, id(1), from[0], from[1]) else {
+            continue;
+        };
+        let p = b.pose.position;
+        let to = [p.x + draw(1_700_000), p.z + draw(1_700_000)];
+        let step = |t: &Town, g: Id, b: &Body| {
+            let v = Vec3::new(to[0] - p.x, 0, to[1] - p.z);
+            let input = ControllerInput {
+                velocity: v,
+                mode: Mode::Surface,
+            };
+            sim::controller::Controller::probe(&t.surfaces[&g], b, input, 1_000_000, 0)
+                .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == to)
+        };
+        let is = level.surfaces[&g].leads_to(&b, to);
+        assert_eq!(is, step(&level, g, &b), "level, from {p:?} to {to:?}");
+        if is { open += 1 } else { shut += 1 }
+        for (t, g, _) in &slopes {
+            let Some(b) = stood(t, *g, id(1), from[0], from[1]) else {
+                panic!("no ground at {from:?} on a slope")
+            };
+            assert_eq!(t.surfaces[g].leads_to(&b, to), is, "a slope, from {p:?} to {to:?}");
+            short += u64::from(is && !step(t, *g, &b));
+        }
+    }
+    println!("I9252 open {open}, shut {shut}; a step on a slope ends short of {short}");
+    assert!(open > 5_000 && shut > 2_000 && short > 5_000);
 }
