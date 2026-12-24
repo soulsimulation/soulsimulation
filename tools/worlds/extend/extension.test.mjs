@@ -122,7 +122,8 @@ test('what a template has standing in each other is left out by its kind and wha
 });
 test('what a template draws by definitions of its own comes along, and the colours of the ground are an old thing that changes', async () => {
   const look = (ref, born) => [hex(ref), hex(JSON.stringify({ ref, born }))], on = (w, palette, ...looks) => { Object.assign(groundOf(w).fields, { [F.PALETTE]: palette, [F.LOOKS]: looks }); return w; };
-  const from = () => on(small(), 'souls:playa', look('seat@1', 10)), to = () => on(large(), 'souls:clay', look('seat@1', 11), look('yard-hut@1', 11)), e = ext({ from: from(), to: to() });
+  const from = () => on(small(), 'souls:playa', look('seat@1', 10)), to = () => on(large(), 'souls:clay', look('seat@1', 11), look('yard-hut@1', 11)), e = ext({ from: from(), to: to(), colours: true }), quiet = ext({ from: from(), to: to() });
+  assert.deepEqual([quiet.changed.map((x) => x.kind), quiet.left_out], [['eden:far_land'], { 'eden:ground/palette': 1 }], 'not told to: the old ground keeps its look, and that is said');
   assert.deepEqual([e.looks, e.changed.map((c) => [c.kind, c.field, c.to]).at(-1)], [[look('yard-hut@1', 11)], ['eden:ground', F.PALETTE, 'souls:clay']]);
   const c = client(from()), before = structuredClone(c.world), said = await send(e, { call: c.call, importOf, library }), g = groundOf(c.world);
   assert.deepEqual([said.ok, said.the_same, said.changed_that_should_not, g.fields[F.PALETTE], g.fields[F.LOOKS]], [true, 4, [], 'souls:clay', [look('seat@1', 10), look('yard-hut@1', 11)]], JSON.stringify(said));

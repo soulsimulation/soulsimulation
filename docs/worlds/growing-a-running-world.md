@@ -6,7 +6,7 @@ restarts, Souls go on with what they do, and what people have built stays as it 
 
 | Step | Command (`node tools/worlds/extend/extend.mjs …`) |
 |---|---|
-| 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>] --out <file>` |
+| 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>] [--colours] --out <file>` |
 | 2. What would be sent, and what is in the way | `list <file> --home <home> --creator <c_…>` |
 | 3. Send it | `send <file> --home <home> --creator <c_…>` |
 | Take it back before the world restarts | `undo <file> --home <home> --creator <c_…>` |
@@ -19,8 +19,9 @@ What it holds to:
 
 - **Old things are not touched.** They are matched by what they are and where they stand, never by id. Each edit is
   checked before it is sent: one that would change, move or remove a thing that was there, or lay an old tile again, is
-  not sent (`extend.touches`). What may change is listed first (`changes`): the far backdrop, which begins at the new
-  edge, and the colours of the ground where the larger template has others. Colours somebody chose are left as they are.
+  not sent (`extend.touches`). The one that changes is listed first (`changes`): the far backdrop, which begins at the new
+  edge. A world's ground has one palette, old land and new: where the larger template has another, it is left out
+  (`eden:ground/palette`) unless `--colours` asks for it, and colours somebody chose are left as they are even then.
 - **The land joins as it is.** New tiles start at the height the old edge has now and ease to the template's, so a hill
   somebody raised at the edge has no step behind it. The land goes in pieces of about 96 tiles, so that no edit takes
   the world longer than a step.
@@ -30,8 +31,8 @@ What it holds to:
   of its own (a bus, a train) and says why one stands. A library kind that the world lacks comes with a release
   (`extend.kind-missing`).
 - **Looks.** What a template draws by definitions of its own (`define`) comes with them in one edit (`looks_of_its_own`).
-  The ground's colours are set with them, first of all: a palette that the world's version has not is refused by name
-  before anything stands, and comes with a release.
+  With `--colours` the palette is set in the same edit, first of all: one that the world's version has not is refused by
+  name before anything stands, and comes with a release.
 - **Far from the middle.** No floor or box of a thing is over 2 km across: more is refused (`edit.shape-too-large`). Where
   a road, a fence or a pier lies does not matter. Draw a longer road as two, and leave out the floors of wide painted
   ground as below.

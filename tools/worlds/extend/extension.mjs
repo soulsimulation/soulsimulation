@@ -185,8 +185,9 @@ export const originFor = (name, origin) => { const [, id, rest] = /^([eh]_[a-z0-
  * `about`: the template's words for its things (`v2/tools/import-eden/export/about.ts`), which a facts file has not.
  * `without`: things to leave out, each `<kind of what holds it>/<kind>`: a template may hold a chair within its table's
  * parasol, and an edit may not place one there (`edit.overlaps-thing`).
+ * `colours`: also give the ground the larger world's colours. A ground has one palette, so what was there changes its look too.
  */
-export function compile({ name, from, to, about = [], library = new Map(), without = [] }) {
+export function compile({ name, from, to, about = [], library = new Map(), without = [], colours = false }) {
   if (!/^[a-z][a-z0-9-]{1,40}$/.test(name ?? '')) throw no('extend.name', 'an extension\'s name is lower case letters, digits and dashes');
   const { gone, added } = matched(from, to), g0 = groundOf(from), g1 = groundOf(to), kids = childrenOf(to.nodes);
   const drop = new Set(), changed = [], extra = [], left = [];
@@ -235,10 +236,10 @@ export function compile({ name, from, to, about = [], library = new Map(), witho
   }
   const land = tilesOf(g1), old = tilesOf(g0);
   for (const [k, t] of old.at) { const u = land.at.get(k); if (u && !same([...t.h], [...u.h])) throw no('extend.old-differs', `the larger world shapes the old ground at tile ${k}`); }
-  // the ground itself: its colours are one more old thing that changes, and what a template draws by a definition of its own (`define`) comes along
+  // the ground itself: its colours change only when told to, for the old ground has them too; and what a template draws by a definition of its own (`define`) comes along
   const other = [...new Set([...Object.keys(g0.fields), ...Object.keys(g1.fields)])].map(Number).filter((k) => ![F.ORIGIN, F.TILES, F.LOOKS, F.PALETTE].includes(k) && !same(g0.fields[k] ?? null, g1.fields[k] ?? null));
   if (other.length) throw no('extend.old-differs', `the larger world's ground differs from the old one's in field ${other.join(', ')}`);
-  if (g1.fields[F.PALETTE] !== undefined && !same(g0.fields[F.PALETTE] ?? null, g1.fields[F.PALETTE])) changed.push({ kind: plain(g0.kind), def: null, field: F.PALETTE, from: g0.fields[F.PALETTE] ?? null, to: g1.fields[F.PALETTE] });
+  if (g1.fields[F.PALETTE] !== undefined && !same(g0.fields[F.PALETTE] ?? null, g1.fields[F.PALETTE])) { if (colours) changed.push({ kind: plain(g0.kind), def: null, field: F.PALETTE, from: g0.fields[F.PALETTE] ?? null, to: g1.fields[F.PALETTE] }); else leftOut.set(`${plain(g0.kind)}/palette`, 1); }
   const had = new Set((g0.fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref))), looks = (g1.fields[F.LOOKS] ?? []).filter(([ref]) => !had.has(textOf(ref)));
   return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, looks, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
     goes: nodes.filter((n) => n.fields[F.COURSE] !== undefined && textOf(n.fields[F.ORIGIN])).map((n) => originFor(name, textOf(n.fields[F.ORIGIN]))),

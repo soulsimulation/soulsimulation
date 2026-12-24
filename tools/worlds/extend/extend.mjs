@@ -2,11 +2,12 @@
 // Gives a world that already runs the land, roads, places and vehicles that a larger template has round the same middle,
 // through its creator's own client, as ordinary edits: nothing restarts, and what was there is not placed again.
 //
-//   node tools/worlds/extend/extend.mjs make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>]... --out <file>
+//   node tools/worlds/extend/extend.mjs make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>]... [--colours] --out <file>
 //       what the larger template has that the smaller has not (extension.mjs says how), from the exports a creator wrote
 //       (`god export`) of a throwaway world of each: v2/tools/dev/run.sh --facts <file>. `--without eden:cafe_terrace/
 //       eden:chair` leaves out the chairs that stand in a terrace: a template may hold things that stand in each other,
-//       and an edit may not place those (`edit.overlaps-thing`)
+//       and an edit may not place those (`edit.overlaps-thing`). `--colours`: also the colours of the larger one's ground;
+//       a world's ground has one palette, so the old ground changes its look with it
 //   node tools/worlds/extend/extend.mjs list <file> --home <the creator's home> --creator <c_...>
 //       what would be sent to that creator's world, and what stands in its way; sends nothing
 //   node tools/worlds/extend/extend.mjs send <file> --home <home> --creator <c_...> [--anyway]
@@ -184,12 +185,12 @@ if (isMain(import.meta.url)) {
   const usage = () => { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter((l, i, all) => i && all.slice(1, i + 1).every((x) => x.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); };
   try {
     if (verb === 'make') {
-      const without = []; for (let w; (w = opt('--without'));) without.push(w);
+      const without = [], colours = flag('--colours'); for (let w; (w = opt('--without'));) without.push(w);
       const [name, from, to, about, out] = ['--name', '--from', '--to', '--about', '--out'].map(opt);
       if (!name || !from || !to || !out) usage();
-      const ext = compile({ name, from: read(from), to: read(to), ...(about ? { about: read(about).ops } : {}), library: libraryKinds(), without });
+      const ext = compile({ name, from: read(from), to: read(to), ...(about ? { about: read(about).ops } : {}), library: libraryKinds(), without, colours });
       writeFileSync(resolve(out), JSON.stringify(ext));
-      console.log(JSON.stringify({ ok: true, out, tiles: ext.tiles.length, things: ext.nodes.length, changes: ext.changed.map((c) => `${c.def} field ${c.field}`), ...(without.length ? { left_out: ext.left_out } : {}) }));
+      console.log(JSON.stringify({ ok: true, out, tiles: ext.tiles.length, things: ext.nodes.length, changes: ext.changed.map((c) => `${c.def ?? c.kind} field ${c.field}`), looks: ext.looks.length, left_out: ext.left_out }));
     } else if (['list', 'send', 'undo', 'back'].includes(verb)) {
       const home = opt('--home'), creator = opt('--creator'), from = opt('--client'), anyway = flag('--anyway'), sending = flag('--send'), file = rest[0];
       if (!file || !home || !creator || !existsSync(home)) usage();
