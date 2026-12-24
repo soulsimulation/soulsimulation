@@ -4047,7 +4047,10 @@ mod legs {
                         Err(()) => seen[2 + usize::from(now)] += 1,
                     }
                     if now && whole {
-                        assert!((0..=97).all(|n| is_at(&land, leg, n, y)), "not level: {told}");
+                        assert!(
+                            (0..=97).all(|n| is_at(&land, leg, n, y)),
+                            "not level: {told}"
+                        );
                     }
                 }
             };
@@ -4084,7 +4087,9 @@ mod legs {
                 ask(from, to, huge);
                 ask(from, to, tri);
             }
-            println!("{name}: refused, certified; too long before, now refused, certified: {seen:?}");
+            println!(
+                "{name}: refused, certified; too long before, now refused, certified: {seen:?}"
+            );
             assert!(seen[..2].iter().all(|n| *n > 400), "{name}: {seen:?}");
             assert!(!name.starts_with("covered") || seen[3] > 100, "{seen:?}");
         }
