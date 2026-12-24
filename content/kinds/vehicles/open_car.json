@@ -8,7 +8,11 @@
     "right_front": {"role": "stand", "at_mm": [-1200, 0, 150], "yaw_mdeg": 90000},
     "left_back": {"role": "stand", "at_mm": [1200, 0, -750], "yaw_mdeg": -90000},
     "right_back": {"role": "stand", "at_mm": [-1200, 0, -750], "yaw_mdeg": 90000},
-    "wheel": {"role": "grip", "at_mm": [400, 1140, 600]}
+    "wheel": {"role": "grip", "at_mm": [400, 1140, 600]},
+    "floor_driver": {"role": "contact", "at_mm": [400, 380, 550]},
+    "floor_front": {"role": "contact", "at_mm": [-400, 380, 550]},
+    "floor_back_left": {"role": "contact", "at_mm": [400, 380, -350]},
+    "floor_back_right": {"role": "contact", "at_mm": [-400, 380, -350]}
   },
   "slots": {
     "driver": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 860, 150], "stand": "left_front"},
