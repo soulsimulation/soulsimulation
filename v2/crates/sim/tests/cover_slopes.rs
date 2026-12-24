@@ -517,10 +517,10 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
         100,
     );
     // From, to, the row across the way, its middle first; the deck's sides (z) and where its edge is no longer high (x).
-    let slope: (&str, [[i64; 2]; 2], Vec<[i64; 2]>, [i64; 2], i64) = (
+    let slope = (
         "a slope",
         [[-4600, 0], [3000, 0]],
-        [0, -450, 450].map(|z| [-3500, z]).into(),
+        [0, -450, 450].map(|z| [-3500, z]).to_vec(),
         [-1000, 1000],
         -2300,
     );
@@ -529,7 +529,7 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
         [[7000, 15_000], [20_000, 15_000]],
         [0, -400, 400, -800, 800]
             .map(|z| [11_000, 15_000 + z])
-            .into(),
+            .to_vec(),
         [14_000, 16_000],
         15_500,
     );
