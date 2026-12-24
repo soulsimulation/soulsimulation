@@ -9,7 +9,7 @@ import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './g
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline, walkedOf } from './ground/skyline.ts';
-import { groundUniforms } from './ground/surface.ts';
+import { GROUND_MAIN, groundUniforms } from './ground/surface.ts';
 import { findGround, ground, overPicture } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
@@ -245,4 +245,7 @@ void test('the land far off comes in over the picture of it: first unseen and wi
   overPicture(land, picture, 0); assert.ok(picture.visible && land.every((m) => !m.colorWrite && !m.depthWrite && m.blending === THREE.NormalBlending), 'the look chooses its shader by the blending');
   overPicture(land, picture, 0.25); assert.ok(picture.visible && picture.renderOrder < 1e6 - 2, 'the picture is drawn before the land'); assert.ok(land.every((m, i) => m.colorWrite && !m.transparent && m.blendSrc === THREE.ConstantAlphaFactor && m.blendAlpha === 0.25 && m.version === was[i]), 'no new shader');
   overPicture(land, picture, 1); assert.ok(!picture.visible && picture.renderOrder === 1e6 - 1 && land.every((m) => m.blending === THREE.NormalBlending && m.blendSrc === new THREE.Material().blendSrc && m.blendDst === new THREE.Material().blendDst && m.depthWrite));
+});
+void test('the ground asks how fast it changes across the screen once, before any branch: within one, the answer is not defined', () => {
+  const asks = [...GROUND_MAIN.matchAll(/dFd[xy]|fwidth/g)].map((m) => m.index); assert.equal(asks.length, 2); assert.ok(Math.max(...asks) < GROUND_MAIN.search(/\bif \(/));
 });

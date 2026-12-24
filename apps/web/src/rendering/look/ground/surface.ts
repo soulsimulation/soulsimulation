@@ -117,9 +117,10 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
     tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
     if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
+      vec2 wasX = groundDx, wasY = groundDy; // kept, not asked for again: in a branch that not all four points of a block take, how fast a value changes is not defined
       groundDx = toWind * groundDx * vec2( 0.28, 1.0 ); groundDy = toWind * groundDy * vec2( 0.28, 1.0 );
       vec4 blown = groundRaw( vec2( inWind.x * 0.28, inWind.y ), 1.0 / 26.0, vec2( 0.9950, 0.0998 ) );
-      groundDx = dFdx( gp ); groundDy = dFdy( gp );
+      groundDx = wasX; groundDy = wasY;
       float carried = ( ( blown.x - 0.5 ) * 1.9 + ( fine.y - 0.5 ) * 0.9 + ( lumps2.z - 0.45 ) * 0.35 + ( lumps.z - 0.45 ) * 0.22 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + ( grains.w - 0.5 ) * 0.22;
       // each side's own colour from well beyond the border, where it is whole
       vec2 e = vec2( 0.75 * uGroundRegion.z, 0.0 ), over = vec2( texture2D( uGroundField, gUv + e.xy ).a - texture2D( uGroundField, gUv - e.xy ).a, texture2D( uGroundField, gUv + e.yx ).a - texture2D( uGroundField, gUv - e.yx ).a );
