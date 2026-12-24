@@ -1108,6 +1108,16 @@ impl Planning {
         open.map(|(k, (q, _))| (*k, q.generation)).collect()
     }
 
+    /// Those of `ways` that are not found yet have had their time: what they lost is counted anew, so that a way that
+    /// takes long to find holds up one map in [`WAY_LOST_MOST`], not each of them.
+    fn late(&mut self, ways: &[WayAsked]) {
+        for way in ways {
+            if self.waits(way) {
+                self.lost.remove(&way.0);
+            }
+        }
+    }
+
     /// Whether `way` is asked for still, and not found.
     fn waits(&self, (key, generation): &WayAsked) -> bool {
         let same = |(q, _): &(FormQuestion, _)| q.generation == *generation;
@@ -7374,6 +7384,11 @@ impl Acts {
     /// Whether `way` is asked for still, and not found.
     pub(crate) fn way_waits(&self, way: &WayAsked) -> bool {
         self.planning.borrow().waits(way)
+    }
+
+    /// The time the next map waited for `ways` is over.
+    pub(crate) fn ways_late(&self, ways: &[WayAsked]) {
+        self.planning.borrow_mut().late(ways);
     }
 
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.

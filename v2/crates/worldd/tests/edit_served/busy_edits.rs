@@ -319,6 +319,16 @@ fn busy_with(
     souls: usize,
     env: &[(&str, &str)],
 ) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
+    busy_in(name, souls, env, None)
+}
+
+/// The same, a Soul there putting on any of `bodies`, a catalogue.
+fn busy_in(
+    name: &str,
+    souls: usize,
+    env: &[(&str, &str)],
+    bodies: Option<&str>,
+) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
     let text = yard();
     let d = scratch(name);
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -326,6 +336,9 @@ fn busy_with(
     let im = import_eden::load(&text).unwrap();
     let author = creator(0xda);
     static_creator(&w, author.0);
+    if let Some(bodies) = bodies {
+        std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    }
     let socket = d.join("s");
     let served = serve_env(&w, &socket, None, env);
     served.line("listening ", 120);
@@ -421,6 +434,70 @@ fn i10418_everybody_has_their_turn() {
         let all = began.elapsed();
         println!("#10418 {edits} edits and undos in {all:?}; the Souls' longest waits {longest:?}");
         assert!(edits > 2, "SETUP: the creator was at work all the while");
+    });
+}
+
+/// Seven Souls change their bodies all the while, and each change is a new map for the walkers. An eighth carries a stool
+/// meanwhile: the way to it is found on one map, and the next one waits for that when many went by before.
+#[test]
+fn i10418_who_change_their_bodies_hold_up_nobody() {
+    let row = |preset: &str, hash: &str, size: &str| {
+        let hash = hash.repeat(32);
+        format!(
+            r#"{{"preset":"{preset}","hash":"{hash}","size":"{size}","height":1750,"hover":0}}"#
+        )
+    };
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{},{}]}}"#,
+        row("one", "61", "standard"),
+        row("other", "62", "medium")
+    );
+    let (w, im, _, socket, served) = busy_in("i10418-bodies", 8, &[], Some(&bodies));
+    let _tells = Tells(&w, &served, Instant::now());
+    let (w, socket) = (&w, &socket);
+    let (stop, ready) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let (stop, ready) = (&stop, &ready);
+    std::thread::scope(|s| {
+        let _stops = Stops(stop);
+        let changing: Vec<_> = (1..8)
+            .map(|k| {
+                s.spawn(move || {
+                    let mut soul = Hand::new(socket, w, w.souls[k]);
+                    goes(&mut soul, w, [4 * k as i64 - 16, 25]);
+                    ready.fetch_add(1, Relaxed);
+                    let mut changed = 0;
+                    while !stop.load(Relaxed) {
+                        let preset = ["one", "other"][changed % 2].as_bytes().to_vec();
+                        let words = BTreeMap::from([(worldd::words::WORDS, Value::Bytes(preset))]);
+                        let named = BTreeMap::from([(1, Value::Map(words))]);
+                        soul.send_to(skills::wear::VERB, None, named);
+                        let got = socket_end(&mut soul.s);
+                        // Of those who ask on one map the first is written; the others ask again.
+                        let again = got.reason == "body-change-stale";
+                        assert!(got.kind == 1 || again, "{got:?}");
+                        changed += usize::from(got.kind == 1);
+                    }
+                    changed
+                })
+            })
+            .collect();
+        let mut soul = Hand::new(socket, w, w.souls[0]);
+        let [x, z] = post(0);
+        goes(&mut soul, w, [x, z + z.signum()]);
+        let me = body_of(w, soul.soul);
+        all_there(ready, 7);
+        let (stool, began) = (im.nodes["stool0"], Instant::now());
+        for n in 0..3 {
+            for (what, _, took, got) in carries((&mut soul, me), w, stool, [x, z], n % 2 == 0) {
+                println!("#10418 {what} beside changing bodies, after {took:?}: {got:?}");
+                assert_eq!(got.kind, 1, "{what}: {got:?}");
+            }
+        }
+        let took = began.elapsed();
+        stop.store(true, Relaxed);
+        let changed: usize = changing.into_iter().map(|c| c.join().unwrap()).sum();
+        println!("#10418 {changed} bodies changed in {took:?}: {}", ticks(w));
+        assert!(changed > 50, "SETUP: bodies changed all the while: {changed}");
     });
 }
 
