@@ -372,10 +372,7 @@ impl Kept {
 
     /// These with no record's bytes: all that naming the field again needs ([`Kept::cut`]).
     pub fn names(&self) -> Kept {
-        let name = |r: &Record| Record {
-            bytes: None,
-            ..*r
-        };
+        let name = |r: &Record| Record { bytes: None, ..*r };
         let blocks = self.blocks.iter();
         Kept {
             of: self.of,

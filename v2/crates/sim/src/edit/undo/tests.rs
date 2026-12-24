@@ -2020,7 +2020,7 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
                     }
                     _ => {
                         let tree = w.live.tree_for_seal();
-                tree.state_hashes().expect("the state's hashes");
+                        tree.state_hashes().expect("the state's hashes");
                         Ok(())
                     }
                 };
