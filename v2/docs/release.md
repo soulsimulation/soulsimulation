@@ -196,8 +196,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
    list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
    stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
-   `closed`) has a line of the plan of its own, `who is told what is in <kind>: was ..., now ...`: the past that was
-   published stays as it was, and what is published from the restart on goes by the new entry. No
+   `closed`) has a line of the plan of its own, `who is told what is in <kind>, of the past as well: was ..., now ...`:
+   each start makes the kept history again from the world's records and tells it by the entries the world has then. No
    entry is added of a kind the fork's header already pins by some revision. Its start takes an entry its `boot` does not
    name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
    changed header or `boot`), and defines it at its first tick as above. A creator's own kind

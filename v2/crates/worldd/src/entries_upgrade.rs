@@ -65,9 +65,10 @@
 //!   in between the pin and the restart (`supervisor::deploy::swap_entries`), so the build that reads the new entries
 //!   is the one that was checked with them. With nothing to change it removes a stale `entries.next`. Every line
 //!   printed is the log: `entries: <world>: change <kind> <old>..<new>`, with the entry's SHA-256 (first 12 hex)
-//!   before and after, `entries: <world>: who is told what is in <kind>: was ..., now ...` where that changes (an entry's
-//!   `closed`: the published past stays as it is), `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>:
-//!   <kind>: <why>` (a held change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
+//!   before and after, `entries: <world>: who is told what is in <kind>, of the past as well: was ..., now ...` where that
+//!   changes (an entry's `closed`: each start makes the kept history again from the world's records, and tells it by the
+//!   entries the world has then), `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a
+//!   held change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
 //!
 //! `worldd entries take --dir <world folder> --kinds <a folder of entries> [--start-within-s <n>]` (#9462) is for whoever
 //! runs a world's programs on their own computer, where no release's `deploy` comes: `stage`, then the deploy's own
@@ -473,7 +474,7 @@ fn with_state(entry: &Json, other: &Json) -> Json {
 }
 
 /// What a change from `old` to `new` does to who is told what is in a thing of the kind (an entry's `closed` section;
-/// without one, everyone): none where it is the same.
+/// without one, everyone), in the kept history as well, which each start tells anew: none where it is the same.
 fn told_inside(old: &Json, new: &Json) -> Option<String> {
     let of = |e: &Json| e.get("closed").map_or("everyone".into(), Json::to_json);
     let (was, now) = (of(old), of(new));
@@ -1347,7 +1348,7 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
         );
         if let Some(said) = told_inside(&c.old, &c.new) {
             println!(
-                "entries: {world}: who is told what is in {}: {said}",
+                "entries: {world}: who is told what is in {}, of the past as well: {said}",
                 c.kind
             );
         }
@@ -1962,8 +1963,7 @@ mod tests {
             &BTreeMap::from([(62, replica::encode::Value::Uint(7))]),
         );
         let one: R<Things> = Ok(one);
-        let entry =
-            |state: &str| of(&format!(r#"{{"owner": "thing", "state": {{{state}}}}}"#));
+        let entry = |state: &str| of(&format!(r#"{{"owner": "thing", "state": {{{state}}}}}"#));
         let turn = |ty: &str, max: u64| {
             format!(
                 r#""turn": {{"n": 62, "type": "{ty}", "max": {max}, "audience": {{"rule": "everyone"}}}}"#
@@ -1987,7 +1987,10 @@ mod tests {
         assert_eq!(why(Some(&left), &entry(&more)), "");
         for (new, name) in [
             (old.clone(), "entries.state-removed: "),
-            (entry(r#""tilt": {"n": 62, "type": "int"}"#), "entries.state-removed: "),
+            (
+                entry(r#""tilt": {"n": 62, "type": "int"}"#),
+                "entries.state-removed: ",
+            ),
             (entry(&turn("bool", 9)), "entries.state-retyped: "),
             (entry(&turn("int", 5)), "entries.state-narrowed: "),
         ] {

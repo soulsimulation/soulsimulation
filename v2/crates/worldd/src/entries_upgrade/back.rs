@@ -696,7 +696,9 @@ pub(super) fn run(args: &[String]) -> i32 {
             e.from
         );
         if let Some(said) = told_inside(&e.now, &e.entry) {
-            println!("entries: {world}: who is told what is in {kind}: {said}");
+            println!(
+                "entries: {world}: who is told what is in {kind}, of the past as well: {said}"
+            );
         }
     };
     if ready {
@@ -710,9 +712,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     }
     // Whatever fails from here on, a set that is ready goes in.
     let only = |why: &str| {
-        println!(
-            "entries: {world}: only the entries the world was made with are put back: {why}"
-        );
+        println!("entries: {world}: only the entries the world was made with are put back: {why}");
         let _ = std::fs::remove_dir_all(&building);
         0
     };

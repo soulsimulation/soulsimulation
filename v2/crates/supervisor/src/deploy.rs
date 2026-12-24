@@ -2740,16 +2740,7 @@ mod tests {
             std::fs::remove_file(log_path(state)).unwrap();
             drop(Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap());
         };
-        for (held, wrote, old, back, said) in [
-            (whole, compacted, &reads_one, false, "gained 5 records"),
-            (whole, compacted, &reads_both, true, "gained 5 records"),
-            (compacted, more, &reads_one, false, "gained 4 records"),
-            (compacted, more, &reads_both, true, "gained 4 records"),
-            (compacted, nothing, &reads_one, true, "gained 0 records"),
-            (whole, damaged, &reads_one, false, "cannot be counted"),
-            (whole, damaged, &reads_both, true, "cannot be counted"),
-            (whole, fewer, &reads_one, false, "holds 0 records, 3 before"),
-        ] {
+        let deployed = |held: fn(&Path), wrote: fn(&Path), old: &[u8], new: &[u8]| {
             let _ = std::fs::remove_dir_all(&state);
             std::fs::create_dir_all(&state).unwrap();
             held(&state);
@@ -2774,14 +2765,27 @@ mod tests {
                 socket: socket.clone(),
                 starts: 0,
             };
-            let (ended, tl, _) = d.run(&new, &mut unit, &mut Probe::Ask(0));
+            let (ended, tl, _) = d.run(new, &mut unit, &mut Probe::Ask(0));
             let pinned = pin(&store, &root, &world).unwrap().0;
+            (ended, tl, pinned, unit.starts)
+        };
+        for (held, wrote, old, back, said) in [
+            (whole, compacted, &reads_one, false, "gained 5 records"),
+            (whole, compacted, &reads_both, true, "gained 5 records"),
+            (compacted, more, &reads_one, false, "gained 4 records"),
+            (compacted, more, &reads_both, true, "gained 4 records"),
+            (compacted, nothing, &reads_one, true, "gained 0 records"),
+            (whole, damaged, &reads_one, false, "cannot be counted"),
+            (whole, damaged, &reads_both, true, "cannot be counted"),
+            (whole, fewer, &reads_one, false, "holds 0 records, 3 before"),
+        ] {
+            let (ended, tl, pinned, starts) = deployed(held, wrote, old, &new);
             if back {
-                assert_eq!((&pinned, unit.starts), (old, 2), "{ended:?} {tl:?}");
+                assert_eq!((&pinned, starts), (old, 2), "{ended:?} {tl:?}");
                 let rolled_back = matches!(ended, Ended::RolledBack { .. });
                 assert!(rolled_back || !fits, "{ended:?} {tl:?}");
             } else {
-                assert_eq!((&pinned, unit.starts), (&new, 1), "{ended:?} {tl:?}");
+                assert_eq!((&pinned, starts), (&new, 1), "{ended:?} {tl:?}");
                 assert!(
                     matches!(&ended, Ended::Refused { why } if why.starts_with("rollback.schema-unread")),
                     "{ended:?} {tl:?}"
@@ -2789,6 +2793,28 @@ mod tests {
             }
             assert!(tl.0.iter().any(|(_, s)| s.contains(said)), "{said}: {tl:?}");
         }
+        // The same fault with a release's entries in (#10234): the deploy's own way back asks the new build for the set
+        // the old one needs, and the one it had ready goes in, though the asking failed.
+        let asked = "if [ \"$1\" = entries ]; then rm -rf \"$4/entries.next\"; cp -R \"$4/entries.before\" \"$4/entries.back\"; exit 1; fi";
+        let brings = build(
+            "brings entries",
+            r"reads s\nreads t\nwrites s\nwrites t\n",
+            &format!("{asked}\n{serves}"),
+        );
+        let with: fn(&Path) = |state| {
+            compacted_log(state, 5, 8);
+            for (set, text) in [("entries", "a"), (ENTRIES_NEXT, "a newer")] {
+                std::fs::create_dir_all(state.join(set)).unwrap();
+                std::fs::write(state.join(set).join("a.json"), text).unwrap();
+            }
+        };
+        let (ended, tl, pinned, starts) = deployed(with, more, &reads_both, &brings);
+        assert_eq!((&pinned, starts), (&reads_both, 2), "{ended:?} {tl:?}");
+        let said = "the check ended 1: the set it had ready by then goes in";
+        assert!(tl.0.iter().any(|(_, s)| s.contains(said)), "{tl:?}");
+        let read = |set: &str| std::fs::read_to_string(state.join(set).join("a.json")).ok();
+        assert_eq!(read("entries").as_deref(), Some("a"), "{tl:?}");
+        assert_eq!(read(ENTRIES_NEXT).as_deref(), Some("a newer"), "{tl:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -4079,7 +4105,11 @@ mod tests {
         let left = left_out(&build_path(&root, &new), &state, &scratch, None, within).unwrap();
         let why = "entry-value: x".to_owned();
         assert_eq!(left, BTreeMap::from([("test:c".to_owned(), why)]));
-        assert!(!asked(&build_path(&root, &new), &state, &scratch, None, within).unwrap().fits);
+        assert!(
+            !asked(&build_path(&root, &new), &state, &scratch, None, within)
+                .unwrap()
+                .fits
+        );
         // One that says it starts a world made from a template with the entries it has (#10234).
         let knows = planted(
             &root,

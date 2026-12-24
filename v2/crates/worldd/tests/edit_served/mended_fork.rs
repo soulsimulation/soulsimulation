@@ -351,7 +351,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         "change eden:trial_rack ",
         "change eden:trial_stool ",
         "change eden:trial_box ",
-        "who is told what is in eden:trial_box: was everyone, now {",
+        "who is told what is in eden:trial_box, of the past as well: was everyone, now {",
     ] {
         assert!(said.contains(&format!("entries: w: {line}")), "{said}");
     }
@@ -403,23 +403,26 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     );
 
     // The past: its records are the same bytes; from the checkpoint before the mend they give the same state; and the
-    // kept history shows each moment of it as it did, what was in the box as well.
+    // kept history shows each moment of it as it did, but for what was in the box. Each start makes that history again from
+    // the records and tells it by the entries the world has, and by these only the creator sees into it, then as well.
     let now = log_records(&w);
     assert!(now.len() > past.len() && now.starts_with(&past));
     let is_state = state_after(&dir, &kept.join("checkpoints"), past.len());
     assert_eq!(is_state, was_state);
     println!("{} moments looked back at", moments.len());
+    let told = |was: &replica::effects::State| {
+        let mut now = was.clone();
+        now.nodes.remove(&inside);
+        now
+    };
     for (t, was) in moments.iter().zip(&was_shown) {
-        assert_eq!(*was, shows(*t), "the world at {t} µs");
+        assert_eq!(told(was), shows(*t), "the world at {t} µs");
     }
     assert_eq!(shows(cup_came).nodes[&cup], cup_was);
     // One history, on through the mend.
     let now = shows(crate_came);
     assert!(crate_came > cup_came && now.nodes.contains_key(&cup));
-    println!(
-        "after the mend, what is in the box is shown: {}",
-        now.nodes.contains_key(&inside)
-    );
+    assert!(!now.nodes.contains_key(&inside), "in the closed box");
 
     // The same release again has nothing to give; the next one mends its own mend, and the first entry stays kept.
     let (_, said) = entries_cmd("stage", &dir, &release);
@@ -471,7 +474,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     for line in [
         "(from what the world was made with)",
         "unserved: entries.state-removed: w: eden:trial_rack: put back all the same: state field turn is gone",
-        "entries: w: who is told what is in eden:trial_box: was {",
+        "entries: w: who is told what is in eden:trial_box, of the past as well: was {",
         "entries: w: 3 put back for the old build, 0 kept",
     ] {
         assert!(said.contains(line), "{line}: {said}");
@@ -482,8 +485,11 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let list = dir.join("entries.made");
     std::fs::rename(&list, d.join("list")).unwrap();
     worldd::boot::fork_fits(&dir).expect("what the world was made with");
-    drop(starts(&w, "s4"));
+    stops(starts(&w, "s4"));
     assert_eq!(fork_node(&dir, crate_id).0, crate_pin.as_str());
+    for (t, was) in moments.iter().zip(&was_shown) {
+        assert_eq!(*was, shows(*t), "the world at {t} µs, by its first entries");
+    }
     std::fs::rename(d.join("list"), &list).unwrap();
 
     // The next release mends them again: the value the one rack has is of the field the release gave it.
@@ -493,11 +499,11 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert!(said.contains("3 changed and 0 added staged"), "{said}");
     assert!(!said.contains("entries.state-"), "{said}");
     supervisor::deploy::swap_entries(&dir, true).unwrap();
-    drop(starts(&w, "s5"));
+    stops(starts(&w, "s5"));
     assert_eq!(files(&dir.join("entries")), mended);
     assert_eq!(fork_node(&dir, turned), had);
     for (t, was) in moments.iter().zip(&was_shown) {
-        assert_eq!(*was, shows(*t), "the world at {t} µs, in the end");
+        assert_eq!(told(was), shows(*t), "the world at {t} µs, in the end");
     }
     let _ = std::fs::remove_dir_all(&d);
 }
