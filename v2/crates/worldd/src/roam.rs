@@ -1139,13 +1139,9 @@ impl Thing {
             let reads = self.reads(now);
             yard.passes(movers.len());
             let near = self.here_of(&self.near(movers, reads.at));
-            let begun = walk.load().map(|roam| {
-                let change = onto(&reads, now, first, &roam, &self.wants, &near, yard)?;
-                Some(Moved {
-                    roam,
-                    change: Some(change),
-                })
-            });
+            let begun = walk
+                .load()
+                .map(|roam| onto(&reads, now, first, roam, &self.wants, &near, yard));
             match begun {
                 Ok(Some(moved)) => {
                     self.must = alone;
