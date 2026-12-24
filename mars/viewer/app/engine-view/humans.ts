@@ -1480,7 +1480,7 @@ export class HumanViews {
     const hgOff = handGameSuppress(v), gT = handGameGestureClock(v, tSec);
     // Entry 4: carry reach/release converges to the same idle clip underneath the IK.
     // Otherwise an idle variation (e.g. hands on hips) appears in one frame at release end.
-    const carryIdle = v.carryWeight !== undefined, idleShare = carryIdle ? 1 - v.carryWeight! : 1, hangs = v.stoop ? 0 : DANGLE_FROM;
+    const carryIdle = v.carryWeight !== undefined, idleShare = carryIdle ? 1 - v.carryWeight! : 1;
     // Entry 7 (frisbee clear-v1): the arms lower out of the game on its own recorded clock; idle variety fades in under them
     const gameBlend = v.game?.flightPolicy === 'clear-v1' ? gameArmBlend(v.game, v.gameTick ?? 0, v.gameDt ?? .05) : 1;
     const gameShare = v.activity === 'idle' || v.game?.flightPolicy !== 'clear-v1' ? 1 : 1 - gameBlend;
@@ -1890,8 +1890,6 @@ export class HumanViews {
       const transferOwns=tw!==null&&!v.itemPose&&!(v.handActuator&&v.handActuator.startTick>=v.transfer!.startTick);
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
-      // #9684: a body on its way down to a load or up from one: its hands set out from where they hang, and go back there
-      if(carryIdle&&idleShare>0&&sitW<=0)dangle(v,pz.bend,[],hangs);
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
       const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
@@ -2057,7 +2055,7 @@ export class HumanViews {
         targets[i]=V().copy(h.position).addScaledVector(_fwd,q[0]).addScaledVector(_right,q[1]).addScaledVector(UP,q[2]);
       });
       reachTo(v,targets,false);closeHands(v,targets.map(()=>0));
-    } else dangle(v, pz.bend, [], hangs);
+    } else dangle(v, pz.bend, []);
     // Canonical geometry replaces only the generic object. The declared holding hand keeps a real carry pose,
     // including seated holds; its opposite hand and every authoritative contact keep the attained base pose.
     if (canonicalHeld && canonicalArmFree) {

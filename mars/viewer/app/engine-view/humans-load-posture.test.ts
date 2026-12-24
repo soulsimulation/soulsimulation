@@ -92,7 +92,7 @@ test('a body goes down to a load and up from it no faster than it would fall, it
       ctx.diagnostic(JSON.stringify({ model, way, fastest, feet, hand }));
       assert(fastest <= 1.6, `${model}, ${way}: the hips move at ${fastest.toFixed(1)} m/s`);
       assert(feet <= 0.01, `${model}, ${way}: a foot moved ${feet.toFixed(3)} m`);
-      // #9684: 0.29 before: from where it hung in the crouch the arm began again where it hangs on an upright body
+      // #9684: 0.29 m once, as the hands took hold: the arms set out from where they hang on an upright body
       assert(hand <= 0.12, `${model}, ${way}: a hand goes ${hand.toFixed(2)} m in one picture`);
     }
     for (const us of [T, T + 5e5, END - 1]) assert(at(us).gap <= 0.01, `${model}: a palm off the load it holds`);
