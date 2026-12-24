@@ -410,6 +410,9 @@ fn opened(
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
+    // #10388: what the shared meal's cook takes with its place.
+    const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
+    rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     if locker {
         const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
