@@ -955,6 +955,8 @@ pub struct Engine {
     edited: bool,
     /// The boats steered off their own loops (#3603).
     steered: BTreeSet<Id>,
+    /// The things that go from stop to stop (#10182).
+    lines: crate::lines::Lines,
     /// The things driven over the ground now (#4932).
     road: driven::Road,
     /// Whether the rides' seat courses (N14) were written to their things at this start.
@@ -4136,6 +4138,7 @@ impl Engine {
             waits: Vec::new(),
             edited: false,
             steered: BTreeSet::new(),
+            lines: crate::lines::Lines::default(),
             road: Default::default(),
 
             asm: None,
@@ -7695,12 +7698,15 @@ impl Engine {
         };
         let entries = Arc::clone(&self.entries);
         let with = (&*entries, by.0);
-        let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            let there = crate::setdown::landing_blockers(t, with, c, ground, q, band);
+        let around = fit_return::Around::default();
+        let rests = |q: &sim::activity::carry::Quad, [y0, y1]: [i64; 2]| {
+            let q = replica::kinds::solid::Solid { ring: *q, y0, y1 };
+            let there = (around.standing(t, with, c, ground))
+                .and_then(|standing| crate::setdown::blockers_among(standing, &[q], 0).ok());
             let mut barred = barred.borrow_mut();
-            barred.more |= there.is_err();
+            barred.more |= there.is_none();
             barred.by.extend(there.iter().flatten());
-            there.is_ok_and(|v| v.is_empty())
+            there.is_some_and(|v| v.is_empty())
         };
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
@@ -7804,7 +7810,10 @@ impl Engine {
                     planned.ok().flatten().ok_or(None)?;
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
-                    let there = self.physical_blockers(tree, &plan, c, now, 0);
+                    let there = match plan.ground == ground {
+                        true => self.blockers_about(&around, tree, &plan, c, now, 0),
+                        false => self.physical_blockers(tree, &plan, c, now, 0),
+                    };
                     if let Some(id) = there.map_err(|_| None)?.first() {
                         return Err(Some(*id));
                     }
@@ -16031,10 +16040,33 @@ impl Engine {
         std::mem::take(&mut self.waits)
     }
 
+    /// The lines' part of a tick (#10182), before the acts' and after [`Engine::lines_asked`]: `coming` is who walks to a
+    /// place of a thing.
+    pub(crate) fn lines_tick(
+        &mut self,
+        live: &Tree,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        (now, tick): (Micros, Micros),
+        coming: &dyn Fn(Id) -> Option<Id>,
+        told: &dyn Fn(Id) -> bool,
+    ) {
+        let on = crate::lines::On {
+            live,
+            kinds: &self.entries,
+            town,
+            now,
+            tick,
+            told,
+        };
+        self.out.extend(self.lines.tick(&on, slots, coming));
+    }
+
     /// A creator's edit was committed (E209): at the next tick, every assembly whose facts it changed has them written
     /// ([`crate::assembly::Assembly::facts`]).
     pub fn edited(&mut self, live: &Tree) {
         self.edited = true;
+        self.lines.edited();
         if let Some(asm) = self.asm.as_mut() {
             asm.reset_filled(live);
         }
@@ -19034,6 +19066,62 @@ mod kept_reads_tests {
     use replica::ids::Minter;
     use replica::pose::{Frame, Pose, Quat, Support};
 
+    /// `more` boxes standing on `carry`'s ground, 500 m from it and farther off, each of its load's kind.
+    pub(super) fn far_boxes(e: &Engine, tree: &mut Tree, carry: &Carry, more: i64) {
+        let ground = carry.ground;
+        let board = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+        let kind = board.kind().clone();
+        let mut mint = Minter::new(Scope([0x73; 16]));
+        let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
+        let creates: Vec<ChangeRec> = (0..more)
+            .map(|k| ChangeRec {
+                change: Change::Create {
+                    node: mint.mint().unwrap(),
+                    kind: kind.clone(),
+                    pose: Pose {
+                        frame: Frame {
+                            node: ground,
+                            slot: None,
+                        },
+                        position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: ground,
+                            height: 0,
+                        },
+                    },
+                    audience: replica::world_model::Audience::Everyone,
+                    fields: BTreeMap::from([(
+                        sim::ground::scene::F_SOLIDS,
+                        Value::Array(vec![row.clone()]),
+                    )]),
+                },
+                rest: Rest::new(),
+            })
+            .collect();
+        if more > 0 {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 5_000_000,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: replica::world_model::Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(creates),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = Value::Map(BTreeMap::from([
+                (1, Value::Bytes(e.header.hash().to_bytes())),
+                (2, Value::Array(vec![effect.to_value()])),
+            ]));
+            let part = Part::read(&encode(&part).unwrap()).unwrap();
+            tree.commit(&e.header, &part, &e.rules).unwrap();
+        }
+    }
+
     /// The nodes read from the tree in one tick's look at a load held after its partner left, by each of the two
     /// functions that take that look, with `more` boxes standing 500 m and farther off.
     fn read(more: i64) -> [u64; 2] {
@@ -19041,59 +19129,8 @@ mod kept_reads_tests {
             let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
             let activity = act.target.unwrap();
             let carry = e.carries.remove(&activity).unwrap();
-            let (ground, kind) = (carry.ground, {
-                let n = tree.node(tree.handle(carry.board).unwrap()).unwrap();
-                n.kind().clone()
-            });
-            let mut mint = Minter::new(Scope([0x73; 16]));
-            let row = Value::Array([0, 0, 400, 400, 0, 0, 1200].map(Value::Uint).to_vec());
-            let creates: Vec<ChangeRec> = (0..more)
-                .map(|k| ChangeRec {
-                    change: Change::Create {
-                        node: mint.mint().unwrap(),
-                        kind: kind.clone(),
-                        pose: Pose {
-                            frame: Frame {
-                                node: ground,
-                                slot: None,
-                            },
-                            position: Vec3::new(500_000_000 + 3_000_000 * k, 0, 0),
-                            orientation: Quat::IDENTITY,
-                            support: Support::Surface {
-                                surface: ground,
-                                height: 0,
-                            },
-                        },
-                        audience: replica::world_model::Audience::Everyone,
-                        fields: BTreeMap::from([(
-                            sim::ground::scene::F_SOLIDS,
-                            Value::Array(vec![row.clone()]),
-                        )]),
-                    },
-                    rest: Rest::new(),
-                })
-                .collect();
-            if more > 0 {
-                let effect = Effect {
-                    envelope: Envelope {
-                        sequence: tree.next(),
-                        at: 5_000_000,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience: replica::world_model::Audience::Everyone,
-                        node: ground,
-                    },
-                    body: Body::Changes(creates),
-                    events: None,
-                    rest: Rest::new(),
-                };
-                let part = Value::Map(BTreeMap::from([
-                    (1, Value::Bytes(e.header.hash().to_bytes())),
-                    (2, Value::Array(vec![effect.to_value()])),
-                ]));
-                let part = Part::read(&encode(&part).unwrap()).unwrap();
-                tree.commit(&e.header, &part, &e.rules).unwrap();
-            }
+            let ground = carry.ground;
+            far_boxes(&e, &mut tree, &carry, more);
             let by = (6_000_000, Actor::World, Cause::World);
             let why = "souls:partner-left";
             // Its lift read the ground.

@@ -6,7 +6,8 @@
 //! - **When.** Handed with a tick's record, and only for a tick the hub measures from bodies in: one that holds an
 //!   utterance or a creator's edit ([`measured`]). Any other tick costs nothing.
 //! - **What.** The place's point in its thing's own axes, so the hub carries it to the floor by the poses it follows and
-//!   a thing that moved takes its places with it.
+//!   a thing that moved takes its places with it. The hub has a thing where the log put it down; the places of one that
+//!   goes over the ground meanwhile (#4932, #10182) are told so that they come out where they are.
 //! - **Not told.** A place left in the tick itself: the places are read once the tick's changes are made, and the record
 //!   of a leave names where the body goes, not the place it left. A line said in that tick before the body left is
 //!   measured from its thing's origin, as for a place nothing gives a point for.
@@ -22,9 +23,11 @@ use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::{Frame, Vec3};
 use replica::rules::json::Value as Json;
+use replica::schedule::course::pose_at;
 use replica::speech::SAID;
 use replica::time::Micros;
-use replica::tree::Tree;
+use replica::tree::{NodeRef, Tree};
+use sim::ground::scene::under_way;
 
 /// Each place a body is held in (its thing, its slot) and its point in the thing's axes, µm; none when nothing gives it.
 pub type PlacesAt = BTreeMap<(Id, u64), Option<Vec3>>;
@@ -46,6 +49,17 @@ pub struct Placed {
     /// The fields each thing had when its places' points were read: others, and its places are read again.
     fields: BTreeMap<Id, BTreeMap<u64, Value>>,
     at: Arc<PlacesAt>,
+}
+
+/// `p`, a point in the axes of thing `n`, which is under way, in the axes it was put down in last: carried down to the
+/// ground from where the log has the thing, it is where the thing is at `now`.
+fn taken_along(n: &NodeRef<'_>, p: Vec3, now: Micros) -> Option<Vec3> {
+    let put = n.place()?;
+    let (at, turned) = pose_at(n.fields(), (put.position, put.orientation), now);
+    let there = at.plus(turned.rotate(p).ok()?).ok()?;
+    put.orientation
+        .unrotate(there.minus(put.position).ok()?)
+        .ok()
 }
 
 impl Placed {
@@ -78,8 +92,10 @@ impl Placed {
             let Some(thing) = tree.handle(node).and_then(|h| tree.node(h)) else {
                 continue;
             };
+            // Of one that is under way over the ground the log has where it was put down last, not where it is.
+            let goes = under_way(thing.fields());
             let same = *things.entry(node).or_insert_with(|| {
-                if same && self.fields.get(&node) == Some(thing.fields()) {
+                if same && !goes && self.fields.get(&node) == Some(thing.fields()) {
                     return true;
                 }
                 self.fields.insert(node, thing.fields().clone());
@@ -92,7 +108,13 @@ impl Placed {
                 };
                 match self.at.get(&(node, slot)) {
                     Some(&kept) if same && sim::setdown::slot_course(tree, frame).is_none() => kept,
-                    _ => sim::setdown::body_on(tree, frame, Vec3::ZERO, &given, now).ok(),
+                    _ => {
+                        let at = sim::setdown::body_on(tree, frame, Vec3::ZERO, &given, now).ok();
+                        match goes {
+                            true => at.and_then(|p| taken_along(&thing, p, now)),
+                            false => at,
+                        }
+                    }
                 }
             });
         }
