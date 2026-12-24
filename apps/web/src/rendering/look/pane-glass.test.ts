@@ -1,11 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-<<<<<<< HEAD
-import { paneUniforms, SHARED } from './pane-glass.ts';
-=======
-import { CORNER } from './pane-glass.ts';
->>>>>>> agent/9597-pane-sides
+import { CORNER, paneUniforms, SHARED } from './pane-glass.ts';
 import { markPaneSides } from './pane-sides.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
