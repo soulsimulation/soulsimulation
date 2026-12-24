@@ -17,7 +17,7 @@ void test('ground reads no more pictures than every graphics card allows, with a
   installNightLighting();
   for (const [world, own] of Object.entries(WORLD_LOOKS)) {
     if (!(own as { ground?: unknown }).ground) continue;
-    const record = resolveLook('full', own), material = new THREE.MeshStandardMaterial(), object = new THREE.Mesh(new THREE.PlaneGeometry(), material), lib = THREE.ShaderLib.standard, shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} } as unknown as LookShader; material.name = 'look ground';
+    const record = resolveLook('full', own), material = new THREE.MeshStandardMaterial(), object = new THREE.Mesh(new THREE.PlaneGeometry(), material), lib = THREE.ShaderLib.standard, shader = { vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader, uniforms: {} } as unknown as LookShader; material.name = 'look ground'; object.name = 'entity-terrain ground'; // as the world names it: what is for all but the ground stays out
     const count = () => new Set([...shader.fragmentShader.matchAll(/^\s*uniform[^;]*sampler\w+ ([^;]+);/gm)].flatMap((m) => m[1].split(',').map((n) => n.trim()))), used: string[] = [], before = count();
     for (const p of lookPatches().slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0))) {
       if (!p.patch || p.id !== 'ground' && p.id !== 'far-air' && !p.applies(material, object, record, 'full')) continue;
