@@ -3,7 +3,8 @@
 //! the thing itself.
 //!
 //! Somebody who starts to walk right beside it can be on it before it is out of the way. Then the two overlap for that
-//! moment and the walker goes on unhindered: this code makes the time short, it does not promise there is none.
+//! moment and the walker goes on unhindered: this code makes the time short, it does not promise there is none. One who
+//! stops right on it has room again as soon as it can get away.
 
 use replica::pose::Vec3;
 use replica::roam::{self, Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
@@ -30,6 +31,8 @@ const WEIGHED: Micros = 6_000_000;
 const PASS_MOST: Micros = 10_000_000;
 /// One moment to the next when paths are compared, µs.
 const MOMENT: Micros = 200_000;
+/// In this time it gets clear of somebody who is on it already, µs: from here on their rooms count as anybody's.
+const CLEAR: Micros = 3_000_000;
 /// A new plan must be better than the one it has by this much room, µm: a thing with nowhere good to go keeps still.
 const BETTER: i64 = 100_000;
 /// Room between it and somebody beyond both their own, once they have passed, µm.
@@ -104,25 +107,51 @@ pub enum Look {
     Lost,
 }
 
-/// The least room between everybody and a thing that is where `at` says, over `until` µs from now. Somebody already
-/// nearer than that is counted only while the two come nearer still.
-fn least(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Micros) -> i64 {
+/// How a path does among everybody, the better the greater: how it ends (0 for clear of everybody from [`CLEAR`] on, else
+/// how deep in somebody's room, µm below zero), then the least room on all of it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Room {
+    ends: i64,
+    least: i64,
+}
+
+impl Room {
+    fn clear(self) -> bool {
+        self.ends >= 0 && self.least >= 0
+    }
+
+    /// Better than `than` by enough to be worth a change.
+    fn better(self, than: Room) -> bool {
+        self.ends >= than.ends.saturating_add(BETTER)
+            || self.least >= than.least.saturating_add(BETTER)
+    }
+}
+
+/// How a thing that is where `at` says does over `until` µs from now. Somebody already on it at the start is counted in
+/// the least room only while the two come nearer still, and in how it ends as everybody is.
+fn room(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Micros) -> Room {
     let here = at(0);
     let first: Vec<i64> = movers.iter().map(|m| m.gap(0, here, half)).collect();
-    let mut least = i64::MAX;
+    let mut room = Room {
+        ends: 0,
+        least: i64::MAX,
+    };
     let mut dt = MOMENT;
     while dt <= until {
         let p = at(dt);
         for (m, first) in movers.iter().zip(&first) {
             let gap = m.gap(dt, p, half);
+            if dt >= CLEAR {
+                room.ends = room.ends.min(gap);
+            }
             // A gap that was already there and does not close is nobody's way being crossed.
             if gap < *first - MOMENT / 10 || gap >= 0 {
-                least = least.min(gap);
+                room.least = room.least.min(gap);
             }
         }
         dt += MOMENT;
     }
-    least
+    room
 }
 
 /// Whether, and how, the thing on `moved` at world time `t` makes way for `movers`.
@@ -136,7 +165,7 @@ pub fn look(
     let now = moved.at(t);
     let here = flat(now.at);
     let half = wants.half;
-    let as_it_goes = least(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
+    let as_it_goes = room(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
     // One it waits for already, or is about to, is waited for.
     let waits = moved.change.as_ref().and_then(Change::waits).unwrap_or(t);
     let visitor = movers.iter().find(|m| {
@@ -145,12 +174,12 @@ pub fn look(
             && dist(m.at, here) <= VISIT_FROM
             && waits < t + comes_in(m) + ONE
     });
-    if as_it_goes >= 0 && visitor.is_none() {
+    if as_it_goes.clear() && visitor.is_none() {
         return Look::On;
     }
     let begins = beginning(&now, t);
     let stands = begins.stands();
-    let mut best: Option<(i64, Change)> = None;
+    let mut best: Option<(Room, Change)> = None;
     let to = std::iter::once(stands).chain(
         ASIDE
             .iter()
@@ -170,18 +199,18 @@ pub fn look(
             sees: None,
         });
         let at = |dt| flat(c.read(t + dt).map_or(to, |r| r.at));
-        let room = least(at, movers, half, WEIGHED);
+        let room = room(at, movers, half, WEIGHED);
         if best.as_ref().is_none_or(|(b, _)| room > *b) {
             best = Some((room, c));
         }
-        if room >= 0 {
+        if room.clear() {
             break;
         }
     }
     let Some((room, mut c)) = best else {
         return Look::On;
     };
-    if visitor.is_none() && room < as_it_goes.saturating_add(BETTER) && room < 0 {
+    if visitor.is_none() && !room.clear() && !room.better(as_it_goes) {
         return Look::On;
     }
     let to = c.runs[0].to;
@@ -191,7 +220,8 @@ pub fn look(
         Some(m) => (comes_in(m) + VISIT_STAY - arrives, m.ends()),
         None => {
             let passed = passed(movers, flat(to), half, arrives);
-            (passed - arrives, nearest(movers, flat(to), arrives))
+            // What it waited for it still waits for, aside.
+            (passed.max(waits - t) - arrives, nearest(movers, flat(to), arrives))
         }
     };
     c.runs[0].stay = stay.max(ONE);

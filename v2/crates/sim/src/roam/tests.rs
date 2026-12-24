@@ -281,6 +281,42 @@ fn one_who_comes_to_it_finds_it_standing() {
     }
 }
 
+/// Somebody sets out right beside it and stops where it is: it gets away, and keeps away.
+#[test]
+fn one_who_stops_right_on_it_has_room_again() {
+    let yard = Yard(Vec::new());
+    for n in 0..60 {
+        let mut thing = Thing::new(&yard, n, if n % 3 == 0 { LARGE } else { SMALL }, 0);
+        let start = 60 * S + some(n, 3, 0, 60) * S;
+        let here = flat(thing.moved.at(start).at);
+        let aside = |k: i64, far: i64| here[k as usize] + some(n, 5 + k, -far, far);
+        let mut m = Mover {
+            at: [aside(0, M), aside(1, M)],
+            ahead: vec![[aside(0, M / 4), aside(1, M / 4)]],
+            speed: WALKS,
+            room: ROOM,
+        };
+        let mut stood = 0;
+        for k in 0..200 {
+            let t = start + k * S / 10;
+            thing.step(&yard, t, std::slice::from_ref(&m), &[]);
+            if m.ahead.is_empty() {
+                stood += 1;
+                let gap = dist(flat(thing.moved.at(t).at), m.at) - ROOM - thing.wants.half;
+                assert!(stood < 45 || gap >= 0, "case {n}, {stood}: {gap} um");
+            } else {
+                let to = m.ahead[0];
+                m.at = m.after(S / 10);
+                if m.at == to {
+                    m.ahead.clear();
+                    m.speed = 0;
+                }
+            }
+        }
+        assert!(thing.changes <= 6, "case {n}: {} changes", thing.changes);
+    }
+}
+
 /// Twelve things and eight walkers for some hours: what is met, how often and why, and what is written.
 #[test]
 fn walkers_are_hardly_ever_met() {
