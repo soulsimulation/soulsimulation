@@ -1,0 +1,58 @@
+// Tiles that hold nothing but water share one set of arrays: a lake 4 km across is 15,000 tiles, 600 MB when each has its own.
+//   node --test apps/web/src/camera/space-map/open-water.test.ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { drawTile, type Item } from './build.ts';
+import { itemsOf, terrainOf, type MapNode } from './inputs.ts';
+import { SpaceMap, emptyRooms } from './space-map.ts';
+import { SpaceWorkerState, transferables } from './space-map.worker.ts';
+
+const Q = 2 ** 30;
+const node = (id: string, kind: string, extra: Partial<MapNode>): MapNode => ({ id, kind, parent: null, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], ...extra });
+const lake = (id: string, level: number, outline: number[][]) => node(id, 'eden:water', { waterLevel: level, outline: outline.map(([x, z]) => [x * 1000, z * 1000]) as never });
+/** Ground of 64 m tiles, `side` each way from the middle, its heights in mm by `at`. */
+function ground(side: number, at: (x: number, z: number) => number): MapNode {
+  const tiles: [number, number, Uint8Array][] = [], n = 65;
+  for (let tz = -side; tz < side; tz++) for (let tx = -side; tx < side; tx++) {
+    const h = new Int32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = Math.round(at(tx * 64 + i, tz * 64 + j));
+    tiles.push([tx, tz, new Uint8Array(h.buffer)]);
+  }
+  return node('ground', 'eden:ground', { tileSize: 64000, tiles: tiles as never });
+}
+const BAY = [[-300, -280], [310, -300], [290, 40], [40, 60], [20, 300], [-290, 310]]; // a shore with a corner cut into it
+
+test('a map with open water says what one drawn cell by cell says, tile by tile: shores, an island, a boat, a pond over a lake, a river', () => {
+  const land = ground(6, (x, z) => (Math.hypot(x + 150, z + 150) < 20 ? 3000 : -1500 + 400 * Math.sin(x / 9) * Math.cos(z / 7)));
+  const things = [lake('lake', 1234, BAY), lake('deep', 200, [[-200, -200], [0, -200], [0, 0], [-200, 0]]), lake('pond', 2500, [[100, -200], [240, -200], [240, -60], [100, -60]]),
+    node('river', 'eden:river', { line: [[-280000, 200000], [-100000, 190000]] as never, lineWidth: 6000, waterLevel: 1500 }),
+    node('boat', 'eden:boat', { pos: [200e6, 1.2e6, -250e6], solids: [[0, 0, 2000, 900, 0, 0, 1500, 1, 0]] })];
+  const st = new SpaceWorkerState(), map = new SpaceMap(), u = st.receive({ t: 'snapshot', s: { nodes: [land, ...things], removed: [] } })!;
+  const levels = u.water!.map((w) => [w.level, w.keys.length]).sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(levels.map(([l]) => l), [1.234, 2.5]);
+  assert.ok(levels[0][1] > 150 && levels[1][1] >= 4, JSON.stringify(levels));
+  map.apply(u);
+  assert.deepEqual([...map.tiles.keys()].sort(), [...st.builder.allTiles()].sort());
+  const nodes = new Map([land, ...things].map((n) => [n.id, n])), items: Item[] = things.flatMap((n) => itemsOf(nodes, n)), terrain = terrainOf(land);
+  for (const t of map.tiles.values()) {
+    const w = drawTile(t.tx, t.tz, items, terrain, () => 0, emptyRooms())!, where = `tile ${t.tx},${t.tz}`;
+    for (const k of ['bottom', 'top', 'flags', 'room', 'c2', 'c8', 'c32', 'rooms'] as const) assert.ok(k === 'c32' ? t.c32 === w.c32 : Buffer.from(t[k].buffer).equals(Buffer.from(w[k].buffer)), `${where}: ${k}`);
+    for (let i = 0; i < t.ground.length; i++) if (Math.abs(t.base * 100 + t.ground[i] - w.base * 100 - w.ground[i]) > 1e-6) assert.fail(`${where}: ground ${i}`);
+  }
+});
+
+test('a lake 4 km across is quick, small and sent with no array of its own for the open water; its level can change, and it can go', () => {
+  const half = 2000, sea = (level: number) => lake('sea', level, [[-half, -half], [half, -half], [half, half], [-half, half]]);
+  const st = new SpaceWorkerState(), map = new SpaceMap(), u = st.receive({ t: 'part', p: { nodes: [node('ground', 'eden:ground', { farBox: [-half, -half, half, half] }), sea(500)], removed: [] } })!;
+  const open = u.water!.reduce((n, w) => n + w.keys.length, 0);
+  assert.equal(open, 124 * 124); // all but the shore's
+  assert.equal(transferables(u).length, 8 * u.tiles.length);
+  map.apply(u);
+  assert.equal(map.tiles.size, 126 * 126);
+  assert.ok(map.bytes() < 25e6, `${map.bytes()} bytes`);
+  assert.equal(map.groundAt(100, 100), 0.5);
+  map.apply(st.receive({ t: 'part', p: { nodes: [sea(900)], removed: [] } })!);
+  assert.ok(Math.abs(map.groundAt(100, 100) - 0.9) < 1e-9);
+  map.apply(st.receive({ t: 'part', p: { nodes: [], removed: ['sea'] } })!);
+  assert.equal(map.tiles.size, 0);
+});
