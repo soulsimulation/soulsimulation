@@ -60,7 +60,7 @@ fn entry_of(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/food/camp_soup_pot.json")
         }
         "eden:soup_bowl" => include_str!("../../../../../content/kinds/food/soup_bowl.json"),
-        _ => panic!("no entry of {kind}"),
+        _ => benches_refilled::text_of(kind),
     };
     // The planter's three days until its weeds are back are three seconds here, and a board's hour is thirty.
     let mut text = text
@@ -76,7 +76,12 @@ fn entry_of(kind: &str) -> Json {
 }
 
 /// What the acts here make.
-const MADE: [&str; 3] = ["eden:tomato", "eden:weed_bundle", "eden:calendar_entry"];
+const MADE: [&str; 4] = [
+    "eden:tomato",
+    "eden:weed_bundle",
+    "eden:calendar_entry",
+    "eden:clay_vase",
+];
 
 /// The kinds of `things`, and those their acts make.
 fn kinds_of(things: &[Thing]) -> Vec<&'static str> {
@@ -234,14 +239,8 @@ impl Round {
         let mut loaded = Vec::new();
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
-            let slots = match kind {
-                "eden:harvest_basket"
-                | "eden:ash_hearth"
-                | "eden:planter"
-                | "eden:school_desk"
-                | "eden:camp_soup_pot" => 1,
-                _ => 0,
-            };
+            // No round here uses more than one place of a thing, its slot 1.
+            let slots = u64::from(entry.get("slots").is_some());
             rules.kinds.insert(
                 pinned(kind),
                 Kind {
@@ -786,3 +785,7 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
 
 #[path = "ask_first.rs"]
 mod ask_first;
+
+/// A bench whose supply is used up is filled again by hand (#9918).
+#[path = "benches_refilled.rs"]
+mod benches_refilled;

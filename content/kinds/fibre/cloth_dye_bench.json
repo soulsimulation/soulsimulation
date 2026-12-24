@@ -49,6 +49,25 @@
   "geometry": {
     "bounds_mm": [1100, 1020, 700]
   },
+  "forms": {
+    "mix_new_dye": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "water", "at_most": 1, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "indigo", "to": 1, "event": "indigo_mixed" },
+        { "change": "set", "field": "rust", "to": 1, "event": "rust_mixed" },
+        { "change": "set", "field": "water", "to": 2, "event": "water_poured_in" }
+      ]
+    }
+  },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
   "looks": {
@@ -90,7 +109,8 @@
     "card": "A cloth-dye bench with an indigo charge, a rust charge and two of water.",
     "art": "art",
     "dye": "dye",
-    "cloth": "cloth"
+    "cloth": "cloth",
+    "still_enough": "Both dyes are unused: dye a cloth first."
   },
   "card": {
     "text": "card",
