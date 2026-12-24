@@ -313,7 +313,7 @@ void main() {
 	gl_FragColor = vec4( pow( mix( vec3( 1.0 ), paneShows( left ), shown ), vec3( uPart ) ), 1.0 );
 }`;
 type Tint = { far: THREE.Mesh; near: THREE.Mesh; late: THREE.Mesh; order: number; geometry: THREE.BufferGeometry };
-const found = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>();
+const found = new Set<THREE.Mesh>(), /** those of them that were to be seen in the last frame */ shown = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>();
 function colourMesh(of: THREE.Mesh, which: 'far' | 'near' | 'near, before the lamps'): THREE.Mesh {
   const far = which === 'far';
   // the weather's own numbers, by reference, as every fogged material has them (atmosphere/chunks.ts)
@@ -410,7 +410,7 @@ registerLookFrame({
     let differs = false;
     for (const m of shades) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) { m.castShadow = true; shades.delete(m); differs = true; } }
     if (differs) shadowsAnew(light);
-    stood.clear(); asking.length = 0; panesNow.meshes = [];
+    stood.clear(); shown.clear(); asking.length = 0; panesNow.meshes = [];
   },
   frame({ renderer, scene, light, record, tier, changed, night }) {
     const { glass: v, tone, reflections: mirror } = record;
@@ -426,11 +426,14 @@ registerLookFrame({
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
     // a merged batch or a second copy wears the same material: what was drawn last names them all
     for (const { object, material } of renderer.renderLists.get(scene, 0).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
+    // one that was drawn and now is not may have made room for another (a level of detail, a merge). No list names that one before its first draw, which would be without its colour
+    let gone = false; for (const mesh of shown) { const { root, visible } = top(mesh); if (root !== scene || !visible) { gone = true; shown.delete(mesh); } }
+    if (gone) scene.traverseVisible((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh && wears.has(mesh.material as Glass)) found.add(mesh); });
     const here: THREE.Mesh[] = [];
     for (const mesh of found) {
       const material = mesh.material as Glass, { root, visible } = top(mesh);
       if (!wears.has(material) || root !== scene) { if (!wears.has(material) || !(root as THREE.Scene).isScene) { found.delete(mesh); drop(mesh); } continue; }
-      here.push(mesh);
+      here.push(mesh); if (visible) shown.add(mesh);
       if (tier !== 'full') continue;
       let t = tints.get(mesh);
       if (t && t.geometry !== mesh.geometry) { drop(mesh); t = undefined; }

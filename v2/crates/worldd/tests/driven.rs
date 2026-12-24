@@ -186,10 +186,10 @@ const FAR_OUT: [(&str, [i64; 2], [i64; 2]); 2] = [
 ];
 
 /// Two blocks with a street 4.4 m wide and 60 m long between them, in a world with [`STREET_CARS`]: two cars cannot pass
-/// each other in it.
+/// each other in it. The way round a block is twice as long, so both take the street.
 const STREET: [(&str, [i64; 2], [i64; 2]); 2] = [
-    ("block-west", [87_800, -180_000], [10_000, 30_000]),
-    ("block-east", [112_200, -180_000], [10_000, 30_000]),
+    ("block-west", [67_800, -180_000], [30_000, 30_000]),
+    ("block-east", [132_200, -180_000], [30_000, 30_000]),
 ];
 
 /// Where the first driven thing stands at the start, mm.
@@ -232,16 +232,16 @@ const CAR: Thing = Thing {
     speed: 9_000,
 };
 
-/// Two cars, one before each end of [`STREET`], their fronts to it.
+/// Two cars, one before each end of [`STREET`], their fronts to it, each far enough off for the other to drive past it.
 const STREET_CARS: [Thing; 2] = [
     Thing {
         name: "car-south",
-        at: [100_000, -218_000],
+        at: [100_000, -235_000],
         ..CAR
     },
     Thing {
         name: "car-north",
-        at: [100_000, -142_000],
+        at: [100_000, -125_000],
         yaw: 180_000,
         ..CAR
     },
@@ -1167,8 +1167,9 @@ fn whoever_asks_all_the_while_gets_in_and_out_of_a_car_where_it_stands() {
     place.end();
 }
 
-/// The spans of world time in which the thing of `ride` stands on its way, µs: from its first course on, up to where it is
-/// put down for good or, while it is on its way, up to now; each longer than a tick.
+/// The spans of world time in which the thing of `ride` stands on its way, µs: goes less than half a metre a second, so
+/// a stand of one tick counts too, with its braking to it. From its first course on, up to where it is put down for good
+/// or, while it is on its way, up to now.
 fn stood(ride: &Ride) -> Vec<(Micros, Micros)> {
     let first = ride.legs.iter().find(|l| l.3.is_some());
     let from = first.expect("it went").0;
@@ -1179,7 +1180,7 @@ fn stood(ride: &Ride) -> Vec<(Micros, Micros)> {
     let mut out: Vec<(Micros, Micros)> = Vec::new();
     // Its first second is its setting off, the last before it is put down its coming to the end.
     for t in (from + 1_000_000..to - 1_000_000).step_by(50_000) {
-        if ride.at(t).at != ride.at(t + 50_000).at {
+        if !beside(ride.at(t).at, ride.at(t + 50_000).at, 25) {
             continue;
         }
         match out.last_mut().filter(|s| s.1 == t) {
@@ -1187,7 +1188,6 @@ fn stood(ride: &Ride) -> Vec<(Micros, Micros)> {
             None => out.push((t, t + 50_000)),
         }
     }
-    out.retain(|(a, b)| b - a > 50_000);
     out
 }
 
@@ -1417,7 +1417,7 @@ fn two_cars_that_cannot_pass_wait_for_each_other_and_all_get_out() {
         hand.done("eden:walk", place.ground, on_foot(by));
         hand.form(["ride", "board"][k % 2], ids[k / 2]);
     }
-    let to = [[92_000, -125_000], [108_000, -235_000]];
+    let to = [[92_000, -115_000], [108_000, -245_000]];
     who[0].0.send("carrier:steer", Some(ids[0]), there(to[0]));
     who[2].0.send("carrier:steer", Some(ids[1]), there(to[1]));
     for k in [0, 2] {
