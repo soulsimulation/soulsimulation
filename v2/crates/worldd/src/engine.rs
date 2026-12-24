@@ -1238,6 +1238,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Those of [`Engine::no_ground`] that are there only as their landing could not be worked out (#10427): until it is.
+    unworked: BTreeSet<Id>,
     /// #9719: the kept crews whose load found no ground on the rings beside it, and how many looks between them
     /// ([`shift_of`]) found none either. Only how far the looking has come, as [`Engine::probes`]: the looks come in one
     /// order, so a world just started finds the same place, and where a load goes down is on its own track.
@@ -4272,6 +4274,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            unworked: BTreeSet::new(),
             between: BTreeMap::new(),
             ground_read: false,
             judges: false,
@@ -7399,7 +7402,7 @@ impl Engine {
         &mut self,
         c: &Controller,
         tree: &mut Tree,
-        carry: Carry,
+        mut carry: Carry,
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
@@ -7453,7 +7456,7 @@ impl Engine {
                     }
                 }
                 Ok(Judged::Pending) => {}
-                Ok(Judged::Failed) => self.say_failed(tree, (activity, load), why, by),
+                Ok(Judged::Failed) => self.not_worked_out(c, tree, &mut carry, here, why, by),
                 Ok(Judged::Refused(v)) => self.say_refused(tree, (activity, load), why, &v, by),
             }
             self.carries.insert(activity, carry);
@@ -7517,16 +7520,44 @@ impl Engine {
         );
     }
 
-    /// Says the same of a landing that could not be worked out (#10427), by [`EDIT_FAILED`], naming nobody.
-    fn say_failed(
+    /// #10427: whether kept `carry`'s load may come down could not be worked out. Its crew is told so by [`EDIT_FAILED`],
+    /// naming nobody, and until it can be, it is as with no ground near that takes the load ([`Engine::down_beside`]):
+    /// its crew may carry it on, its last holder may let go, and it is judged again ever more seldom.
+    fn not_worked_out(
         &mut self,
+        c: &Controller,
         tree: &mut Tree,
-        load: (Id, Id),
+        carry: &mut Carry,
+        here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) {
+        let (activity, load) = (carry.activity, carry.board);
+        if why == RESTARTED
+            && carry.span == 0
+            && let Some((at, _)) = here
+        {
+            let _ = self.ready_to_walk(tree, c, carry, at, by.0);
+        }
+        self.between.remove(&activity);
+        self.barred = Some(lowering::Barred::default());
+        if self.no_ground.insert(activity) {
+            self.unworked.insert(activity);
+            eprintln!(
+                "worldd: carry.no-clear-ground: {} stays where it is, unsupported: whether it may come down could not \
+                 be worked out",
+                show(load)
+            );
+        }
         let rule = (EDIT_FAILED, why);
-        self.say_waiting(tree, load, rule, (None, None), BTreeSet::new(), by);
+        self.say_waiting(
+            tree,
+            (activity, load),
+            rule,
+            (None, None),
+            BTreeSet::new(),
+            by,
+        );
     }
 
     /// A carry broken off as a carrier is gone from the world (`why`, #7270): nobody holds that end, so it is never
@@ -7654,10 +7685,10 @@ impl Engine {
                 self.kept.insert(activity, (why, here));
                 return None;
             }
-            Beside::Failed(carry) => {
+            Beside::Failed(mut carry) => {
+                self.not_worked_out(c, tree, &mut carry, here, why, by);
                 self.carries.insert(activity, carry);
                 self.kept.insert(activity, (why, here));
-                self.say_failed(tree, (activity, load), why, by);
                 return None;
             }
             Beside::Nowhere(carry, refused) => (carry, refused),
@@ -9543,6 +9574,8 @@ impl Engine {
             // Of the place it is held at: a crew that carried its load on is looked for anew.
             let kept = &self.kept;
             self.no_ground.retain(|a| kept.contains_key(a));
+            let without = &self.no_ground;
+            self.unworked.retain(|a| without.contains(a));
             self.between.retain(|a, _| kept.contains_key(a));
             self.elsewhere
                 .retain(|a, _| carries.contains_key(a) || self.carry_landings.contains_key(a));
@@ -13768,6 +13801,11 @@ impl Engine {
         match answer {
             Some(a) => {
                 self.unjudged.remove(&r.activity);
+                // #10427: worked out again: it comes down, or waits for whoever is in its way as any load does.
+                let known = !matches!(&a, Err(v) if v.is_empty());
+                if known && self.unworked.remove(&r.activity) {
+                    self.no_ground.remove(&r.activity);
+                }
                 match &a {
                     Ok(()) => self.refused.remove(&r.activity),
                     Err(_) => self.refused.insert(r.activity),
@@ -13822,9 +13860,15 @@ impl Engine {
             .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
     }
 
-    /// Whether `r` is such a landing ([`Engine::goes_back`]).
-    pub(crate) fn lands_back(&self, r: &crate::assembly::Ready) -> bool {
-        r.step == crate::assembly::Step::GenericLanding && self.goes_back(r.activity)
+    /// #10427: `r`, when it is such a landing ([`Engine::goes_back`]), is not looked at again yet: the crew holds on, and
+    /// the acts held meanwhile run again, as after one that was refused. Whether it is.
+    pub(crate) fn goes_back_later(&mut self, r: &crate::assembly::Ready) -> bool {
+        let back = r.step == crate::assembly::Step::GenericLanding && self.goes_back(r.activity);
+        if back {
+            self.resume_landing(r);
+            self.unhold(r.activity);
+        }
+        back
     }
 
     /// The bodies a landing waits for (#7128), said by the world as `souls:landing-waiting` on the crew: field 1 the

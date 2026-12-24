@@ -79,6 +79,81 @@ fn i10427_a_load_nobody_can_place_stays_up_and_is_looked_at_less_and_less() {
     comes_down(&c, "crate", 40);
 }
 
+/// What crew `crew` was told since entry `first` of why its load stays up, once it was told that.
+fn told_why(c: &Case, first: usize, crew: Id) {
+    let end = Instant::now() + Duration::from_secs(20);
+    let why = Value::Bytes(b"edit.failed".to_vec());
+    let told = || said_on(c, first, crew, "souls:set-down-waiting");
+    while !told().iter().any(|(_, e)| e.fields.get(&3) == Some(&why)) {
+        assert!(Instant::now() < end, "told nothing: {:?}", told());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Both leave, one after the other, while that keeps failing: the last one's leave goes through within seconds too, and
+/// it walks where it likes. The crate stays where it was held, out of the crew.
+#[test]
+fn i10427_the_last_one_can_let_go_of_a_load_nobody_can_place() {
+    let (mut c, crew, file) = fails("last-lets-go");
+    let first = logged(&c.w).len();
+    std::fs::write(&file, "part Probe").unwrap();
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the first leave: {got:?}");
+    told_why(&c, first, crew);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(held(&c, crew), "the one left holds it");
+    let from = Instant::now();
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    println!("K10427 the last leave: {:?}: {got:?}", from.elapsed());
+    assert_eq!(got.kind, 1, "the last leave: {got:?}");
+    assert!(from.elapsed() < Duration::from_secs(5));
+    let (on, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(on, Some(c.w.ground), "out of the crew");
+    assert!(at.y > 0, "left where it was held: {at:?}");
+    c.hands[0].crew = None;
+    let away = Vec3::new(c.at(0).x - 4 * M, 0, c.at(0).z);
+    c.walk(0, away);
+    assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
+}
+
+/// A control: both leave at once while that keeps failing, before either was told, and neither is held for good.
+#[test]
+fn i10427_both_can_let_go_at_once_of_a_load_nobody_can_place() {
+    let (mut c, crew, file) = fails("both-let-go");
+    std::fs::write(&file, "part Probe").unwrap();
+    for hand in [1, 0] {
+        c.hands[hand].send("activity:leave", crew, BTreeMap::new());
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    while !members_of(&c.w, crew).is_empty() {
+        assert!(Instant::now() < end, "still in the crew");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The world starts again with the crate in both their hands, and that keeps failing: they are told why, their walk
+/// with it is taken, and it comes down where that can be worked out.
+#[test]
+fn i10427_after_a_restart_a_crew_carries_on_a_load_nobody_can_place() {
+    let (mut c, crew, file) = fails("restart-walks");
+    std::fs::write(&file, "part Probe").unwrap();
+    let first = logged(&c.w).len();
+    let env = file.to_str().unwrap().to_owned();
+    restart_with(&mut c, &[("WORLDD_TEST_CHECK_FAILS", &env)]);
+    for hand in &mut c.hands[..2] {
+        hand.crew = Some(crew);
+    }
+    told_why(&c, first, crew);
+    assert!(held(&c, crew), "it stays up");
+    c.carry(Vec3::new(-2 * M, 0, 0));
+    assert!(held(&c, crew), "they carry it on");
+    std::fs::remove_file(&file).unwrap();
+    c.carry(Vec3::new(-2 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "worked out, it comes down: {got:?}");
+    comes_down(&c, "crate", 5);
+}
+
 /// The last look, as the crate has come down to its place, fails: it is set down there by the clock.
 #[test]
 fn i10427_a_load_already_down_is_let_go_of_though_its_last_check_fails() {
