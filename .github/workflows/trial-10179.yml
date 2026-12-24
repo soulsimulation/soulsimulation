@@ -1,0 +1,52 @@
+name: trial-10179-floors
+on:
+  push:
+    branches: [trial/10179-served-walk-2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo clippy -p worldd --tests -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -40; c=${PIPESTATUS[0]}
+          T=crates/worldd/tests/edit_served/roams.rs; cp $T /tmp/mended.rs
+          git fetch -q --depth=1 origin main; git show FETCH_HEAD:v2/$T > /tmp/mains.rs
+          one() { # which file, the reading's lead in us, seconds before the stop
+            sed -e "s/answers::now() + 5_000_000;/answers::now() + $2;/" -e "s/^    drop(ws);$/    std::thread::sleep(Duration::from_secs($3)); drop(ws);/" $1 > $T; cmp -s $1 $T && echo "NOT CHANGED"
+            cargo test -p worldd --test edit_served -- roams:: --nocapture 2>&1 | grep -a '^error\|^test roams\|panicked\|result:\|said by\|before the start\|off after' | grep -v track | cut -c1-300; return ${PIPESTATUS[0]}; }
+          bad=0; red=0
+          for i in 1 2 3; do
+            echo "== read on arrival, 12 s to the stop: main's test (must fail), $i"; one /tmp/mains.rs 0 12 || red=$((red+1))
+            echo "== read on arrival, 12 s to the stop: the mended test, $i"; one /tmp/mended.rs 0 12 || bad=1
+          done
+          cp /tmp/mended.rs $T; echo "== the mended test as it is"; cargo test -p worldd --test edit_served -- roams:: 2>&1 | grep -a '^test roams\|result:'; [ ${PIPESTATUS[0]} = 0 ] || bad=1
+          echo "EXITS fmt=$f clippy=$c with=$bad mains-red=$red-of-3"
+          test "$f$c$bad" = 000
