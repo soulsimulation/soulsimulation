@@ -1223,8 +1223,7 @@ fn admit(
     } in &b.sky
     {
         // A creator's weather may be held by its end alone.
-        let of =
-            |k| SKY[*which].contains(&k) || (*which == WEATHER && k == sky::F_WEATHER_UNTIL);
+        let of = |k| SKY[*which].contains(&k) || (*which == WEATHER && k == sky::F_WEATHER_UNTIL);
         let writes_it = |w: &Write| sets_on_root(tree, w, &of).is_some();
         // Its end was changed since, by somebody else: the weather stays with it, and is named.
         if sky_on(tree, *which) == *after || !writes.iter().any(writes_it) {

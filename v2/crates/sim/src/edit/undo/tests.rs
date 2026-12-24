@@ -180,7 +180,7 @@ impl W {
     }
 
     /// The same that leaves what `held` names. What it writes is what its preview says without them.
-    pub(super) fn holds(&mut self, redo: bool, held: &Held) -> Result<Reversed, Refused> {
+    pub(super) fn leaves(&mut self, redo: bool, held: &Held) -> Result<Reversed, Refused> {
         let (actor, at) = (self.creator(), self.at + 1_000);
         let would = (self.history).preview(redo, &self.live, &self.world, actor, at)?;
         let (effects, _) = would.without(held, &self.live)?;

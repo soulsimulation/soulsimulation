@@ -347,7 +347,9 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Why::Behind(other) => format!("it goes behind {} again", the(tree, other, None)),
         Why::Taken(by) => {
             let by = match by {
-                Some(by) if !hidden(tree, by) => format!("{} stands there by now", the(tree, by, None)),
+                Some(by) if !hidden(tree, by) => {
+                    format!("{} stands there by now", the(tree, by, None))
+                }
                 Some(_) => "something stands there by now".to_owned(),
                 None => "too much stands there by now".to_owned(),
             };

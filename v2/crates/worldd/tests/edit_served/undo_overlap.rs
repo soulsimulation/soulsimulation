@@ -109,7 +109,9 @@ fn i10415_what_has_no_other_place_stays_away_and_shuts_no_older_edit() {
     };
     let got = undo(60);
     let left = got.left.iter();
-    let left: Vec<_> = left.map(|(id, f, _, w, o)| (*id, f.as_str(), w.as_str(), *o)).collect();
+    let left: Vec<_> = left
+        .map(|(id, f, _, w, o)| (*id, f.as_str(), w.as_str(), *o))
+        .collect();
     assert_eq!(left, [(held, "there", "taken", Some(y.bicycle))]);
     assert!(got.detail.contains(&show(y.bicycle)) && got.detail.contains("not back: "));
     let (copy, _) = served_copy(&y.w);

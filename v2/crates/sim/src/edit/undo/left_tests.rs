@@ -506,7 +506,7 @@ fn i10415_what_has_no_other_spot_stays_and_the_rest_is_taken_back() {
     };
     let taken = |id, fact| (id, fact, Why::Taken(Some(by)));
     // The crate stays where it is, and the key away.
-    let r = w.holds(false, &of(&[cr, key])).expect("undone");
+    let r = w.leaves(false, &of(&[cr, key])).expect("undone");
     let mut named = whys(&r);
     named.sort_by_key(|(id, _, _)| *id != cr);
     let both = [taken(cr, Fact::Place), taken(key, Fact::There)];
@@ -516,7 +516,7 @@ fn i10415_what_has_no_other_spot_stays_and_the_rest_is_taken_back() {
     assert_eq!(facts(&w.redo().expect("redone")), []);
     assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(6)));
     // One of them fits by then.
-    let r = w.holds(false, &of(&[cr])).expect("undone again");
+    let r = w.leaves(false, &of(&[cr])).expect("undone again");
     assert_eq!(whys(&r), [taken(cr, Fact::Place)]);
     assert_eq!((x(&w, cr), x(&w, key)), (Some(9), Some(8)));
     assert_eq!(facts(&w.redo().expect("redone")), []);
@@ -538,7 +538,7 @@ fn i10415_what_was_in_one_that_is_not_back_goes_with_it() {
         places: [(cr, None)].into(),
         ..Held::default()
     };
-    let r = w.holds(false, &held).expect("undone");
+    let r = w.leaves(false, &held).expect("undone");
     let mut named = whys(&r);
     named.sort_by_key(|(id, _, _)| *id != cr);
     let both = [
@@ -568,7 +568,7 @@ fn i10415_a_shape_that_would_stand_through_another_stays() {
         shapes: [(cr, None)].into(),
         ..Held::default()
     };
-    let r = w.holds(false, &held).expect("undone");
+    let r = w.leaves(false, &held).expect("undone");
     assert_eq!(whys(&r), [(cr, Fact::Field(solids), Why::Taken(None))]);
     assert_eq!(field(&w, cr, solids), Some(row(100)));
     assert_eq!(field(&w, cr, FIELD), was);

@@ -372,7 +372,10 @@ fn i10415_what_stands_in_a_doorway_is_not_put_beside_it() {
     for (door, stays) in [(false, false), (true, true)] {
         let own = (F_OPEN_DOOR_LINK, link.to_value());
         let fields = [solids.clone()].into_iter().chain(door.then_some(own));
-        let s = asked(&w, vec![made(&w, 1, (w.ground, None), at, fields.collect())]);
+        let s = asked(
+            &w,
+            vec![made(&w, 1, (w.ground, None), at, fields.collect())],
+        );
         assert_eq!(s.held.places.contains_key(&nth(1)), stays);
         assert_eq!(s.asides.contains_key(&nth(1)), !stays);
     }
@@ -526,7 +529,10 @@ fn i10415_it_goes_down_a_slope_and_not_over_an_edge() {
         let from = here([0, 0]);
         let there = vec![made(&w, 1, (node, None), from, solid([150, 150, 300]))];
         edits(&mut w, there);
-        let s = asked(&w, vec![made(&w, 2, (node, None), from, solid([100, 100, 300]))]);
+        let s = asked(
+            &w,
+            vec![made(&w, 2, (node, None), from, solid([100, 100, 300]))],
+        );
         assert_eq!(moved_by(&s, nth(2), from), to, "{falls} mm");
     }
 }

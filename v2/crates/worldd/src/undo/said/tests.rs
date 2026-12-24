@@ -270,7 +270,11 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
     let (it, other) = (the(tree, a, None), the(tree, by, None));
     let on = tree.node(tree.handle(a).unwrap()).unwrap().parent();
     let frame = the(tree, on.unwrap(), None);
-    for (up, height) in [(-200_000, " and 0.20 m lower"), (5_000, ""), (50_000, " and 0.05 m higher")] {
+    for (up, height) in [
+        (-200_000, " and 0.20 m lower"),
+        (5_000, ""),
+        (50_000, " and 0.05 m higher"),
+    ] {
         let from = Vec3::new(1_000_000, 100_000, 0);
         let at = Vec3::new(2_500_000, 100_000 + up, -30_000);
         let r = Reversed {
@@ -288,7 +292,10 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
             "{it} is 1.5 m beside its place{height}, at (2.50, -0.03) in the frame of {frame}: {other} stands there by now"
         );
         assert_eq!(all.words, says);
-        assert_eq!((all.left, all.stays[0].why.as_str()), (vec![name(BESIDE)], "beside"));
+        assert_eq!(
+            (all.left, all.stays[0].why.as_str()),
+            (vec![name(BESIDE)], "beside")
+        );
     }
 
     let both = || {
@@ -305,10 +312,16 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
          back: too much stands there by now); next: change by hand what should be otherwise"
     );
     assert_eq!((all.words, all.left), (says, vec![name(CHANGED)]));
-    let whys: Vec<_> = (all.stays.iter()).map(|s| (s.why.as_str(), s.other)).collect();
+    let whys: Vec<_> = (all.stays.iter())
+        .map(|s| (s.why.as_str(), s.other))
+        .collect();
     assert_eq!(whys, [("taken", Some(by)), ("taken", None)]);
     let unseen = left(&live, &|_, id| id == by, both());
-    assert!(unseen.words.contains("(something stands there by now)"), "{}", unseen.words);
+    assert!(
+        unseen.words.contains("(something stands there by now)"),
+        "{}",
+        unseen.words
+    );
     assert_eq!(unseen.stays[0].other, None);
 }
 

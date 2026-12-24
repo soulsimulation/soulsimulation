@@ -111,7 +111,7 @@ impl Side {
                 let through_it = || whole.own.iter().any(|s| through(s, o).is_some());
                 // What hangs over its place is no wall.
                 let over = o.y0 >= top - TOUCH && within(&o.ring, middle, 0);
-                if !over && !(gives_way && through_it()) {
+                if !(over || gives_way && through_it()) {
                     walls.push(o.ring);
                 }
             }

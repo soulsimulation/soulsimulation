@@ -111,9 +111,10 @@ prove interrupted pending operations or crash replay.
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
-   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since or has put something else in the place of, and `souls:gone-on`, what
-   went behind another on a line that has gone on without it: a move of it is not taken back, for it would stand in
-   the way there, and one that was removed is back by itself, each with what to do; the rest of the edit is undone;
+   ended by itself since; #10401: `souls:changed-since`, what somebody has changed since or has put something else in
+   the place of, and `souls:gone-on`, what went behind another on a line that has gone on without it: a move of it is
+   not taken back, for it would stand in the way there, and one that was removed is back by itself, each with what to
+   do; the rest of the edit is undone;
    #10422: `souls:no-undo`, what the world has no way back from, and `souls:at-rest`, what was in motion when it was
    taken away and is back at rest; #10415: `souls:put-beside`, what stands beside its place, for another thing stands
    there by now),

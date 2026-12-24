@@ -1819,7 +1819,8 @@ mod tests {
                 "{what}: read in part"
             );
             let fast = overlaps(copy.tree(), copy.header(), ground, &part).unwrap();
-            let whole = overlaps_read(copy.tree(), copy.header(), ground, &part, (false, true)).unwrap();
+            let whole =
+                overlaps_read(copy.tree(), copy.header(), ground, &part, (false, true)).unwrap();
             assert_eq!(fast, whole, "{what}: the same overlaps");
             assert_eq!(fast.len(), n, "{what}: {fast:?}");
             if n > 0 {
