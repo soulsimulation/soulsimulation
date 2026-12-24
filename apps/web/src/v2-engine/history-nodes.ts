@@ -77,3 +77,11 @@ export function nodesOf(bundle: unknown): (n: Map<number, unknown>) => ReturnTyp
   const souls = bundleSouls(bundle);
   return (n) => { const rec = nodeRec(n), soul = souls.get(rec.id); return soul ? { ...rec, soul } : rec; };
 }
+
+/** #10251: what to say of a bundle whose `historyTimeline` counted records older than the one before them (`8: [how many, the
+ *  first's sequence]`): a writer's fault, played at that one's time. Once for each bundle; null when there is nothing (new) to say. */
+export function lateWords(said: Set<string>, bundleKey: string, late: unknown): string | null {
+  if (!Array.isArray(late) || late.length !== 2 || said.has(bundleKey)) return null;
+  said.add(bundleKey);
+  return `history: ${late[0]} of the records in ${bundleKey} are older than the one before them (the first is record ${late[1]}); each is played at that one's time`;
+}
