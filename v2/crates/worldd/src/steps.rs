@@ -3925,7 +3925,11 @@ fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() 
     let short = |others: &'static str| {
         let said = Engine::select_candidate(&ready, |n, yields| {
             *yields = n == 1;
-            let name = if n == 1 { "member.crew-missing" } else { others };
+            let name = if n == 1 {
+                "member.crew-missing"
+            } else {
+                others
+            };
             Err(refusal(name, n.to_string()))
         });
         said.unwrap_err().detail
@@ -5456,8 +5460,8 @@ impl Engine {
     /// #9983: whether build `parent` goes on although a leave waits, and with which places: decided once a pass, and as
     /// a leave is asked (by `asks`, not on its node yet), so that every reader has one answer. It does when each leave
     /// that waits is that of somebody who holds a standing part not braced yet, the members, the leaving ones among
-    /// them, are enough to brace it, what braces it lies ready or is in a crew's hands, and no crew brings a part back
-    /// or down. For [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could.
+    /// them, are enough to brace it, what braces it lies ready or is in a crew's hands, and no crew brings a standing
+    /// part back or down. For [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could.
     fn decide_bracing(&mut self, tree: &Tree, parent: Id, asks: Option<Id>, now: Micros) {
         if asks.is_none() && !self.leave_pending(tree, parent) {
             self.bracing.remove(&parent);
@@ -5500,13 +5504,19 @@ impl Engine {
     ) -> Option<BTreeSet<u64>> {
         let (plan, members) = self.scope(tree, parent)?;
         let asm = self.asm.as_ref()?;
+        // One that stands only while held and comes down cannot be braced any more. Another part set down short of its
+        // place, as each in hand is after a restart, is taken up again.
+        let stands = |a: &Id| {
+            let part = named_load(tree, *a).and_then(|p| tree.node(tree.handle(p)?));
+            part.is_none_or(|n| asm.structure().stands(plain(n.kind().as_str())))
+        };
         let down = |a: &Id| {
             self.raise_down(*a)
                 || asm.returning(*a)
                 || self.carry_landings.contains_key(a)
                 || self.carries.get(a).is_some_and(Carry::lowering)
         };
-        if crews.iter().any(down) {
+        if crews.iter().filter(|a| stands(a)).any(down) {
             return None;
         }
         let mut leaving: BTreeSet<Id> = asks.into_iter().collect();
