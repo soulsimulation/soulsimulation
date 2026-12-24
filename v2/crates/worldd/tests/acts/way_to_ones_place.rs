@@ -499,6 +499,52 @@ fn shut_in() -> Vec<Comer> {
     all
 }
 
+/// Eight places in a ring, 0.84 m from one to the next, and nobody within it.
+fn ring() -> Together {
+    Together {
+        places: [
+            [-1_100, 0],
+            [-778, 778],
+            [0, 1_100],
+            [778, 778],
+            [1_100, 0],
+            [778, -778],
+            [0, -1_100],
+            [-778, -778],
+        ]
+        .to_vec(),
+        seats: false,
+        piste: false,
+    }
+}
+
+/// #10423: a walk of its own to a point within a ring of those in their places comes no nearer than the ring. They step
+/// aside for nobody, so it is told who they are and to walk to another point first, as a first walk of an act is.
+#[test]
+fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
+    let of = ring();
+    let mut all: Vec<Comer> = (of.places.iter().enumerate())
+        .map(|(k, [x, z])| ([x * 5 / 2, z * 5 / 2], Some((k + 1, 1))))
+        .collect();
+    all.push(([-6_000, 0], None));
+    let (fared, said) = played_on(&of, &all, &[(8, Then::Walks([0, 0]), 300)], 1_600);
+    for (k, f) in fared[..8].iter().enumerate() {
+        let (tick, answer) = f.answer.as_ref().expect("answered");
+        assert!(answer.is_ok() && *tick < 300, "{k}: {tick}, {}", f.words);
+    }
+    let (tick, how, words) = said[0].as_ref().expect("answered");
+    println!("#10423 a walk into the ring: {how:?} at {tick}: {words}");
+    assert_eq!(*how, Err("goal-unreachable".to_owned()), "{words}");
+    let show = replica::world_model::show;
+    assert!((0..8).any(|k| words.contains(&show(dancer(k)))), "{words}");
+    let next = "next: walk to another point first, then send this again";
+    assert!(
+        words.contains(&format!(" is in the way, in its place there; {next}"))
+            || words.contains(&format!(" are in the way, in their places there; {next}")),
+        "{words}"
+    );
+}
+
 /// A place nobody can get to is no wait without an end: the join is refused by what keeps it out, with what to do next.
 #[test]
 fn i10315_a_place_shut_in_by_others_is_refused_within_its_time() {
