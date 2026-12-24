@@ -74,6 +74,11 @@
   {"rule":"path in a building","thing":"promenade","by":"auxiliary-tower","at":[-50,18],"m":4}
  ],
  "mars-bombay-beach": [
+  {"rule":"in a path","thing":"the-train","by":"railway-bed","at":[-1877.3,396.9],"m":2,"why":"the train stands on the rails it goes along"},
+  {"rule":"in a path","thing":"train-wagon-1","by":"railway-bed","at":[-1882.1,399.6],"m":2,"why":"the train stands on the rails it goes along"},
+  {"rule":"in a path","thing":"train-wagon-2","by":"railway-bed","at":[-1885.9,401.7],"m":2,"why":"the train stands on the rails it goes along"},
+  {"rule":"in a path","thing":"the-bus","by":"bus-round","at":[-114.7,59.4],"m":1.46,"why":"the bus stands on the road it goes along, at its stop"},
+  {"rule":"in a path","thing":"the-bus","by":"camp-road","at":[-115,58.2],"m":1.31,"why":"the bus stands on the road it goes along, at its stop"},
   {"rule":"in a thing","thing":"boat-2","by":"boat","at":[-40.8,-105.9],"m":0.69},
   {"rule":"in a thing","thing":"clubhouse-low-blue-table","by":"clubhouse-sofa","at":[-67.7,-121.7],"m":0.56},
   {"rule":"in a thing","thing":"dj-table","by":"freeside-speaker-2","at":[69.6,-30.1],"m":0.54},

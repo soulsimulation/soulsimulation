@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as F from './format.mjs';
+import {shapeInMetres} from './look.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const load = p => { const {entry, errors} = F.parseEntry(readFileSync(root + p, 'utf8')); assert.deepEqual(errors, []); return entry; };
@@ -53,6 +54,42 @@ test('A2: a copy of a cable car validates as a ride with a set trip', () => {
   x = copy(e); x.forms.ride.starts = 'timer'; x.forms.ride.who = 'world'; refused(x, 'ride.start');
 });
 
+test('#10182: a ride whose stops lie apart says its line: what it goes along, what it calls at, how long it stands and waits', () => {
+  const e = copy(load('content/kinds/vehicles/open_bus.json'));
+  assert.deepEqual(F.validateEntry(e), []);
+  assert.deepEqual(e.ride.line.calls_at, ['eden:tram_stop']);
+  // The same section with no word of a road: one that goes along water and back.
+  let x = copy(e); x.ride.line.along = ['eden:river']; x.ride.returns = true; x.ride.ground = 'deep_water'; assert.deepEqual(F.validateEntry(x), []);
+  x = copy(e); x.ride.stops = ['step_1', 'step_2']; refused(x, 'ride.stops', 'unknown key');
+  x = copy(e); x.ride.start = 'board'; refused(x, 'ride.start', 'unknown key');
+  x = copy(e); x.ride.line = true; refused(x, 'ride.line', 'an object');
+  x = copy(e); x.ride.line.along = []; refused(x, 'ride.line.along', 'drawn way');
+  x = copy(e); x.ride.line.calls_at = ['core/tram-stop@1']; refused(x, 'ride.line.calls_at', 'eden:<name>');
+  x = copy(e); x.ride.line.stands_ms = 1000; refused(x, 'ride.line.stands_ms', '5000');
+  x = copy(e); delete x.ride.line.waits_ms; refused(x, 'ride.line.waits_ms');
+  x = copy(e); x.ride.turn_mm = 0; refused(x, 'ride.turn_mm');
+  x = copy(e); x.ride.ground = 'air'; refused(x, 'ride.ground', 'drawn way');
+  x = copy(e); delete x.ride.returns; refused(x, 'ride.returns');
+  x = copy(e); x.points.step_2.at_mm[0] = 1900; refused(x, 'ride.seats', 'one side');
+  x = copy(e); x.ride.seats.pop(); refused(x, 'ride.seats', 'seat_4');
+  x = copy(e); x.ride.line.hauls = []; refused(x, 'ride.line.hauls', 'coupled behind it');
+  // One that hauls others along a way of its own: its riders may step off to both sides, never over an end.
+  const train = copy(load('content/kinds/vehicles/locomotive.json'));
+  assert.deepEqual(train.ride.line.hauls, ['eden:rail_wagon']);
+  x = copy(train); delete x.ride.line.hauls; refused(x, 'ride.seats', 'one side');
+  x = copy(train); x.points.cab_left.at_mm[0] = 0; refused(x, 'ride.seats', 'one side');
+  // What a line hauls runs none of its own, whichever of the two is written later.
+  const wagon = copy(load('content/kinds/vehicles/rail_wagon.json')), kinds = new Map([train, wagon, e].map(k => [k.kind, k]));
+  for (const k of kinds.values()) assert.deepEqual(F.haulErrors(k, kinds), [], k.kind);
+  x = copy(train); x.ride.line.hauls = [e.kind];
+  assert.deepEqual(F.haulErrors(x, kinds).map(r => [r.path, r.reason.includes(e.kind)]), [['ride.line.hauls', true]]);
+  x.ride.line.hauls = [x.kind]; assert.equal(F.haulErrors(x, kinds).length, 1, 'nor itself');
+  x = copy(wagon); x.ride = copy(e.ride);
+  assert.deepEqual(F.haulErrors(x, kinds).map(r => [r.path, r.reason.includes(train.kind)]), [['ride.line', true]]);
+  // A ride with stops of its own keeps its keys: a line's are refused there.
+  x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');
+});
+
 test('A2b: the sailboat is a vehicle on deep water, steered from its helm at the tiller (#7376), with dismount cases', () => {
   const e = load('content/kinds/vehicles/sailboat.json');
   assert.deepEqual(F.validateEntry(e), []);
@@ -79,4 +116,11 @@ test('the vehicle sections are meaning: they are in the hash; a look beside is n
   assert.notEqual(F.hashKinds([fast]).get(e.kind).hash, base.hash);
   const look = copy(e); look.looks = {model: 'look:bike'};
   assert.equal(F.hashKinds([look]).get(e.kind).hash, base.hash);
+});
+
+test('#4932: the page\'s library bicycle is drawn from the entry\'s own parts', () => {
+  const {looks} = load('content/kinds/vehicles/bicycle.json');
+  const def = JSON.parse(readFileSync(root + 'packages/world-compiler/src/core-kit/transport.json', 'utf8')).find(d => d.name === 'core-bicycle');
+  const {shapes, round} = shapeInMetres(looks.shape), again = 'run node packages/world-compiler/src/core-kit/authoring/build.mjs';
+  assert.deepEqual({shapes: def.make.args.shapes, round: def.make.args.round, palette: def.palette}, {shapes, round, palette: looks.shape.palette}, again);
 });

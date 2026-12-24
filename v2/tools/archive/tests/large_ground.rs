@@ -2,12 +2,13 @@
 //! place of its tiles, every file it names is stored, and they hold the ground to the millimetre as it stood; a ground
 //! that is not large, and a world from before, are told as they were.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use archive::{Archiver, fetch, rebuild_bundles, script, stored_bundles};
-use directoryd::directory::store::{Memory, Store};
+use archive::{Archiver, Base, bundle_body, fetch, rebuild_bundles, script, stored_bundles};
+use directoryd::directory::store::{Memory, Object, Store, When};
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Rest, State,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Header, Part, Refusal, Rest, State,
 };
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::events::ClosedKinds;
@@ -23,6 +24,9 @@ const CELLS: i64 = 16;
 const MINUTE: i64 = 60_000_000;
 
 type At = (i64, i64);
+
+#[path = "large_ground/thinned.rs"]
+mod thinned;
 
 fn int(n: i64) -> Value {
     match u64::try_from(n) {
@@ -297,6 +301,292 @@ fn a_saved_minute_names_a_large_ground_and_its_files_hold_it_as_it_stood() {
     let store = Memory::default();
     started(&store, &w, &parts);
     assert_eq!(store.list(PREFIX).expect("lists"), before);
+}
+
+/// Every ground that a bundle in `store` names, its tiles read out of the files it names; the kept days' indexes and
+/// older copies of an open minute too. A file named and not there fails.
+fn all_named(store: &Memory, land: Id) -> Vec<(String, BTreeMap<At, Value>)> {
+    let file = |hash: &[u8]| {
+        let key = format!("{PREFIX}history/f/{}", to_hex(hash));
+        let there = store.get(&key).expect("get");
+        there.expect("a file that a bundle names is there").bytes
+    };
+    let mut out = Vec::new();
+    for key in store.list(&format!("{PREFIX}bundles/")).expect("lists") {
+        if key.ends_with("/index") {
+            continue;
+        }
+        let stored = store.get(&key).expect("get").expect("listed").bytes;
+        let bytes = bundle_body(&stored).expect("inflates");
+        assert!(bytes.len() < 40_000, "{key}: {} bytes", bytes.len());
+        let mut named = Vec::new();
+        let v = decode(&bytes).expect("decodes").value;
+        grounds(&v, &mut named);
+        for field in named {
+            out.push((key.clone(), tiles(land, field, &file)));
+        }
+    }
+    out
+}
+
+/// A store that ends the process at a write or a removal, `left` of them on, and says each key it took.
+#[derive(Clone, Copy)]
+struct Ending<'a> {
+    store: &'a Memory,
+    left: &'a RefCell<usize>,
+    took: &'a RefCell<Vec<String>>,
+}
+
+impl Store for Ending<'_> {
+    fn get(&self, key: &str) -> Result<Option<Object>, Refusal> {
+        self.store.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
+        self.next(key)?;
+        // As `worldd` writes: a finished minute or a day's index that is there already is written over.
+        match (when, self.store.get(key)?) {
+            (When::Absent, Some(old)) => self.store.put(key, bytes, When::Is(&old.etag)),
+            _ => self.store.put(key, bytes, when),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
+        self.store.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> Result<(), Refusal> {
+        self.next(key)?;
+        self.store.delete(key)
+    }
+}
+
+impl Ending<'_> {
+    /// One more write, or the end.
+    fn next(&self, key: &str) -> Result<(), Refusal> {
+        let mut left = self.left.borrow_mut();
+        let Some(now) = left.checked_sub(1) else {
+            return Err(Refusal {
+                name: "ended",
+                detail: key.into(),
+            });
+        };
+        *left = now;
+        self.took.borrow_mut().push(key.into());
+        Ok(())
+    }
+}
+
+/// Ended between the files of a ground and the bundle that names them, or in the middle of the files, the store holds no
+/// bundle that names a file it does not have; and the next start leaves what a world never ended has.
+#[test]
+fn an_end_between_the_files_and_their_bundle_leaves_no_name_without_its_file() {
+    let mut w = World::new(true);
+    let (parts, rows) = history(&mut w);
+    let mut hill = by_place(&rows);
+    let was = hill.clone();
+    hill.insert((3, 3), tile((3, 3), 500));
+    let run = |store: &Memory, left: usize| -> (Result<(), Refusal>, Vec<String>) {
+        let (left, took) = (RefCell::new(left), RefCell::default());
+        let to = Ending {
+            store,
+            left: &left,
+            took: &took,
+        };
+        let all = || {
+            let mut a = Archiver::open(to, PREFIX, &w.header, w.root, w.place())?;
+            for (n, p) in parts.iter().enumerate() {
+                a.push(n as u64, p.clone())?;
+                a.publish_open()?;
+            }
+            a.flush()
+        };
+        let end = all();
+        (end, took.into_inner())
+    };
+    // The finished minutes and the files; copies of an open minute come and go.
+    let kept = |store: &Memory| {
+        let mut keys = store.list(PREFIX).expect("lists");
+        keys.retain(|k| !k.contains("/bundles/") || !k.contains('-'));
+        let read = |k: String| {
+            let bytes = store.get(&k).expect("get").expect("listed").bytes;
+            (k, bytes)
+        };
+        keys.into_iter().map(read).collect::<Vec<_>>()
+    };
+    let whole = Memory::default();
+    let (end, took) = run(&whole, usize::MAX);
+    end.expect("archives");
+    // Among the files, now and then, and wherever the archiver goes from them to something else or back.
+    let file = |n: usize| took[n].contains("/f/");
+    let turns: Vec<usize> = (1..took.len())
+        .filter(|n| file(*n) || file(*n - 1))
+        .filter(|n| file(*n) != file(*n - 1) || n % 20 == 0)
+        .collect();
+    let bundle_next = |n: &&usize| file(**n - 1) && took[**n].contains("/bundles/");
+    assert_eq!(turns.iter().filter(bundle_next).count(), 2, "{turns:?}");
+    for left in turns {
+        let store = Memory::default();
+        let end = run(&store, left).0.expect_err("ended");
+        assert_eq!(end.name, "ended");
+        let named = all_named(&store, w.land);
+        assert!(named.iter().all(|(_, now)| *now == was || *now == hill));
+        run(&store, usize::MAX).0.expect("archives");
+        all_named(&store, w.land);
+        assert!(kept(&store) == kept(&whole), "ended after {left} writes");
+    }
+}
+
+/// A fork of a world whose room is a ground of `rows`, its checkpoint in a folder of its own.
+struct Fork {
+    dir: std::path::PathBuf,
+    land: Id,
+    world: sim::checkpoint::fork::Forked,
+    base: Base,
+}
+
+impl Fork {
+    fn new(name: &str, rows: &[Value]) -> Fork {
+        use replica::ids::Version;
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut parent = script::World::new();
+        parent.header = parent.header.beginning(1).expect("a header");
+        let land = parent.room(3, 1);
+        let set = |field, to| Change::Set {
+            node: land,
+            field,
+            to,
+            by: None,
+        };
+        let lay = vec![
+            set(TILE_SIZE, Value::Uint(TILE as u64 * 1000)),
+            set(TILES, Value::Array(rows.to_vec())),
+        ];
+        let mut mapping = parent.entry(parent.header.zone, vec![]);
+        mapping.body = Body::Time(vec![replica::time::TimeEffect::Mapping(
+            replica::time::Mapping::new(0, 0, 1, 1).expect("a mapping"),
+        )]);
+        let lay = parent.entry(land, lay);
+        parent.commit(vec![mapping, lay]);
+        let version = Version {
+            lineage: parent.header.lineage,
+            zone: parent.header.zone,
+            epoch: parent.header.epoch,
+            sequence: parent.tree.next(),
+        };
+        let mut checkpoints =
+            sim::checkpoint::Checkpoints::open(&dir.join("parent"), 1, Default::default())
+                .expect("opens");
+        checkpoints
+            .take(&mut parent.tree, version, 0, b"parent-seed")
+            .expect("takes");
+        checkpoints.wait().expect("written");
+        let world = sim::checkpoint::fork::fork_with_kinds(
+            &dir.join("parent"),
+            &dir.join("child"),
+            sim::checkpoint::fork::Request {
+                through: parent.souls[0],
+                scope: Scope([0x59; 16]),
+                seed: b"child-seed".to_vec(),
+                real_us: 59_500_000,
+                build: replica::ids::Hash::of(replica::ids::Purpose::Fixture, b"large-ground")
+                    .to_bytes(),
+                every: 1,
+            },
+            &parent.header.kinds,
+        )
+        .expect("forks");
+        let at = dir.join("child/ckpt/ckpt-00000000000000000000");
+        let bytes = std::fs::read(at).expect("its checkpoint");
+        let base = Base::read(world.header.stored(), &bytes).expect("a base");
+        Fork {
+            dir,
+            land,
+            world,
+            base,
+        }
+    }
+
+    /// The part that makes `change` at `at`, which the fork has taken.
+    fn part(&mut self, at: i64, change: Change) -> Vec<u8> {
+        let e = Effect {
+            envelope: Envelope {
+                sequence: self.world.tree.next(),
+                at,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: self.land,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let bytes = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(self.world.header.hash().to_bytes())),
+            (2, Value::Array(vec![e.to_value()])),
+        ])))
+        .expect("bytes");
+        let read = Part::read(&bytes).expect("a part");
+        let tree = &mut self.world.tree;
+        tree.apply(&self.world.header, &read).expect("applies");
+        bytes
+    }
+
+    fn rows(&self, rows: Vec<Value>) -> Change {
+        Change::Rows {
+            node: self.land,
+            field: TILES,
+            rows,
+            len: None,
+        }
+    }
+}
+
+/// A fork's bundle holds the ground more than once. Each names it by its files, as it stood: before an edit in the fork,
+/// in the edit's minute both as it was and as it is then, and after it.
+#[test]
+fn a_forks_bundles_name_a_large_ground_wherever_they_hold_it() {
+    let rows = ground(8, 7);
+    let mut fork = Fork::new("large-ground-fork", &rows);
+    let (land, base) = (fork.land, fork.base.clone());
+    let mut hill = by_place(&rows);
+    let was = hill.clone();
+    hill.insert((3, 3), tile((3, 3), 500));
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).expect("opens");
+    a.push(0, fork.world.head.clone()).expect("archives");
+    let change = fork.rows(vec![tile((3, 3), 500)]);
+    let later = fork.part(2 * MINUTE, change);
+    a.push(1, later).expect("archives");
+    let still = Change::Set {
+        node: land,
+        field: 200,
+        to: Value::Uint(1),
+        by: None,
+    };
+    let last = fork.part(4 * MINUTE, still);
+    a.push(2, last).expect("archives");
+    a.flush().expect("flushes");
+
+    let mut seen = BTreeMap::<String, Vec<bool>>::new();
+    for (key, now) in all_named(&store, land) {
+        assert!(now == was || now == hill, "{key}: the ground as it stood");
+        seen.entry(key).or_default().push(now == hill);
+    }
+    let seen: Vec<Vec<bool>> = seen.into_values().collect();
+    assert!(seen.iter().all(|s| s.len() >= 2), "{seen:?}");
+    let [before, during, after] = seen.as_slice() else {
+        panic!("three minutes: {seen:?}")
+    };
+    assert!(!before.contains(&true), "{seen:?}");
+    assert!(during.contains(&false) && during.contains(&true));
+    assert!(!after.contains(&false), "{seen:?}");
+    let _ = std::fs::remove_dir_all(&fork.dir);
 }
 
 #[test]

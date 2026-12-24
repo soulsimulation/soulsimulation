@@ -395,7 +395,7 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
@@ -852,6 +852,14 @@ if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 # Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
 # `on`: a run of every leg has it above, with the faults it plants (facts-sim-1), and in the gate's V3-walk.
 if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
+# And two of worldd's facts tests on Eden's export (#10448), which a change of its template alone turns red: the commons pond
+# has its punt, and a medium body can use what a standard one can.
+eden_uses() {
+  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) &&
+    cargo test -p worldd --release --locked --test eden -- --ignored --exact the_commons_pond_has_its_punt uses_by_class |
+    tee /dev/stderr | grep "^test result: ok. 2 passed" >/dev/null
+}
+if [[ $leg == walk ]]; then step eden-uses eden_uses; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served

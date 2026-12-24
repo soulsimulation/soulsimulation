@@ -4002,6 +4002,9 @@ fn o20b_a1_served_words_outlive_sigkill_and_erased_stay_refused() {
 fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
     let d = scratch("o20s");
     let (dir, body, root, ground) = seeded(&d);
+    // The same world as it was made, for the end.
+    let anew = d.join("anew");
+    copy_tree(&dir, &anew);
     let socket = d.join("s");
     let w = serve(&dir, &socket);
     let said = w.line("worldd: backup: ");
@@ -4134,6 +4137,26 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         vec![line.as_bytes().to_vec(), after.as_bytes().to_vec()],
         "both sentences read on machine-b"
     );
+
+    // #9986: made anew under its name, the world finds the copy of the one before it, and takes no words from it.
+    let before = etag(&text_key);
+    let w = serve_env(
+        &anew,
+        &socket,
+        &[],
+        &[
+            ("SOULS_BACKUP_URL", &url),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ],
+    );
+    wait("the new world's own copy", &|| etag(&text_key) != before);
+    w.kill();
+    let words = std::fs::read(anew.join("log.text/text")).unwrap();
+    for said in [line, after] {
+        let there = words.windows(said.len()).any(|w| w == said.as_bytes());
+        assert!(!there, "{said}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -4244,6 +4267,8 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
     // A restart claims anew, and ships.
     let last = facts();
     change(&copy, 4);
+    // What is said in it from now on is of this start: `current` only once its own first pass has ended.
+    std::fs::remove_file(copy.join("health.json")).unwrap();
     let b = start(&copy, "b", "machine-b");
     println!("{}", b.line("shipping: epoch 3 "));
     wait("the change in the bucket", &|| facts() != last);
@@ -5020,6 +5045,23 @@ fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
     live.kill();
     let r = rehearsed(&dir, &d.join("r"), 200);
     assert!(r.served_kept, "{r:?}");
+    // #10234: a release's new kind is offered to it too: what it keeps for that pin defines it, as at its start.
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let new = r#"{"format": "souls-entry/1", "kind": "eden:trial_box", "owner": "thing",
+        "geometry": {"bounds_mm": [300, 300, 300]}}"#;
+    std::fs::write(release.join("trial_box.json"), new).unwrap();
+    let mut plan = worldd();
+    plan.args(["entries", "plan", "--dir"]).arg(&dir);
+    let out = plan.arg("--kinds").arg(&release).output();
+    let out = out.expect("the plan");
+    let said = String::from_utf8_lossy(&out.stdout);
+    println!("{said}");
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(": add eden:trial_box ") && !said.contains("refused: "),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 

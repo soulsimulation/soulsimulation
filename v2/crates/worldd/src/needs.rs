@@ -1184,21 +1184,11 @@ fn decide(
     if name == "field_differs"
         && node == body
         && i.and_then(|i| needs.get(i)).is_some_and(own_posture)
-        && let Some(slots) = bodies.map(|b| &b.slots)
-        && let Some(thing) = slots.held_by(body)
+        && let Some(detail) = bodies.and_then(|b| legs_held(&b.slots, body, now))
     {
-        let held = match slots.stance(body) {
-            Some(sim::controller::Stance::Lie) => "lying",
-            Some(sim::controller::Stance::Stand) => "standing",
-            _ => "sitting",
-        };
         return Err(Told::from(Refusal {
             name: "resource-held",
-            detail: format!(
-                "{} is held {held} by {} ({detail}); try again once that ends: a rise ends it",
-                replica::world_model::show(body),
-                replica::world_model::show(thing)
-            ),
+            detail,
         }));
     }
     if let Some(r) = left_by_the_crew(name, body, sim::slots::hands::on_load(tree, body)) {
@@ -1208,6 +1198,26 @@ fn decide(
         refusal: Refusal { name, detail },
         place: None,
         next: next.map(Box::new),
+    })
+}
+
+/// What a Soul is told whose own place holds the legs its act needs (`resource-held`, #8122): the thing it sits, lies or
+/// stands in, and the rise that frees them, said the same whichever act asked (#10315); where a rise does not free them
+/// now, what does ([`sim::slots::Slots::rise_waits`]). None for a body in no place.
+pub(crate) fn legs_held(slots: &sim::slots::Slots, body: Id, now: Micros) -> Option<String> {
+    let thing = slots.held_by(body)?;
+    let how = match slots.stance(body) {
+        Some(sim::controller::Stance::Lie) => "lying",
+        Some(sim::controller::Stance::Stand) => "standing",
+        _ => "sitting",
+    };
+    let held = format!(
+        "you are {how} in {}, which holds your legs",
+        replica::world_model::show(thing)
+    );
+    Some(match slots.rise_waits(body, now) {
+        Some(why) => format!("{held}; {why}"),
+        None => format!("{held}; next: rise, then ask again"),
     })
 }
 

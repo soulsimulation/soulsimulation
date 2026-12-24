@@ -7,6 +7,7 @@ import {nativeId as key,carryFields} from './source/carry-fields.ts';
 import {fieldsOf} from './source/kinds-state.ts';
 import {defaultFamilyOf} from './source/family-record.ts';
 import {skyFields} from './source/sky-record.ts';
+import {shapeFields} from './source/shape-fields.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
 import {gestureEvent,type Gestures} from './source/move-record.ts';
 import {courseOf} from './course-samples.ts';
@@ -15,7 +16,6 @@ import {roamOf} from './source/moving.ts';
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 type IdValue = [Uint8Array, number];
-const rows = (v: unknown) => (v as unknown[][] | undefined)?.map((r) => r.map(num));
 const text = new TextDecoder();
 
 export function nodeRec(v: Map<number, unknown>): NodeRec {
@@ -38,8 +38,7 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   if(f.get(19) instanceof Uint8Array)try{rec.params=JSON.parse(text.decode(f.get(19) as Uint8Array));}catch{ /* retained canonical defaults */ }
   if(Array.isArray(f.get(102)))rec.defBodies=(f.get(102) as unknown[][]).flatMap(r=>r[0] instanceof Uint8Array&&r[1] instanceof Uint8Array?[[text.decode(r[0]),text.decode(r[1])] as [string,string]]:[]);
   if (f.get(1) instanceof Uint8Array) rec.origin = text.decode(f.get(1) as Uint8Array);
-  if (Array.isArray(f.get(11))) rec.outline = rows(f.get(11)); // where its entry's places are, as in the live reader
-  if (f.has(13)) rec.slots = rows(f.get(13));
+  shapeFields(rec, f); // as in the live reader
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it

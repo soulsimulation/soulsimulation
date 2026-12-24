@@ -71,6 +71,11 @@
 //!   body may stand, as the world chooses it (`Host::stand_near`, N9's spot tables); with none, the walk to the point
 //!   itself ends `souls:no-way`.
 //!
+//! - **Somebody at rest on the point.** A form's own walk right before a move, to a point another body rests on, ends on
+//!   the nearest free place on the same side that move reaches from (the world's, `sim::spots::past_taken`), or is
+//!   refused `place.none-free` by who stands there. One whose point somebody came to rest on while it walked, and that
+//!   ended out of the move's reach, is planned so once more ([`Host::kept_off`]).
+//!
 //! - **Seats and indoors** (C17, #3453). A `sit` step (or a `lie`, or a `sit` into a slot whose posture is `lie`)
 //!   asks the world to take the node's seat by B2's sit or lie move ([`Next::Sit`]), the gateway's own path; its
 //!   contact is the effect's instant, and the form's `reparent` of the actor into that slot is the step's hand-off.
@@ -2479,6 +2484,9 @@ pub enum Woke {
     Moved(Name),
     /// The move the runner asked for reached its contact instant (B2: the end of its first phase).
     Contact,
+    /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
+    /// ([`Runner::place_walk`]).
+    Crowded,
     /// The Soul leaves the run.
     Leave,
 }
@@ -2539,6 +2547,12 @@ pub struct Runner {
     /// The approach walk in progress crossed a link (into a building, #3688): when it ends, the body approaches the
     /// point again from the floor it came onto.
     again: bool,
+    /// The stand point the walk in progress goes to and the node it is in, when a move follows a form's own walk: one
+    /// ended off it, out of that move's reach, by a body that came to rest on it meanwhile is planned once more, past
+    /// that body ([`Host::kept_off`]).
+    goal: Option<(Id, Vec3)>,
+    /// That second plan was asked for: there is no third.
+    past: bool,
     /// When the step in progress began, µs: a repeated move ([`Step::Move`]'s `repeat`) goes on until its length
     /// has passed since then.
     since: Micros,
@@ -2690,6 +2704,8 @@ impl Runner {
             effected: false,
             leaving: false,
             again: false,
+            goal: None,
+            past: false,
             since: 0,
             again_move: false,
             recorded: 0,
@@ -2794,6 +2810,18 @@ impl Runner {
     pub fn last_walk(&self) -> bool {
         !self.again
             && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
+    }
+
+    /// The walk to the place the run takes (#10315): the step in progress, or the one just ended before the step in
+    /// progress, which takes the place. None anywhere else in the run, and once the Soul leaves.
+    pub fn place_walk(&self) -> Option<usize> {
+        let walk = match self.step()? {
+            Step::WalkTo { .. } => self.at,
+            _ => self.at.checked_sub(1)?,
+        };
+        let steps = (self.steps.get(walk), self.steps.get(walk + 1));
+        (!self.leaving && matches!(steps, (Some(Step::WalkTo { .. }), Some(Step::Sit { .. }))))
+            .then_some(walk)
     }
 
     /// The steps still to come, the one in progress first; none once the run has ended.
@@ -2973,6 +3001,12 @@ impl Runner {
                 let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
+                if !approach && !self.past {
+                    let next = self.steps.get(self.at + 1);
+                    self.goal = stands_in
+                        .filter(|_| matches!(next, Some(Step::Move { .. })))
+                        .map(|p| (p, to));
+                }
                 if self.timer.is_none() {
                     self.timer =
                         Some(host.set_timer(self.limits.walk, name("souls:form-deadline")));
@@ -3200,7 +3234,7 @@ impl Runner {
 
     fn advance(&mut self, host: &mut dyn Host) -> Next {
         self.at += 1;
-        self.again = false;
+        (self.again, self.goal, self.past) = (false, None, false);
         self.arm = ArmPlan::Here;
         self.begin(host)
     }
@@ -3264,6 +3298,18 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
+            (Woke::Crowded, _) => {
+                let Some(walk) = self.place_walk() else {
+                    return Next::Sleep;
+                };
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.at = walk;
+                (self.again, self.arm, self.planning) = (false, ArmPlan::Here, true);
+                Next::Planning
+            }
             // The places for what the run makes were not given in time (#6520).
             (Woke::Timer(id), None) if self.timer == Some(id) => {
                 self.timer = None;
@@ -3279,7 +3325,13 @@ impl Runner {
             (Woke::Walked(p), Some(Step::WalkTo { .. })) => match p {
                 // In through a link: the approach again, from the floor the body came onto (#3688).
                 Progress::Done if self.again => self.begin(host),
-                Progress::Done => self.advance(host),
+                Progress::Done => match self.goal.take() {
+                    Some((node, at)) if host.kept_off(self.at, node, at) => {
+                        self.past = true;
+                        self.begin(host)
+                    }
+                    _ => self.advance(host),
+                },
                 Progress::Failed(n) => self.end(host, n),
                 Progress::Going => Next::Sleep,
             },

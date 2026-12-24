@@ -5,10 +5,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
-import { WorldModel, coreLibrary } from '@souls/world-compiler';
+import { WorldModel, applyBatch, coreLibrary } from '@souls/world-compiler';
 import { REAL_WITHIN_M, type FarGround } from './FarGround.ts';
 import { BLOCK_M } from './ground-size.ts';
 import { NO_GROUND, type Sheet, type Tile } from './v2-engine/source/far-ground.ts';
+import type { Ground } from '@souls/ground';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 import { SheetGround } from './v2-engine/source/sheet-ground.ts';
 
@@ -58,8 +59,8 @@ test('`?stream=0` draws a large ground whole, to compare with', async () => {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
 });
 
-test('a ground that comes in pieces: real only where its tiles are here, simple meanwhile, and what is left behind is given back', async () => {
-  const { layer, self, frame } = await layerOf(1500); const land = self as unknown as { land: SheetGround | null; landFrom(l: SheetGround | null): void };
+/** A 3 km world's ground as it comes in pieces: flat sheets, and squares given by hand. */
+function pieces() {
   // flat sheets over 3 km, with a hill 300 m east that a 32 m step misses
   const sheets = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, z]): Sheet & { changed: [number, number][] } => {
     const n = 65 * 65, heights = new Int32Array(n), squares = []; for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) if (Math.abs(x * 2048 + i * 32) > 1536 || Math.abs(z * 2048 + j * 32) > 1536) heights[j * 65 + i] = NO_GROUND;
@@ -68,13 +69,41 @@ test('a ground that comes in pieces: real only where its tiles are here, simple 
   });
   const ground = new SheetGround(); let asked: [number, number][] = []; ground.ask = (l) => { asked = l; }; ground.receive({ t: 'sheets', ground: 'g', sheets, gone: [] });
   const give = (x: number, z: number, mm = 0) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k) => [x * 4 + k % 4, z * 4 + (k >> 2), new Uint8Array(new Int32Array(65 * 65).fill(mm).buffer), new Uint8Array(0)] as Tile) });
+  return { ground, give, asked: () => asked };
+}
+
+test('a ground that comes in pieces: real only where its tiles are here, simple meanwhile, and what is left behind is given back', async () => {
+  const { layer, self, frame } = await layerOf(1500); const land = self as unknown as { land: SheetGround | null; landFrom(l: SheetGround | null): void };
+  const { ground, give, asked: wanted } = pieces();
   fixTerrain(self.model.terrain, ground); land.landFrom(ground); (self as unknown as { dropFar(): void }).dropFar(); self.rebuildTerrain(); const far = self.far!;
-  assert.equal(self.sectors.size, 0, 'no square is drawn from tiles that are not here'); for (let i = 0; i < 5; i++) frame(0, 10, 0); assert.equal(self.sectors.size, 0); assert.ok(asked.length >= 9 && asked.length < 60, `${asked.length} asked for`);
-  for (const [x, z] of asked) give(x, z); for (let i = 0; i < 400; i++) frame(0, 10, 0); const near = self.sectors.size; assert.ok(near >= 9); assert.ok(self.sectors.has('0,0') && far.isHidden('0,0') && !far.isHidden('5,5'));
+  assert.equal(self.sectors.size, 0, 'no square is drawn from tiles that are not here'); for (let i = 0; i < 5; i++) frame(0, 10, 0); assert.equal(self.sectors.size, 0); assert.ok(wanted().length >= 9 && wanted().length < 60, `${wanted().length} asked for`);
+  for (const [x, z] of wanted()) give(x, z); for (let i = 0; i < 400; i++) frame(0, 10, 0); const near = self.sectors.size; assert.ok(near >= 9); assert.ok(self.sectors.has('0,0') && far.isHidden('0,0') && !far.isHidden('5,5'));
   assert.equal(layer.groundChanges.count, 0, 'full ground that comes is no edit'); give(0, 0, 2000); frame(0, 10, 0); assert.equal(layer.groundChanges.count, 1); assert.deepEqual(layer.groundChangedSince(0), self.model.ground().extent); const y = self.sectors.get('0,0')!.geometry.attributes.position; let high = -Infinity; for (let i = 0; i < y.count; i++) high = Math.max(high, y.getY(i)); assert.equal(high, 2, 'an edited square is drawn anew'); assert.equal(self.sectors.size, near);
+  // a square that is edited while it is half made: made anew, not finished from the old ground and the new
+  const work = () => (self as unknown as { groundWork: { key: string; mesh: unknown } | null }).groundWork, clock = performance.now; let now = clock.call(performance), half = '';
+  performance.now = () => (now += 1.5); try { for (let x = 0; x <= 600 && !half; x += 4) { for (const [i, j] of wanted()) if (!ground.held(`${i},${j}`)) give(i, j); frame(x, 10, 0); const w = work(); if (w && !w.mesh) half = w.key; } } finally { performance.now = clock; }
+  assert.ok(half, 'one was half made'); const [hx, hz] = half.split(',').map(Number); give(hx, hz, 3000); for (let i = 0; i < 400; i++) frame(hx * 256 + 128, 10, hz * 256 + 128);
+  const made = self.sectors.get(half)!, top = made.geometry.attributes.position, sizes = new Set<number>(); for (let i = 0; i < top.count; i++) if (top.getY(i) > -0.5) sizes.add(top.getY(i)); assert.deepEqual([...sizes], [3], 'one ground');
   for (let x = 0; x <= 1200; x += 8) frame(x, 10, 0); assert.ok(!ground.held('-1,0') && ground.size < 60, `${ground.size} squares held`); assert.ok([...self.sectors.keys()].every((k) => ground.held(k)));
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture?stream=0'); self.rebuildTerrain(); assert.ok(self.far && self.sectors.size < 60, 'there are no other full tiles to draw the whole from');
   layer.dispose(); assert.equal(land.land, null); assert.equal(ground.on, null);
+});
+
+test('a field of plants that is laid again on new ground is never empty: the old one stands until the worker has answered', async () => {
+  const asks: { id: number }[] = []; let worker: { onmessage: (e: { data: unknown }) => void } | null = null; const had = (globalThis as { Worker?: unknown }).Worker;
+  (globalThis as { Worker?: unknown }).Worker = class { onmessage = () => {}; constructor() { worker = this as never; } postMessage(m: { id: number }) { asks.push(m); } terminate() {} };
+  try {
+    const { layer, self, frame } = await layerOf(300); await import('./gen-mesh/desert.mesh.ts'); layer.freezeSettled = true;
+    const l = self as unknown as { draw(e: unknown, ease: boolean, force?: boolean): void; undraw(id: string): void; thingsGroup: THREE.Group };
+    const r = applyBatch(self.model, { ops: [{ op: 'place', def: 'core/desert-scrub@1', name: 'scrub', shape: { area: [[-60, -60], [60, -60], [60, 60], [-60, 60]] } }] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true);
+    const e = self.model.get('scrub')!, answer = async () => { worker!.onmessage({ data: { id: asks.at(-1)!.id, pts: null } }); await new Promise((ok) => setTimeout(ok)); };
+    const plants = () => { let n = 0; const m = new THREE.Matrix4(); layer.group.traverseVisible((o) => { const im = o as THREE.InstancedMesh; if (im.isInstancedMesh) for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); if (m.elements[5]) n++; } }); return n; };
+    let x = 0; const frames = (n: number) => { for (let i = 0; i < n; i++) frame(x += 0.1, 10, 0); };
+    l.draw(e, false); frames(2); assert.equal(plants(), 0, 'the first time there is nothing to keep'); await answer(); frames(5); const all = plants(); assert.ok(all > 20, `${all} plants`);
+    l.draw(e, false, true); for (let i = 0; i < 5; i++) { frames(1); assert.equal(plants(), all, `frame ${i} after the ground came`); }
+    l.draw(e, false, true); frames(1); assert.equal(plants(), all, 'and again, before the worker has answered'); await answer(); for (let i = 0; i < 4; i++) { assert.equal(plants(), all, 'the new one instead, not both'); frames(1); }
+    assert.equal(l.thingsGroup.children.length, 1); l.draw(e, false, true); l.undraw(e.id); frames(120); assert.equal(plants(), 0, 'gone from the world: none stays'); assert.equal(l.thingsGroup.children.length, 0); layer.dispose();
+  } finally { (globalThis as { Worker?: unknown }).Worker = had; }
 });
 
 test('a worker that never answers: a square waits a few seconds for its finer colours, then comes with those it has', async () => {
@@ -87,4 +116,33 @@ test('a worker that never answers: a square waits a few seconds for its finer co
     for (let k = 0; k < 60 && !self.sectors.has('4,0'); k++) { ahead += 4100; for (let i = 0; i < 100; i++) frame(1200, 10, 0); }
     assert.ok(self.sectors.has('4,0') && self.far!.isHidden('4,0'), `the ground under the camera is real (${start} at the start)`); layer.dispose();
   } finally { host.Worker = was; performance.now = clock; }
+});
+
+test('the horizon is built again only for the ground it is made from: the far land for the world\'s edge, the mountains for none', async () => {
+  const { MARS_FAR_LAND, MARS_PANORAMA } = await import('../../../tools/god-skill/e2e/marsland-far-data.mjs'); await import('./gen-mesh/scenery.mesh.ts');
+  const { createHash } = await import('node:crypto'), { meshFor } = await import('./gen-mesh/registry.ts');
+  type L = { draw(e: unknown, ease: boolean, force?: boolean): void; build(e: unknown, def: unknown): THREE.Object3D; drawn: Map<string, { obj: THREE.Object3D }>; land: SheetGround | null; landFrom(l: SheetGround): void; dropFar(): void };
+  const numbers = (o: THREE.Object3D) => { const out: string[] = []; o.traverse((c) => { const g = (c as THREE.Mesh).geometry; if (g) for (const [k, a] of Object.entries({ ...g.attributes, index: g.index })) if (a) { const n = (a as THREE.BufferAttribute).array; out.push(`${k} ${n.length} ${createHash('sha256').update(new Uint8Array(n.buffer, n.byteOffset, n.byteLength)).digest('hex')}`); } }); return out.join('\n'); };
+  const place = (self: Inner) => {
+    const l = self as unknown as L, done = { far: 0, mountains: 0 }, had: (() => void)[] = [];
+    const r = applyBatch(self.model, { ops: [{ op: 'place', def: 'core/far-land@1', name: 'far', p: [0, 0], params: MARS_FAR_LAND }, { op: 'place', def: 'core/panorama@1', name: 'mountains', p: [0, 0], params: MARS_PANORAMA }] } as never, 'god', 1) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true);
+    for (const name of ['far', 'mountains'] as const) { const b = meshFor(self.model.resolvedDef(self.model.get(name)!.def)!)!, was = b.build; b.build = (c) => { done[name]++; return was(c); }; had.push(() => { b.build = was; }); l.draw(self.model.get(name)!, false); }
+    // the picture that stands is the one that would be built now, number for number
+    const same = (what: string) => { const n = { ...done }; for (const name of ['far', 'mountains']) { const e = self.model.get(name)!, now = numbers(l.build(e, self.model.resolvedDef(e.def)!)); assert.ok(now.length > 200); assert.ok(now === numbers(l.drawn.get(e.id)!.obj), `${name}: ${what}`); } Object.assign(done, n); };
+    return { l, done, same, end: () => had.forEach((f) => f()) };
+  };
+  { // a small world: a hill in the middle, one at the edge, and a world that grows
+    const { layer, self } = await layerOf(600), { done, same, end } = place(self);
+    const change = (next: Partial<Ground>, tiles: string[]) => { self.model.terrain = self.model.terrain.retile({ ...self.model.ground(), ...next }, tiles); self.rebuildTerrain(new Set(tiles)); };
+    const hill = (x: number, z: number) => { change({ landforms: [...self.model.ground().landforms, { id: `h${x}`, kind: 'bump', c: [x, z], r: 20, h: 6, peak: 1 } as never] }, [`${Math.floor(x / 64)},${Math.floor(z / 64)}`]); assert.ok(self.model.terrain.sample(x, z) > 5); };
+    assert.deepEqual(done, { far: 1, mountains: 1 }); hill(96, 32); assert.deepEqual(done, { far: 1, mountains: 1 }, 'the middle'); same('after a hill in the middle');
+    hill(608, 224); assert.deepEqual(done, { far: 2, mountains: 1 }, 'the edge'); same('after a hill at the edge');
+    change({ extent: [-600, -600, 856, 600] }, []); assert.deepEqual(done, { far: 3, mountains: 2 }, 'another land'); same('after the world has grown'); end(); layer.dispose();
+  }
+  { // a large world: a square of full ground that lands in the middle
+    const { layer, self, frame } = await layerOf(1500), { ground, give, asked } = pieces(), { l, done, same, end } = place(self);
+    fixTerrain(self.model.terrain, ground); l.landFrom(ground); l.dropFar(); self.rebuildTerrain(); for (let i = 0; i < 5; i++) frame(300, 10, 0); const before = { ...done };
+    assert.ok(asked().some(([x, z]) => x === 1 && z === 0) && ground.rough('1,0'), 'a square that differs from its simple form'); for (const [x, z] of asked()) give(x, z); for (let i = 0; i < 400; i++) frame(300, 10, 0);
+    assert.ok(self.sectors.has('1,0')); assert.deepEqual(done, before, 'not for a square that lands'); same('after a square has landed'); end(); layer.dispose();
+  }
 });

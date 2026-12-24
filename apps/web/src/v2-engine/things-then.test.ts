@@ -1,0 +1,115 @@
+// Looking back, the world's things as they were (things-then.ts): what differs, its pictures, and when they show.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { WorldModel } from '@souls/world-compiler';
+import { entityId } from './creator-kinds.ts';
+import { groundTime } from './ground-time.ts';
+import { nodeRec } from './history-nodes.ts';
+import type { NodeRec } from './source/source.ts';
+import { changesIn, picturesOf, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
+
+const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+const node = (id: string, kind: string, pos: number[] = [0, 0, 0], extra = {}) => ({ id, kind, parent: 'root', pos: pos.map((v) => v * 1e6), rot: [Q, 0, 0, 0], slot: null, ...extra }) as unknown as NodeRec;
+const root = node('root', 'souls:world', [0, 0, 0], { parent: null });
+const world = (...nodes: NodeRec[]) => new Map([root, ...nodes].map((n) => [n.id, n]));
+const all = <T>(g: Generator<void, T>): T => { for (;;) { const r = g.next(); if (r.done) return r.value; } };
+const said = (then: Map<string, NodeRec>, now: Map<string, NodeRec>) => Object.fromEntries([...all(thingsThen(then, now))].map(([id, t]) => [id, [t.pose?.p.map((v) => +v.toFixed(3)) ?? null, t.same]]));
+
+test('what was placed, taken away or moved since differs; what stands where it stood does not', () => {
+  const then = world(node('a.1', 'x:bench', [1, 0, 1]), node('a.2', 'x:tree', [2, 0, 2]), node('a.3', 'x:bench', [3, 0, 3]), node('a.4', 'x:bench', [4, 0, 4], { origin: 'e_abcd1234' }));
+  const now = world(node('a.1', 'x:bench', [9, 0, 1]), node('a.3', 'x:bench', [3, 0, 3]), node('a.4', 'x:bench', [4, 0, 9], { origin: 'e_abcd1234' }), node('a.5', 'x:house', [5, 0, 5]));
+  assert.deepEqual(said(then, now), { [entityId('a.1')]: [[1, 0, 1], true], [entityId('a.2')]: [[2, 0, 2], false], e_abcd1234: [[4, 0, 4], true], [entityId('a.5')]: [null, false] });
+});
+
+test('what stands on a moved thing moved with it; frames, bodies, things on a course and what is in a hand both times are not told', () => {
+  const on = (z: number) => [node('t', 'x:table', [0, 0, z]), node('cup', 'x:cup', [0, 1, 0], { parent: 't' }), node('room', 'x:room', [0, 0, z]), node('b', 'x:body', [0, 0, z], { soul: 's' }), node('held', 'x:cup', [0, 0, z], { parent: 'b' }), node('boat', 'x:boat', [0, 0, z], { course: new Uint8Array(1) })];
+  assert.deepEqual(said(world(...on(1)), world(...on(2))), { [entityId('t')]: [[0, 0, 1], true], [entityId('cup')]: [[0, 1, 1], true] });
+  // set down since: it was in a hand then, so today's is hidden
+  assert.deepEqual(said(world(node('b', 'x:body', [0, 0, 0], { soul: 's' }), node('c', 'x:cup', [0, 0, 0], { parent: 'b' })), world(node('b', 'x:body', [0, 0, 0], { soul: 's' }), node('c', 'x:cup', [4, 0, 0])))[entityId('c')], [null, true]);
+});
+
+test('a thing the world itself moves is drawn where it goes, not here; one that stood then or stands today is told', () => {
+  const at = (x: number, roam = {}) => world(node('c', 'x:cart', [x, 0, 0], roam)), goes = { roam: { walk: new Uint8Array(1) } };
+  assert.deepEqual(said(at(1, goes), at(2, goes)), {});
+  // it stands today, and went about then: today's picture is hidden; the other way about it shows where it stood
+  assert.deepEqual(said(at(1, goes), at(2))[entityId('c')], [null, true]);
+  assert.deepEqual(said(at(1), at(2, goes))[entityId('c')], [[1, 0, 0], true]);
+});
+
+const KIT = { format: 'souls-entry/1', kind: 'x:bath', owner: 'thing', geometry: { bounds_mm: [600, 900, 600], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 80, h: 800, tint: 'stone' }], palette: { stone: '#9a9488' } } };
+test('a thing that is gone today is drawn by its kind, a thing of the world\'s own as its first scene has it', () => {
+  const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), then = world(node('a.1', 'x:bath@aa', [2, 0, -1]), node('a.2', 'eden:bench', [3, 0, 0], { origin: 'e_abcd1234' })), now = world(kind);
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), p = picturesOf(new Set(['a.1', 'a.2']), then, now, model as never);
+  const made = p.get(entityId('a.1'))!, own = p.get('e_abcd1234')!;
+  assert.deepEqual([made.e.p, made.defs.length, made.defs[0].ref === made.e.def], [[2, 0, -1], 1, true]);
+  assert.deepEqual([own.e.p, own.defs[0].ref === own.e.def], [[3, 0, 0], true]);
+});
+
+/** A window with the bath there until 5 s, when it was moved; today it is gone and a house stands. */
+function page() {
+  const bath = node('a.1', 'x:bath@aa', [1, 0, 0]), after = node('a.1', 'x:bath@aa', [7, 0, 0]);
+  const now = world(node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), node('a.9', 'x:house', [5, 0, 5]));
+  const from = { changes: [5e6], parts: { recorded: { *nodesAt(us: number) { yield root; yield us < 5e6 ? bath : after; }, hasSamples: () => false } } } as unknown as PastWindow;
+  const made: { gone: number }[] = [], today = new Set([entityId('a.9')]);
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), host: ThenHost = { worldNow: () => model as never, draws: (id) => today.has(id), near: () => true,
+    pictureThen: (_: Picture) => { const m = { gone: 0 }; made.push(m); return { object: { userData: {} } as never, dispose: () => { m.gone++; } }; } };
+  return { past: new ThingsPast(() => now), from, host, made, now, today };
+}
+const BATH = `${entityId('a.1')}@then`, HOUSE = entityId('a.9');
+
+test('today\'s house goes in the frame the old bath comes, not before its picture is made; the pictures go with the past', () => {
+  const { past, from, host, made } = page(); let ms = 0;
+  const slow = () => (ms += 10); // each look at the clock is past the frame's share
+  assert.deepEqual(past.at(1e6, host, from, {}, {}, slow), {}, 'nothing changes while a picture is missing');
+  ms = 0; const out = past.at(1e6, host, from, {}, {}, () => 0);
+  assert.deepEqual([out[HOUSE].pose, out[BATH].pose!.p, made.length], [null, [1, 0, 0], 1]);
+  // to and fro over its move: the one picture, stood elsewhere
+  assert.deepEqual([past.at(6e6, host, from, {}, {}, () => 0)[BATH].pose!.p, past.at(2e6, host, from, {}, {}, () => 0)[BATH].pose!.p, made.length], [[7, 0, 0], [1, 0, 0], 1]);
+  assert.equal(past.at(3e6, host, null)[BATH].made !== undefined, true, 'while the next window is read, what is drawn stays');
+  assert.deepEqual([past.at(null, host, null), made[0].gone], [{}, 1]);
+});
+
+test('a large world is worked out over frames, once; a jump to another window begins again', () => {
+  const { host } = page(), many = world(...Array.from({ length: 9000 }, (_, i) => node(`m.${i}`, 'x:bench', [i, 0, 0]))), now = new Map([...many, ['m.x', node('m.x', 'x:house', [1, 0, 1])]]);
+  let ms = 0, frames = 0, read = 0;
+  const from = { changes: [], parts: { recorded: { *nodesAt() { for (const n of many.values()) { read++; yield n; } }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => now), clock = () => (ms += 1);
+  while (!past.at(1, host, from, {}, {}, clock)[entityId('m.x')] && frames < 200) frames++;
+  assert.ok(frames > 5 && frames < 60, `${frames} frames`);
+  assert.equal(read, 9001, 'read once');
+  // half way through one, the slider goes to another window: that one is shown, of the first no more is read
+  const again = new ThingsPast(() => now), other = page().from; read = 0;
+  again.at(1, host, from, {}, {}, clock); const had = read; for (let i = 0; i < 200; i++) again.at(1e6, host, other, {}, {}, clock);
+  assert.deepEqual([read, had < 9001, again.at(1e6, host, other, {}, {}, clock)[entityId('m.5')]?.pose], [had, true, null], 'none of the benches stood at the moment asked for last');
+});
+
+test('what a hand\'s record says of a thing stands over this; a load is where its hands have it; far things are not made', () => {
+  const { past, from, host, made } = page(), id = entityId('a.1');
+  const held = { [id]: { pose: null } };
+  assert.deepEqual(Object.keys(past.at(1e6, host, from, held, {}, () => 0)).sort(), [HOUSE, id].sort());
+  assert.deepEqual(past.at(1e6, host, from, {}, { [id]: { p: [3, 1, 3], q: [1, 0, 0, 0] } }, () => 0)[BATH].pose!.p, [3, 1, 3]);
+  const far = page(); (far.host as { near: unknown }).near = () => false;
+  assert.deepEqual([far.past.at(1e6, far.host, far.from, {}, {}, () => 0)[BATH], far.made.length, made.length], [undefined, 0, 1]);
+});
+
+test('a bundle\'s changes are those of things, not of bodies', () => {
+  const t = (at: number, nodes: NodeRec[], removed: string[] = []) => ({ at, nodes, removed, samples: [] });
+  assert.deepEqual(changesIn({ timeline: { from: 0, transitions: [t(1, [node('b', 'x:body', [0, 0, 0], { soul: 's' })]), t(2, [node('c', 'x:cup')]), t(3, [], ['c'])] } } as never), [2, 3]);
+});
+
+/** A record as either reader has it from the wire: a road of the world's own, laid along a line, 3 m wide, and at a scale. */
+const raw = (fields: [number, unknown][]) => new Map<number, unknown>([[1, [new Uint8Array(16), 9]], [2, 'eden:road@1'], [3, [new Uint8Array(16), 1]], [6, new Map<number, unknown>([[1, new TextEncoder().encode('e_road0001')], ...fields])]]);
+test('a road that was not touched is the same thing then: the history reads a record\'s shape as the stream does', () => {
+  const line: [number, unknown][] = [[16, [[0, 0], [9_000, 0]]], [17, 3_000], [23, 1_500_000]], a = nodeRec(raw(line)), wider = nodeRec(raw([line[0], [17, 5_000], line[2]]));
+  assert.deepEqual([a.line, a.lineWidth, a.scale], [[[0, 0], [9_000, 0]], 3_000, 1_500_000]);
+  const up = node(a.parent!, 'eden:ground', [0, 0, 0], { parent: 'root' });
+  assert.deepEqual(said(world(up, a), world(up, { ...a })), {}); assert.deepEqual(said(world(up, a), world(up, wider)).e_road0001?.[1], false);
+});
+
+test('the waters are those of then: a pond dug since is not there, one raised since stands at its old level, and in the present they are today\'s', () => {
+  const ring = [[0, 0], [8_000, 0], [8_000, 8_000]], ground = node('g', 'eden:ground'), pond = (id: string, waterLevel: number) => node(id, 'eden:place', [0, 0, 0], { parent: 'g', outline: ring, waterLevel }), line = { parent: 'g', line: [[0, 0], [9_000, 0]], lineWidth: 3_000, waterLevel: 0 };
+  const river = [node('r', 'eden:river', [0, 0, 0], { origin: 'e_river1', ...line }), node('rw', 'eden:place', [0, 0, 0], { origin: 'e_river1.water', ...line })];
+  const { host } = page(), then = [root, ground, pond('p1', -300), ...river], now = world(ground, pond('p1', 200), pond('p2', 0));
+  const from = { changes: [], parts: { recorded: { *nodesAt() { yield* then; }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => now);
+  past.at(1, host, from, {}, {}, () => 0); assert.deepEqual(groundTime.watersThen?.map((w) => [w.id, w.level]), [[entityId('p1'), -.3]], 'the river draws its own');
+  past.at(null, host, null); assert.equal(groundTime.watersThen, null);
+});

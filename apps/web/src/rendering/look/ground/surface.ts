@@ -11,7 +11,7 @@ export const groundUniforms = {
   uGroundRegion: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Ripples, crust and clods, lumps, grains. */
   uGroundRelief: { value: new THREE.Vector4() },
-  /** Mixed border in metres, dust gathered at things, free, share of dark sand. */
+  /** Over how many metres two grounds run into each other, dust gathered at things, free, share of dark sand. */
   uGroundMix: { value: new THREE.Vector4() },
   /** Sparkle, the wind's direction, bedrock. */
   uGroundMore: { value: new THREE.Vector4() },
@@ -109,19 +109,43 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   seen = SEEN( 0.45 ); if ( seen > 0.0 ) lumps2 = mix( lumps2, groundAt( gp, ${per(TILE.lumps * 2.63)}, ${f(LAYER.lumps)}, vec2( 0.2079, -0.9781 ), vec2( 0.31, 0.77 ) ), seen );
   seen = SEEN( 0.02 ); if ( seen > 0.0 ) grains = mix( grains, groundAt( gp, ${per(TILE.grains)}, ${f(LAYER.grains)}, vec2( 0.9613, -0.2756 ), vec2( 0.0 ) ), seen );
 
-  // what stands here, and which ground this is; the border is carried off by the wind, in tongues and then grain by grain
+  // what stands here, and which ground this is. Two grounds have no line between them: the wind carries sand in over the
+  // floor and feet carry soil out, in tongues along the wind, frayed down to the grain; where things stand, less far
   vec2 gUv = ( gp - uGroundRegion.xy ) * uGroundRegion.z + 0.5, gIn = smoothstep( 0.5, 0.46, abs( gUv - 0.5 ) ); float gMap = uGroundRegion.w * gIn.x * gIn.y;
   vec4 field = vec4( 0.0 ), land = vec4( 0.0 ), bend = vec4( 0.0 ); vec3 gBase = groundOwn; float tended = 0.0;
   if ( gMap > 0.0 ) {
     field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
-    vec2 loose = vec2( soft.x - 0.5, soft.w - 0.5 ) * 3.2 + ( vec2( lumps2.z, lumps.z ) - 0.5 ) * 0.9 + ( vec2( grains.w, lumps.w ) - 0.5 ) * 0.22, there = gUv + loose * uGroundMix.x * uGroundRegion.z;
-    vec4 other = texture2D( uGroundColour, there ); tended = texture2D( uGroundField, there ).a * gMap;
-    gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
+    tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
+    if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
+      // which way the floor lies, and how many metres off its edge is: the map holds a soft step of known width
+      vec2 e = vec2( 0.75 * uGroundRegion.z, 0.0 ), over = vec2( texture2D( uGroundField, gUv + e.xy ).a - texture2D( uGroundField, gUv - e.xy ).a, texture2D( uGroundField, gUv + e.yx ).a - texture2D( uGroundField, gUv - e.yx ).a );
+      over /= max( length( over ), 1e-4 ); float inside = 0.59 * max( 0.2, 0.4 * uGroundMix.x ) * log( tended / ( 1.0 - tended ) ), at_ = 4.0 * tended * ( 1.0 - tended );
+      // how far a tongue reaches is asked where it starts from the edge, so each hangs together with its own ground and none is an island
+      vec2 wasX = groundDx, wasY = groundDy, root = vec2( - over.y, over.x ); // kept, not asked for again: in a branch that not all four points of a block take, how fast a value changes is not defined
+      root = toWind * ( gp - 0.88 * clamp( inside, -4.0, 4.0 ) * ( over + root * clamp( 1.6 * dot( wind, root ) * dot( wind, over ), -0.8, 0.8 ) ) + 0.55 * ( fine.zx - 0.5 ) ); // aslant, as the wind blows
+      groundDx = toWind * groundDx * vec2( 0.28, 1.0 ); groundDy = toWind * groundDy * vec2( 0.28, 1.0 );
+      vec4 blown = groundRaw( vec2( root.x * 0.28, root.y ), 1.0 / 10.0, vec2( 0.9950, 0.0998 ) );
+      groundDx = wasX; groundDy = wasY;
+      float carried = clamp( ( blown.x - 0.5 ) * 1.2, -0.22, 0.22 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + at_ * ( ( fine.y - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.35 + ( lumps.z - 0.45 ) * 0.30 );
+      // nowhere an edge: the one thins out in the other, grain by grain, over a metre and more. Where no grain can be seen it is the
+      // same share of both, mixed; and no grain is a square, for its value runs on between four corners
+      float grainy = smoothstep( 0.0040, 0.0020, gPixel ), soft_ = 0.36;
+      if ( grainy > 0.0 ) {
+        vec2 q = mat2( 0.8, 0.6, -0.6, 0.8 ) * gp * 150.0, c = mod( floor( q ), 512.0 ), w = fract( q ); w = w * w * ( 3.0 - 2.0 * w );
+        vec4 g = fract( sin( c.x * 12.9898 + c.y * 78.233 + vec4( 0.0, 12.9898, 78.233, 91.2228 ) ) * 43758.5453 );
+        carried += ( mix( mix( g.x, g.y, w.x ), mix( g.z, g.w, w.x ), w.y ) - 0.5 ) * 1.1 * sqrt( at_ ) * grainy; soft_ = mix( soft_, 0.05, grainy );
+      }
+      // each side's own colour from well beyond the border, where it is whole
+      over *= ( uGroundMix.x + 0.6 ) * uGroundRegion.z;
+      vec4 floor_ = texture2D( uGroundColour, gUv + over ), plain_ = texture2D( uGroundColour, gUv - over );
+      tended = smoothstep( 0.5 - soft_, 0.5 + soft_, tended + carried );
+      if ( min( floor_.a, plain_.a ) > -20000.0 ) gBase = mix( gBase, mix( plain_.rgb, floor_.rgb, tended ), gMap );
+    }
     // right behind a thing its shadow begins a little late, and a bright line would run along its foot
     if ( field.r > 0.3 && uGroundSun.y > 0.0 ) groundTouch = smoothstep( 0.54, 0.70, texture2D( uGroundField, gUv + normalize( uGroundSun.xz + 1e-4 ) * 0.22 * uGroundRegion.z ).r ) * step( 0.02, length( uGroundSun.xz ) );
   }
   if ( gMap < 1.0 ) { // laid out from above too, coarsely; and out to the horizon by what is stored, drawn out over kilometres
-    vec4 wide = texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); vec2 out_ = abs( gp - uGroundFarAt ); float beyond = smoothstep( ${f(FAR * 0.33)}, ${f(FAR * 0.47)}, max( out_.x, out_.y ) );
+    vec4 wide = uGroundRegion.w * texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); vec2 out_ = abs( gp - uGroundFarAt ); float beyond = smoothstep( ${f(FAR * 0.33)}, ${f(FAR * 0.47)}, max( out_.x, out_.y ) );
     if ( beyond > 0.0 ) {
       vec4 a = groundRaw( gp, 1.0 / 15000.0, vec2( 0.8829, 0.4695 ) ), b = groundRaw( gp, 1.0 / 47000.0, vec2( 0.6157, -0.7880 ) );
       wide = mix( wide, vec4( 0.5 * a.x + 0.5 * b.x + 0.03, 0.4, smoothstep( 0.42, 0.74, 0.45 * a.y + 0.55 * b.y + 0.3 * ( a.w - 0.5 ) ), 0.5 ), beyond );

@@ -15,6 +15,11 @@ is −z, east is +x, metres, the camp at 0, 0.
 | The Bushy Wash, the Green Basin | 1.0 to 2 km east | green strands of bushes that meet above the flats (whole size only) |
 
 A bus's round is drawn as one closed way (`bus-round`), with stops at the camp, the inn, the beach and the café.
+An open bus drives it by itself, in that order from the camp: inn, beach, café and back. A round takes about a quarter of an hour.
+
+A small train, an engine with two open wagons, goes there and back on the railway, 1.7 km, between two halts: one across
+the highway from the top of Avenue A, and one where the rails come nearest to the camp. A track leads there from the tyre
+ring.
 
 ## How it is made
 
@@ -32,8 +37,8 @@ Open Database License (ODbL). 24 features of one small extract gave the places o
 and the café, rounded to 5 m. The extract is not in the repository. Taking more from the map, or taking it again, can
 bring the licence's share-alike rule with it: read it first.
 
-Every house is invented, and so is where it stands. The power line's place, the camp road, the flats and the bus's round
-are not from map data. The tyre ring, the middle strand of the wash and the shore are those of `mars-two`.
+Every house is invented, and so is where it stands. The power line's place, the camp road, the flats, the bus's round
+and the train's halts with their paths are not from map data. The tyre ring, the middle strand of the wash and the shore are those of `mars-two`.
 
 ## Known
 

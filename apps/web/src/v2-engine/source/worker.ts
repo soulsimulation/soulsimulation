@@ -15,6 +15,7 @@ import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
 import { same } from './same-record.ts';
 import { skyFields } from './sky-record.ts';
+import { shapeFields } from './shape-fields.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
@@ -203,18 +204,12 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   // the open ground's palette (import-eden's field 103, `souls:<palette>`), which the page colours its ground by
   const palette = f.get(103);
   if (typeof palette === 'string' && f.has(25)) rec.groundPalette = palette;
-  if (Array.isArray(f.get(11))) rec.outline = rows(f.get(11));
+  shapeFields(rec, f);
   if (Array.isArray(f.get(12))) rec.solids = rows(f.get(12));
-  if (Array.isArray(f.get(13))) rec.slots = rows(f.get(13));
-  if (f.has(14)) rec.surfaces = (f.get(14) as unknown[][]).map((r) => [num(r[0]), rows(r[1])!]);
   const ways = wayRows(f.get(21), key); // E205: a floor's stair and ladder links (`sim::links::F_STAIRS`)
   if (ways) rec.ways = ways;
-  if (Array.isArray(f.get(16))) rec.line = rows(f.get(16));
-  if (f.has(17)) rec.lineWidth = num(f.get(17));
-  if (f.has(18)) rec.waterLevel = num(f.get(18));
   // C06: a doorway's owning end, `[link, kind, x, z, yaw mdeg, width, height]` (import-eden's field 22), for the space map
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
-  if (f.has(23)) rec.scale = num(f.get(23));
   if (f.has(24)) rec.tileSize = num(f.get(24));
   const tiles = f.get(25);
   if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);

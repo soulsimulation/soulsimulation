@@ -464,16 +464,23 @@ impl Measures {
         }
         clock_json(&mut o);
         crate::stalled::json(&mut o);
+        crate::engine::driven::json(&mut o);
         DISK.json(&mut o);
-        if let Some((kinds, act)) = ENTRIES_MISSING.get() {
+        if let Some((files, act)) = ENTRIES_UNREAD.get() {
+            let _ = write!(
+                o,
+                ",\"entries\":{{\"state\":\"unread\",\"files\":{files},\"do\":\"{}\"}}",
+                quoted(act)
+            );
+        } else if let Some((kinds, act)) = ENTRIES_MISSING.get() {
             let _ = write!(
                 o,
                 ",\"entries\":{{\"state\":\"missing\",\"kinds\":{kinds},\"do\":\"{}\"}}",
                 quoted(act)
             );
         }
-        if let Some((held, pinned)) = ENTRIES_HELD.get() {
-            let _ = write!(o, ",\"entries_held\":{held},\"entries_pinned\":{pinned}");
+        if let Some(held) = ENTRIES_HELD.get() {
+            let _ = write!(o, ",\"entries_held\":{held}");
         }
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
@@ -552,6 +559,7 @@ impl Measures {
         );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
+        HISTORY_KEPT.json("history_kept", &mut o);
         KEPT_WORDS.json("kept_words", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
@@ -581,9 +589,13 @@ pub type MemoryReader = fn() -> Option<(u64, u64)>;
 /// operator does (`entries` in `health.json`, set by `worldd serve`); a world with its entries has no such field.
 pub static ENTRIES_MISSING: std::sync::OnceLock<(usize, String)> = std::sync::OnceLock::new();
 
-/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`, and
-/// how many a fork's start pins (`entries_held` and `entries_pinned` in `health.json`); none, neither field.
-pub static ENTRIES_HELD: std::sync::OnceLock<(String, usize)> = std::sync::OnceLock::new();
+/// #10016: how many entry files this start could not read and passed over, and what an operator does (`entries` in
+/// `health.json`, as [`ENTRIES_MISSING`]'s).
+pub static ENTRIES_UNREAD: std::sync::OnceLock<(usize, &str)> = std::sync::OnceLock::new();
+
+/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`
+/// (`entries_held` in `health.json`); none, no field.
+pub static ENTRIES_HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either
@@ -1484,6 +1496,12 @@ pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
+
+/// What this world's saved history weighs (`history_kept` in `health.json`, #10378): its minutes and the files of large
+/// grounds, `bytes` as its limit counts them, the limit (`most_bytes`) or null, and the world time before which only the
+/// first minute of each hour is kept (`thinned_to_us`) or null. `over`: it weighs more than it may though every hour that
+/// may be thinned is, so nothing more goes. No field until it is weighed first.
+pub static HISTORY_KEPT: Stream = Stream(Mutex::new(String::new()));
 
 impl Copies {
     /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.

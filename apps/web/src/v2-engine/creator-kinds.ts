@@ -401,7 +401,10 @@ export class CreatorKinds {
     if (!entry.kind.includes('@') || ![...this.definers.values()].includes(entry.kind)) return null;
     const d = this.defs.get(entry.kind) ?? this.shapes.get(entry.kind);
     if (!d || d.def.ref.endsWith('-box@1')) return null;
-    if (d.appearance) {
+    // A thing the world's template placed says its definition and origin: only those the appearance lists are bound to it
+    // (#5236), any other keeps its stand-in. #10416: one made or placed since (a book off a shelf) says neither: it is of
+    // this very revision, so it is drawn from that revision's own entry, as a kind no template uses is (#7092).
+    if (d.appearance && (entry.def !== undefined || entry.origin !== undefined)) {
       if (entry.def !== d.appearance.ref || !entry.origin || !d.appearance.origins.includes(entry.origin)) return null;
       const hash = this.sourceHashes.has(d.appearance.ref) ? this.sourceHashes.get(d.appearance.ref) : coreLibrary().get(d.appearance.ref)?.hash;
       if (hash !== d.appearance.hash) return null;

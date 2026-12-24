@@ -114,32 +114,6 @@ pub fn node_hash(tree: &Tree, id: Id) -> Option<Hash> {
     hash_of(tree, id, node_value(tree, id)?)
 }
 
-/// A node's hash as [`node_hash`], with each field that `unset` names (by number and value) left out: G4's conflict
-/// check (`sim::edit::undo`) counts a field holding the value that reads as unset as absent. A field the tree keeps in
-/// blocks stands in it by its record's hash as it is now ([`Tree::blocks_hash`]; key 10, `{field: hash}`), so a ground
-/// as large as the world is not copied, encoded and hashed whole for the few tiles an edit changed. So it is no hash of
-/// the state form above: it is compared only with another of its own, on trees of one world, and never written.
-pub fn node_hash_without(tree: &Tree, id: Id, unset: impl Fn(u64, &Value) -> bool) -> Option<Hash> {
-    let h = tree.handle(id)?;
-    let (mut fields, mut apart) = (BTreeMap::new(), BTreeMap::new());
-    for (k, f) in tree.node(h)?.fields() {
-        if unset(*k, f) {
-            continue;
-        }
-        match tree.blocks_hash(h, *k) {
-            Some(b) => apart.insert(*k, b.to_value()),
-            None => fields.insert(*k, f.clone()),
-        };
-    }
-    let mut v = node_value_with(tree, id, fields)?;
-    if let Value::Map(m) = &mut v
-        && !apart.is_empty()
-    {
-        m.insert(10, Value::Map(apart));
-    }
-    hash_of(tree, id, v)
-}
-
 /// The hash of `v`, node `id`'s state as its hash covers it.
 fn hash_of(tree: &Tree, id: Id, v: Value) -> Option<Hash> {
     let purpose = match tree.node(tree.handle(id)?)?.audience() {

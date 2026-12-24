@@ -315,6 +315,7 @@ fn the_sections_beside_a_kind_have_their_own_hash() {
 fn a_model_is_hashed_apart_from_geometry() {
     // V17 (#2717): a stored model has its own label; v2/tools/import-eden/bake/bake.ts names files by this hash.
     assert_eq!(Purpose::Model.label(), "souls/model/1");
+    assert_eq!(Purpose::Sheet.label(), "souls/sheet/1");
     assert_ne!(
         Hash::of(Purpose::Model, b"\xa0"),
         Hash::of(Purpose::Geometry, b"\xa0")

@@ -54,6 +54,9 @@ type R<T> = Result<T, Refusal>;
 
 /// The verb of a set-down.
 pub const VERB: &str = "hands:set-down";
+/// The name by which a receipt says, beside its words, that what was put down counts as somebody else's now
+/// (`replica::who_may::counts_as`).
+pub const COUNTS_AS: &str = "souls:counts-as";
 /// The namespace of a placement word or a facing in the intent: a text in a part is a namespaced name
 /// (`v2/docs/effects.md`), so `here` is sent as `place:here`.
 pub const NS: &str = "place:";
@@ -289,9 +292,12 @@ pub struct Checked {
     pub open: bool,
     /// What its words named ([`Ask::named`]), asked the hiding rule again at the commit (#8921).
     pub named: [Option<Id>; 2],
-    /// Where in `parent` it goes, and what was near that point when it was chosen ([`came`]).
+    /// What it is put on, where in `parent` it goes, and what was near that point when it was chosen ([`came`]).
+    pub surface: Id,
     pub at: Vec3,
-    pub beside: BTreeMap<Id, Place>,
+    pub beside: BTreeMap<Id, Rests>,
+    /// Whether what it goes in and what it stands on were private to someone else when it was chosen ([`shut`]).
+    pub shut: [bool; 2],
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
@@ -595,7 +601,7 @@ pub fn check(
             header,
             mint,
         };
-        e4::plan_told(&mut w, &ask, a.at)
+        e4::plan_told(&mut w, &ask, a.at, a.clock)
     });
     // #8833: a place out of reach, with where to stand for it as a fact beside the words.
     let planned = planned.map_err(|n| far_told(n, open))?;
@@ -620,8 +626,9 @@ pub fn check(
     if let Some(o) = safety::refused(&found, |_| false) {
         return Err(refusal(safety::OVERLAPS, o.text()).into());
     }
-    let (parent, at) = (planned.chosen.parent, planned.chosen.pose.position);
-    let beside = beside(copy.tree(), parent, at, (a.thing, &souls));
+    let (parent, surface) = (planned.chosen.parent, planned.chosen.surface);
+    let at = planned.chosen.pose.position;
+    let beside = beside(copy.tree(), [parent, surface], at, (a.thing, &souls)).collect();
     Ok(Checked {
         thing: a.thing,
         body: a.body,
@@ -637,8 +644,10 @@ pub fn check(
         stood: stands.then_some((frame.node, position)),
         open: frame.node == open,
         named: a.named(),
+        surface,
         at,
         beside,
+        shut: not_ones_own(copy.tree(), [parent, surface], a.soul),
     })
 }
 
@@ -1017,32 +1026,62 @@ pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
 /// hands carry.
 const BESIDE: u64 = 5_000_000;
 
-/// What rests in `parent` (in no place of it, and not moving) within [`BESIDE`] of point `at` of its frame, each where it
-/// is, but for `thing` and the bodies `souls`. Lookups only.
-fn beside(tree: &Tree, parent: Id, at: Vec3, (thing, souls): (Id, &[Who])) -> BTreeMap<Id, Place> {
-    let near = |p: Vec3| p.x.abs_diff(at.x) <= BESIDE && p.z.abs_diff(at.z) <= BESIDE;
-    tree.handle(parent)
-        .and_then(|h| tree.children(h))
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|&h| {
-            let n = tree
-                .node(h)
-                .filter(|n| n.slot().is_none() && n.moved().is_none())?;
-            let place = n.place().filter(|p| near(p.position))?;
-            let counts = n.id() != thing && souls.iter().all(|w| w.body != n.id());
-            counts.then(|| (n.id(), place))
+/// Where a thing rests: the node it is on or in, its place there when it is in one, and its pose.
+pub type Rests = (Id, Option<u64>, Place);
+
+/// What rests within [`BESIDE`] of point `at` of node `parent`, in `parent` or on `surface` (what the thing is put on),
+/// in a place that has a point or in none, but for `thing` and the bodies `souls`: what is carried goes with its body.
+/// Lookups only.
+fn beside<'a>(
+    tree: &'a Tree,
+    [parent, surface]: [Id; 2],
+    at: Vec3,
+    (thing, souls): (Id, &'a [Who]),
+) -> impl Iterator<Item = (Id, Rests)> + 'a {
+    let other = Some(surface).filter(|s| *s != parent);
+    [Some(parent), other]
+        .into_iter()
+        .flatten()
+        .filter_map(move |on| {
+            let spot = e4::across(tree, parent, at, on).ok()?;
+            Some((on, tree.handle(on)?, spot))
         })
-        .collect()
+        .flat_map(move |(on, h, spot)| {
+            let of = tree.children(h).unwrap_or(&[]).iter();
+            of.filter_map(move |&c| {
+                let n = tree.node(c).filter(|n| n.moved().is_none())?;
+                let place = n.place()?;
+                let point = match n.slot() {
+                    Some(slot) => slot_point(tree, h, slot)?,
+                    None => Vec3::ZERO,
+                };
+                let p = point.plus(place.position).ok()?;
+                let near = p.x.abs_diff(spot.x) <= BESIDE && p.z.abs_diff(spot.z) <= BESIDE;
+                let counts = near && n.id() != thing && souls.iter().all(|w| w.body != n.id());
+                counts.then(|| (n.id(), (on, n.slot(), place)))
+            })
+        })
 }
 
-/// A thing that came to rest near where `c` goes since it was chosen, if one did: two Souls who put something on one
-/// table in one moment are each planned on a table without the other's, so the second is planned again.
-pub fn came(tree: &Tree, c: &Checked) -> Option<Id> {
-    beside(tree, c.parent, c.at, (c.thing, &c.souls))
-        .into_iter()
-        .find(|(id, place)| c.beside.get(id) != Some(place))
-        .map(|(id, _)| id)
+/// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
+/// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
+/// changes nothing.
+pub fn came(tree: &Tree, rules: &Rules, c: &Checked) -> bool {
+    beside(tree, [c.parent, c.surface], c.at, (c.thing, &c.souls)).any(|(id, rests)| {
+        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, &c.outline)
+    })
+}
+
+/// Which of `on` are private to someone other than `soul`.
+fn not_ones_own(tree: &Tree, on: [Id; 2], soul: Id) -> [bool; 2] {
+    on.map(|n| replica::who_may::private_to(tree, n, soul).is_some())
+}
+
+/// Whether what `c` goes in or stands on was made private to someone other than `soul` since that was chosen: it is
+/// planned again, so the words asked for choose as on a thing that was private all along.
+pub fn shut(tree: &Tree, c: &Checked, soul: Id) -> bool {
+    let now = not_ones_own(tree, [c.parent, c.surface], soul);
+    now.iter().zip(c.shut).any(|(now, then)| *now && !then)
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.
