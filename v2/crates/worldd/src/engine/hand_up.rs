@@ -21,9 +21,6 @@ const SPARE: i64 = 75_000;
 /// How far the tries lie apart, µm: beside a place, and on a floor.
 const BESIDE_STEP: i64 = 50_000;
 const STAND_STEP: i64 = 100_000;
-/// How far inside the floor's edge one stands on it while there is such a place, µm: a walk that is pushed aside a little
-/// as it comes to a place on the edge itself is held there and never comes to it.
-const EDGE: i64 = 100_000;
 
 /// A part and the place it goes into.
 pub(super) struct Goes<'a> {
@@ -90,9 +87,6 @@ pub(super) struct Deck {
     to: Xform,
     tops: Vec<Surface>,
 }
-
-/// How good a place above is, the least the best: whether it is on the floor's edge, and how far the grip gets from it.
-type Far = (bool, i128);
 
 /// Where one above stands: the floor, the place on it and where it looks, and the same place in the ground's frame.
 struct Stand {
@@ -299,7 +293,7 @@ impl Engine {
                 // From each grip as the first one's, the next always the one that is reached best.
                 let all = (0..holds.len()).filter_map(|first| {
                     let (mut got, mut free) = (Vec::<Stand>::new(), vec![first]);
-                    let mut far_off = Far::default();
+                    let mut far_off = 0;
                     for &body in above {
                         let best = free.iter().filter_map(|&k| {
                             let (w, stand) = stand(b, &goes.decks, (body, &got), holds[k], d)?;
@@ -365,15 +359,14 @@ impl Engine {
 }
 
 /// The best place on `decks` for `body` to take the part at the grip that is at `hold` in its place, raised `beside` it,
-/// clear of those who have theirs (`got`), and off the floor's edge where there is such a one ([`EDGE`]): how far the
-/// grip gets from it, and the place.
+/// clear of those who have theirs (`got`): how far the grip gets from it, and the place.
 fn stand(
     b: &Bodies,
     decks: &[Deck],
     (body, got): (Id, &[Stand]),
     hold: Vec3,
     beside: Vec3,
-) -> Option<(Far, Stand)> {
+) -> Option<(i128, Stand)> {
     let c = &b.runner.controller;
     let m = c.body(body)?;
     let far = GRIP_REACH - SPARE;
@@ -387,19 +380,15 @@ fn stand(
         .filter(|(w, _)| *w <= i128::from(far).pow(2))
         .collect();
     tries.sort_unstable_by_key(|(w, p)| (*w, p.x, p.z));
-    let place = |(w, p): (i128, Vec3), edge: i64| {
+    tries.into_iter().find_map(|(w, p)| {
         if got.iter().any(|s| off(s.on_ground, p) < room) {
             return None;
         }
         decks.iter().find_map(|d| {
-            let on = |s: &Surface, x: i64, z: i64| {
-                stood_on(std::slice::from_ref(s), Vec3::new(p.x + x, s.y, p.z + z), 0)
-            };
-            let within = |s: &&Surface| {
-                let around = [(0, 0), (edge, 0), (-edge, 0), (0, edge), (0, -edge)];
-                around.into_iter().all(|(x, z)| on(s, x, z))
-            };
-            let top = d.tops.iter().find(within)?;
+            let top = d
+                .tops
+                .iter()
+                .find(|s| stood_on(std::slice::from_ref(*s), Vec3::new(p.x, s.y, p.z), 0))?;
             let on_ground = Vec3::new(p.x, top.y, p.z);
             let at = d.to.back(on_ground).ok()?;
             let spot = b.town.walk_spot(m, d.node, at)?;
@@ -410,15 +399,12 @@ fn stand(
             let look = d.to.back(out).ok()?.minus(at).ok()?;
             let face = yaw_toward([look.x, look.z]).ok()?;
             Some((
-                (edge < EDGE, w),
+                w,
                 Stand {
                     spot: (d.node, spot, face),
                     on_ground,
                 },
             ))
         })
-    };
-    [EDGE, 0]
-        .into_iter()
-        .find_map(|edge| tries.iter().find_map(|t| place(*t, edge)))
+    })
 }
