@@ -70,6 +70,8 @@ enum BeforeJoining {
     Clear,
     /// #7794: every place of the bay is filled, from the yard as the battery lays it out.
     Whole,
+    /// #7794: the same, and the four join from where the build left them.
+    WholeAsLeft,
     /// #7794, an assembly that is no rack: a timber shade's two bents, which nothing turns, and its two rails.
     Shade,
     CoveredPile,
@@ -129,7 +131,7 @@ impl Yard {
         let mut rows = staging(slots, &root, !shade);
         // The cloth takes four to carry: a take-apart's crews are of two.
         rows.retain(|r| r.0 != "cloth");
-        let whole = shade || matches!(before, BeforeJoining::Whole);
+        let whole = shade || matches!(before, BeforeJoining::Whole | BeforeJoining::WholeAsLeft);
         for r in rows.iter_mut().filter(|_| !whole) {
             // Clear of where the four stand before they take the bay down.
             if r.0 == "sheet_1_1" {
@@ -216,7 +218,9 @@ impl Yard {
             .enumerate()
             .map(|(k, dz)| (k, at(-3_000, dz)))
             .collect();
-        walk_all(&mut hands, w.ground, &four, "the four west of the bay");
+        if !matches!(before, BeforeJoining::WholeAsLeft) {
+            walk_all(&mut hands, w.ground, &four, "the four west of the bay");
+        }
         let bodies = w.souls.iter().map(|s| body_of(&w, *s)).collect();
         // Stage the obstruction while the four stand still. An edit checked before a body moves and
         // committed after it moves must be refused, and would test the edit guard instead of the pile.
@@ -611,6 +615,15 @@ fn i7794_four_joins_take_the_whole_bay_down() {
     let y = Yard::prepare("take-down-whole", BeforeJoining::Whole);
     assert_eq!(y.beams.len(), 13);
     assert_eq!(inside_its_outline(&y), 2);
+    all_down(&y);
+}
+
+/// #7794: the same by four who join from where the build left them, wherever that is.
+#[test]
+fn i7794_the_four_who_built_a_bay_take_it_down_from_where_they_stand() {
+    let y = Yard::prepare("take-down-as-left", BeforeJoining::WholeAsLeft);
+    assert_eq!(y.beams.len(), 13);
+    println!("they join from:{}", y.seen());
     all_down(&y);
 }
 
