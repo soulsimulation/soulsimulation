@@ -1,0 +1,27 @@
+diff --git a/v2/crates/worldd/tests/edit_served/member_part.rs b/v2/crates/worldd/tests/edit_served/member_part.rs
+index ef66ce0ce1..d3d38bc342 100644
+--- a/v2/crates/worldd/tests/edit_served/member_part.rs
++++ b/v2/crates/worldd/tests/edit_served/member_part.rs
+@@ -1130,7 +1130,21 @@ fn held_over_a_stud(
+     let stand = |y: &Yard| [2, 3].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
+     let stood = stand(&y);
+     join(&mut y, site, &[0, 1], 2);
+-    until(&y.w, || reason(&y.w, "souls:crew-held-up").is_some());
++    let o = y.at(0, 0);
++    let mm = |p: Vec3| ((p.x - o.x) / 1000, (p.z - o.z) / 1000);
++    println!("DBG {tag} stand {:?} slots {:?}", stood.map(mm), y.slots);
++    for s in 0..70 {
++        let f = [0, 1, 2, 3].map(|i| mm(body_at(&y.w, body_of(&y.w, y.w.souls[i]))));
++        let n = served_copy(&y.w).0;
++        let (p, _, at) = where_is(&y.w, stock);
++        println!("DBG {tag} {s} s feet {f:?} frame {} {:?} words {:?}", p == Some(y.w.ground), mm(at), track_words(&y.w, 0, stock).last());
++        drop(n);
++        if reason(&y.w, "souls:crew-held-up").is_some() {
++            println!("DBG held up {:?}", reason(&y.w, "souls:crew-held-up"));
++            break;
++        }
++        pass(&y.w, Duration::from_secs(1));
++    }
+     let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
+     let (_, rules) = served_copy(&y.w);
+     let spot = (
