@@ -44,7 +44,10 @@ export const ceramic = {
   pool: 0.9,
   deep: '#86a88a',
   /** How unevenly it lies over 20 to 40 cm: darker and deeper in colour where it is thick, paler where it is thin and on edges; 0: even. */
-  uneven: 0.6,
+  uneven: 0,
+  /** Pools and tongues of glaze some centimetres wide, with rims: how much deeper in colour they are; 0: none. And how much its relief answers the lamps' light, 1: as it should. */
+  runs: 0.16,
+  lampRelief: 1,
   /** Where a shape stands out the glaze is thin and the clay under it rusts: how much, the clay's colour, and the stain it
    *  leaves in thin glaze and in the crackle. */
   edge: 1.2,
@@ -83,8 +86,9 @@ export const ceramic = {
   hollows: 1.6,
   /** How far, in metres, a vertex looks for what holds the panes (`trim`): as far as from one vertex to the next, at least; 0: nothing gathers. */
   beside: 1.2,
-  /** Against it glaze was drawn into a corner: metres of thick glaze. */
-  corner: 0.07,
+  /** Against it glaze was drawn into a corner: metres of thicker glaze, and how much thicker (1: as thick as it gets). A thin line, a little deeper in colour. */
+  corner: 0.016,
+  gather: 0.25,
   /** Side of the near map, in pixels: 2048 takes 22 MB on the card, 1024 a quarter. */
   px: 2048,
   /** What holds the panes in the ceramic (seals, bars, fixings): what it is made of. The first entry that fits counts. */
@@ -107,7 +111,7 @@ const uniforms = {
   uCeramicFine: { value: null as THREE.Texture | null }, uCeramicBroad: { value: null as THREE.Texture | null },
   uCeramicCoat: { value: new THREE.Vector4() }, uCeramicWear: { value: new THREE.Vector4() }, uCeramicMore: { value: new THREE.Vector4() }, uCeramicFar: { value: new THREE.Vector4() }, uCeramicNight: { value: new THREE.Vector4() },
   uCeramicMirror: { value: new THREE.Vector4(1, 1, 0, 0.5) }, uCeramicInside: { value: null as THREE.Texture | null }, ...mirrorPlace,
-  uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 },
+  uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 }, uCeramicRuns: { value: 0 }, uCeramicLamp: { value: 0 },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
 registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
@@ -164,7 +168,7 @@ registerLookFrame({
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
       uniforms.uCeramicWear.value.set(c.pool, c.edge, c.crackle, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
-      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, 0);
+      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicRuns.value = c.runs; uniforms.uCeramicLamp.value = c.lampRelief; uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
     shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
