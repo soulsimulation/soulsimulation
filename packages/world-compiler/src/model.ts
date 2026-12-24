@@ -5,7 +5,7 @@ import { meshFloors, meshFloorLinks } from './mesh-floors.ts';
 import { Terrain, emptyGround, type Ground, type Landform, type Water } from '@souls/ground';
 import { CREATION_LIMITS, GENERATORS, mergeKitSlots, type Baked, type LocalOBB } from '@souls/generators';
 import { cacheKeyOfText, hashOf, stableStringify } from './hash.ts';
-import { stretchBaked, stretchOf } from './vocab/index.ts';
+import { stretchBaked, stretchOf } from './vocab/stretch.ts';
 import { defSchema, fieldSchema, type Def, type DefInput, type Entity, type StoredDef, type Value, type WorldConstants, type WorldState, worldConstantsSchema, worldStateSchema } from './schemas.ts';
 
 export type OBB = { c: [number, number]; half: [number, number]; yaw: number; y0: number; y1: number };

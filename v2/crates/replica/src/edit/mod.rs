@@ -275,6 +275,38 @@ pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)> 
     Some((rows, Some(b.len() as u64)))
 }
 
+/// The rows of a field that a rows change of no length wrote ([`crate::effects::Change::Rows`]), as they were (`was`)
+/// and as they are (`now`), each a field of its own in the field's order: the rows `written` names by their first two
+/// values. Every other row is the same in both, so what differs between these is what differs between the fields.
+/// `None` when a row is named by anything but two whole numbers, or the fields are not rows of one length.
+pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Value, Value)> {
+    use crate::tree::number;
+    let (Value::Array(a), Value::Array(b)) = (now, was) else {
+        return None;
+    };
+    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
+    let of = |r: &Value| match r {
+        Value::Array(r) => at(r.first()?, r.get(1)?),
+        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
+    };
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| of(r)).collect::<Option<_>>()?;
+    if a.len() != b.len() {
+        return None;
+    }
+    let mut out = (Vec::new(), Vec::new());
+    for (a, b) in a.iter().zip(b) {
+        let (is, was) = (of(a)?, of(b)?);
+        if is != was {
+            return None;
+        }
+        if named.contains(&is) {
+            out.0.push(a.clone());
+            out.1.push(b.clone());
+        }
+    }
+    Some((Value::Array(out.0), Value::Array(out.1)))
+}
+
 /// [`rows_replaced`], `None` for any refusal.
 pub fn replaced_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
     rows_replaced(now, rows).ok()

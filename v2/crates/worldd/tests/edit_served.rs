@@ -6279,7 +6279,7 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         static_creator(&w, id);
         let socket = d.join("s");
         let (mut sequence, mut planned) = (0, 0);
-        let mut go = |world: &mut UnixStream, asked: Asked| loop {
+        let mut ask = |world: &mut UnixStream, asked: Asked| loop {
             sequence += 1;
             let bytes = asked_intent(&w, actor, sequence, planned, &asked);
             world
@@ -6289,9 +6289,12 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
             let got = socket_answer(world);
             planned = planned.max(got.version);
             if got.reason != "edit.stale" {
-                assert_eq!(got.kind, 1, "{name}: {got:?}");
-                return got.version;
+                return got;
             }
+        };
+        let done = |got: Got| {
+            assert_eq!(got.kind, 1, "{name}: {got:?}");
+            got.version
         };
         // The page's stream reaches the version an answer names.
         let shown = |version: u64| {
@@ -6354,14 +6357,17 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         };
         // The build that made it lays the tiles, 256 KiB.
         let (s, mut world) = up(by, &["--checkpoint-every", "4096"]);
-        let laid = go(&mut world, set(64));
+        let laid = done(ask(&mut world, set(64)));
         let first = shown(laid);
         drop((s, world));
         // This build: rows changed until two checkpoints of its own are kept.
         let (s, mut world) = up(this_build(), &["--checkpoint-every", "4096"]);
+        // An undo reaches only what was edited since the start: no build ever compares what another kept for its own.
+        let got = ask(&mut world, Asked::Undo);
+        assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
         for b in 2..4 {
             let was = newest();
-            go(&mut world, rows(vec![row(5, b)]));
+            done(ask(&mut world, rows(vec![row(5, b)])));
             let end = Instant::now() + Duration::from_secs(60);
             while newest() == was {
                 assert!(Instant::now() < end, "{name}: a checkpoint after {was:?}");
@@ -6372,9 +6378,9 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         // And none after a row added, taken off and put back: the older build replays those from the log.
         let (s, mut world) = up(this_build(), &["--checkpoint-every", "67108864"]);
         let last = newest();
-        go(&mut world, rows(vec![row(64, 9)]));
-        go(&mut world, Asked::Undo);
-        let redone = go(&mut world, Asked::Redo);
+        done(ask(&mut world, rows(vec![row(64, 9)])));
+        done(ask(&mut world, Asked::Undo));
+        let redone = done(ask(&mut world, Asked::Redo));
         let begun = shown(redone);
         println!("{name}: the public stream's generation {first} then, {begun} now");
         assert_ne!(begun, first, "{name}: a generation begun here");
@@ -6413,8 +6419,8 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
             assert_eq!(here, there, "the same world on both");
             // And the world itself goes on there, on its page too.
             let (_s, mut world) = up(&older, &[]);
-            go(&mut world, rows(vec![row(64, 4)]));
-            let undone = go(&mut world, Asked::Undo);
+            done(ask(&mut world, rows(vec![row(64, 4)])));
+            let undone = done(ask(&mut world, Asked::Undo));
             let on = shown(undone);
             println!("{name}: the older build's page reaches {undone} in generation {on}");
             assert_eq!(on, begun, "{name}: in the generation begun here");

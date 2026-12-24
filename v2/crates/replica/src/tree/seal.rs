@@ -637,6 +637,22 @@ impl Tree {
         self.cut && blocks::in_blocks(n, v)
     }
 
+    /// The hash of the record that names all of the node's field `n` as it is now, where the tree keeps that field in
+    /// blocks ([`Tree::keeps_in_blocks`]); none for any other. The value alone decides it, never when the tree was last
+    /// sealed: the blocks no change touched since are taken as they were cut, the others are cut here, and nothing of
+    /// that is kept.
+    pub fn blocks_hash(&self, h: super::Handle, n: u64) -> Option<Hash> {
+        let rec = self.rec(h).filter(|_| self.cut)?;
+        let v = rec.fields.get(&n)?;
+        let kept = self.cuts.get(&h.slot).and_then(|c| c.get(&n));
+        if let Some(hash) = kept.and_then(Kept::hash) {
+            return Some(hash);
+        }
+        let at = blocks::squares(n, v)?;
+        let mut now = kept.map(Kept::names).unwrap_or_default();
+        now.cut(of(rec, n), v, &at).ok()
+    }
+
     /// The rows, and the length when it changes, that make `to` of the field `n`, now `now`
     /// ([`crate::edit::changed_to`]). A length is written only for a field in blocks: a build from before them reads
     /// neither, and a world made before them is one it must be able to go on with. There a field that grows or shrinks is

@@ -63,8 +63,8 @@ use sim::ground::scene::xform_to;
 use sim::slots::Slots;
 
 use super::{
-    Act, Engine, R, Verb, apart, carry_room, class_radius, face_holds, hands_free, param_id,
-    param_point, refusal, regrip, stands, way_is_ground,
+    Act, Engine, R, Verb, apart, body_room, carry_room, class_radius, face_holds, hands_free,
+    param_id, param_point, refusal, regrip, stands, way_is_ground,
 };
 use crate::assembly::{Carrier, Ready, Step, out_of_reach};
 
@@ -1577,7 +1577,7 @@ impl Engine {
                     (bay, k, node.0, node.1),
                     ra.ground,
                     (ra.geo.foot.y, ra.reach),
-                    &|b| class_radius(c, b),
+                    &|b| body_room(c, b),
                 ),
                 None => asm.settle(
                     tree,
@@ -1591,7 +1591,7 @@ impl Engine {
                     node,
                     true,
                     (ra.geo.foot.y, ra.reach),
-                    &|b| class_radius(c, b),
+                    &|b| body_room(c, b),
                 ),
             },
         };
@@ -2598,7 +2598,7 @@ impl Engine {
                 (bay, k, to.0, to.1),
                 ra.ground,
                 (ra.geo.foot.y, ra.reach),
-                &|b| class_radius(c, b),
+                &|b| body_room(c, b),
             );
             match put {
                 Ok(()) => ra.settling = true,
@@ -2629,7 +2629,7 @@ impl Engine {
             (p, q),
             ra.up,
             (ra.geo.foot.y, ra.reach),
-            &|b| class_radius(c, b),
+            &|b| body_room(c, b),
         );
         match put {
             Ok(()) => ra.settling = true,
