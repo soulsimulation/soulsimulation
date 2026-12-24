@@ -2151,6 +2151,8 @@ mod hosted_stand;
 mod kept_timers;
 #[path = "acts/listed.rs"]
 mod listed;
+#[path = "acts/lying_room.rs"]
+mod lying_room;
 #[path = "acts/make_way_one.rs"]
 mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
