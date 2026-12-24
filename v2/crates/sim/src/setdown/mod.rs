@@ -509,8 +509,9 @@ fn placed_bounds(tree: &Tree, thing: Id, turn: Quat) -> R<Option<Foot>> {
 /// no point, a hand's: it moves with its body); a thing seated in a slot that has a point (an assembly's part in its
 /// place, a thing on a shelf) stands there and is met (#8001). What `own` names is left out but its children are not.
 ///
-/// With `sized`, a thing carried in the hand that has no boxes is met at the size its entry states ([`Bulk`]).
-fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, sized: bool) -> R<Vec<Foot>> {
+/// A thing carried in the hand that has no boxes is met at the size its entry states ([`Bulk`]), if it is near one of
+/// `by` ([`SIZED_NEAR`]): only there is a size looked up.
+fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut out = Vec::new();
     let mut stack = vec![tree.root()];
@@ -565,7 +566,11 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, sized: bool) -> R<Ve
         } else {
             None
         };
-        let bulk = (sized && bs.is_empty() && kind.is_none())
+        let near = |x: &Xform| {
+            by.iter()
+                .any(|p| (x.pos.x - p.x).abs() <= SIZED_NEAR && (x.pos.z - p.z).abs() <= SIZED_NEAR)
+        };
+        let bulk = (bs.is_empty() && kind.is_none() && actual.as_ref().is_some_and(near))
             .then(|| Bulk::of(w, n.id()))
             .flatten()
             .filter(|b| b.bars);
@@ -608,6 +613,10 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, sized: bool) -> R<Ve
     }
     Ok(out)
 }
+
+/// How far on the plan from the body, or from what a thing is set on or in, one with no boxes is met, µm: far past any
+/// place tried there.
+const SIZED_NEAR: i64 = 20_000_000;
 
 /// How large a thing carried in the hand is that has no boxes, by its entry (#9948).
 #[derive(Clone, Copy, Debug)]
@@ -2144,7 +2153,7 @@ fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
 
 /// What already rests on `anchor` and could meet a thing set on it: every footprint but `thing`'s, the anchor's own
 /// boxes and those of what holds it (the wall a sill is in).
-fn on_it(w: &World, anchor: Option<Id>, thing: Id, sized: bool) -> R<Vec<Foot>> {
+fn on_it(w: &World, anchor: Option<Id>, thing: Id, by: &[Vec3]) -> R<Vec<Foot>> {
     let tree = w.tree;
     let mut own = BTreeSet::new();
     let mut up = anchor;
@@ -2155,7 +2164,7 @@ fn on_it(w: &World, anchor: Option<Id>, thing: Id, sized: bool) -> R<Vec<Foot>> 
             .and_then(|h| tree.node(h))
             .and_then(|n| n.parent());
     }
-    feet(w, &BTreeSet::from([thing]), &own, sized)
+    feet(w, &BTreeSet::from([thing]), &own, by)
 }
 
 fn mint(m: &mut Minter) -> R<Id> {
@@ -2283,28 +2292,34 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
     if a.word == Word::Facing {
         return face(w, a, thing, &o, at).map_err(NoPlan::from);
     }
-    let met = |w: &World, sized: bool| {
+    let by: Vec<Vec3> = [Some(a.body), a.anchor]
+        .into_iter()
+        .flatten()
+        .filter_map(|id| root_of(tree, id).ok())
+        .map(|x| x.pos)
+        .collect();
+    let met = |w: &World, by: &[Vec3]| {
         if a.word == Word::On {
-            return on_it(w, a.anchor, thing, sized);
+            return on_it(w, a.anchor, thing, by);
         }
         let mut skip = BTreeSet::from([thing, a.body]);
         skip.extend(
             a.anchor
                 .filter(|_| a.word == Word::In || a.word == Word::Middle),
         );
-        feet(w, &skip, &BTreeSet::new(), sized)
+        feet(w, &skip, &BTreeSet::new(), by)
     };
     let mut what = Held {
         thing,
         o,
         bulk,
         now,
-        feet: met(w, true)?,
+        feet: met(w, &by)?,
     };
     let choice = match choose(w, a, &Me::Body, &what) {
         // A piece an act makes comes down here all the same (#9948): clear of what has no boxes only where it can be.
         Err(r) if r.name == NO_ROOM && !held => {
-            what.feet = met(w, false)?;
+            what.feet = met(w, &[])?;
             choose(w, a, &Me::Body, &what)?
         }
         Err(mut r) if r.name == NO_ROOM && a.word == Word::On => {
@@ -2446,6 +2461,8 @@ pub fn plan_left(
     };
     let audience = n.audience();
     let now = root_of(tree, thing)?.rot;
+    let root = root_of(tree, on)?.point(local).map_err(err)?;
+    let by = [root];
     let as_held = |w: &World, sized: bool| -> R<Held> {
         let (o, bulk) = held_outlines(w, h, thing, sized);
         Ok(Held {
@@ -2453,7 +2470,12 @@ pub fn plan_left(
             o,
             bulk,
             now,
-            feet: feet(w, &BTreeSet::from([thing]), &BTreeSet::new(), sized)?,
+            feet: feet(
+                w,
+                &BTreeSet::from([thing]),
+                &BTreeSet::new(),
+                if sized { &by } else { &[] },
+            )?,
         })
     };
     let held = as_held(w, true)?;
@@ -2471,7 +2493,7 @@ pub fn plan_left(
     let me = Me::At {
         node: on,
         local,
-        root: root_of(tree, on)?.point(local).map_err(err)?,
+        root,
     };
     let Choice {
         chosen,
