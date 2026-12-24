@@ -2554,10 +2554,7 @@ impl Bodies {
                     Bound::Ended(n) => {
                         // #8794: one nobody can stand at is said so, not taken for held. Asked only of those the
                         // body may rest on (#3915).
-                        let mut named = list
-                            .iter()
-                            .filter_map(|k| k.target())
-                            .filter(|t| may(*t));
+                        let mut named = list.iter().filter_map(|k| k.target()).filter(|t| may(*t));
                         let ground = named.find_map(|t| self.slots.ground_refused(a.body, t, None));
                         Err(ground.unwrap_or_else(|| Refusal {
                             name: n,
@@ -3236,10 +3233,7 @@ impl Bodies {
                 order: Some(id),
                 slot,
                 more: reach_more(&self.runner.controller, body),
-                on: Some((
-                    world.map_or(&self.town.tree, |w| w.tree),
-                    self.town.ground,
-                )),
+                on: Some((world.map_or(&self.town.tree, |w| w.tree), self.town.ground)),
             };
             let request = Request {
                 body,
