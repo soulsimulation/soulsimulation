@@ -2129,6 +2129,8 @@ mod display_follows;
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/entry_limits.rs"]
+mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
@@ -2149,6 +2151,8 @@ mod hosted_stand;
 mod kept_timers;
 #[path = "acts/listed.rs"]
 mod listed;
+#[path = "acts/lying_room.rs"]
+mod lying_room;
 #[path = "acts/make_way_one.rs"]
 mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
@@ -2165,6 +2169,8 @@ mod place_on_another;
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+#[path = "acts/round_on_a_slope.rs"]
+mod round_on_a_slope;
 // Its worlds are set up through hooks that only a debug build has.
 #[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]

@@ -143,6 +143,16 @@ void test('that rule comes in with the sun\'s height, and no step of the picture
   assert.deepEqual(uPaneSunRed.value.toArray(), [0, 0]); assert.ok(Math.abs(last[0] - first[0]) > 20, 'it does change'); assert.ok(most <= 1, `${most} of 255 in one step`); look.dispose();
 });
 
+void test('a round hall lies within both boxes outside of which the colour fades, so nothing changes in it; open land beside it does not', () => {
+  const round = new THREE.CylinderGeometry(20, 20, 10, 9000, 1, true).translate(0, 5, 0), n = round.attributes.position.count; // more corners than are looked at
+  round.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 4).fill(0.5), 4)); round.setAttribute('_pane', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(0.1), 3));
+  const hall = new THREE.Mesh(round, new THREE.MeshStandardMaterial({ name: 'pane', transparent: true, vertexColors: true })); hall.position.set(3, 0, -4);
+  const { look } = view('full', hall), { uPaneSunMin: { value: least }, uPaneSunMax: { value: most }, uPaneSunTurned: { value: t } } = paneSunUniforms;
+  const outside = (x: number, z: number) => { const a = (x + z) * Math.SQRT1_2, b = (x - z) * Math.SQRT1_2; return max(Math.hypot(max(least.x - x, x - most.x, 0), max(least.z - z, z - most.z, 0)), Math.hypot(max(t.x - a, a - t.z, 0), max(t.y - b, b - t.w, 0))); };
+  for (let k = 0; k < 64; k++) { const s = Math.sin(k * Math.PI / 32), c = Math.cos(k * Math.PI / 32); assert.ok(outside(3 + 20 * s, -4 + 20 * c) < 2, `in the wall, ${k}`); assert.ok(outside(3 + 52 * s, -4 + 52 * c) > 27, `30 m from it, ${k}`); }
+  look.dispose();
+});
+
 void test('by night there is no picture: the texture is the lamps\' again', () => {
   const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look, drawn, sun } = view('full', floor, pane(0, 0.5)), { uVolume, uPaneSunHow } = compile(floor).uniforms;
   const picture = uVolume.value; assert.ok(picture); assert.equal(uPaneSunHow.value.x, 1);

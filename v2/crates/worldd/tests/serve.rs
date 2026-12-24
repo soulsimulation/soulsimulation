@@ -1887,7 +1887,7 @@ fn a_world_with_history_and_no_stream_listens_while_its_stream_recovers() {
 
 /// R17 (0.133): only a store that does not answer is waited for. A start whose directory mark is past its own log
 /// (`restart-gap`: its records would be numbered over ones already off the machine) still ends by name, as before,
-/// and never listens on with no claim.
+/// and never listens on with no claim. It leaves the claim in force as it was (#10475).
 // A real process on the real clock.
 #[allow(clippy::disallowed_methods)]
 #[test]
@@ -1944,6 +1944,11 @@ fn r17_a_start_behind_its_directory_mark_ends_restart_gap() {
     println!("behind its mark: {ended}");
     assert!(!status.success());
     assert!(ended.starts_with("worldd serve: restart-gap: "), "{ended}");
+    // #10475: the refused start took no claim, so the right folder's next one is the second.
+    let w = serve_env(&dir, &socket, &args, &env);
+    let epoch = w.line("shipping: epoch ");
+    assert!(epoch.starts_with("shipping: epoch 2 "), "{epoch}");
+    w.kill();
     let _ = std::fs::remove_dir_all(&d);
     let _ = std::fs::remove_dir_all(&behind);
 }
@@ -5045,6 +5050,23 @@ fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
     live.kill();
     let r = rehearsed(&dir, &d.join("r"), 200);
     assert!(r.served_kept, "{r:?}");
+    // #10234: a release's new kind is offered to it too: what it keeps for that pin defines it, as at its start.
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let new = r#"{"format": "souls-entry/1", "kind": "eden:trial_box", "owner": "thing",
+        "geometry": {"bounds_mm": [300, 300, 300]}}"#;
+    std::fs::write(release.join("trial_box.json"), new).unwrap();
+    let mut plan = worldd();
+    plan.args(["entries", "plan", "--dir"]).arg(&dir);
+    let out = plan.arg("--kinds").arg(&release).output();
+    let out = out.expect("the plan");
+    let said = String::from_utf8_lossy(&out.stdout);
+    println!("{said}");
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(": add eden:trial_box ") && !said.contains("refused: "),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
