@@ -2676,7 +2676,10 @@ fn headroom_along_a_rail_past_one_who_lies_and_another_farther_on() {
             }
         }
     }
-    println!("#10258 {n} ways past two between the rails: {} wrong", wrong.len());
+    println!(
+        "#10258 {n} ways past two between the rails: {} wrong",
+        wrong.len()
+    );
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
