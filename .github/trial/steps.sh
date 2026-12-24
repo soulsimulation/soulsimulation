@@ -7,12 +7,8 @@ case "$1" in
     say lines-lib cargo test -p worldd --lib --locked --no-fail-fast -- lines
     say lines-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- lines line_hauled i10182 --nocapture --test-threads=4 ;;
   without)
-    python3 - <<'P'
-p='crates/worldd/src/engine/driven.rs'; s=open(p).read()
-a="its.contains(&line) || its.iter().any(|&thing| self.lines.hauls(line, thing))"; assert s.count(a)==1
-open(p,'w').write(s.replace(a,"its.contains(&line)"))
-P
-    say without cargo test -p worldd --test edit_served --locked -- i4932_what_a_line_hauls --nocapture ;;
+    git checkout -q 26f32100ea169ef1e151ceec944831f71ba01bbc -- crates/worldd/src/engine/driven.rs
+    say without cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932_what_a_line_hauls i4932_a_crew_at_a_stop --nocapture --test-threads=2 ;;
   lib) say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast ;;
   new)
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 i10360 borrow named_things i3178 --nocapture --test-threads=2 ;;
