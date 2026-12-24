@@ -1211,6 +1211,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   it sets one. Watering a planter arms its growth steps this way, so watering again never moves the next step later
   ([#6372](https://github.com/soulsimulation/soulsimulation/issues/6372)). Its event is written either way. The
   timer's form still checks its own needs when it fires.
+  A stock's refill needs no act to begin ([#10483](https://github.com/soulsimulation/soulsimulation/issues/10483)): where
+  an act takes from a whole number and sets the timer of a world form that fills it again (no steps, no need but counts
+  `at_most` so many, `set` to a number or `by` more), the world sets that timer itself whenever the form could be done and
+  would add something, and none is pending: after an edit or an undo as after the act, and in a world that starts so. It
+  is due after the least `after_us` its acts say, one second at least.
 - **effects**, each a generic change plus a named event (contract T6): `set`, `reparent` (the actor, this thing or a
   `thing` argument, into a slot, the actor's hand or `here`, loose in the actor's place: holding is a change of
   parent), `link` (`from`: `actor`, or `{"next": <role>}`, #6485: the holder of that role who joined next after the

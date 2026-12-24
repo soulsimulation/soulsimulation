@@ -9119,6 +9119,17 @@ impl Clock {
         }
     }
 
+    /// After the tick's acts: the refill of each stock that is low and has none on its way ([`crate::refill`]).
+    fn set_refills(&mut self, now: Micros) {
+        let timers = (self.forms).refills(self.replica.tree(), &self.effects, now);
+        if !timers.is_empty() {
+            match self.try_own(timers.clone()) {
+                Ok(()) => self.forms.effect_timers(&timers),
+                Err(r) => eprintln!("worldd: a stock's refill was not set: {r}"),
+            }
+        }
+    }
+
     /// After the tick's acts: where each thing the world itself moves goes on, written when that changes (#10179).
     fn roams(&mut self, now: Micros) {
         let (Some(b), Some(e)) = (self.bodies.as_mut(), self.engine.as_ref()) else {
@@ -10096,6 +10107,7 @@ impl Clock {
             effects.extend(e.out());
             assembled = e.assembled();
         }
+        self.recounted(&mut effects, now);
         // #5730: a run's entries keep the time their step was due (#3991: a timer's at its own due time, even after a
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
@@ -10213,6 +10225,21 @@ impl Clock {
         }
     }
 
+    /// The forms' `effects`, about to be written, each count they move worked out again where an edit or a held back act
+    /// changed it since ([`sim::forms::Forms::recount`]); an act its count has no room for any more is refused.
+    fn recounted(&mut self, effects: &mut Vec<Effect>, now: Micros) {
+        while let Some((id, r)) = (self.forms.forms).recount(self.replica.tree(), effects) {
+            let its = |e: &Effect| e.envelope.cause == Cause::Intent(id);
+            let (group, rest) = std::mem::take(effects).into_iter().partition(its);
+            *effects = rest;
+            if let Some(e) = self.engine.as_mut() {
+                e.give_unwritten(id);
+            }
+            self.group_refused(Some(id), group, &r, false, now);
+        }
+        self.forms.forms.counts_written();
+    }
+
     /// #7820: the forms' entries of each intent whose entries move a thing walkers go round
     /// ([`sim::ground::moves_solid`]: a form's take of it from the ground, its put of it) are held, and its walkers'
     /// maps prepared from them off the clock ([`CheckJob::Held`]), as a set-down's are; they are written at a later tick
@@ -10277,9 +10304,18 @@ impl Clock {
                 }
                 continue;
             }
-            // #8725: taken by a body while the maps were prepared: refused, not prepared again.
+            // Held over ticks: the entries happen at their commit, as a delayed part's do (`crews_parts`).
+            let mut effects = h.first.clone();
+            for e in &mut effects {
+                e.envelope.at = e.envelope.at.max(now);
+            }
+            // #8725: taken by a body while the maps were prepared: refused, not prepared again. So is one whose thing
+            // no longer has what the act needs of it; a count it moves is the one there is now (`Forms::landing`).
             if checked.is_ok()
-                && let Err(r) = self.still_free(&h.first, &[])
+                && let Err(r) = self.still_free(&h.first, &[]).and_then(|()| {
+                    let (tree, bodies) = (self.replica.tree(), self.bodies.as_mut());
+                    self.forms.landing(tree, bodies, id, &mut effects, now)
+                })
             {
                 if let Ok(Some(m)) = &mut checked {
                     kept.push(std::mem::take(&mut m.surfaces));
@@ -10309,11 +10345,8 @@ impl Clock {
             let done = checked.and_then(|maps| {
                 outside_lowering(self.engine.as_ref(), &self.replica, &first, None, now)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
-                let mut effects = first.clone();
                 for (k, e) in effects.iter_mut().enumerate() {
                     e.envelope.sequence = replica.version() + k as u64;
-                    // Held over ticks: the entries happen at their commit, as a delayed part's do (`crews_parts`).
-                    e.envelope.at = e.envelope.at.max(now);
                 }
                 let write = || {
                     sim::commit::write_guarded(replica, &effects, structure)
@@ -12262,6 +12295,7 @@ impl Clock {
         self.makes_out(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
+        self.set_refills(now);
         // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
         // thing, leaves that form's links too, in this tick (a listener who rises is no longer in the lecture's
         // audience; a dancer who steps off the floor is no longer a dancer).

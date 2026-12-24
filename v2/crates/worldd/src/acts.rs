@@ -4008,6 +4008,8 @@ pub struct Acts {
     /// Every kind's timed fields' defaults, read from the entries (#6371): a form's `create` sets each on the made
     /// thing at its tick; given again to forms read back at a restart.
     timed_defaults: Arc<sim::timed::Defaults>,
+    /// The stocks that refill ([`crate::refill`]).
+    refills: crate::refill::Refills,
     /// The forms of the world's things whose walk point no body reaches, as the start worked them out (#7365,
     /// [`crate::no_reach`]): such a form is refused by the reason's name before any walk.
     no_reach: Arc<crate::no_reach::NoReach>,
@@ -6715,6 +6717,7 @@ impl Acts {
             timed: false,
             stocks: Arc::default(),
             timed_defaults,
+            refills: Default::default(),
             no_reach: Arc::default(),
             places_out: PlacesOut::default(),
         }
@@ -9105,6 +9108,21 @@ impl Acts {
         (ending, acts.collect())
     }
 
+    /// Whether act `intent`'s `effects`, held back until the walkers' maps were ready, may land now, each count they
+    /// move worked out again as the world is ([`Forms::landing`]).
+    pub fn landing(
+        &mut self,
+        tree: &Tree,
+        bodies: Option<&mut Bodies>,
+        intent: Id,
+        effects: &mut Vec<Effect>,
+        now: Micros,
+    ) -> R<()> {
+        self.with(tree, bodies, (0, now), |forms, w| {
+            forms.landing(w, intent, effects)
+        })
+    }
+
     /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
     pub fn committed(
         &mut self,
@@ -9569,6 +9587,13 @@ impl Acts {
         let out = std::mem::take(&mut self.forms.out);
         self.effect_timers(&out);
         out
+    }
+
+    /// After a tick's commits, `effects`: the timers of the refills that are due and that nothing started
+    /// ([`crate::refill`]), to be written by the world and handed back to [`Acts::effect_timers`].
+    pub fn refills(&mut self, tree: &Tree, effects: &[Effect], now: Micros) -> Vec<Effect> {
+        let entry = |n: &replica::tree::NodeRef<'_>| entry_as_written(&self.kinds, tree, n);
+        (self.refills).due(tree, effects, &entry, &mut self.mint, now)
     }
 
     /// Install timers only once their effect group is accepted for writing.

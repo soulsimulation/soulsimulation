@@ -5,6 +5,11 @@
 //! gives the first free place, in the select's own order.
 use super::*;
 
+#[path = "counts.rs"]
+mod counts;
+#[path = "refilled.rs"]
+mod refilled;
+
 const BOARD: &str = "eden:collage_board";
 const PAPER: &str = "eden:collage_paper";
 /// Not a rack and not a table: a board whose cells take mosaic tiles alone (#8809).

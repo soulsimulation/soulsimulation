@@ -2570,6 +2570,82 @@ fn i7820_solid_effects_wait_for_commit_and_cancel_without_transferring() {
     }
 }
 
+/// An act that takes a solid thing and also moves a count waits for the walkers' maps. What another changes of the count
+/// meanwhile stands: the act's own change is worked out again as it lands, and is refused when there is no room for it.
+#[test]
+fn i10484_a_count_held_back_is_worked_out_as_it_is_written() {
+    use skills::form_runner::{Effect as Fx, Of};
+    for (meanwhile, lands) in [(5, Some(6)), (9, Some(10)), (MAX as u64, None)] {
+        let mut b = Bench::new(1, 2, &[5, 0]);
+        let (body, stand, load) = (id(2), id(100), id(101));
+        let set = |node: Id, field: u64, to: Value| {
+            let mut e = world_set(node, 0);
+            let Body::Changes(cs) = &mut e.body else {
+                unreachable!()
+            };
+            let by = None;
+            cs[0].change = Change::Set {
+                node,
+                field,
+                to,
+                by,
+            };
+            e
+        };
+        let row = [0, 0, 100, 100, 0, 0, 200].map(Value::Uint).to_vec();
+        let solids = Value::Array(vec![Value::Array(row)]);
+        b.commit(vec![set(load, crate::ground::scene::F_SOLIDS, solids)]);
+        b.p.forms.defer_solids = true;
+        let it = intent(body, 930);
+        let steps = bind(&b.entry, "lift_other").unwrap();
+        let what = Of::Node(load);
+        let field = AMOUNT;
+        let does = vec![Fx::Take { what }, Fx::Add { field, by: 1 }];
+        let now = b.now;
+        {
+            let (mut w, forms) = b.world();
+            let limits = Limits::default();
+            forms
+                .start(&mut w, body, stand, it, steps, does, limits, now)
+                .expect("started");
+        }
+        for _ in 0..100 {
+            b.flush();
+            if b.p.forms.committing(it.id) {
+                break;
+            }
+            b.tick();
+        }
+        let [(held, mut effects)] = std::mem::take(&mut b.p.forms.map_effects)
+            .try_into()
+            .unwrap();
+        assert_eq!(held, it.id);
+        b.commit(vec![set(stand, AMOUNT, Value::Uint(meanwhile))]);
+        let got = {
+            let (w, forms) = b.world();
+            forms.landing(&w, it.id, &mut effects)
+        };
+        let counts = effects.iter().flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs.as_slice(),
+            _ => &[],
+        });
+        let counts: Vec<_> = counts
+            .filter_map(|c| match &c.change {
+                Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
+                _ => None,
+            })
+            .collect();
+        println!("#10484 meanwhile {meanwhile}: {got:?}, {counts:?}");
+        match lands {
+            Some(n) => {
+                assert_eq!(got, Ok(()));
+                assert_eq!(counts, vec![Value::Uint(n)]);
+            }
+            None => assert_eq!(got.expect_err("no room").name, "out-of-range"),
+        }
+    }
+}
+
 /// Two body-owned forms can start before either reaches contact. Holding every map callback must not hide the
 /// first form's argument from the second. Both arrival orders and cancellation/replacement release the reservation.
 #[test]
