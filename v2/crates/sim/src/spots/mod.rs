@@ -143,8 +143,8 @@ pub const SWEEP_EVERY: Micros = 60_000_000;
 const LEVEL: i64 = 1_000_000;
 /// A place's way in (#6040). Within this of the asker, µm, a place is granted only if the asker's way in to it keeps
 /// both radii and [`WAY_SLACK`] from every body at rest ([`way_in_shut`]: straight, or round the one body that alone
-/// shuts the straight way and keeps the target's point or stands beside the asker, #7491, #10188); farther, only if bodies at rest have not walled it in ([`walled`]) and the asker's
-/// way in to it keeps as clear of the bodies at rest round the target, those among its table's places (#6776: a body
+/// shuts the straight way and keeps the target's point or stands beside the asker, #7491, #10188); farther, only if
+/// bodies at rest have not walled it in ([`walled`]) and the asker's way in to it keeps as clear of the bodies at rest round the target, those among its table's places (#6776: a body
 /// beside a far asker shuts nothing, the line there is not yet the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive, whatever
 /// order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a walk
 /// granted again from outside a crowd is given a place at its edge, never one across it.
