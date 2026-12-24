@@ -9,6 +9,7 @@ import type { SkyFields } from './sky-record.ts';
 import type { DefaultFamily } from './family-record.ts';
 import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
+import type { MovedRows, Roam } from './moving.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
 export type NodeRec = {
@@ -98,6 +99,8 @@ export type NodeRec = {
   course?: Uint8Array;
   /** #4932: its course says its headings: it is turned as it goes, and whoever sits in it stays seated. */
   turns?: true;
+  /** #10179: the walk of a thing the world itself moves (fields 112, 113), for the replica's `roamAt` (moving.ts). */
+  roam?: Roam;
   /** N14: the courses of a ride's seats that move with their cabins (field 88, `replica::schedule::F_SEAT_COURSES`), by
    *  slot, each its value's canonical bytes for `courseAt`: the slot's point in the thing's frame. */
   seats?: Record<number, Uint8Array>;
@@ -183,7 +186,9 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
-  leaves?: Record<string, number> };
+  leaves?: Record<string, number>;
+  /** #10179: where each thing the world itself moves is over the part, and a little past it (moving.ts). */
+  moved?: MovedRows };
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */

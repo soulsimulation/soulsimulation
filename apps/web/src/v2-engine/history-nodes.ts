@@ -9,6 +9,7 @@ import {defaultFamilyOf} from './source/family-record.ts';
 import {skyFields} from './source/sky-record.ts';
 import {publicSoul,type NodeRec} from './source/source.ts';
 import {courseOf} from './course-samples.ts';
+import {roamOf} from './source/moving.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -42,6 +43,7 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
   if (f.has(80)) Object.assign(rec, courseOf(f.get(80), encode));
+  Object.assign(rec, roamOf(f, encode)); // #10179
   // the world node's calendar, zone and weather, as the live reader reads them (#10225: without the zone the past was lit at UTC)
   const sky = skyFields(f);
   if (sky) rec.sky = sky;

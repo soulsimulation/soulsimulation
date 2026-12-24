@@ -38,4 +38,6 @@ declare module 'replica' {
   }
   export function groundSheet(x: number, z: number, hash: Uint8Array, file: Uint8Array): GroundSheet;
   export function groundSquare(id: Uint8Array, x: number, z: number, hash: Uint8Array, file: Uint8Array): Uint8Array;
+  /** #10179: `count` rows of a thing the world itself moves, `step` µs apart from world time `from` µs (source/moving.ts). */
+  export function roamAt(walk: Uint8Array, change: Uint8Array, from: bigint, step: bigint, count: number): BigInt64Array;
 }
