@@ -669,6 +669,38 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
     }
 }
 
+/// #9242: a thing that is being put up is moved while somebody walks to it to look. Their walk, which was sent to end
+/// beside it, ends as far beside it where it is now, and not in the middle of it.
+#[test]
+fn i9242_a_walk_that_ends_beside_a_thing_ends_beside_it_where_it_has_been_moved_to() {
+    let (mut b, live, closed) = bench();
+    b.closed = Arc::new(closed);
+    let n = |name: &str| live.nodes[name];
+    let (walker, moved, ground) = (n("walker"), n("moved"), n("ground"));
+    let before = import_eden::load(&facts(false)).unwrap().tree;
+    let beside = |(x, z): (i64, i64)| Vec3::new((x + 3_000) * 1_000, 0, z * 1_000);
+    let id = Id::new(Scope([0x92; 16]), 42).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: moved,
+            point: None,
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    b.walks_end_beside(BTreeMap::from([(id, (moved, (ground, beside(WAS))))]));
+    let started = b.start_committed_in(&before, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    assert_eq!(until_ended(&mut b, &before, 40), None, "still on its way");
+    let ended = until_ended(&mut b, &live.tree, 4_000).expect("the walk ends");
+    assert_eq!(ended, (id, Ok(())));
+    let stood = b.runner.controller.body(walker).unwrap().pose.position;
+    let off = level(stood, beside(NOW));
+    assert!(off <= 400_000, "{off} µm from where it was to end: {stood:?}");
+}
+
 /// #8812: the owner of a closed container that its owner sees into walks to a thing in it and is told how far it is;
 /// another Soul's walk is refused in the words of a node that is not there. One whose rule
 /// leaves the owner out hides it from the owner too.

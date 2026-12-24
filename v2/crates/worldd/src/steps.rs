@@ -735,6 +735,8 @@ pub(super) const STEP_CLEAR_PITCH: i64 = 250_000;
 /// How far apart, middle to middle, the members of a build stand back from it, µm ([`Engine::stand_back`]).
 const STAND_APART: i64 = 1_250_000;
 pub(super) const STEP_CLEAR_MOST: i64 = 8_000_000;
+/// How far one who only came to see is sent where nearer ground is taken (#9242), µm.
+pub(super) const STEP_CLEAR_FAR: i64 = 2 * STEP_CLEAR_MOST;
 
 /// The public settling observation and the obstruction at the first
 /// set-down are distinct. A body need not be named for its move to matter.
@@ -1124,6 +1126,12 @@ pub(super) fn off_way(p: Vec3, way: [Vec3; 2]) -> i64 {
     ((x * x + z * z) as u128).isqrt() as i64
 }
 
+/// Whether `p` is at least `by` µm off that stretch: [`off_way`], with no root to take.
+pub(super) fn clear_of_way(p: Vec3, way: [Vec3; 2], by: i64) -> bool {
+    let [x, z] = beside_line(p, way);
+    x * x + z * z >= i128::from(by).pow(2)
+}
+
 /// Where `p` is on the plan from the nearest point of the stretch from `a` to `b`, µm.
 fn beside_line(p: Vec3, [a, b]: [Vec3; 2]) -> [i128; 2] {
     let (dx, dz) = ((b.x - a.x) as i128, (b.z - a.z) as i128);
@@ -1134,6 +1142,48 @@ fn beside_line(p: Vec3, [a, b]: [Vec3; 2]) -> [i128; 2] {
     }
     let t = (px * dx + pz * dz).clamp(0, len2);
     [px - dx * t / len2, pz - dz * t / len2]
+}
+
+/// An assembly being put up, as one step reads it for whoever comes to see it ([`Engine::put_up`], #9242).
+pub struct PutUp<'a> {
+    site: WorkSite,
+    /// What its open and filled places take.
+    takes: &'a BTreeMap<u64, BTreeSet<String>>,
+    /// Who takes part in a build on it, or in any carry.
+    workers: BTreeSet<Id>,
+    /// Its places and the loose parts they take, and the places of the other assemblies beside it.
+    ways: Vec<Way>,
+    near: Vec<Way>,
+}
+
+impl PutUp<'_> {
+    fn stand(
+        &self,
+        town: &sim::walk::town::Town,
+        c: &Controller,
+        body: Id,
+        taken: &[(Id, [i64; 2])],
+    ) -> Option<Vec3> {
+        stand_beside(&self.site, (&self.ways, &self.near), town, c, body, taken)
+    }
+}
+
+/// Where `body` may stand beside `site` ([`WorkSite::aside`]), clear of its `ways`, and of those `near` it where there is
+/// such ground.
+fn stand_beside(
+    site: &WorkSite,
+    (ways, near): (&[Way], &[Way]),
+    town: &sim::walk::town::Town,
+    c: &Controller,
+    body: Id,
+    taken: &[(Id, [i64; 2])],
+) -> Option<Vec3> {
+    let both = || {
+        let all: Vec<Way> = ways.iter().chain(near).copied().collect();
+        site.aside(town, c, body, &all, taken)
+    };
+    let clear_of_both = (!near.is_empty()).then(both).flatten();
+    clear_of_both.or_else(|| site.aside(town, c, body, ways, taken))
 }
 
 /// Retain a refusal for as long as it applies. Once the place walker gives up, the same join cannot
@@ -1478,42 +1528,83 @@ impl Engine {
         loose_ways((&self.rules, &self.loads), tree, plan, ground, first, ways)
     }
 
-    /// #9242: where a walk of `body` to `thing` ends while `thing` is an assembly that still has an open place: beside it
-    /// ([`WorkSite::aside`]), so that nobody who comes to see it is sent to where its crews work. Clear of `taken` too,
-    /// where others are sent now. None, and the walk ends as one to any other thing, for whoever goes there to work: one
-    /// in the crew of a build on it or of a carry, or with a thing in hand that a place of it takes. None too once every
-    /// place is filled.
-    pub fn beside_work(
+    /// `thing` as whoever comes to see it is kept clear of it, while it is an assembly with an open place (#9242): read
+    /// once for all who are sent to it in a step ([`Engine::beside_work`]). None for any other thing, and once every place
+    /// is filled.
+    pub fn put_up(
         &self,
         tree: &Tree,
-        (c, town): (&Controller, &sim::walk::town::Town),
-        body: Id,
+        town: &sim::walk::town::Town,
         thing: Id,
-        taken: &[(Id, [i64; 2])],
-    ) -> Option<(Id, Vec3)> {
+    ) -> Option<PutUp<'_>> {
         let site = self.unfinished(tree, town, thing)?;
         let node = |id: Id| tree.node(tree.handle(id)?);
         let works = |a: &Id| {
             node(*a).and_then(|n| n.parent()) == Some(thing) || self.carries.contains_key(a)
         };
-        let crew = |a: Id| self.activities.members(a).unwrap_or_default().iter();
-        let takes = &self.rules.kinds.get(node(thing)?.kind().as_str())?.slots;
-        let brings = (tree
-            .handle(body)
-            .and_then(|h| tree.children(h))
-            .into_iter()
-            .flatten())
-        .filter_map(|h| tree.node(*h))
-        .any(|n| (takes.values()).any(|kinds| kinds.contains(plain(n.kind().as_str()))));
-        if brings
-            || (self.activities.ids().into_iter().filter(works))
-                .any(|a| crew(a).any(|m| m.body == body))
-        {
+        let ids = self.activities.ids().into_iter().filter(works);
+        let workers = ids.flat_map(|a| self.activities.everyone(a).unwrap_or_default());
+        Some(PutUp {
+            takes: &self.rules.kinds.get(node(thing)?.kind().as_str())?.slots,
+            workers: workers.map(|m| m.body).collect(),
+            ways: site.ways((&self.rules, &self.loads), tree)?,
+            near: self.near_by(tree, town, &site),
+            site,
+        })
+    }
+
+    /// Where a walk of `body` to the assembly `up` ends (#9242): beside it ([`WorkSite::aside`]), so that nobody who comes
+    /// to see it is sent to where its crews work. Clear of `taken` too, where others are sent now. None, and the walk ends
+    /// as one to any other thing, for whoever goes there to work: one who takes part in a build on it or in a carry, or
+    /// with a thing in hand that a place of it takes.
+    pub fn beside_work(
+        &self,
+        tree: &Tree,
+        (c, town): (&Controller, &sim::walk::town::Town),
+        body: Id,
+        up: &PutUp<'_>,
+        taken: &[(Id, [i64; 2])],
+    ) -> Option<(Id, Vec3)> {
+        let brings = || {
+            (tree
+                .handle(body)
+                .and_then(|h| tree.children(h))
+                .into_iter()
+                .flatten())
+            .filter_map(|h| tree.node(*h))
+            .any(|n| (up.takes.values()).any(|kinds| kinds.contains(plain(n.kind().as_str()))))
+        };
+        if up.workers.contains(&body) || brings() {
             return None;
         }
-        let ways = site.ways((&self.rules, &self.loads), tree)?;
-        let to = site.aside(town, c, body, &ways, taken)?;
-        Some((site.floor, to))
+        let to = up.stand(town, c, body, taken)?;
+        Some((up.site.floor, to))
+    }
+
+    /// The places of the other assemblies being put up on the floor of `site`, near enough for one who stands beside it to
+    /// stand in them (#9242).
+    fn near_by(&self, tree: &Tree, town: &sim::walk::town::Town, site: &WorkSite) -> Vec<Way> {
+        let Some(asm) = self.asm.as_ref() else {
+            return Vec::new();
+        };
+        let others = (tree.handle(site.floor))
+            .and_then(|h| tree.children(h))
+            .unwrap_or_default();
+        (others.iter())
+            .filter_map(|h| tree.node(*h))
+            .filter(|n| n.id() != site.id && asm.is_assembly(n.kind().as_str()))
+            .filter(|n| {
+                let at = n.place().map(|p| [p.position.x, p.position.z]);
+                at.and_then(|p| site.nearest(p)).is_some_and(|(gap, _)| {
+                    // (its own places lie round where it is)
+                    gap <= i128::from(STEP_CLEAR_FAR + STEP_CLEAR_MOST)
+                })
+            })
+            .filter_map(|n| self.unfinished(tree, town, n.id()))
+            .filter(|other| other.floor == site.floor)
+            .flat_map(|other| other.places)
+            .map(|p| ([p, p], STEP_CLEAR_WORK))
+            .collect()
     }
 
     /// Assembly `thing` as a place of work, while one of its places is open (#9242).
@@ -1540,7 +1631,8 @@ impl Engine {
         if on != site.floor || (ways.iter()).all(|(w, by)| off_way(here, *w) >= by + own) {
             return None;
         }
-        let to = site.aside(town, c, body, &ways, &[])?;
+        let near = self.near_by(tree, town, &site);
+        let to = stand_beside(&site, (&ways, &near), town, c, body, &[])?;
         Some((thing, site.floor, to))
     }
 

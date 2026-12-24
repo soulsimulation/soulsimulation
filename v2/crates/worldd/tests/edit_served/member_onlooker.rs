@@ -23,6 +23,47 @@ fn i9242_who_comes_to_see_a_timber_shade_stands_clear_of_it() {
     );
 }
 
+/// A second shade is to be put up 4.5 m east of the first, in the way of whoever comes from there to see the first: they
+/// end clear of the places of both.
+#[test]
+fn i9242_who_comes_to_see_one_site_does_not_stand_in_the_next() {
+    let (w, _server, site, socket) = staged(
+        "9242-two",
+        "carpentry/shade_site",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        2,
+    );
+    let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
+    let (_, rules) = served_copy(&w);
+    let second = (x + 4_500_000, z);
+    let ops = [on_ground(&w, &rules, "mars:shade_site", second)];
+    let next = super::member_bay::edit_from(&w, &socket, creator(0xe3), 40, &ops, false)[&1];
+    let mut h = Hand::new(&socket, &w, w.souls[0]);
+    let feet = |h: &Hand| body_at(&w, body_of(&w, h.soul));
+    let from = v3(x + 12_000_000, 0, z);
+    h.walk_to(w.ground, from);
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let got = h.act("eden:walk", site, BTreeMap::new());
+    assert_eq!(got.kind, 1, "a walk to the first: {got:?}");
+    let at = feet(&h);
+    let copy = served_copy(&w).0;
+    let t = copy.tree();
+    let gap = |site: Id| {
+        let ground = t.handle(w.ground).unwrap();
+        let places = sim::ground::scene::slot_points(t, t.handle(site).unwrap(), ground).unwrap();
+        places.iter().map(|(_, q)| flat(*q, at)).min().unwrap()
+    };
+    println!(
+        "9242-two: stands ({}, {}) mm from the first, {} and {} mm from the places",
+        (at.x - x) / 1000,
+        (at.z - z) / 1000,
+        gap(site) / 1000,
+        gap(next) / 1000
+    );
+    assert!(gap(site) >= CLEAR && gap(next) >= CLEAR, "{at:?}");
+}
+
 /// How far from every place of the plan and from every loose part's middle an onlooker's feet are at least, µm: a hold's
 /// reach and half a metre.
 const CLEAR: i64 = 1_200_000;
