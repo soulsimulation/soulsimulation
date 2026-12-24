@@ -1223,6 +1223,12 @@ impl Lines {
         }
     }
 
+    /// Whether `thing` is hauled on the line of `first`.
+    pub(crate) fn hauls(&self, first: Id, thing: Id) -> bool {
+        let kept = self.kept.get(&first);
+        kept.is_some_and(|k| k.hauls.contains(&thing))
+    }
+
     /// The ground each one has booked at `at`: of those with somebody near, or of those that could come between the two
     /// corners `about`.
     pub(crate) fn booked(&self, at: Micros, about: Option<[Xz; 2]>) -> Vec<(Id, Swept)> {

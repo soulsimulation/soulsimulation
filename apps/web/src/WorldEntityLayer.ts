@@ -33,6 +33,7 @@ import { clearBuildingPrefetch, prefetchBuilding } from './gen-mesh/building.mes
 import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
+import { drawnWays } from '../../../mars/viewer/app/engine-view/way-gone.ts';
 import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
@@ -1187,7 +1188,7 @@ export class WorldEntityLayer {
       if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
       if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: restYaw });
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
-      if ((ride || native || inHand) && !d.motion?.def.components.spin) { const r = roll(d.obj, this.rolled.get(id) ?? null); if (r) this.rolled.set(id, r); }   // #4932: its wheels turn by the way it goes
+      if ((ride || native || inHand) && !d.motion?.def.components.spin) { const r = roll(d.obj, this.rolled.get(id) ?? null); if (r) { this.rolled.set(id, r); drawnWays.set(id, r); } }   // #4932: its wheels turn by the way it goes
       if (carrying) { d.obj.updateWorldMatrix(true, false); const m = drawnMove(this.restMatrix, d.obj.matrixWorld, this.carriers.get(id) ?? new THREE.Matrix4()); this.carriers.set(id, still(m) ? null : m); }
     }
     // #7084: the pools' culling spheres are measured after this frame's instances are placed, not before: a thing redrawn
@@ -1675,6 +1676,8 @@ export class WorldEntityLayer {
     const w = waterLevel(this.model.ground(), x, z);
     return w !== null && w > y ? w : y;
   };
+  /** What `read` makes of that ground and of the world's things on it (creatures/laid-ground.ts); null before the first world. */
+  readGround = <T>(read: (terrain: (x: number, z: number) => number | null, model: WorldModel) => T): T | null => this.model && read(this.groundAt, this.model);
   /** groundAt's exact height without baking a terrain tile that is not baked yet (Terrain.peek): for scans of far points
    *  (world-env's lamp pools), which otherwise bake the whole world's terrain in one frame before a phone's card. */
   groundPeek = (x: number, z: number): number | null => {
@@ -1687,7 +1690,7 @@ export class WorldEntityLayer {
   };
 
   dispose() {
-    this.dropParts();
+    this.dropParts(); for (const id of this.rolled.keys()) drawnWays.delete(id);
     this.decoderDisposed = true; this.decoder?.dispose();
     this.sites.dispose();
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.removeEventListener('childadded', this.onPoolGeometryAdded);

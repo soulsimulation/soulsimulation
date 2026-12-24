@@ -4,7 +4,8 @@
 // changes in one frame, once every picture it needs is made, a few milliseconds of making a frame. Back in the present the
 // pictures go and today's things show, nothing made again.
 // Loaded with the first past window (history-feed.ts), so the first load does not carry it. What is in a hand in the window
-// is thingsHeld's (history-feed.ts), a body or a thing on a course the takes'.
+// is thingsHeld's (history-feed.ts), a body or a thing on a course the takes', one the world itself moves (#10179)
+// WorldMovedBodies.ts's: at a moment at which it goes about it is no thing here.
 // #10372: so with a thing's state, as far as its picture shows it (a door that stood open, a lamp that was lit, a full bowl):
 // today's thing stays built and hidden, and a second picture of it, in its state of then, stands in its place. A sign whose
 // words were changed since shows today's: the history holds no words, only what names them.
@@ -94,17 +95,18 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
     const a = there(then.get(id)), b = there(now.get(id)), n = (a ?? b)!;
     if (isFrame(n.kind) || n.kind.startsWith('souls:') || isBody(n as never) || n.course || (b && b.course)) return;
     const like = !!a && !!b && shaped(a, b);
-    const eid = n.origin && layerDraws(n as { kind: string; origin: string }) ? n.origin : entityId(id);
-    const state = like ? stateThen(a, b, drawn(eid), stateOf) : null, moved = !like || elsewhere(id);
+    // #10179: one that roams is drawn by its walk, so whether it did then or does now is another picture of it
+    const eid = n.origin && layerDraws(n as { kind: string; origin: string }) ? n.origin : entityId(id), alike = like && !a?.roam === !b?.roam;
+    const state = alike ? stateThen(a, b, drawn(eid), stateOf) : null, moved = !alike || elsewhere(id);
     if (!moved && !state) return;
-    const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
+    const at = (nodes: Nodes, r: NodeRec | undefined) => (r && !r.roam && !inHand(nodes as never, id) ? placedOf(nodes as never, id) : null), p = at(then, a), q = at(now, b);
     if (!p && !q) return;
     const turn = (x: number, y: number) => Math.abs(((x - y) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
     const still = !moved || (like && !!p && !!q && p.p.every((v, i) => Math.abs(v - q.p[i]) < NEAR_M) && turn(p.yaw, q.yaw) < NEAR_RAD && [0, 1].every((i) => turn(p.tilt?.[i] ?? 0, q.tilt?.[i] ?? 0) < NEAR_RAD));
     if (still && !state) return;
     // two records of one thing (removed, and put back under its name): the one that is somewhere then
     if (out.has(eid) && !p) return;
-    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: like && !state, ...(state ? { state, still } : {}) });
+    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: alike && !state, ...(state ? { state, still } : {}) });
   };
   let k = 0;
   for (const [id, n] of then) { if (there(n)) look(id); if (++k % STEP === 0) yield; }

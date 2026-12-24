@@ -629,6 +629,8 @@ pub(crate) struct Built {
     anew: Vec<String>,
     /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
     carried: BTreeMap<String, bool>,
+    /// What its facts say of the points their things list, for the start's geometry (#10458).
+    laid: Arc<import_eden::FactPlaces>,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -995,6 +997,7 @@ fn build_from(
         stock,
         anew: Vec::new(),
         carried,
+        laid: Arc::new(im.laid),
     })
 }
 
@@ -1387,7 +1390,8 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
     .with_stated(
         &catalog.entries,
         worldd::engine::Stated::for_tree(&catalog.entries, live.tree()),
-    );
+    )
+    .with_laid(&built.laid);
     let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
@@ -1466,8 +1470,7 @@ fn entry_files(dir: &Path) -> R<Vec<String>> {
 /// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), and read as this build reads
 /// its entry (#9078); then [`fork_support`] refuses by name a pin neither this build makes nor the fork keeps.
 fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
-    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
-    let taken = kept_revisions(&kept, header, built);
+    let taken = kept_pins(dir, header, built);
     if !taken.is_empty() {
         let shown: Vec<&str> = taken.iter().map(Name::as_str).collect();
         println!(
@@ -1478,6 +1481,19 @@ fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
     }
     let makes: Vec<Name> = built.header.kinds.iter().cloned().chain(taken).collect();
     fork_support(dir, header, &makes)
+}
+
+/// The pins of `header` the fork at `dir` keeps in its [`KEPT_KINDS`] and `built` does not make, given `built`'s rules
+/// ([`kept_revisions`]): what its start takes from there, and so what an entries upgrade counts as made too (#10234).
+pub(crate) fn kept_pins(dir: &Path, header: &Header, built: &mut Built) -> Vec<Name> {
+    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
+    kept_revisions(&kept, header, built)
+}
+
+/// The kinds a world of `facts` pins with `entries`, by their full names: what an entry's change does to its kind's
+/// hash (#10234).
+pub(crate) fn pins(facts: &str, entries: &[(String, Json)]) -> R<Vec<Name>> {
+    Ok(build_from(None, facts, entries, None, false)?.header.kinds)
 }
 
 /// A world's kinds text (`world.kinds`): a fork's, written at the fork from its template and at each start, keeps the
@@ -1598,10 +1614,11 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 }
 
 /// A fork's support as its start reads it (#6802). Its `boot` is written once, at the fork, and never again, and so is
-/// its header; the release's move may add entries beside the ones `boot` names (`entries_upgrade`), never change one.
-/// The start checks:
+/// its header; the release's move may add entries beside the ones `boot` names, and change one of those whose kind
+/// keeps its hash (`entries_upgrade`, #10234). The start checks:
 ///
-/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, and the facts, moves, entry point and
+/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, or one a release wrote there
+///   ([`worldd::boot::Changes`]), and the facts, moves, entry point and
 ///   body catalogue hash as `boot` gives, under the world's own header's kinds (which `boot` pins too);
 /// - each kind the world's header pins is, by its exact pin, among the kinds this build makes (`built`: from its code,
 ///   the facts and `entries/`);
@@ -1609,11 +1626,11 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 ///   activity (`<kind>_activity`): a kind added since, which this start defines in the world's history
 ///   ([`adopt`] leaves it new, [`added_kinds`] defines it).
 ///
-/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed or gone, the
+/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed otherwise or gone, the
 /// header or `boot` changed, an extra file that is not an added kind's entry.
 fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
     let refused = |why: String| format!("served-fork-support-mismatch: {why}");
-    let named = worldd::boot::fits(dir, header).map_err(refused)?;
+    let named = worldd::boot::fits(dir, &header.kinds).map_err(refused)?;
     if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
         return Err(refused(format!(
             "the world's header pins {}, which this build does not make nor the fork's {KEPT_KINDS} keep",
@@ -3859,8 +3876,13 @@ const ARCHIVE_WINDOW: u64 = 64 << 20;
 /// soak. Nothing is dropped: the stream is handed every record, in order, from one place or the other.
 const STREAM_WINDOW: u64 = 64 << 20;
 
+/// The most bytes of records that wait in the shipper's channel (#10474). Past it they stay in the log on the disk,
+/// which the compactor keeps from the shipper's mark on, and the shipper reads them from there once it has taken those
+/// queued ([`ShipFeed`]): a store out of reach for hours costs this much memory at most.
+const SHIP_WINDOW: u64 = 64 << 20;
+
 /// What a reader that follows the log is handed in memory and what is left for it in the log, shared by the hander
-/// and the reader: [`Off`] and the archiver, the `synced` thread and the public stream.
+/// and the reader: [`Off`] with the archiver and with the shipper, the `synced` thread and the public stream.
 struct Handover {
     window: u64,
     /// Where its counts are said (`health.json`).
@@ -4018,9 +4040,10 @@ struct LogReader {
 /// What takes a record and its number: the public stream's writer.
 type Push<'a> = dyn FnMut(u64, &[u8]) -> Result<(), Refusal> + 'a;
 
-/// One batch of the records left in the log for the public stream ([`Handover`], [`STREAM_WINDOW`]), handed to `push`
-/// in order; whether any were left. The stream calls it when its channel is empty. A batch that reads nothing and
-/// does not move on, with records still left, is refused by name (`log-read`): every record left is on the disk.
+/// One batch of the records left in the log for the public stream ([`Handover`], [`STREAM_WINDOW`]) or the shipper
+/// ([`ShipFeed`]), handed to `push` in order; whether any were left. They call it when their channel is empty. A batch
+/// that reads nothing and does not move on, with records still left, is refused by name (`log-read`): every record left
+/// is on the disk.
 fn stream_from_log(
     handover: &Handover,
     log: &mut LogReader,
@@ -4257,8 +4280,97 @@ impl LogReader {
     }
 }
 
+/// The shipper's records (#10474): those in its channel, then those left in the log past [`SHIP_WINDOW`], in order.
+struct ShipFeed {
+    rx: Receiver<Numbered>,
+    handover: Arc<Handover>,
+    log: LogReader,
+    /// Read from the log and not given yet: a batch at most.
+    read: std::collections::VecDeque<Numbered>,
+    /// The first record its claim ships: none left in the log before it is read, as the compactor may drop those.
+    from: u64,
+    /// Set once the world has ended and dropped the channel.
+    over: Arc<std::sync::atomic::AtomicBool>,
+    /// Why the log was not read, said once until it is.
+    fault: Option<String>,
+}
+
+impl ShipFeed {
+    /// Reads on in the log, when records were left there; whether any were.
+    fn read_on(&mut self) -> Result<bool, Refusal> {
+        if let Some((at, _, end)) = self.handover.left()
+            && at < self.from
+        {
+            let to = self.from.min(end);
+            self.handover.read_to(to, to)?;
+        }
+        let read = &mut self.read;
+        stream_from_log(&self.handover, &mut self.log, &mut |record, bytes| {
+            read.push_back((record, bytes.to_vec()));
+            Ok(())
+        })
+    }
+}
+
+impl shipping::Records for ShipFeed {
+    fn next(&mut self, mut wait: std::time::Duration) -> shipping::Next {
+        loop {
+            if let Some((record, bytes)) = self.read.pop_front() {
+                return shipping::Next::Record(shipped(record, bytes));
+            }
+            // The channel first: what was left in the log came after it.
+            let ended = match self.rx.recv_timeout(wait) {
+                Ok((record, bytes)) => {
+                    self.handover.took(bytes.len());
+                    return shipping::Next::Record(shipped(record, bytes));
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.over.store(true, std::sync::atomic::Ordering::SeqCst);
+                    true
+                }
+            };
+            match self.read_on() {
+                Ok(true) => self.fault = None,
+                Ok(false) if ended => return shipping::Next::Ended,
+                Ok(false) => return shipping::Next::Nothing,
+                // Kept and tried again, as an upload is: the records are in the log, and the world goes on.
+                Err(e) => {
+                    let fault = refusal(e);
+                    if self.fault.as_ref() != Some(&fault) {
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "worldd: the shipper could not read the log, tried again: {fault}"
+                        );
+                        self.fault = Some(fault);
+                    }
+                    std::thread::sleep(shipping::POLL);
+                    return shipping::Next::Nothing;
+                }
+            }
+            wait = std::time::Duration::ZERO;
+        }
+    }
+}
+
+/// Record `record` for the shipper, with its acts.
+fn shipped(record: u64, bytes: Vec<u8>) -> Item {
+    let acts = if recorder::is_input(&bytes) {
+        0
+    } else {
+        replica::effects::Part::read(&bytes).map_or(0, |p| p.effects.len() as u64)
+    };
+    Item {
+        record,
+        bytes,
+        acts,
+        stakes: false,
+    }
+}
+
 struct Off {
-    ship: Sender<Item>,
+    ship: Sender<Numbered>,
+    to_ship: Arc<Handover>,
     archive: Option<Sender<(u64, Vec<u8>)>>,
     handover: Arc<Handover>,
     parts: u64,
@@ -4284,18 +4396,8 @@ impl Off {
 
 impl Off {
     fn take(&mut self, record: u64, bytes: &[u8], input: bool) {
-        let acts = if input {
-            0
-        } else {
-            replica::effects::Part::read(bytes).map_or(0, |p| p.effects.len() as u64)
-        };
         self.mark.hand(record);
-        let _ = self.ship.send(Item {
-            record,
-            bytes: bytes.to_vec(),
-            acts,
-            stakes: false,
-        });
+        self.to_ship.hand(&self.ship, record, record, bytes);
         if let Some(a) = &self.archive {
             if self.based {
                 if record >= self.archive_base {
@@ -4486,7 +4588,8 @@ impl Place {
 /// #9732: a stop (SIGTERM, SIGINT) ships what waits of the log, up to ten seconds of it otherwise. The shipper is asked
 /// first, before the stream's drain, and ships at each of its polls from then on. After the drain, and before the wait for
 /// the archiver, the stop waits for the records the log had then, in what time the stop has left and never more than
-/// [`LAST_RECORDS_WITHIN`]. The line counts what is not away by then: it is in the world's folder alone until the world
+/// [`LAST_RECORDS_WITHIN`]: until they have landed and the directory's mark names them (#10474), so the next start sends
+/// none of them again. The line counts what is not away by then: it is in the world's folder alone until the world
 /// starts again. The log is written as ever meanwhile, so what the world writes after that wait began may stay behind too.
 fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBool>) {
     {
@@ -4500,7 +4603,7 @@ fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBo
         std::thread::sleep(std::time::Duration::from_millis(20));
         let to = mark.handed();
         let holds = || claimed.load(std::sync::atomic::Ordering::SeqCst);
-        while holds() && mark.landed() < to && std::time::Instant::now() < until {
+        while holds() && mark.recorded() < to && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let landed = mark.landed();
@@ -5029,10 +5132,24 @@ fn off_machine(
     let machine = Name::new(machine).ok_or_else(|| format!("--machine {machine}: not a name"))?;
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
     // R17: the claim and the shipper's open read the store, so they are made on the shipper's own thread, tried until
-    // the store answers, while the world listens and serves. Records wait in `ship` meanwhile, every one from the
-    // log's first; the shipper passes over those its claim already holds. Until it opens, its marks hold the whole
-    // log from the compactor.
-    let (ship, items) = channel::<Item>();
+    // the store answers, while the world listens and serves. Records wait in `ship` and past its window in the log
+    // meanwhile, every one from the log's first; the shipper passes over those its claim already holds. Until it opens,
+    // its marks hold the whole log from the compactor.
+    let (ship, rx) = channel();
+    let to_ship = Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE);
+    let ending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut records = ShipFeed {
+        rx,
+        handover: Arc::clone(&to_ship),
+        log: LogReader {
+            path: log.path.clone(),
+            at: log.at,
+        },
+        read: std::collections::VecDeque::new(),
+        from: 0,
+        over: Arc::clone(&ending),
+        fault: None,
+    };
     let mark = shipping::Mark::default();
     let shared = mark.clone();
     let (claim_store, header, checkpoints) = (
@@ -5113,15 +5230,13 @@ fn off_machine(
             // The claim is held: the archive may write, and the backup of the world's stores.
             own.set(held.token, held.epoch, &folder);
             claiming.store(true, std::sync::atomic::Ordering::SeqCst);
-            let (to, _, h) = shipper.spawn();
+            records.from = held.from;
             // R18: the shipper stopping while the world runs (a panic, or a refused push such as `ship-gap`) would
             // freeze its marks, so it ends the process by name. Only its last flush, once the records' sender is
             // dropped as the world ends, is said and passed over.
-            let ending = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let ended = Arc::clone(&ending);
-            std::thread::spawn(move || match h.join() {
+            match shipper.run(records).join() {
                 Err(panic) => shipping_panicked(panic.as_ref()),
-                Ok(Err(e)) if !ended.load(std::sync::atomic::Ordering::SeqCst) => {
+                Ok(Err(e)) if !ending.load(std::sync::atomic::Ordering::SeqCst) => {
                     refused_at_start(e)
                 }
                 Ok(Err(e)) => {
@@ -5132,18 +5247,7 @@ fn off_machine(
                     );
                 }
                 Ok(Ok(_)) => {}
-            });
-            let mut lost = false;
-            for item in items {
-                if to.send(item).is_err() {
-                    lost = true;
-                    break;
-                }
             }
-            if !lost {
-                ending.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-            drop(to);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -5280,6 +5384,7 @@ fn off_machine(
     };
     let mut off = Off {
         ship,
+        to_ship,
         archive,
         handover,
         parts: parts_from,
@@ -5434,12 +5539,15 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
         read = supervisor::deploy::entries_digest(&dir.join("entries"));
     }
-    let mut unread = Vec::new();
+    let (mut unread, mut stood) = (Vec::new(), Vec::new());
     if dir.join("entries").is_dir() {
         entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
             Ok(crate::missing_entries::text(p, &mut unread))
         })?;
         crate::missing_entries::tell(&unread);
+        if meta.get("fork") == Some(&Json::Bool(true)) {
+            stood = crate::entries_mend::stood(&dir, &mut kinds);
+        }
     }
     let lost = {
         use worldd::closed::kept::Lost;
@@ -5753,6 +5861,7 @@ fn serve(args: &[String]) -> R<()> {
             entries: &kinds,
             kinds: &own_kinds(&dir, &built, &town.tree),
             lost: &lost,
+            stood: &stood,
             places: &places,
         };
         start(&dir, &read);
@@ -6179,6 +6288,7 @@ fn serve(args: &[String]) -> R<()> {
     cfg.hatches = hatches(&dir.join("hatches"))?;
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
+    cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)
@@ -6368,6 +6478,8 @@ fn serve(args: &[String]) -> R<()> {
     test_part_barrier(&mut cfg);
     #[cfg(debug_assertions)]
     test_landing_held(&mut cfg);
+    #[cfg(debug_assertions)]
+    test_check_fails(&mut cfg);
     #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
@@ -6914,6 +7026,20 @@ fn test_landing_held(cfg: &mut Config) {
         while waits() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    });
+}
+
+/// #10427: a debug build's checks that fail: each job of the edit checker whose name begins with a line of the file
+/// `$WORLDD_TEST_CHECK_FAILS`, while it is there. Unset, nothing is installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_check_fails(cfg: &mut Config) {
+    let Some(file) = std::env::var_os("WORLDD_TEST_CHECK_FAILS").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_check_begins(move |job| {
+        let names = std::fs::read_to_string(&file).unwrap_or_default();
+        let fails = names.lines().any(|n| !n.is_empty() && job.starts_with(n));
+        assert!(!fails, "{job} fails, as the test asks");
     });
 }
 
@@ -8035,6 +8161,7 @@ mod tests {
         let (archive, archived) = channel();
         let mut off = Off {
             ship,
+            to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
             archive: Some(archive),
             handover: Handover::new(ARCHIVE_WINDOW),
             parts: 0,
@@ -8050,9 +8177,7 @@ mod tests {
             (5, &part, false),
         ] {
             off.take(record, bytes, is_input);
-            let actual = shipped.try_recv().unwrap();
-            assert_eq!(actual.record, record);
-            assert_eq!(&actual.bytes, bytes);
+            assert_eq!(shipped.try_recv().unwrap(), (record, bytes.clone()));
         }
         assert_eq!(archived.try_recv().unwrap(), (4, input.clone()));
         assert_eq!(archived.try_recv().unwrap(), (5, part.clone()));
@@ -8062,6 +8187,7 @@ mod tests {
         let (archive, archived) = channel();
         let mut legacy = Off {
             ship,
+            to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
             archive: Some(archive),
             handover: Handover::new(ARCHIVE_WINDOW),
             parts: 0,
@@ -8074,9 +8200,7 @@ mod tests {
             [(10, &input, true), (11, &part, false), (12, &part, false)]
         {
             legacy.take(record, bytes, is_input);
-            let actual = shipped.try_recv().unwrap();
-            assert_eq!(actual.record, record);
-            assert_eq!(&actual.bytes, bytes);
+            assert_eq!(shipped.try_recv().unwrap(), (record, bytes.clone()));
         }
         assert_eq!(archived.try_recv().unwrap(), (0, part.clone()));
         assert_eq!(archived.try_recv().unwrap(), (1, part));
@@ -8181,6 +8305,7 @@ mod tests {
         let (ship, _shipped) = channel();
         let mut off = Off {
             ship,
+            to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
             archive: Some(tx),
             handover: Arc::clone(&handover),
             parts: 0,
@@ -8507,6 +8632,7 @@ mod tests {
             };
             let off = Off {
                 ship: channel().0,
+                to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
                 archive: Some(tx),
                 handover,
                 parts: 0,
@@ -10057,6 +10183,113 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10474: what waits for a shipper that takes nothing stays in its window, the rest in the log. It is then given
+    /// every record from its claim's first on, once and in order, and is told of the end only once the world has ended
+    /// and all is given. What is left in the log before its claim's first is not read: the compactor may have dropped
+    /// it.
+    #[test]
+    fn i10474_a_shipper_behind_reads_from_the_log_what_its_window_did_not_hold() {
+        use worldd::shipping::{Next, Records as _};
+        let records = stream_records(940);
+        let window = 16 << 10;
+        for claimed in [0u64, 400, 899, 900] {
+            let dir =
+                std::env::temp_dir().join(format!("ship-window-{claimed}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("log");
+            let (mut log, _) = Log::open(FileStore::open(&path).unwrap(), EPOCH).unwrap();
+            let to_ship = Handover::gauged(window, &measures::SHIP_QUEUE);
+            let (tx, rx) = channel();
+            for r in &records[..900] {
+                log.append(r.clone()).unwrap();
+            }
+            log.wait_durable(900).unwrap();
+            for (n, r) in records[..900].iter().enumerate() {
+                to_ship.hand(&tx, n as u64, n as u64, r.clone());
+                let waits = to_ship.lock().queued_bytes;
+                assert!(waits <= window, "memory stays in the window: {waits}");
+            }
+            let queued = to_ship.lock().queued;
+            assert!(
+                queued < 30,
+                "{queued} records of 600 bytes or more in the window"
+            );
+            assert_eq!(to_ship.lock().left, Some((queued, queued)));
+            if claimed > 0 {
+                // The compactor drops what its claim already holds, before the shipper reads.
+                let mut to_cut = LogReader {
+                    path: path.clone(),
+                    at: None,
+                };
+                assert_eq!(to_cut.batch(0, claimed).unwrap().1, claimed);
+                let durable = log.durable_mark();
+                let cut = sim::log::compact::Cut {
+                    at: to_cut.at.unwrap(),
+                    note: 0,
+                };
+                let to = sim::log::compact::prepare(&path, cut, durable.at()).unwrap();
+                durable.compact(to.unwrap());
+                log.append(records[900].clone()).unwrap();
+                log.wait_durable(901).unwrap();
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while durable.compacted().is_none() {
+                    assert!(std::time::Instant::now() < end, "the compaction finishes");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            } else {
+                log.append(records[900].clone()).unwrap();
+            }
+            for r in &records[901..] {
+                log.append(r.clone()).unwrap();
+            }
+            log.wait_durable(940).unwrap();
+            let mut feed = ShipFeed {
+                rx,
+                handover: Arc::clone(&to_ship),
+                log: LogReader { path, at: None },
+                read: Default::default(),
+                from: claimed,
+                over: Default::default(),
+                fault: None,
+            };
+            let mut given = Vec::new();
+            let mut take = |feed: &mut ShipFeed| loop {
+                match feed.next(std::time::Duration::ZERO) {
+                    Next::Record(item) => given.push((item.record, item.bytes)),
+                    Next::Nothing => return false,
+                    Next::Ended => return true,
+                }
+            };
+            assert!(!take(&mut feed), "the world goes on");
+            assert_eq!(feed.fault, None);
+            {
+                let h = to_ship.lock();
+                assert_eq!((h.queued, h.queued_bytes, h.left), (0, 0, None));
+            }
+            // It has caught up: it is handed records again. The world then ends with some left in the log.
+            for n in 900..940 {
+                to_ship.hand(&tx, n, n, records[n as usize].clone());
+            }
+            {
+                let h = to_ship.lock();
+                assert!(h.queued > 0 && h.left.is_some(), "some of both");
+            }
+            drop(tx);
+            assert!(take(&mut feed), "the world has ended");
+            let want: Vec<Numbered> = (0..queued)
+                .chain(claimed.max(queued)..940)
+                .map(|n| (n, records[n as usize].clone()))
+                .collect();
+            assert!(
+                given == want,
+                "from record {claimed}: {} given",
+                given.len()
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// A part handed to an archiver that is gone is not counted as waiting.

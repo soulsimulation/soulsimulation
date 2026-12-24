@@ -42,6 +42,10 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
    second (`<unit>/s`). The validator reads each number's source, so `1.0` is refused too.
    A number lies from -9007199254740991 to 9007199254740991, what a page and the world both hold exactly; the world
    refuses a new or changed definition with another `kind.invalid`, naming where it stands (#10434).
+   What a number is, its name says, and that has a most of its own (#10440): a length (`_mm`) 100 km, one of the thing
+   itself (in `geometry`, `points`, `slots`, `areas` or `crew`) 1 km, a speed (`_mm_s`) 100 m/s, a time (`us`, `_us`)
+   a year, a wait in a step and a time in `_ms` or `_s` a day. A point in time (`set_us`, `from_us`, `to_us`) has none.
+   How far off somebody may be (`within_mm`) is 1 mm or more.
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).
@@ -178,7 +182,9 @@ Not defined yet, and refused with the name of the task that adds it: `reactions`
 **A thing the world itself moves** (section 12, `roams`, [#10179](https://github.com/soulsimulation/soulsimulation/issues/10179)).
 `{"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}`: how far from where a creator put
 it it goes, how fast it walks, how fast it gets out of somebody's way (left out: twice as fast), its shortest and its
-longest rest, and the released body it is drawn with (left out: its own look). It is a thing, never a Soul: no mind, no
+longest rest, and the released body it is drawn with (left out: its own look). The page doesn't yet draw such a thing by
+`body` or by its kind's own parts: one whose `looks.model` names a look the page has is drawn by that, any other as a plain
+round body of its size. It is a thing, never a Soul: no mind, no
 owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
 clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
 `geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
@@ -598,7 +604,7 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
-from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
 keeps the words on the stand. A role with a place has its own distance rule.
 
@@ -855,7 +861,8 @@ and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrg
 `role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
 `"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
-example. One exception (#5766): `faces`, a list
+example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
+definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
 beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
 below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
@@ -1101,13 +1108,23 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   a private thing the Soul may not see is `thing-missing`, never `object.private`; a join, a start and an accept of an
   activity or offer in such a container, a crew's put, raise, lower and unseat naming such a part or place, a prepared
   lift or take whose load was shut away before it was written, and a set-down whose check refused it, get that answer
-  too. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
+  too. A crew's step at a private thing gets the same answer as one Soul's: a lift, a take, a put, a raise and a goal
+  that name a thing, a site or a part private to somebody who is not in the crew are refused `object.private` as they
+  are taken in, before anything moves, with what is private and a next step. An owner who is in the crew at that moment
+  has said yes to it, for this crew alone: each crew at a private site needs its owner in it. What a crew itself holds
+  its members may always set down, lower, turn or unseat where they stand, whoever's the place is; a part whose owner
+  has left the crew they set down, and put in nowhere. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that
   never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
   that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
   runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
+  A thing given to an act that its effects move, remove, tie to, or pour from or into is asked whose it is like the act's
+  own thing, both as the act starts and as its effects land: `object.private`. A place to sit or lie on is asked before
+  the body is handed into it, so a refused one leaves the body on its feet. One's own body and what it holds are one's
+  own, whoever's the place is; a thing in the hand marked as another's is put down or passed on, not used up. Letting go
+  is never refused for whose a thing or a place is: a set-down of what is held, getting up from a place, and a leave.
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its
@@ -1603,7 +1620,8 @@ for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; 
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
 only, so Engine v2's encoding accepts them. `looks(input)` in `packages/form-rules/src/looks.ts` is the one plain
 function that turns a table, a state and the time since it changed into each part's placement, in whole numbers; its
-cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks.
+cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks. How far a row moves or stretches a
+part has no limit in the format: the page draws it, and the page's own grids are cut at the world's extent.
 
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it

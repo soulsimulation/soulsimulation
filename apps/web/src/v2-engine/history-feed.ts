@@ -63,8 +63,16 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
   // next step is handed on with whatever comes after the one before it: without it the body stood still, and jumped as the next second
   // began. Not with that step itself: a record in another frame is placed at the body's newest step (bridge.ts `moved`).
   let ahead: HistorySample[] = [];
+  // #10179: a thing the world itself moves is handed its rows over the bundle once, with the record it comes with
+  const given = new Set<string>();
+  const movedOf = (nodes: Seeked['nodes'], removed: string[]) => {
+    for (const id of removed) given.delete(id);
+    const come = s.moved ? nodes.filter((n) => n.roam && s.moved![n.id] && !given.has(n.id)) : [];
+    for (const n of come) given.add(n.id);
+    return come.length ? { moved: Object.fromEntries(come.map((n) => [n.id, s.moved![n.id]])) } : {};
+  };
   const feed = (time: number, nodes: Seeked['nodes'], removed: string[], samples: Seeked['samples'], carryChanges: Seeked['carryChanges'], next: HistorySample[] = [], did: GesturesAt[] = []) => {
-    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
+    const message = { t: 'part' as const, p: { number: 0, from: time, to: time, nodes, removed, samples, carryChanges, ...(s.courses ? { courses: s.courses } : {}), ...movedOf(nodes, removed), ...(did.length ? { moves: did.flatMap((g) => g.moves), runEnds: did.flatMap((g) => g.runEnds) } : {}) } };
     bridge.receive(ahead.length ? { ...message, p: { ...message.p, samples: [...ahead, ...samples] } } : message); ahead = next;
     parts?.recorded.wholeTo(time); parts?.receive(message); take();
   };

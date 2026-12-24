@@ -51,6 +51,8 @@ import {WorldShoulderTurn,type ShoulderSoul} from './WorldShoulderTurn.ts';
 import {WorldBodyPoses,bodyLabel} from './WorldBodyState.ts';
 import {WorldBalloonRide,parseRideOverride,previewState} from './WorldBalloonRide.ts';
 import {WorldRideCars} from './WorldRideCars.ts';
+import {WorldMovedBodies} from './WorldMovedBodies.ts';
+import {movedBodies} from './v2-engine/moved-bodies.ts';
 import {recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
 import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
@@ -600,7 +602,9 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     // #5068 item 7: the new engine's retire beam, by entity id (leavingBeams), drawn beside the old edge feed's fading states
     const leaving=new Map<string,FadingState>();let edgeFading:ReadonlyMap<string,FadingState>=new Map();const fadeOverride=parseFadeOverride(location.search),fadeSince=new Map<string,number>();
     // Balloon ride: Core's ride state (edge frames) or a native carrier; ?ride=Alice,Bob previews a flight locally.
-    const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
+    const balloonRide=new WorldBalloonRide();scene.add(balloonRide.group);const rideCarsDrawn=new WorldRideCars();scene.add(rideCarsDrawn.group);
+    const movedDrawn=new WorldMovedBodies();scene.add(movedDrawn.group); // #10179: the things the world itself moves
+    const rideOverride=parseRideOverride(location.search),rideStart=performance.now();
     const atmosphere=(adopted?.atmosphere as ReturnType<typeof createWorldAtmosphere>|undefined)??createWorldAtmosphere(scene);
     // MARSLAND-FORK: the Mars fork (/worlds/w/mars) draws the mars-two template's drone surroundings and its desert sky (lazy: only the fork loads the kit)
     let forkLand:ForkLand|null=null,forkLandLoad:Promise<void>|null=null;
@@ -934,7 +938,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       return l;
     };
 
-    const initialMotionHistory=new WorldMotionHistory(fetchChunks,abort.signal);
+    const initialMotionHistory=new WorldMotionHistory(streamBound()?null:fetchChunks,abort.signal);
     const motionOwner=()=>JSON.stringify([context.current.sim.conn.welcome?.worldId,context.current.sim.conn.welcome?.epoch]);
     let liveArr: unknown = null, liveKey = '', live: Chunk[] = [];
     const liveClock = new LiveClock();
@@ -1187,6 +1191,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
        // #6812: a thing whose seats the world moves round is drawn turned where the world has its seats, at the time shown
        if(entityLayer.active&&!expansion)for(const id of seatTurnEntities())entityLayer.seatTurn(id,seatTurnAt(id,at.tick*TICK_US));
        for(const [cid,thing] of rideWheels){const c=more.find(x=>x.id===cid),home=(records[cid] as {carrier?:{home?:readonly number[]}}|undefined)?.carrier?.home;entityLayer.wheelRide(thing,c?{p:c.p,aloft:!!home&&Math.hypot(c.p[0]-home[0],c.p[1]-home[1],c.p[2]-home[2])>0.05}:null);}}
+      {const t=at.tick*TICK_US/1000;movedDrawn.update(movedBodies(t,past.current?v2History():null),t,{camera,scenery:entityLayer.active?entityLayer:null});} // #10179
       const cards = refresh ? cardsAt(s.plays, at.tick) : null;
       const alive = new Set<string>();
       let focus: THREE.Vector3 | null = null, focusRiding = false;   // first-day E4: the followed Soul rides a vehicle
@@ -1580,6 +1585,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       fading.dispose();
       balloonRide.dispose();
       rideCarsDrawn.dispose();
+      movedDrawn.dispose();
       placeActivity.dispose();
       try{nativeSocialDraw?.dispose(people);}catch{problem('Some fixture scenery could not be released.');}
       clearConnectedDressing();

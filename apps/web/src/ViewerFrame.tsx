@@ -13,7 +13,7 @@ import { ArrivalLag, arrivalCatching } from './arrival-catching.ts';
 import { ArrivalLight } from './ArrivalLight.tsx';
 import type { InitialWorldProgress } from './InitialWorldReadiness.ts';
 import { assetBytes } from './asset-bytes.ts';
-import { momentAgo, momentClock, momentDay } from './moment-clock.ts';
+import { asItWasAt, momentAgo, momentClock, momentDay } from './moment-clock.ts';
 import { subscribeWorldZone, worldZone } from './world-zone.ts';
 import { arrivalGate } from './gen-mesh/lazy-assets.ts';
 import { TouchHints } from './touch/hints.tsx';
@@ -267,6 +267,9 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const clock = shownMs !== null ? momentClock(shownMs, zone) : worldTime?.split(' · ').slice(-1)[0] ?? '';
   const day = shownMs !== null ? momentDay(shownMs, zone) : worldTime?.includes(' · ') ? worldTime.split(' · ')[0] : '';
   const ago = recorded && shownMs !== null ? momentAgo(shownMs, Date.now()) : '';
+  // #10378: the world keeps only the first minute of its oldest hours: a moment after it is shown as that minute left it
+  const wasUs = recorded && shownMs !== null ? v2History()?.asItWasAt(shownMs * 1000) ?? null : null;
+  const was = wasUs !== null ? asItWasAt(wasUs / 1000, shownMs!, zone) : '';
   // 27 Nov: a cold arrival's first picture is the stream's checkpoint, up to an hour back: Catching up until it is at
   // now, once (arrival-catching.ts); later lags say why through the reasons above, as before
   const drawnAt = useRef<number | null>(null), reachedNow = useRef(false), lag = useRef<ArrivalLag | null>(null);
@@ -282,7 +285,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   // Pause from live holds the moment shown: a seek to it (the recording plays from there), then paused
   const pause = async () => { if (shownTick == null || !handle) return; if (!recorded) await handle.seek(shownTick); handle.setPlaying(false); };
   const playing = recorded && state?.playback === 'playing';
-  const pillText = arriving || state?.loading || lost || settledReason ? status : catchingUp ? 'Catching up' : recorded ? clock ? `Recorded · ${clock}` : 'Recorded' : 'Live';
+  const pillText = arriving || state?.loading || lost || settledReason ? status : catchingUp ? 'Catching up' : recorded ? was || clock ? `Recorded · ${was || clock}` : 'Recorded' : 'Live';
   // #7958: the arrival's last hops as the page's own marks (sim:catching-up, sim:live): the time to Live the release's
   // look waits for, split by tools/speed/time-to-live.mjs
   useEffect(() => { if (pillText === 'Catching up') arrivalMark('catching-up'); else if (pillText === 'Live' && connected) arrivalMark('live'); }, [pillText, connected]);
@@ -304,6 +307,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
             <span className={recorded ? 'time-panel-tag recorded' : 'time-panel-tag'}>{recorded ? 'Recorded' : 'Live'}</span>
           </div>
           <span className="time-panel-day">{[day, ago, zone ? `time in ${zone.replace(/_/g, ' ')}` : ''].filter(Boolean).join(' · ')}{state?.loading ? ' · loading that moment…' : ''}</span>
+          {was && <span className="time-panel-was" role="note">Shown {was}</span>}
           <div className="time-panel-row" role="group" aria-label="Playback">
             <button type="button" disabled={busy} onClick={back}>Back 1 min</button>
             {playing ? <button type="button" disabled={busy} onClick={() => handle?.setPlaying(false)}>Pause</button>

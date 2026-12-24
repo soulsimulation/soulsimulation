@@ -42,7 +42,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -421,11 +421,14 @@ export class CreatorKinds {
     }
     const grips = Object.values(d.points ?? {}).filter(p => p.role === 'grip');
     if (grips.length !== 1) return null;
-    // Recorded JSON preserves big/timed values losslessly, but this look converter has no recorded clock/decoder.
-    // Refuse that representation rather than silently showing default contents.
-    if (entry.fields && Object.values(entry.fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
+    // Recorded JSON preserves big values losslessly, but this look converter has no decoder for them: refuse that
+    // representation rather than silently showing default contents. #10528: a value that changes with time is left out, as
+    // for a thing that stands somewhere (`lookState`): refused too, a kettle once switched on was a hammer in every hand.
+    const timed = new Set(Object.values(d.fields ?? {}).filter(f => f.type === 'timed').map(f => String(f.n)));
+    const fields = entry.fields && Object.fromEntries(Object.entries(entry.fields).filter(([n]) => !timed.has(n)));
+    if (fields && Object.values(fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
     const tint = tintState(entry.tint?.map(([name, colour]) => [name, colour]));
-    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(entry.fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
+    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
     return { def: d.def, grip: grips[0].at, points: d.points ?? {}, state };
   }
 
@@ -650,6 +653,7 @@ export class CreatorKinds {
     const live = new Set<string>();
     const look = (id: string, n: NodeLike): void => {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
+      if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
       let self = this.selfDrawn(n.kind);
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;

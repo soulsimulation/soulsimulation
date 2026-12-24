@@ -63,6 +63,11 @@ test('a hamlet from its stream: things at their world pose by their library defs
   assert.equal(m.entities.size, 5);
 });
 
+test('#10179: a thing the world itself moves is not among the things that stand: the page draws it where it goes', () => {
+  const s = streamSnapshot(WORLD.map((n) => (n.id === 'bench' ? { ...n, roam: { walk: new Uint8Array(1) } } : n)), 'hamlet');
+  assert.deepEqual(s.entities.map((e) => e.id).sort(), ['e_door1', 'e_hall1', 'e_odd1', 'e_pond1']);
+});
+
 test('W3: a thing\'s recorded params (field 19) are drawn as the import carried them', () => {
   const params = { w: 12, d: 9, floors: 2, material: 'brick', roof: 'flat' };
   const s = streamSnapshot(WORLD.map((n) => (n.id === 'hall' ? { ...n, params } : n)), 'hamlet');
