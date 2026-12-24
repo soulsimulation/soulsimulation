@@ -1264,6 +1264,93 @@ pub(super) fn off_way(p: Vec3, [a, b]: [Vec3; 2]) -> i64 {
     ((ex * ex + ez * ez) as u128).isqrt() as i64
 }
 
+/// What a joined build's crew is on its way to lift (#9142), until a crew has it: the walk there does not change the
+/// choice, and how long it has come no nearer is counted. In memory only: after a restart the choice is made anew.
+pub(super) struct Choice {
+    build: Id,
+    /// Who had joined the build. Another set of members is counted anew.
+    joins: BTreeSet<Id>,
+    /// The place, the loose part for it, and where that part lay as it was chosen: one that has been moved since is
+    /// chosen like any other.
+    job: (u64, Id),
+    at: Vec3,
+    /// By place and part, how far the crew was from its places in all when it was nearest to them, µm.
+    nearest: BTreeMap<(u64, Id), i64>,
+    /// When it last came nearer.
+    since: Micros,
+}
+
+impl Choice {
+    fn new(build: Id, joins: BTreeSet<Id>, job: (u64, Id), at: Vec3, now: Micros) -> Choice {
+        Choice {
+            build,
+            joins,
+            job,
+            at,
+            nearest: BTreeMap::new(),
+            since: now,
+        }
+    }
+
+    /// The crew is `far` µm in all from its places by the part of `job`, which lies at `at`. [`LED_NEARER`] nearer than
+    /// it has been to that part starts the count again. A part it had gone for before and goes for again does not: a
+    /// crew that walks to and fro between two comes no nearer to either.
+    fn seen(&mut self, job: (u64, Id), at: Vec3, far: i64, now: Micros) {
+        (self.job, self.at) = (job, at);
+        let nearest = self.nearest.entry(job).or_insert(i64::MAX);
+        if far.saturating_add(LED_NEARER) <= *nearest {
+            (*nearest, self.since) = (far, now);
+        }
+    }
+
+    /// What the build says once the crew has come no nearer for [`LED_SAID`], `late` not standing at its place yet.
+    fn said(&self, late: Id, now: Micros) -> Option<Refusal> {
+        (now - self.since >= LED_SAID).then(|| {
+            let (who, part, secs) = (show(late), show(self.job.1), LED_SAID / 1_000_000);
+            refusal(
+                "member.crew-gathering",
+                format!(
+                    "{who} does not stand at its place by {part} yet, and the crew that is to lift it has come no \
+                     nearer for {secs} s"
+                ),
+            )
+        })
+    }
+}
+
+#[test]
+fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
+    let id = |n| Id::new(replica::ids::Scope([1; 16]), n).unwrap();
+    let (a, b, sec, m) = ((1, id(1)), (1, id(2)), 1_000_000, 1_000_000);
+    let new = || Choice::new(id(9), BTreeSet::new(), a, Vec3::ZERO, 0);
+    let says = |c: &Choice, now| c.said(id(5), now).is_some();
+    // It comes nearer all the time: nothing is said, however long the way is.
+    let mut c = new();
+    for t in 0..60 {
+        c.seen(a, Vec3::ZERO, (90 - t) * m, t * sec);
+        assert!(!says(&c, t * sec), "{t}");
+    }
+    // It stops short: said 10 s after it last came nearer.
+    c.seen(a, Vec3::ZERO, 31 * m, 68 * sec);
+    assert!(!says(&c, 68 * sec) && says(&c, 69 * sec));
+    // And no more once it goes on.
+    c.seen(a, Vec3::ZERO, 30 * m, 70 * sec);
+    assert!(!says(&c, 70 * sec));
+    // To and fro between two parts, 5 s each way, never nearer to either than the time before.
+    let mut c = new();
+    let mut first = None;
+    for t in 0..60 {
+        let (job, on) = if (t / 5) % 2 == 0 {
+            (a, t % 5)
+        } else {
+            (b, t % 5)
+        };
+        c.seen(job, Vec3::ZERO, (20 - on) * m, t * sec);
+        first = first.or(says(&c, t * sec).then_some(t));
+    }
+    assert_eq!(first, Some(19), "10 s after its nearest to the second part");
+}
+
 /// Retain a refusal for as long as it applies. Once the place walker gives up, the same join cannot
 /// launch another round of retries to that same place on the next tick.
 #[derive(PartialEq, Eq)]
@@ -1852,6 +1939,7 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        self.choices.retain(|_, c| active(&c.build));
         self.counted.retain(|a, _| active(a));
         self.bracing.retain(|a, _| active(a));
         self.unfinished.retain(active);
@@ -1964,6 +2052,7 @@ impl Engine {
             });
             if child.is_some() {
                 self.unfinished.insert(activity);
+                self.choices.remove(&plan);
             }
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
@@ -2188,6 +2277,25 @@ impl Engine {
                             (next, free) = (Ok(work), turn);
                         }
                     }
+                    // #9142: the part a crew is to lift is its choice until a crew has it.
+                    if let Ok((Some((part, slot)), places)) = &next
+                        && let Some(at) = (tree.handle(*part))
+                            .and_then(|h| tree.node(h))
+                            .and_then(|n| n.place())
+                    {
+                        let far = |(m, (_, p, _)): (&&Member, &Spot)| {
+                            c.body(m.body).map_or(0, |b| apart(b.pose.position, *p))
+                        };
+                        let far = free.iter().zip(places).map(far).sum();
+                        let joins: BTreeSet<Id> = members.iter().map(|m| m.intent).collect();
+                        let (job, at) = ((*slot, *part), at.position);
+                        let new = || Choice::new(activity, joins.clone(), job, at, now);
+                        let choice = self.choices.entry(plan).or_insert_with(new);
+                        if (choice.build, &choice.joins) != (activity, &joins) {
+                            *choice = new();
+                        }
+                        choice.seen(job, at, far, now);
+                    }
                     next
                 }
             };
@@ -2270,15 +2378,18 @@ impl Engine {
             {
                 continue;
             }
+            // The first of its crew that does not stand at its place yet.
+            let late = free.iter().zip(&places).find(|(m, (_, point, _))| {
+                walking.contains(&(activity, m.body))
+                    || b.moving(m.body).is_some()
+                    || c.body(m.body).is_none_or(|body| {
+                        body.linear != Vec3::ZERO
+                            || apart(body.pose.position, *point) > crate::bodies::ON_PLACE
+                    })
+            });
+            let late = late.map(|(m, _)| m.body);
             if let Some((stock, slot)) = job
-                && free.iter().zip(&places).all(|(m, (_, point, _))| {
-                    !walking.contains(&(activity, m.body))
-                        && b.moving(m.body).is_none()
-                        && c.body(m.body).is_some_and(|body| {
-                            body.linear == Vec3::ZERO
-                                && apart(body.pose.position, *point) <= crate::bodies::ON_PLACE
-                        })
-                })
+                && late.is_none()
             {
                 let result = self.start_work(
                     &mut tree,
@@ -2354,6 +2465,13 @@ impl Engine {
                         .get(&activity)?
                         .waiting(now)
                         .then_some(BuildWait::CheckingRoom)
+                })
+                // #9142: a build with nothing in its hands whose crew comes no nearer to the part says so too.
+                .or_else(|| {
+                    let (part, slot) = job?;
+                    let choice = self.choices.get(&plan)?;
+                    let said = (choice.job == (slot, part)).then(|| choice.said(late?, now))??;
+                    Some(BuildWait::Refused(said, None))
                 });
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
@@ -3986,15 +4104,20 @@ impl Engine {
                                 .unsigned_abs()
                                 .pow(2),
                         );
+                    // #9142: the part the crew walks to already stays its choice: nearest is by where the first of
+                    // them is, and on its way to one end of a long part another may come to lie nearer.
+                    let kept = self.choices.get(&plan);
+                    let kept = kept.is_some_and(|c| (c.job, c.at) == ((slot, n.id()), pos));
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
-                    Some(((geo.is_none(), distance), n.id(), *h, load, takes, raise))
+                    let order = (geo.is_none(), !kept, distance);
+                    Some((order, n.id(), *h, load, takes, raise))
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, _), part, h, load, ..) = one;
+                let ((carried, ..), part, h, load, ..) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())
