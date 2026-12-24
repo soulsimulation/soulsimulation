@@ -4925,8 +4925,10 @@ impl Clock {
                         // #8906: where its ride has it is read by the clock, not at a tick the world owes.
                         let clock = self.opened(now);
                         let planned = self.replica.version();
+                        // Whose Soul the body is, as whose a thing is asks it, also when the creator drives it.
+                        let soul = self.soul_of(actor, body);
                         crate::setdown::read(&intent, id, body, planned, (now, clock))
-                            .map(Taken::SetDown)
+                            .map(|a| Taken::SetDown(crate::setdown::Ask { soul, ..a }))
                     }
                 }
             }
@@ -5023,10 +5025,7 @@ impl Clock {
                 let clock = self.opened(now);
                 Taken::SetDown(crate::setdown::Ask {
                     id,
-                    soul: match intent.actor {
-                        Actor::Soul(s) => s,
-                        _ => a.body,
-                    },
+                    soul: self.soul_of(intent.actor, a.body),
                     body: a.body,
                     thing,
                     word,
@@ -5064,6 +5063,13 @@ impl Clock {
         let uses = match &taken {
             Taken::Edit(_) => false,
             Taken::Move(m) => !matches!(m.ask, replica::move_check::Ask::Walk { .. }),
+            // What a Soul holds it may always put down: with no mark of its own it takes those of the place the Soul
+            // stands in, and nobody keeps a full hand for the marks of a floor. Where it goes is asked on its own.
+            Taken::SetDown(a) if intent.verb.as_str() == crate::setdown::VERB => {
+                let tree = self.replica.tree();
+                let held = tree.handle(a.thing).and_then(|h| tree.node(h));
+                held.is_none_or(|n| n.parent() != Some(a.body))
+            }
             _ => true,
         };
         // #8901: a thing kept from the Soul in a closed container is answered as a thing not in the world, as a form's
@@ -5424,8 +5430,12 @@ impl Clock {
             // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
+            // Whose Soul puts it down, and what it puts: what became of it is said when it is done.
+            let puts = self.soul_of(actor, asker);
+            let thing = checked.as_ref().ok().map(|(c, _)| c.thing);
             if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
-                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+                && (crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+                    || crate::setdown::shut(self.replica.tree(), c, puts))
             {
                 keep(&mut checked);
                 if again < self.set_down_again {
@@ -5500,12 +5510,29 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.keep_part(c.part);
-                    self.end(id, |k| Answer::Receipt {
-                        actor,
-                        sequence,
-                        intent: id,
-                        entries: k.receipts.entries(id).to_vec(),
-                        names: BTreeMap::new(),
+                    let whose = thing
+                        .and_then(|t| replica::who_may::counts_as(self.replica.tree(), t, puts));
+                    self.end(id, |k| {
+                        let (intent, names) = (id, BTreeMap::new());
+                        let entries = k.receipts.entries(id).to_vec();
+                        match whose {
+                            Some(words) => Answer::ReceiptLeft {
+                                actor,
+                                sequence,
+                                intent,
+                                entries,
+                                names,
+                                left: vec![name(crate::setdown::COUNTS_AS)],
+                                words,
+                            },
+                            None => Answer::Receipt {
+                                actor,
+                                sequence,
+                                intent,
+                                entries,
+                                names,
+                            },
+                        }
                     });
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
