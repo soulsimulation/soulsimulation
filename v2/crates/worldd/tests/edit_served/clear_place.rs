@@ -181,3 +181,36 @@ async fn what_the_asker_cannot_take_away_bars_no_place() {
     r.done(0, "eden:set_blank", "spare", &[]);
     assert_eq!(r.places()["next"].0, Some(r.made["spare"]));
 }
+
+/// The shipped sawhorse has three places on its top. With a mug set down loose in the middle, two more put on it go to
+/// its two ends; the next has the middle alone left, and is told what lies there. Before, the second was refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_goes_to_the_next_place_where_something_loose_lies_in_the_first() {
+    let sawhorse = shipped("furniture/sawhorse.json");
+    let things = [
+        ("sawhorse", "eden:sawhorse", At::Ground(-30, 27)),
+        ("loose", "eden:coffee_mug", At::Ground(-29, 31)),
+        ("one", "eden:coffee_mug", At::Ground(-31, 31)),
+        ("two", "eden:coffee_mug", At::Ground(-31, 30)),
+        ("three", "eden:coffee_mug", At::Ground(-29, 30)),
+    ];
+    let kinds = [("sawhorse", sawhorse.as_str())];
+    let mut r = room_of("next-place", &kinds, &things).await;
+    r.done(0, "eden:take", "loose", &[]);
+    r.done(0, "eden:walk", "sawhorse", &[]);
+    r.set_on(0, "loose", "sawhorse");
+    let middle = r.at("loose");
+    for (mug, x) in [("one", -625_000), ("two", 625_000)] {
+        r.walk(0, -30, 30);
+        r.done(0, "eden:take", mug, &[]);
+        r.done(0, "eden:put_on", "sawhorse", &[]);
+        assert_eq!(r.places()[mug].0, Some(r.made["sawhorse"]), "{mug}");
+        assert_eq!(r.at(mug).x, x, "{mug}: from the middle of the top");
+    }
+    r.walk(0, -30, 30);
+    r.done(0, "eden:take", "three", &[]);
+    let loose = r.said("loose");
+    r.refused("eden:put_on", "sawhorse", &[], NO, &loose);
+    r.holds(0, "three");
+    assert_eq!(r.at("loose"), middle, "never moved");
+}
