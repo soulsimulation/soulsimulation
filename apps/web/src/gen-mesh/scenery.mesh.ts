@@ -14,7 +14,7 @@ import { registerMesh, type MeshCtx } from './registry.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { waterMaterial, waterMesh } from './water.ts';
 import { largeGround, LAND_BEYOND_M } from '../FarGround.ts';
-import { SKY_DEPTH } from '../atmosphere/sky-depth.ts';
+import { BEFORE_SKY, RANGE_STEP, SKY_DEPTH } from '../atmosphere/sky-depth.ts';
 import { GRADE_A, GRADE_B, GRADE_GLSL, GRADE_PARS } from '../atmosphere/grade.ts';
 import { NOISE_MAP } from '../atmosphere/chunks.ts';
 
@@ -390,8 +390,8 @@ void main(){
   vec3 wp = cameraPosition + vec3(position.x * R, e * R, position.z * R);
   vec4 p = projectionMatrix * viewMatrix * vec4(wp, 1.0);
   // a fixed depth just in front of the sky dome (sky-depth.ts), nearer ranges a hair in front of farther ones; in a long view
-  // close enough to the sky that no land of the far ring stands behind them (steps of the depth buffer's own 2^-23)
-  float Pd = farP * 0.88, zn = uSkyDepth > 0.999995 ? uSkyDepth - 2.0e-7 - max(far.z, 0.0) * 1.2e-7 : (m22 * -Pd + m32) / Pd - max(far.z, 0.0) * 4.0e-7;
+  // counted from the sky, so that no land of the far ring stands behind them
+  float Pd = farP * 0.88, zn = uSkyDepth > 0.999995 ? uSkyDepth - ${BEFORE_SKY.toExponential()} - max(far.z, 0.0) * ${RANGE_STEP.toExponential()} : (m22 * -Pd + m32) / Pd - max(far.z, 0.0) * 4.0e-7;
   p.z = zn * p.w;
   gl_Position = p;
   vColor = color; vD = D; vHz = far.y; vW = far.z < 0.0 ? -far.z - 0.5 : 1.0;
