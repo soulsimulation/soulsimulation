@@ -13,16 +13,19 @@ export class FarDesk {
   private readonly answers = new Map<number, unknown>();
   private readonly start: () => Worker;
   constructor(start: () => Worker = () => new Worker(new URL('./far-land.worker.ts', import.meta.url), { type: 'module' })) { this.start = start; }
-  *ask<A extends FarAsk>(ask: A): Generator<Turn, FarOf<A>, void> {
+  /** Asked at once, so a worker has begun by the time somebody waits for the answer; and answered in the order asked. */
+  ask<A extends FarAsk>(ask: A): Generator<Turn, FarOf<A>, void> { return this.wait(ask, this.send(ask)); }
+  private send(ask: FarAsk): number {
     if (!this.hurry && this.worker === undefined) try {
       const w = this.worker = typeof Worker === 'undefined' ? null : this.start();
       if (w) { w.onmessage = (ev: MessageEvent<{ id: number; out: unknown }>) => { this.answers.set(ev.data.id, ev.data.out); }; w.onerror = w.onmessageerror = () => this.close(); }
     } catch { this.worker = null; }
-    if (!this.hurry && this.worker) {
-      const id = ++this.next; try { this.worker.postMessage({ id, ask }); } catch { this.close(); }
-      while (this.worker && !this.hurry && !this.answers.has(id)) yield true;
-      const out = this.answers.get(id); this.answers.delete(id); if (out) { farBy.value = 'worker'; return out as FarOf<A>; }
-    }
+    if (this.hurry || !this.worker) return 0;
+    const id = ++this.next; try { this.worker.postMessage({ id, ask }); } catch { this.close(); } return id;
+  }
+  private *wait<A extends FarAsk>(ask: A, id: number): Generator<Turn, FarOf<A>, void> {
+    while (id && this.worker && !this.hurry && !this.answers.has(id)) yield true;
+    const out = this.answers.get(id); this.answers.delete(id); if (out) { farBy.value = 'worker'; return out as FarOf<A>; }
     farBy.value = 'page'; return yield* farShape(ask);
   }
   /** Done with it, or it failed: from here on the page does what is still asked. */

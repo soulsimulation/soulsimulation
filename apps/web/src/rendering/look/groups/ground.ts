@@ -78,9 +78,9 @@ registerLookPatch({ id: 'far-air', order: 965, uniforms: farUniforms, applies: (
 registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, applies: (material) => material.name === 'look far rock', patch: (shader) => farAir(shader, true) }); // after 'air-distance'
 
 /** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
- *  know of the ground, before the first picture of it too. The land far off comes in softly when it is ready
- *  after the page's cover has gone. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
+ *  know of the ground, before the first picture of it too. The land far off is wanted soon: while the page's cover hides the
+ *  world it gets most of a frame, and what is ready later comes in softly. */
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 12, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
@@ -155,7 +155,7 @@ function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
 function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 const newStrewn = () => { told = 0; return new Strewn(); };
 /** The page's merged copies still show the old shapes: said once, when all that is there has been exchanged. */
-let reshaped = () => {}, told = 0;
+const nobody = () => {}; let reshaped = nobody, told = 0;
 function tellExchanged() { if (strewn && strewn.exchanged !== told) { told = strewn.exchanged; reshaped(); } }
 function forget(scene?: THREE.Scene) {
   if (strewn) { strewn.dispose(scene); tellExchanged(); strewn = null; }
@@ -170,7 +170,7 @@ registerLookFrame({
   id: 'ground', order: 60,
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, reshaped: tell }: LookFrameContext) {
-    reshaped = tell ?? (() => {});
+    reshaped = tell ?? nobody; // made here, it would keep this frame's scene
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
@@ -210,10 +210,9 @@ registerLookFrame({
     strewn?.sandAt(map, wind, wear); const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
-      since ||= now; skyline.step(sun, shot ? Infinity : now + FAR_MS); skyline.group.visible = true; // the plain is there first, before the picture; what is new is not seen yet
+      const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS)); skyline.group.visible = true; // the plain is there first, before the picture; what is new is not seen yet
       if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
       else if (stood !== 1) {
-        const seen = arrivalOver();
         if (stood < 0) { stood = drawn = 0; came = `${Math.round(now - since)} ms after the look began, ${seen ? 'seen' : 'under the cover'}`; }
         if (++drawn <= UNSEEN) began = now; stood = !seen || shot ? 1 : Math.min(1, (now - began) / SOFT_MS); overPicture(skyline.rocks, skyline.picture, smoothed(stood));
       }
