@@ -1495,8 +1495,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             &bodies,
             parent,
             carriers.keys().copied(),
-            (v.back_taken, v.meets.map(|m| (m, author, socket.as_path()))),
-            !v.no_aside,
+            (v.back_taken, v.no_aside),
+            v.meets.map(|m| (m, author, socket.as_path())),
         );
         return;
     }
@@ -1659,8 +1659,8 @@ fn no_rest(
     bodies: &[Id; 6],
     parent: Id,
     crews: impl Iterator<Item = Id>,
-    (back_taken, meets): (bool, Option<Met<'_>>),
-    aside: bool,
+    (back_taken, no_aside): (bool, bool),
+    meets: Option<Met<'_>>,
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -1933,6 +1933,20 @@ fn no_rest(
             worst = worst.max(crossing_quiet(w, load));
         }
         pass(w, Duration::from_secs(3));
+        // With nobody waiting to leave, the crew carries the part aside, where it finds a place.
+        let laid_aside = !no_aside && matches!(meets, Meets::Across | Meets::Wall);
+        let holds = || {
+            let copy = served_copy(w).0;
+            let t = copy.tree();
+            t.handle(child).is_some()
+                && in_slot(t, child, sim::activity::carry::SLOT) == Some(load)
+        };
+        for _ in 0..60 {
+            if !laid_aside || !holds() {
+                break;
+            }
+            pass(w, Duration::from_millis(500));
+        }
         let mut answers = BTreeMap::new();
         for (k, hand) in hands.iter_mut().enumerate().take(4) {
             match gone.get(&k) {
@@ -2007,10 +2021,9 @@ fn no_rest(
             "{name}: every leave ends and nothing shares volume"
         );
         let carried = matches!(meets, Meets::Same | Meets::Soul);
-        let laid_aside = aside && matches!(meets, Meets::Across | Meets::Wall);
         for k in &holders {
             let got = &answers[k];
-            if carried || laid_aside {
+            if carried {
                 assert_eq!(got.kind, 1, "{name}: Soul {k}: {got:?}");
             } else {
                 assert_eq!(
@@ -2044,6 +2057,10 @@ fn no_rest(
                 !told.contains("member.leave-carried-back"),
                 "{name}: {told:?}"
             );
+            for k in &holders {
+                let said = &answers[k].detail;
+                assert!(said.contains("(carry.unbalanced)"), "{name}: {said}");
+            }
         } else {
             assert!(held && hands_on.len() == 2, "{name}");
             assert!(
@@ -2459,10 +2476,11 @@ fn way_back(name: &'static str, tag: &str, meets: Meets) {
     run(name, tag, v);
 }
 
-/// #9242: a wall stands where the frame lay, and it would tip where its crew stands with it: the crew carries it aside
-/// and puts it down there, and those who asked to leave are done.
+/// #9242: a wall stands where the frame lay, and it would tip where its crew stands with it. While its carriers wait to
+/// leave they hold, as with no place aside, and both requests run out; then the crew carries the frame aside and puts it
+/// down there, its hands free.
 #[test]
-fn i9242_a_frame_that_would_tip_is_put_down_aside_and_those_who_leave_are_done() {
+fn i9242_a_frame_that_would_tip_is_put_down_aside_once_nobody_waits_to_leave() {
     let v = Variant {
         stock: Stock::Off(200, 1),
         no_rest: true,

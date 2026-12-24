@@ -195,8 +195,8 @@ A crew that is not walked back says why, by the rule's own name, and what would 
 load lay (`edit.would-bury`; it is carried back once that place is free), or it would not rest there either (the
 set-down's own refusal, such as `carry.unbalanced`). A request that runs out quotes the last of these.
 No other place is searched for a leave: with none, or once the way or the place is no longer as checked, the crew holds
-as before. In a joined build a crew of two may still carry its part aside, as when nobody leaves (#9242,
-[group builds](../../docs/architecture/group-builds-v1.md)): the leaves are done once it lies there.
+as before. In a joined build a crew of two carries its part aside once no leave waits any more (#9242,
+[group builds](../../docs/architecture/group-builds-v1.md)); one who asks again then leaves at once.
 The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
