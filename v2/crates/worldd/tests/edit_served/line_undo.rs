@@ -336,9 +336,8 @@ fn i4932_a_line_is_never_in_its_own_way() {
         println!("OWN {what}: {} {} {now:?}", got.kind, got.reason);
         said.push((what.to_owned(), got.kind, got.reason));
     };
-    let put = |seq: u64, ops: &[Op]| {
-        member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, ops, true)
-    };
+    let put =
+        |seq: u64, ops: &[Op]| member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, ops, true);
     heard("one half a metre back", put(1, &[by(all[2], -500)]));
     stands();
     heard("that undone", asks(&l, 30, &Asked::Undo));
@@ -353,7 +352,7 @@ fn i4932_a_line_is_never_in_its_own_way() {
     assert_eq!(behind, Some(l.bus), "all three");
 }
 
-/// One of another line is refused where a line stands and where it is about to go, as anything else is.
+/// One of another line, which stands at a stop of its own, is refused before a line that goes, as anything else is.
 #[test]
 fn i4932_another_line_is_in_its_way() {
     let edges = [-30_000, 30_000, -250_000, -190_000];
@@ -368,12 +367,38 @@ fn i4932_another_line_is_in_its_way() {
     ];
     let l = seeded_with("line-other", &ALL, &more);
     let (_server, _) = l.serve(&[]);
-    l.between(4_000);
-    let (here, v) = l.table().at(l.now()).expect("where it is");
-    assert!(v.z < 0, "SETUP: it goes along its first side: {v:?}");
-    // Both as they go, 3 m between them.
-    let to = spot(&l, [here.x / 1000, (here.z - 2 * HALF[1]) / 1000 - 3_000], 0);
-    let node = Ref::Node(l.ids["other"]);
+    let other = l.ids["other"];
+    let calls = || {
+        let own = l.field_of(other, F_CALLS);
+        own.as_ref().and_then(Calls::read).unwrap_or_default()
+    };
+    // Along a straight side of its way, 3 m between the two; the other one stands at a stop of its own meanwhile.
+    let before = || {
+        let said = l.says();
+        if said.at.is_some() || said.next.is_none() || calls().at.is_none() {
+            return None;
+        }
+        let (here, v) = l.table().at(l.now())?;
+        let ahead = |v: i64| v.signum() * (2 * HALF[1] / 1_000 + 3_000);
+        let to = [here.x / 1_000 + ahead(v.x), here.z / 1_000 + ahead(v.z)];
+        let round = [38_000, 18_000];
+        let straight = |k: usize| (to[k] - BOX[k]).abs() < round[k];
+        match (v.x.abs() > 2 * M, v.z.abs() > 2 * M) {
+            (true, false) if v.z.abs() < M / 100 && straight(0) => Some((to, 90_000)),
+            (false, true) if v.x.abs() < M / 100 && straight(1) => Some((to, 0)),
+            _ => None,
+        }
+    };
+    let from = l.now();
+    let (to, yaw) = loop {
+        if let Some(found) = before() {
+            break found;
+        }
+        assert!(l.now() - from < 250 * M, "SETUP: one goes, one stands");
+        pass(&l.w, Duration::from_millis(100));
+    };
+    let to = spot(&l, to, yaw);
+    let node = Ref::Node(other);
     let ops = [Op::Move { node, at: to }];
     let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, 1, &ops, true);
     println!("OWN another: {} {} {}", got.kind, got.reason, got.detail);
