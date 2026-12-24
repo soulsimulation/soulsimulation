@@ -1809,7 +1809,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     let (k, _) = named(*node)?;
                     crate::ground_palette::check(*field, &k, to)
                         .map_err(|why| (crate::ground_palette::UNKNOWN, why))?;
-                    written = crate::edit::write_size(None, written, to)
+                    written = crate::edit::write_size(None, written, crate::encode::encoded_len(to))
                         .map_err(|r| (r.name, r.detail))?;
                     if targets.contains(&(*node, *field)) {
                         fields.insert((*node, *field), to.clone());
@@ -1847,7 +1847,8 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         "edit.rows",
                         "rows go into a field of rows, each at least two values".to_owned(),
                     ))?;
-                    written = crate::edit::write_size(None, written, &to)
+                    let more = crate::edit::rows_size(now, rows, &to);
+                    written = crate::edit::write_size(None, written, more)
                         .map_err(|r| (r.name, r.detail))?;
                     fields.insert((*node, *field), to);
                     Ok(())

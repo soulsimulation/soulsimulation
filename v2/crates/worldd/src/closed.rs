@@ -3308,7 +3308,11 @@ mod tests {
         let tree = replica.tree_for_seal();
         let tile = |k: u64| {
             let rows = vec![k as u8; 2_000];
-            Value::Array(vec![Value::Uint(k % 8), Value::Uint(k / 8), Value::Bytes(rows)])
+            Value::Array(vec![
+                Value::Uint(k % 8),
+                Value::Uint(k / 8),
+                Value::Bytes(rows),
+            ])
         };
         let names = |n: u64| Value::Array((0..n).map(|_| thing.to_value()).collect());
         let mut made = make(ground, BOX, pose(zone, None));
