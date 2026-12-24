@@ -107,7 +107,18 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   vec4 lumps = vec4( 0.0, 0.0, 0.45, 0.25 ), lumps2 = lumps, grains = vec4( 0.0, 0.0, 0.40, 0.25 );
   float seen = SEEN( 0.12 ); if ( seen > 0.0 ) lumps = mix( lumps, groundAt( gp, ${per(TILE.lumps)}, ${f(LAYER.lumps)}, vec2( 0.8910, 0.4540 ), vec2( 0.0 ) ), seen );
   seen = SEEN( 0.45 ); if ( seen > 0.0 ) lumps2 = mix( lumps2, groundAt( gp, ${per(TILE.lumps * 2.63)}, ${f(LAYER.lumps)}, vec2( 0.2079, -0.9781 ), vec2( 0.31, 0.77 ) ), seen );
-  seen = SEEN( 0.02 ); if ( seen > 0.0 ) grains = mix( grains, groundAt( gp, ${per(TILE.grains)}, ${f(LAYER.grains)}, vec2( 0.9613, -0.2756 ), vec2( 0.0 ) ), seen );
+  // read twice as large, a stone would be a boulder with steps for edges: only the sand of it
+  lumps2.xy *= 1.0 - smoothstep( 0.36, 0.50, lumps2.w );
+  // the grains' tile is short: every metre or so another part of it is read, so nothing comes back within a few steps
+  seen = SEEN( 0.02 ); if ( seen > 0.0 ) {
+    float part = fine.y * 11.0, turn = smoothstep( 0.35, 0.65, fract( part ) ); part = floor( part );
+    vec4 g = vec4( 0.0 );
+    if ( turn < 1.0 ) g += ( 1.0 - turn ) * groundAt( gp, ${per(TILE.grains)}, ${f(LAYER.grains)}, vec2( 0.9613, -0.2756 ), fract( part * vec2( 0.7549, 0.5698 ) ) );
+    if ( turn > 0.0 ) g += turn * groundAt( gp, ${per(TILE.grains)}, ${f(LAYER.grains)}, vec2( 0.9613, -0.2756 ), fract( ( part + 1.0 ) * vec2( 0.7549, 0.5698 ) ) );
+    // chips lie in drifts of the land's own, bare sand between
+    float bareSand = smoothstep( 0.44, 0.52, g.w ) * ( 1.0 - smoothstep( 0.20, -0.10, ( lumps.z - 0.45 ) * 0.9 + ( lumps2.z - 0.45 ) * 0.5 + ( fine.x - 0.5 ) * 0.9 ) );
+    grains = mix( grains, mix( g, vec4( 0.0, 0.0, 0.30, 0.25 ), bareSand ), seen );
+  }
 
   // what stands here, and which ground this is; the border is carried off by the wind, in tongues and then grain by grain
   vec2 gUv = ( gp - uGroundRegion.xy ) * uGroundRegion.z + 0.5, gIn = smoothstep( 0.5, 0.46, abs( gUv - 0.5 ) ); float gMap = uGroundRegion.w * gIn.x * gIn.y;

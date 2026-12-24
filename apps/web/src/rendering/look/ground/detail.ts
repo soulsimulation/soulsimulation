@@ -34,6 +34,26 @@ vec2 bodies( vec2 uv, int n, int s, float least, float most, float share ) {
   }
   return best;
 }
+/** Broken stone, half sunk: few large, most small, in drifts with bare sand between. Height of the highest here (in cells), how
+ *  far inside its outline this is (in cells, below zero outside), and its number. An outline is that of five straight breaks,
+ *  each side as steep as it likes, the top flat and tilted. */
+vec3 chips( vec2 uv, int n, int s, float least, float most, float share, int drift ) {
+  vec2 p = uv * float( n ); vec3 best = vec3( 0.0, -1.0, 0.5 ); ivec2 i = ivec2( floor( p ) );
+  for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) {
+    ivec2 c = i + ivec2( x, y ), w = wrap( c, n ); vec2 there = ( vec2( w ) + 0.5 ) / float( n );
+    if ( hash( w, s + 5 ) >= share * smoothstep( 0.34, 0.66, 0.6 * noise( there, drift, s + 9 ) + 0.4 * noise( there, drift * 3, s + 10 ) ) ) continue;
+    float r = mix( least, most, pow( hash( w, s + 2 ), 5.0 ) ), turn = hash( w, s + 3 ) * 6.2832, inside = 9.0, top = 9.0;
+    vec2 d = p - vec2( c ) - 0.5 - 0.8 * ( vec2( hash( w, s ), hash( w, s + 1 ) ) - 0.5 ) * ( 1.0 - 0.7 * r ); if ( dot( d, d ) > 2.2 * r * r ) continue;
+    for ( int k = 0; k < 5; k ++ ) {
+      float a = turn + ( float( k ) + 0.8 * ( hash( w, s + 20 + k ) - 0.5 ) ) * 1.25664, e = r * mix( 0.5, 1.0, hash( w, s + 30 + k ) ) - dot( d, vec2( cos( a ), sin( a ) ) );
+      inside = min( inside, e ); top = min( top, e * mix( 0.5, 2.2, hash( w, s + 40 + k ) ) );
+    }
+    if ( inside <= 0.0 ) continue;
+    top = min( top, r * mix( 0.18, 0.55, hash( w, s + 4 ) ) + 0.35 * dot( d, vec2( cos( turn ), sin( turn ) ) ) );
+    if ( inside > best.y ) best.yz = vec2( inside, hash( w, s + 6 ) ); best.x = max( best.x, top );
+  }
+  return best;
+}
 /** Distance to the border between two plates (in cells), and the plate's number. */
 vec2 plates( vec2 uv, int n, int s ) {
   vec2 p = uv * float( n ), mine = vec2( 0.0 ); ivec2 i = ivec2( floor( p ) ), cell = i; float near = 9.0, edge = 9.0;
@@ -52,15 +72,16 @@ float forks( vec2 uv ) {
 }
 /** Height in metres, and one more value from 0 to 1. */
 vec2 relief( vec2 uv ) {
-  if ( uLayer == ${LAYER.grains} ) { // coarse sand: grains of 2 to 7 mm lying in finer ones
-    float cell = ${(TILE.grains).toFixed(3)} / 84.0; vec2 coarse = bodies( uv, 84, 11, 0.2, 0.55, 0.5 ), fine = bodies( uv, 190, 31, 0.3, 0.6, 0.95 );
-    float bed = fbm( uv, 12, 51, 4 ) * 0.004, a = coarse.x * cell, b = fine.x * ${(TILE.grains).toFixed(3)} / 190.0;
-    return vec2( bed + max( a, b ) , a > b ? 0.5 + 0.5 * coarse.y : 0.5 * fine.y );
+  if ( uLayer == ${LAYER.grains} ) { // sand, and in it chips of one to nine millimetres
+    float tile = ${(TILE.grains).toFixed(3)}; vec2 bent = uv + 0.0022 * ( vec2( noise( uv, 230, 65 ), noise( uv, 230, 66 ) ) - 0.5 );
+    vec3 coarse = chips( bent, 60, 11, 0.07, 0.80, 1.1, 5 ) * vec3( tile / 60.0, tile / 60.0, 1.0 ), fine = chips( bent, 140, 31, 0.16, 0.66, 1.3, 8 ) * vec3( tile / 140.0, tile / 140.0, 1.0 );
+    float bed = fbm( uv, 12, 51, 4 ) * 0.0034 + 0.0017 * fbm( uv, 200, 57, 2 ) * ( 0.35 + 1.3 * noise( uv, 17, 59 ) );
+    return vec2( bed + max( coarse.x, fine.x ) - 0.0004, max( coarse.y, fine.y ) > 0.0 ? 0.5 + 0.5 * ( coarse.y > fine.y ? coarse.z : fine.z ) : 0.5 * hash( ivec2( floor( fract( uv ) * 512.0 ) ), 71 ) );
   }
-  if ( uLayer == ${LAYER.lumps} ) { // trodden and settled sand: soft lumps, hollows and grit of half a centimetre to two
-    vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ), grit = bodies( uv + 0.0035 * vec2( noise( uv, 160, 65 ), noise( uv, 160, 66 ) ), 74, 61, 0.08, 0.40, 0.20 );
-    float soft = fbm( bent, 7, 21, 5 ), knob = 1.0 - abs( 2.0 * fbm( bent, 13, 27, 4 ) - 1.0 );
-    return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * ( 0.22 + 0.40 * grit.y ) * ${(TILE.lumps).toFixed(3)} / 74.0, grit.x > 0.0 ? 0.5 + 0.5 * grit.y : 0.25 );
+  if ( uLayer == ${LAYER.lumps} ) { // trodden and settled sand: soft lumps, hollows, and broken grit of half a centimetre to six
+    vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ); vec3 grit = chips( uv + 0.003 * ( vec2( noise( uv, 150, 65 ), noise( uv, 150, 66 ) ) - 0.5 ), 52, 61, 0.09, 0.52, 0.50, 6 );
+    float soft = fbm( bent, 7, 21, 5 ), knob = 1.0 - abs( 2.0 * fbm( bent, 13, 27, 4 ) - 1.0 ), cell = ${(TILE.lumps).toFixed(3)} / 52.0;
+    return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * cell * ( 0.7 + 0.6 * noise( uv, 200, 97 ) ), clamp( 0.5 + grit.y * cell * 50.0, 0.25, 1.0 ) );
   }
   if ( uLayer == ${LAYER.crust} ) { // a thin crust, broken: ragged flakes with one side raised and the other level with the sand, and clods between
     vec2 bent = uv + 0.035 * vec2( fbm( uv, 17, 3, 4 ) - 0.5, fbm( uv, 17, 13, 4 ) - 0.5 ), clod = bodies( bent, 40, 61, 0.10, 0.55, 0.40 );
