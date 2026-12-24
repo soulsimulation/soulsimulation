@@ -841,6 +841,10 @@ test('a world whose entries a release mended comes back whole, or with the ones 
     assert.equal(own[`entries.made/${at}`], first[`entries/${at}`], 'and the one it was made with, kept');
     assert.ok(own['entries.made/changes']);
     assert.deepEqual([own.boot, own.header], [first.boot, first.header]);
+    // The kinds the release added to the older one's are the world's from now on, on the way back too (#6802).
+    const added = Object.fromEntries(Object.entries(entries(own)).filter(([f]) => !(f in first)));
+    const made = { ...entries(first), ...added };
+    console.log(`added by the release: ${Object.keys(added).join(' ') || 'none'}`);
 
     // The machine lost: what the bucket holds is the whole world.
     const back = (name, env) => restore(d, name, m.instance, none, m.store, env);
@@ -902,9 +906,9 @@ test('a world whose entries a release mended comes back whole, or with the ones 
     assert.equal(roll.status, 0);
     assert.match(roll.stdout, /put back eden:swap_shelf .*\(from what the world was made with\)/);
     assert.ok(Date.now() - began < 240_000, `the rollback took ${Date.now() - began} ms`);
-    assert.deepEqual(entries(support(m.dir)), entries(first));
+    assert.deepEqual(entries(support(m.dir)), made);
     await serving(older, m.dir, m, async () => {});
-    assert.deepEqual(entries(support(m.dir)), entries(first), 'and it served them');
+    assert.deepEqual(entries(support(m.dir)), made, 'and it served them');
 
     // The release again: the same entries, and the world's own list of what a release put there still says so. What the
     // rollback took out is kept beside it, and comes back from the backup as the rest does.

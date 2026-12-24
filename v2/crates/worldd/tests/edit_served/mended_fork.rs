@@ -670,9 +670,10 @@ async fn a_soul_puts_into_the_mended_place_what_had_no_room_there() {
 }
 
 /// The way back to a real older build from a world where the release's entries were used: the older build makes the world
-/// and serves it, its things a chest and a petanque piste as its own release has them. The release mends them, one Soul
-/// opens the chest and another takes a turn at petanque, and the world stops at once, the count of that turn still to be
-/// read. The older build asks for the entries the world was made with, starts on them, and the Souls go on there.
+/// and serves it, its things a chest and a petanque piste as its own release has them. The release mends what of them it
+/// may, one Soul opens the chest and another throws for the thirteenth point at petanque, and the world stops at once,
+/// with what the release's piste does 3 s after that still to come. The world goes back to the entries it was made with,
+/// the older build starts on them, and the Souls go on there.
 ///
 /// `OLDER_WORLDD=<its worldd> OLDER_KINDS=<its content/kinds> cargo test -p worldd --test edit_served an_older_build_opens
 /// -- --ignored --nocapture`.
@@ -716,8 +717,14 @@ fn an_older_build_opens_a_world_played_on_the_releases_entries() {
     let s = serves(&older, "s0");
     let header =
         replica::effects::Header::read(&std::fs::read(w.dir.join("header")).unwrap()).unwrap();
-    let ops = (1..).zip([("eden:chest", 0, 0), ("eden:petanque_piste", 8, -8)]);
-    let ops = ops.map(|(name, (plain, x, z))| {
+    const SIDE_A_SCORE: u64 = 31;
+    let twelve = BTreeMap::from([(SIDE_A_SCORE, Value::Uint(12))]);
+    let things = [
+        ("eden:chest", 0, 0, BTreeMap::new()),
+        ("eden:petanque_piste", 8, -8, twelve),
+    ];
+    let ops = (1..).zip(things);
+    let ops = ops.map(|(name, (plain, x, z, fields))| {
         let is = |k: &&Name| replica::world_model::plain(k.as_str()) == plain;
         Op::Place {
             name,
@@ -733,7 +740,7 @@ fn an_older_build_opens_a_world_played_on_the_releases_entries() {
                 },
             },
             audience: Audience::Everyone,
-            fields: BTreeMap::new(),
+            fields,
         }
     });
     let bytes = asked_intent(&w, by, 1, 0, &Asked::Batch(ops.collect(), None));
@@ -757,7 +764,14 @@ fn an_older_build_opens_a_world_played_on_the_releases_entries() {
     let (code, said) = entries_cmd("stage", &w.dir, &d.join("release"));
     println!("the release:\n{said}");
     assert_eq!(code, 0, "{said}");
-    assert!(said.contains(": change eden:chest "), "{said}");
+    // Which of the two differ depends on the older build; one that another hash holds back stays as it was.
+    let differs = |k: &&str| said.contains(&format!(": change {k} "));
+    let mended: Vec<&str> = ["eden:chest", "eden:petanque_piste"]
+        .into_iter()
+        .filter(differs)
+        .collect();
+    println!("mended: {mended:?}");
+    assert!(!mended.is_empty(), "{said}");
     supervisor::deploy::swap_entries(&w.dir, true).unwrap();
     let s = serves(this_build(), "s1");
     let [mut one, mut two] = hands("s1", 60);
@@ -771,16 +785,26 @@ fn an_older_build_opens_a_world_played_on_the_releases_entries() {
     // Back: the entries it was made with, and the older build goes on from there.
     let (code, said) = entries_back::done(entries_back::back(&w.dir, &older, &d.join("room")));
     assert_eq!(code, 0, "{said}");
-    assert!(said.contains(": put back eden:chest "), "{said}");
+    for kind in mended {
+        assert!(said.contains(&format!(": put back {kind} ")), "{said}");
+    }
     goes_back(&w.dir);
     assert_eq!(files(&w.dir.join("entries")), first);
     let s = serves(&older, "s2");
     assert_eq!((state(chest), state(piste)), (opened, counted), "as left");
-    // Longer than the count of that turn takes to be read.
+    assert_eq!(state(piste).get(&SIDE_A_SCORE), Some(&Value::Uint(13)));
+    // Past the moment the release's piste would end the game.
     std::thread::sleep(Duration::from_secs(5));
+    println!("the piste after it: {:?}", state(piste));
     let [mut one, mut two] = hands("s2", 100);
     ok(&mut one, "eden:close", chest);
     ok(&mut one, "eden:open", chest);
+    ok(&mut two, "eden:new_game", piste);
+    // Where the older build's sides take turns, it is the other's.
+    let text = std::fs::read_to_string(its.join("play/petanque_piste.json")).unwrap();
+    if text.contains("\"take_turn_side_a\"") {
+        ok(&mut two, "eden:take_turn_side_a", piste);
+    }
     ok(&mut two, "eden:score_side_a", piste);
     ok(&mut two, "eden:leave_side_a", piste);
     drop((one, two, s));
