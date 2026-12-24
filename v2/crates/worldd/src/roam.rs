@@ -136,6 +136,12 @@ fn flat(p: Vec3) -> [i64; 2] {
     [p.x, p.z]
 }
 
+/// Whether each of `were` is among `are`, both in the order everybody is read in ([`Roaming::about`]): in one pass.
+fn all_there(were: &[Still], are: &[Still]) -> bool {
+    let mut are = are.iter();
+    were.iter().all(|s| are.any(|t| t == s))
+}
+
 /// The walkers' ground of a floor, or the open ground, as a thing that wanders may use it, seen from a frame that stands at
 /// `off` on it.
 struct Yard<'a> {
@@ -1386,7 +1392,7 @@ impl Thing {
         let walk = moved.roam.walk();
         let few = walk.places.len();
         // Who stood about has gone, or it found few places: it looks again for more.
-        let left = few < ENOUGH && self.around.iter().any(|s| !stood.contains(s));
+        let left = few < ENOUGH && !all_there(&self.around, &stood);
         let again = if left { CROWD_LEFT } else { CHOOSE_AGAIN };
         if !self.must && (left || in_the_way(walk, &stood, self.wants.half)) {
             (self.must, self.not_before) = (true, self.chosen + again);
