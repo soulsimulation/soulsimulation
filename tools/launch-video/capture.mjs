@@ -114,7 +114,7 @@ export function holdFrames(out, at, fps = 60, preset = 'slow') {
 
 /** Records one take. `onPlay(page)` is called as the recording starts (a staged scene's beats run from then). → the sidecar */
 /** `remote`: a staged world on a real site (https), as rack-bay/staged.mjs films one; never a live public world. */
-export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, step = false, onReady = null, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, log = () => {} }) {
+export async function capture({ url, out, seconds = 10, size = '1080x1350', fps = 60, mbps = 30, hour = null, settle = 6, music = false, headed = false, shot = null, follow = null, speed = 1, step = false, onReady = null, onPlay = null, until = null, preset = 'slow', remote = false, meta = {}, cameraLog = false, onStep = null, log = () => {} }) {
   if (![1, 2, 4, 8].includes(speed) || (speed > 1 && (!shot || shot.live))) throw Error('--speed: 1, 2, 4 or 8, for a range of history');
   if (step && (!shot || shot.live)) throw Error('--step: a range of history (a shot with fromTick and toTick)');
   if (!url || !(/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) || (remote && /^https:\/\//.test(url)))) throw Error('--url must be a local world URL');
@@ -194,7 +194,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         await sleep(profileAt[0] * 1000); await c.send('Profiler.start'); await sleep((profileAt[1] - profileAt[0]) * 1000);
         writeFileSync(`${out}.cpuprofile`, JSON.stringify((await c.send('Profiler.stop')).profile));
       })().catch((e) => log(`cpu profile: ${e.message}`)) : null;
-      if (step) pacing = await stepFrames(page, { seconds, fps, out, preset, log });
+      if (step) pacing = await stepFrames(page, { seconds, fps, out, preset, log, onStep });
       else try { pacing = await page.evaluate(async ({ seconds, fps, mbps, want, litEvery }) => {
         const canvas = document.querySelector('canvas[aria-label="Live 3D view of the world"]');
         if (!canvas) throw Error('no world canvas');
@@ -264,7 +264,7 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
 /** #6992: the take frame by frame. The page's clock is paused, the range played, and for each output frame the clock is
  *  run on by one frame's time (whole milliseconds, so frames land 16 or 17 ms apart and n frames are n/fps seconds), the
  *  frame the page drew read from its canvas (its drawing buffer is kept: PRESERVE) and piped to ffmpeg. → pacing */
-export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log = () => {} }) {
+export async function stepFrames(page, { seconds, fps, out, preset = 'slow', onStep = null, log = () => {} }) {
   const n = Math.round(seconds * fps), wall = [];
   const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '14', '-preset', preset, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'ignore', 'pipe'] });
   let err = ''; ff.stderr.on('data', (d) => { err += d; });
@@ -286,6 +286,7 @@ export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log
     for (let k = 0; k < 3 && f.tick !== null && f.tick === lastTick; k++) { await page.clock.runFor(1); ran += 1; nudged++; f = await read(); }
     if (!ff.stdin.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'))) await new Promise((r) => ff.stdin.once('drain', r));
     ticks.add(f.tick); firstTick ??= f.tick; lastTick = f.tick;
+    await onStep?.(page, i);
     wall.push(Date.now() - t0);
     if (i % (fps * 10) === 0) log(`step: frame ${i} of ${n}, tick ${f.tick}`);
   }

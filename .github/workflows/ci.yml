@@ -1,39 +1,69 @@
-# TRIAL, never merged: driven things (#4932), started by hand on this branch only.
+# TRIAL, never merged: the bicycle's ride filmed on a hosted machine (#4932), started by hand on this branch only.
 name: ci
 on:
   workflow_dispatch:
 permissions:
   contents: read
-env:
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
-  driven:
-    runs-on: ubuntu-latest
+  film:
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+      HUSKY: 0
+      LV_CHROME_ARGS: --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 24
-      - name: Room and toolchain
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          cd v2
-          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --no-self-update
-          rustup component add rustfmt clippy
-          rustup target add wasm32-unknown-unknown
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: The page, the recorder and the engine, built side by side
+        timeout-minutes: 50
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          (cd v2 && rustup target add wasm32-unknown-unknown)
+          (
+            timeout 840 pnpm assets:pull --quiet --set web,runtime && pnpm --filter web build && pnpm build:viewer &&
+            pnpm --filter @souls/web exec playwright install --with-deps chromium
+          ) > "$RUNNER_TEMP/page" 2>&1 & page=$!
+          cd v2
+          cargo build --release --locked -q -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -q -p assets --bin assets-check
+          cargo build --release --locked -q -p directoryd --bin register-world
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked --root target/tools --quiet
+          cargo build -q -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          cd ..
+          wait $page || { tail -40 "$RUNNER_TEMP/page"; exit 1; }
+          command -v ffmpeg > /dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The engine's own page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: The ride, filmed, with the page's own numbers once a second
+        timeout-minutes: 35
+        run: timeout --kill-after=30s 2000 node .github/trial/film/ride.mjs
+      - name: The clip stays here
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bicycle-ride
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            v2/target
-          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
-          restore-keys: v2-cargo-deps-${{ runner.os }}-
-      - name: The trial
-        run: bash .github/trial/run.sh
+            .local/film-ride/ride.mp4
+            .local/film-ride/numbers.json
+          if-no-files-found: warn
+          retention-days: 14
