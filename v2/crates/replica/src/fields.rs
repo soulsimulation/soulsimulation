@@ -131,6 +131,11 @@ const RESERVED: &[Reserved] = &[
     // #10179: the walk of a thing the world itself moves, and its last change.
     r(crate::roam::F_ROAM, "roam::F_ROAM", On::Thing),
     r(crate::roam::F_ROAM_NOW, "roam::F_ROAM_NOW", On::Thing),
+    r(
+        crate::schedule::calls::F_CALLS,
+        "schedule::calls::F_CALLS",
+        On::Thing,
+    ),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
