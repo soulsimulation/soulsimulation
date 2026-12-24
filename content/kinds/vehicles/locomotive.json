@@ -3,8 +3,7 @@
   "kind": "eden:locomotive",
   "owner": "thing",
   "state": {
-    "fire": {"n":28,"type":"bool","default":true,"audience":{"rule":"everyone"}},
-    "under_way": {"n":29,"type":"bool","default":false,"audience":{"rule":"everyone"}}
+    "fire": {"n":28,"type":"bool","default":true,"audience":{"rule":"everyone"}}
   },
   "points": {
     "cab_left": {"role":"stand","at_mm":[-1900,0,-2400],"yaw_mdeg":90000},
@@ -29,7 +28,6 @@
       "starts": "act",
       "needs": [
         {"need":"state","field":"fire","is":true},
-        {"need":"state","field":"under_way","is":false},
         {"need":"within_reach","point":"regulator"}
       ],
       "steps": [{"step":"move","move":"press","at":"regulator"}],
@@ -43,14 +41,10 @@
       },
       "needs": [
         {"need":"state","field":"fire","is":true},
-        {"need":"state","field":"under_way","is":false},
         {"need":"slot_free","slot":{"arg":"seat"}}
       ],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
-      "effects": [
-        {"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"},
-        {"change":"set","field":"under_way","to":true,"event":"set_off"}
-      ]
+      "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
     },
     "board": {
       "who": "anyone",
@@ -58,18 +52,10 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
     }
-  },
-  "ride": {
-    "seats": ["driver","fireman"],
-    "stops": ["cab_left","cab_right"],
-    "returns": true,
-    "start": "drive",
-    "speed_mm_s": 2000,
-    "ground": "level"
   },
   "motion": {"how":"fixed"},
   "loose": {"ever":true},
@@ -106,12 +92,12 @@
     }
   },
   "text": {
-    "card": "A steam locomotive on rails: light its fire, take the driver’s seat, set off.",
+    "card": "A steam locomotive that stands on its rails: light its fire, sit in its cab.",
     "getting_around": "transport",
     "train": "train",
     "engine": "engine",
     "steam_train": "steam train",
-    "howto_drive": "With the fire lit, take the driver’s seat: the train sets off along its line.",
+    "howto_drive": "With the fire lit, take a seat in the cab. The engine stays where it stands.",
     "regulator": "regulator",
     "throttle": "throttle"
   },
