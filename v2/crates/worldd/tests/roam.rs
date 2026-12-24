@@ -23,7 +23,7 @@ use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
 use replica::kinds::defined;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
-use replica::roam::{F_ROAM, F_ROAM_NOW, Moved, WORLD_ONLY, between, mix};
+use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, WORLD_ONLY, between, mix};
 use replica::rules::json::Value as Json;
 use replica::world_model::Audience;
 use sim::edit::{commit, plan};
@@ -34,8 +34,9 @@ use worldd::roam::Roaming;
 
 const M: i64 = 1_000_000;
 const TICK: i64 = 50_000;
-/// A walker's room and the half sides of the two kinds, µm.
+/// A walker's room, half of what two bodies keep between their middles, and the half sides of the two kinds, µm.
 const ROOM: i64 = 340_000;
+const BODY: i64 = 270_000;
 const SMALL: i64 = 215_000;
 const LARGE: i64 = 450_000;
 
@@ -552,6 +553,19 @@ struct Tally {
     started: usize,
     others: usize,
     standing: usize,
+    met: Vec<Met>,
+    /// Two people nearer than two bodies are: samples, and the deepest, µm.
+    pairs: i64,
+    pair_deepest: i64,
+}
+
+/// One meeting: how long the one who met it had walked, µs (or stood: `None`), what the thing was doing as they met, for
+/// how long their rooms overlapped, µs, and how deep their bodies did, µm (below zero: they did not).
+struct Met {
+    set_out: Option<i64>,
+    doing: Doing,
+    lasted: i64,
+    deep: i64,
 }
 
 /// `people` walk for `minutes`, from one thing's home to another's, stand there a while and go on.
@@ -562,7 +576,7 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
     let mut plans: Vec<(i64, Option<Id>, i64)> =
         people.iter().map(|_| (w.now, None, w.now)).collect();
     let mut sum = Tally::default();
-    let mut meets: BTreeMap<(usize, Id), bool> = BTreeMap::new();
+    let mut meets: BTreeMap<(usize, Id), usize> = BTreeMap::new();
     let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
     for _ in 0..minutes * 60 * M / TICK {
         for (k, body) in people.iter().enumerate() {
@@ -618,7 +632,8 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
             .collect();
         for (id, half) in &w.things {
             let Some(m) = w.walk(*id) else { continue };
-            let at = m.at(w.now).at;
+            let reads = m.at(w.now);
+            let at = reads.at;
             assert!(w.stands(flat(at)).is_some(), "{id:?} at {at:?}");
             if let Some(was) = last.insert(*id, at) {
                 let gone = dist(flat(was), flat(at));
@@ -628,18 +643,42 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
                 let Some(p) = bodies.get(body) else { continue };
                 let gap = dist(*p, flat(at)) - ROOM - half;
                 sum.near += i64::from(gap < 2 * M);
-                let meet = gap < 0;
-                sum.touching += i64::from(meet);
-                sum.deepest = sum.deepest.min(gap);
-                if meet && !meets.insert((k, *id), true).unwrap_or(false) {
-                    match plans[k] {
-                        (_, None, _) => sum.standing += 1,
-                        (_, _, since) if w.now - since < 4 * M => sum.started += 1,
-                        _ => sum.others += 1,
-                    }
-                } else if !meet {
-                    meets.insert((k, *id), false);
+                if gap >= 0 {
+                    meets.remove(&(k, *id));
+                    continue;
                 }
+                sum.touching += 1;
+                sum.deepest = sum.deepest.min(gap);
+                let met = *meets.entry((k, *id)).or_insert_with(|| {
+                    let set_out = plans[k].1.map(|_| w.now - plans[k].2);
+                    match set_out {
+                        None => sum.standing += 1,
+                        Some(t) if t < 4 * M => sum.started += 1,
+                        Some(_) => sum.others += 1,
+                    }
+                    sum.met.push(Met {
+                        set_out,
+                        doing: reads.doing,
+                        lasted: 0,
+                        deep: i64::MIN,
+                    });
+                    sum.met.len() - 1
+                });
+                let met = &mut sum.met[met];
+                met.lasted += TICK;
+                met.deep = met.deep.max(BODY - ROOM - gap);
+            }
+        }
+        let all: Vec<[i64; 2]> = people
+            .iter()
+            .filter_map(|b| bodies.get(b))
+            .copied()
+            .collect();
+        for (k, a) in all.iter().enumerate() {
+            for b in &all[k + 1..] {
+                let gap = dist(*a, *b) - 2 * BODY;
+                sum.pairs += i64::from(gap < 0);
+                sum.pair_deepest = sum.pair_deepest.min(gap);
             }
         }
     }
@@ -674,6 +713,20 @@ fn among_walkers_they_make_way() {
         -s.deepest / 1_000,
         s.written
     );
+    for m in &s.met {
+        println!(
+            "  met by one who had walked {:?} ms, as it did this: {:?}; rooms overlapped {} ms, bodies {} mm at most",
+            m.set_out.map(|t| t / 1_000),
+            m.doing,
+            m.lasted / 1_000,
+            m.deep / 1_000
+        );
+    }
+    println!(
+        "two people nearer than two bodies are: {} ms, at most {} mm deep",
+        s.pairs * 50,
+        -s.pair_deepest / 1_000
+    );
     assert!(w.moves() >= 10);
     assert!(s.trips > for_min, "{} walks", s.trips);
     let others = i64::try_from(s.others).unwrap();
@@ -684,14 +737,15 @@ fn among_walkers_they_make_way() {
     );
 }
 
-/// What they cost a tick and the log: none, 20, 100 and 200 of them, with nobody there and among eight who walk. Read it from
-/// `cargo test --release -p worldd --test roam -- --ignored --nocapture what_they_cost` on a machine with nothing else to do.
+/// What they cost a tick and the log: none, 12, 100 and 200 of them, with nobody there and among eight who walk. Read
+/// it on a machine with nothing else to do, from
+/// `cargo test --release -p worldd --test roam -- --ignored --nocapture what_they_cost`.
 #[test]
 #[ignore = "a measurement"]
 fn what_they_cost() {
     let for_min = minutes(60);
     println!("things people   mean us  most us a tick   records an hour  bytes an hour");
-    for n in [0, 20, 100, 200] {
+    for n in [0, 12, 100, 200] {
         for crowd in [0u64, 8] {
             let mut w = W::new(n, 0);
             let people: Vec<Id> = (0..crowd).map(|k| w.person(k)).collect();
