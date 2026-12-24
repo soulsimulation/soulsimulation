@@ -257,6 +257,7 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     // The walkers' maps cut meanwhile are those a start builds.
     pass(&y.w, Duration::from_secs(2));
     let maps: Vec<String> = (server.lines.try_iter())
+        .inspect(|l| println!("LINE {l}"))
         .filter(|l| l.contains("test-map "))
         .collect();
     println!("#4932 maps: {maps:#?}");
