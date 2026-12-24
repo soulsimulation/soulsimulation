@@ -7,8 +7,8 @@ use super::*;
 
 const WATER: u64 = 28;
 
-/// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
-/// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
+/// A made-up stand of six places, with water in it. `put_in` takes one thing out of the hand; `swap` takes two
+/// things: one in the hand and one that lies here. `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
 /// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
 const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
@@ -27,6 +27,11 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
         "order": "nearest", "rank": 1 } } },
       "needs": [{ "need": "hand", "free": true }], "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "taken" }] },
+    "put_in": { "who": "anyone", "starts": "act",
+      "takes": { "give": { "type": "thing", "select": { "of": "things", "in": "held", "anchor": "me",
+        "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "reparent", "what": { "arg": "give" }, "into": "in_front", "event": "given" }] },
     "swap": { "who": "anyone", "starts": "act",
       "takes": {
         "give": { "type": "thing", "select": { "of": "things", "in": "held", "anchor": "me", "order": "nearest",
@@ -650,6 +655,103 @@ async fn a_thing_moved_before_the_act_lands_is_asked_again() {
         "{got:?}"
     );
     assert_eq!(r.places(), put, "it stays where it was put");
+}
+
+/// A thing given to an act is asked whose it is, like the act's own thing: one private to another is not taken by the
+/// body's own forms, not taken out of a thing that is everybody's, and nothing is poured out of it or into it; and not
+/// one made private on the way. The world picks another where there is one. Its owner takes it by the same forms.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-whose",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("shut", "eden:chest", At::Ground(-26, 27)),
+            ("barrel", "eden:barrel", At::Ground(-28, 32)),
+            ("mug", mug, At::Ground(-29, 31)),
+            ("plain", mug, At::Ground(-30, 31)),
+            ("there", mug, At::In("stand", 1)),
+            ("locked_up", mug, At::In("shut", 0)),
+            ("jug", "test:jug", At::Ground(-30, 28)),
+        ],
+    )
+    .await;
+    let other = r.w.souls[1];
+    for thing in ["mug", "barrel", "there", "jug", "locked_up"] {
+        r.set(thing, F_OWNER, other.to_value()).await;
+        r.set(thing, F_ACCESS, Value::Uint(2)).await;
+    }
+    let whose = format!("Soul {}'s and private; next: ", replica::world_model::show(other));
+    let private = "object.private";
+    r.refused("eden:take", "mug", &[], private, "");
+    r.refused("eden:pick_up", "me", &[("thing", "mug")], private, &whose);
+    r.refused("eden:push", "me", &[("thing", "barrel")], private, &whose);
+    // One in a closed chest is a thing that never was, whoever's it is.
+    let locked = [("thing", "locked_up")];
+    r.refused("eden:pick_up", "me", &locked, "thing-missing", "");
+    r.walk(0, -30, 29);
+    r.refused("test:take_off", "stand", &[("thing", "there")], private, &whose);
+    for form in ["test:draw", "test:fill", "test:smash"] {
+        r.refused(form, "stand", &[("jug", "jug")], private, &whose);
+        // The world's own pick, with no other near.
+        r.refused(form, "stand", &[], private, &whose);
+    }
+    r.refused("test:take_off", "stand", &[], private, &whose);
+    // One nobody marked, by the same form; its owner's, by its owner.
+    r.done(0, "eden:pick_up", "me", &[("thing", "plain")]);
+    r.holds(0, "plain");
+    r.done(1, "eden:pick_up", "me", &[("thing", "mug")]);
+    r.holds(1, "mug");
+    r.done(1, "hands:set-down", "mug", &[]);
+    r.walk(1, -29, 29);
+    r.done(1, "test:draw", "stand", &[("jug", "jug")]);
+    r.done(1, "test:take_off", "stand", &[]);
+    r.holds(1, "there");
+    // What a Soul holds it lets go of, also when it is made private to another meanwhile.
+    r.set("plain", F_OWNER, other.to_value()).await;
+    r.set("plain", F_ACCESS, Value::Uint(2)).await;
+    r.done(0, "test:put_in", "stand", &[("give", "plain")]);
+    assert_eq!(r.places()["plain"].0, Some(r.made["stand"]));
+}
+
+/// The same asked again as the act lands: a jug made private to another while a Soul walks to it is not poured from, and
+/// a mug not taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_made_private_before_the_act_lands_is_asked_again() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mut r = room(
+        "named-whose-later",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("jug", "test:jug", At::Ground(-32, 27)),
+            ("there", "eden:coffee_mug", At::In("stand", 1)),
+        ],
+    )
+    .await;
+    let other = r.w.souls[1];
+    for (form, key, thing) in [
+        ("test:draw", "jug", "jug"),
+        ("test:take_off", "thing", "there"),
+    ] {
+        r.walk(0, -30, 44);
+        let before = r.places();
+        let (args, on) = (r.args(&[(key, thing)]), r.made["stand"]);
+        r.hands[0].send(form, on, args);
+        // (on its way: 17 m to walk)
+        pass(&r.w, Duration::from_secs(3));
+        r.set(thing, F_OWNER, other.to_value()).await;
+        r.set(thing, F_ACCESS, Value::Uint(2)).await;
+        let got = socket_end(&mut r.hands[0].s);
+        println!("named: {form} of one made private: {got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "object.private"),
+            "{got:?}"
+        );
+        assert_eq!(r.places(), before, "nothing taken, nothing poured");
+    }
 }
 
 /// A barrel is pushed, never carried: no form takes it into the hand but one that needs to push it.
