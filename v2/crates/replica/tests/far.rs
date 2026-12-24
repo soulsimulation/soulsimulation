@@ -134,6 +134,11 @@ fn a_sheet_says_what_the_tiles_do() {
     let (mut far, mut files) = (Far::default(), BTreeMap::new());
     let field = far.field(id(), &f, false).unwrap().expect("sheets");
     kept(far.take(), &mut files);
+    let Value::Map(m) = &field else {
+        panic!("the field names sheets")
+    };
+    let ends = [-20, -16, 16, 16].map(|t: i64| int(t * TILE));
+    assert_eq!(m[&3], Value::Array(ends.into()), "how far the ground goes");
     let sheets = sheets(&field, &files);
     // -20..16 by -16..16 tiles are -5..4 by -4..4 squares, in four sheets.
     assert_eq!(

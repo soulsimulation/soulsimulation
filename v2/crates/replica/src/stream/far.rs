@@ -3,7 +3,8 @@
 //! given in three layers, each naming the next by its hash, so that a page can check every byte and an edit changes only
 //! the names of what it touched:
 //!
-//! 1. **In the stream's state** the field of tiles is `{1: 1, 2: [[sx, sz, hash, bytes], ...]}`: the ground's sheets.
+//! 1. **In the stream's state** the field of tiles is `{1: 1, 2: [[sx, sz, hash, bytes], ...], 3: [x0, z0, x1, z1]}`: the
+//!    ground's sheets, and the box it covers in metres.
 //! 2. **A sheet** ([`Sheet`]) is a file: [`SQUARES`] by [`SQUARES`] squares, 2,048 m a side, the ground every 32 m with
 //!    what a page needs to draw it from afar and to know where that is not enough. It names its squares.
 //! 3. **A square** is a file: the block of 4 by 4 tiles that a Soul's copy holds too (`tree::blocks`), byte for byte.
@@ -493,7 +494,18 @@ impl Far {
         Ok(Some(Value::Map(BTreeMap::from([
             (1, Value::Uint(FORM)),
             (2, Value::Array(sheets.collect())),
+            (3, self.box_m()),
         ]))))
+    }
+
+    /// The box the tiles cover, `[x0, z0, x1, z1]` m: a page knows how far the ground goes before it has a sheet.
+    fn box_m(&self) -> Value {
+        let ends = |of: fn(&At) -> i64| {
+            let (low, high) = (self.tiles.keys().map(of).min(), self.tiles.keys().map(of).max());
+            [low.unwrap_or(0) * TILE_M, high.map_or(0, |t| t + 1) * TILE_M]
+        };
+        let ([x0, x1], [z0, z1]) = (ends(|t| t.0), ends(|t| t.1));
+        Value::Array([x0, z0, x1, z1].map(crate::hash::int).into())
     }
 
     /// The files named since the last take, to be on disk before anything that names them.
