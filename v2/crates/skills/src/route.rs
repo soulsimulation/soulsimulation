@@ -1012,6 +1012,7 @@ impl Skill for Route {
                 .iter()
                 .filter(|n| dist(n) < BEHIND)
                 .any(|n| mark_of(host, n.id).is_some_and(|(l, g)| Some(l) == leg.link && g < gap));
+            // A waiting walker's steps keep off middles alone: they are short, and nothing here asks whether one is refused.
             // In its queue it gives way to nobody: the turns are the link's. One that was giving way when it joined
             // the queue stops, and its mark goes (#7122).
             if (gap <= QUEUE || (gap <= MARK && behind)) && self.giving.take().is_some() {
@@ -1045,7 +1046,7 @@ impl Skill for Route {
                     [p.x, p.z],
                     want,
                     self.tick,
-                    &kept,
+                    &near,
                     2 * self.room + SLACK,
                     None,
                 );
@@ -1112,7 +1113,7 @@ impl Skill for Route {
                                 [p.x, p.z],
                                 [w[0] * half / l, w[1] * half / l],
                                 self.tick,
-                                &kept,
+                                &near,
                                 2 * self.room + SLACK,
                                 None,
                             )
@@ -1173,7 +1174,7 @@ impl Skill for Route {
                     [p.x, p.z],
                     want,
                     self.tick,
-                    &kept,
+                    &near,
                     2 * self.room + SLACK,
                     None,
                 );
@@ -1548,11 +1549,11 @@ impl Skill for Route {
             step = surface_step(host, p, step, self.tick, &kept, clearance);
         }
         // A step the world refuses ends a walk. Not one in which somebody's head or feet counted (#10258), where whoever is
-        // near bent that step: it may be where they sent it that leaves no room. It stands, they count no more, and a way
-        // round has its turn as for any walk that is held.
+        // near bent that step, by their push alone too: it may be where they sent it that leaves no room. It stands, they count
+        // no more, and a way round has its turn as for any walk that is held.
         if self.by_ends
             && step != [0, 0]
-            && (step != want || self.detour.is_some())
+            && (step != want || turn != 0 || !pushers.is_empty() || self.detour.is_some())
             && host.step_refused(walking(step), self.tick)
         {
             self.ends_count_no_more();

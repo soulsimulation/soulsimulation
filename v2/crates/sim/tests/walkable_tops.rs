@@ -2513,6 +2513,8 @@ struct Past<'a> {
     height: i64,
     at: [i64; 2],
     turned: i64,
+    /// Somebody else farther on, who lies or stands as they do: where (mm), and turned by how much.
+    beyond: Option<([i64; 2], i64)>,
     lying: bool,
 }
 
@@ -2540,6 +2542,15 @@ impl Past<'_> {
         c.add(common::humanoid(), other).unwrap();
         if self.lying {
             lies_down(c, id(3));
+        }
+        if let Some((at, turned)) = self.beyond {
+            let along = Quat::from_yaw_mdeg(turned * 1000).unwrap();
+            let further = t.surfaces[&g].place(id(4), frame, on(at), along).unwrap();
+            let c = &mut r.controller;
+            c.add(common::humanoid(), further).unwrap();
+            if self.lying {
+                lies_down(c, id(4));
+            }
         }
         let end = along.rotate(Vec3::new(570_000, 0, 0)).unwrap();
         let mut goals = goals.iter().map(|p| on(*p));
@@ -2599,6 +2610,7 @@ fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
                     height: 2000,
                     at: [lies, 0],
                     turned,
+                    beyond: None,
                     lying,
                 };
                 past.goes([0, -1833], &[[0, 1740]])
@@ -2632,6 +2644,42 @@ fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
     assert!(edge >= 3 && along >= 20, "{edge} {along}");
 }
 
+/// #10258 beside #8145: between the same rails, with a second person lying 1.7 m on, at the strip's end. Who has just come
+/// into sight of them is pushed aside for a moment, toward a rail it may be: a step only that push bent, and refused,
+/// ends no walk either.
+#[test]
+fn headroom_along_a_rail_past_one_who_lies_and_another_farther_on() {
+    let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+    let (mut n, mut wrong) = (0, Vec::new());
+    for lies in (-400..=400_i64).step_by(100) {
+        for turned in [0, 30, 60, 90, 120, 150] {
+            for beyond in [-400, 0, 400].map(|x| ([x, 1700], turned + 90)) {
+                let goes = |lying| {
+                    let past = Past {
+                        things: &things,
+                        height: 2000,
+                        at: [lies, 0],
+                        turned,
+                        beyond: Some(beyond),
+                        lying,
+                    };
+                    past.goes([0, -1833], &[[0, 3400]])
+                };
+                let (w, stood) = (goes(true), goes(false));
+                n += 1;
+                if w.under || stood.there && !w.there {
+                    wrong.push(format!(
+                        "lying at {lies} turned {turned}, another at {beyond:?}: there {}, {} ticks ({} past two who stand), under {}",
+                        w.there, w.ticks, stood.ticks, w.under
+                    ));
+                }
+            }
+        }
+    }
+    println!("#10258 {n} ways past two between the rails: {} wrong", wrong.len());
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// #10258: the world gives a walk another route, to a goal farther on, 0.9 m before somebody who lies half in its way. How
 /// near it came to the old goal is no measure for the new one: it goes round their head and feet as one sent there at
 /// first does.
@@ -2645,6 +2693,7 @@ fn i10258_on_a_new_route_it_goes_round_who_lies_as_on_its_first() {
                 height: 1750,
                 at: [x, 0],
                 turned,
+                beyond: None,
                 lying: true,
             };
             let first = past.goes([0, -3000], &[[0, 3000]]);
