@@ -37,7 +37,7 @@ use replica::effects::{Actor, Cause, Refusal};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Build;
-use replica::pose::Vec3;
+use replica::pose::{Frame, Vec3};
 use replica::rules::json::Value as Json;
 use replica::schedule::course::{Course, FULL_RATE};
 use replica::schedule::{F_COURSE, F_STEER};
@@ -272,6 +272,8 @@ pub(super) struct Road {
     ground: Option<(Id, u64, Surface, Option<Arc<Terrain>>)>,
     /// Who is on a thing there, as [`Engine::on_things`] gives them: read once for each step of the bodies.
     upon: Vec<(Id, Id, Xz)>,
+    /// Where each of them is in the thing's own axes, while it stays in that place: read from the thing's entry once.
+    placed: Option<(Arc<Json>, BTreeMap<Id, (Frame, Vec3, Vec3)>)>,
     asked: Vec<DriveAsk>,
     /// The steers whose ways are searched, each with its thing and what ends its search.
     searched: BTreeMap<Id, (Id, Arc<AtomicBool>)>,
@@ -543,7 +545,11 @@ impl Engine {
             if frame.node == ground || sim::setdown::carried_away(live, frame, now) {
                 return None;
             }
-            let mut p = sim::setdown::body_on(live, frame, b.pose.position, &given, now).ok()?;
+            let placed = self.road.placed.as_ref().and_then(|(_, of)| of.get(&b.id));
+            let mut p = match placed {
+                Some(&(f, q, p)) if (f, q) == (frame, b.pose.position) => p,
+                _ => sim::setdown::body_on(live, frame, b.pose.position, &given, now).ok()?,
+            };
             let mut node = frame.node;
             for _ in 0..64 {
                 let n = live.node(live.handle(node)?)?;
@@ -617,6 +623,24 @@ impl Engine {
 
     /// Reads anew who is on the things on the ground, for [`Engine::met`].
     pub(super) fn look_upon(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let entries = self.place_entries();
+        let points = self.slot_points();
+        let given = |thing: Id, slot: u64| points(live, thing, slot);
+        let old = self.road.placed.take().filter(|(e, _)| Arc::ptr_eq(e, &entries));
+        let mut of = old.map(|(_, of)| of).unwrap_or_default();
+        of.retain(|b, was| c.body(*b).is_some_and(|b| b.pose.frame == was.0));
+        for b in c.bodies().chain(c.resting()) {
+            // A place that runs about its thing is read anew each time.
+            let (frame, q) = (b.pose.frame, b.pose.position);
+            if frame.slot.is_some()
+                && of.get(&b.id).is_none_or(|was| was.1 != q)
+                && sim::setdown::slot_course(live, frame).is_none()
+                && let Ok(p) = sim::setdown::body_on(live, frame, q, &given, now)
+            {
+                of.insert(b.id, (frame, q, p));
+            }
+        }
+        self.road.placed = Some((entries, of));
         let ground = self.road.ground.as_ref();
         let upon = ground.map(|g| self.on_things(live, c, (g.0, g.3.as_deref()), now));
         self.road.upon = upon.unwrap_or_default();
