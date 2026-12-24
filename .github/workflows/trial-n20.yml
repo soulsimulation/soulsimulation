@@ -34,8 +34,19 @@ jobs:
           set +e
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          sed -i '1100,$s/^\( *\)return Progress::Done;/\1{ eprintln!("WALKDONE line {} body {:?} gap {gap}", line!(), body); return Progress::Done; }/' crates/skills/src/route.rs
+          cargo clippy --locked --workspace --all-targets -- -D warnings > ../clippy.txt 2>&1; c=$?
+          grep -E '^(error|warning)' -A12 ../clippy.txt | head -150
+          [ $c = 0 ] || cargo test --locked -p worldd --test acts --no-run 2>&1 | grep -E '^error' -A12 | head -120
+          show() { grep -E '^error|SEED [0-9]+ LEFT|there false|SWEEP|FIFTY|all answered.*tick [1-9][0-9]{3}|#10315|#9480|panicked|^test |test result' "$1" | cut -c1-600 | tail -400; }
+          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 way_to_ones_place seat_held i9480 > ../a.txt 2>&1; a=$?
+          echo "== acts, mine"; show ../a.txt
+          cargo test --locked -p skills -p sim > ../s.txt 2>&1; s=$?
+          echo "== skills sim"; grep -E '^error|panicked|FAILED|failed|test result' ../s.txt | cut -c1-300 | tail -60
+          cargo test --locked -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served -- --skip sweep_ > ../w.txt 2>&1; w=$?
+          echo "== worldd"; grep -E '^error|panicked|FAILED|failed|test result' ../w.txt | cut -c1-300 | tail -60
+          sed -i 's/if !self.ended_short.remove(&run) {/if !self.ended_short.remove(\&run) || true {/' crates/sim/src/forms/mod.rs
           git --no-pager diff --stat
-          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=1 way_to_ones_place > ../a.txt 2>&1; a=$?
-          grep -E '^error|^warning: unused|-->|SEED|  [0-9] from|SWEEP|WALKDONE|panicked|test result' ../a.txt | cut -c1-420 | grep -v "WALKDONE line 1150" | tail -900
-          echo "EXITS sweep=$a"
+          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 way_to_ones_place > ../o.txt 2>&1; o=$?
+          echo "== acts, without the rule (must fail)"; show ../o.txt
+          echo "EXITS clippy=$c mine=$a skills_sim=$s worldd=$w without=$o"
+          [ $c = 0 ] && [ $a = 0 ] && [ $s = 0 ] && [ $w = 0 ] && [ $o != 0 ]
