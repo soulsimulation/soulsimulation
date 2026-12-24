@@ -87,12 +87,14 @@ jobs:
               s=open(p).read(); assert s.count(a)==1,a; open(p,'w').write(s.replace(a,b))
           q='crates/worldd/src/serve.rs'
           if sys.argv[1]=='1': r(q,"named.contains(k.as_str()) || k.starts_with(archive::GROUNDS)","named.contains(k.as_str())")
-          else: r(q,".partition(|k| k.starts_with(archive::GROUNDS));",".partition(|_| true);")
+          elif sys.argv[1]=='2': r(q,".partition(|k| k.starts_with(archive::GROUNDS));",".partition(|_| true);")
+          else: r(q,"is_some_and(|c| busy(&c.lock()))","is_some_and(|c| busy(&c.lock()) && index.is_empty())")
           P
-          for n in 1 2; do
+          for n in 1 2 3; do
             python3 /tmp/r.py $n
-            if cargo test -p worldd --locked --bin worldd i10197_the_folder_has > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
-            grep -h "^test .*FAILED\|test result\|panicked\|not its ground" red.txt; grep -q "and not its ground" red.txt
+            if cargo test -p worldd --locked --bin worldd i10197 > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
+            grep -h "^test .*FAILED\|test result\|panicked\|not its ground\|index is that of" red.txt
+            if [ $n = 3 ]; then grep -q "index is that of" red.txt; else grep -q "and not its ground" red.txt; fi
             git checkout -q -- crates
           done
   legs:
