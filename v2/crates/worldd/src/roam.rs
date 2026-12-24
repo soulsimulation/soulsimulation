@@ -1028,6 +1028,7 @@ impl Thing {
         let first = if on.is_none() { beside() } else { None };
         let Some(from) = on.or(first) else {
             // Nowhere to go from here: until its ground changes, or a while from now.
+            eprintln!("DBG {} t {} nowhere from {here:?}, home {:?}", show(id), now / 1000, self.placed.at);
             self.not_before = now + CROWD_LEFT;
             if self.moved.is_none() && !std::mem::replace(&mut self.said, true) {
                 out.none(id, Some(NO_GROUND));
@@ -1054,6 +1055,7 @@ impl Thing {
                 continue;
             };
             let first = c.first;
+            if walk.places.len() == 1 { eprintln!("DBG {} t {} one place at {:?}, first {:?}, here {:?}, around {}", show(id), now / 1000, walk.places, first, self.reads(now).at, self.around.len()); }
             self.choosing = None;
             (self.chosen, self.not_before) = (now, now + CHOOSE_AGAIN);
             // It rests where it is already, and there is still no other place.
@@ -1084,7 +1086,7 @@ impl Thing {
                     self.must = alone;
                     self.goes(id, moved, out);
                 }
-                Ok(None) => {}
+                Ok(None) => eprintln!("DBG {} t {} no way onto its walk", show(id), now / 1000),
                 Err(r) => eprintln!("worldd: {} does not roam: {r}", show(id)),
             }
             return;

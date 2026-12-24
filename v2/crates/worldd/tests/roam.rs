@@ -687,6 +687,15 @@ fn ground_changes(starts: bool) {
         while w.moves() < ids.len() {
             w.tick(&[]);
             let gone = (w.now - begun) / M;
+            if gone >= 200 {
+                for id in &ids {
+                    let m = w.walk(*id).filter(|m| m.roam.walk().places.len() > 1);
+                    if m.is_none() {
+                        let at = w.at(*id);
+                        println!("DBG stuck {} at {at:?} stands {:?} home {:?} stands {:?} 112 {:?} 113 {:?} boxes {:?}", replica::world_model::show(*id), w.stands(flat(at)), w.home(*id), w.stands(flat(w.home(*id))), w.field(*id, F_ROAM), w.field(*id, F_ROAM_NOW), boxes.iter().filter(|b| inside(at, b) > -1_000_000).collect::<Vec<_>>());
+                    }
+                }
+            }
             assert!(gone < 200, "{} go on {gone} s after", w.moves());
         }
     }
