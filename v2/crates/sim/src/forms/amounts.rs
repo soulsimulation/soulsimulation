@@ -1587,7 +1587,7 @@ impl Cx<'_> {
                 if *all && self.reserved.contains(&self.node) {
                     return refuse(
                         "thing-reserved",
-                        format!("{} is held by another run", show(self.node)),
+                        format!("{} is held by another run; next: wait until it is free, then ask again", show(self.node)),
                     );
                 }
                 super::links::unlink(self, m, ty, *soul, *all, to.as_ref())
@@ -1678,7 +1678,7 @@ impl Cx<'_> {
         if let Some(t) = self.reserved.iter().find(|t| self.view.within(**t, thing)) {
             return refuse(
                 "thing-reserved",
-                format!("{} is held by another run", show(*t)),
+                format!("{} is held by another run; next: wait until it is free, then ask again", show(*t)),
             );
         }
         match self.used.iter().find(|(t, _)| self.view.within(*t, thing)) {

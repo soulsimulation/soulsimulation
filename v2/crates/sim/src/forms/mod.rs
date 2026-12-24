@@ -992,10 +992,28 @@ fn secs_to(until: Micros, now: Micros) -> i64 {
     (until.saturating_sub(now).max(0) + 999_999) / 1_000_000
 }
 
-/// What another Soul is told of one the crowd keeps from its place, on its way till `until` at least (#10315).
-fn kept_from(until: Micros, now: Micros) -> String {
-    let s = secs_to(until, now);
-    format!("kept from it by others in the way: no new way to it is begun after {s} s")
+/// What another Soul is told of one the crowd keeps from its place, on its way till `until` at least (#10315), and what
+/// it can do next: `or`, words that end in "or ", or ask again. Past `until` its last walk or its wait at the place may
+/// still go on.
+fn kept_from(until: Micros, now: Micros, or: &str) -> String {
+    let (what, when) = match secs_to(until, now) {
+        0 => ("its last try is under way".to_owned(), "in a minute"),
+        s => (format!("no new way to it is begun after {s} s"), "then"),
+    };
+    format!("kept from it by others in the way: {what}; next: {or}ask again {when}")
+}
+
+/// A sit's refusal at the end of its wait for its way (#10423): `r`, `place-way-taken` whoever is in the way by then, one
+/// who crosses it too ([`crate::slots::WAY_CROSSING`], whose words say no next step).
+pub fn way_waited(r: Refusal) -> Refusal {
+    let detail = match r.name == crate::slots::WAY_CROSSING {
+        true => format!("{}; next: ask again once it has passed", r.detail),
+        false => r.detail,
+    };
+    Refusal {
+        name: "place-way-taken",
+        detail,
+    }
 }
 
 /// Whether `emits` say that the walk of `body` ended short of its goal, as near as the crowd let it ([`F_SHORT`]).
@@ -1573,7 +1591,11 @@ impl Forms {
         runs()
             .find(|fr| !on_its_way(fr))
             .map(|fr| (fr, false))
-            .or_else(|| runs().find(spoilt).map(|fr| (fr, true)))
+            .or_else(|| {
+                // (of several kept from their places, the one that tries longest)
+                let longest = |fr: &&FormRun| std::cmp::Reverse(self.kept(fr.body));
+                Some((runs().filter(spoilt).min_by_key(longest)?, true))
+            })
     }
 
     /// The links `act` of `body` at `thing` adds its actor to that have no room for it (#9214): those who hold one as
@@ -1618,12 +1640,14 @@ impl Forms {
     /// the one an act that only adds its own actor there is refused for before it walks.
     fn last_place(&self, thing: Id, body: Id, full: &BTreeSet<Name>) -> Option<&FormRun> {
         let runs = self.sharing.get(&thing).into_iter().flatten();
-        runs.filter_map(|r| self.runs.get(r)).find(|fr| {
-            let touch = fr.noted.touch.as_ref();
-            fr.body != body
-                && on_its_way(fr)
-                && touch.is_some_and(|t| t.adds().keys().any(|ty| full.contains(ty)))
-        })
+        runs.filter_map(|r| self.runs.get(r))
+            .filter(|fr| {
+                let touch = fr.noted.touch.as_ref();
+                fr.body != body
+                    && on_its_way(fr)
+                    && touch.is_some_and(|t| t.adds().keys().any(|ty| full.contains(ty)))
+            })
+            .min_by_key(|fr| std::cmp::Reverse(self.kept(fr.body)))
     }
 
     /// Frees run `run`'s reservations: its whole thing's, its own thing's shared hold and its seats'.
@@ -2811,10 +2835,10 @@ impl Forms {
                 return Err(Refusal {
                     name: "thing-reserved",
                     detail: format!(
-                        "what this act takes of {} is kept for {}, {}; next: choose another place, or ask again then",
+                        "what this act takes of {} is kept for {}, {}",
                         show(node),
                         show(other.body),
-                        kept_from(until, now)
+                        kept_from(until, now, if links_only { "choose something else, or " } else { "" })
                     ),
                 });
             }
@@ -2860,18 +2884,19 @@ impl Forms {
             let mut taken: BTreeSet<Id> = self.seat_holders(thing, slot).into_iter().collect();
             taken.remove(&body);
             if taken.len() >= most {
-                // #10315: one the crowd keeps from it is not in it: until when it tries is said.
+                // #10315: one the crowd keeps from it is not in it: until when the last of them tries is said.
                 if let Some((by, until)) = taken
                     .iter()
-                    .find_map(|b| self.kept(*b).map(|until| (*b, until)))
+                    .filter_map(|b| self.kept(*b).map(|until| (*b, until)))
+                    .min_by_key(|(_, until)| std::cmp::Reverse(*until))
                 {
                     return Err(Refusal {
                         name: "place-taken",
                         detail: format!(
-                            "slot {slot} of {} is kept for {}, {}; next: ask for another place, or ask again then",
+                            "slot {slot} of {} is kept for {}, {}",
                             show(thing),
                             show(by),
-                            kept_from(until, now)
+                            kept_from(until, now, "ask for another place, or ")
                         ),
                     });
                 }
@@ -3952,21 +3977,25 @@ impl Forms {
             return false;
         }
         let from = now.saturating_add(WALK_ON_AFTER);
-        let Some(c) = self.crowded.get_mut(&run) else {
-            let until = now.saturating_add(WAY_WAIT);
+        let kept = self.crowded.get(&run).map(|c| c.until);
+        if kept.is_some_and(|until| now >= until) {
+            return false;
+        }
+        let until = kept.unwrap_or_else(|| now.saturating_add(WAY_WAIT));
+        // Pushed off while its sit waited for its way (#10423), that wait is over, and so is the deadline it set.
+        if self.still_way.remove(&run).is_some() || kept.is_none() {
             // A last walk planned just before then has its whole time, and ends by what stops it, not by the deadline.
             fr.due = until
                 .saturating_add(fr.runner.limits().walk)
                 .saturating_add(span(fr.runner.ahead(), fr.runner.limits()))
                 .min(fr.intent.expiry);
             self.late.push(run);
+        }
+        let Some(c) = self.crowded.get_mut(&run) else {
             let told = false;
             self.crowded.insert(run, Crowded { until, from, told });
             return true;
         };
-        if now >= c.until {
-            return false;
-        }
         c.from = from;
         if !std::mem::replace(&mut c.told, true) {
             let words = format!(
@@ -4264,11 +4293,7 @@ impl Forms {
                         {
                             self.way_named.insert(run, by);
                         }
-                        let r = Refusal {
-                            name: "place-way-taken",
-                            detail: r.detail,
-                        };
-                        self.refused(w, run, r, now)
+                        self.refused(w, run, way_waited(r), now)
                     }
                     Some(Err(r)) if r.name == crate::slots::WAY_CROSSING => {
                         self.seat_way.insert(run, (node, slot, lie, stand));
@@ -5405,8 +5430,48 @@ impl Forms {
                 return true;
             }
         }
+        // #10423: a sit held all its step by who crosses its way is refused for that, naming who; any other step past
+        // its time says which it was.
+        if let Some(r) = self.way_crossed(w, run) {
+            self.refused(w, run, r, t.due);
+            return true;
+        }
+        self.refusal = self.past_deadline(run);
         self.wake(w, run, Woke::Timer(t.id), t.due);
+        self.refusal = None;
         true
+    }
+
+    /// Who is in the way of the sit run `run` is held at still, its step's time over (#10423).
+    fn way_crossed<G: Geometry, R: Reach>(
+        &mut self,
+        w: &World<'_, G, R>,
+        run: RunId,
+    ) -> Option<Refusal> {
+        let &(node, slot, ..) = self.seat_way.get(&run)?;
+        let body = self.runs.get(&run)?.body;
+        let slots = &w.places.as_ref()?.slots;
+        let (by, _) = slots.way_body(w.controller, body, node, slot)?;
+        self.way_named.insert(run, by);
+        Some(way_waited(Refusal {
+            name: crate::slots::WAY_CROSSING,
+            detail: format!("{}: {} crosses the way", show(node), show(by)),
+        }))
+    }
+
+    /// The words of run `run` should its step's deadline end it now (#10423): which step was not over in its time.
+    fn past_deadline(&self, run: RunId) -> Option<(RunId, Name, String, Option<Box<NextStep>>)> {
+        let fr = self.runs.get(&run)?;
+        let limits = fr.runner.limits();
+        let (what, time) = match fr.runner.step() {
+            None => ("no place was found for what it makes", limits.step_move),
+            Some(Step::WalkTo { .. }) => ("its walk was not over", limits.walk),
+            Some(Step::Sit { .. }) => ("it was not in its place", limits.step_move),
+            Some(Step::Rise) => ("it could not get up", limits.step_move),
+            Some(_) => ("its move was not over", limits.step_move),
+        };
+        let words = format!("{what} within {} s; next: ask again", time / 1_000_000);
+        Some((run, name("deadline-passed"), words, None))
     }
 }
 
