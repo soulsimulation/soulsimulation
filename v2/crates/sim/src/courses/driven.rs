@@ -160,6 +160,21 @@ impl Make {
         len([out(0, along(right)), out(1, along(ahead))])
     }
 
+    /// Whether the line `e` comes within a millimetre of the box round its [`Make::spots`] where it stands at `p`.
+    fn meets(&self, p: Pose, axes: [Xz; 2], e: &[Xz; 2]) -> bool {
+        let [a, b] = e.map(|q| {
+            let d = [q[0] - p.at[0], q[1] - p.at[1]];
+            [0, 1].map(|k| ((axes[k][0] * d[0] + axes[k][1] * d[1]) >> 20) - self.middle[k])
+        });
+        let half = self.half.map(|h| h + 1_000);
+        if (0..2).any(|k| a[k].min(b[k]) > half[k] || a[k].max(b[k]) < -half[k]) {
+            return false;
+        }
+        let [ax, az, bx, bz] = [a[0], a[1], b[0], b[1]].map(i128::from);
+        let far = i128::from(half[0]) * (bz - az).abs() + i128::from(half[1]) * (bx - ax).abs();
+        (ax * bz - az * bx).abs() <= far
+    }
+
     /// Where its middle is when it stands at `p`.
     fn mid(&self, p: Pose) -> Xz {
         put(p.at, axes(p.yaw), self.middle)
@@ -263,13 +278,14 @@ impl Ground {
 
     /// Whether the walkers' ground has room for it, and for those who step off it.
     fn room(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
+        (make.spots.iter()).all(|&s| self.open(put(p.at, axes, s))) && self.beside(make, p, axes)
+    }
+
+    /// Whether it has room beside it for those who step off it.
+    fn beside(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
         let near = |(q, r): (Xz, i64)| len([p.at[0] - q[0], p.at[1] - q[1]]) <= r;
-        let stands: &[Xz] = if self.from.is_some_and(near) {
-            &[]
-        } else {
-            &make.stands
-        };
-        (make.spots.iter().chain(stands)).all(|&s| self.open(put(p.at, axes, s)))
+        self.from.is_some_and(near)
+            || (make.stands.iter()).all(|&s| self.open(put(p.at, axes, s)))
     }
 
     fn level(&self, make: &Make, p: Pose, axes: [Xz; 2]) -> bool {
