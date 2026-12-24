@@ -805,7 +805,7 @@ fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_lik
     let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 50_000]];
     // The passenger is no driver, whatever they ask.
     let not = b.act("carrier:steer", Some(place.thing), there(to[0]));
-    assert!(not.is_err_and(|e| e.starts_with("not-in-drive-seat")));
+    assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));
     a.done("carrier:steer", place.thing, there(to[0]));
     std::thread::sleep(Duration::from_secs(14));
     let under_way = b.act("eden:stand", Some(second), BTreeMap::new());
