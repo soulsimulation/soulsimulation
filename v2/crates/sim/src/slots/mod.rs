@@ -1913,7 +1913,8 @@ impl Slots {
                 return Some(words.to_owned());
             }
             State::Rising(_) => {
-                let words = "you are getting up already; next: wait until you stand, then ask again";
+                let words =
+                    "you are getting up already; next: wait until you stand, then ask again";
                 return Some(words.to_owned());
             }
             State::Seated(_) => (),

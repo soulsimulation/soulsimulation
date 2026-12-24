@@ -49,7 +49,8 @@ fn petanque() -> Together {
 
 /// `rows` rows of `each` places, 0.8 m from row to row.
 fn block(rows: i64, each: i64) -> Together {
-    let row = |r: i64| (0..each).map(move |k| [r * 800 - (rows - 1) * 400, k * 600 - (each - 1) * 300]);
+    let row =
+        |r: i64| (0..each).map(move |k| [r * 800 - (rows - 1) * 400, k * 600 - (each - 1) * 300]);
     Together {
         places: (0..rows).flat_map(row).collect(),
         seats: false,
@@ -93,7 +94,8 @@ impl Together {
             "effects": [{{ "change": "link", "link": "one_of", "from": "actor", "event": "joined" }},
               {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }},
             "finish": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
-              "effects": [{{ "change": "set", "field": "over", "to": true, "event": "finished" }}] }},
+              "effects": [{{ "change": "set", "field": "over", "to": true, "event": "finished" }},
+                {{ "change": "unlink", "link": "one_of", "from": "all", "event": "all_went" }}] }},
             "fold": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
               "effects": [{{ "change": "remove", "what": "this", "event": "folded" }}] }} }} }}"#,
             self.places.len(),
@@ -508,7 +510,10 @@ fn i10315_a_soul_kept_from_its_place_keeps_no_act_waiting() {
     println!("#10315 while one is kept: {said:?}");
     let (_, asked, words) = said[0].as_ref().expect("answered");
     assert_eq!(asked, &Err("place-taken".to_owned()), "{words}");
-    assert!(words.contains("no new way to it is begun after "), "{words}");
+    assert!(
+        words.contains("no new way to it is begun after "),
+        "{words}"
+    );
     assert!(words.contains("next: "), "{words}");
     let (_, finish, words) = said[1].as_ref().expect("answered");
     assert!(finish.is_ok(), "the thing's own act is done: {words}");
@@ -516,20 +521,40 @@ fn i10315_a_soul_kept_from_its_place_keeps_no_act_waiting() {
     let (tick, answer) = f.answer.as_ref().expect("answered");
     assert!(answer.is_err(), "{answer:?}");
     assert!((300..=700).contains(tick), "told soon: {tick}");
-    assert!(f.words.contains("while you were on your way"), "{}", f.words);
+    assert!(
+        f.words.contains("while you were on your way"),
+        "{}",
+        f.words
+    );
 }
 
-/// The thing is taken away while a Soul is kept from its place there: its act ends then.
+/// The thing is not taken away from under a Soul that is kept from its place there: whoever asks hears for how long,
+/// and it goes once that Soul has its answer.
 #[test]
-fn i10315_a_thing_taken_away_ends_the_wait_for_its_place() {
+fn i10315_a_thing_is_not_taken_away_while_a_place_of_it_is_kept() {
     let mut all = shut_in();
-    all.push(HOST);
-    let then = [(all.len() - 1, Then::Does("test:fold"), 300)];
+    all.extend([HOST, ([3_000, 7_500], None)]);
+    let (host, other) = (all.len() - 2, all.len() - 1);
+    let then = [
+        (host, Then::Does("test:fold"), 300),
+        (other, Then::Does("test:fold"), 1_500),
+    ];
     let (fared, said) = played_on(&dance(), &all, &then, 2_400);
-    println!("#10315 folded: {said:?}, {:?} {}", fared[0].answer, fared[0].words);
-    assert!(said[0].as_ref().expect("answered").1.is_ok());
+    println!(
+        "#10315 folded: {said:?}, {:?} {}",
+        fared[0].answer, fared[0].words
+    );
+    let (_, first, words) = said[0].as_ref().expect("answered");
+    assert_eq!(first, &Err("thing-reserved".to_owned()), "{words}");
+    assert!(
+        words.contains("no new way to it is begun after "),
+        "{words}"
+    );
+    assert!(words.contains("next: "), "{words}");
     let (tick, answer) = fared[0].answer.as_ref().expect("answered");
-    assert!(answer.is_err() && (300..=400).contains(tick), "{tick}: {answer:?}");
+    assert!(answer.is_err() && *tick < 1_500, "{tick}: {answer:?}");
+    let (_, again, words) = said[1].as_ref().expect("answered");
+    assert!(again.is_ok(), "{words}");
 }
 
 /// Two who stand in each other's places, each asking for the other's: neither waits for ever, and none ends inside the
@@ -626,7 +651,11 @@ fn nearest_two(comers: &[Comer], fared: &[Fared]) -> i64 {
         (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
     };
     asked
-        .flat_map(|a| (0..comers.len()).filter(move |b| *b != a).map(move |b| (a, b)))
+        .flat_map(|a| {
+            (0..comers.len())
+                .filter(move |b| *b != a)
+                .map(move |b| (a, b))
+        })
         .filter_map(|(a, b)| Some(apart(on_feet(a)?, on_feet(b)?)))
         .min()
         .unwrap_or(i64::MAX)

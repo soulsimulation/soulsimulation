@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix: { part: [mine, served, clock] }
+      matrix: { part: [mine, checks, served] }
     env:
       BRAIN_MODE: fake
       PART: ${{ matrix.part }}
@@ -36,63 +36,29 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          show() { grep -aE '^error|there false|FIFTY|NEAREST|CLOCK|all answered.*tick [1-9][0-9]{3}|#10315|three at the gap|panicked|FAILED|test result' "$1" | cut -c1-700 | tail -300; }
-          brief() { grep -aE '^error|panicked|FAILED|failed|test result' "$1" | cut -c1-400 | tail -80; }
-          fails() { for t in $(grep -aoE '^test [^ ]+ \.\.\. FAILED' "$1" | cut -d' ' -f2 | sort -u | head -12); do echo "-- $t"; grep -aA25 "^---- $t stdout" "$1" | cut -c1-500; done; }
-          T=crates/worldd/tests/acts/way_to_ones_place.rs; F=crates/sim/src/forms/mod.rs
+          show() { grep -aE '^error|there false|FIFTY|NEAREST|#10315|panicked|FAILED|test result' "$1" | cut -c1-900 | grep -v "^  [0-9]" | tail -60; }
+          brief() { grep -aE '^error|panicked|FAILED|failed|test result' "$1" | cut -c1-400 | tail -60; }
+          fails() { for t in $(grep -aoE '^test [^ ]+ \.\.\. FAILED' "$1" | cut -d' ' -f2 | sort -u | head -12); do echo "-- $t"; grep -aA25 "^---- $t stdout" "$1" | cut -c1-600; done; }
+          F=crates/sim/src/forms/mod.rs
           if [ "$PART" = served ]; then
             cargo test --locked -p worldd --test edit_served --test eden --test sit_by_kind --test join --test roles_served --test together --test asked_for_again --test restart_places > ../e.txt 2>&1; e=$?
-            brief ../e.txt; fails ../e.txt
-            echo "EXITS served=$e"; exit $e
+            brief ../e.txt; fails ../e.txt; echo "EXITS served=$e"; exit $e
           fi
-          if [ "$PART" = clock ]; then
-            python3 - <<'PY'
-          p='crates/worldd/tests/acts/way_to_ones_place.rs'; s=open(p).read()
-          def sub(a,b):
-              global s
-              assert s.count(a)==1,a; s=s.replace(a,b)
-          sub("    for tick in (20..=until).step_by(20) {\n","    let (begun, mut slow) = (std::time::Instant::now(), Vec::new());\n    for tick in 20..=until {\n        let from = std::time::Instant::now();\n")
-          sub("        ran.recv().unwrap();\n","        ran.recv().unwrap();\n        slow.push((from.elapsed().as_micros(), tick));\n")
-          sub("    // Every body row of the log","    slow.sort();\n    let n = slow.len();\n    println!(\"CLOCK {} bodies: {} ticks in {} ms, slowest five (us, tick) {:?}, median {:?}\", comers.len(), n, begun.elapsed().as_millis(), &slow[n - 5..], slow[n / 2]);\n    // Every body row of the log")
-          s+='''
-          #[test]
-          fn clock_of_a_crowd() {
-              for n in [50, 200] {
-                  for shut in [false, true] {
-                      let (what, all) = at_once(n, shut);
-                      let fared = played(&what, &all, &[], 3_000);
-                      println!("CLOCK n {n} shut {shut}: left out {}", left_out(&all, &fared));
-                  }
-              }
-          }
-          '''
-          open(p,'w').write(s)
-          PY
-            clock() { cargo test --locked --release -p worldd --test acts -- --nocapture --test-threads=1 clock_of_a_crowd > ../k.txt 2>&1; k=$?; grep -aE '^error|CLOCK|panicked|test result' -A4 ../k.txt | grep -av "there false" | cut -c1-500 | head -60; }
-            nproc; grep -m1 'model name' /proc/cpuinfo
-            echo "== with"; clock; k1=$k
-            sed -i 's/if fr.runner.place_walk().is_none() || self.reserved/if true || self.reserved/' $F; git --no-pager diff --stat
-            echo "== without"; clock
-            echo "EXITS clock=$k1"; exit $k1
+          if [ "$PART" = checks ]; then
+            cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
+            cargo clippy --locked --workspace --all-targets -- -D warnings > ../clippy.txt 2>&1; c=$?
+            grep -E '^(error|warning)' -A12 ../clippy.txt | head -150
+            cargo test --locked -p skills -p sim > ../s.txt 2>&1; s=$?; brief ../s.txt | grep -v "result: ok"; fails ../s.txt
+            echo "EXITS clippy=$c skills_sim=$s"; [ $c = 0 ] && [ $s = 0 ]; exit $?
           fi
-          cargo fmt --all
-          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          cargo clippy --locked --workspace --all-targets -- -D warnings > ../clippy.txt 2>&1; c=$?
-          grep -E '^(error|warning)' -A12 ../clippy.txt | head -150
           cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 way_to_ones_place seat_held i9480 i9248 > ../a.txt 2>&1; a=$?
-          echo "== acts, mine"; show ../a.txt
+          echo "== acts, mine"; show ../a.txt; echo "NOW mine=$a"
           cp $F ../forms.rs
-          sed -i 's/if self.kept(fr.body).is_some() => {/if false \&\& self.kept(fr.body).is_some() => {/; s/if kept \&\& self.apart/if false \&\& kept \&\& self.apart/' $F; git --no-pager diff --stat
-          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 way_to_ones_place > ../m.txt 2>&1; m=$?
-          echo "== acts, a kept one holds the thing, no step out (must fail)"; show ../m.txt
+          sed -i 's/match self.crowded.contains_key(&r) {/match false \&\& self.crowded.contains_key(\&r) {/' $F; git --no-pager diff --stat
+          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 kept > ../m.txt 2>&1; m=$?
+          echo "== acts, a kept one holds the thing as the effects land (must fail)"; show ../m.txt
           cp ../forms.rs $F
-          sed -i 's/if fr.runner.place_walk().is_none() || self.reserved/if true || self.reserved/' $F; git --no-pager diff --stat
-          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 way_to_ones_place > ../o.txt 2>&1; o=$?
-          echo "== acts, without the rule (must fail)"; show ../o.txt
-          cp ../forms.rs $F
-          cargo test --locked -p skills -p sim > ../s.txt 2>&1; s=$?
-          echo "== skills sim"; brief ../s.txt | grep -v "result: ok"
           cargo test --locked -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?
           echo "== worldd"; brief ../w.txt; fails ../w.txt
-          echo "EXITS clippy=$c mine=$a skills_sim=$s worldd=$w held=$m without=$o"
-          [ $c = 0 ] && [ $a = 0 ] && [ $s = 0 ] && [ $w = 0 ] && [ $m != 0 ] && [ $o != 0 ]
+          echo "EXITS mine=$a worldd=$w landing=$m"
+          [ $a = 0 ] && [ $w = 0 ] && [ $m != 0 ]

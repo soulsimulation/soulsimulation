@@ -735,7 +735,10 @@ fn i8122_a_rise_from_no_place_and_a_sit_on_none_say_what_to_do_and_it_works() {
     // #10315: and an act that needs its legs is not told to rise while that frees nothing.
     let waits = |w: &World, now: i64| w.slots.rise_waits(w.bodies[0], now);
     let down = waits(&w, 1).expect("on its way down");
-    assert!(down.contains("next: wait until you are in it, rise"), "{down}");
+    assert!(
+        down.contains("next: wait until you are in it, rise"),
+        "{down}"
+    );
     w.run(i64::MAX);
     assert_eq!(waits(&w, 2_000_000), None, "a rise frees it");
     up(&mut w, 2_000_000).expect("in its place, it rises");
