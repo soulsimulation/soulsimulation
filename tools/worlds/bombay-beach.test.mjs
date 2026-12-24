@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as L from './layout.mjs';
+import * as L from './bombay-beach/layout.mjs';
 
 const off = (p, a, b) => { const [dx, dz] = [b[0] - a[0], b[1] - a[1]], l2 = dx * dx + dz * dz, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2)); return { d: Math.hypot(a[0] + dx * t - p[0], a[1] + dz * t - p[1]), right: dx * (p[1] - a[1]) - dz * (p[0] - a[0]) > 0 }; };
 const nearest = (p, line) => line.slice(1).map((b, i) => off(p, line[i], b)).sort((a, b) => a.d - b.d)[0];
