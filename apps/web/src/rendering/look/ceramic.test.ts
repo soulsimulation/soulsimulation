@@ -47,9 +47,9 @@ void test('a large shape is worked out in small pieces: no piece goes through al
 });
 
 const VALUES: LookValues = { ceramic: { of: ['pot'] } };
-const run = (tier: 'full' | 'phone', worlds: LookValues) => {
+const run = (tier: 'full' | 'phone', worlds: LookValues, before = (_stone: THREE.Object3D) => {}) => {
   const scene = new THREE.Scene(), add = (name: string) => { const o = new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshStandardMaterial({ name })); scene.add(o); return o; }, pot = add('pot'), stone = add('stone');
-  scene.updateMatrixWorld(true);
+  scene.updateMatrixWorld(true); before(stone);
   const drawn = [pot, stone].map((object) => ({ object, material: object.material, geometry: object.geometry }));
   const targets: unknown[] = [], renderer = { capabilities: { getMaxAnisotropy: () => 16 }, shadowMap: {}, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { if (t) targets.push(t); }, render() {}, renderLists: { get: () => ({ opaque: drawn, transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: worlds } });
@@ -66,6 +66,12 @@ void test('only what the record names is glazed, on full only, and the shape lea
   assert.ok(!text(stone.material).fragmentShader.includes('uCeramic')); assert.ok(!stone.geometry.attributes._curvature);
   const a = pot.geometry.attributes._curvature; assert.equal(a.count, pot.geometry.attributes.position.count); assert.ok(Math.abs(a.getX(40) - 1 / 3) < 0.03 && Math.abs(a.getY(40) - 1 / 1.6) < 0.05, `${a.getX(40)} ${a.getY(40)}`);
   look.set(false); assert.ok(!pot.geometry.attributes._curvature); assert.ok(!text(pot.material).fragmentShader.includes('uCeramic')); look.dispose();
+});
+void test('a scanned head named one by one gets a clear coat over the artist\'s own surface, and none while its share is 0', () => {
+  installNightLighting();
+  const at = (share: number, model = 'kalama') => { const r = run('full', { ceramic: { of: ['pot'], scans: { of: ['body:kalama'], share, rough: 0.28, matt: [0.65, 0.9] } } }, (stone) => { stone.userData.bodyModel = model; }), out = r.text(r.stone.material).fragmentShader; const m = r.stone.material; assert.ok(m.roughness === 1 && !r.stone.geometry.attributes._curvature); r.look.dispose(); return out; };
+  const on = at(0.5); assert.ok(on.includes('#define USE_CLEARCOAT') && on.includes('uCeramicScan') && on.includes('uCeramicInside') && !on.includes('uCeramicFine'));
+  for (const off of [at(0), at(0.5, 'kalama-2')]) assert.ok(!off.includes('uCeramic'));
 });
 void test('seals and bars take the record\'s stuff and give the asset\'s back; ceramic is never taken for one', () => {
   installNightLighting();

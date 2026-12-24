@@ -7,6 +7,8 @@ import { MEET } from '../groups/reflections.ts';
 import type { LookShader } from '../registry.ts';
 import { BROAD_M, FINE_M, FINE_SLOPE } from './maps.ts';
 
+// roughness of a highlight whose normals spread by this much (radians, squared) within a pixel
+const WIDE = '#define CERAMIC_WIDE( rough, spread ) pow( pow4( rough ) + min( 0.18, 0.5 * ( spread ) ), 0.25 )';
 const DECLARE = /* glsl */`
 uniform sampler2D uCeramicFine, uCeramicBroad;
 /** coat, its roughness, relief, body roughness */
@@ -29,8 +31,7 @@ uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
 varying vec4 vCeramicBend; varying vec4 vCeramicSeal; varying float vCeramicSpan; varying vec4 vCeramicAlong;
 vec2 ceramicSkin; vec4 ceramicGlint; float ceramicMade = 0.0;
-// roughness of a highlight whose normals spread by this much (radians, squared) within a pixel
-#define CERAMIC_WIDE( rough, spread ) pow( pow4( rough ) + min( 0.18, 0.5 * ( spread ) ), 0.25 )`;
+${WIDE}`;
 
 /* A map is read on the (at most three) planes the surface faces; planes with little share are not read. Side planes keep
  * their second coordinate upright, so runs hang and rings lie level. */
@@ -215,7 +216,25 @@ export function patchGlaze(shader: LookShader, common: string): boolean {
     // body's roughness straight after it, and nothing reads it in between
     && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', 'roughnessFactor = 0.0;', 'before')
     && insertShaderText(shader, 'fragmentShader', '#include <clearcoat_normal_fragment_maps>', SURFACE)
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;')
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', COATED)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `${MOON}\nmaterial.clearcoatF90 = uCeramicMirror.w;`, 'before');
+}
+
+/* A scan keeps all that is the artist's; only light that comes back off a clear skin is added. What the scan has matt stays matt. The
+ * skin follows the scan's normals half way: glaze levels small things, and a scan's finest are camera noise. */
+const COAT = /* glsl */`
+vec3 cScanN = normalize( mix( nonPerturbedNormal, normal, 0.5 ) ); clearcoatNormal = cScanN;
+vec3 cScanX = dFdx( cScanN ), cScanY = dFdy( cScanN );
+vec2 ceramicSkin = vec2( uCeramicScan.x * ( 1.0 - smoothstep( uCeramicScan.z, uCeramicScan.w, roughnessFactor ) ), CERAMIC_WIDE( uCeramicScan.y, dot( cScanX, cScanX ) + dot( cScanY, cScanY ) + uCeramicNight.x * uCeramicNight.w ) );`;
+const COATED = 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;';
+export function patchCoat(shader: LookShader, common: string): boolean {
+  if (!common.includes('varying vec3 vEdenNightWorld;')) return false;
+  return insertShaderText(shader, 'fragmentShader', '#define STANDARD', '#define USE_CLEARCOAT')
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', `uniform vec4 uCeramicScan, uCeramicOwn, uCeramicMirror, uCeramicNight; uniform samplerCube uCeramicInside;\n${WIDE}\n${MEET}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_maps>', BLUR, 'before')
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_maps>', MIRROR)
+    && insertShaderText(shader, 'fragmentShader', '#include <clearcoat_normal_fragment_maps>', COAT)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', COATED)
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `${MOON}\nmaterial.clearcoatF90 = uCeramicMirror.w;`, 'before');
 }
 

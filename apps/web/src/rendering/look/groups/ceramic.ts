@@ -2,7 +2,7 @@
 // the shader (../ceramic/glaze.ts) from two maps the page draws itself (../ceramic/maps.ts) and from how the shape bends
 // (../ceramic/curvature.ts). Never on phones.
 import * as THREE from 'three';
-import { glintsDone, glintsOnGlaze, patchGlaze, patchTrim } from '../ceramic/glaze.ts';
+import { glintsDone, glintsOnGlaze, patchCoat, patchGlaze, patchTrim } from '../ceramic/glaze.ts';
 import { drawCeramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
 import { CeramicShapes, type Drawn } from '../ceramic/shapes.ts';
 import { patchSources } from '../ceramic/sources.ts';
@@ -11,6 +11,7 @@ import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import type { LookTier } from '../tiered.ts';
 import { insidePicture, mirrorPlace } from './reflections.ts';
 import { lookMatches } from './subjects.ts';
+import { namesBody } from './surface.ts';
 
 export const ceramic = {
   /** What is glazed ceramic: patterns as in `subjects`. None: nothing is drawn, read or worked out. */
@@ -31,6 +32,10 @@ export const ceramic = {
   /** How much of the large tones, green in hollows and rust on rims, a shape gets that brings vertex colours: they are in those. The fine marks,
    *  the threads of rust and the line beside the panes do not depend on it. */
   tones: 0,
+  /** Scanned sculptures that are glazed: a clear coat over the scan, whose colour, normals and roughness stay the artist's. `of`: floating bodies,
+   *  one by one ('body:kalama'); `share`: how much of the coat (0: none of this); `rough`: how blurred its highlight is; `matt`: the scan's
+   *  roughness from which on the coat thins, and where it is gone. No pattern of ours: that lies in the world and would swim over what moves. */
+  scans: { of: [] as readonly string[], share: 0, rough: 0.28, matt: [0.65, 0.9] as readonly [number, number] },
   /** Roughness of the clay body under it. */
   bodyRough: 0.55,
   /** Depth of the waves, pinholes and orange peel in the glaze; 0: flat. */
@@ -92,6 +97,7 @@ export const ceramic = {
 
 const trimOf = (material: THREE.Material, object: THREE.Object3D | null, { ceramic: c }: LookRecord) => c.trim.find(({ of }) => lookMatches([of], material, object));
 const wanted = ({ ceramic: c }: LookRecord, tier: LookTier) => tier === 'full' && c.of.length > 0;
+const coats = ({ ceramic: { scans } }: LookRecord, tier: LookTier) => tier === 'full' && scans.share > 0 && scans.of.length > 0;
 const glazed = (material: THREE.Material, object: THREE.Object3D | null, record: LookRecord, tier: LookTier) =>
   wanted(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && lookMatches(record.ceramic.of, material, object);
 const colour = () => ({ value: new THREE.Color() });
@@ -99,7 +105,7 @@ const uniforms = {
   uCeramicFine: { value: null as THREE.Texture | null }, uCeramicBroad: { value: null as THREE.Texture | null },
   uCeramicCoat: { value: new THREE.Vector4() }, uCeramicWear: { value: new THREE.Vector4() }, uCeramicMore: { value: new THREE.Vector4() }, uCeramicFar: { value: new THREE.Vector4() }, uCeramicNight: { value: new THREE.Vector4() },
   uCeramicMirror: { value: new THREE.Vector4(1, 1, 0, 0.5) }, uCeramicInside: { value: null as THREE.Texture | null }, ...mirrorPlace,
-  uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 },
+  uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
 registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
@@ -113,6 +119,11 @@ registerLookPatch({
     return () => { m.color.copy(was); m.roughness = roughness; m.metalness = metalness; };
   },
   patch: (shader) => patchTrim(shader, THREE.ShaderChunk.common),
+});
+registerLookPatch({
+  id: 'ceramic-scans', order: 40, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
+  applies: (material, object, record, tier) => coats(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && namesBody(record.ceramic.scans.of, object),
+  patch: (shader) => patchCoat(shader, THREE.ShaderChunk.common),
 });
 // the lamps' glints (order 160) fall on the glaze
 registerLookPatch({ id: 'ceramic-glints', order: 159, applies: glazed, patch: glintsOnGlaze });
@@ -132,13 +143,15 @@ registerLookFrame({
   start: () => () => { shapes?.forget(); shapes = null; readFor = ''; maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = uniforms.uCeramicInside.value = null; },
   frame(ctx) {
     const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight } = ctx;
-    if (!wanted(record, tier)) return;
+    const own = wanted(record, tier); if (!own && !coats(record, tier)) return;
     // by day (the sun 13 degrees up and more) the sun's highlight stays as it is; at sunset (0.3) the page's pale fill light, its moon, already outshines it here
     uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0.3, 1), c.moon, c.lamp, c.moonWide);
     // the body's light from the sky has a strength of its own, and more by night; the mirror image undoes the first, by day
     const { strength, bounce } = record.environment, day = daylight ?? 1, seen = c.mirror * day, sky = 1 + (1 / Math.max(0.1, strength) - 1) * seen;
     uniforms.uCeramicInside.value = insidePicture();
     uniforms.uCeramicMirror.value.set(sky, sky * (1 + (1 / Math.max(0.1, bounce) - 1) * seen), uniforms.uCeramicInside.value ? Math.min(c.mirror, 1 + (c.mirror - 1) * day) : 0, c.mirrorRim);
+    if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0); }
+    if (!own) return;
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
       const now = JSON.stringify([c.of, c.trim.map((t) => t.of), c.rims, c.hollows, c.drawn, c.beside]);
@@ -149,7 +162,7 @@ registerLookFrame({
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
       uniforms.uCeramicWear.value.set(c.pool, c.edge, c.crackle, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
-      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0); uniforms.uCeramicReach.value.set(c.beside, c.corner, 0, 0);
+      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicReach.value.set(c.beside, c.corner, 0, 0);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
     shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS);
