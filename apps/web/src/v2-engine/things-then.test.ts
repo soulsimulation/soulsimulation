@@ -2,10 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
-import { entityId } from './creator-kinds.ts';
+import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { groundTime } from './ground-time.ts';
 import { nodeRec } from './history-nodes.ts';
 import type { NodeRec } from './source/source.ts';
+import { setKindFields } from './world-state.ts';
 import { changesIn, picturesOf, ThingsPast, thingsThen, type PastWindow, type Picture, type ThenHost } from './things-then.ts';
 
 const Q = 2 ** 30, bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -115,4 +116,90 @@ test('the waters are those of then: a pond dug since is not there, one raised si
   const from = { changes: [], parts: { recorded: { *nodesAt() { yield* then; }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => now);
   past.at(1, host, from, {}, {}, () => 0); assert.deepEqual(groundTime.watersThen?.map((w) => [w.id, w.level]), [[entityId('p1'), -.3]], 'the river draws its own');
   past.at(null, host, null); assert.equal(groundTime.watersThen, null);
+});
+
+/** The world's own door, lamp and bowl as the layer has them, and the page's reader of kinds. */
+function house() {
+  const defs: Record<string, unknown> = { door: { ref: 'door', state: { open: { type: 'bool' } } }, lamp_post: { ref: 'lamp_post', state: { on: { type: 'bool' } } }, bowl: { ref: 'bowl', state: { servings: { type: 'int' } } } };
+  const kinds = new CreatorKinds(), table = { 'eden:door': { open: [6, 'bool'] }, 'eden:lamp_post': { on: [28, 'bool', 1] }, 'eden:bowl': { servings: [30, 'int', 0], maker: [31, 'int'] } };
+  setKindFields(table as never);
+  const entity = (id: string, def: string, state: Record<string, unknown>) => ({ id, def, in: { parent: 'world' }, p: [1, 0, 1], state }) as never;
+  const own = (id: string, kind: string, fields?: Record<number, unknown>, extra = {}) => node(id, `eden:${kind}@1`, [1, 0, 1], { origin: `e_${id.replace('.', '').padEnd(8, '0')}`, ...(fields ? { fields } : {}), ...extra });
+  const eid = (id: string) => `e_${id.replace('.', '').padEnd(8, '0')}`;
+  const entities = new Map<string, never>([[eid('d.1'), entity(eid('d.1'), 'door', { open: false })], [eid('l.1'), entity(eid('l.1'), 'lamp_post', { on: false })], [eid('b.1'), entity(eid('b.1'), 'bowl', { servings: 0 })]]);
+  const made: { e: { id: string; state?: Record<string, unknown> }; gone: number }[] = [], lacks = new Set<string>();
+  const host: ThenHost = { worldNow: () => ({ entities, defs: { has: () => true }, resolvedDef: (ref: string) => defs[ref] }) as never, draws: () => true, near: () => true,
+    pictureThen: ({ e }) => { if (lacks.has(e.id)) return null; const m = { e: e as never, gone: 0 }; made.push(m); return { object: { userData: {} } as never, dispose: () => { m.gone++; } }; } };
+  const seen = (then: NodeRec[], now: NodeRec[]) => {
+    const from = { changes: [], parts: { recorded: { *nodesAt() { yield root; yield* then; }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => world(...now), () => kinds);
+    return { past, from, out: past.at(1, host, from, {}, {}, () => 0) };
+  };
+  return { kinds, host, own, eid, made, lacks, seen };
+}
+
+test('a door that stood open, a lamp that was lit and a bowl that was full are drawn so, on the spot, and today\'s again in the present', () => {
+  const { own, eid, made, seen, host } = house();
+  // the lamp was never touched before it was put out: its record then says nothing, its kind that it burns
+  const { past, out } = seen([own('d.1', 'door', { 6: 1 }), own('l.1', 'lamp_post'), own('b.1', 'bowl', { 30: 4 })], [own('d.1', 'door', { 6: 0 }), own('l.1', 'lamp_post', { 28: 0 }), own('b.1', 'bowl', { 30: 0 })]);
+  assert.deepEqual(made.map((m) => [m.e.id, m.e.state]), [[eid('d.1'), { open: true, tint: '' }], [eid('l.1'), { on: true, tint: '' }], [eid('b.1'), { servings: 4, tint: '' }]]);
+  for (const id of ['d.1', 'l.1', 'b.1'].map(eid)) assert.deepEqual([out[id].pose, out[`${id}@then`].pose!.p, out[`${id}@then`].inPlaceOf, out[`${id}@then`].e!.id], [null, [1, 0, 1], id, id]);
+  assert.deepEqual(past.at(null, host, null), {}); assert.deepEqual(made.map((m) => m.gone), [1, 1, 1]);
+});
+
+test('what a picture does not show is no difference; a thing with no picture of then stays as it is; a painted thing has its paint of then', () => {
+  const { own, eid, made, lacks, seen } = house();
+  assert.deepEqual(seen([own('b.1', 'bowl', { 30: 2, 31: 7, 99: 1 })], [own('b.1', 'bowl', { 30: 2, 31: 8, 99: 2 })]).out, {}, 'its maker, and a field no look reads');
+  lacks.add(eid('d.1'));
+  assert.deepEqual(seen([own('d.1', 'door', { 6: 1 })], [own('d.1', 'door', { 6: 0 })]).out, {});
+  const paint = seen([own('b.1', 'bowl', undefined, { tint: [['tint:whole', 0xff0000]] })], [own('b.1', 'bowl')]);
+  assert.deepEqual([made.at(-1)!.e.state!.tint, Object.keys(paint.out).length], ['#ff0000', 2]);
+});
+
+test('a field today\'s record does not hold is not told of then: it may be one that is no longer everyone\'s', () => {
+  const { own, made, seen } = house();
+  assert.deepEqual([seen([own('b.1', 'bowl', { 30: 4 })], [own('b.1', 'bowl')]).out, made.length], [{}, 0]);
+});
+
+test('a thing moved and switched since stands where it stood, lit; one gone since is made in its state of then', () => {
+  const { own, eid, made, seen } = house(), lamp = own('l.1', 'lamp_post', { 28: 1 });
+  const { out } = seen([{ ...lamp, pos: [5e6, 0, 5e6] } as NodeRec], [own('l.1', 'lamp_post', { 28: 0 })]);
+  assert.deepEqual([out[`${eid('l.1')}@then`].pose!.p, out[`${eid('l.1')}@then`].inPlaceOf, made[0].e.state!.on, (made[0].e as unknown as { p: number[] }).p], [[5, 0, 5], undefined, true, [5, 0, 5]]);
+  const p = picturesOf(new Set(['g.1']), world(own('g.1', 'bench', { 6: 1 })), world(), { entities: new Map(), defs: { has: () => false }, resolvedDef: () => undefined } as never, () => ({ open: true }));
+  assert.deepEqual(p.get(eid('g.1'))!.e.state, { open: true });
+});
+
+test('a creator\'s thing is drawn by the revision of its kind it was made from, in its state of then', () => {
+  const entry = (n: number) => bytes({ format: 'souls-entry/1', kind: 'x:jar', owner: 'thing', geometry: { bounds_mm: [100, 200, 100] }, looks: { shape: { shapes: [{ kind: 'cyl', at: [0, 100, 0], r: 50, h: 200, tint: 'clay' }, { kind: 'cyl', at: [0, 200, 0], r: 40, h: 10, tint: 'clay', when: '@full' }], palette: { clay: '#9a6044' } } }, state: { full: { n, type: 'bool', default: false } } });
+  const defined = [node('k1', 'souls:kind', [0, 0, 0], { defines: 'x:jar@aa', entry: entry(40) }), node('k2', 'souls:kind', [0, 0, 0], { defines: 'x:jar@bb', entry: entry(41) })];
+  const kinds = new CreatorKinds(), jar = (fields: Record<number, unknown>) => node('j.1', 'x:jar@aa', [1, 0, 0], { fields });
+  const now = world(...defined, jar({ 40: 0, 41: 0 })), layer = { seq: 1, model: { entities: new Map<string, unknown>(), defs: new Map() } }; kinds.apply([...now.values()] as never, []);
+  const sent = kinds.next(layer as never, 0)!, e = (sent.diff.upserts as { id: string; state: unknown }[]).find((u) => u.id === entityId('j.1'))!;
+  const differs = [...all(thingsThen(world(...defined, jar({ 40: 1, 41: 0 })), now, () => e as never, (n, x) => kinds.stateOf(n as never, x, () => undefined))).values()];
+  assert.deepEqual(differs.map((d) => [d.node, d.state, d.still]), [['j.1', { full: true, tint: '' }, true]]);
+  assert.deepEqual([...all(thingsThen(world(...defined, jar({ 40: 0, 41: 1 })), now, () => e as never, (n, x) => kinds.stateOf(n as never, x, () => undefined))).keys()], [], 'the newer revision\'s field says nothing of it');
+});
+
+test('a thing gone or made another since: only what is drawn of its state makes a picture, and only fields today\'s record has are told', () => {
+  const { host, made, own, eid } = house(), asked: Record<string, unknown>[] = [];
+  const kinds = { stateOf: (n: { fields?: Record<number, unknown> }) => { asked.push(n.fields ?? {}); return { full: !!n.fields?.[40] }; } };
+  const run = (then: (us: number) => NodeRec[], now: NodeRec[], until: number) => {
+    const from = { changes: Array.from({ length: until }, (_, i) => i + 1), parts: { recorded: { *nodesAt(us: number) { yield root; yield* then(us); }, hasSamples: () => false } } } as unknown as PastWindow, past = new ThingsPast(() => world(...now), () => kinds as never);
+    let ms = 0; for (let us = 1; us <= until; us++) for (let f = 0; f < 4; f++) past.at(us, host, from, {}, {}, () => (ms += 1));
+    return past;
+  };
+  run((us) => [own('g.1', 'bench', { 99: us })], [], 50); assert.equal(made.length, 1, 'fifty changes of a counter: one picture');
+  run((us) => [own('g.2', 'bench', { 40: us % 2 })], [], 50); assert.equal(made.length, 3, 'two states to and fro: two pictures');
+  asked.length = 0; run(() => [own('g.3', 'bench', { 40: 1, 41: 5 }, { scale: 2000 })], [own('g.3', 'bench', { 41: 6 })], 1);
+  assert.ok(asked.length && asked.every((f) => !('40' in f)), 'made another since: what today does not say is not said of then'); void eid;
+});
+
+test('jumps left early keep no more pictures than a look back does', () => {
+  const { own, eid, host } = house(), N = 500, now = world(...Array.from({ length: N }, (_, i) => own(`t.${i + 1000}`, 'bowl', { 30: 0 })));
+  const entities = new Map(Array.from({ length: N }, (_, i) => { const id = eid(`t.${i + 1000}`); return [id, { id, def: 'bowl', in: { parent: 'world' }, p: [i, 0, 0] }] as const; }));
+  let ms = 0, live = 0, peak = 0; const clock = () => ms;
+  const h = { ...host, worldNow: () => ({ entities, defs: { has: () => true }, resolvedDef: () => ({}) }), pictureThen: () => { ms += 2; peak = Math.max(peak, ++live); return { object: { userData: {} }, dispose: () => { live--; } }; } } as unknown as ThenHost;
+  const past = new ThingsPast(() => now, () => ({ stateOf: (n: { fields?: Record<number, number> }) => ({ servings: n.fields?.[30] ?? 0 }) }) as never);
+  const at = (k: number) => ({ changes: [], parts: { recorded: { *nodesAt() { yield root; for (let i = 0; i < N; i++) yield own(`t.${i + 1000}`, 'bowl', { 30: k }); }, hasSamples: () => false } } }) as unknown as PastWindow;
+  for (let k = 1; k <= 20; k++) { const w = at(k); for (let f = 0; f < 60; f++) { past.at(1, h, w, {}, {}, clock); ms += 10; } }
+  assert.ok(peak <= N + 10, `at most the moment being made: ${peak}`); past.at(null, h, null, {}, {}, clock); assert.equal(live, 0, 'back in the present: none');
 });
