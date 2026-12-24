@@ -12,7 +12,6 @@ use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, Table};
 use sim::courses::driven::{Make, Swept, pose_of};
 use sim::ground::scene::Solid;
-use std::collections::BTreeSet;
 
 #[path = "line_hauled.rs"]
 mod hauled;
@@ -117,17 +116,10 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         ("open-bus", "point"),
         ("tram-stop", "point"),
         ("plinth", "point"),
-        ("sleeping-mat", "point"),
-        ("round-carpet", "point"),
     ];
     let ids = stops.iter().copied().chain(["way", "bus", "box"]);
     let ids: Vec<&str> = ids.chain(more.iter().map(|(k, _)| *k)).collect();
-    let entries = [
-        "vehicles/open_bus.json",
-        "vehicles/tram_stop.json",
-        "rest/sleeping_mat.json",
-        "floors/round_carpet.json",
-    ];
+    let entries = ["vehicles/open_bus.json", "vehicles/tram_stop.json"];
     made(
         tag,
         &entries,
@@ -489,101 +481,6 @@ fn maps(server: &Served) -> usize {
     let last = maps.last().is_none_or(|l| l.ends_with(" others=0"));
     assert!(last, "the last of them is whole: {maps:#?}");
     maps.len()
-}
-
-/// Runs the world until its walkers have a map with nothing shut about where a thing was put down last, as a start would
-/// build it.
-fn opens(l: &Line, server: &Served) {
-    let from = l.now();
-    let open = |l: String| l.contains("test-map differ=0 shut=0 ");
-    while !server.lines.try_iter().any(open) {
-        assert!(l.now() - from < 5 * M, "where it stood stays shut");
-        pass(&l.w, Duration::from_millis(250));
-    }
-    println!("#10182 open after {} ms more", (l.now() - from) / 1_000);
-}
-
-/// What some Souls are told aloud, as the gateway is sent it for each: the body, and the words.
-struct Ears(Arc<std::sync::Mutex<Vec<(Id, String)>>>);
-
-impl Ears {
-    /// Of these Souls, each with its body, on one connection.
-    fn of(l: &Line, souls: &[(Id, Id)]) -> Ears {
-        let mut s = connect_socket(&l.socket.with_extension("views"));
-        for (n, (soul, body)) in (0..).zip(souls) {
-            let follow = Value::Map([(2, body.to_value())].into());
-            let request = BTreeMap::from([
-                (1, Value::Array(vec![follow])),
-                (2, Value::Uint(replica::views::Level::Full.number())),
-                (3, Value::Uint(1_000_000)),
-            ]);
-            let f = encode(&Value::Map(BTreeMap::from([
-                (1, Value::Uint(n)),
-                (2, Value::Map(request)),
-                (3, Value::Array(vec![soul.to_value(), body.to_value()])),
-            ])))
-            .unwrap();
-            s.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
-                .unwrap();
-            s.write_all(&f).unwrap();
-        }
-        let bodies: Vec<Id> = souls.iter().map(|(_, body)| *body).collect();
-        let ears = Ears(Default::default());
-        let (out, (held, granted)) = (Arc::clone(&ears.0), channel());
-        std::thread::spawn(move || {
-            let mut len = [0u8; 4];
-            while s.read_exact(&mut len).is_ok() {
-                let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
-                if s.read_exact(&mut f).is_err() {
-                    return;
-                }
-                let Value::Map(m) = decode(&f).unwrap().value else {
-                    panic!("a view frame")
-                };
-                let Some(Value::Uint(n)) = m.get(&1) else {
-                    panic!("whose: {m:?}")
-                };
-                let _ = held.send(*n);
-                let Some(Value::Bytes(item)) = m.get(&2) else {
-                    continue;
-                };
-                if let Some(h) = replica::speech::heard(item).unwrap() {
-                    let words = String::from_utf8(h.words.expect("its words")).unwrap();
-                    out.lock().unwrap().push((bodies[*n as usize], words));
-                }
-            }
-        });
-        let mut waits: BTreeSet<u64> = (0..souls.len() as u64).collect();
-        while !waits.is_empty() {
-            let n = granted.recv_timeout(Duration::from_secs(60));
-            waits.remove(&n.expect("each is followed"));
-        }
-        ears
-    }
-
-    /// Who hears it when `soul`, whose body is `body`, says `words` to nobody by name.
-    fn hear(&self, soul: &mut Hand, body: Id, words: &str) -> BTreeSet<Id> {
-        let from = self.0.lock().unwrap().len();
-        let after = format!("after: {words}");
-        for words in [words, &after] {
-            let said = Value::Bytes(words.as_bytes().to_vec());
-            let said = Value::Map([(worldd::words::WORDS, said)].into());
-            soul.send_to("eden:say", None, BTreeMap::from([(1, said)]));
-            let got = socket_end(&mut soul.s);
-            assert_eq!(got.kind, 1, "{words}: {got:?}");
-        }
-        // What is said is told in its order, and each hears itself: with the second all of the first has come.
-        let until = std::time::Instant::now() + Duration::from_secs(60);
-        loop {
-            let heard = self.0.lock().unwrap()[from..].to_vec();
-            if heard.iter().any(|h| *h == (body, after.clone())) {
-                let it = heard.into_iter().filter(|(_, w)| w == words);
-                return it.map(|(who, _)| who).collect();
-            }
-            assert!(std::time::Instant::now() < until, "{words}: {heard:?}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
 }
 
 /// `soul`'s intent with no target.
@@ -986,89 +883,6 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     assert!(l.nearest(b) >= 280_000, "it touched her");
 }
 
-/// A thing of `kind` lying on the ground, a box of these half sides and this height, mm.
-fn lying(id: &str, kind: &str, [x, z]: [i64; 2], [a, b, high]: [i64; 3]) -> String {
-    format!(
-        r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":[[0,0,{a},{b},0,0,{high},0,0]]}}"#
-    )
-}
-
-/// How far the front of the thing, going along -x, is from `off` before the point `x`, mm.
-fn before(l: &Line, x: i64, off: i64) -> i64 {
-    let (at, _) = l.table().at(l.now()).expect("where it stands");
-    at.x / 1_000 - x - off - HALF[1] / 1_000
-}
-
-/// Somebody lies on a mat on its way, lower than what a walker cannot step on: it stands before them, and before the mat
-/// too once they have got up; when that is gone it goes on.
-#[test]
-fn i10182_somebody_asleep_on_a_mat_is_never_run_over() {
-    const AT: [i64; 2] = [22_000, EDGES[2]];
-    let mat = lying("mat", "sleeping-mat", AT, [410, 1_000, 150]);
-    let l = seeded_with("line-mat", &ALL, &[("mat", mat)]);
-    let (_server, _) = l.serve(&[]);
-    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
-    let a = goes(&l, &mut ada, [AT[0] + 2_000, AT[1] - 3_000]);
-    let got = ada.act("eden:lie", l.ids["mat"], BTreeMap::new());
-    assert_eq!(got.kind, 1, "she lies down: {got:?}");
-    let lies = l.seat(a);
-    assert_eq!(lies.0, l.ids["mat"]);
-    let held = |c: &Calls| c.at.is_none() && c.waits.is_some();
-    let said = l.until("it waits", held);
-    pass(&l.w, Duration::from_secs(8));
-    let gap = before(&l, AT[0], 410);
-    println!("#10182 it stands {gap} mm before the mat: {:?}", said.waits);
-    assert!((200..8_000).contains(&gap), "before her, not over her");
-    assert_eq!(l.seat(a), lies, "nobody moved her");
-    let rose = alone(&mut ada, "eden:rise");
-    assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
-    goes(&l, &mut ada, [AT[0], AT[1] - 8_000]);
-    pass(&l.w, Duration::from_secs(5));
-    let said = l.says();
-    assert!(held(&said), "the mat still lies there: {said:?}");
-    let at = Spot {
-        slot: None,
-        position: v3(15 * M, 0, -100 * M),
-        orientation: Quat::IDENTITY,
-        support: Support::Surface {
-            surface: l.w.ground,
-            height: 0,
-        },
-    };
-    let node = Ref::Node(l.ids["mat"]);
-    l.edit(1, Op::Move { node, at });
-    l.until("it goes on", |c| c.waits.is_none());
-    l.at("stop_2");
-}
-
-/// Somebody sits on a carpet on its way, so low that it goes over it with nobody there: it stands before them until they
-/// have gone, and then goes on over it.
-#[test]
-fn i10182_somebody_on_a_carpet_is_never_run_over() {
-    const AT: [i64; 2] = [22_000, EDGES[2]];
-    let carpet = lying("carpet", "round-carpet", AT, [1_580, 1_600, 50]);
-    let l = seeded_with("line-carpet", &ALL, &[("carpet", carpet)]);
-    let (_server, _) = l.serve(&[]);
-    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
-    let a = goes(&l, &mut ada, [AT[0] + 2_500, AT[1] - 3_000]);
-    let got = ada.act("eden:sit", l.ids["carpet"], BTreeMap::new());
-    assert_eq!(got.kind, 1, "she sits down: {got:?}");
-    let sits = l.seat(a);
-    assert_eq!(sits.0, l.ids["carpet"]);
-    let hers = |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(a));
-    l.until("it waits for her", hers);
-    pass(&l.w, Duration::from_secs(8));
-    let gap = before(&l, AT[0], 800);
-    println!("#10182 it stands {gap} mm before the place she sits in");
-    assert!((200..8_000).contains(&gap), "before her, not over her");
-    assert_eq!(l.seat(a), sits, "nobody moved her");
-    let rose = alone(&mut ada, "eden:rise");
-    assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
-    goes(&l, &mut ada, [AT[0], AT[1] - 8_000]);
-    l.until("it goes on", |c| c.waits.is_none());
-    l.at("stop_2");
-}
-
 /// Somebody stands three metres before it at its stop: it stays there, inside its stop, for as long as they do, says for
 /// whom, and its rider gets off and on again; so it is after a restart, with nothing written for it; when they have gone
 /// it goes on. And a restart while a rider gets off at a stop loses nobody and lets it go on.
@@ -1341,75 +1155,6 @@ fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let got = put(90, "where it stood", [stood.x, stood.z]);
     assert_eq!(got.kind, 1, "{got:?}");
     l.at("stop_2");
-}
-
-/// It goes on from a stop with somebody aboard: the ground it stood on is open at once, as it would be after a start, and
-/// whoever crosses there goes straight over it. No creator's edit cuts a map here.
-#[test]
-fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
-    const Z: i64 = -101_500;
-    let l = seeded("line-left-ground", &ALL);
-    let (server, _) = l.serve(&[]);
-    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
-    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
-    // Over against the stop: as it stands there it lies between her and where she goes then.
-    let b = goes(&l, &mut bea, [EDGES[1] - 3_500, Z]);
-    l.at("stop_1");
-    boards(&l, &mut ada, a);
-    // What was said before it had her aboard tells nothing of her ride.
-    maps(&server);
-    l.between(0);
-    opens(&l, &server);
-    let had = l.rows(b).len();
-    goes(&l, &mut bea, [EDGES[1] + 2_500, Z]);
-    let aside = |r: &(Id, Option<u64>, Vec3)| (r.2.z / 1_000 - Z).abs();
-    let aside = l.rows(b)[had..].iter().map(aside).max().expect("she went");
-    println!("#10182 she went {aside} mm aside at most");
-    assert!(aside < 500, "straight over where it stood");
-    assert_eq!(l.seat(a).0, l.bus, "with Ada still aboard");
-    // At a stop where only its own riders are none is cut.
-    maps(&server);
-    l.at("stop_2");
-    pass(&l.w, Duration::from_secs(3));
-    assert_eq!(maps(&server), 0, "nobody is about but Ada");
-}
-
-/// Whoever rides is heard where the thing is, not where they got on: by those who sit beside them, wherever those got on,
-/// after a restart too, and not by whoever stayed at the stop, whom they don't hear either.
-#[test]
-#[allow(clippy::disallowed_methods)]
-fn i10182_riders_hear_each_other_on_the_way() {
-    let l = seeded("line-heard", &ALL);
-    let (server, _) = l.serve(&[]);
-    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
-    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
-    let b = goes(&l, &mut bea, [EDGES[1] + 2_400, -98_750]);
-    let both = [(ada.soul, a), (bea.soul, b)];
-    let ears = Ears::of(&l, &both);
-    l.at("stop_1");
-    boards(&l, &mut ada, a);
-    let all = BTreeSet::from([a, b]);
-    assert_eq!(ears.hear(&mut ada, a, "at the stop"), all, "Bea is near");
-    l.between(3_000);
-    let only = |who: Id| BTreeSet::from([who]);
-    let hear = ears.hear(&mut ada, a, "on the way");
-    assert_eq!(hear, only(a), "Bea stayed at the stop");
-    let hear = ears.hear(&mut bea, b, "from the stop");
-    assert_eq!(hear, only(b), "Ada has left it");
-    assert!(l.says().at.is_none(), "all of it between two stops");
-    // She gets on at the last stop of the lap.
-    goes(&l, &mut bea, [-6_000, EDGES[3] + 6_000]);
-    l.at("stop_4");
-    boards(&l, &mut bea, b);
-    l.between(3_000);
-    assert_eq!(ears.hear(&mut ada, a, "side by side"), all);
-    assert_eq!(ears.hear(&mut bea, b, "and back"), all);
-    drop(server);
-    let (_server, _) = l.serve(&[]);
-    assert!(l.says().at.is_none(), "between two stops");
-    let mut ada = again(&l, &ada);
-    let ears = Ears::of(&l, &both);
-    assert_eq!(ears.hear(&mut ada, a, "served again"), all);
 }
 
 /// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.

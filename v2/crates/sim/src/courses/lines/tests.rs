@@ -491,26 +491,10 @@ fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
         front <= ahead && front > ahead - M,
         "its front at {front}, the box at {ahead}"
     );
-    // Beside it, strided over, sunk in the ground, and over its top.
+    // Beside it, underfoot, and over its top.
     assert_eq!(at(c.make.half[0] + 3 * M, [0, M]), None);
-    assert_eq!(at(0, [0, 100_000]), None);
-    assert_eq!(at(0, [-M, 20_000]), None);
+    assert_eq!(at(0, [0, 200_000]), None);
     assert_eq!(at(0, [4 * M, 5 * M]), None);
-    // Low, but walked round or stood on, as a mat is somebody may lie on.
-    assert_eq!(at(0, [0, 150_000]), Some((by, who(3))));
-    // The same where the ground's height has the box's own top, and on a slope of 1 in 20.
-    let on = |y: [i64; 2], height: &dyn Fn(Xz) -> i64| {
-        blocked(&c.make, &way, &[(who(3), &boxed(0, y))], 3 * M, height)
-    };
-    let own = |p: Xz| {
-        let in_it = p[0].abs() <= M && (ahead..=ahead + M).contains(&p[1]);
-        if in_it { 150_000 } else { 0 }
-    };
-    assert_eq!(on([0, 150_000], &own), Some((by, who(3))));
-    let slope = |p: Xz| p[1] / 20;
-    let there = slope([0, ahead + M / 2]);
-    assert_eq!(on([there, there + 50_000], &slope), None);
-    assert_eq!(on([there, there + 150_000], &slope), Some((by, who(3))));
 }
 
 /// The things of [`rails`] and of [`road`] with three more behind each, at `at` along the first piece of its way: 7 m

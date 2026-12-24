@@ -122,8 +122,6 @@ struct Kept {
     put: Vec3,
     /// Where those that it would haul stood that it does not.
     others: Vec<(Id, Vec3)>,
-    /// What it hauls, or did when it was last under way and does again once it is laid anew: no other line takes them.
-    hauls: Vec<Id>,
     /// Something was written for it, with this course: the next tick finds that in the tree, or goes on from what is there.
     wrote: Option<Option<Course>>,
     /// The ground it and what it hauls are to be drawn over to stand on their way.
@@ -363,34 +361,26 @@ impl Under {
         Ok(())
     }
 
-    /// The end of its stand at the stop it is at at `phase`, both of its course's own time: the first end of all of them that
-    /// stand there, for each on its own way comes and leaves some µs sooner or later than the next. None between two, for any.
+    /// The end of its stand at the stop it is at at `phase`, both of its course's own time; none between two.
     fn stand(&self, phase: Micros) -> Option<Micros> {
-        let one = |t: &Table| {
-            let into = phase.rem_euclid(t.period);
-            let leg = &t.legs[t.legs.partition_point(|l| l.start <= into).checked_sub(1)?];
-            leg.stop.map(|_| phase - into + leg.start + leg.dur)
-        };
-        let mut ends = self.goings().map(|(g, _)| one(&g.table));
-        let first = ends.next()??;
-        ends.try_fold(first, |least, end| Some(least.min(end?)))
+        let t = self.table();
+        let into = phase.rem_euclid(t.period);
+        let leg = &t.legs[t.legs.partition_point(|l| l.start <= into).checked_sub(1)?];
+        leg.stop.map(|_| phase - into + leg.start + leg.dur)
     }
 
     /// The last of its stand at the stop it is at at `phase`, or at the next it comes to, both of its course's own time: by
     /// then it stands, whatever it brakes for. So it comes to stand between two stops or at one, and never rolls off a
-    /// stop with its clock stopped, nor does anything it hauls.
+    /// stop with its clock stopped.
     fn latest(&self, phase: Micros) -> Micros {
-        let one = |t: &Table| {
-            let into = phase.rem_euclid(t.period);
-            let on = t.legs.partition_point(|l| l.start <= into).max(1) - 1;
-            let begins = phase - into;
-            let laps = [(&t.legs[on..], begins), (&t.legs[..], begins + t.period)];
-            let mut legs = (laps.into_iter()).flat_map(|(l, at)| l.iter().map(move |l| (l, at)));
-            let stop = legs.find(|(l, _)| l.stop.is_some());
-            stop.map_or(Micros::MAX, |(l, at)| at + l.start + l.dur - 1)
-        };
-        let all = self.goings().map(|(g, _)| one(&g.table));
-        all.min().unwrap_or(Micros::MAX)
+        let t = self.table();
+        let into = phase.rem_euclid(t.period);
+        let on = t.legs.partition_point(|l| l.start <= into).max(1) - 1;
+        let begins = phase - into;
+        let laps = [(&t.legs[on..], begins), (&t.legs[..], begins + t.period)];
+        let mut legs = (laps.into_iter()).flat_map(|(l, at)| l.iter().map(move |l| (l, at)));
+        let stop = legs.find(|(l, _)| l.stop.is_some());
+        stop.map_or(Micros::MAX, |(l, at)| at + l.start + l.dur - 1)
     }
 
     /// The ground it and all it hauls go over in a span of its course's own time, in two where a lap ends in it: each with
@@ -527,15 +517,6 @@ fn laps(going: &Moving, [from, to]: [Micros; 2]) -> Vec<(Micros, Swept)> {
     out
 }
 
-/// A thing that says it goes on a line that does not have it.
-#[derive(Clone, Copy, Debug)]
-struct Stray {
-    /// A creator put it elsewhere: it stands there.
-    moved: bool,
-    /// When it was let go last.
-    wrote: Option<Micros>,
-}
-
 /// The lines of the world.
 #[derive(Default)]
 pub struct Lines {
@@ -544,8 +525,8 @@ pub struct Lines {
     read: bool,
     /// Those put down in what the last tick wrote, their riders in them.
     down: BTreeSet<Id>,
-    /// Those that say they go on a line that has none of them, until the world shows that they say so no more.
-    strays: BTreeMap<Id, Stray>,
+    /// Those that say they go on a line that has none of them, and whether a creator put them elsewhere.
+    strays: BTreeMap<Id, bool>,
     /// Those of them, and of what a line laid anew hauls no more, that stand where they were let go since: the walkers
     /// learn of it as of a stop.
     left: BTreeSet<Id>,
@@ -618,9 +599,8 @@ fn made(live: &Tree, h: Handle, turn: Option<i64>, speed: i64) -> Option<(Make, 
     Some((Make::new(&boxes, Vec::new(), turn, speed)?, top))
 }
 
-/// Every line of the world, by its thing, with what it is laid from: of the things that stand on the open ground. `of`: the
-/// line a thing goes on.
-fn find(on: &On<'_>, of: &dyn Fn(Id) -> Option<Id>) -> BTreeMap<Id, Found> {
+/// Every line of the world, by its thing, with what it is laid from: of the things that stand on the open ground.
+fn find(on: &On<'_>) -> BTreeMap<Id, Found> {
     let (live, kinds) = (on.live, on.kinds);
     let mut out = BTreeMap::new();
     let Some(ground) = live.handle(on.town.ground) else {
@@ -647,11 +627,11 @@ fn find(on: &On<'_>, of: &dyn Fn(Id) -> Option<Id>) -> BTreeMap<Id, Found> {
         return out;
     }
     // What they go along, call at and haul, each read once for all of them.
-    let kinds_of = |pick: &dyn Fn(&Section) -> &Vec<String>| -> BTreeSet<String> {
+    let of = |pick: &dyn Fn(&Section) -> &Vec<String>| -> BTreeSet<String> {
         lines.iter().flat_map(|(.., s)| pick(s).clone()).collect()
     };
-    let (along, calls_at) = (kinds_of(&|s| &s.along), kinds_of(&|s| &s.calls_at));
-    let hauls = kinds_of(&|s| &s.hauls);
+    let (along, calls_at) = (of(&|s| &s.along), of(&|s| &s.calls_at));
+    let hauls = of(&|s| &s.hauls);
     let (mut ways, mut stops, mut hauled) = (Vec::new(), Vec::new(), Vec::new());
     for &h in on_ground {
         let Some(n) = node(h) else { continue };
@@ -668,10 +648,8 @@ fn find(on: &On<'_>, of: &dyn Fn(Id) -> Option<Id>) -> BTreeMap<Id, Found> {
         {
             stops.push((name.clone(), n.id(), [p.position.x, p.position.z]));
         }
-        // Each of them says which one it goes behind, so only those that everybody may be told of go together. One that
-        // goes by itself is hauled by none.
+        // Each of them says which one it goes behind, so only those that everybody may be told of go together.
         if hauls.contains(&name)
-            && !going.contains_key(name.as_str())
             && (on.told)(n.id())
             && let Some(p) = n.place()
             && let Some(entry) = kinds.get(&name)
@@ -683,11 +661,7 @@ fn find(on: &On<'_>, of: &dyn Fn(Id) -> Option<Id>) -> BTreeMap<Id, Found> {
                 top,
                 doors: doors(entry),
             };
-            // One that another line hauls stands nowhere: where it was put down last says nothing of where it is.
-            let says = || Calls::read(n.fields().get(&F_CALLS)?)?.behind;
-            let behind = of(n.id()).or_else(says);
-            let at = [p.position.x, p.position.z];
-            hauled.push((name, at, behind, thing));
+            hauled.push((name, [p.position.x, p.position.z], thing));
         }
     }
     for (h, entry, section) in lines {
@@ -713,10 +687,8 @@ fn find(on: &On<'_>, of: &dyn Fn(Id) -> Option<Id>) -> BTreeMap<Id, Found> {
             way.is_some_and(|d| lines::off(&d.line, p) <= reach + d.width / 2)
         };
         let told = (on.told)(n.id());
-        let behind = hauled.iter().filter(|(k, p, of, _)| {
-            told && section.hauls.contains(k)
-                && of.is_none_or(|line| line == n.id())
-                && near(*p, lines::OFF)
+        let behind = hauled.iter().filter(|(k, p, t)| {
+            told && section.hauls.contains(k) && t.id != n.id() && near(*p, lines::OFF)
         });
         let behind: Vec<Thing> = behind.map(|(.., t)| t.clone()).collect();
         // Beside the widest of them.
@@ -824,15 +796,8 @@ fn said_of(live: &Tree, ground: Id) -> Vec<(Id, Calls)> {
 }
 
 impl Kept {
-    /// What is hauled by `thing` on `course` as the tree has it: each on a course of its own, that is its, and calls as often
-    /// as the first, `calls` times a lap.
-    fn hauled(
-        on: &On<'_>,
-        thing: Id,
-        course: &Course,
-        speed: i64,
-        calls: usize,
-    ) -> Vec<Behind> {
+    /// What is hauled by `thing` on `course` as the tree has it: each on a course of its own, that is its.
+    fn hauled(on: &On<'_>, thing: Id, course: &Course, speed: i64) -> Vec<Behind> {
         let mut out = Vec::new();
         for (id, said) in said_of(on.live, on.town.ground) {
             let (Some(own), _, put) = written(on.live, id) else {
@@ -847,9 +812,7 @@ impl Kept {
                     top,
                     doors: Vec::new(),
                 });
-            if (own.t0, own.going.clock, said.calls.len())
-                != (course.t0, course.going.clock, calls)
-            {
+            if own.t0 != course.t0 || own.going.clock != course.going.clock {
                 continue;
             }
             let stations = said.calls.iter().map(|c| c.station).collect();
@@ -870,7 +833,6 @@ impl Kept {
             said: Calls::default(),
             put,
             others: Vec::new(),
-            hauls: Vec::new(),
             wrote: None,
             draws: Vec::new(),
             rest: Micros::MIN,
@@ -911,7 +873,7 @@ impl Kept {
                 None => (on.live.handle(thing)).and_then(|h| made(on.live, h, None, course.speed)),
             };
             let speed = make.as_ref().map_or(course.speed, |(m, _)| m.speed);
-            let behind = Kept::hauled(on, thing, &course, speed, said.calls.len());
+            let behind = Kept::hauled(on, thing, &course, speed);
             let as_laid = same.is_some_and(|(laid, calls)| {
                 let own = |b: &lines::Behind| {
                     let id = kept.found.as_ref().map(|f| f.things[b.car].id);
@@ -940,7 +902,6 @@ impl Kept {
                 for id in under.all(thing) {
                     slots.shuts(id, under.line.until);
                 }
-                kept.hauls = under.behind.iter().map(|b| b.thing).collect();
                 kept.under = Some(under);
                 // One that was braking to be laid again when the world closed is.
                 kept.lay = !as_laid || (stands && said.waits.is_none());
@@ -1001,17 +962,6 @@ fn between(
 }
 
 impl Found {
-    /// Whether a line laid from this that hauls `hauls` is laid from `other` too: what it could haul besides is not asked.
-    fn same(&self, other: &Found, hauls: &[Id]) -> bool {
-        let own = |f: &Found| -> Vec<Thing> {
-            let all = f.things.iter().enumerate();
-            let all = all.filter(|(k, t)| *k == 0 || hauls.contains(&t.id));
-            all.map(|(_, t)| t.clone()).collect()
-        };
-        (&self.section, &self.way, &self.stops) == (&other.section, &other.way, &other.stops)
-            && own(self) == own(other)
-    }
-
     /// The line laid from this: its course from its first call, and its calls as they are said.
     fn lay(&self, on: &On<'_>, thing: Id) -> R<(lines::Laid, Vec<Said>)> {
         let Some(way) = &self.way else {
@@ -1070,11 +1020,6 @@ impl Lines {
             self.read_again(on, slots);
         }
         let mut out = self.leave(on, slots);
-        // Which line each of them is hauled on, as the lines are laid one after the other.
-        let hauled = |(&line, k): (&Id, &Kept)| -> Vec<(Id, Id)> {
-            k.hauls.iter().map(|&thing| (thing, line)).collect()
-        };
-        let mut on_line: BTreeMap<Id, Id> = self.kept.iter().flat_map(hauled).collect();
         for (&thing, kept) in &mut self.kept {
             if let Some(with) = kept.wrote.take()
                 && !kept.stands_written(on.live, thing, with.as_ref())
@@ -1097,20 +1042,7 @@ impl Lines {
                 all.map(|b| b.thing).collect()
             };
             let had = hauls(kept);
-            if let Some(f) = kept.found.as_mut().filter(|_| kept.under.is_none()) {
-                let free = |id: Id| on_line.get(&id).is_none_or(|line| *line == thing);
-                f.things.retain(|t| free(t.id));
-                // One that is let go now stands where the world shows it next.
-                if f.things.iter().any(|t| self.strays.contains_key(&t.id)) {
-                    continue;
-                }
-            }
             let changes = kept.tick(on, slots, thing, coming);
-            let held = on_line.len();
-            on_line.retain(|id, line| *line != thing || kept.hauls.contains(id));
-            // One that has come free may be hauled by another.
-            self.read &= on_line.len() == held;
-            on_line.extend(kept.hauls.iter().map(|&id| (id, thing)));
             // What it hauls no more stands where it was put down: the walkers, and whatever goes on a line, learn of it.
             let has = hauls(kept);
             self.left.extend(had.iter().filter(|id| !has.contains(id)));
@@ -1140,16 +1072,6 @@ impl Lines {
             }
         }
         out
-    }
-
-    /// The line `thing` goes on: its own, or that of the one that hauls it.
-    pub(crate) fn of(&self, thing: Id) -> Option<Id> {
-        let goes = |k: &Kept| k.found.is_some() || k.under.is_some();
-        if self.kept.get(&thing).is_some_and(goes) {
-            return Some(thing);
-        }
-        let hauls = |(id, k): (&Id, &Kept)| k.hauls.contains(&thing).then_some(*id);
-        self.kept.iter().find_map(hauls)
     }
 
     /// Whether none is under way or asks for the ground to its way.
@@ -1253,10 +1175,9 @@ impl Lines {
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,
     /// or could come to what stands on its way. `standing`: every body that stands on the ground, and the room about it.
     /// With nobody and nothing on its way a line goes by its course alone, and is found where that has it.
-    pub(crate) fn awake(&self, standing: &dyn Fn(Micros) -> Vec<(Xz, i64)>) -> bool {
-        // One that is being let go, first.
-        if self.kept.is_empty() || !self.strays.is_empty() {
-            return !self.strays.is_empty();
+    pub(crate) fn awake(&self, standing: &dyn Fn() -> Vec<(Xz, i64)>) -> bool {
+        if self.kept.is_empty() {
+            return false;
         }
         let now = self.now;
         let mut last = self.awake.lock().unwrap_or_else(|e| e.into_inner());
@@ -1265,7 +1186,7 @@ impl Lines {
         {
             return awake;
         }
-        let awake = self.kept.values().any(|k| k.awake(&|| standing(now))) || self.meet();
+        let awake = self.kept.values().any(|k| k.awake(standing)) || self.meet();
         *last = Some((now, awake));
         awake
     }
@@ -1277,7 +1198,7 @@ impl Lines {
 
     /// Reads what every line is laid from: a new one is to be laid, one whose way, stops or own things changed again.
     fn read_again(&mut self, on: &On<'_>, slots: &mut Slots) {
-        let mut found = find(on, &|thing| self.of(thing));
+        let mut found = find(on);
         let strays = &mut self.strays;
         self.kept.retain(|thing, kept| {
             if on.live.handle(*thing).is_none() {
@@ -1285,11 +1206,10 @@ impl Lines {
                 return false;
             }
             let now = found.remove(thing);
-            kept.lay |= match (&kept.found, &now) {
-                (Some(was), Some(now)) => !was.same(now, &kept.hauls),
-                (was, now) => was.is_some() != now.is_some(),
-            };
-            kept.found = now;
+            if kept.found != now {
+                kept.found = now;
+                kept.lay = true;
+            }
             // A creator put it elsewhere: it is on no way any more, and is laid anew from there.
             let put = written(on.live, *thing).2;
             if kept.put != put {
@@ -1306,21 +1226,13 @@ impl Lines {
                     let there = on.live.handle(b.thing).is_some();
                     let moved = there && written(on.live, b.thing).2 != b.put;
                     if moved {
-                        let stray = Stray {
-                            moved,
-                            wrote: None,
-                        };
-                        strays.insert(b.thing, stray);
+                        strays.insert(b.thing, true);
                     }
                     there && !moved
                 });
                 kept.lay |= u.behind.len() != was;
-                kept.hauls = u.behind.iter().map(|b| b.thing).collect();
             }
-            // One that it could haul has come, or stands elsewhere.
-            let others = kept.left_out(on.live);
-            kept.lay |= others.iter().any(|o| !kept.others.contains(o));
-            kept.others = others;
+            kept.lay |= kept.others != kept.left_out(on.live);
             true
         });
         for (thing, f) in found {
@@ -1337,11 +1249,7 @@ impl Lines {
                 continue;
             }
             if said.behind.is_some() {
-                let stray = Stray {
-                    moved: false,
-                    wrote: None,
-                };
-                self.strays.insert(thing, stray);
+                self.strays.insert(thing, false);
             } else {
                 let kept = Kept::restored(on, slots, thing, None);
                 self.kept.insert(thing, kept);
@@ -1363,28 +1271,16 @@ impl Lines {
         };
         self.left
             .retain(|&thing| on.live.handle(thing).is_some() && !hauled(thing));
-        let mut strays = std::mem::take(&mut self.strays);
-        let all = strays.len();
-        strays.retain(|&thing, _| {
-            let (course, said, _) = written(on.live, thing);
-            let says = course.is_some() || said.is_some_and(|c| !c.calls.is_empty());
-            on.live.handle(thing).is_some() && says
-        });
-        // One that has come free may be hauled by another.
-        self.read &= strays.len() == all;
-        for (&thing, stray) in &mut strays {
-            if stray.wrote.is_some_and(|at| on.now - at < 1_000_000) {
+        for (thing, moved) in std::mem::take(&mut self.strays) {
+            if on.live.handle(thing).is_none() {
                 continue;
-            }
-            if stray.wrote.replace(on.now).is_some() {
-                eprintln!("worldd: letting go of {} was refused", show(thing));
             }
             self.left.insert(thing);
             let there = |c: Course| -> R<Change> {
                 let (at, yaw, _) = stands_at(&c.load()?, on.now)?;
                 put_down(on.live, thing, at, yaw)
             };
-            let course = written(on.live, thing).0.filter(|_| !stray.moved);
+            let course = written(on.live, thing).0.filter(|_| !moved);
             let mut changes: Vec<Change> = course.and_then(|c| there(c).ok()).into_iter().collect();
             if !changes.is_empty() {
                 self.down.insert(thing);
@@ -1398,7 +1294,6 @@ impl Lines {
                 Err(r) => eprintln!("worldd: {} is left on its course: {r}", show(thing)),
             }
         }
-        self.strays = strays;
         out
     }
 }
@@ -1489,7 +1384,6 @@ impl Kept {
         let draws = std::mem::take(&mut self.draws);
         let Some(found) = &self.found else {
             self.lay = false;
-            self.hauls.clear();
             ends(&mut out);
             self.says(thing, Calls::default(), &mut out);
             return Ok(out);
@@ -1597,9 +1491,6 @@ impl Kept {
                 self.lay = again;
                 self.rest = on.now + 1_000_000;
                 self.others = self.left_out(on.live);
-                if !again {
-                    self.hauls.clear();
-                }
                 let fault = Name::new(r.name).map(|n| (n, r.detail));
                 let said = Calls {
                     fault,
@@ -1636,7 +1527,6 @@ impl Kept {
                 }
             }
         }
-        self.hauls = under.behind.iter().map(|b| b.thing).collect();
         self.under = Some(under);
         self.others = self.left_out(on.live);
         // Said of all of them, each at its own stations.
@@ -1705,10 +1595,6 @@ impl Kept {
             && on.now >= stood
         {
             let free = held.free.is_some_and(|f| on.now - f >= CLEAR);
-            if free && !between {
-                // From here on it waits for whoever gets on no longer than at any stop.
-                u.line.until.get_or_insert(on.now.saturating_add(waits));
-            }
             if free
                 && u.line.waiting.is_none()
                 && unsettled(slots).is_none()

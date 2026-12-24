@@ -903,9 +903,9 @@ impl Guard {
         }
     }
 
-    /// The change puts `thing` where it lies already, or takes it from where it lies no more, with whoever is in it on
-    /// `before` or since (a load let go, a thing driven there or on its way, #4932): it takes nothing they use and fills
-    /// no place of theirs, so only whether they still have a way out when they get up is judged of them.
+    /// The change puts `thing` where it lies already, with whoever is in it on `before` or since (a load let go, a
+    /// thing driven there, #4932): it takes nothing they use and fills no place of theirs, so only whether they still
+    /// have a way out when they get up is judged of them.
     pub fn along(&mut self, before: &Tree, thing: Id) {
         subtree(before, thing, &mut self.along);
     }
@@ -949,14 +949,7 @@ impl Guard {
                 place_unknown: false,
             })
         };
-        // In a place of it; or held by it where it is on its way, on the ground there ([`Guard::along`]).
-        let along = match (frame.slot, w.pose.support) {
-            (Some(_), _) => self.along.contains(&frame.node),
-            (None, Support::Surface { surface, .. }) => {
-                surface != frame.node && self.along.contains(&surface)
-            }
-            (None, _) => false,
-        };
+        let along = frame.slot.is_some() && self.along.contains(&frame.node);
         if frame.slot.is_some() && !along && self.touched.contains(&frame.node) {
             return fail(IN_USE, Some((frame.node, Use::In)));
         }

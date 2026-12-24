@@ -59,7 +59,6 @@ fn kept_at(by: i64) -> Kept {
         said: Calls::default(),
         put: Vec3::ZERO,
         others: Vec::new(),
-        hauls: Vec::new(),
         wrote: None,
         draws: Vec::new(),
         rest: Micros::MIN,
@@ -170,7 +169,8 @@ fn i10182_two_lines_whose_ways_cross_keep_the_world_awake() {
     assert!(lines.meet(), "one crosses both");
 }
 
-/// Three things coupled one behind the other on a straight way that rises 3 in 100, with a stop `at` cm along it.
+/// Three things coupled one behind the other on a straight way that rises 3 in 100, going to a stop `at` cm along it, with
+/// one behind them and one after it.
 fn coupled(at: i64) -> Under {
     let made = |[x, z]: [i64; 2]| {
         let solid = Solid {
@@ -196,18 +196,19 @@ fn coupled(at: i64) -> Under {
         line: vec![[0, 0], [0, 300 * M]],
         width: 3 * M,
     };
-    let stops = [[3 * M, at * 10_000], [3 * M, 260 * M]];
+    let stops = [[3 * M, 40 * M], [3 * M, at * 10_000], [3 * M, 260 * M]];
     // The middles of the three, and the halves of each.
-    let cars: Vec<Car> = [(40_000_000, 4_025_000), (33_655_000, 2_020_000), (29_315_000, 2_020_000)]
-        .map(|(z, half)| Car {
-            make: made([1_120_000, half]),
-            at: Pose {
-                at: [0, z],
-                yaw: 0,
-            },
-            doors: vec![[1_300_000, 0]],
-        })
-        .into();
+    let cars: Vec<Car> = [
+        (100_000_000, 4_025_000),
+        (93_655_000, 2_020_000),
+        (89_315_000, 2_020_000),
+    ]
+    .map(|(z, half)| Car {
+        make: made([1_120_000, half]),
+        at: Pose { at: [0, z], yaw: 0 },
+        doors: vec![[1_300_000, 0]],
+    })
+    .into();
     let height = |p: Xz| p[1] * 3 / 100;
     let laid = lines::lay(&section, &cars, &way, &stops, height).unwrap();
     let course = lines::begun(&laid, &cars[0].make, cars[0].at, lines::MEET, 0).unwrap();
@@ -235,7 +236,7 @@ fn coupled(at: i64) -> Under {
 fn i10182_all_of_them_stand_at_a_stop_they_are_held_at() {
     let who = Id::new(replica::ids::Scope([7; 16]), 9).unwrap();
     let mut sooner = 0;
-    for at in (6_000..9_000).step_by(37) {
+    for at in (16_000..19_000).step_by(37) {
         let mut u = coupled(at);
         let first = u.table().next(0, None, 1)[0];
         let ends = |g: &Moving| g.table.next(first.arrives - M, None, 1)[0].leaves;

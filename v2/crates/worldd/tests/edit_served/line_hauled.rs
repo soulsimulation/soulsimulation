@@ -133,10 +133,7 @@ fn i10182_what_a_line_hauls_takes_its_riders_there_and_back() {
     let faced = yaw(&l);
     let ada_in = boards_on(&l, car_1, &mut ada, a);
     let bea_in = boards_on(&l, car_2, &mut bea, b);
-    // The ground all three have left is open with both aboard.
-    maps(&server);
     l.between(4_000);
-    opens(&l, &server);
     let rose = alone(&mut ada, "eden:rise");
     println!(
         "#10182 a rise between two stops: {} {}",
@@ -529,7 +526,9 @@ fn i10182_two_on_one_ring_never_take_each_others() {
         l.edit(seq, Op::Move { node, at });
     };
     let gone = || said(other[0]).at.is_none();
-    waits("one has left and the other come", &|| gone() && here(one[0]));
+    waits("one has left and the other come", &|| {
+        gone() && here(one[0])
+    });
     let was = other.map(course);
     move_box(1, -14_000);
     let most = looks(6_000);

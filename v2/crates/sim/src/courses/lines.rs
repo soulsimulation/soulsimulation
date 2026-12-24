@@ -38,7 +38,8 @@ use replica::time::Micros;
 use super::driven::{self, BRAKE, Make, Pose, SIDEWAYS, Swept, axes, len, put, sq};
 use super::{Course, Shape, Station, Table};
 use crate::activity::carry::overlap;
-use crate::ground::scene::{STRIDE, Solid, Xz};
+use crate::ground::BODY_LOW;
+use crate::ground::scene::{Solid, Xz};
 use crate::links::boarding::CROSSING;
 
 type R<T> = Result<T, Refusal>;
@@ -902,8 +903,7 @@ pub fn begun(laid: &Laid, make: &Make, p: Pose, at_stop: i64, now: Micros) -> R<
 
 /// What of `boxes`, each a thing's with the thing, stands on the ground `make` goes over in `way`: the last time of the
 /// course's own before it would touch the first, and whose it is. `top`: how high the thing is, µm; `height`: the ground's.
-/// A box is in its way that rises more over the ground beside it than a body strides over ([`STRIDE`]): somebody may lie
-/// on a lower one than they walk round. One over its top is not.
+/// A box a body steps over, or one over its top, is not in its way.
 pub fn blocked(
     make: &Make,
     way: &Swept,
@@ -911,8 +911,6 @@ pub fn blocked(
     top: i64,
     height: impl Fn(Xz) -> i64,
 ) -> Option<(Micros, Id)> {
-    let over = |s: &Solid| beside(s, &height).is_some_and(|y| s.y1 - y > STRIDE && s.y0 - y < top);
-    let boxes: Vec<&(Id, &Solid)> = boxes.iter().filter(|(_, s)| over(s)).collect();
     if boxes.is_empty() {
         return None;
     }
@@ -926,30 +924,15 @@ pub fn blocked(
             [x - a, z + b],
         ]
         .map(|q| put(p.at, axes, q));
-        if let Some((whose, _)) = boxes.iter().find(|(_, s)| overlap(&ring, &s.ring)) {
+        let y = height(p.at);
+        let meets =
+            |s: &Solid| s.y1 > y + BODY_LOW * 1000 && s.y0 < y + top && overlap(&ring, &s.ring);
+        if let Some((whose, _)) = boxes.iter().find(|(_, s)| meets(s)) {
             return Some((last.unwrap_or(t), *whose));
         }
         last = Some(t);
     }
     None
-}
-
-/// The height of the ground beside box `s`, µm: the mean of `height` a hand's breadth off its four corners. Under the box
-/// `height` may be the box's own top, and on a slope one corner is not the others.
-fn beside(s: &Solid, height: impl Fn(Xz) -> i64) -> Option<i64> {
-    const OFF: i64 = 100_000;
-    let middle = [0, 1].map(|k| s.ring.iter().map(|p| p[k] / 4).sum::<i64>());
-    let mut sum = 0;
-    for p in &s.ring {
-        let d = [p[0] - middle[0], p[1] - middle[1]];
-        let far = len(d);
-        if far == 0 {
-            return None;
-        }
-        let off = |k: usize| p[k] + (i128::from(d[k]) * i128::from(OFF) / i128::from(far)) as i64;
-        sum += height([off(0), off(1)]) / 4;
-    }
-    Some(sum)
 }
 
 /// How long braking from `speed` to a stand takes, or speeding up to it, µs.
