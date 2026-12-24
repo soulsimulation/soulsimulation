@@ -1491,7 +1491,7 @@ fn row(v: &Value) -> &[Value] {
     }
 }
 
-fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
+pub(crate) fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
     row(v)
         .iter()
         .map(|p| match row(p) {
@@ -2010,7 +2010,7 @@ pub(crate) fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
 }
 
 /// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
-fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
+pub(crate) fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
     waters.into_iter().any(|w| {
         (w.ring.len() >= 3 && inside(&w.ring, q))
             || w.line.windows(2).any(|s| {

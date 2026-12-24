@@ -257,6 +257,61 @@ fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() 
     assert_eq!((none.words.as_str(), none.stays.len()), (all, 0));
 }
 
+/// Where it stands is said in the frame of what it is in, with its height where that is another. What has no other spot
+/// is named with what stands there, and stays or is not back.
+#[test]
+fn i10415_where_it_stands_and_what_stays_are_said() {
+    use replica::pose::Vec3;
+    let (live, on) = world();
+    let [a, b, by] = [on[0], on[1], on[2]];
+    let open = |_: &Tree, _: Id| false;
+    let entries = parse(ENTRIES).unwrap();
+    let tree = live.tree();
+    let (it, other) = (the(tree, a, None), the(tree, by, None));
+    let on = tree.node(tree.handle(a).unwrap()).unwrap().parent();
+    let frame = the(tree, on.unwrap(), None);
+    for (up, height) in [(-200_000, " and 0.20 m lower"), (5_000, ""), (50_000, " and 0.05 m higher")] {
+        let from = Vec3::new(1_000_000, 100_000, 0);
+        let at = Vec3::new(2_500_000, 100_000 + up, -30_000);
+        let r = Reversed {
+            part: crate::undo::part_on(&live, Vec::new()).unwrap().into(),
+            reverses: 0,
+            weather_stays: false,
+            stays: Vec::new(),
+            stopped: Vec::new(),
+            beside: [(a, Aside { from, at, by })].into(),
+            unshown: BTreeSet::new(),
+        };
+        let all = said(tree, &entries, &open, &r, false).unwrap();
+        println!("{}", all.words);
+        let says = format!(
+            "{it} is 1.5 m beside its place{height}, at (2.50, -0.03) in the frame of {frame}: {other} stands there by now"
+        );
+        assert_eq!(all.words, says);
+        assert_eq!((all.left, all.stays[0].why.as_str()), (vec![name(BESIDE)], "beside"));
+    }
+
+    let both = || {
+        vec![
+            stays(a, Fact::Place, Why::Taken(Some(by))),
+            stays(b, Fact::There, Why::Taken(None)),
+        ]
+    };
+    let all = left(&live, &open, both());
+    println!("{}", all.words);
+    let gone = the(tree, b, None);
+    let says = format!(
+        "nothing is taken back; what was changed since stays: {it}'s place ({other} stands there by now); {gone} (not \
+         back: too much stands there by now); next: change by hand what should be otherwise"
+    );
+    assert_eq!((all.words, all.left), (says, vec![name(CHANGED)]));
+    let whys: Vec<_> = (all.stays.iter()).map(|s| (s.why.as_str(), s.other)).collect();
+    assert_eq!(whys, [("taken", Some(by)), ("taken", None)]);
+    let unseen = left(&live, &|_, id| id == by, both());
+    assert!(unseen.words.contains("(something stands there by now)"), "{}", unseen.words);
+    assert_eq!(unseen.stays[0].other, None);
+}
+
 /// #10422: what has no undo is said apart from what was changed since, and what was in motion is back at rest.
 #[test]
 fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {

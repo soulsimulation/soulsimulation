@@ -904,7 +904,7 @@ fn a_hill_and_a_pond_find_the_same_overlaps_read_in_part_as_read_whole() {
                 before.header(),
                 e.ground,
                 &done.part,
-                skip,
+                (skip, true),
             )
             .unwrap_or_else(|r| panic!("{what}: {r}"))
         };

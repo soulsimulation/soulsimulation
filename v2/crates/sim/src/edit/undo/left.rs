@@ -21,11 +21,12 @@
 //!   things that take turns in one slot.
 //! - **What stayed is asked again** ([`Kept`]) by the undo after a redo, and by the redo after that: it is taken back if it
 //!   can be by then, else named again. So no answer says less than what stayed.
+//! - **What has something else in its place by now, and no other spot, stays too** ([`Held`], [`Why::Taken`]).
 //! - **What can never be taken back any more is no reason to refuse either:** a thing that is gone, one whose place is
 //!   gone, a definition that things are still of. It is named with the rest.
 
 use super::unset::Unset;
-use super::{BY_HAND, Beside, SKY, WEATHER, Write, subtree};
+use super::{BY_HAND, Beside, Held, SKY, WEATHER, Write, subtree};
 use crate::activity::carry;
 use crate::courses::lines::COUPLES;
 use replica::activity;
@@ -74,6 +75,8 @@ pub enum Why {
     GoneOn(Id),
     /// It goes behind this on its line again, wherever that is.
     Behind(Id),
+    /// Something else stands there by now, this where it is known, and there is no other spot for it.
+    Taken(Option<Id>),
     /// The world has no way back from it: a field's first value, where no value reads as none.
     Never,
 }
@@ -173,6 +176,35 @@ fn at(tree: &Tree, id: Id) -> Option<At> {
         slot: n.slot(),
         place: n.place(),
         moving: n.moved().is_some(),
+    })
+}
+
+/// The places that `id`, standing at `at`, stands for: that one, the one that an undo put it beside, and where it stood
+/// beside another already, that one's too.
+pub(super) fn along(beside: &Beside, id: Id, at: Vec3) -> Vec<Vec3> {
+    let mut all = vec![at];
+    let mut last = at;
+    while let Some(from) = beside.get(&(id, last)).filter(|p| !all.contains(p)) {
+        last = *from;
+        all.push(last);
+    }
+    all
+}
+
+/// Whether `id` stands where `left` has it, or beside that place ([`along`]).
+fn stands_as(tree: &Tree, id: Id, left: &Reads, beside: &Beside) -> bool {
+    let (Reads::Place(Some(then)), Some(now)) = (left, at(tree, id)) else {
+        return false;
+    };
+    let Some(place) = now.place else {
+        return false;
+    };
+    along(beside, id, place.position).into_iter().any(|p| {
+        let place = Some(Place {
+            position: p,
+            ..place
+        });
+        At { place, ..now } == *then
     })
 }
 
@@ -650,7 +682,7 @@ fn somebody_in<T>(tree: &Tree, who: Id, thing: Id) -> Result<T, Refused> {
 
 /// Who changed each fact since of the things that the edits kept name, as the world's parts tell it. A creator's own
 /// changes are not told: an edit between is taken back before the one it hides.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Since(BTreeMap<Id, (usize, BTreeMap<Fact, Actor>)>);
 
 impl Since {
@@ -671,6 +703,12 @@ impl Since {
                 }
             }
         }
+    }
+
+    /// What it knows of `ids`.
+    pub(super) fn only(&self, ids: impl IntoIterator<Item = Id>) -> Since {
+        let of = |id: Id| Some((id, self.0.get(&id)?.clone()));
+        Since(ids.into_iter().filter_map(of).collect())
     }
 
     /// Whether an edit kept names `id`.
@@ -754,7 +792,7 @@ fn then(
         });
     };
     let now = reads(unset, change, beside);
-    let as_left = now == left.reads;
+    let as_left = now == left.reads || stands_as(tree, node, &left.reads, beside);
     let by = |fact| (fact, Why::Changed(since.by(node, fact)));
     let changed = |fact| Then::Stays(vec![by(fact)]);
     // Where a thing with a line is, or was let go of by one, is the world's own.
@@ -914,14 +952,29 @@ pub(super) struct Admits {
     pub(super) exact: BTreeSet<Id>,
 }
 
+/// What stands where `w` would put something, or in the shape it would give it, by `taken`: none when nothing does.
+fn taken_by(w: &Write, taken: &Held) -> Option<Option<Id>> {
+    match &w.change {
+        Change::Create { node, .. } | Change::Reparent { node, .. } => taken.places.get(node),
+        Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+            let shape = crate::ground::shapes(*field);
+            taken.shapes.get(node).filter(|_| shape)
+        }
+        _ => None,
+    }
+    .copied()
+}
+
 /// Which of `writes`, an edit's inverse, are written on the tree as it stands, and what stays as it is; `left` is what
-/// the edit left of their facts, and `rows` what went with others. Refused [`IN_USE`] while somebody is in what would go.
+/// the edit left of their facts, `rows` what went with others, and `taken` what has something else in its place. Refused
+/// [`IN_USE`] while somebody is in what would go.
 pub(super) fn admit(
     unset: &Unset<'_>,
     writes: &[Write],
     (left, rows): (&[Left], &BTreeMap<Id, Went>),
     since: &Since,
     beside: &Beside,
+    taken: &Held,
 ) -> Result<Admits, Refused> {
     let tree = unset.tree;
     let alive = |id: Id| tree.handle(id).is_some();
@@ -948,10 +1001,17 @@ pub(super) fn admit(
         match &w.change {
             Change::Create { node, pose, .. } => {
                 let into = pose.frame.node;
-                if back.contains(&into) || alive(into) {
-                    back.insert(*node);
-                } else {
-                    stay(i, *node, Fact::There, Why::Nowhere);
+                let why = match taken_by(w, taken) {
+                    _ if !back.contains(&into) && !alive(into) => Some(Why::Nowhere),
+                    // What was in it goes with it, and is named so.
+                    by => {
+                        back.insert(*node);
+                        let with = !alive(into) && taken.places.contains_key(&into);
+                        by.filter(|_| !with).map(Why::Taken)
+                    }
+                };
+                if let Some(why) = why {
+                    stay(i, *node, Fact::There, why);
                     own.insert(i);
                     held.entry(l.with).or_insert(*node);
                 }
@@ -976,7 +1036,10 @@ pub(super) fn admit(
             change => {
                 let node = node_of(change).expect("a write of a node's fact");
                 let all = match then(unset, change, l, since, beside)? {
-                    Then::Taken => continue,
+                    Then::Taken => match taken_by(w, taken) {
+                        Some(by) => vec![(fact_of(w).1, Why::Taken(by))],
+                        None => continue,
+                    },
                     Then::Done => {
                         done.insert(i);
                         continue;

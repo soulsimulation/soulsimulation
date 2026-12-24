@@ -263,7 +263,6 @@ impl W {
                 copy: &copy,
                 kinds: &self.world.kinds,
                 entries: &Arc::new(Json::Obj(Vec::new())),
-                hidden: &|_, _| false,
                 moving: &[],
                 sizes: &sizes.collect(),
                 source: Some(source),

@@ -56,11 +56,12 @@ use replica::kinds::solid::{self, Solid};
 use replica::pose::{Quat, Vec3};
 use replica::tree::{Handle, Tree};
 use replica::world_model::{plain, show};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod spot;
 mod stood;
-pub use spot::spot_near;
+pub use spot::{Search, spot_near};
 pub use stood::{Stood, stood};
 
 /// The refusal of a change that stands a thing's solid through another thing's solid.
@@ -166,17 +167,27 @@ pub fn overlaps(
     ground: Id,
     part: &Part,
 ) -> Result<Vec<Overlap>, String> {
-    overlaps_read(before, header, ground, part, true)
+    overlaps_read(before, header, ground, part, (true, true))
+}
+
+/// [`overlaps`], with no free spot looked for.
+pub fn overlaps_only(
+    before: &Tree,
+    header: &Header,
+    ground: Id,
+    part: &Part,
+) -> Result<Vec<Overlap>, String> {
+    overlaps_read(before, header, ground, part, (true, false))
 }
 
 /// [`overlaps`], with `skip` false reading every node under a ground the change names again, as before #8463: the
-/// slow path its tests compare it with.
+/// slow path its tests compare it with. With `spots` false no free spot is looked for.
 pub(crate) fn overlaps_read(
     before: &Tree,
     header: &Header,
     ground: Id,
     part: &Part,
-    skip: bool,
+    (skip, spots): (bool, bool),
 ) -> Result<Vec<Overlap>, String> {
     let changed = crate::ground::changed(before, part);
     if changed.is_empty() {
@@ -346,6 +357,9 @@ pub(crate) fn overlaps_read(
             }
         }
     });
+    if !spots {
+        return Ok(found.into_values().collect());
+    }
     // Only the first pair in each group could be the first refusal. The same link type can
     // join one pair of kinds and leave another unrelated.
     let mut sets = BTreeSet::new();
@@ -354,7 +368,7 @@ pub(crate) fn overlaps_read(
         .filter(|(_, o)| sets.insert((&o.kinds, &o.links)))
         .map(|(k, _)| *k)
         .collect();
-    let mut budget = SEARCH_TESTS;
+    let budget = Cell::new(SEARCH_TESTS);
     for k in firsts {
         let (thing, other) = (found[&k].thing, found[&k].other);
         // What the change places or moves that holds the thing (or is it); where that holds both, the other's.
@@ -372,7 +386,7 @@ pub(crate) fn overlaps_read(
         if who == other || holds(&after, who, other) {
             who = mover(other);
         }
-        let free = free_spot(&after, ga, who, &mut budget, |_, _| Some(0));
+        let free = free_spot(&after, ga, who, &budget, |_, _| Ok(Some(0)));
         if let Some(o) = found.get_mut(&k) {
             o.stopped = free.is_err();
             o.free = free.unwrap_or(None);
@@ -540,18 +554,26 @@ const WAYS: [[i64; 2]; 16] = [
     [924, -383],
 ];
 
+/// Spends `tests` of `budget`, or refuses where so many are not left: none is then.
+fn spends(budget: &Cell<u64>, tests: u64) -> Result<(), ()> {
+    let left = budget.get().checked_sub(tests);
+    budget.set(left.unwrap_or(0));
+    left.map(|_| ()).ok_or(())
+}
+
 /// The nearest spot found for the origin of node `id` (with all it holds, turned as it is, at its own height) where
 /// its boxes and tops on legs stand through no other thing's: in its parent's frame, on whole centimetres (as the
 /// refusal prints it), tried [`WAYS`] round at every 100 mm to 1 m, then every 250 mm to [`SPOT_REACH`]. What
 /// holds it counts too (the spot is never in a wall of its room), but for the parts of those it stands in as it is.
 /// None when there is none, or it has no box; refused (`Err`) when the box tests left in `budget` ran out first. `lift`:
-/// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand.
+/// how much higher it stands so far along x and z, in the open ground's frame, none where it can't stand; it spends of
+/// the same budget.
 fn free_spot(
     tree: &Tree,
     ga: Handle,
     id: Id,
-    budget: &mut u64,
-    lift: impl Fn(i64, i64) -> Option<i64>,
+    budget: &Cell<u64>,
+    lift: impl Fn(i64, i64) -> Result<Option<i64>, ()>,
 ) -> Result<Option<Free>, ()> {
     let Some(h) = tree.handle(id) else {
         return Ok(None);
@@ -597,14 +619,8 @@ fn free_spot(
         }
     });
     // Each box test spends one of `budget`; one with none left stops the search.
-    let mut spend = || match budget.checked_sub(1) {
-        Some(b) => {
-            *budget = b;
-            Ok(())
-        }
-        None => Err(()),
-    };
-    let mut clear = |[dx, dy, dz]: [i64; 3]| -> Result<bool, ()> {
+    let spend = || spends(budget, 1);
+    let clear = |[dx, dy, dz]: [i64; 3]| -> Result<bool, ()> {
         let at = |s: &Solid| Solid {
             ring: s.ring.map(|p| [p[0] + dx, p[1] + dz]),
             y0: s.y0 + dy,
@@ -645,7 +661,7 @@ fn free_spot(
                 return Ok(None);
             };
             let [dx, dz] = [to.x - origin.x, to.z - origin.z];
-            let Some(dy) = lift(dx, dz) else { continue };
+            let Some(dy) = lift(dx, dz)? else { continue };
             if clear([dx, dy, dz])? {
                 return Ok(Some(Free {
                     node: id,
@@ -1803,7 +1819,7 @@ mod tests {
                 "{what}: read in part"
             );
             let fast = overlaps(copy.tree(), copy.header(), ground, &part).unwrap();
-            let whole = overlaps_read(copy.tree(), copy.header(), ground, &part, false).unwrap();
+            let whole = overlaps_read(copy.tree(), copy.header(), ground, &part, (false, true)).unwrap();
             assert_eq!(fast, whole, "{what}: the same overlaps");
             assert_eq!(fast.len(), n, "{what}: {fast:?}");
             if n > 0 {

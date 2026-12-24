@@ -95,7 +95,7 @@ pub fn said(
             thing: *thing,
             fact: name("place"),
             field: None,
-            why: name("taken"),
+            why: name("beside"),
             other: Some(a.by).filter(|by| !hidden(tree, *by)),
         });
         out.stays = facts.collect();
@@ -195,7 +195,8 @@ pub fn said(
     Some(out)
 }
 
-/// Which `thing` stands beside its place, how far and for what, and how many `more` do; none that may be named: how many.
+/// Which `thing` stands beside its place, how far, where in what it is in and for what, and how many `more` do; none that
+/// may be named: how many.
 fn beside(tree: &Tree, hidden: Hidden<'_>, thing: Option<(&Id, &Aside)>, more: usize) -> String {
     let Some((thing, a)) = thing else {
         return match more {
@@ -211,9 +212,21 @@ fn beside(tree: &Tree, hidden: Hidden<'_>, thing: Option<(&Id, &Aside)>, more: u
         0 => String::new(),
         n => format!(" (and {n} more beside theirs)"),
     };
-    let [x, z] = [a.at.x, a.at.z].map(|v| v as f64 / 1e6);
+    let [x, up, z] = [a.at.x, a.at.y - a.from.y, a.at.z].map(|v| v as f64 / 1e6);
+    let height = match up {
+        up if up.abs() < 0.01 => String::new(),
+        up if up < 0.0 => format!(" and {:.2} m lower", -up),
+        up => format!(" and {up:.2} m higher"),
+    };
+    // What its place is counted from, as an edit that puts it somewhere names it.
+    let on = tree.handle(*thing).and_then(|h| tree.node(h)?.parent());
+    let on = match on {
+        Some(on) if !hidden(tree, on) => the(tree, on, None),
+        _ => "what it is in".to_owned(),
+    };
     format!(
-        "{} is {:.1} m beside its place, at ({x:.2}, {z:.2}), where nothing is in its way: {by} stands there by now{more}",
+        "{} is {:.1} m beside its place{height}, at ({x:.2}, {z:.2}) in the frame of {on}: {by} stands there by \
+         now{more}",
         the(tree, *thing, None),
         metres(a.from, a.at)
     )
@@ -278,6 +291,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
         Why::With(what) => ("with", Some(what).filter(|what| !hidden(tree, *what))),
         Why::GoneOn(first) => ("gone-on", Some(first).filter(|id| !hidden(tree, *id))),
         Why::Behind(first) => ("behind", Some(first).filter(|id| !hidden(tree, *id))),
+        Why::Taken(by) => ("taken", by.filter(|by| !hidden(tree, *by))),
         Why::Never => ("no-undo", None),
     };
     Stayed {
@@ -331,6 +345,17 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Why::With(other) => format!("it goes with {}", the(tree, other, None)),
         Why::Behind(other) if hidden(tree, other) => "it goes behind another again".to_owned(),
         Why::Behind(other) => format!("it goes behind {} again", the(tree, other, None)),
+        Why::Taken(by) => {
+            let by = match by {
+                Some(by) if !hidden(tree, by) => format!("{} stands there by now", the(tree, by, None)),
+                Some(_) => "something stands there by now".to_owned(),
+                None => "too much stands there by now".to_owned(),
+            };
+            match s.fact {
+                Fact::There => format!("not back: {by}"),
+                _ => by,
+            }
+        }
         Why::GoneOn(_) => return gone_on(tree, hidden, s),
     };
     format!("{what} ({why})")

@@ -42,7 +42,7 @@ fn i10415_what_comes_back_to_where_a_bicycle_stands_stands_beside_it() {
         let taken = (
             "place".to_owned(),
             None,
-            "taken".to_owned(),
+            "beside".to_owned(),
             Some(y.bicycle),
         );
         let left = got.left.iter().cloned();
@@ -61,12 +61,11 @@ fn i10415_what_comes_back_to_where_a_bicycle_stands_stands_beside_it() {
     assert_eq!((at, got.left.len()), ([first.x / 1000, first.z / 1000], 0));
 }
 
-/// What stood in a slot has no other place: with a bicycle there by now, the undo of its removal is refused. The creator
-/// moves the bicycle away, which is their newest edit then, so the next undo takes that back and the one after is refused
-/// as before: a refusal never says to do that. What it does say leads on.
+/// What stood in a slot has no other place: with a bicycle there by now, the undo of its removal leaves it away and names
+/// both, and the edit before is taken back all the same. The creator brings it back by hand elsewhere.
 #[test]
-fn i10415_what_a_refused_undo_says_to_do_does_not_lead_back_to_it() {
-    const AWAY: [[i64; 2]; 2] = [[45_000, -80_000], [48_000, -80_000]];
+fn i10415_what_has_no_other_place_stays_away_and_shuts_no_older_edit() {
+    const AWAY: [i64; 2] = [48_000, -80_000];
     let y = seeded_for("i10415-slot", 2, With::Slot);
     let server = y.serve();
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
@@ -91,42 +90,43 @@ fn i10415_what_a_refused_undo_says_to_do_does_not_lead_back_to_it() {
             height: 0,
         },
     };
+    let first = where_is(&y.w, y.box_).2;
+    assert_eq!(y.put(1, "the box, moved", AWAY).kind, 1);
     let node = Ref::Node(held);
-    edits(1, "taken out of its slot", Op::Remove { node });
+    edits(30, "taken out of its slot", Op::Remove { node });
     rides_to(&y, &mut ada, TO);
     pass(&y.w, Duration::from_secs(2));
     y.until(&server, None);
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&y.w, Duration::from_secs(2));
-    let by = where_is(&y.w, y.bicycle).2;
 
-    let undo = |seq: u64| member_bay::undo_from(&y.w, &y.socket, y.author, seq);
-    let refused = |seq: u64| {
-        let got = undo(seq);
+    let undo = |seq: u64| {
+        let got = member_bay::undo_from(&y.w, &y.socket, y.author, seq);
         println!("BESIDE undone: {} {} {}", got.kind, got.reason, got.detail);
-        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.overlaps-thing"));
-        let (said, next) = got.detail.split_once("; next: ").expect("a next step");
-        assert!(said.contains(&show(y.bicycle)), "{said}");
-        assert_eq!(next, "bring it back by hand at another place");
+        assert_eq!(got.kind, 1, "{got:?}");
+        got
     };
-    refused(30);
-    let (node, at) = (Ref::Node(y.bicycle), spot(AWAY[0]));
-    edits(60, "the bicycle moved away", Op::Move { node, at });
+    let got = undo(60);
+    let left = got.left.iter();
+    let left: Vec<_> = left.map(|(id, f, _, w, o)| (*id, f.as_str(), w.as_str(), *o)).collect();
+    assert_eq!(left, [(held, "there", "taken", Some(y.bicycle))]);
+    assert!(got.detail.contains(&show(y.bicycle)) && got.detail.contains("not back: "));
+    let (copy, _) = served_copy(&y.w);
+    assert!(copy.tree().handle(held).is_none(), "it is not back");
     let got = undo(90);
-    assert_eq!((got.kind, where_is(&y.w, y.bicycle).2), (1, by), "{got:?}");
-    refused(120);
+    assert_eq!((got.left.len(), where_is(&y.w, y.box_).2), (0, first));
     let place = Op::Place {
         name: 1,
         kind,
         parent: Ref::Node(y.w.ground),
-        at: spot(AWAY[1]),
+        at: spot(AWAY),
         audience: Audience::Everyone,
         fields: BTreeMap::new(),
     };
-    let made = edits(150, "brought back by hand", place)[&1];
+    let made = edits(120, "brought back by hand", place)[&1];
     let at = where_is(&y.w, made).2;
-    assert_eq!([at.x / 1_000, at.z / 1_000], AWAY[1]);
+    assert_eq!([at.x / 1_000, at.z / 1_000], AWAY);
 }
 
 /// Two things that stood through each other when the world was made are in nobody's way: the one that the creator moved

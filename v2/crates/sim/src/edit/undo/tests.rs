@@ -172,15 +172,33 @@ impl W {
 
     /// An undo, or with `redo` a redo, that puts each thing of `asides` where they say.
     pub(super) fn turn(&mut self, redo: bool, asides: &Asides) -> Result<Reversed, Refused> {
-        self.at += 1_000;
-        let (actor, live) = (self.creator(), &mut self.live);
         let found = Found {
             asides: asides.clone(),
             ..Found::default()
         };
+        self.finds(redo, &found)
+    }
+
+    /// The same that leaves what `held` names. What it writes is what its preview says without them.
+    pub(super) fn holds(&mut self, redo: bool, held: &Held) -> Result<Reversed, Refused> {
+        let (actor, at) = (self.creator(), self.at + 1_000);
+        let would = (self.history).preview(redo, &self.live, &self.world, actor, at)?;
+        let (effects, _) = would.without(held, &self.live)?;
+        let found = Found {
+            held: held.clone(),
+            ..Found::default()
+        };
+        let r = self.finds(redo, &found)?;
+        assert_eq!(r.part.effects, effects);
+        Ok(r)
+    }
+
+    fn finds(&mut self, redo: bool, found: &Found) -> Result<Reversed, Refused> {
+        self.at += 1_000;
+        let (actor, live) = (self.creator(), &mut self.live);
         let r = self
             .history
-            .turn(redo, live, &self.world, actor, self.at, &found, &mut ok())?;
+            .turn(redo, live, &self.world, actor, self.at, found, &mut ok())?;
         self.append(&r.part);
         Ok(r)
     }

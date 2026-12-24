@@ -15441,7 +15441,6 @@ fn edit_checker(
                                     copy: &copy,
                                     kinds: &kinds,
                                     entries: &entries,
-                                    hidden: &|tree, id| closed.hidden_from_all(tree, id),
                                     moving: &snapshot.bodies,
                                     sizes: &snapshot.classes,
                                     source: snapshot.map.as_deref(),

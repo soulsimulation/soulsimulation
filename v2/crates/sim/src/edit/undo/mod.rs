@@ -34,8 +34,9 @@
 //!   left where the field was absent before is never a later change: undo, undo again, redo, redo. What stayed is asked
 //!   again, and named again where it stays, by the undo after a redo and the redo after that ([`Turned`]).
 //! - **Beside what stands there by now ([`Asides`]).** The caller, who knows the solids, says which thing of an undo stands
-//!   in another's way, and where it stands instead ([`Found`]); [`Reversed::beside`] says so in turn. Two that stood
-//!   through each other before the batch are not in each other's way where they stand so again, which each batch keeps.
+//!   in another's way, and where it stands instead ([`Found`]); [`Reversed::beside`] says so in turn. One that has no such
+//!   spot stays as it is ([`Held`]) and is named ([`Why::Taken`]), and the rest is taken back. Two that stood through each
+//!   other before the batch are not in each other's way where they stand so again, which each batch keeps.
 //! - **The sky changes by itself (#9771).** The timers of the light, the day and the weather write on the world's root,
 //!   where a creator's claims, zones and arrival point are too. What they wrote is no change to such an edit. An edit
 //!   that set the weather does compare it. A creator's weather ends by itself, though, and the timer writes only then:
@@ -1071,6 +1072,56 @@ pub struct Preview {
     pub exact: BTreeSet<Id>,
     /// What stood through what before the batch it takes back.
     pub stood: Stood,
+    again: Again,
+}
+
+/// What an undo or a redo is found from once more, off the clock.
+#[derive(Clone, Debug)]
+struct Again {
+    batch: Arc<Batch>,
+    states: Arc<States>,
+    since: Since,
+    beside: Beside,
+    actor: Actor,
+    at: Micros,
+    redo: bool,
+}
+
+impl Preview {
+    /// What it would write on `copy` with what `held` names left as it is, and which of its things fit nowhere else then.
+    pub fn without(
+        &self,
+        held: &Held,
+        copy: &Replica,
+    ) -> Result<(Vec<Effect>, BTreeSet<Id>), Refused> {
+        let Again {
+            batch,
+            states,
+            since,
+            beside,
+            actor,
+            at,
+            redo,
+        } = &self.again;
+        let seen = Seen {
+            states,
+            since,
+            beside,
+        };
+        let admitted = admit(batch, seen, copy, *at, held)?;
+        let event = named(*redo);
+        let effects = batch.effects(&admitted.writes, copy, *at, *actor, event);
+        Ok((effects, admitted.exact))
+    }
+}
+
+/// What an undo or a redo leaves as it is because something else stands there by now, each with what does, where that is
+/// known: the things that it does not put back where they were, one that is gone among them, and those whose shape it
+/// leaves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub places: BTreeMap<Id, Option<Id>>,
+    pub shapes: BTreeMap<Id, Option<Id>>,
 }
 
 /// What the check of an undo or a redo found on the solids of the world, which the history does not read.
@@ -1078,6 +1129,8 @@ pub struct Preview {
 pub struct Found {
     /// The things that have to stand beside their places.
     pub asides: Asides,
+    /// Those that have no such spot.
+    pub held: Held,
     /// What the things it moves, removes or reshapes stand through before it.
     pub stood: Stood,
 }
@@ -1128,6 +1181,97 @@ struct Admitted {
     turned: Turned,
 }
 
+/// What the history knows of the things its batches name.
+#[derive(Clone, Copy)]
+struct Seen<'a> {
+    states: &'a States,
+    since: &'a Since,
+    beside: &'a Beside,
+}
+
+/// What of `b`'s inverse is written on `live` at `at` ([`left`]) with what `held` names left as it is, or why nothing is.
+fn admit(
+    b: &Batch,
+    seen: Seen<'_>,
+    live: &Replica,
+    at: Micros,
+    held: &Held,
+) -> Result<Admitted, Refused> {
+    let inverse = &b.inverse;
+    let tree = live.tree();
+    let unset = Unset::on(tree, seen.states);
+    let left::Admits {
+        mut writes,
+        mut stays,
+        again,
+        kept,
+        exact,
+    } = left::admit(
+        &unset,
+        inverse,
+        (&b.left, &b.rows),
+        seen.since,
+        seen.beside,
+        held,
+    )?;
+    let mut weather_stays = b.weather_stays;
+    let mut sky_stays = b.sky_stays.clone();
+    for Sky {
+        which,
+        before,
+        after,
+    } in &b.sky
+    {
+        // A creator's weather may be held by its end alone.
+        let of =
+            |k| SKY[*which].contains(&k) || (*which == WEATHER && k == sky::F_WEATHER_UNTIL);
+        let writes_it = |w: &Write| sets_on_root(tree, w, &of).is_some();
+        // Its end was changed since, by somebody else: the weather stays with it, and is named.
+        if sky_on(tree, *which) == *after || !writes.iter().any(writes_it) {
+            continue;
+        }
+        // The end of a creator's weather is no timer's to write, so it is as the batch left it here: when no
+        // creator's weather holds, only the timer has changed the weather since.
+        let (holds, then) = creators_weather(tree, &writes, at);
+        if *which != WEATHER || holds {
+            writes.retain(|w| !writes_it(w));
+            if let Some(root) = tree.node(tree.root()) {
+                sky_stays.push(Stays {
+                    thing: root.id(),
+                    kind: root.kind().clone(),
+                    fact: Fact::Field(*SKY[*which].start()),
+                    why: Why::Changed(None),
+                });
+            }
+            continue;
+        }
+        // A creator's weather with time left comes back whole; one that is past, or the world's own of then, does not.
+        if then {
+            with_weather(tree, &mut writes, before);
+        } else {
+            writes.retain(|w| sets_on_root(tree, w, &|k| SKY[WEATHER].contains(&k)).is_none());
+            weather_stays = true;
+        }
+    }
+    stays.extend(sky_stays.iter().cloned());
+    let of = |w: &Write| has_timers(&w.change).filter(|id| b.timers.contains_key(id));
+    let timers = kept.writes.iter().filter_map(of);
+    let timers = timers.map(|id| (id, b.timers[&id].clone())).collect();
+    Ok(Admitted {
+        writes,
+        stays,
+        weather_stays,
+        again,
+        exact,
+        turned: Turned {
+            kept,
+            timers,
+            sky_stays,
+            weather_stays,
+        },
+    })
+}
+
 /// What a rewind did: the parts it wrote, newest batch's undo first, and the refusal it stopped at, if any.
 #[derive(Clone, Debug)]
 pub struct Rewound {
@@ -1138,12 +1282,12 @@ pub struct Rewound {
 /// One creator's history in one world: the batches that can be undone and the undos that can be redone.
 #[derive(Debug)]
 pub struct History {
-    done: VecDeque<Batch>,
-    undone: Vec<Batch>,
+    done: VecDeque<Arc<Batch>>,
+    undone: Vec<Arc<Batch>>,
     kept: usize,
     limit: usize,
     /// The defaults of the states of the world's kinds, which the first value of a state is undone to (#9876).
-    states: States,
+    states: Arc<States>,
     /// Who changed what since of the things the batches kept name.
     since: Since,
     /// Where an undo or a redo put things beside their places, as long as an edit kept names the thing: one that was
@@ -1169,7 +1313,7 @@ impl History {
     /// The history of a world whose kinds' entries are `entries` (`{kind: entry}`).
     pub fn of(entries: &replica::rules::json::Value) -> History {
         History {
-            states: States::of(entries),
+            states: Arc::new(States::of(entries)),
             ..History::default()
         }
     }
@@ -1181,7 +1325,7 @@ impl History {
             undone: Vec::new(),
             kept: 0,
             limit,
-            states: States::default(),
+            states: Arc::default(),
             since: Since::default(),
             beside: Beside::new(),
             nothing: NOTHING_TOP,
@@ -1293,7 +1437,7 @@ impl History {
         batch.kept += batch.rows_size() + batch.stood.size();
         batch.unshown = unshown(batch.told_of(), before, live.tree(), closes);
         self.since.watch(batch.ids());
-        self.done.push_back(batch);
+        self.done.push_back(Arc::new(batch));
         self.trim();
     }
 
@@ -1320,11 +1464,20 @@ impl History {
             self.done.back()
         };
         let b = b.ok_or_else(|| self.none(redo, actor))?;
-        let admitted = self.admit(b, live, world, actor, at)?;
+        let admitted = self.admit(b, live, world, actor, at, &Held::default())?;
         Ok(Preview {
             effects: b.effects(&admitted.writes, live, at, actor, named(redo)),
             exact: admitted.exact,
             stood: b.stood.clone(),
+            again: Again {
+                batch: Arc::clone(b),
+                states: Arc::clone(&self.states),
+                since: self.since.only(b.ids()),
+                beside: self.beside.clone(),
+                actor,
+                at,
+                redo,
+            },
         })
     }
 
@@ -1350,7 +1503,7 @@ impl History {
                 .map_or(usize::MAX, |i| i + 1),
         };
         let left = (self.undone.len() + self.done.len()).saturating_sub(skip);
-        let edits: Vec<_> = all.skip(skip).take(most).map(Batch::tell).collect();
+        let edits: Vec<_> = all.skip(skip).take(most).map(|b| b.tell()).collect();
         let older = (left - edits.len()) as u64;
         (edits, older)
     }
@@ -1407,6 +1560,7 @@ impl History {
         if let Some(b) = was {
             self.since.forget(b.ids());
         }
+        let next = Arc::new(next);
         match redo {
             true => self.done.push_back(next),
             false => self.undone.push(next),
@@ -1478,7 +1632,7 @@ impl History {
             again,
             turned,
             ..
-        } = self.admit(b, live, world, actor, at)?;
+        } = self.admit(b, live, world, actor, at, &found.held)?;
         let tree = live.tree();
         let mut beside = Asides::new();
         for w in &mut writes {
@@ -1518,7 +1672,8 @@ impl History {
         let mut next = self.batch(&before, live, own, b.step.clone(), told, b.first, &stand);
         // One that stands beside its place, and that `b` found there, goes back to where it found it.
         let found_there = |id: Id, at: Vec3, place: Vec3| {
-            !b.put_beside.contains(&id) && self.beside.get(&(id, at)) == Some(&place)
+            let stands = || left::along(&self.beside, id, at);
+            !b.put_beside.contains(&id) && at != place && stands().contains(&place)
         };
         left::where_it_was_put(&mut next.inverse, &b.inverse, &b.left, found_there);
         // What the first undo could not take back the next one cannot either, and says so too.
@@ -1554,7 +1709,7 @@ impl History {
         ))
     }
 
-    /// G1's gate for writing `b`'s inverse on `live` at `at`, and what of it is written now ([`left`]), or why nothing is.
+    /// G1's gate for writing `b`'s inverse on `live` at `at`, and what of it is written now ([`admit`]), or why nothing is.
     fn admit(
         &self,
         b: &Batch,
@@ -1562,6 +1717,7 @@ impl History {
         world: &World,
         actor: Actor,
         at: Micros,
+        held: &Held,
     ) -> Result<Admitted, Refused> {
         if actor != Actor::Creator(world.creator) {
             return Err(Refused {
@@ -1570,78 +1726,12 @@ impl History {
                 detail: "only the world's creator edits it".to_owned(),
             });
         }
-        let inverse = &b.inverse;
-        let tree = live.tree();
-        let unset = Unset::on(tree, &self.states);
-        let left::Admits {
-            mut writes,
-            mut stays,
-            again,
-            kept,
-            exact,
-        } = left::admit(
-            &unset,
-            inverse,
-            (&b.left, &b.rows),
-            &self.since,
-            &self.beside,
-        )?;
-        let mut weather_stays = b.weather_stays;
-        let mut sky_stays = b.sky_stays.clone();
-        for Sky {
-            which,
-            before,
-            after,
-        } in &b.sky
-        {
-            // A creator's weather may be held by its end alone.
-            let of =
-                |k| SKY[*which].contains(&k) || (*which == WEATHER && k == sky::F_WEATHER_UNTIL);
-            let writes_it = |w: &Write| sets_on_root(tree, w, &of).is_some();
-            // Its end was changed since, by somebody else: the weather stays with it, and is named.
-            if sky_on(tree, *which) == *after || !writes.iter().any(writes_it) {
-                continue;
-            }
-            // The end of a creator's weather is no timer's to write, so it is as the batch left it here: when no
-            // creator's weather holds, only the timer has changed the weather since.
-            let (holds, then) = creators_weather(tree, &writes, at);
-            if *which != WEATHER || holds {
-                writes.retain(|w| !writes_it(w));
-                if let Some(root) = tree.node(tree.root()) {
-                    sky_stays.push(Stays {
-                        thing: root.id(),
-                        kind: root.kind().clone(),
-                        fact: Fact::Field(*SKY[*which].start()),
-                        why: Why::Changed(None),
-                    });
-                }
-                continue;
-            }
-            // A creator's weather with time left comes back whole; one that is past, or the world's own of then, does not.
-            if then {
-                with_weather(tree, &mut writes, before);
-            } else {
-                writes.retain(|w| sets_on_root(tree, w, &|k| SKY[WEATHER].contains(&k)).is_none());
-                weather_stays = true;
-            }
-        }
-        stays.extend(sky_stays.iter().cloned());
-        let of = |w: &Write| has_timers(&w.change).filter(|id| b.timers.contains_key(id));
-        let timers = kept.writes.iter().filter_map(of);
-        let timers = timers.map(|id| (id, b.timers[&id].clone())).collect();
-        Ok(Admitted {
-            writes,
-            stays,
-            weather_stays,
-            again,
-            exact,
-            turned: Turned {
-                kept,
-                timers,
-                sky_stays,
-                weather_stays,
-            },
-        })
+        let seen = Seen {
+            states: &self.states,
+            since: &self.since,
+            beside: &self.beside,
+        };
+        admit(b, seen, live, at, held)
     }
 
     /// The history's record of a committed part, whose inverse writes `again` too, on a tree on which `beside` are the
