@@ -571,21 +571,29 @@ fn what_goes_behind_the_same_one_again_stays_with_it_and_is_said_to() {
 /// more: gone on, or gone altogether. So does the undo after the redo.
 #[test]
 fn what_went_behind_another_is_back_when_its_removal_is_undone_and_named() {
-    for (at, first_is_gone) in [(None, false), (Some(0), false), (None, true)] {
-        let (mut w, _, all) = in_a_row(3);
+    for (at, first_is_gone) in [
+        (None, false),
+        (Some(0), false),
+        (Some(1), false),
+        (None, true),
+    ] {
+        let (mut w, room, all) = in_a_row(3);
         let node = Ref::Node(all[2]);
         w.edit(vec![Op::Remove { node }], None);
         says(&mut w, &all[..2], at);
+        for (k, id) in all[..2].iter().enumerate().filter(|_| at == Some(1)) {
+            put_down(&mut w, *id, room, 50_000_000 - k as i64 * APART);
+        }
         if first_is_gone {
             let node = all[0];
             w.foreign(node, Change::Remove { node });
         }
         let gone_on = (all[2], Fact::There, Why::GoneOn(all[0]));
-        let named = Vec::from_iter(at.is_none().then_some(gone_on));
+        let named = Vec::from_iter((at != Some(0)).then_some(gone_on));
         for _ in 0..2 {
             assert_eq!(whys(&undo(&mut w)), named);
             assert_eq!(x(&w, all[2]), Some(-2 * APART));
-            // By itself it goes behind nothing.
+            // By itself it goes behind nothing, once the world has seen that.
             if at.is_none() {
                 w.sets(all[2], F_CALLS, Calls::default().to_value());
             }

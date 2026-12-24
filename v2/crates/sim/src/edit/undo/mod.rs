@@ -320,7 +320,11 @@ impl Batch {
     /// Asks again for what the turn before the last one left: `turned`, and the `rows` of the last one.
     fn asks_again(&mut self, turned: &Turned, rows: &BTreeMap<Id, Went>) {
         for (id, went) in rows {
-            self.rows.entry(*id).or_insert_with(|| went.clone());
+            // Put back by itself to the same place, it may still say that it goes behind the first.
+            let own = self.rows.get(id);
+            if own.is_none_or(|own| own.at == went.at) {
+                self.rows.insert(*id, went.clone());
+            }
         }
         self.sky_stays.clone_from(&turned.sky_stays);
         self.weather_stays = turned.weather_stays;
