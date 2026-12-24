@@ -1350,10 +1350,7 @@ const NO_GROUND_SAID: usize = 3;
 /// #10384: `places`, by thing and slot, that nobody can board where they lie ([`Projection::install`]), in words for whoever
 /// asked for the edit or undo, and the name they go by ([`NO_GROUND`]): it is done as asked, and nobody gets in until the
 /// thing is moved. None for none.
-pub fn nobody_boards(
-    tree: &Tree,
-    places: &BTreeSet<(Id, u64)>,
-) -> Option<(&'static str, String)> {
+pub fn nobody_boards(tree: &Tree, places: &BTreeSet<(Id, u64)>) -> Option<(&'static str, String)> {
     let mut by: BTreeMap<Id, usize> = BTreeMap::new();
     for (thing, _) in places {
         *by.entry(*thing).or_default() += 1;
@@ -2422,8 +2419,8 @@ mod tests {
         }
         let c = sim::controller::Controller::new();
         let entries = Json::Obj(kinds.to_vec());
-        let asked = BTreeSet::from([moved, held]);
-        let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
+        let (asked, none) = (BTreeSet::from([moved, held]), BTreeSet::new());
+        let again = follow(&mut slots, &mut town, &c, &live, &entries, (&asked, &none));
         assert_eq!(again, BTreeSet::from([moved]), "the one set down");
         let now = slots.place(moved).expect("its place").clone();
         assert_eq!(now.floor, hall, "on the floor it rests on now");
@@ -2436,7 +2433,7 @@ mod tests {
         );
         // Moved while in use, then taken up: read once, not again each tick; setting it down asks again.
         slots.moved_in_use(held);
-        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        follow(&mut slots, &mut town, &c, &live, &entries, (&none, &none));
         assert!(slots.to_read_again(&c).is_empty() && slots.withheld(held));
         // Opened again with the chair still held, the world offers the same places.
         let mut opened = Slots::new();
@@ -2449,7 +2446,7 @@ mod tests {
         assert_eq!(slots.place(still), Some(&fresh(still)), "not moved");
         assert_eq!(slots.places(), 3);
         // Asked again, nothing changes: the places already follow the tree.
-        let again = follow(&mut slots, &mut town, &c, &live, &entries, &asked);
+        let again = follow(&mut slots, &mut town, &c, &live, &entries, (&asked, &none));
         assert_eq!(again, BTreeSet::from([moved]));
         assert_eq!(slots.place(moved), Some(&now));
     }
@@ -2577,7 +2574,8 @@ mod tests {
         assert_eq!(slots.holder(sat), Some(body), "still in it");
         slots.release_body(body);
         // The next tick: nothing moved.
-        follow(&mut slots, &mut town, &c, &live, &entries, &BTreeSet::new());
+        let none = BTreeSet::new();
+        follow(&mut slots, &mut town, &c, &live, &entries, (&none, &none));
         assert_eq!(
             slots.place(sat),
             Some(now(sat)),

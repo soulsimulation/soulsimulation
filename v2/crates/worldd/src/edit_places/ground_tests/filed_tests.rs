@@ -467,7 +467,7 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
     let mut house = Field::of(&facts, kinds.clone());
     let mut other = Field::of(&facts, kinds.clone());
     let floor = house.w.id("building/floor-0");
-    let pond = Field::of(&flat(&kinds, &[]), kinds);
+    let pond = Field::of(&flat(&kinds, &[]), kinds.clone());
     let ground = pond.w.town.ground;
     let id = |n: i64| Id::new(Scope([0x7e; 16]), n as u64 + 1).unwrap();
     let grid = |f: &Field, pitch: i64| -> Vec<(Id, Change)> {
