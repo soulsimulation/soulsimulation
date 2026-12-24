@@ -512,7 +512,7 @@ pub fn step(
             Ask::Sit { thing: t.slot }
         };
         // Takes pass through the same reach, ownership, admission and move path as an ordinary sit.
-        let _ = b.start(vec![(
+        let _ = b.start_own(vec![(
             t.intent,
             Asked {
                 body: t.body,

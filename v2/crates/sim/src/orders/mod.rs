@@ -1207,15 +1207,23 @@ impl Orders {
 
     /// How the queue of `body` ends this tick by the rule of sitting there directly (#3915), if it does: [`TARGET_GONE`]
     /// for a thing kept from its Soul (#9076), as for one taken away, else [`OUT_OF_SIGHT`] where it waits to sit or lie
-    /// on what not everyone may see. [`Orders::stage`] ends it so.
+    /// on what not everyone may see. A follow along a trail ends by the rule it is accepted by; one that keeps a place
+    /// beside its leader or at an offset is a hold's or a carry crew's, which ends it. [`Orders::stage`] ends it so.
     pub fn unseen(&self, w: &dyn Where, body: Id) -> Option<&'static str> {
-        let What::Queue { slot, act, .. } = &self.open.get(&body)?.order.what else {
-            return None;
-        };
-        if !w.thing_named(*slot) && w.kept_from(*slot, body) {
-            return Some(TARGET_GONE);
+        let gone = |to: Id| !w.thing_named(to) && w.kept_from(to, body);
+        match &self.open.get(&body)?.order.what {
+            What::Queue { slot, .. } if gone(*slot) => Some(TARGET_GONE),
+            What::Queue { slot, act, .. } => {
+                (act.as_ref().is_some_and(commits) && !w.rests_on(*slot)).then_some(OUT_OF_SIGHT)
+            }
+            What::Follow {
+                leader,
+                beside: None,
+                at: None,
+                ..
+            } => gone(*leader).then_some(TARGET_GONE),
+            What::Follow { .. } | What::Hold { .. } => None,
         }
-        (act.as_ref().is_some_and(commits) && !w.rests_on(*slot)).then_some(OUT_OF_SIGHT)
     }
 
     /// Step the same orders and their due ends, leaving inputs staged for the world's movement guard.
