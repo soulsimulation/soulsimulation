@@ -518,7 +518,7 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     let served = serve(&place.dir);
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
-    let near = [6_500, -14_000];
+    let near = [8_000, -14_000];
     b.done("eden:walk", place.ground, on_foot(near));
     a.form("ride", place.bicycle);
     let to = [20_000, START[1] - 300_000];
