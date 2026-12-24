@@ -1,0 +1,49 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10395-small-5]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          bash -c 'source <(sed -n "/^ENGINE_OWN=/,/^no_kind_names/p" tools/ci.sh | sed "\$d"); kind_names'; kn=$?
+          node tools/arch/check.mjs 2>&1 | tail -2; k=${PIPESTATUS[0]}
+          cargo test -p sim --lib -- roam --nocapture 2>&1 | grep -a '^test \|^error\|-->\|panicked\|result:\|clocks\|cross it\|walks' | cut -c1-500; m=${PIPESTATUS[0]}
+          cargo test -p worldd --test roam --no-fail-fast -- --nocapture 2>&1 | grep -a '^test \|^error\|-->\|panicked\|walks taken\|result:\|who lies\|a new walk\|set out\|first step\|let out' | cut -c1-700; a=${PIPESTATUS[0]}
+          cargo clippy -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          (cd crates/worldd; ROAM_MINUTES=1440 cargo test --release -p worldd --test roam -- among_walkers_they_make_way --exact --nocapture 2>&1 | grep -a 'walks taken\|overlaps\|longest\|panicked\|result:\|^error' | cut -c1-700)
+          sed -i 's/LIKE_ANY: Micros = 3 \* TURN/LIKE_ANY: Micros = 0 * TURN/; s/ \&\& !movers.iter().any(comes)//' crates/sim/src/roam/keep.rs; git diff --stat -- crates/sim/src/roam | cat
+          echo "== without"
+          cargo test -p sim --lib --no-fail-fast -- roam::tests::a_kind_with_short roam::tests::it_turns_to_go --nocapture 2>&1 | grep -a '^test \|^error\|panicked\|result:\|clocks' | cut -c1-300; o=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f kinds=$kn arch=$k sim=$m roam=$a clippy=$c without=$o"
+          test "$f$kn$k$m$a$c" = 000000 && test "$o" != 0
