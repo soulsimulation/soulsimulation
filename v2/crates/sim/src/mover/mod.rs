@@ -1007,12 +1007,17 @@ impl Surface {
     /// room over it, and no longer than what was asked. Where less than half of that is left, more at the edge than along
     /// it or in a corner, the body stands and the step is refused as before: it would creep, and its walk not end. A dry
     /// run asks [`Surface::step`]: a line under something is not clear, whatever leads along it.
+    ///
+    /// Who chose `input` kept clear of everybody near by the step it asked for, not by the one along the edge. Of each
+    /// such step `keeps` is asked, with where the step asked for would have ended (x, z) and where this one does: it is
+    /// taken only on a yes.
     pub fn step_beside(
         &self,
         body: &mut Body,
         input: ControllerInput,
         dt: Micros,
         at: Micros,
+        keeps: &dyn Fn([i64; 2], [i64; 2]) -> bool,
     ) -> R<Option<HandOff>> {
         let refused = match self.step(body, input, dt, at) {
             Err(r) if r.name == NO_HEADROOM => r,
@@ -1052,7 +1057,10 @@ impl Surface {
             };
             let q = moved.pose.position;
             let went = [q.x - p.x, q.z - p.z].map(i128::from);
-            if dot(went, asked) > 0 && 4 * dot(went, went) >= dot(asked, asked) {
+            if dot(went, asked) > 0
+                && 4 * dot(went, went) >= dot(asked, asked)
+                && keeps(b.map(fit), [q.x, q.z])
+            {
                 *body = moved;
                 return Ok(sample);
             }
