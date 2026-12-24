@@ -218,8 +218,12 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (f.has(24)) rec.tileSize = num(f.get(24));
   const tiles = f.get(25);
   if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
-  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...]}`: a large ground's sheets by name (replica `stream::far`)
-  else if (tiles instanceof Map && tiles.get(1) === 1) rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
+  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...], 3: [x0, z0, x1, z1]}`: a large ground's sheets by name, and the box it
+  // covers in metres (replica `stream::far`)
+  else if (tiles instanceof Map && tiles.get(1) === 1) {
+    rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
+    if (Array.isArray(tiles.get(3))) rec.farBox = (tiles.get(3) as unknown[]).map(num);
+  }
   if (f.has(NAME)) rec.name = refOf(f.get(NAME));
   if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION));
   if (f.has(COURSE)) rec.course = encode(f.get(COURSE)); // #3603: re-encoded canonically, as the record holds it
