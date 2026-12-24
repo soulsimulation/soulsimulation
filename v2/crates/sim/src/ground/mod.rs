@@ -123,6 +123,7 @@
 #![allow(clippy::disallowed_types)]
 
 pub mod exits;
+pub(crate) mod grid;
 mod headroom;
 pub(crate) use headroom::Headroom;
 pub mod open;

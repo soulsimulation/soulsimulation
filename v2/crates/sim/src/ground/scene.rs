@@ -309,15 +309,12 @@ pub struct Terrain {
     tops: std::sync::Arc<Tops>,
 }
 
-/// The tops of ground cover over the terrain, found through a grid of [`TOP_CELL`] cells.
+/// The tops of ground cover over the terrain, found through a grid ([`super::grid`]).
 #[derive(Default, PartialEq, Eq)]
 struct Tops {
     list: Vec<(Vec<Xz>, i64, [i64; 4])>,
-    cells: BTreeMap<(i64, i64), Vec<u32>>,
+    grid: super::grid::BoxGrid,
 }
-
-/// The side of a cell of the tops' grid, µm.
-const TOP_CELL: i64 = 4_000_000;
 
 #[derive(Clone)]
 struct Tile {
@@ -920,12 +917,7 @@ impl Terrain {
         covers.sort_by(|a, b| (a.1, a.0.y, &a.0.ring).cmp(&(b.1, b.0.y, &b.0.ring)));
         for (s, bb) in covers {
             let k = tops.list.len() as u32;
-            let c = |v: i64| v.div_euclid(TOP_CELL);
-            for i in c(bb[0])..=c(bb[2]) {
-                for j in c(bb[1])..=c(bb[3]) {
-                    tops.cells.entry((i, j)).or_default().push(k);
-                }
-            }
+            tops.grid.enter(k, bb);
             tops.list.push((s.ring.clone(), s.y, bb));
         }
         Terrain {
@@ -1028,12 +1020,10 @@ impl Terrain {
     /// On a slope a flat cover's low end stands higher over the terrain than its middle; a body there stands on its
     /// top, and the ground is cut along its edge where that is more than a step over what lies beyond ([`high_edges`]).
     pub fn top_over(&self, x: i64, z: i64) -> Option<i64> {
-        let ks = self
-            .tops
-            .cells
-            .get(&(x.div_euclid(TOP_CELL), z.div_euclid(TOP_CELL)))?;
-        ks.iter()
-            .filter_map(|&k| self.tops.list.get(k as usize))
+        let tops = &self.tops;
+        tops.grid
+            .over(x, z)
+            .filter_map(|k| tops.list.get(k as usize))
             .filter(|(r, _, b)| {
                 b[0] <= x && x <= b[2] && b[1] <= z && z <= b[3] && inside(r, [x, z])
             })
