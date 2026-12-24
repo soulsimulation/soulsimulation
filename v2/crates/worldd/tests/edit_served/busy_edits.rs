@@ -100,8 +100,23 @@ impl Told {
     }
 }
 
+/// How long what `acts` says took, of those begun from `from` on and before `to`: the middle one and the longest.
+fn waits(acts: &[(Instant, Duration)], (from, to): (Instant, Instant)) -> String {
+    let within = acts.iter().filter(|(at, _)| (from..to).contains(at));
+    let mut took: Vec<Duration> = within.map(|(_, took)| *took).collect();
+    took.sort();
+    match took.last() {
+        Some(most) => format!(
+            "{} of them, {:?} (median), {most:?} (longest)",
+            took.len(),
+            took[took.len() / 2]
+        ),
+        None => "none".into(),
+    }
+}
+
 /// Twenty times: 200 chairs put down close together in one edit, and taken away by its undo, while fifty Souls are at
-/// work round them.
+/// work round them. And how long somebody who sets down what walkers go round waits meanwhile: the checker has one thread.
 #[test]
 #[ignore = "a count, in a release build"]
 fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
@@ -140,7 +155,10 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
         .collect();
     let (stop, ready) = (AtomicBool::new(false), AtomicUsize::new(0));
     let done = [0; 3].map(AtomicUsize::new);
-    let (w, nodes, socket, stop, ready, done) = (&w, &im.nodes, &socket, &stop, &ready, &done);
+    // Each set-down of a stool: when it was asked, and how long until it was answered.
+    let downs = std::sync::Mutex::new(Vec::new());
+    let (w, nodes, socket, stop) = (&w, &im.nodes, &socket, &stop);
+    let (ready, done, downs) = (&ready, &done, &downs);
     std::thread::scope(|s| {
         for k in 0..souls {
             s.spawn(move || {
@@ -174,7 +192,12 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
                         goes(&mut soul, [x + if there { 1 } else { 0 }, z + 2 * out]);
                         let here = Value::Text(Name::new("place:here").unwrap());
                         let here = BTreeMap::from([(1, here)]);
-                        (0, soul.act("hands:set-down", stool, here).kind == 1)
+                        let asked = Instant::now();
+                        let got = soul.act("hands:set-down", stool, here);
+                        if got.kind == 1 {
+                            downs.lock().unwrap().push((asked, asked.elapsed()));
+                        }
+                        (0, got.kind == 1)
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
                         let verb = if there { "eden:open" } else { "eden:close" };
@@ -193,7 +216,8 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
         while ready.load(Relaxed) < souls {
             std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_secs(10));
+        let quiet = Instant::now();
+        std::thread::sleep(Duration::from_secs(30));
         let (from, before) = (Instant::now(), done.each_ref().map(|n| n.load(Relaxed)));
         let mut link = connect_socket(socket);
         link.set_read_timeout(Some(Duration::from_secs(60)))
@@ -217,7 +241,7 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
             });
         }
         let after = done.each_ref().map(|n| n.load(Relaxed));
-        let took = from.elapsed();
+        let (took, end) = (from.elapsed(), Instant::now());
         stop.store(true, Relaxed);
         placed.print("200 chairs put down");
         undone.print("their undo");
@@ -226,6 +250,15 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
             after[0] - before[0],
             after[1] - before[1],
             after[2] - before[2]
+        );
+        let downs = downs.lock().unwrap();
+        println!(
+            "#10384 a stool set down, no edit asked: {}",
+            waits(&downs, (quiet, from))
+        );
+        println!(
+            "#10384 a stool set down, meanwhile: {}",
+            waits(&downs, (from, end))
         );
     });
 }
