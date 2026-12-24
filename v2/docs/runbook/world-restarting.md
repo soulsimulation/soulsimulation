@@ -114,6 +114,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the claim or of an unforked world's archive open (`restart-gap`, another writer's claim, a record that does not
   decode) ends the process by name, `worldd serve: <refusal>`, as before; the unit restarts it and a deploy's canary
   fails `canary.exited`.
+- **`restart-gap` ends a start:** this folder is older than the store, which holds records the folder lacks. Start the
+  world from its newest folder, or run `ops world-restore` ([restore.md](restore.md)) into a new, empty one. Never
+  `world-aside` for this: it would move the newer history aside.
 - **A degraded public stream** (R12). When the public stream cannot recover from the store (refused or out of reach
   after its patient tries), the world does not exit: it serves its Souls with no viewers (no `views/world.json`) and
   tries again after 1, 2, 4 … s, then every 60 s, until the store answers. The journal says `worldd: the public
