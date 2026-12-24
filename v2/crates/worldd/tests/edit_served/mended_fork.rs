@@ -461,6 +461,34 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // ends and not waited for. It gets the entries the world was made with, and what the world uses of the release's is
     // said; the crate stays in the place that is too small for it again, and the world starts.
     let old = before_the_list(&d.join("old-build"));
+    // Where that set cannot be had ready, that build is not gone back to, and nothing is staged: no copy is left of an
+    // entry the world was made with, or the set cannot be written. A build that starts with the release's does not need it.
+    let (first, room_for) = (
+        dir.join("entries.made/eden.trial_box.json"),
+        dir.join(".entries.back.new"),
+    );
+    std::fs::rename(&first, d.join("first")).unwrap();
+    for why in [
+        "no copy is left of the entry eden:trial_box",
+        "entries.back.new",
+    ] {
+        let (code, said) = entries_back::done(entries_back::back(&dir, &old, &room));
+        assert_eq!(code, supervisor::deploy::ENTRIES_NOT_READY, "{said}");
+        let refused = said.lines().find(|l| l.starts_with("refused: "));
+        assert!(
+            refused.is_some_and(|l| l.contains("entries.made-not-ready: w: ") && l.contains(why)),
+            "{why}: {said}"
+        );
+        assert!(!dir.join("entries.back").exists());
+        assert_eq!(files(&dir.join("entries")), mended);
+        let (code, said) = entries_back::done(entries_back::back(&dir, this, &room));
+        assert_eq!(code, 0, "{said}");
+        if !first.exists() {
+            std::fs::rename(d.join("first"), &first).unwrap();
+            std::fs::write(&room_for, "no folder").unwrap();
+        }
+    }
+    std::fs::remove_file(&room_for).unwrap();
     let began = Instant::now();
     let (code, said) = entries_back::done(entries_back::back(&dir, &old, &room));
     let took = began.elapsed();
@@ -519,6 +547,33 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(files(&dir.join("entries")), mended);
     assert_eq!(fork_node(&dir, turned), had);
     as_it_was_but_the_box("in the end");
+
+    // The box's file is damaged later. It comes back as the release put it there, from the copy the way back kept.
+    let file = "eden.trial_box.json";
+    let harm = || std::fs::write(dir.join("entries").join(file), "{ \"cut").unwrap();
+    harm();
+    drop(starts(&w, "s6"));
+    assert_eq!(files(&dir.join("entries")), mended);
+    // With no copy of that text it comes back as the world was made with it, and keeps the rule that stood: at that start
+    // and at the next, which finds nothing to put back.
+    std::fs::remove_file(dir.join("entries.made/left").join(file)).unwrap();
+    harm();
+    for (socket, x) in [("s7", 8), ("s8", 15)] {
+        let s = starts(&w, socket);
+        let mut world = connect_socket(&d.join(socket));
+        let more = place(&mut world, &cup_pin, Ok(x)).names[&1];
+        checkpoint_holds(&dir, &[more]);
+        drop(world);
+        stops(s);
+        assert_eq!(files(&dir.join("entries"))[file], seeded[file]);
+        let (_, came) = first_shown(&bucket, &dir, more);
+        assert!(!shows(came).nodes.contains_key(&inside), "{socket}");
+        as_it_was_but_the_box(socket);
+    }
+    // The next release gives it its text again.
+    let (code, said) = entries_cmd("stage", &dir, &release);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("1 changed and 0 added staged"), "{said}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -612,4 +667,132 @@ async fn a_soul_puts_into_the_mended_place_what_had_no_room_there() {
     let places = r.places();
     let at = (places["crate"].0, places["crate"].1);
     assert_eq!(at, (Some(r.made["rack"]), Some(1)));
+}
+
+/// The way back to a real older build from a world where the release's entries were used: the older build makes the world
+/// and serves it, its things a chest and a petanque piste as its own release has them. The release mends them, one Soul
+/// opens the chest and another takes a turn at petanque, and the world stops at once, the count of that turn still to be
+/// read. The older build asks for the entries the world was made with, starts on them, and the Souls go on there.
+///
+/// `OLDER_WORLDD=<its worldd> OLDER_KINDS=<its content/kinds> cargo test -p worldd --test edit_served an_older_build_opens
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs OLDER_WORLDD, a released build from before a release could mend a fork's entries, and OLDER_KINDS"]
+fn an_older_build_opens_a_world_played_on_the_releases_entries() {
+    let told = |name: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name}")));
+    let (older, its) = (told("OLDER_WORLDD"), told("OLDER_KINDS"));
+    let d = scratch("fk10234-played");
+    let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    for (from, to) in [(&its, d.join("entries")), (&ours, d.join("release"))] {
+        std::fs::create_dir_all(&to).unwrap();
+        for f in ["body/humanoid", "storage/chest", "play/petanque_piste"] {
+            let file = format!("{f}.json");
+            let name = Path::new(&file).file_name().unwrap();
+            std::fs::copy(from.join(&file), to.join(name)).unwrap();
+        }
+    }
+    let facts = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_by(&older, &d, &facts, 2, (0, 6), Some(&d.join("entries")));
+    let (maker, by) = creator(0xc7);
+    static_creator(&w, maker);
+    let serves = |build: &Path, tag: &str| {
+        let s = serve_by(build, &w, &d.join(tag), None, &["--checkpoint-every", "1"], &[]);
+        s.line("listening ", 120);
+        s
+    };
+    let hands = |tag: &str, from: u64| {
+        [0, 1].map(|n| {
+            let mut h = Hand::new(&d.join(tag), &w, w.souls[n]);
+            h.sequence = from;
+            h
+        })
+    };
+    let ok = |h: &mut Hand, verb: &str, thing: Id| {
+        let got = h.act(verb, thing, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{verb}: {got:?}");
+    };
+
+    // Made and lived in on the older build, then a world made from a template to it as well.
+    let s = serves(&older, "s0");
+    let header =
+        replica::effects::Header::read(&std::fs::read(w.dir.join("header")).unwrap()).unwrap();
+    let ops = (1..).zip([("eden:chest", 0, 0), ("eden:petanque_piste", 8, -8)]);
+    let ops = ops.map(|(name, (plain, x, z))| {
+        let is = |k: &&Name| replica::world_model::plain(k.as_str()) == plain;
+        Op::Place {
+            name,
+            kind: header.kinds.iter().find(is).expect("pinned").clone(),
+            parent: Ref::Node(w.ground),
+            at: Spot {
+                slot: None,
+                position: v3(x * M, 0, z * M),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        }
+    });
+    let bytes = asked_intent(&w, by, 1, 0, &Asked::Batch(ops.collect(), None));
+    let mut world = connect_socket(&d.join("s0"));
+    let long = u32::try_from(bytes.len()).unwrap();
+    world.write_all(&long.to_be_bytes()).unwrap();
+    world.write_all(&bytes).unwrap();
+    let got = socket_answer(&mut world);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let (chest, piste) = (got.names[&1], got.names[&2]);
+    let [mut one, mut two] = hands("s0", 20);
+    for verb in ["eden:open", "eden:close"] {
+        ok(&mut one, verb, chest);
+    }
+    ok(&mut two, "eden:join_side_a", piste);
+    drop((world, one, two, s));
+    as_made_from_a_template(&w.dir);
+    let first = files(&w.dir.join("entries"));
+
+    // The release's entries, and what is done on them.
+    let (code, said) = entries_cmd("stage", &w.dir, &d.join("release"));
+    println!("the release:\n{said}");
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains(": change eden:chest "), "{said}");
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    let s = serves(this_build(), "s1");
+    let [mut one, mut two] = hands("s1", 60);
+    ok(&mut one, "eden:open", chest);
+    ok(&mut two, "eden:score_side_a", piste);
+    drop((one, two, s));
+    let state = |id: Id| served_copy(&w).0.tree().to_state().nodes[&id].fields.clone();
+    let (opened, counted) = (state(chest), state(piste));
+    println!("as it was left: the chest {opened:?}, the piste {counted:?}");
+
+    // Back: the entries it was made with, and the older build goes on from there.
+    let (code, said) = entries_back::done(entries_back::back(&w.dir, &older, &d.join("room")));
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains(": put back eden:chest "), "{said}");
+    goes_back(&w.dir);
+    assert_eq!(files(&w.dir.join("entries")), first);
+    let s = serves(&older, "s2");
+    assert_eq!((state(chest), state(piste)), (opened, counted), "as left");
+    // Longer than the count of that turn takes to be read.
+    std::thread::sleep(Duration::from_secs(5));
+    let [mut one, mut two] = hands("s2", 100);
+    ok(&mut one, "eden:close", chest);
+    ok(&mut one, "eden:open", chest);
+    ok(&mut two, "eden:score_side_a", piste);
+    ok(&mut two, "eden:leave_side_a", piste);
+    drop((one, two, s));
+
+    // And the release once more, on what the older build left.
+    let (code, said) = entries_cmd("stage", &w.dir, &d.join("release"));
+    println!("the release again:\n{said}");
+    assert_eq!(code, 0, "{said}");
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    let s = serves(this_build(), "s3");
+    let [mut one, _] = hands("s3", 140);
+    ok(&mut one, "eden:close", chest);
+    drop((one, s));
+    let _ = std::fs::remove_dir_all(&d);
 }

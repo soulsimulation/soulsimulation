@@ -9088,7 +9088,7 @@ impl Clock {
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
-                e.road_ground(&b.town);
+                e.road_ground(self.replica.tree(), &b.town, self.owed.loads());
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
                 // #8513: beside the world, so a walk to a thing ends where the thing is now.
                 b.step_jointly_in(self.replica.tree(), now, &mut joint)
@@ -9174,6 +9174,17 @@ impl Clock {
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
             e.lockstep = self.lockstep;
+            // #10182: what goes from stop to stop comes to its stops and leaves them, or waits for whoever gets on.
+            let (forms, live) = (&self.forms.forms, self.replica.tree());
+            e.lines_asked(live, &b.runner.controller, now);
+            e.lines_tick(
+                live,
+                &mut b.slots,
+                &b.town,
+                (now, self.tick_us),
+                &|thing| forms.coming(thing),
+                &|who| self.closed.tells_of(live, who, None),
+            );
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
                     o.body == body
@@ -9923,7 +9934,29 @@ impl Clock {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
             }
         }
-        // #4932: and the driven things' ways.
+        self.send_drives();
+        // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
+        let asked = self
+            .engine
+            .as_mut()
+            .map(Engine::routes_asked)
+            .unwrap_or_default();
+        for ask in asked {
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
+            {
+                self.outstanding += 1;
+                self.ways_out += 1;
+            } else if let Some(e) = self.engine.as_mut() {
+                e.routes_off();
+            }
+        }
+    }
+
+    /// #4932: the driven things' ways go to the way thread like the lifts'.
+    fn send_drives(&mut self) {
         let asked = self
             .engine
             .as_mut()
@@ -9949,24 +9982,6 @@ impl Clock {
             if let Some((id, o)) = intent.and_then(|id| Some((id, self.open.get(&id)?))) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refusal(actor, sequence, "way-search-off"));
-            }
-        }
-        // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
-        let asked = self
-            .engine
-            .as_mut()
-            .map(Engine::routes_asked)
-            .unwrap_or_default();
-        for ask in asked {
-            if self
-                .ways
-                .as_ref()
-                .is_some_and(|tx| tx.send(engine::Search::Crew(Box::new(ask))).is_ok())
-            {
-                self.outstanding += 1;
-                self.ways_out += 1;
-            } else if let Some(e) = self.engine.as_mut() {
-                e.routes_off();
             }
         }
     }
@@ -10321,13 +10336,16 @@ impl Clock {
     fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
             let (c, tree) = (&b.runner.controller, self.replica.tree());
-            // #4932: a driven thing is put down with its riders in it, by the world: they stay where they are.
+            // #4932, #10182: what the world puts down has its riders in it: they stay where they are.
             let e = self.engine.as_ref();
             let down = |n: Id| e.is_some_and(|e| e.puts_down(n));
-            let taken: Vec<Effect> = (effects.iter())
-                .filter(|e| !matches!(&e.body, Body::Transfer(TransferRec::Leave { node, .. }) if down(*node)))
-                .cloned()
-                .collect();
+            let puts = |e: &Effect| match &e.body {
+                Body::Transfer(TransferRec::Leave { node, .. }) => down(*node),
+                Body::Changes(all) => (all.iter())
+                    .any(|c| matches!(&c.change, Change::Reparent { node, .. } if down(*node))),
+                _ => false,
+            };
+            let taken: Vec<Effect> = effects.iter().filter(|e| !puts(e)).cloned().collect();
             b.slots.still_free(c, tree, &taken, by)?;
             // #8800: nor is anything put into a hand that a crew's load has taken since.
             self.engine
@@ -12446,6 +12464,14 @@ impl Clock {
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
             // #4932: nor while anything is driven: it looks where it goes at every tick.
             && self.engine.as_ref().is_none_or(|e| !e.driving())
+            // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
+            && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
+                !e.lines_awake(
+                    self.replica.tree(),
+                    &b.runner.controller,
+                    b.town.ground,
+                )
+            })
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
@@ -14377,8 +14403,10 @@ pub fn start<S: Storage + 'static>(
                         }
                         // #4932: and what somebody was driving goes on from where the log has it.
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut()) {
-                            e.drives_restored(c.replica.tree(), &mut b.slots, &b.town);
+                            let on = &b.runner.controller;
+                            e.drives_restored(c.replica.tree(), on, &mut b.slots, &b.town, at);
                         }
+                        c.send_drives();
                     }
                     Err(e) => eprintln!("worldd: the bodies did not start, moves are refused: {e}"),
                 }

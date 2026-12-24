@@ -37,7 +37,9 @@
 //!    build says, however late or not at all: nothing holds these, and what the world uses of the release's is said
 //!    (`unserved`). The other kinds go by the steps, and join the staged set in one step of the file system once the
 //!    old build was tried on the mix. Whatever is put back in such a world is an entry its start takes: the one
-//!    `boot` names, or one a release is known to have put there.
+//!    `boot` names, or one a release is known to have put there. Where that set cannot be had ready (a full disk, an
+//!    entry it was made with that no copy is left of) and the old build does not say it starts with the release's, that
+//!    build would not start: `refused: entries.made-not-ready`, and the rollback ends there, before its pin.
 //! 4. The mix is tried once: the old build is asked again on the scratch copy with it, and must leave out none of
 //!    the kinds put back.
 //! 5. The mix is written whole as `<world>/entries.back` (built beside it, renamed last). The rollback gives it the
@@ -46,10 +48,10 @@
 //! One line for each kind put back (`entries: <world>: put back <kind> <release's>..<earlier> (<from>)`), one for each
 //! held (`kept: entries.<name>: <world>: <kind>: <why>`), one for each such use of a kind that goes back all the same,
 //! since the old build does not read the release's entry of it (`unserved: entries.<name>: <world>: <kind>: ...`).
-//! Nothing here stops a rollback: whatever fails, or is late, is said (`entries: <world>: not put back: <why>`, or `only
+//! Nothing else here stops a rollback: whatever fails, or is late, is said (`entries: <world>: not put back: <why>`, or `only
 //! the entries the world was made with are put back: <why>`) and the entries stay as they are but for those. A change of who
-//! is told what is in a thing (`closed`) has a line of its own. Exits 0 (a mix is staged when `entries.back` is there), 3
-//! when nothing could be put back for a failure, 2 for its arguments.
+//! is told what is in a thing, or one of its state fields, has a line of its own. Exits 0 (a mix is staged when `entries.back` is there), 3
+//! when nothing could be put back for a failure, 4 for that refusal, 2 for its arguments.
 //!
 //! `worldd entries unread --dir <a folder with entries/>` prints `unread <kind>: <why>` for each entry this build
 //! leaves out of the kinds its acts read fields from, `entries-fit` for a world made from a template that would start with
@@ -67,14 +69,13 @@ use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
 use supervisor::deploy::{
-    ENTRIES_BACK, ENTRIES_BACK_WITHIN, ENTRIES_BEFORE, ENTRIES_FIT, ENTRIES_NEXT, UNREAD_END,
-    asked, kept_served, settle_entries,
+    ENTRIES_BACK, ENTRIES_BACK_WITHIN, ENTRIES_BEFORE, ENTRIES_FIT, ENTRIES_NEXT,
+    ENTRIES_NOT_READY, UNREAD_END, asked, kept_served, settle_entries,
 };
 use worldd::boot::{ENTRIES_MADE, LEFT};
 
 use super::{
-    Made, R, World, arg, copy_owned, exchange, io, name_of, obj, rev, sync_all, told_inside, unfit,
-    write_whole,
+    Made, R, World, arg, copy_owned, exchange, io, name_of, obj, rev, sync_all, told, unfit, write_whole,
 };
 use crate::held_entries::Things;
 use crate::serve;
@@ -164,7 +165,7 @@ struct Fork {
     known: Made,
     /// Each kind whose entry is not the one the world was made with, with that one.
     was: BTreeMap<String, Earlier>,
-    /// Of those, the ones no copy is left of: `entries.no-earlier: <kind>: <why>` each.
+    /// Why there is none of that kind of those, no copy being left: one each.
     gone: Vec<String>,
     /// Whether the old build starts with an entry a release put in place of one `boot` names.
     knows: bool,
@@ -184,8 +185,7 @@ impl Fork {
             let Some((text, entry)) = text.and_then(|t| json::parse(&t).ok().map(|e| (t, e)))
             else {
                 gone.push(format!(
-                    "entries.no-earlier: {kind}: no copy is left of the entry the world was made with, and a build \
-                     that knows no other will not start"
+                    "no copy is left of the entry {kind} the world was made with"
                 ));
                 continue;
             };
@@ -368,7 +368,6 @@ fn mix(
     // The entries a fork was made with, first: an old build that knows no other starts with no other.
     if let Some(f) = fork.filter(|f| !f.knows) {
         out.back = f.was.clone();
-        out.held.clone_from(&f.gone);
     }
     let counted = std::cell::OnceCell::new();
     // The entry of `kind` the old build was given, where it differs from the world's `now`: the world's own from before
@@ -621,10 +620,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         println!("entries: {world}: kept: no entries");
         return 0;
     }
-    // A swap that was killed is finished first; what an earlier stage left is no release's any more.
-    if let Err(why) = settle_entries(dir) {
-        return not(&why);
-    }
     let ask = |entries: Option<&Path>| {
         let time = until.saturating_duration_since(Instant::now());
         if time.is_zero() {
@@ -643,32 +638,60 @@ pub(super) fn run(args: &[String]) -> i32 {
             .and_then(|f| f.sync_all())
             .map_err(io(dir))
     };
-    let mut fork = match is_fork(dir).then(|| Fork::read(dir)).transpose() {
+    // Nothing stands ready for an old build that would not start with what the world has.
+    let refused = |why: &str| {
+        println!(
+            "refused: entries.made-not-ready: {world}: {why}; a release changed entries this world was made with, and \
+             the old build does not say it starts with those"
+        );
+        let _ = std::fs::remove_dir_all(&building);
+        ENTRIES_NOT_READY
+    };
+    let changed = |f: &Fork| !(f.was.is_empty() && f.gone.is_empty());
+    let ends = |why: &str, changed: bool| match changed && !ask(None).is_ok_and(|a| a.fits) {
+        true => refused(why),
+        false => not(why),
+    };
+    // A swap that was killed is finished first; what an earlier stage left is no release's any more.
+    let settled = settle_entries(dir);
+    let fork = is_fork(dir).then(|| Fork::read(dir)).transpose();
+    if let Err(why) = settled {
+        let same = fork.is_ok_and(|f| f.is_none_or(|f| !changed(&f)));
+        return ends(&why, !same);
+    }
+    let mut fork = match fork {
         Ok(f) => f,
-        Err(why) => return not(&why),
+        Err(why) => return ends(&why, true),
     };
     // Before the old build is asked anything: what a fork cannot do without if that build knows no entry of it but
     // those it was made with. It may take all the time there is and say nothing.
-    let mut ready = false;
-    if let Some(f) = fork.as_ref().filter(|f| !f.was.is_empty()) {
+    let (mut ready, mut short) = (false, None);
+    if let Some(f) = fork.as_ref().filter(|&f| changed(f)) {
         if let Err(why) = f.keep_left(dir) {
             println!(
                 "entries: {world}: the release's entries were not kept beside those it was made with ({why}): its next \
                  move may find state it does not know, and hold a kind for it"
             );
         }
-        if let Err(why) = build(dir, &f.was).and_then(|b| in_place(&b)) {
-            return not(&why);
+        let set = match f.gone.first() {
+            Some(why) => Err(why.clone()),
+            None => build(dir, &f.was).and_then(|b| in_place(&b)),
+        };
+        short = set.err();
+        ready = short.is_none();
+        if ready {
+            println!(
+                "entries: {world}: ready for an old build that takes no other: {} entries as the world was made with them",
+                f.was.len()
+            );
         }
-        ready = true;
-        println!(
-            "entries: {world}: ready for an old build that takes no other: {} entries as the world was made with them",
-            f.was.len()
-        );
     }
     let mut said = ask(None);
     if let Some(f) = &mut fork {
         f.knows = said.as_ref().is_ok_and(|a| a.fits);
+        if let Some(why) = short.filter(|_| !f.knows) {
+            return refused(&why);
+        }
         if ready && f.knows {
             println!(
                 "entries: {world}: the old build starts with the entries a release put there: they stay, but for what \
@@ -695,10 +718,8 @@ pub(super) fn run(args: &[String]) -> i32 {
             rev(&e.entry),
             e.from
         );
-        if let Some(said) = told_inside(&e.now, &e.entry) {
-            println!(
-                "entries: {world}: who is told what is in {kind}, of the past as well: {said}"
-            );
+        for said in told(kind, &e.now, &e.entry) {
+            println!("entries: {world}: {said}");
         }
     };
     if ready {
