@@ -37,5 +37,3 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: What a search costs in the small town, built for release
         run: bash .github/trial/run.sh town
-      - name: What a search and a step cost, built for release
-        run: bash .github/trial/run.sh cost

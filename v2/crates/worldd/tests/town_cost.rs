@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use replica::effects::Header;
+use replica::effects::{Header, schema_hash};
 use replica::encode::{Value, encode};
 use replica::ids::{Hash, Purpose};
-use replica::world_model::schema_hash;
 use sim::courses::driven::{Found, Ground, Make, Pose, Seek};
 use sim::ground::scene::Solid;
-use sim::walk::town::{Doors, Town};
+use sim::links::Doors;
+use sim::walk::town::Town;
 
 const M: i64 = 1_000_000;
 
