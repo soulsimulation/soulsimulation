@@ -2265,9 +2265,14 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
         detail: "on needs an anchor".into(),
     })?;
     let anchor = by.map_or(named, |(b, _)| b.on);
-    if let Some((Beside { on, top: None }, _)) = by {
-        let (named, on) = (show(named), show(*on));
-        let detail = format!("{named} stands in {on}, and there is no top beside it there");
+    // What the thing named stands on was not named by the asker: it is said only where the asker can see it.
+    let under = match (w.unseen)(anchor) {
+        true => "what it stands on".to_owned(),
+        false => show(anchor),
+    };
+    if let Some((Beside { top: None, .. }, _)) = by {
+        let named = show(named);
+        let detail = format!("{named} stands in {under}, and there is no top beside it there");
         return refuse(NO_ROOM, detail);
     }
     let t = tops_now(w, anchor, thing)?;
@@ -2436,7 +2441,10 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
             if by.is_some() && far.as_ref().is_some_and(|f| ring > f.chosen.ring + NEARER) {
                 break;
             }
-            let off = [from[0].saturating_add(off[0]), from[1].saturating_add(off[1])];
+            let off = [
+                from[0].saturating_add(off[0]),
+                from[1].saturating_add(off[1]),
+            ];
             let Some((p, (lo, hi))) = at(clear, h, off)? else {
                 continue;
             };
@@ -2469,7 +2477,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<(&Beside, Vec3)>) -> R
     refuse(
         NO_ROOM,
         match by {
-            Some(_) => format!("no room beside {} on {}", show(named), show(anchor)),
+            Some(_) => format!("no room beside {} on {under}", show(named)),
             None => format!("nothing on {} has room for it", show(anchor)),
         },
     )
@@ -2741,8 +2749,10 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
                 anchor: under.or(a.anchor),
                 ..a.clone()
             };
-            let from = a.reach.map_or_else(|| root_of(tree, a.body).map(|x| x.pos), |r| Ok(r.from))?;
-            let top = under.filter(|id| takes_it(w, a, *id, &what, from));
+            let from = a
+                .reach
+                .map_or_else(|| root_of(tree, a.body).map(|x| x.pos), |r| Ok(r.from))?;
+            let top = under.filter(|id| !(w.unseen)(*id) && takes_it(w, a, *id, &what, from));
             let top = top.or_else(|| elsewhere(w, &there, &what)).map(show);
             let here = Ask {
                 word: Word::Here,

@@ -1,10 +1,13 @@
 //! #10338: what is put down beside a thing that stands on a table goes on that table, clear of what is there, or is
 //! refused with what to do instead; it never goes down on the floor unsaid. On N2's small built world.
-use super::sized::{apart, lying, on, puts, spot, world};
+use super::sized::{apart, lying, puts, spot, world};
 use super::*;
 
 /// Two boards 600 by 400 mm, at 500 and 1000 mm: a shelf's.
-const BOARDS: [[u64; 7]; 2] = [[0, 0, 300, 200, 0, 480, 500], [0, 0, 300, 200, 0, 980, 1000]];
+const BOARDS: [[u64; 7]; 2] = [
+    [0, 0, 300, 200, 0, 480, 500],
+    [0, 0, 300, 200, 0, 980, 1000],
+];
 
 /// A `name` standing at `at` in `top`'s frame, on `top`.
 fn standing_on(e: &mut Eden, name: &str, top: Id, at: Vec3) -> Id {
@@ -28,8 +31,19 @@ fn beside_a_mug_on_a_table_is_on_the_table() {
     for word in [Word::NextTo, Word::Against, Word::InFrontOf, Word::Behind] {
         let mut e = world();
         let (holder, table) = tiered(&mut e, spot(), &[LOW_TOP], 760);
-        let (first, at) = puts(&mut e, holder, "mug", Word::On, Some(table)).unwrap();
-        let mut mugs = vec![at];
+        // A mug, or for the words that need a front a box as large.
+        let on_top = Vec3::new(0, 760_000, 0);
+        let first = match word {
+            Word::NextTo | Word::Against => standing_on(&mut e, "mug", table, on_top),
+            _ => {
+                let solid = [0, 0, 65, 45, 0, 0, 100].map(Value::Uint).to_vec();
+                let solids = Value::Array(vec![Value::Array(solid)]);
+                let fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, solids)]);
+                let kind = e.names[4].clone();
+                e.create_with(kind, table, on_top, table, fields)
+            }
+        };
+        let mut mugs = vec![e.pos(first)];
         for _ in 0..4 {
             mugs.push(beside(&mut e, holder, word, first));
         }
@@ -75,6 +89,7 @@ fn beside_on_a_shelf_is_on_the_same_board_and_a_full_board_refuses() {
     let mut e = world();
     let (holder, shelf) = tiered(&mut e, spot(), &BOARDS, 1000);
     let first = standing_on(&mut e, "mug", shelf, Vec3::new(0, 500_000, 0));
+    let other = e.on_ground(spot().plus(Vec3::new(0, 0, 900_000)).unwrap());
     let mut mugs = 0;
     let full = loop {
         match puts(&mut e, holder, "mug", Word::NextTo, Some(first)) {
@@ -93,6 +108,13 @@ fn beside_on_a_shelf_is_on_the_same_board_and_a_full_board_refuses() {
         show(shelf)
     );
     assert_eq!(full.detail, says);
+    // A shelf its Soul cannot see is not named, as the next step or otherwise.
+    e.unseen.insert(shelf);
+    let r = puts(&mut e, other, "mug", Word::NextTo, Some(first)).expect_err("full");
+    let start = format!("no room beside {} on what it stands on; next: ", show(first));
+    assert!(r.detail.starts_with(&start), "{}", r.detail);
+    assert!(!r.detail.contains(&show(shelf)), "{}", r.detail);
+    e.unseen.clear();
     // It is still in the hand, and the step named is taken.
     let t = &e.town.tree;
     let held: Vec<Id> = t
@@ -118,6 +140,10 @@ fn beside_a_mug_in_a_place_of_the_table() {
         let mut e = world();
         let rows = [[0, 0, 600, 900, 0, 0, top]];
         let (holder, table) = tiered(&mut e, spot(), &rows, 760);
+        // The table's place takes a thing.
+        let kind = e.names[3].as_str().to_owned();
+        let slots = &mut e.town.doors.rules.kinds.get_mut(&kind).unwrap().slots;
+        slots.entry(1).or_default().insert("thing".to_owned());
         let at = e.pos(table);
         let mug = lying(&mut e, "mug", Vec3::new(at.x, 0, at.z - 2_000_000));
         let (hd, id) = (e.header(), e.mint.mint().unwrap());

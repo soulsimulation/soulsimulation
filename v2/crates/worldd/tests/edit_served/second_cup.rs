@@ -81,7 +81,7 @@ async fn a_cup_put_next_to_one_on_a_table_stands_on_the_table() {
     ] {
         r.done(0, "eden:take", cup, &[]);
         r.walk(0, -30, 28);
-        r.set(0, cup, word, by);
+        r.set_by(0, cup, word, by);
         assert_eq!(r.at(cup).y, 750_000, "{cup} {word} {by}: on the desk");
     }
     let [x, z] = apart(&r, "one", "two");
@@ -89,8 +89,48 @@ async fn a_cup_put_next_to_one_on_a_table_stands_on_the_table() {
     // Beside one on the ground: on the ground.
     r.done(0, "eden:take", "four", &[]);
     r.walk(0, -27, 28);
-    r.set(0, "four", "next_to", "loose");
+    r.set_by(0, "four", "next_to", "loose");
     assert!(r.at("four").y.abs() < 100_000, "{:?}", r.at("four"));
+}
+
+/// The shipped sawhorse has three places on its top: the first at one end, the second in the middle. What is put next to
+/// a mug lying loose in the middle, and next to one put in the first place, stands on the same top, clear of all there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cup_put_next_to_one_in_a_place_or_loose_in_one_stands_on_the_same_top() {
+    let sawhorse = shipped("furniture/sawhorse.json");
+    let kinds = [("sawhorse", sawhorse.as_str())];
+    let things = [
+        ("sawhorse", "eden:sawhorse", At::Ground(-30, 27)),
+        ("loose", "eden:coffee_mug", At::Ground(-29, 31)),
+        ("placed", "eden:coffee_mug", At::Ground(-31, 31)),
+        ("one", "eden:coffee_mug", At::Ground(-31, 30)),
+        ("two", "eden:coffee_mug", At::Ground(-29, 30)),
+        ("last", "eden:coffee_mug", At::Ground(-28, 30)),
+    ];
+    let mut r = room_of("next-to-placed", &kinds, &things).await;
+    r.done(0, "eden:take", "loose", &[]);
+    r.done(0, "eden:walk", "sawhorse", &[]);
+    r.set_on(0, "loose", "sawhorse");
+    r.walk(0, -30, 30);
+    r.done(0, "eden:take", "placed", &[]);
+    r.done(0, "eden:put_on", "sawhorse", &[]);
+    assert_eq!(r.at("placed").x, -625_000, "in the first place");
+    for (cup, by) in [("one", "loose"), ("two", "placed")] {
+        r.walk(0, -30, 30);
+        r.done(0, "eden:take", cup, &[]);
+        r.done(0, "eden:walk", "sawhorse", &[]);
+        r.set_by(0, cup, "next_to", by);
+        assert_eq!(r.places()[cup].0, Some(r.made["sawhorse"]), "{cup}");
+        assert_eq!(r.at(cup).y, r.at("loose").y, "{cup} next to {by}");
+    }
+    let mugs = ["loose", "placed", "one", "two"];
+    for (n, a) in mugs.iter().enumerate() {
+        for b in &mugs[n + 1..] {
+            let [x, z] = apart(&r, a, b);
+            assert!(x >= 90 || z >= 90, "{a} in {b}: ({x}, {z}) mm");
+        }
+    }
+    // LAST PLACE
 }
 
 #[tokio::test(flavor = "multi_thread")]
