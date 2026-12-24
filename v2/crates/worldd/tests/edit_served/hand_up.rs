@@ -853,8 +853,9 @@ fn i9142_a_restart_with_a_beam_going_in_above_three_metres() {
 /// is free.
 #[test]
 fn i9142_a_way_back_that_stays_blocked_ends() {
-    // The third under the beam's way, 0.7 m from the next frame's ladder: nearer to it nobody is let stand.
-    let above = [(4, (-572, -980)), (2, (-572, -1_560)), (3, (-572, -2_280))];
+    // The third under the beam's way, between the two who take it: a body's room from each, and all of them clear of
+    // the next frame's ladder.
+    let above = [(2, (-572, -1_300)), (4, (-572, -1_800)), (3, (-572, -2_300))];
     let (mut k, crew, beam, put) = beam_below_by("9142-up-blocked", (UPPER, -1), &above);
     k.join_apart(crew, 2);
     let before = super::deck::node_samples(&k.w, crew).len();
