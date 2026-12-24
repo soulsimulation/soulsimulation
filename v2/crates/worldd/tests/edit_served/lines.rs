@@ -1529,3 +1529,41 @@ fn i10182_an_undo_brings_it_back_where_it_was_put_down() {
     goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
     l.at("stop_2");
 }
+
+/// TRIAL, never merged: what a creator's undo and redo say of a bus that has gone on since. It only prints.
+#[test]
+fn i10182_trial_an_undo_after_it_went_on() {
+    let l = seeded("line-undo-later", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let to = |id: Id, [dx, dz]: [i64; 2]| {
+        let (_, _, p) = where_is(&l.w, id);
+        let (copy, _) = served_copy(&l.w);
+        let t = copy.tree();
+        let is = t.node(t.handle(id).unwrap()).unwrap().place().unwrap().clone();
+        let at = Spot { slot: None, position: v3(p.x + dx, p.y, p.z + dz), orientation: is.orientation, support: is.support };
+        Op::Move { node: Ref::Node(id), at }
+    };
+    let ask = |what: &str, seq: u64, asked: &Asked| {
+        let got = member_bay::asks_from(&l.w, &l.socket, l.author, seq, asked);
+        println!("#10182 TRIAL {what}: kind {} {} {}", got.kind, got.reason, got.detail);
+        got.kind
+    };
+    let edit = |what: &str, seq: u64, op: Op| {
+        let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, &[op], true);
+        println!("#10182 TRIAL {what}: kind {} {} {}", got.kind, got.reason, got.detail);
+        got.kind
+    };
+    edit("the box moved 2 m", 1, to(l.ids["box"], [2 * M, 0]));
+    l.at("stop_1");
+    edit("the bus moved 10 cm at its stop", 30, to(l.bus, [0, 100_000]));
+    l.at("stop_2");
+    l.at("stop_3");
+    ask("undo of the bus's move, two stops later", 60, &Asked::Undo);
+    ask("undo once more", 90, &Asked::Undo);
+    let node = Ref::Node(l.bus);
+    edit("the bus removed", 120, Op::Remove { node });
+    ask("undo of the removal", 150, &Asked::Undo);
+    l.at("stop_4");
+    l.at("stop_1");
+    ask("redo of the removal, two stops later", 180, &Asked::Redo);
+}
