@@ -8175,8 +8175,22 @@ impl Clock {
         }
     }
 
-    /// [`Clock::write_own`], the refusal handed back.
-    fn try_own(&mut self, effects: Vec<Effect>) -> R<()> {
+    /// Raises the time of each of `effects`, about to be written, to the latest this tick's entries already have, and to
+    /// the one before it: the world's time in the log never runs back (#5730, #10251). A reader of a minute of the past
+    /// refuses the whole minute for one entry that does.
+    fn never_back(&self, effects: &mut [Effect]) {
+        let written = self.effects.iter().map(|e| e.envelope.at);
+        let mut floor = written.max().unwrap_or(Micros::MIN);
+        for e in effects {
+            e.envelope.at = e.envelope.at.max(floor);
+            floor = e.envelope.at;
+        }
+    }
+
+    /// [`Clock::write_own`], the refusal handed back. A seat move, or the ladder's record, has the time of the bodies'
+    /// step it began in, a tick before what the tick's acts already wrote (#10251): [`Clock::never_back`].
+    fn try_own(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        self.never_back(&mut effects);
         let first = self.replica.version();
         let effects: Vec<Value> = effects
             .into_iter()
@@ -9812,16 +9826,7 @@ impl Clock {
         // late wake), but that can be before what this tick already wrote (a place's hand-off of the body at `now`,
         // then the form's link stamped a tick earlier). There the effect happens at its commit, as a delayed part's
         // does (`crews_parts`): never before an entry the log already holds, so its world time never runs backward.
-        let mut floor = self
-            .effects
-            .iter()
-            .map(|e| e.envelope.at)
-            .max()
-            .unwrap_or(Micros::MIN);
-        for e in &mut effects {
-            e.envelope.at = e.envelope.at.max(floor);
-            floor = e.envelope.at;
-        }
+        self.never_back(&mut effects);
         if !effects.is_empty() && self.commit_free(effects.clone()).is_err() {
             let mut groups: Vec<(Option<Id>, Vec<Effect>)> = Vec::new();
             for e in effects {

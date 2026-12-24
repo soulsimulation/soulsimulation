@@ -2164,6 +2164,8 @@ mod seat_out_of_reach;
 mod seated_hearing;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
+#[path = "acts/spoken_as_one_rises.rs"]
+mod spoken_as_one_rises;
 #[path = "acts/sloped_ground.rs"]
 mod sloped_ground;
 #[path = "acts/timer_world_form.rs"]
