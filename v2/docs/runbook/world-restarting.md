@@ -137,7 +137,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
   recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
-  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
+  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. One begun by a start
+  that kept other things from view than this start does is (`hides` in the record). A build from before
   this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
   the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
   ordinary chain.

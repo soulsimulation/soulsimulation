@@ -23,6 +23,11 @@ fn served(dir: &Path) -> Option<String> {
     Some(text.trim().to_owned())
 }
 
+/// Whether the world served a set of entries before.
+pub fn had(dir: &Path) -> bool {
+    served(dir).is_some()
+}
+
 /// Before the start reads the entries: puts back a set that is certainly the one the world last served. The digest of
 /// the entries the start then reads, for [`keep`].
 pub fn put_back(dir: &Path) -> Option<String> {
