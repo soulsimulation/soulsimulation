@@ -378,12 +378,12 @@ export async function openLauncher(cfg = {}) {
     let timer; const late = new Promise((ok) => { timer = setTimeout(ok, waitMs, null); });
     const got = await Promise.race([thingsReader.list(world, thingsAsker(req)).catch(() => null), late]);
     clearTimeout(timer);
-    return thingsLines(world.url, got?.things ?? null);
+    return got ? got.lines ??= thingsLines(world.url, got.things) : thingsLines(world.url);   // the lines are made once for each read
   }
   async function worldThingsRoute(req, res, slug, rest) {
     const file = rest === '/things.json' ? null : /^\/things\/([^/]{1,200})\.glb$/.exec(rest)?.[1];
     if (file === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
-    const w = registry.get(slug) ?? routeOnlyWorld(slug), world = thingsWorld(w);
+    const w = await worldAt(slug), world = thingsWorld(w);
     if (!world) return false;
     if (isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return true; }
     const { url } = world, open = { 'access-control-allow-origin': '*' }, who = thingsAsker(req);   // any page may load them, as any viewer may
@@ -964,9 +964,10 @@ export async function openLauncher(cfg = {}) {
   // D2 (0.134): a world with no old twin, one the routes file routes to the new engine and no binding binds (cutover.mjs
   // withRouteOnly). It has no registry row and no old process: the launcher serves its page (routeOnlyPage) and lists it.
   // Its name, template and unlisted flag come from the directory's world list (`GET /v1/worlds`, asked at most every
-  // 10 s); while the directory has not answered, its slug names it. The list asked without a sign-in leaves an unlisted
-  // world out (directoryd list_for): once the directory has answered, a world it leaves out is not listed here either,
-  // under the name it last gave (26 Nov: such a world was listed again, under its slug).
+  // 10 s); while the directory has not answered, its slug names it, and it is on no list (listing.mjs), though its own
+  // address answers. The list asked without a sign-in leaves an unlisted world out (directoryd list_for): once the
+  // directory has answered, a world it leaves out is not listed here either, under the name it last gave (26 Nov: such
+  // a world was listed again, under its slug).
   const directory = { at: 0, rows: new Map(), asking: null, answered: false };
   function directoryWorlds() {
     if (Date.now() - directory.at > 10_000 && !directory.asking) {
@@ -1010,8 +1011,12 @@ export async function openLauncher(cfg = {}) {
     const row = directory.rows.get(slug), made = Number(row?.made);
     return { slug, worldId: routeOnlyId(slug), routeOnly: true, name: typeof row?.label === 'string' && row.label.trim() ? row.label.trim() : slug,
       template: typeof row?.template === 'string' ? row.template : null, createdAt: Number.isFinite(made) && made > 0 ? (made < 1e12 ? made * 1000 : made) : 0,
-      ...(typeof row?.unlisted === 'boolean' ? { unlisted: row.unlisted } : !row && directory.answered ? { unlisted: true } : {}), god: typeof row?.creator === 'string' };   // unsaid: listing.mjs's rule
+      ...(typeof row?.unlisted === 'boolean' ? { unlisted: row.unlisted } : row ? {} : directory.answered ? { unlisted: true } : { listingUnknown: true }), god: typeof row?.creator === 'string' };   // unsaid: listing.mjs's rule
   }
+  /** Waits for the directory's first answer, as the world list does: until then it is not known which worlds are listed. */
+  async function listingKnown() { let any = false; try { any = !!cutover?.routeOnly().length; } catch { /* no routes read yet */ } if (any && !directory.at) await directoryWorlds(); }
+  /** The world at `slug`, once its listing is known. */
+  const worldAt = async (slug) => { if (!registry.get(slug)) await listingKnown(); return registry.get(slug) ?? routeOnlyWorld(slug); };
   const routeOnlyWorlds = () => (cutover?.routeOnly() ?? []).map(routeOnlyWorld).filter(Boolean);
   /** Whether a world is served without an old process: a world with no old twin, or (D2b, 0.134) a moved world, one its
    *  binding routes to the new engine, whose old process is never started (the pool's `refuse`). Its page is the
@@ -1550,7 +1555,7 @@ export async function openLauncher(cfg = {}) {
    *  (#10497). While the routes cannot be read, the registry's own. */
   const toldWorlds = () => { let routed = []; try { routed = routeOnlyWorlds(); } catch { /* the page of each says so itself */ } return publicWorlds([...registry.worlds, ...routed].filter((w) => !closing.has(w.slug))); };
   /** #897: the site's docs index (the build's llms.txt plus every listed world's reader, from the registry per request); null when the web app is not built. */
-  function siteIndex() { let idx; try { idx = readFileSync(join(webDir, 'llms.txt'), 'utf8'); } catch { return null; }
+  async function siteIndex() { await listingKnown(); let idx; try { idx = readFileSync(join(webDir, 'llms.txt'), 'utf8'); } catch { return null; }
     return siteLlmsTxt(idx, { origin: publicOrigin, base: B, worlds: toldWorlds().map((w) => ({ ...w, description: templateDescription(w.template) })) }); }
   /** #6198: the chat-app connector (soul's src/mcp/server.mjs) answers the site's MCP card and every world's /mcp; the
    *  front door routes them to it (v2/tools/ops/proxy). One that reaches this server anyway is not found here, and never
@@ -2286,7 +2291,7 @@ export async function openLauncher(cfg = {}) {
         // #8156: a world's llms.txt is a short page about the world from the facts the world list gives (worldLlmsTxt),
         // answered here for any world the launcher knows; it links the pairing script (instructions.md), never is it
         if (plain === `/w/${world}/llms.txt` && (req.method === 'GET' || req.method === 'HEAD')) {
-          const w = registry.get(world) ?? routeOnlyWorld(world);
+          const w = await worldAt(world);
           if (w && isUnlisted(w)) { json(res, 404, { ok: false, code: 'world.unlisted' }); return; }
           if (w) {
             if (oldCold(w)) await directoryWorlds();   // its Soul count is the directory's (at most every 10 s)
@@ -2312,17 +2317,17 @@ export async function openLauncher(cfg = {}) {
         // #894: what crawlers are told (crawl.mjs); answered here, no world is woken. The sitemap is read from the registry
         // per request, so a world listed or unlisted appears or drops out at once.
         if (path === '/robots.txt') { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600' }).end(req.method === 'HEAD' ? undefined : robotsTxt({ origin: publicOrigin, base: B })); return; }
-        if (path === '/sitemap.xml') { res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : sitemapXml({ origin: publicOrigin, base: B, pages: docsPages(), worlds: toldWorlds() })); return; }
+        if (path === '/sitemap.xml') { await listingKnown(); res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : sitemapXml({ origin: publicOrigin, base: B, pages: docsPages(), worlds: toldWorlds() })); return; }
         // The home page is an app: a reader that prefers Markdown (wantsMarkdown) gets the docs index, the same text as /llms.txt;
         // either answer names it in a Link header, for a reader that got the page.
-        if (path === '/') { res.setHeader('vary', 'Accept'); res.setHeader('link', `<${publicOrigin}${B}/llms.txt>; rel="alternate"; type="text/markdown"`); const idx = wantsMarkdown(req.headers.accept) ? siteIndex() : null;
+        if (path === '/') { res.setHeader('vary', 'Accept'); res.setHeader('link', `<${publicOrigin}${B}/llms.txt>; rel="alternate"; type="text/markdown"`); const idx = wantsMarkdown(req.headers.accept) ? await siteIndex() : null;
           if (idx !== null) { res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : idx); return; } }
         if (path === '/' || path === '/index.html') { if (serveFile(res, join(webDir, 'index.html'), 'no-cache')) return; res.writeHead(500, { 'content-type': 'text/plain' }).end('The web app is not built: pnpm --filter @souls/web build'); return; }
         // #896: the docs, llms.txt and the changelog's Markdown twin, all built into the web build (apps/web/src/docs-site.ts).
         // A page answers as HTML, or as its Markdown twin at <path>.md or for `Accept: text/markdown`.
         if (path === '/llms-full.txt' && serveFile(res, join(webDir, 'llms-full.txt'), 'no-cache', req)) return;
         // #897: the root llms.txt is the build's docs index plus every listed world's reader (registry, per request)
-        if (path === '/llms.txt') { const idx = siteIndex();
+        if (path === '/llms.txt') { const idx = await siteIndex();
           if (idx !== null) { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : idx); return; } }
         if (path === '/.well-known/mcp/server.json') { mcpNotHere(req, res); return; }
         const doc = docFile(path, req.headers.accept), negotiated = /^\/docs(?:\.md$|\/|$)|^\/changelog(?:\/|\.md|\/\d{4}-\d{2}(?:\.md)?)?$/.test(path);

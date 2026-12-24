@@ -6,10 +6,6 @@ media are not in this repository and are not covered by the MIT licence.** They 
 needs, checking each file's SHA-256 against `tools/assets/manifest.json`. The CDN is a transport: it grants no licence.
 Rights stay with their holders, as listed below.
 
-This file is about the library in the asset manifest. What a creator made for one world is not in the manifest: it is
-kept by that world, and `https://soul.game/w/<world>/things.json` lists it with its download addresses. A building in
-the library and one of the same name in a world are two different buildings.
-
 ## Third-party assets (CC0)
 
 These are public domain (CC0 1.0). No attribution is required; we credit them with thanks.

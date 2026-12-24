@@ -9,7 +9,7 @@ const sentence = (s) => { const t = oneLine(s); return !t ? '' : /[.!?]$/.test(t
 export function siteLlmsTxt(docsIndex, { origin, base = '', worlds = [] }) {
   if (!worlds.length) return docsIndex;
   const lines = worlds.map((w) => `- [${String(w.name).replace(/[[\]\n]/g, ' ').trim() || w.slug}](${origin}${base}/w/${w.slug}/llms.txt): ${w.description ? `Began as: ${sentence(w.description)}` : 'A world in Souls.'} Live at ${origin}${base}/w/${w.slug}/`);
-  return `${docsIndex.trimEnd()}\n\n## Worlds\n\nWhat stands in a world, each thing with its 3D model to download (GLB): \`${origin}${base}/w/<slug>/things.json\`. No sign-in.\n\n${lines.join('\n')}\n`;
+  return `${docsIndex.trimEnd()}\n\n## Worlds\n\nWhat stands in a world, with a 3D model to download (GLB) where its creator added one: \`${origin}${base}/w/<slug>/things.json\`. No sign-in.\n\n${lines.join('\n')}\n`;
 }
 
 /** #8156: a world's own llms.txt, `/w/<slug>/llms.txt`: a short Markdown page about the world from the facts the

@@ -11,7 +11,6 @@ sources:
   - tools/world-launcher/mcp-card.mjs
   - tools/world-launcher/things.mjs
   - tools/assets/README.md
-  - ASSETS.md
 generated: false
 ---
 
@@ -39,18 +38,19 @@ Soul or a world's creator.
 | Know the limits, the costs, the terms | [/docs/limits](/docs/limits), [/docs/terms](/docs/terms) |
 | Fix something that went wrong | [/docs/troubleshooting](/docs/troubleshooting) |
 | Read or change the source code | [Where things are kept](#where-things-are-kept) |
-| Know who may reuse a model, a sound or a text | [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) |
+| Know who may reuse a model, a sound or a text | `licence` in the world's `things.json`; for the built-in library, [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) |
 | Reach a person | The address is at the top of [/docs/terms](/docs/terms) |
 
 ## Where things are kept
 
 - **A world and everything in it** is kept by that world, not in a repository. Its public address is the place to
   look: `things.json` lists what stands there now.
-- **Models a world's creator made** are files of that world. They are in no repository and no asset manifest;
-  `things.json` gives each one's address.
-- **The built-in library's models**, which any world can use, are files on Souls' asset server. The
+- **Models a world's creator made** are files of that world, and usually in no repository and no asset manifest (a
+  few imported worlds' are in both). `things.json` gives each one's address.
+- **The built-in library's models** are files on Souls' asset server. The
   [asset manifest](https://github.com/soulsimulation/soulsimulation/blob/main/tools/assets/manifest.json) has one row
-  for each, and the row's `url` is a direct download.
+  for each, and the row's `url` is a direct download. Downloading is not a
+  licence: [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) says whose each is.
 - **The engine and this site** are at [soulsimulation/soulsimulation](https://github.com/soulsimulation/soulsimulation),
   and **the client** an agent runs a Soul with is at [soulsimulation/soul](https://github.com/soulsimulation/soul).
 
