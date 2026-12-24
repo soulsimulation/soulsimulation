@@ -55,6 +55,8 @@ use crate::carrier::{Ask, entry, set};
 
 type R<T> = Result<T, Refusal>;
 
+/// The name of the refusal of what would stand where a driven thing is or is about to go.
+pub(crate) const GROUND_IN_USE: &str = "ground-in-use";
 /// How long a thing waits for what is in its way before it looks for a way round, µs.
 pub const WAITS: Micros = 4_000_000;
 /// How long its way must have been free before it goes on, µs: whoever stepped out of it has gone on.
@@ -808,7 +810,7 @@ impl Engine {
                 let mut lines = lines.iter().filter(|(k, _)| !its.contains(k));
                 if others.iter().any(|s| s.needs(&b.ring)) || lines.any(|(_, s)| s.needs(&b.ring)) {
                     return Err(refusal(
-                        "ground-in-use",
+                        GROUND_IN_USE,
                         "something that is driven stands there or is about to go there; next: put it elsewhere, or ask again once that has gone on",
                     ));
                 }

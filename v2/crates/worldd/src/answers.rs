@@ -3072,12 +3072,18 @@ fn prepared_again(name: &str) -> bool {
 
 /// Whether a crew's landing refused `refused` at its commit, past any retries, is set down on the clock with no body
 /// judged (`Engine::landing_unmapped`: no ground, no checker). Never for bodies in its way (it waits for them, #7128),
-/// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries: its
-/// carriers keep holding the load at its last sample and it is prepared again, so nothing lands unjudged.
+/// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries, nor for
+/// what is on no map ([`held_off`]): its carriers keep holding the load at its last sample and it is prepared again, so
+/// nothing lands unjudged.
 fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
-    refused.unsafe_bodies.is_empty()
-        && !prepared_again(refused.name)
-        && refused.name != "carry.lowering-occupied"
+    refused.unsafe_bodies.is_empty() && !prepared_again(refused.name) && !held_off(refused.name)
+}
+
+/// Whether a crew's landing refused `name` at its commit found its place in use by what is on no map: another crew's
+/// lowering (#9351), or a thing that is driven (#4932). Its carriers keep holding, and the clock lands it once that has
+/// gone on ([`Engine::direct_landing_clear`]).
+fn held_off(name: &str) -> bool {
+    matches!(name, "carry.lowering-occupied" | engine::driven::GROUND_IN_USE)
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -5972,13 +5978,12 @@ impl Clock {
             if let Some(id) = r.answer_intent() {
                 self.begins.remove(&id);
             }
-            // Another crew's occupied lowering can change between
-            // preparation and commit. Keep the request pending while
-            // the clock checks the last step and reports the hold.
+            // Another crew's occupied lowering, or what a driven thing
+            // needs, can change between preparation and commit. Keep the
+            // request pending while the clock checks the last step and
+            // reports the hold.
             if r.step == crate::assembly::Step::GenericLanding
-                && done
-                    .as_ref()
-                    .is_err_and(|e| e.name == "carry.lowering-occupied")
+                && done.as_ref().is_err_and(|e| held_off(e.name))
                 && let Some(e) = self.engine.as_mut()
             {
                 e.resume_landing(&r);
@@ -20981,7 +20986,12 @@ mod commit_verdict_tests {
             !set_down_on_the_clock(&unchecked),
             "an unchecked class: held"
         );
-        for name in ["edit.stale", "edit.body-stale"] {
+        for name in [
+            "edit.stale",
+            "edit.body-stale",
+            "carry.lowering-occupied",
+            engine::driven::GROUND_IN_USE,
+        ] {
             assert!(!set_down_on_the_clock(&refused(name)), "{name}: held");
         }
         let mut in_the_way = refused("edit.would-bury");

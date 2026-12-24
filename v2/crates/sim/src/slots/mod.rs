@@ -1714,6 +1714,45 @@ impl Slots {
         Some(table.pose(table.phase(now).ok()?.0).0)
     }
 
+    /// The things that take their riders along over the ground, for [`Slots::near_on_the_way`]: each sort is named here
+    /// and nowhere else.
+    fn on_the_way(&self) -> impl Iterator<Item = Id> + '_ {
+        self.driven.iter().copied()
+    }
+
+    /// #4932: whoever sits in a thing on its way is among the near ([`Controller::mark_held`]) where that thing is at
+    /// `now`, not where it was put last: heard and met there, and in nobody's way where it set off. `home` is where the
+    /// world has each thing put, which its places are given by.
+    pub fn near_on_the_way(
+        &self,
+        c: &mut Controller,
+        home: &dyn Fn(Id) -> Option<Vec3>,
+        now: Micros,
+    ) {
+        for thing in self.on_the_way() {
+            let Some(((table, _), home)) = self.moving.get(&thing).zip(home(thing)) else {
+                continue;
+            };
+            let Ok((phase, _)) = table.phase(now) else {
+                continue;
+            };
+            let (is, heading) = table.pose(phase);
+            for (key, h) in self.held_on(thing) {
+                let Some(at) = self.places.get(&seat_of(*key)) else {
+                    continue;
+                };
+                // The place in its thing's own axes, turned as the thing is now.
+                let (from, k) = (Vec3::new(at.point.x - home.x, 0, at.point.z - home.z), key.2);
+                let faces = heading.map_or(Ok(at.facing), Quat::from_yaw_mdeg);
+                let own = at.facing.unrotate(from);
+                let own = own.map(|o| Vec3::new(o.x + at.spot(k).x, 0, o.z + at.spot(k).z));
+                if let Ok(o) = own.and_then(|o| faces?.rotate(o)) {
+                    c.mark_held(h.body, at.floor, [is.x + o.x, is.z + o.z]);
+                }
+            }
+        }
+    }
+
     /// The body that has the place `slot` of `thing`, and whether it is settled there: not on its way into it or out of
     /// it.
     pub fn in_place(&self, thing: Id, slot: u64) -> Option<(Id, bool)> {
