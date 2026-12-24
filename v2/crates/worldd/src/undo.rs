@@ -4,8 +4,7 @@
 //! thread then does here what it does for an edit: it confirms the asker is the world's creator, judges the would-be
 //! part by G2's safety rule on its town (BUILDSAFE: an undo that would bury a Soul, cut it off or change what it uses
 //! is refused by name, never repaired), and prepares the walkers' maps from the same part, and the places of what it
-//! brings back, takes away or moves (#10360). What would stand through another thing is put beside it first ([`aside`]).
-//! At the next tick the clock writes the undo through the history, whose rule
+//! brings back, takes away or moves (#10360). At the next tick the clock writes the undo through the history, whose rule
 //! finds the same effects and judges the bodies as they stand.
 
 use crate::buildsafe::{self, PreparedMaps, TownCopy};
@@ -21,7 +20,6 @@ use replica::rules::json::Value as Json;
 use replica::world_model::Kind;
 use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Who};
-use sim::edit::undo::{Asides, Preview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -37,8 +35,6 @@ pub struct Checked {
     pub maps: Option<PreparedMaps>,
     /// The places of the things it changes, filed as an edit's are.
     pub places: Projection,
-    /// What of `effects` stands beside its place, for another thing stands there by now.
-    pub asides: Asides,
 }
 
 fn refused(name: &'static str, detail: impl Into<String>) -> Refused {
@@ -115,11 +111,11 @@ pub struct Ask<'a> {
     pub actor: Actor,
     pub creator: Option<Id>,
     pub redo: bool,
-    pub would: Preview,
+    pub effects: Vec<Effect>,
     pub copy: &'a Replica,
     pub kinds: &'a BTreeMap<String, Kind>,
     /// The entries a thing reads its places from.
-    pub entries: &'a Arc<Json>,
+    pub entries: &'a Json,
     pub moving: &'a [Who],
     pub sizes: &'a BTreeMap<Id, Size>,
     pub source: Option<&'a buildsafe::MapBasis>,
@@ -140,18 +136,10 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         }
     }
     // A live claim's area is its holder's: the lead's undo may not reach into it (#3727).
-    let Preview { effects, exact } = a.would;
-    replica::edit::claims::judge_effects(a.copy, &effects)?;
+    replica::edit::claims::judge_effects(a.copy, &a.effects)?;
+    let part = part_on(a.copy, a.effects.clone())?;
     let souls = buildsafe::judged(buildsafe::souls(a.copy, a.kinds), a.moving);
     let ground = buildsafe::open_ground(a.copy);
-    let (effects, asides) = match ground {
-        Some(g) => aside::beside(a.copy, (g, &exact), a.entries, effects)?,
-        None => (effects, Asides::new()),
-    };
-    if !asides.is_empty() {
-        replica::edit::claims::judge_effects(a.copy, &effects)?;
-    }
-    let part = part_on(a.copy, effects.clone())?;
     let header = a.copy.header();
     let unchecked = |e: String| refused("edit.unsafe-check", e);
     // Each body class on the town's kept basis, as an edit's (#6285): no class's whole ground cut.
@@ -190,18 +178,16 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     }
     Ok(Checked {
         redo: a.redo,
-        effects,
+        effects: a.effects,
         guard,
         classes,
         souls,
         maps,
         places,
-        asides,
     })
 }
 
 #[cfg(test)]
 mod tests;
 
-pub mod aside;
 pub mod said;
