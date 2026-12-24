@@ -731,9 +731,7 @@ impl<'a> Room<'a> {
             let near = (self.fixed).near([c[0] - CLOSE, c[1] - CLOSE, c[0] + CLOSE, c[1] + CLOSE]);
             near.into_iter().any(|n| {
                 let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
-                let met = [high, body]
-                    .iter()
-                    .any(|h| lo < h[1] && hi > h[0]);
+                let met = [high, body].iter().any(|h| lo < h[1] && hi > h[0]);
                 let closes = |p: Xz| quad_distance(f, p) < CLOSE;
                 met && closes(c) && !ends.into_iter().any(closes)
             })

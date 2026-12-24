@@ -101,14 +101,22 @@ fn four_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 #[ignore = "nightly: two whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
     tall("mixed-bay", BAY, ["tall", "usual", "tall", "usual"]);
-    tall("mixed-bay-tall-last", BAY, ["usual", "usual", "tall", "tall"]);
+    tall(
+        "mixed-bay-tall-last",
+        BAY,
+        ["usual", "usual", "tall", "tall"],
+    );
 }
 
 #[test]
 #[ignore = "nightly: two whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_shade() {
     tall("mixed-shade", ROOF, ["tall", "usual", "tall", "usual"]);
-    tall("mixed-shade-tall-last", ROOF, ["usual", "usual", "tall", "tall"]);
+    tall(
+        "mixed-shade-tall-last",
+        ROOF,
+        ["usual", "usual", "tall", "tall"],
+    );
 }
 
 /// The same, as wide as the bodies visitors mostly wear.

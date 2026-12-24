@@ -329,9 +329,16 @@ fn what_hangs_too_low_for_a_head_is_gone_round() {
     assert_eq!(why.name, "carry-load-blocked", "{}", why.detail);
 
     // Each by its own head: a usual one stands under the tie's end, where a tall one is in its way.
-    let post = Fixed::with_heights(vec![rect(-50, 800, 0, 1_400)], vec![[1_800 * MM, 1_902 * MM]]);
+    let post = Fixed::with_heights(
+        vec![rect(-50, 800, 0, 1_400)],
+        vec![[1_800 * MM, 1_902 * MM]],
+    );
     let blocked = |highs| stopped_by(&each(highs, 100), &post);
-    assert_eq!(blocked([1_800, 2_000]), None, "the tall one is at the free end");
+    assert_eq!(
+        blocked([1_800, 2_000]),
+        None,
+        "the tall one is at the free end"
+    );
     assert!(matches!(blocked([2_000, 1_800]), Some(Stop::Carrier(0, _))));
 }
 
