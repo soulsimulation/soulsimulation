@@ -4616,9 +4616,11 @@ impl Engine {
                 let square = |a: i64, b: i64| i128::from(a.abs_diff(b)).pow(2);
                 (square(p.1.x, center.x) + square(p.1.z, center.z)).isqrt() as i64
             };
-            let up = goes.zip(places.first().zip(places.get(1))).and_then(|(g, (f, k))| {
-                self.hand_up(b, &g, (&who(hands), [far(f), -far(k)]), &who(above))
-            });
+            let up = goes
+                .zip(places.first().zip(places.get(1)))
+                .and_then(|(g, (f, k))| {
+                    self.hand_up(b, &g, (&who(hands), [far(f), -far(k)]), &who(above))
+                });
             places.extend(up.into_iter().flatten());
             Ok((Some((part, slot)), places))
         };
