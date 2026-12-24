@@ -7,6 +7,10 @@
 //!   way or comes to it. Everybody reads where it is from these and the world's time; nothing is written as it goes.
 //! - **What is chosen** is [`sim::roam`]'s: here is its ground (the walkers' own, less what is near a passage or a place
 //!   somebody stands at to use a thing) and who is near (the walkers, and the loads being carried).
+//! - **It keeps to the floor it was put on**: the nearest at or above its parent that is walkers' ground of its own (a
+//!   building's, a deck), else the open ground. It makes way for who is on that floor. Its walk is kept in its parent's
+//!   frame, so where the building goes, it goes. A floor of a thing under way (a punt) is none to live on. One whose floor
+//!   is gone, is turned against its parent or sets out stops where it is, and its node says why, until it has one again.
 //! - **When its ground changes** its walk is checked on it, and until all of it is, the thing goes on only where the next
 //!   moment of its way is open. What no longer is, it does not walk: it stops there in that tick, until it has a new walk.
 //! - **What it costs.** A world where no kind roams only looks, each tick, whether one was defined. A thing nobody is near
@@ -36,6 +40,7 @@ use replica::roam::{
     self, Doing, F_ROAM, F_ROAM_NOW, GLIDE, Moved, NO_GROUND, ONE, Reading, WHY, between, mix, unit,
 };
 use replica::rules::json::Value as Json;
+use replica::schedule::F_COURSE;
 use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
 use replica::world_model::show;
@@ -125,30 +130,33 @@ fn flat(p: Vec3) -> [i64; 2] {
     [p.x, p.z]
 }
 
-/// The walkers' open ground as a thing that wanders may use it, seen from a frame that stands at `off` on it.
+/// The walkers' ground of a floor, or the open ground, as a thing that wanders may use it, seen from a frame that stands at
+/// `off` on it.
 struct Yard<'a> {
     town: &'a Town,
-    surface: &'a Surface,
+    floor: Id,
+    /// `None` when nobody walks there any more.
+    surface: Option<&'a Surface>,
     off: Vec3,
-    /// Where somebody stands to use a thing, near its home, on the ground's plan.
+    /// Where somebody stands to use a thing, near its home, on the floor's plan.
     stands: &'a [[i64; 2]],
     steps: &'a Cell<usize>,
 }
 
 impl Yard<'_> {
-    /// The ground at `p`, on the ground's own plan.
+    /// The ground at `p`, on the floor's own plan.
     fn on(&self, p: [i64; 2]) -> Option<Body> {
-        let node = self.town.ground;
+        let node = self.floor;
         let frame = Frame { node, slot: None };
         let at = Vec3::new(p[0], 0, p[1]);
-        self.surface.place(node, frame, at, Quat::IDENTITY).ok()
+        self.surface?.place(node, frame, at, Quat::IDENTITY).ok()
     }
 
     /// Where `body` is, seen from the frame, when that is clear of passages and of standing places.
     fn seen(&self, body: &Body) -> Option<Vec3> {
         let at = body.pose.position;
         let clear = self.stands.iter().all(|s| dist(*s, flat(at)) >= KEEP)
-            && !self.town.in_passage_by(body, self.town.ground, at, PASSAGE);
+            && !self.town.in_passage_by(body, self.floor, at, PASSAGE);
         clear.then(|| at.minus(self.off).ok()).flatten()
     }
 
@@ -184,7 +192,7 @@ impl Ground for Yard<'_> {
                 velocity: Vec3::new(v[0], 0, v[1]),
                 mode: Mode::Surface,
             };
-            body = Controller::probe(self.surface, &body, input, ONE, 0).ok()?;
+            body = Controller::probe(self.surface?, &body, input, ONE, 0).ok()?;
             let on = flat(body.pose.position);
             // Held by a wall, or slid along it.
             if dist(at, on) * 10 < step * 7 || off_line(on, from, to) > THERE {
@@ -203,10 +211,12 @@ struct Choosing {
     first: Option<Vec3>,
 }
 
-/// Where a thing is placed: its place in its parent's frame, the parent's own place on the ground, µm, and its facing.
+/// Where a thing is placed: its place in its parent's frame, the floor it lives on, the parent's own place there, µm, and its
+/// facing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Placed {
     at: Vec3,
+    floor: Id,
     off: Vec3,
     facing: [i64; 2],
 }
@@ -217,7 +227,7 @@ struct Thing {
     moved: Option<Moved>,
     /// When it looks round again.
     look: Micros,
-    /// Its node says why it has no walk.
+    /// Its node says why it has nowhere to go.
     said: bool,
     /// Its walk is to be chosen, from `not_before` on.
     must: bool,
@@ -225,7 +235,7 @@ struct Thing {
     choosing: Option<Choosing>,
     /// Its walk is being checked on the ground as it now is.
     check: Option<Check>,
-    /// Where somebody stands to use a thing, as near as matters to it, on the ground's plan.
+    /// Where somebody stands to use a thing, as near as matters to it, on its floor's plan.
     spots: Vec<[i64; 2]>,
     chosen: Micros,
     /// Who stood about as its walk was chosen.
@@ -234,10 +244,40 @@ struct Thing {
     stamp: Option<u64>,
 }
 
-/// Who is about: everybody on the open ground, and of them those who stand.
+/// A floor, and a point of its plan where somebody stands to use a thing.
+type Spot = (Id, [i64; 2]);
+
+/// Who is on a floor, or on the open ground: everybody, and of them those who stand.
+#[derive(Default)]
 struct About {
     movers: Vec<Mover>,
     stills: Vec<Still>,
+}
+
+/// Who is about.
+struct Everybody {
+    /// By floor, for each that a thing lives on.
+    on: BTreeMap<Id, About>,
+    /// Each body with the floor it is on, as it stands on the world's plan: who is on another floor may come over.
+    all: Vec<(Id, Mover)>,
+    /// How each floor a thing lives on lies on that plan.
+    plans: BTreeMap<Id, Xform>,
+}
+
+impl Everybody {
+    /// When a thing at `at` of `floor` may first meet somebody who is not on it now, µs from now.
+    fn comes(&self, floor: Id, at: [i64; 2], wants: &Wants) -> Micros {
+        let Some(on) = self.plans.get(&floor).and_then(|x| plan(x, at)) else {
+            return OFTEN;
+        };
+        let others = self.all.iter().filter(|(on, _)| *on != floor);
+        next_look(on, others.map(|(_, m)| m), wants, FASTEST)
+    }
+}
+
+/// `at` of a floor's plan, on the plan of what `x` carries it to.
+fn plan(x: &Xform, at: [i64; 2]) -> Option<[i64; 2]> {
+    x.point(Vec3::new(at[0], 0, at[1])).ok().map(flat)
 }
 
 /// What a kind's entry says that matters here.
@@ -260,9 +300,23 @@ impl Out {
 
     /// It has no walk: it is where the tree has it. `why` it has none, when it should.
     fn none(&mut self, id: Id, why: Option<&str>) {
-        let why = why.and_then(Name::new).map(|w| (WHY, Value::Text(w)));
         self.set(id, F_ROAM, Value::Map(BTreeMap::new()));
-        self.set(id, F_ROAM_NOW, Value::Map(why.into_iter().collect()));
+        self.now(id, BTreeMap::new(), why);
+    }
+
+    /// Its walk, with the change that is on; `why` it only stands, when it should go.
+    fn walk(&mut self, id: Id, m: &Moved, why: Option<&str>) {
+        self.set(id, F_ROAM, m.roam.walk().to_value());
+        let change = match m.change.as_ref().map(|c| c.to_value()) {
+            Some(Value::Map(change)) => change,
+            _ => BTreeMap::new(),
+        };
+        self.now(id, change, why);
+    }
+
+    fn now(&mut self, id: Id, mut change: BTreeMap<u64, Value>, why: Option<&str>) {
+        change.extend(why.and_then(Name::new).map(|w| (WHY, Value::Text(w))));
+        self.set(id, F_ROAM_NOW, Value::Map(change));
     }
 
     /// The tick's records, each thing's by itself, or why it can have none.
@@ -290,12 +344,16 @@ pub struct Roaming {
     defined: BTreeSet<String>,
     /// Whether any kind roams.
     any: bool,
-    /// Every place on the open ground's plan where somebody stands to use a thing, by that thing.
-    spots: BTreeMap<Id, Vec<[i64; 2]>>,
+    /// Every place where somebody stands to use a thing, by that thing, with the floor it is on.
+    spots: BTreeMap<Id, Vec<Spot>>,
     things: BTreeMap<Id, Thing>,
+    /// Where each of them was put, its parent and the place there, and where each that stands for want of a floor was.
+    homes: BTreeMap<Id, (Id, Vec3)>,
     /// Each body near, where it was last seen to come to and when.
-    seen: BTreeMap<Id, ([i64; 2], Micros)>,
+    seen: BTreeMap<Id, (Spot, Micros)>,
     versions: Versions,
+    /// The open ground and the floors to live on, as `versions` has them: walkers' ground of their own.
+    floors: BTreeSet<Id>,
     /// Things whose last record was refused, and until when each is left alone: it goes on as its node says, and is then
     /// taken up again from the tree.
     refused: BTreeMap<Id, Micros>,
@@ -354,9 +412,11 @@ impl Roaming {
         let mut out = Out::default();
         self.now = now;
         self.follow(tree, b, entries, effects, &mut out, now);
-        if !self.things.is_empty() {
+        if self.any || !self.things.is_empty() {
             self.ground_changed(b, now);
-            self.go_on(b, loads, now, &mut out);
+        }
+        if !self.things.is_empty() {
+            self.go_on(tree, b, loads, now, &mut out);
         }
         let mut records = Vec::new();
         for (id, record) in out.records(tree, now) {
@@ -371,6 +431,7 @@ impl Roaming {
     /// The things whose moment it is look round, are checked, and choose.
     fn go_on(
         &mut self,
+        tree: &Tree,
         b: &Bodies,
         loads: impl FnOnce(&Bodies) -> Vec<Carried>,
         now: Micros,
@@ -379,10 +440,7 @@ impl Roaming {
         if !self.things.values().any(|t| t.due(now)) {
             return;
         }
-        let about = self.about(b, &loads(b), now);
-        let Some(surface) = b.town.surfaces.get(&b.town.ground) else {
-            return;
-        };
+        let about = self.about(tree, b, &loads(b), now);
         let steps = Cell::new(0);
         // Whose turn it is goes round, so none waits for the others.
         let ids: Vec<Id> = self.things.keys().copied().collect();
@@ -394,7 +452,7 @@ impl Roaming {
                 break;
             }
             if let Some(thing) = self.things.get_mut(id).filter(|t| t.look <= now) {
-                thing.on(&b.town, surface, &steps, |thing, yard| {
+                thing.on(&b.town, &steps, |thing, yard| {
                     thing.looks(*id, yard, &about, now, out)
                 });
             }
@@ -404,9 +462,10 @@ impl Roaming {
             let begins = self.things.get(id).is_some_and(begins);
             let taken = begins.then(|| self.taken(*id));
             if let Some(thing) = self.things.get_mut(id).filter(|t| t.due(now)) {
-                thing.on(&b.town, surface, &steps, |thing, yard| {
+                thing.on(&b.town, &steps, |thing, yard| {
                     // In every tick: none goes on where its ground is gone.
                     thing.checks(*id, yard, now, out);
+                    let about = &about.on[&thing.placed.floor];
                     if let Some(taken) = taken {
                         thing.begin(*id, yard, &about.stills, taken, now, out);
                     }
@@ -416,14 +475,14 @@ impl Roaming {
         }
     }
 
-    /// The resting places of the other things near, on the ground's plan.
+    /// The resting places of the other things near, on its floor's plan.
     fn taken(&self, but: Id) -> Vec<[i64; 2]> {
-        let Some(home) = self.things.get(&but).map(Thing::home) else {
+        let Some((home, floor)) = self.things.get(&but).map(|t| (t.home(), t.placed.floor)) else {
             return Vec::new();
         };
         self.things
             .iter()
-            .filter(|(id, _)| **id != but)
+            .filter(|(id, t)| **id != but && t.placed.floor == floor)
             .filter_map(|(_, t)| Some((t.placed.off, t.moved.as_ref()?.roam.walk())))
             .flat_map(|(off, w)| w.places.iter().map(move |p| [p.x + off.x, p.z + off.z]))
             .filter(|p| dist(*p, home) <= NEAR)
@@ -447,7 +506,7 @@ impl Roaming {
             all = self.entries.replace(Arc::clone(entries)).is_none();
             all |= self.read(tree, entries);
         }
-        if !self.any && self.things.is_empty() && !all {
+        if !self.any && self.homes.is_empty() && !all {
             return;
         }
         let mut touched = BTreeSet::new();
@@ -464,26 +523,33 @@ impl Roaming {
                     touched.insert(n.id());
                 }
                 if s.any {
-                    changed.append(&mut s.spots_now(tree, b.town.ground, h, n));
+                    changed.append(&mut s.spots_now(tree, &b.town, h, n));
                 }
             });
         };
+        // What stands on a floor that came or went, or on what set out or ended its course, has another floor now, or none.
+        let mut cut = on_courses(effects);
+        if all || self.versions != b.town.versions {
+            let floors: BTreeSet<Id> = b.town.surfaces.keys().copied().collect();
+            cut.extend(self.floors.symmetric_difference(&floors));
+            self.floors = floors;
+        }
         if all {
             self.spots.clear();
             look_at(self, tree.root());
-            touched.extend(self.things.keys().copied());
+            touched.extend(self.homes.keys().copied());
         } else {
             // A body that walked is no thing: only it moved.
             let walked = |id: &Id| b.runner.controller.body(*id).is_some();
             let (placed, gone) = placed_by(effects);
-            for id in placed.iter().filter(|id| !walked(id)) {
+            for id in placed.iter().chain(&cut).filter(|id| !walked(id)) {
                 if let Some(h) = tree.handle(*id) {
                     look_at(self, h);
                 }
             }
             if gone {
                 let there = |id: &Id| tree.handle(*id).is_some();
-                touched.extend(self.things.keys().filter(|id| !there(id)));
+                touched.extend(self.homes.keys().filter(|id| !there(id)));
                 self.spots.retain(|id, at| {
                     let stays = there(id);
                     if !stays {
@@ -494,7 +560,7 @@ impl Roaming {
             }
         }
         for id in touched {
-            self.take_up(tree, b, id, out, now);
+            self.take_up(tree, b, id, effects, out, now);
             // No longer one that roams, and nothing to say of it.
             if !self.things.contains_key(&id) && !out.0.contains_key(&id) {
                 self.refused.remove(&id);
@@ -502,7 +568,7 @@ impl Roaming {
         }
         let spots = &self.spots;
         for t in self.things.values_mut() {
-            if all || changed.iter().any(|p| t.minds(p)) {
+            if all || changed.iter().any(|s| t.minds(s)) {
                 t.spots = near_spots(spots, t);
                 t.ground_is_new(now);
             }
@@ -513,7 +579,7 @@ impl Roaming {
     fn finds(&self, n: &NodeRef<'_>) -> bool {
         let known = self.kinds.get(self.name_of(n));
         known.is_some_and(|k| k.wants.is_some())
-            || self.things.contains_key(&n.id())
+            || self.homes.contains_key(&n.id())
             || !empty(n.fields().get(&F_ROAM))
     }
 
@@ -521,12 +587,12 @@ impl Roaming {
     fn spots_now(
         &mut self,
         tree: &Tree,
-        ground: Id,
+        town: &Town,
         h: replica::tree::Handle,
         n: &NodeRef<'_>,
-    ) -> Vec<[i64; 2]> {
+    ) -> Vec<Spot> {
         let known = self.kinds.get(self.name_of(n));
-        let is = known.map_or(Vec::new(), |k| spots_of(tree, h, ground, &k.points));
+        let is = known.map_or(Vec::new(), |k| spots_of(tree, town, h, &k.points));
         let was = if is.is_empty() {
             self.spots.remove(&n.id())
         } else {
@@ -587,34 +653,79 @@ impl Roaming {
     }
 
     /// Takes up `id` as the tree has it, or lets it go.
-    fn take_up(&mut self, tree: &Tree, b: &Bodies, id: Id, out: &mut Out, now: Micros) {
-        let was = self.things.remove(&id);
+    fn take_up(
+        &mut self,
+        tree: &Tree,
+        b: &Bodies,
+        id: Id,
+        effects: &[Effect],
+        out: &mut Out,
+        now: Micros,
+    ) {
+        let (was, had) = (self.things.remove(&id), self.homes.remove(&id));
         let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) else {
             return;
         };
-        let walks = [F_ROAM, F_ROAM_NOW]
-            .iter()
-            .any(|f| !empty(node.fields().get(f)));
-        let Some((wants, placed)) = self.fits(tree, b, id) else {
+        let fields = node.fields();
+        let walks = [F_ROAM, F_ROAM_NOW].iter().any(|f| !empty(fields.get(f)));
+        let Some((wants, home, placed)) = self.fits(tree, b, id) else {
             // One that no longer roams (its kind changed, somebody took it) is where the tree has it again.
             if walks {
                 out.none(id, None);
             }
             return;
         };
+        // A creator put it elsewhere: it begins there. In the first tick after a start only that tick itself says so.
+        let elsewhere = had.map_or_else(|| puts(effects, id), |had| had != home);
+        self.homes.insert(id, home);
         let was = match was {
-            Some(t) if t.wants == wants && t.placed == placed => {
+            _ if elsewhere => None,
+            Some(t) if t.wants == wants && Some(t.placed) == placed => {
                 self.things.insert(id, t);
                 return;
             }
-            // A creator put it elsewhere: it begins there.
-            Some(t) if t.placed.at != placed.at => None,
             Some(t) => t.moved,
-            None => Moved::of(node.fields()),
+            None => Moved::of(fields),
         };
-        // Somebody put it elsewhere while the world was away: it begins there too.
-        let round = |p: &Vec3| dist(flat(*p), flat(placed.at)) <= wants.within + BESIDE[3];
-        let was = was.filter(|m| m.roam.walk().places.iter().all(round));
+        // Somebody put it elsewhere while the world was away: it begins there too. One that stands may have made way out of
+        // its circle.
+        let was = was.filter(|m| {
+            let places = &m.roam.walk().places;
+            let past = if places.len() == 1 {
+                ROUND_IT
+            } else {
+                BESIDE[3]
+            };
+            let round = |p: &Vec3| dist(flat(*p), flat(home.1)) <= wants.within + past;
+            places.iter().all(round)
+        });
+        // Whether its node says why it has nowhere to go, from here.
+        let why = |v: &Value| matches!(v, Value::Map(m) if m.contains_key(&WHY));
+        let said = fields.get(&F_ROAM_NOW).is_some_and(why)
+            && (was.is_some() || empty(fields.get(&F_ROAM)));
+        let Some(placed) = placed else {
+            // What it stood on is gone, turned or under way: it stays where that leaves it.
+            let none = Cell::new(0);
+            let yard = Yard {
+                town: &b.town,
+                floor: b.town.ground,
+                surface: None,
+                off: Vec3::ZERO,
+                stands: &[],
+                steps: &none,
+            };
+            let stood = match was {
+                Some(m) if stays(&m, now) => Some(m),
+                Some(m) => stands(&m.at(now), now, &wants, seed_at(id, now, 1), &yard),
+                None => None,
+            };
+            match stood {
+                _ if said => {}
+                Some(m) => out.walk(id, &m, Some(NO_GROUND)),
+                None => out.none(id, Some(NO_GROUND)),
+            }
+            return;
+        };
         // Its own walk still: at its kind's pace, and no other's of the same seed.
         let fits = was.as_ref().is_some_and(|m| {
             let w = m.roam.walk();
@@ -625,9 +736,6 @@ impl Roaming {
             };
             w.speed == wants.speed && w.rest == wants.rest && !self.things.values().any(same)
         });
-        let now_says = node.fields().get(&F_ROAM_NOW);
-        let said = empty(node.fields().get(&F_ROAM))
-            && matches!(now_says, Some(Value::Map(m)) if m.contains_key(&WHY));
         // Whatever its node still says of a walk round another place is not so from this tick on.
         if was.is_none() && walks && !said {
             out.none(id, None);
@@ -656,20 +764,34 @@ impl Roaming {
         self.things.insert(id, thing);
     }
 
-    /// What thing `id` is to do, and where: its kind roams, and it stands on the open ground, in no slot, on no floor of a
-    /// building and with no box of its own in the ground.
-    fn fits(&self, tree: &Tree, b: &Bodies, id: Id) -> Option<(Wants, Placed)> {
+    /// What thing `id` is to do, for one whose kind roams, in no slot and with no box of its own in the ground; its home, its
+    /// parent and the place there; and how that lies on the floor it lives on, when it has one.
+    fn fits(&self, tree: &Tree, b: &Bodies, id: Id) -> Option<(Wants, (Id, Vec3), Option<Placed>)> {
         let n = tree.node(tree.handle(id)?)?;
         let wants = self.kinds.get(self.name_of(&n))?.wants?;
         if n.slot().is_some() || !empty(n.fields().get(&F_SOLIDS)) {
             return None;
         }
         let place = n.place()?;
-        let (ground, parent) = (b.town.ground, n.parent()?);
-        if parent != ground && b.town.surfaces.contains_key(&parent) {
+        let ahead = place.orientation.rotate(Vec3::new(0, 0, ONE)).ok()?;
+        let on = n.parent()?;
+        let placed = self.lives_on(tree, b, on).map(|(floor, off)| Placed {
+            at: place.position,
+            floor,
+            off,
+            facing: unit([i128::from(ahead.x), i128::from(ahead.z)]),
+        });
+        Some((wants, (on, place.position), placed))
+    }
+
+    /// The floor what stands on node `on` lives on, the open ground or one of what stays where it is, and where the frame of
+    /// `on` lies on it; none when it lies there turned, or `on` is under way.
+    fn lives_on(&self, tree: &Tree, b: &Bodies, on: Id) -> Option<(Id, Vec3)> {
+        let floor = floor_of(tree, &b.town, on);
+        if !self.floors.contains(&floor) || under_way(tree, on) {
             return None;
         }
-        let (g, p) = (tree.handle(ground)?, tree.handle(parent)?);
+        let (g, p) = (tree.handle(floor)?, tree.handle(on)?);
         let to = match xform_to(tree, p, g) {
             Ok(x) => x,
             // The ground stands beside it, under one parent.
@@ -681,16 +803,7 @@ impl Roaming {
                 }
             }
         };
-        if to.rot != Quat::IDENTITY {
-            return None;
-        }
-        let ahead = place.orientation.rotate(Vec3::new(0, 0, ONE)).ok()?;
-        let placed = Placed {
-            at: place.position,
-            off: to.pos,
-            facing: unit([i128::from(ahead.x), i128::from(ahead.z)]),
-        };
-        Some((wants, placed))
+        (to.rot == Quat::IDENTITY).then_some((floor, to.pos))
     }
 
     /// Which things' ground was cut again since the last tick.
@@ -702,51 +815,72 @@ impl Roaming {
         if changed {
             self.versions = b.town.versions.clone();
         }
-        let ground = b.town.ground;
         let view = b.town.view();
         for t in self.things.values_mut() {
-            let [x, z] = t.home();
-            let stamp = view.map_stamp(ground, Vec3::new(x, 0, z), t.wants.within + ROUND_IT);
+            let ([x, z], floor) = (t.home(), t.placed.floor);
+            let stamp = view.map_stamp(floor, Vec3::new(x, 0, z), t.wants.within + ROUND_IT);
             if t.stamp.replace(stamp).is_some_and(|was| was != stamp) {
                 t.ground_is_new(now);
             }
         }
     }
 
-    /// Everybody on the open ground, and of them those who stand.
-    fn about(&mut self, b: &Bodies, loads: &[Carried], now: Micros) -> About {
-        let ground = b.town.ground;
-        let (mut movers, mut stills) = (Vec::new(), Vec::new());
-        let mut seen = BTreeMap::new();
+    /// Everybody on the floors things live on, and of them those who stand; and where everybody else is.
+    fn about(&mut self, tree: &Tree, b: &Bodies, loads: &[Carried], now: Micros) -> Everybody {
+        let floors = self.things.values().map(|t| t.placed.floor);
+        let mut on: BTreeMap<Id, About> = floors.map(|f| (f, About::default())).collect();
+        let lies = |node: Id| xform_to(tree, tree.handle(node)?, tree.root()).ok();
+        let mut plans: BTreeMap<Id, Option<Xform>> = on.keys().map(|f| (*f, lies(*f))).collect();
+        let (mut all, mut seen) = (Vec::new(), BTreeMap::new());
         for m in b.runner.controller.bodies() {
-            if m.pose.frame.node != ground || m.pose.frame.slot.is_some() {
+            let floor = m.pose.frame.node;
+            if m.pose.frame.slot.is_some() {
                 continue;
             }
             let at = flat(m.pose.position);
             let speed = dist([0, 0], flat(m.linear));
+            let lies = plans.entry(floor).or_insert_with(|| lies(floor)).as_ref();
+            all.extend(lies.and_then(|x| plan(x, at)).map(|at| {
+                let ahead = Vec::new();
+                (
+                    floor,
+                    Mover {
+                        at,
+                        ahead,
+                        speed,
+                        room: ROOM,
+                    },
+                )
+            }));
+            let Some(on) = on.get_mut(&floor) else {
+                continue;
+            };
             let ahead = match b.town.corners_left(m.id) {
                 _ if speed == 0 => Vec::new(),
-                Some((node, corners)) if node == ground => corners,
+                Some((node, corners)) if node == floor => corners,
                 _ => vec![onward(at, m.linear)],
             };
             let since = match self.seen.get(&m.id) {
-                Some((was, since)) if *was == at => *since,
+                Some((was, since)) if *was == (floor, at) => *since,
                 _ => now,
             };
-            seen.insert(m.id, (at, since));
+            seen.insert(m.id, ((floor, at), since));
             if speed == 0 && now - since >= STANDS {
-                stills.push(Still { at, room: ROOM });
+                on.stills.push(Still { at, room: ROOM });
             }
-            movers.push(Mover {
+            on.movers.push(Mover {
                 at,
                 ahead,
                 speed,
                 room: ROOM,
             });
         }
-        for load in loads.iter().filter(|l| l.node == ground) {
+        for load in loads {
+            let Some(on) = on.get_mut(&load.node) else {
+                continue;
+            };
             let speed = dist([0, 0], flat(load.velocity));
-            movers.extend(load.points.iter().map(|p| Mover {
+            on.movers.extend(load.points.iter().map(|p| Mover {
                 at: flat(*p),
                 ahead: match speed {
                     0 => Vec::new(),
@@ -757,7 +891,12 @@ impl Roaming {
             }));
         }
         self.seen = seen;
-        About { movers, stills }
+        let plans = plans.into_iter().filter_map(|(f, x)| Some((f, x?)));
+        Everybody {
+            on,
+            all,
+            plans: plans.collect(),
+        }
     }
 }
 
@@ -790,22 +929,56 @@ fn each(
     }
 }
 
-/// The places `points` of the thing at `h`, on the plan of the open ground `ground`.
-fn spots_of(tree: &Tree, h: replica::tree::Handle, ground: Id, points: &[Vec3]) -> Vec<[i64; 2]> {
+/// The floor of what stands on node `on`: the nearest at or above it that is walkers' ground of its own, else the open ground.
+fn floor_of(tree: &Tree, town: &Town, on: Id) -> Id {
+    let mut up = Some(on);
+    while let Some(id) = up {
+        if town.surfaces.contains_key(&id) {
+            return id;
+        }
+        let node = tree.handle(id).and_then(|h| tree.node(h));
+        up = node.and_then(|n| n.parent());
+    }
+    town.ground
+}
+
+/// Whether `node`, or what it is of, is on a course (a punt rowed out). One that has ended is an empty map.
+fn under_way(tree: &Tree, node: Id) -> bool {
+    let mut up = Some(node);
+    while let Some(n) = up.and_then(|id| tree.node(tree.handle(id)?)) {
+        if !empty(n.fields().get(&F_COURSE)) {
+            return true;
+        }
+        up = n.parent();
+    }
+    false
+}
+
+/// Whether `m` has a thing stand where it is at `now`, for good.
+fn stays(m: &Moved, now: Micros) -> bool {
+    let reads = m.at(now);
+    let here = |p: &Vec3| flat(*p) == flat(reads.at);
+    let ahead = m.change.as_ref().map(|c| c.ahead(now));
+    m.roam.walk().places.len() == 1
+        && reads.speed == 0
+        && ahead.unwrap_or_default().iter().all(here)
+}
+
+/// The places `points` of the thing at `h`, each with the floor it stands on and on that floor's plan.
+fn spots_of(tree: &Tree, town: &Town, h: replica::tree::Handle, points: &[Vec3]) -> Vec<Spot> {
     if points.is_empty() {
         return Vec::new();
     }
-    let on = tree.handle(ground).and_then(|g| xform_to(tree, h, g).ok());
-    let at = |p: &Vec3| on.as_ref()?.point(*p).ok().map(flat);
+    let parent = tree.node(h).and_then(|n| n.parent());
+    let floor = parent.map_or(town.ground, |p| floor_of(tree, town, p));
+    let on = tree.handle(floor).and_then(|f| xform_to(tree, h, f).ok());
+    let at = |p: &Vec3| Some((floor, on.as_ref()?.point(*p).ok().map(flat)?));
     points.iter().filter_map(at).collect()
 }
 
-fn near_spots(all: &BTreeMap<Id, Vec<[i64; 2]>>, t: &Thing) -> Vec<[i64; 2]> {
-    all.values()
-        .flatten()
-        .filter(|p| t.minds(p))
-        .copied()
-        .collect()
+fn near_spots(all: &BTreeMap<Id, Vec<Spot>>, t: &Thing) -> Vec<[i64; 2]> {
+    let near = all.values().flatten().filter(|s| t.minds(s));
+    near.map(|(_, p)| *p).collect()
 }
 
 /// The last moment, from `now` to `next` on, that is thing `id`'s to look round: its moments, every [`OFTEN`] while
@@ -835,6 +1008,33 @@ fn defines(effects: &[Effect]) -> bool {
     })
 }
 
+/// The things `effects` give a course, or take it from.
+fn on_courses(effects: &[Effect]) -> Vec<Id> {
+    let course = |c: &Change| match c {
+        Change::Set { node, field, .. } if *field == F_COURSE => Some(*node),
+        _ => None,
+    };
+    let of = |e: &Effect| match &e.body {
+        Rec::Changes(cs) => cs.iter().filter_map(|c| course(&c.change)).collect(),
+        _ => Vec::new(),
+    };
+    effects.iter().flat_map(of).collect()
+}
+
+/// Whether `effects` put `id`, which was there, to a place: this one or another.
+fn puts(effects: &[Effect], id: Id) -> bool {
+    let puts = |c: &Change| match c {
+        Change::Reparent { node, .. } => *node == id,
+        Change::Motion(m) => m.node == id,
+        _ => false,
+    };
+    effects.iter().any(|e| match &e.body {
+        Rec::Changes(cs) => cs.iter().any(|c| puts(&c.change)),
+        Rec::Transfer(TransferRec::Leave { node, .. }) => *node == id,
+        _ => false,
+    })
+}
+
 /// The nodes `effects` made or moved, and whether they took any away.
 fn placed_by(effects: &[Effect]) -> (BTreeSet<Id>, bool) {
     let mut out = BTreeSet::new();
@@ -853,7 +1053,11 @@ fn placed_by(effects: &[Effect]) -> (BTreeSet<Id>, bool) {
     for e in effects {
         match &e.body {
             Rec::Changes(cs) => cs.iter().for_each(|c| change(&c.change, &mut out)),
-            Rec::Transfer(TransferRec::Leave { .. }) => left = true,
+            // Into a hand, out of it, or to another floor: it may be here still.
+            Rec::Transfer(TransferRec::Leave { node, .. }) => {
+                out.insert(*node);
+                left = true;
+            }
             Rec::Transfer(TransferRec::Arrive { carried, .. }) => {
                 carried.iter().for_each(|c| change(&c.change, &mut out))
             }
@@ -873,7 +1077,7 @@ fn first_seed(id: Id) -> u64 {
 }
 
 impl Thing {
-    /// Its home on the ground's plan.
+    /// Its home on its floor's plan.
     fn home(&self) -> [i64; 2] {
         [
             self.placed.at.x + self.placed.off.x,
@@ -881,18 +1085,13 @@ impl Thing {
         ]
     }
 
-    /// `f` with it on its ground of `town`.
-    fn on(
-        &mut self,
-        town: &Town,
-        surface: &Surface,
-        steps: &Cell<usize>,
-        f: impl FnOnce(&mut Thing, &Yard),
-    ) {
+    /// `f` with it on its floor of `town`.
+    fn on(&mut self, town: &Town, steps: &Cell<usize>, f: impl FnOnce(&mut Thing, &Yard)) {
         let spots = std::mem::take(&mut self.spots);
         let yard = Yard {
             town,
-            surface,
+            floor: self.placed.floor,
+            surface: town.surfaces.get(&self.placed.floor),
             off: self.placed.off,
             stands: &spots,
             steps,
@@ -902,10 +1101,12 @@ impl Thing {
     }
 
     /// Whether a place somebody stands at matters to its ways.
-    fn minds(&self, spot: &[i64; 2]) -> bool {
+    fn minds(&self, (floor, spot): &Spot) -> bool {
         let (home, far) = (self.home(), self.wants.within + ROUND_IT);
         // Most of a large world's are far off: told by the plain numbers.
-        [0, 1].iter().all(|k| (spot[*k] - home[*k]).abs() <= far) && dist(*spot, home) <= far
+        *floor == self.placed.floor
+            && [0, 1].iter().all(|k| (spot[*k] - home[*k]).abs() <= far)
+            && dist(*spot, home) <= far
     }
 
     /// Whether there is anything for it to do.
@@ -928,7 +1129,7 @@ impl Thing {
         self.must && self.choosing.is_none() && now >= self.not_before
     }
 
-    /// `p` of the ground's plan, seen from its parent's frame.
+    /// `p` of its floor's plan, seen from its parent's frame.
     fn here(&self, p: [i64; 2]) -> [i64; 2] {
         [p[0] - self.placed.off.x, p[1] - self.placed.off.z]
     }
@@ -961,12 +1162,12 @@ impl Thing {
             .collect()
     }
 
-    /// `at` of its parent's frame, on the ground's plan.
+    /// `at` of its parent's frame, on its floor's plan.
     fn there(&self, at: Vec3) -> [i64; 2] {
         [at.x + self.placed.off.x, at.z + self.placed.off.z]
     }
 
-    /// Everybody near `at` (its parent's frame), as they are on the ground.
+    /// Everybody near `at` (its parent's frame), as they are on its floor.
     fn near<'a>(&self, all: &'a [Mover], at: Vec3) -> Vec<&'a Mover> {
         let on = self.there(at);
         all.iter().filter(|m| within(m.at, on, NEAR)).collect()
@@ -1009,15 +1210,10 @@ impl Thing {
     /// It stops where it is until it has a new walk; whether that was written: one that stands there for good already does
     /// not say so again.
     fn stops(&mut self, id: Id, yard: &Yard, now: Micros, out: &mut Out) -> bool {
-        let reads = self.reads(now);
-        let goes = self.moved.as_ref().is_some_and(|m| {
-            let here = |p: &Vec3| flat(*p) == flat(reads.at);
-            let ahead = m.change.as_ref().map(|c| c.ahead(now));
-            m.roam.walk().places.len() > 1 || !ahead.unwrap_or_default().iter().all(here)
-        });
-        if !goes && reads.speed == 0 {
+        if self.moved.as_ref().is_none_or(|m| stays(m, now)) {
             return false;
         }
+        let reads = self.reads(now);
         let Some(m) = stands(&reads, now, &self.wants, seed_at(id, now, 1), yard) else {
             return false;
         };
@@ -1051,8 +1247,13 @@ impl Thing {
         let Some(from) = on.or(first) else {
             // Nowhere to go from here: until its ground changes, or a while from now.
             self.not_before = now + CROWD_LEFT;
-            if self.moved.is_none() && !std::mem::replace(&mut self.said, true) {
-                out.none(id, Some(NO_GROUND));
+            if self.moved.as_ref().is_none_or(|m| stays(m, now))
+                && !std::mem::replace(&mut self.said, true)
+            {
+                match &self.moved {
+                    Some(m) => out.walk(id, m, Some(NO_GROUND)),
+                    None => out.none(id, Some(NO_GROUND)),
+                }
             }
             return;
         };
@@ -1111,23 +1312,21 @@ impl Thing {
 
     /// Takes and writes a new walk, all of it on the ground as it is, with the way onto it.
     fn goes(&mut self, id: Id, moved: Moved, out: &mut Out) {
-        out.set(id, F_ROAM, moved.roam.walk().to_value());
-        let change = moved.change.as_ref().map(|c| c.to_value());
-        out.set(
-            id,
-            F_ROAM_NOW,
-            change.unwrap_or(Value::Map(BTreeMap::new())),
-        );
+        out.walk(id, &moved, None);
+        self.said = false;
         self.moved = Some(moved);
         self.check = None;
     }
 
     /// Looks for somebody in its way.
-    fn looks(&mut self, id: Id, yard: &Yard, about: &About, now: Micros, out: &mut Out) {
+    fn looks(&mut self, id: Id, yard: &Yard, all: &Everybody, now: Micros, out: &mut Out) {
         let reads = self.reads(now);
+        let about = &all.on[&self.placed.floor];
         let near = self.near(&about.movers, reads.at);
         let on = self.there(reads.at);
         let next = next_look(on, near.iter().copied(), &self.wants, FASTEST);
+        // Who is on another floor, or out of doors, may be here by then.
+        let next = next.min(all.comes(self.placed.floor, on, &self.wants));
         self.look = looks_at(id, now, next);
         let heeds = heeds(on, reads.speed, &self.wants, near.iter().copied());
         let Some(moved) = &self.moved else { return };
@@ -1148,6 +1347,7 @@ impl Thing {
             Look::On => {}
             Look::Change(c) => {
                 out.set(id, F_ROAM_NOW, c.to_value());
+                self.said = false;
                 if let Some(m) = &mut self.moved {
                     m.change = Some(c);
                 }

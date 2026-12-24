@@ -944,6 +944,14 @@ impl NotPlaced {
 pub struct RebindSurfaces(pub(crate) BTreeMap<(Size, Id), (Surface, u32)>);
 
 impl RebindSurfaces {
+    /// Whether each of these bodies stands on a kept surface.
+    pub fn hold(&self, bases: &[crate::controller::BuildBasis]) -> bool {
+        bases.iter().all(|b| {
+            let key = (b.build.size, b.moved.pose.frame.node);
+            self.0.contains_key(&key)
+        })
+    }
+
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
     /// class or node has no kept surface, or the placing would change its support.
     pub fn place(
@@ -3380,6 +3388,12 @@ impl Town {
         };
     }
 
+    /// The world's entry as another town of the same world took it ([`Town::entry`]): for a copy its places are filed on
+    /// off the clock, so ground sealed off there is sealed off here.
+    pub fn enter(&mut self, entry: Option<(Id, Vec3)>) {
+        self.entry = entry;
+    }
+
     /// Whether `at` (µm, `node`'s frame) is dry ground no walk from `from` reaches, for a body of `size`: [`Floors::sealed`]
     /// with `from` for the world's entry. The edit checker's copy of the town has no entry of its own: a creator's
     /// arrival place is judged there from the served town's ([`Town::entry`], #5006).
@@ -5507,6 +5521,12 @@ impl<'a> View<'a> {
     /// entry known ([`Town::set_entry`]), false.
     pub fn sealed(&self, node: Id, at: Vec3) -> bool {
         sealed_on(self.map, self.entry, node, at)
+    }
+
+    /// Whether `node` has any dry ground for this view's body size within `within` (µm) of `at`: `false` only where nobody
+    /// could stand at any point that near ([`Map::dry_near`]).
+    pub fn dry_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        self.map.dry_near(node, at, within)
     }
 
     /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads

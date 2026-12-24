@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AHEAD_US, MOST, Moving, ROW, STEP_US, roamOf, type RoamAt } from './source/moving.ts';
-import { MovedBodies, movedLook, seedOf, type Frame } from './moved-bodies.ts';
+import { MovedBodies, movedLook, onAFloor, seedOf, type Frame } from './moved-bodies.ts';
 
 const S = 1_000_000;
 const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v, (_, x) => (x instanceof Map ? [...x] : x)));
@@ -86,6 +86,21 @@ test('in the frame of what it is on, taken away when the picture is there, and b
   page.remove(['a'], 6 * S);
   assert.equal(page.at(5_500).length, 1);
   assert.equal(page.at(6_000).length, 0);
+});
+
+test('whether it is on a floor of its own is as its newest rows came with, also when it is put elsewhere', () => {
+  const nodes: Record<string, { kind: string; parent?: string | null }> = {
+    world: { kind: 'souls:world@1' }, ground: { kind: 'souls:ground@1', parent: 'world' }, hall: { kind: 'yard:hall@2', parent: 'world' },
+    storey: { kind: 'souls:floor@1', parent: 'hall' }, room: { kind: 'souls:room@1', parent: 'storey' }, floorboard: { kind: 'yard:floor-board@1', parent: 'ground' },
+  };
+  const on = (id: string | null) => onAFloor(id, (n) => nodes[n]);
+  assert.deepEqual(['storey', 'room', 'ground', 'hall', 'floorboard', 'nowhere', null].map(on), [true, true, false, false, false, false, false]);
+  const page = new MovedBodies(), row = [0, 0, 0, 0, 1_000_000, 0, 0, 2, 0, 0];
+  const put = (from: number, parent: string) => page.keep({ a: { from, rows: Float64Array.from(row) } }, () => ({ look, frame: flat, floor: on(parent) }));
+  put(0, 'room');
+  assert.equal(page.at(50)[0].floor, true);
+  put(STEP_US, 'ground');
+  assert.equal(page.at(50)[0].floor, false);
 });
 
 test('one whose walk has just come is drawn at its first row until the picture is there; one taken away, until then', () => {
