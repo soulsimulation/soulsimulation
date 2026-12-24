@@ -7,8 +7,8 @@ use super::*;
 
 const WATER: u64 = 28;
 
-/// A made-up stand of six places, with water in it. `put_in` takes one thing out of the hand; `swap` takes two
-/// things: one in the hand and one that lies here. `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
+/// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
+/// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
 /// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
 const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
@@ -27,11 +27,6 @@ const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner
         "order": "nearest", "rank": 1 } } },
       "needs": [{ "need": "hand", "free": true }], "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "taken" }] },
-    "put_in": { "who": "anyone", "starts": "act",
-      "takes": { "give": { "type": "thing", "select": { "of": "things", "in": "held", "anchor": "me",
-        "order": "nearest", "rank": 1 } } },
-      "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
-      "effects": [{ "change": "reparent", "what": { "arg": "give" }, "into": "in_front", "event": "given" }] },
     "swap": { "who": "anyone", "starts": "act",
       "takes": {
         "give": { "type": "thing", "select": { "of": "things", "in": "held", "anchor": "me", "order": "nearest",
@@ -718,11 +713,6 @@ async fn a_thing_given_to_an_act_is_asked_whose_it_is() {
     r.done(1, "test:draw", "stand", &[("jug", "jug")]);
     r.done(1, "test:take_off", "stand", &[]);
     r.holds(1, "there");
-    // What a Soul holds it lets go of, also when it is made private to another meanwhile.
-    r.set("plain", F_OWNER, other.to_value()).await;
-    r.set("plain", F_ACCESS, Value::Uint(2)).await;
-    r.done(0, "test:put_in", "stand", &[("give", "plain")]);
-    assert_eq!(r.places()["plain"].0, Some(r.made["stand"]));
 }
 
 /// The same asked again as the act lands: a jug made private to another while a Soul walks to it is not poured from, and
@@ -761,6 +751,39 @@ async fn a_thing_made_private_before_the_act_lands_is_asked_again() {
         );
         assert_eq!(r.places(), before, "nothing taken, nothing poured");
     }
+}
+
+/// On ground that is another's alone a Soul's own body stays its own: it does the body's forms and picks up its own mug.
+/// What the place holds stays the owner's, a mug nobody marked that the Soul let go of there too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_is_its_souls_own_on_anothers_ground() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-own-body",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("mine", mug, At::Ground(-30, 31)),
+            ("held", mug, At::Ground(-29, 31)),
+            ("theirs", mug, At::Ground(-31, 31)),
+        ],
+    )
+    .await;
+    let [me, other] = [0, 1].map(|n| r.w.souls[n]);
+    r.made.insert("ground", r.w.ground);
+    r.set("mine", F_OWNER, me.to_value()).await;
+    r.done(0, "eden:take", "held", &[]);
+    r.set("ground", F_OWNER, other.to_value()).await;
+    r.set("ground", F_ACCESS, Value::Uint(2)).await;
+    let private = "object.private";
+    r.done(0, "eden:nod", "me", &[]);
+    r.refused("eden:pick_up", "me", &[("thing", "theirs")], private, "");
+    r.refused("eden:take", "theirs", &[], private, "");
+    r.refused("test:rest", "stand", &[("jug", "held")], private, "");
+    r.done(0, "eden:pick_up", "me", &[("thing", "mine")]);
+    r.holds(0, "mine");
+    r.done(0, "hands:set-down", "held", &[]);
+    r.refused("eden:pick_up", "me", &[("thing", "held")], private, "");
 }
 
 /// A barrel is pushed, never carried: no form takes it into the hand but one that needs to push it.

@@ -553,6 +553,48 @@ pub fn private_to(
     refusal_of(ownership(tree, node), soul)
 }
 
+/// [`private_to`] for an act of `body`, whose Soul is `soul`: its own body and what it holds are its own, whoever's the
+/// place is that it stands in. A Soul can always use its body, and use, let go of or use up what is in its hand.
+pub fn kept_from(
+    tree: &crate::tree::Tree,
+    node: crate::ids::Id,
+    (soul, body): (crate::ids::Id, crate::ids::Id),
+) -> Option<String> {
+    let parent = |id| tree.node(tree.handle(id)?)?.parent();
+    not_own(ownership(tree, node), node, (soul, body), parent)
+}
+
+/// [`kept_from`] on a copy read through [`crate::read::Read`], as [`ownership_read`] reads it.
+pub fn kept_from_read(
+    copy: &impl crate::read::Read,
+    node: crate::ids::Id,
+    who: (crate::ids::Id, crate::ids::Id),
+) -> Option<String> {
+    use crate::encode::Value as V;
+    let parent = |id| match copy.node(id) {
+        Some(V::Map(m)) => m.get(&3).and_then(|p| crate::effects::read_id(p).ok()),
+        _ => None,
+    };
+    not_own(ownership_read(copy, node), node, who, parent)
+}
+
+/// [`refusal_of`] what was `found` for `node`, but `None` for the asker's body, a thing in its hand, and one in such a
+/// thing that has no mark between it and the body: its marks are the place's, not its own.
+fn not_own(
+    found: Option<(Option<Owner>, bool, crate::ids::Id)>,
+    node: crate::ids::Id,
+    (soul, body): (crate::ids::Id, crate::ids::Id),
+    parent: impl Fn(crate::ids::Id) -> Option<crate::ids::Id>,
+) -> Option<String> {
+    let marked = found.as_ref()?.2;
+    let words = refusal_of(found, soul)?;
+    let carried = std::iter::successors(Some(node), |id| parent(*id))
+        .take_while(|id| *id != marked)
+        .any(|id| id == body);
+    let own = node == body || parent(node) == Some(body) || carried;
+    (!own).then_some(words)
+}
+
 /// What to tell `soul`, who put `node` down in something private to another: a thing with no mark of its own takes the
 /// marks of what it is in, so its Soul cannot take it back. `None` when the asker may use it still, and for one with
 /// marks of its own, whoever's they are: it counts as it did before.

@@ -5055,19 +5055,11 @@ impl Clock {
         };
         // #3700: a private thing is its owner's alone, whatever reaches it: a bare sit or lie, a fixture's seat, an
         // engine act (a lift's thing too) or a form. Checked once here, on the intent's target, before any dispatch.
-        // A walk up to it uses nothing, and an edit is the creator's.
+        // A walk up to it uses nothing, and an edit is the creator's. One's own body and what is in its hand are one's
+        // own, whoever's the place is.
         let uses = match &taken {
             Taken::Edit(_) => false,
             Taken::Move(m) => !matches!(m.ask, replica::move_check::Ask::Walk { .. }),
-            // What a Soul holds it may always put down: with no mark of its own it takes those of the place the Soul
-            // stands in, and nobody keeps a full hand for the marks of a floor. So does the Soul's own body, at which it
-            // puts by its form. Where it goes is asked on its own.
-            Taken::SetDown(a) => {
-                let tree = self.replica.tree();
-                let held = tree.handle(a.thing).and_then(|h| tree.node(h));
-                let held = held.is_some_and(|n| n.parent() == Some(a.body));
-                !matches!(intent.target, Some(Target::Node(n)) if n == a.body || (held && n == a.thing))
-            }
             _ => true,
         };
         // #8901: a thing kept from the Soul in a closed container is answered as a thing not in the world, as a form's
@@ -7132,7 +7124,8 @@ impl Clock {
         }
     }
 
-    /// Whether a thing `intent` uses (its target, a lift's thing) is private to someone other than its Soul (#3700),
+    /// Whether a thing `intent` uses (its target, a lift's thing) is private to someone other than its Soul (#3700;
+    /// `body` and what it holds are its own),
     /// and (#8920) whether the Soul sees it: [`Private::Hidden`] when every such thing is kept from a Soul's body in a
     /// closed container, by the one rule every act asks ([`acts::Acts::hides_from`]).
     fn private_to(&self, intent: &Intent, actor: Actor, body: Id) -> Option<Private> {
@@ -7153,7 +7146,7 @@ impl Clock {
         let by_soul = matches!(actor, Actor::Soul(_));
         let mut hidden = None;
         for n in [target, thing].into_iter().flatten() {
-            if replica::who_may::private_to(tree, n, soul).is_none() {
+            if replica::who_may::kept_from(tree, n, (soul, body)).is_none() {
                 continue;
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {
@@ -12230,7 +12223,8 @@ impl Clock {
                     && matches!(c.verdict, sim::commit::Verdict::Yes)
             });
             if taking.is_some_and(|c| {
-                replica::who_may::private_to(self.replica.tree(), c.node, soul).is_some()
+                replica::who_may::kept_from(self.replica.tree(), c.node, (soul, act.body))
+                    .is_some()
             }) {
                 self.end(id, |c| c.refusal(actor, sequence, "object.private"));
                 continue;
