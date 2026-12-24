@@ -28,8 +28,9 @@ const matricesOf = (m: Many): THREE.TypedArray | Float32Array => (m as THREE.Ins
 const isLarge = (o: THREE.Object3D): o is THREE.Mesh => { const m = o as THREE.Mesh; return m.isMesh && !isMany(m) && !(m as THREE.SkinnedMesh).isSkinnedMesh && ((m.geometry?.index ?? m.geometry?.attributes.position)?.count ?? 0) > LARGE * 3; };
 
 type Watched = { print: number; since: number; changes: number; last: number; moves: boolean };
-/** One number for where a thing stands and how it is turned. */
-const printOf = ({ elements: e }: THREE.Matrix4) => e[0] * 3.1 + e[2] * 5.3 + e[5] * 7.7 + e[12] * 11.9 + e[13] * 13.3 + e[14] * 17.1;
+/** One number for where a thing stands, how it is turned and how large it is. */
+const WEIGHT = [3.1, 4.3, 5.3, 0, 6.1, 7.7, 8.9, 0, 9.7, 10.3, 11.3, 0, 11.9, 13.3, 17.1, 0];
+const printOf = ({ elements }: THREE.Matrix4) => elements.reduce((sum, v, i) => sum + v * WEIGHT[i], 0);
 /** How a still thing stands in a map: where, with how many triangles, and where each copy of it is. */
 export type Stand = { at: number; triangles: number; places?: ArrayLike<number> };
 export const standOf = (o: THREE.Object3D, triangles: number): Stand => ({ at: printOf(o.matrixWorld), triangles, places: isMany(o) ? matricesOf(o).slice(0, slotsOf(o) * 16) : undefined });

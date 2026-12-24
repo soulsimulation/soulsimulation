@@ -1,8 +1,9 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes.
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
 import { BodyShadows } from '../body-shadows.ts';
-import { registerLookFrame } from '../registry.ts';
+import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
+import { sunShadePatch } from '../sun-shade.ts';
 export const light = {
   /** The sun. */
   sun: 1,
@@ -15,6 +16,7 @@ export const light = {
   wholeShadows: false,
 };
 registerLookFrame(stillSun());
+registerLookPatch(sunShadePatch);
 registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => daylight.setLookScale(1, 1, 1),

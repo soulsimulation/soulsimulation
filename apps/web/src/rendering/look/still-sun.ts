@@ -76,8 +76,8 @@ export function castersOf(roots: readonly THREE.Object3D[], portion = PORTION): 
   return out;
 }
 
-/** Still things in a map, as they stood when it was drawn. */
-type Holds = Map<THREE.Object3D, Stand>;
+/** What casts in a map, as it stood when it was drawn. */
+type Holds = Map<THREE.Mesh, Stand>;
 const NONE: readonly THREE.Object3D[] = [], NOTHING: Holds = new Map();
 export class StillSun implements StillShadow {
   /** `aim` and `draw`: the longest the page was held by them, ms. */
@@ -93,6 +93,8 @@ export class StillSun implements StillShadow {
   /** What the round under way draws: what cast when it began. */
   private round: readonly Part[] = [];
   private held: readonly THREE.Object3D[] = NONE;
+  /** Of each, the meshes that cast. */
+  private groups: readonly { root: THREE.Object3D; casters: readonly THREE.Mesh[] }[] = [];
   /** Of those, the ones that cast: as they stand now, in the round under way, and in the map shown. The page leaves out of
    *  the sun's own map only what the map shown holds as it stands now (`out`); whatever came, moved or grew since is drawn
    *  there until this map has it, so that nothing stands without a shadow. */
@@ -147,11 +149,17 @@ export class StillSun implements StillShadow {
   private collect(top: THREE.Object3D, roots: readonly THREE.Object3D[], now: number) {
     // the stand-ins for heavy models are shown to the shadow pass alone: their hook says which of them cast (shadow-proxy.ts)
     const hook = top.getObjectByName('shadow-proxy hook') as THREE.Mesh | undefined, ask = (h: 'onBeforeShadow' | 'onBeforeRender') => (hook?.[h] as ((r: THREE.WebGLRenderer) => void) | undefined)?.(this.renderer);
-    ask('onBeforeShadow'); this.held = this.things.gather(top, roots, now); const parts: Part[] = [], cast: Holds = new Map();
-    for (const o of this.held) { const of = castersOf([o]); if (of.length) cast.set(o, standOf(o, of.reduce((n, p) => n + p.triangles, 0))); for (const p of of) parts.push(p); }
+    ask('onBeforeShadow'); this.held = this.things.gather(top, roots, now); const parts: Part[] = [], cast: Holds = new Map(), sum = new Map<THREE.Mesh, number>();
+    this.groups = this.held.map((root) => { const of = castersOf([root]); for (const p of of) { parts.push(p); sum.set(p.mesh, (sum.get(p.mesh) ?? 0) + p.triangles); } return { root, casters: [...new Set(of.map((p) => p.mesh))] }; });
+    for (const [mesh, triangles] of sum) cast.set(mesh, standOf(mesh, triangles));
     this.parts = parts; this.cast = cast; ask('onBeforeRender'); this.leaveOut();
   }
-  private leaveOut() { this.out = [...this.shownOf].filter(([o, was]) => { const now = this.cast.get(o); return now && holdsAll(was, now); }).map(([o]) => o); }
+  /** A root whose casters are all held goes whole; of any other the held ones alone, so that one copy that came does not bring back the rest. */
+  private leaveOut() {
+    const held = (m: THREE.Mesh) => { const was = this.shownOf.get(m), now = this.cast.get(m); return !!was && !!now && holdsAll(was, now); }, out: THREE.Object3D[] = [];
+    for (const { root, casters } of this.groups) { const all = casters.filter(held); if (all.length < casters.length) out.push(...all.filter((m) => !m.children.length)); else if (all.length) out.push(root); }
+    this.out = out;
+  }
   private begin(box: Box) {
     const l = (this.spare ??= this.light()), { shadow } = l, cam = shadow.camera, { texel, up, deep, far } = fitSun(box, this.dir.toArray()); cam.up.set(...up);
     l.target.position.set((box[0] + box[3]) / 2, (box[1] + box[4]) / 2, (box[2] + box[5]) / 2); l.position.copy(l.target.position).addScaledVector(this.dir, deep);
@@ -196,7 +204,7 @@ export class StillSun implements StillShadow {
   }
   dispose() {
     const { shadow, userData } = this.baked; if (userData.stillShadow === this) delete userData.stillShadow;
-    if (this.shown) shadow.map = this.was; for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.parts = []; this.held = this.out = NONE; this.cast = this.roundOf = this.shownOf = NOTHING;
+    if (this.shown) shadow.map = this.was; for (const l of [this.shown, this.spare]) l?.shadow.dispose(); this.shown = this.spare = null; this.parts = []; this.held = this.out = NONE; this.groups = []; this.cast = this.roundOf = this.shownOf = NOTHING;
   }
 }
 function topOf(o: THREE.Object3D) { let p = o; while (p.parent) p = p.parent; return p; }

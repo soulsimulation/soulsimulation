@@ -97,7 +97,7 @@ void test('what comes is in the sun\'s own map at once, and leaves it when this 
 
 void test('a still thing that stands elsewhere, or has become more, is drawn in the sun\'s own map until this one has it so', () => {
   const { frame, keeper, state, still, mesh, scene } = rig(), stone = mesh('stone'); still.push(heavy(mesh, 'hill', 900_000), stone); frame(0); frame(16); assert.deepEqual(into(frame(33), 'sun'), ['Soul']);
-  const changes: (() => void)[] = [() => { stone.position.x = 3; scene.updateMatrixWorld(true); }, () => { const more = mesh('moss'); stone.add(more); }];
+  const changes: (() => void)[] = [() => { stone.position.x = 3; scene.updateMatrixWorld(true); }, () => { stone.rotation.x = 0.4; scene.updateMatrixWorld(true); }, () => { stone.scale.z = 2; scene.updateMatrixWorld(true); }, () => { const more = mesh('moss'); stone.add(more); }];
   let t = 33; for (const change of changes) { change(); state.revision++; const { rounds } = keeper.stats; assert.ok(into(frame(t += 16), 'sun').includes('stone')); assert.equal(keeper.stats.rounds, rounds); frame(t += 16); assert.equal(keeper.stats.rounds, rounds + 1); assert.deepEqual(into(frame(t += 16), 'sun'), ['Soul']); }
 });
 
@@ -107,6 +107,15 @@ void test('one more copy of a model drawn together is in the sun\'s own map at o
   frame(0); frame(16); assert.equal(keeper.stats.rounds, 1); assert.deepEqual(into(frame(33), 'sun'), ['Soul']);
   put(2, new THREE.Matrix4().makeTranslation(5, 0, 0)); assert.ok(into(frame(50), 'sun').includes('trees')); assert.equal(keeper.stats.rounds, 1); frame(66); assert.equal(keeper.stats.rounds, 2); assert.deepEqual(into(frame(83), 'sun'), ['Soul']);
   put(0, none); assert.deepEqual(into(frame(100), 'sun'), ['Soul']); assert.equal(keeper.stats.rounds, 2); frame(116); assert.equal(keeper.stats.rounds, 3);
+});
+
+void test('a copy that takes the place of another inside a group the page lists is drawn at once, and only its own model with it', () => {
+  const { frame, keeper, state, still, mesh, scene } = rig(); still.push(heavy(mesh, 'hill', 900_000)); const shape = new THREE.BufferGeometry(); shape.setAttribute('position', new THREE.BufferAttribute(new Float32Array(18), 3));
+  const pools = new THREE.Group(), pool = (name: string) => { const m = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial(), 2); m.name = name; m.castShadow = true; pools.add(m); return m; }, stones = pool('stones'); pool('ferns'); scene.add(pools); (still as THREE.Object3D[]).push(pools);
+  frame(0); frame(16); assert.equal(keeper.stats.rounds, 1); assert.deepEqual(into(frame(33), 'sun'), ['Soul']);
+  stones.setMatrixAt(1, new THREE.Matrix4().makeTranslation(5, 0, 0)); stones.instanceMatrix.needsUpdate = true; state.revision++;   // as many triangles as before
+  const now = into(frame(50), 'sun'); assert.ok(now.includes('stones')); assert.ok(!now.includes('ferns') && !now.includes('hill')); assert.equal(keeper.stats.rounds, 1);
+  frame(66); assert.equal(keeper.stats.rounds, 2); assert.deepEqual(into(frame(83), 'sun'), ['Soul']);
 });
 
 void test('the shadow of what goes is out of the map a few frames later, also while other things keep changing', () => {
