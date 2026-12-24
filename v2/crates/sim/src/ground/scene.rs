@@ -309,6 +309,27 @@ pub struct Terrain {
     tops: std::sync::Arc<Tops>,
 }
 
+/// The side of a terrain's tiles, µm, and each one's (tx, tz).
+pub type Keys = (i64, Vec<(i64, i64)>);
+
+/// The box of the tile (tx, tz) of a terrain of tiles `side` µm a side, `[x0, z0, x1, z1]` µm.
+pub fn tile_box(side: i64, (tx, tz): (i64, i64)) -> [i64; 4] {
+    let (x0, z0) = (tx.saturating_mul(side), tz.saturating_mul(side));
+    [x0, z0, x0.saturating_add(side), z0.saturating_add(side)]
+}
+
+/// The box round the tiles `keys`, as [`tile_box`] gives each: `None` for no tile.
+pub fn tiles_box(side: i64, keys: &[(i64, i64)]) -> Option<[i64; 4]> {
+    keys.iter().map(|k| tile_box(side, *k)).reduce(|b, t| {
+        [
+            b[0].min(t[0]),
+            b[1].min(t[1]),
+            b[2].max(t[2]),
+            b[3].max(t[3]),
+        ]
+    })
+}
+
 /// The tops of ground cover over the terrain, found through a grid ([`super::grid`]).
 #[derive(Default, PartialEq, Eq)]
 struct Tops {
@@ -789,9 +810,27 @@ impl Terrain {
         Terrain::read(n.fields(), Some(bb), None)
     }
 
+    /// The box of each of its tiles, `[x0, z0, x1, z1]` mm, its far edges not on it (as [`Scene::of`] widens the squares
+    /// cut by all of them); none of a tile past the grid the ground is cut in.
+    pub(super) fn tile_boxes(&self) -> impl Iterator<Item = [i32; 4]> + '_ {
+        let side = self.side / 1000;
+        self.tiles.keys().filter_map(move |&(tx, tz)| {
+            let (x, z) = (tx.checked_mul(side)?, tz.checked_mul(side)?);
+            let far = |v: i64| v.checked_add(side - 1);
+            let mm = |v: i64| i32::try_from(v).ok();
+            Some([mm(x)?, mm(z)?, mm(far(x)?)?, mm(far(z)?)?])
+        })
+    }
+
     /// The box its tiles cover, `[x0, z0, x1, z1]` µm, read from the tiles' keys alone (#3958): `None` when node `id`
     /// holds no terrain.
     pub fn extent(tree: &Tree, id: Id) -> Result<Option<[i64; 4]>, String> {
+        Ok(Terrain::keys(tree, id)?.and_then(|(side, keys)| tiles_box(side, &keys)))
+    }
+
+    /// The side of its tiles, µm, and each one's (tx, tz), read from the tiles' keys alone: `None` when node `id` holds
+    /// no terrain.
+    pub fn keys(tree: &Tree, id: Id) -> Result<Option<Keys>, String> {
         let n = tree
             .node(tree.handle(id).ok_or("no such node")?)
             .ok_or("no such node")?;
@@ -805,24 +844,12 @@ impl Terrain {
             .checked_mul(1000)
             .filter(|s| *s > 0)
             .ok_or("a terrain tile of no size")?;
-        let mut bb: Option<[i64; 4]> = None;
-        for r in row(rows) {
-            let (Some(tx), Some(tz)) = (row(r).first().and_then(int), row(r).get(1).and_then(int))
-            else {
-                return Err("a terrain tile is [tx, tz, heights, classes]".into());
-            };
-            let (x0, z0) = (tx.saturating_mul(side), tz.saturating_mul(side));
-            let t = [x0, z0, x0.saturating_add(side), z0.saturating_add(side)];
-            bb = Some(bb.map_or(t, |b| {
-                [
-                    b[0].min(t[0]),
-                    b[1].min(t[1]),
-                    b[2].max(t[2]),
-                    b[3].max(t[3]),
-                ]
-            }));
-        }
-        Ok(bb)
+        let key = |r| match (row(r).first().and_then(int), row(r).get(1).and_then(int)) {
+            (Some(tx), Some(tz)) => Ok((tx, tz)),
+            _ => Err("a terrain tile is [tx, tz, heights, classes]".to_owned()),
+        };
+        let keys = row(rows).iter().map(key).collect::<Result<_, _>>()?;
+        Ok(Some((side, keys)))
     }
 
     /// The terrain in a ground's `fields`, its tiles that meet `bb` (all without one), each shared with `last` where it is
