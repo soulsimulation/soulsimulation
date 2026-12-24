@@ -487,6 +487,8 @@ async function run(stream: URL) {
     // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
     // copy holds everything; a ground that is not drawn comes back below, with its frame.)
     if (rest) nodes = nodes.filter(n => !((n.tiles || n.far) && same(known.get(n.id), n)));
+    // the tiles of a shaped ground that are other than the page has them (ground-time.ts)
+    const reshaped = new Map(nodes.flatMap(n => { const was = rest && n.tiles && drawn.has(n.id) ? known.get(n.id)?.tiles : undefined; if (!was) return []; const had = new Map(was.map(t => [`${t[0]},${t[1]}`, t[2]])); return [[n.id, n.tiles!.flatMap(t => same(had.get(`${t[0]},${t[1]}`), t[2]) ? [] : [`${t[0]},${t[1]}`])] as const]; }));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
       const was = known.get(node.id);
@@ -511,7 +513,7 @@ async function run(stream: URL) {
     shown.sort((a, b) => a[0] - b[0]); // a frame before what is in it
     const visible = shown.map(([, id]) => {
       const n = known.get(id)!;
-      return { ...n, ...(n.tiles ? { tiles: n.tiles.map(t => [t[0], t[1], t[2].slice(), t[3].slice()] as NonNullable<NodeRec['tiles']>[number]) } : {}) };
+      return { ...n, ...(reshaped.has(n.id) ? { tilesChanged: reshaped.get(n.id) } : {}), ...(n.tiles ? { tiles: n.tiles.map(t => [t[0], t[1], t[2].slice(), t[3].slice()] as NonNullable<NodeRec['tiles']>[number]) } : {}) };
     });
     const transfer: Transferable[] = [];
     // A retained unresolved record may become drawable later; transfer fresh buffers, retaining its exact bytes.

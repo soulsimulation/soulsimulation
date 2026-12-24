@@ -19,12 +19,13 @@
 // roof, a door's size) are the def's defaults. Things a creator places later are not here: creator-kinds.ts sends them as the stream shows them.
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
-import { GROUND_PALETTES as PALETTES, TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
+import { GROUND_PALETTES as PALETTES, TILE_M, type Ground } from '@souls/ground';
 import { inHand, placedOf } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
 import { offerScene } from './scene-offer.ts';
+import { groundTime, tileHeights } from '../ground-time.ts';
 import { KIND_COVER } from './kind-bounds.ts';
 import type { GroundMsg } from './far-ground.ts';
 import { SheetGround } from './sheet-ground.ts';
@@ -143,19 +144,6 @@ export function speciesDefs(params: unknown): string[] {
   return Array.isArray(p) ? p.flatMap((x) => (typeof (x as { def?: unknown } | null)?.def === 'string' ? [(x as { def: string }).def] : [])) : [];
 }
 
-/** The open ground's heights by tile (`tx,tz` -> TILE_N² metres), when its tiles are the page's own size. */
-export function tileHeights(ground: NodeRec | undefined): Map<string, Float32Array> {
-  const out = new Map<string, Float32Array>();
-  if (!ground?.tiles || ground.tileSize !== TILE_M * 1000) return out;
-  for (const [tx, tz, bytes] of ground.tiles) {
-    if (bytes.byteLength !== TILE_N * TILE_N * 4) continue;
-    const mm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), h = new Float32Array(TILE_N * TILE_N);
-    for (let i = 0; i < h.length; i++) h[i] = mm.getInt32(i * 4, true) / 1000;
-    out.set(tileKey(tx, tz), h);
-  }
-  return out;
-}
-
 /** The snapshot of the world the stream's nodes hold. */
 export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -249,7 +237,8 @@ export class SceneFromStream {
   private waits = false; private waited = false;
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
-    if (!c || this.done) return;
+    if (!c) return;
+    if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
     // the open ground, with its terrain tiles or none (flat ground: N2's test world)
@@ -266,6 +255,8 @@ export class SceneFromStream {
     this.done = true;
     const s = streamSnapshot([...this.nodes.values()], this.worldId, undefined, undefined, ground.far ? this.sheets() : null);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
+    // a renewed connection names its ground as an edit does: only the tiles that differ are taken, and one that waits is older
+    if ('want' in s.heights) { /* a large world's says itself what changed (sheet-ground.ts) */ } else if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
     this.onHeld(s.held);
     offerScene(s);
   }
