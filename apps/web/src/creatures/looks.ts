@@ -15,7 +15,7 @@ export type Creature = {
   dispose(): void;
 };
 export type Options = {
-  /** The height of the ground the page draws at x, z (metres); `y` is the height the world gives there. Without it `y` holds. */
+  /** The height of the ground the page draws at x, z (metres); `y` is the height the world gives there. laid-ground.ts makes such an answer. Without it `y` holds. */
   ground?: Ground;
   /** What shiny parts mirror at x, y, z, filtered as three filters an environment; null: the scene's own. Asked now and then, not every frame. */
   mirror?(x: number, y: number, z: number): { map: Texture; strength: number } | null;

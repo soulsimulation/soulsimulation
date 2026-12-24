@@ -120,8 +120,8 @@ function brushes(pot: Pots, shell: Form, own: number): Record<string, Brush> {
     ball(d, P, _n, p, q) {
       const s = Math.hypot(p, q), a = Math.atan2(p, q), line = 0.5 + 0.5 * Math.sin(a * 58 + 3 * Math.sin(a * 11)); over(d, pot.eye, 1);
       over(d, pot.eyeLit, 0.75 * smooth(0.30, 0.48, s) * (1 - smooth(0.70, 0.95, s)) * (0.55 + 0.45 * line) * (0.75 + 0.25 * mist(P, 90, 1)));
-      // An eye is a dark mirror: as metal its colour is how much it mirrors, some three times what glaze does.
-      for (let c = 0; c < 3; c++) d.c[c] = 0.10 + 0.55 * d.c[c]; d.m = 1; d.r = 0.035;
+      // An eye is a dark mirror: as metal its colour is how much it mirrors, some five times what glaze does.
+      for (let c = 0; c < 3; c++) d.c[c] = 0.20 + 0.50 * d.c[c]; d.m = 1; d.r = 0.035;
     },
     feeler(d, P, _n, p, q, form) {
       const t = along(q), side = form.name.endsWith('left') ? 1 : -1, g = PINCH[side], m = mist(P, 70, 6), f = mist(P, 200, 3), last = g[g.length - 1];
