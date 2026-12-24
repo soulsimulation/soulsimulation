@@ -12,6 +12,9 @@
 //!
 //! `cargo test -p worldd --test driven -- --nocapture` from `v2/` (a world each, about three minutes).
 
+// Served worlds on the real clock: their log is waited for in real time.
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
