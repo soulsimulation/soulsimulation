@@ -163,7 +163,10 @@ fn rows_of_a_large_field_are_looked_at_where_they_stand() {
     let bytes = asked(|| turning.committed(&kinds, w.replica.tree(), &effects, 50_000));
     println!("a change of 2 rows of a field of {whole} bytes: {bytes} bytes asked for");
     assert!(whole > 1 << 20, "a large field");
-    assert!(bytes < 1024, "{bytes} bytes asked for, of a field of {whole}");
+    assert!(
+        bytes < 1024,
+        "{bytes} bytes asked for, of a field of {whole}"
+    );
     assert!(turning.drawn.is_empty(), "no part turned");
 
     // A door that opens is still seen, and a tick is counted at all: what turns is written down.
