@@ -827,33 +827,3 @@ fn goes_on(name: &str, args: &[&str], under_way: impl Fn(&Place)) {
     drop(served);
     place.end();
 }
-
-/// Trial only: what a second and a third rise do to the first, on a bicycle that simply stands.
-#[test]
-fn trial_rise_asked_twice() {
-    let place = Place::new("twice");
-    let served = serve(&place.dir);
-    let (mut a, me) = place.join(1);
-    for (verb, on) in [("eden:rise", None), ("eden:stand", Some(me))] {
-        for (n, ms) in [(1, 60), (2, 60), (3, 60), (2, 400), (3, 400), (6, 60)] {
-            a.form("ride", place.bicycle);
-            for _ in 0..n {
-                a.send(verb, on, BTreeMap::new());
-                std::thread::sleep(Duration::from_millis(ms));
-            }
-            println!("TRIAL-TWICE {verb} {n} times, {ms} ms apart:");
-            for _ in 0..n {
-                let said = a.answer(verb);
-                println!("TRIAL-TWICE   {said:?}");
-            }
-            std::thread::sleep(Duration::from_secs(4));
-            let seat = place.on_foot(me).last().expect("a row").seat;
-            println!("TRIAL-TWICE   afterwards still in it: {}", seat.is_some());
-            if seat.is_some() {
-                a.form("stand", me);
-            }
-        }
-    }
-    drop(served);
-    place.end();
-}
