@@ -241,5 +241,10 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
         "roams served: after a restart it was at {:?} at that moment, before it {:?}",
         on.at, place.at
     );
+    let off = [on.at.x - place.at.x, on.at.z - place.at.z].map(i64::abs);
+    assert!(
+        off.iter().all(|d| *d < 100_000),
+        "{off:?} um off after a restart"
+    );
     drop(s);
 }
