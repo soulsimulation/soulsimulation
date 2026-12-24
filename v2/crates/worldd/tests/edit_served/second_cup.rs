@@ -213,3 +213,65 @@ async fn what_an_act_makes_comes_down_among_things_that_leave_no_room() {
     r.done(0, "eden:sit_in", "cards", &[]);
     r.done(0, "eden:draw_a_hand", "cards", &[]);
 }
+
+/// The construction and carpentry entries, by file name.
+fn building() -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let mut out = Vec::new();
+    for family in ["construction", "carpentry"] {
+        for f in std::fs::read_dir(root.join(family)).unwrap() {
+            let p = f.unwrap().path();
+            if p.extension().is_some_and(|x| x == "json") {
+                let name = p.file_stem().unwrap().to_string_lossy().into_owned();
+                out.push((name, std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// The shade site's own boxes as the world holds them, and where a mug put next to `by` goes, µm in the ground.
+async fn mug_by(tag: &str, parts: &[(&'static str, &str, At)], by: &str) {
+    let all = building();
+    let kinds: Vec<(&str, &str)> = all.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let mut things = vec![
+        ("mug", "eden:coffee_mug", At::Ground(-28, 29)),
+        ("site", "mars:shade_site", At::Ground(-26, 30)),
+    ];
+    for (name, kind, at) in parts {
+        let at = match at {
+            At::Ground(x, z) => At::Ground(*x, *z),
+            At::In(on, k) => At::In(on, *k),
+        };
+        things.push((*name, *kind, at));
+    }
+    let mut r = room_of(tag, &kinds, &things).await;
+    println!("{tag}: the site's boxes {:?}", r.boxes("site"));
+    r.done(1, "eden:take", "mug", &[]);
+    r.set_by(1, "mug", "next_to", by);
+    println!("{tag}: the mug by the {by} at {:?}, in {:?}", r.at("mug"), r.places()["mug"]);
+    assert_eq!(r.at("mug").y, 0, "{tag}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shade_mug_by_the_site() {
+    mug_by("shade-mug-site", &[], "site").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shade_mug_by_the_cloth_alone() {
+    let parts = [("cloth", "mars:shade_cloth", At::In("site", 4))];
+    mug_by("shade-mug-cloth", &parts, "cloth").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shade_mug_by_the_cloth_of_a_whole_shade() {
+    let parts = [
+        ("bent_a", "mars:timber_bent", At::In("site", 0)),
+        ("bent_b", "mars:timber_bent", At::In("site", 1)),
+        ("rail_l", "mars:timber_rail", At::In("site", 2)),
+        ("rail_r", "mars:timber_rail", At::In("site", 3)),
+        ("cloth", "mars:shade_cloth", At::In("site", 4)),
+    ];
+    mug_by("shade-mug-whole", &parts, "cloth").await;
+}

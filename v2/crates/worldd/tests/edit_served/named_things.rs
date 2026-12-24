@@ -301,6 +301,14 @@ impl Room {
         node.place().expect("in the world").position
     }
 
+    /// The boxes the world holds of `thing` (field 12).
+    pub(super) fn boxes(&self, thing: &str) -> Option<Value> {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(self.made[thing]).unwrap()).unwrap();
+        node.fields().get(&12).cloned()
+    }
+
     /// How a refusal names `thing`.
     pub(super) fn said(&self, thing: &str) -> String {
         replica::world_model::show(self.made[thing])
