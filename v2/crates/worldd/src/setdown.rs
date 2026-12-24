@@ -540,6 +540,7 @@ pub fn check(
     };
     let header = copy.header();
     let none = |_: &Name| None;
+    let unseen = |id| crate::acts::hidden_from(&tree, entries, id, a.body);
     // #8843: a body of another class out of reach is sent to a point on its own class's ground.
     let planned = town.with_grounds(reach.size, |_, ground, sized| {
         let mut w = e4::World {
@@ -548,6 +549,7 @@ pub fn check(
             ground,
             sized,
             outlines: &none,
+            unseen: &unseen,
             header,
             mint,
         };
@@ -851,6 +853,7 @@ pub fn check_makes(
                     ground: &mut *ground,
                     sized: None,
                     outlines: &outline,
+                    unseen: &|_| false,
                     header,
                     mint: &mut *mint,
                 };
