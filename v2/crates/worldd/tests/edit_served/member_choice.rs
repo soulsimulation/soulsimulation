@@ -283,9 +283,8 @@ fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
     assert_eq!(row.fills(7, Duration::from_secs(150)), row.frames[0]);
 }
 
-/// Two pallets, as high as a frame is carried, bar the ground the middle frame would be raised from, on both sides of it
-/// and neither end's. The build passes the middle over, and the ends wait for it. The pallets gone, it goes up. Before,
-/// the build went on with an end.
+/// The end frames wait for the middle one: with pallets on its ground it is passed over and no end is begun. The pallets
+/// gone, it goes up first.
 #[test]
 fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
     let row = row("middle", &[], (4, -9), &EAST, &[(0, 900), (0, -900)]);
@@ -326,4 +325,19 @@ fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
         "the middle is the first; said {:?}",
         row.said()
     );
+}
+
+/// The two frames nearest to the first place lie shut in between pallets, the third lies free. Each is tried once for
+/// that place, which the others wait for, and the third goes in.
+#[test]
+fn i9142_each_loose_frame_is_tried_for_the_place_the_others_wait_for() {
+    // Beside each frame at both ends of its length, and before its foot and its head.
+    let about = |out: i64| {
+        [(1_650, 0), (4_000, 1_550), (4_000, -1_550), (7_400, 1_550), (7_400, -1_550), (10_250, 0)]
+            .map(|(x, z)| (out * x, -3_048 + z))
+    };
+    let pallets = [about(-1), about(1)].concat();
+    let row = row("each-tried", &[], (4, -9), &EAST, &pallets);
+    assert_eq!(row.fills(1, Duration::from_secs(700)), row.frames[2]);
+    println!("said {:?}", row.said());
 }
