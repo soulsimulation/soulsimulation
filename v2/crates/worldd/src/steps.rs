@@ -8276,8 +8276,9 @@ impl Engine {
             for h in hands.iter().skip(1) {
                 b.release_pickup(parent, h.body, h.intent);
             }
+            let failed = |body, order| short_of_its_place(b.orders.ended(body), order);
             if let Some(asm) = self.asm.as_mut() {
-                asm.settled(crew);
+                asm.led_on(crew, front, LED_NEARER, failed);
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
@@ -8308,6 +8309,14 @@ impl Engine {
                 || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
                 || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
         });
+        // #10449: led on again and again, and one of its carriers is no nearer its place each time.
+        let in_vain = (self.asm.as_ref()).filter(|_| given_up.is_none() && carry.is_some());
+        let in_vain =
+            in_vain.and_then(|a| a.led_in_vain(crew, (front, LED_NEARER), LED_GIVEN_UP, now));
+        if let Some((mover, waited)) = in_vain {
+            given_up = Some((front, unsettled(mover, waited)));
+            unsettles = true;
+        }
         if given_up.is_none() && waiting {
             // Only the crew's own Follow names a place to wait for. A carrier at its
             // offset, or busy with an act of its own, cannot hold up this count.
@@ -8401,6 +8410,12 @@ impl Engine {
                     self.led_stalls.remove(&crew);
                     self.led_near.remove(&crew);
                     self.led.remove(&crew);
+                }
+                // It cannot be set down here: what kept its carrier may be gone, so the crew is led on once more.
+                if in_vain.is_some()
+                    && let Some(asm) = self.asm.as_mut()
+                {
+                    asm.settled(crew);
                 }
                 // #9242: over somebody, or where it would tip, it is carried aside and set down there.
                 if carried_aside::rests_elsewhere(&r) {

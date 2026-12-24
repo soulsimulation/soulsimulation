@@ -334,6 +334,15 @@ fn off(name: &'static str, tag: &str, turns: usize) {
     run(name, tag, Variant { stock, ..PLAIN });
 }
 
+/// #10449: a frame lies across two beams with its end where the second carrier of the first frame has to stand as that is
+/// laid down to be raised. The way there is free for the crew, but the carrier is stopped short of its place, by over a
+/// metre, each time the crew is led on. The build says so and has the frame put down, and is never silent for long.
+#[test]
+fn i10449_a_part_lies_where_a_carrier_is_to_stand_and_the_build_is_not_silent() {
+    let stock = Stock::But("frame_2", 389, 1627);
+    run("a carrier's place taken", "i10449p", Variant { stock, ..PLAIN });
+}
+
 /// #9201: the one who leaves steps clear of the part it carried, of the build's places and of its loose parts, so the
 /// crew that takes the part up again is not held by its body.
 #[test]

@@ -1540,6 +1540,8 @@ struct Settling {
     // A failed order is checked once, even if nobody was in its way.
     failures: BTreeMap<Id, Option<(Id, Vec3)>>,
     said: Option<SettlingWait>,
+    /// Where its leader stood as it was led again though a carrier had just failed to come to its place (#10449).
+    led_from: Option<Vec3>,
 }
 
 struct SettlingWait {
@@ -1550,6 +1552,15 @@ struct SettlingWait {
 }
 
 impl Settling {
+    /// Whether a lead that has its leader at `front` leaves the wait as it is (#10449): a carrier `failed` to come to
+    /// its place, and the leader has come no further since, though it was led again. Something lies where that carrier
+    /// is to stand: each lead walks it up to that once more, and a count that began anew with each would never end.
+    fn waits_on(&mut self, front: Vec3, further: i64, failed: bool) -> bool {
+        let from = self.led_from.or(failed.then_some(front));
+        self.led_from = from.filter(|f| sim::reach::flat([f.x, f.z], [front.x, front.z]) < further);
+        self.led_from.is_some()
+    }
+
     fn observe(&mut self, gaps: &[(Id, i64)], nearer: i64, now: Micros) -> Option<(Id, Micros)> {
         self.gaps
             .retain(|body, _| gaps.iter().any(|(id, _)| id == body));
@@ -7360,6 +7371,44 @@ impl Assembly {
         self.sent.remove(&activity);
     }
 
+    /// Crew `activity` is led on, its leader at `front`: its carriers move with the part, and nobody is waited for. But
+    /// a wait goes on that this lead does not end ([`Settling::waits_on`]): `failed` says whether an order a carrier had
+    /// to come to its place ended short of it, and `further` how far on the leader has to be.
+    pub(crate) fn led_on(
+        &mut self,
+        activity: Id,
+        front: Vec3,
+        further: i64,
+        failed: impl Fn(Id, Id) -> bool,
+    ) {
+        let Some(s) = self.sent.get_mut(&activity) else {
+            return;
+        };
+        let failed = s.orders.iter().any(|(body, (order, _))| failed(*body, *order));
+        if !s.waits_on(front, further, failed) {
+            self.sent.remove(&activity);
+        }
+    }
+
+    /// The carrier crew `activity` was led again for in vain ([`Assembly::led_on`]), its leader still at `front`, once
+    /// that has lasted `limit`, and for how long. It stays given up though everybody stands still then: led once more
+    /// they would never stand still for as long as it takes to judge where the part would rest.
+    pub(crate) fn led_in_vain(
+        &self,
+        activity: Id,
+        (front, further): (Vec3, i64),
+        limit: Micros,
+        now: Micros,
+    ) -> Option<(Id, Micros)> {
+        let s = self.sent.get(&activity)?;
+        let from = s.led_from?;
+        if sim::reach::flat([from.x, from.z], [front.x, front.z]) >= further {
+            return None;
+        }
+        let (since, id) = s.gaps.iter().map(|(&id, g)| (g.1, id)).min()?;
+        (now - since >= limit).then_some((id, now - since))
+    }
+
     /// A put refused by the very body the crew just waited beside continues that wait, provided
     /// the body has not moved off. An unrelated refusal keeps its own limit (#8717).
     pub(crate) fn after_follow(
@@ -7968,6 +8017,50 @@ mod tests {
         assert_eq!(at(31, &[(back, 400_000), (side, 200_000)]), Some((back, 2)));
         assert_eq!(at(32, &[(side, 200_000)]), Some((side, 1)));
         assert_eq!(at(33, &[]), None);
+    }
+
+    /// #10449: a carrier whose way to its place failed is walked up to what lies there again with each lead of its crew:
+    /// while the leader comes no further that is one wait. A lead that takes the crew on ends it, and so does one after
+    /// a carrier that came to its place.
+    #[test]
+    fn i10449_a_lead_that_takes_a_crew_no_further_leaves_its_wait_for_a_carrier_as_it_is() {
+        let mut mint = Minter::new(replica::ids::Scope([0x59; 16]));
+        let mut next = || mint.mint().unwrap();
+        let (crew, back) = (next(), next());
+        let mut w = PutWorld::resting(
+            sim::ground::scene::GROUND,
+            Vec3::new(8_000_000, 0, 3_000_000),
+            [1_000_000, 0],
+            Rests::Floor,
+        );
+        let asm = &mut w.asm;
+        let (sec, near) = (1_000_000, 100_000);
+        let at = |x| Vec3::new(x, 0, 0);
+        // Each round 3 s of walking up to 1.29 m short, the follow's end by name, and a lead from the same spot.
+        for round in 0..10 {
+            let (order, now) = (next(), round * 3 * sec);
+            let gaps = [(back, order, 1_290_000 + round, Vec3::ZERO)];
+            assert_eq!(asm.settling(crew, &gaps, near, now), Some((back, now)));
+            asm.led_on(crew, at(round), near, |body, o| (body, o) == (back, order));
+            // The lead's next pass: its new follow replaced the failed one.
+            asm.led_on(crew, at(round), near, |_, _| false);
+            // Given up after its time only, and only where it stands.
+            let vain = |asm: &Assembly, x| asm.led_in_vain(crew, (at(x), near), 27 * sec, now);
+            assert_eq!(vain(asm, round), (round == 9).then_some((back, now)));
+            assert_eq!(vain(asm, near + 10), None);
+        }
+        // The leader a step on: a new wait.
+        asm.led_on(crew, at(near + 10), near, |_, _| false);
+        let order = next();
+        let gaps = [(back, order, 1_290_000, Vec3::ZERO)];
+        assert_eq!(asm.settling(crew, &gaps, near, 31 * sec), Some((back, 0)));
+        // A lead after a follow that did not fail ends the wait, wherever the leader stands.
+        asm.led_on(crew, at(0), near, |_, _| false);
+        assert_eq!(asm.settling(crew, &gaps, near, 40 * sec), Some((back, 0)));
+        // A carrier that comes nearer after all is not one that waits.
+        asm.led_on(crew, at(0), near, |_, _| true);
+        let nearer = [(back, order, 300_000, Vec3::ZERO)];
+        assert_eq!(asm.settling(crew, &nearer, near, 45 * sec), Some((back, 0)));
     }
 
     #[test]
