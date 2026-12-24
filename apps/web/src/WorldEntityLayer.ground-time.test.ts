@@ -18,7 +18,7 @@ async function layerOf(half: number) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
-  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
+  const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); await loadFarGround();
   const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'ground' }), heights = flat(half); model.library = coreLibrary(); fixTerrain(model.terrain, heights); groundTime.now = heights;
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; Object.assign(self, { model, seq: 1, fromStream: true, groundShown: heights }); layer.active = true;
   layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
