@@ -437,7 +437,9 @@ impl Engine {
     /// Each load held between bodies on `ground`: its crew, its middle on the ground and how far it reaches from there
     /// whichever way it is turned, µm.
     fn loads_about(&self, ground: Id) -> impl Iterator<Item = (Id, Xz, i64)> + '_ {
-        let on = self.active_and_pending().filter(move |(_, k)| k.ground == ground);
+        let on = self
+            .active_and_pending()
+            .filter(move |(_, k)| k.ground == ground);
         on.filter_map(|(&crew, k)| {
             let at = (k.staged.map(|s| s.sample.0))
                 .or_else(|| k.hoist.map(|h| h.at.0))
@@ -834,16 +836,8 @@ impl Engine {
             .mint()
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         let world = (Cause::World, Actor::World);
-        let mut out = crate::carrier::put_down(
-            live,
-            &self.header,
-            transfer,
-            id,
-            at,
-            pose.yaw,
-            now,
-            world,
-        )?;
+        let mut out =
+            crate::carrier::put_down(live, &self.header, transfer, id, at, pose.yaw, now, world)?;
         // Short of where it was steered it says so: where to, and who or what was in the way.
         let short = phase < d.course.within;
         let mut why = BTreeMap::from([
@@ -893,7 +887,16 @@ impl Engine {
             let order = Order { to, ..d.order };
             let make = d.going.make.clone();
             let by = (Cause::World, Actor::World);
-            match self.set_off(live, c, slots, town, (id, make, order, d.ways), &poses, now, by) {
+            match self.set_off(
+                live,
+                c,
+                slots,
+                town,
+                (id, make, order, d.ways),
+                &poses,
+                now,
+                by,
+            ) {
                 Ok(()) => return,
                 Err(r) => eprintln!("worldd: {} does not go round: {r}", show(id)),
             }
@@ -1168,7 +1171,10 @@ impl Engine {
     fn drive_restored(&mut self, live: &Tree, slots: &mut Slots, town: &Town, id: Id) {
         let read = || -> R<Drive> {
             let gone = || refusal("not-a-carrier", show(id));
-            let n = live.handle(id).and_then(|h| live.node(h)).ok_or_else(gone)?;
+            let n = live
+                .handle(id)
+                .and_then(|h| live.node(h))
+                .ok_or_else(gone)?;
             let order = order_of(n.fields()).ok_or_else(gone)?;
             let course = n.fields().get(&F_COURSE).and_then(Course::read);
             let course = course.ok_or_else(gone)?;

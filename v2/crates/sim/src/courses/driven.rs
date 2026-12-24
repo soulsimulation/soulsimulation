@@ -26,6 +26,7 @@ use replica::pose::{Quat, Vec3};
 use replica::schedule::course::{Course, FULL_RATE, Going, Shape, Station, Table, Way, turn};
 use replica::time::Micros;
 
+use crate::ground::cut_round;
 use crate::ground::scene::{Solid, Terrain, Xz};
 use crate::mover::Surface;
 
@@ -157,7 +158,8 @@ impl Make {
     fn off_by(&self, at: Xz, [right, ahead]: [Xz; 2], q: Xz) -> i64 {
         let d = [q[0] - at[0], q[1] - at[1]];
         let along = |a: Xz| {
-            ((i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1])) >> 20) as i64
+            ((i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1])) >> 20)
+                as i64
         };
         let out = |k: usize, v: i64| ((v - self.middle[k]).abs() - self.half[k]).max(0);
         len([out(0, along(right)), out(1, along(ahead))])
@@ -174,7 +176,9 @@ impl Make {
         let far = len([b.at[0] - a.at[0], b.at[1] - a.at[1]])
             + (i128::from(self.reach()) * i128::from(by.abs()) * 17_454 / 1_000_000_000) as i64;
         let n = far / POSES + 1;
-        let part = move |a: i64, d: i64, k: i64| a + (i128::from(d) * i128::from(k) / i128::from(n)) as i64;
+        let part = move |a: i64, d: i64, k: i64| {
+            a + (i128::from(d) * i128::from(k) / i128::from(n)) as i64
+        };
         (1..=n).map(move |k| Pose {
             at: [0, 1].map(|i| part(a.at[i], b.at[i] - a.at[i], k)),
             yaw: part(a.yaw, by, k).rem_euclid(360_000),
@@ -212,9 +216,16 @@ fn off_ring(ring: &[Xz; 4], p: Xz) -> i64 {
     let to = |(a, b): (Xz, Xz)| {
         let d = [b[0] - a[0], b[1] - a[1]];
         let l = sq(d[0]) + sq(d[1]);
-        let t = i128::from(p[0] - a[0]) * i128::from(d[0]) + i128::from(p[1] - a[1]) * i128::from(d[1]);
+        let t =
+            i128::from(p[0] - a[0]) * i128::from(d[0]) + i128::from(p[1] - a[1]) * i128::from(d[1]);
         let t = t.clamp(0, l);
-        let on = |k: usize| a[k] + if l == 0 { 0 } else { (i128::from(d[k]) * t / l) as i64 };
+        let on = |k: usize| {
+            a[k] + if l == 0 {
+                0
+            } else {
+                (i128::from(d[k]) * t / l) as i64
+            }
+        };
         len([p[0] - on(0), p[1] - on(1)])
     };
     sides.map(to).into_iter().min().unwrap_or(0)
@@ -223,10 +234,10 @@ fn off_ring(ring: &[Xz; 4], p: Xz) -> i64 {
 impl Ground {
     /// Whether a body could stand at `p`, the thing itself out of the way.
     fn open(&self, p: Xz) -> bool {
-        let body = Size::Standard.radius_mm() * 1000;
+        let body = Size::Standard.radius_mm();
         self.surface.holds(p)
-            || (self.own.iter().any(|r| off_ring(r, p) <= body + 1_000)
-                && self.near.iter().all(|s| off_ring(&s.ring, p) >= body))
+            || (self.own.iter().any(|r| cut_round(r, p, body))
+                && self.near.iter().all(|s| off_ring(&s.ring, p) >= body * 1000))
     }
 
     /// The ground's height at `p`, µm.
@@ -317,7 +328,8 @@ pub fn passing(
         let at = |k: i64| leg.start + (i128::from(leg.dur) * i128::from(k) / i128::from(n)) as i64;
         ends.extend((0..n).map(at).filter(|t| *t >= from));
     }
-    ends.into_iter().map(move |t| (t, pose_of(table, placed, t)))
+    ends.into_iter()
+        .map(move |t| (t, pose_of(table, placed, t)))
 }
 
 /// A thing on its way, as everything about it has to know it: what it is and the course it goes.
@@ -499,7 +511,16 @@ type Square = (i64, i64);
 type Next = Reverse<(i64, i64, Square)>;
 
 /// The squares next to a square.
-const ROUND: [Square; 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+const ROUND: [Square; 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (1, -1),
+    (-1, 1),
+    (-1, -1),
+];
 
 /// How far each square of the ground about a point is from it, the way the thing's middle can go: read from the point
 /// toward where it is asked for, and no farther.
@@ -567,13 +588,26 @@ impl Guide {
         }
         let m = self.middle(s);
         let round = make.half[0] - COVERS;
-        let ring = [[0, 1], [1, 0], [0, -1], [-1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+        let ring = [
+            [0, 1],
+            [1, 0],
+            [0, -1],
+            [-1, 0],
+            [1, 1],
+            [1, -1],
+            [-1, 1],
+            [-1, -1],
+        ];
         let least = make.half[0];
         let free = ground.open(m)
             && (ground.about.iter()).all(|(q, r)| len([m[0] - q[0], m[1] - q[1]]) >= r + least)
             && (round <= 0
                 || ring.iter().all(|d| {
-                    let r = if d[0] != 0 && d[1] != 0 { round * 7 / 10 } else { round };
+                    let r = if d[0] != 0 && d[1] != 0 {
+                        round * 7 / 10
+                    } else {
+                        round
+                    };
                     ground.open([m[0] + d[0] * r, m[1] + d[1] * r])
                 }));
         self.free.insert(s, free);
@@ -582,7 +616,13 @@ impl Guide {
 
     /// Reads on until square `s` is reached: how far it is, in thousandths of a square's side. `None` when there is no
     /// way, or none within what the guide may read.
-    fn far(&mut self, ground: &Ground, make: &Make, s: (i64, i64), left: &mut usize) -> Option<i64> {
+    fn far(
+        &mut self,
+        ground: &Ground,
+        make: &Make,
+        s: (i64, i64),
+        left: &mut usize,
+    ) -> Option<i64> {
         if let Some(d) = self.done.get(&s) {
             return Some(*d);
         }
@@ -595,7 +635,11 @@ impl Guide {
             // Beside a wall a thing has room as it is turned there and a round has none: from such a point it is read on
             // from the nearest squares that have.
             let wide = at == (0, 0) && !self.free(ground, make, at);
-            let round = if wide { within(beyond(make)) } else { ROUND.to_vec() };
+            let round = if wide {
+                within(beyond(make))
+            } else {
+                ROUND.to_vec()
+            };
             for (x, z) in round {
                 let next = (at.0 + x, at.1 + z);
                 let g = g + least((0, 0), (x, z));
@@ -606,7 +650,8 @@ impl Guide {
                     continue;
                 }
                 self.best.insert(next, g);
-                self.open.push(Reverse((g + least(next, self.toward), g, next)));
+                self.open
+                    .push(Reverse((g + least(next, self.toward), g, next)));
             }
             if at == s {
                 return Some(g);
@@ -616,7 +661,13 @@ impl Guide {
     }
 
     /// How far `p` is, µm, by its square or the nearest one beside it that is reached.
-    fn at(&mut self, ground: &Ground, make: &Make, p: Xz, left: &mut usize) -> Option<(i64, (i64, i64))> {
+    fn at(
+        &mut self,
+        ground: &Ground,
+        make: &Make,
+        p: Xz,
+        left: &mut usize,
+    ) -> Option<(i64, (i64, i64))> {
         let s = self.square(p);
         // A pose with room can lie on a square whose middle has none, or where a round as wide as the thing has none.
         for (x, z) in [(0, 0)].into_iter().chain(within(beyond(make))) {
@@ -752,7 +803,11 @@ impl Seek {
         let mut left = SQUARES_MOST / 8;
         let aim = out.toward;
         let _ = out.far(&self.ground, &self.make, aim, &mut left);
-        let near = out.done.keys().min_by_key(|s| (least(**s, aim), **s)).copied();
+        let near = out
+            .done
+            .keys()
+            .min_by_key(|s| (least(**s, aim), **s))
+            .copied();
         let near = near.filter(|s| *s != (0, 0)).map(|s| out.middle(s));
         let Some(near) = near.or(tried) else {
             return Some(Found::None(None));
@@ -774,7 +829,9 @@ impl Seek {
         if self.there(pose) {
             return Some(self.way(k));
         }
-        let (far, square) = self.guide.at(&self.ground, &self.make, pose.at, &mut self.left)?;
+        let (far, square) = self
+            .guide
+            .at(&self.ground, &self.make, pose.at, &mut self.left)?;
         if self.nearest.is_none_or(|(d, _)| far < d) && k > 0 {
             self.nearest = Some((far, pose.at));
         }
@@ -828,11 +885,17 @@ impl Seek {
         // Backward costs three times its way: a driver goes back only where it must.
         let gone = gone + if back { 3 * far } else { far };
         let cell = |v: i64| v.div_euclid(SQUARE / 2);
-        let key = (cell(end.at[0]), cell(end.at[1]), end.yaw.rem_euclid(360_000) / 15_000);
+        let key = (
+            cell(end.at[0]),
+            cell(end.at[1]),
+            end.yaw.rem_euclid(360_000) / 15_000,
+        );
         if self.been.get(&key).is_some_and(|g| *g <= gone) {
             return None;
         }
-        let (rest, _) = self.guide.at(&self.ground, &self.make, end.at, &mut self.left)?;
+        let (rest, _) = self
+            .guide
+            .at(&self.ground, &self.make, end.at, &mut self.left)?;
         self.been.insert(key, gone);
         self.tried.push(Tried {
             pose: end,
@@ -861,7 +924,11 @@ impl Seek {
         let yaw = (pose.yaw + by).rem_euclid(360_000);
         let ([a, _], [b, _]) = (axes(pose.yaw), axes(yaw));
         // Forward with the yaw growing it circles a point off its own +x; else one off its -x.
-        let r = if (by > 0) != backward { self.make.turn } else { -self.make.turn };
+        let r = if (by > 0) != backward {
+            self.make.turn
+        } else {
+            -self.make.turn
+        };
         let on = |k: usize| ((i128::from(a[k] - b[k]) * i128::from(r)) >> 20) as i64;
         Pose {
             at: [pose.at[0] + on(0), pose.at[1] + on(1)],
@@ -890,7 +957,8 @@ impl Seek {
         let side = |p: Pose| {
             let [right, ahead] = axes(p.yaw);
             let d = [aim[0] - p.at[0], aim[1] - p.at[1]];
-            let dot = |a: Xz| i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1]);
+            let dot =
+                |a: Xz| i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1]);
             (dot(right), dot(ahead))
         };
         let (off, on) = side(pose);
@@ -905,9 +973,12 @@ impl Seek {
             };
             let mut hi = (1..=32).map(|k| k * PIECE).find(|by| past(*by))?;
             let mut lo = hi - PIECE;
-            line.extend((1..).map(|k| k * PIECE).take_while(|by| *by <= lo).map(|by| {
-                self.turned(pose, to * by, false)
-            }));
+            line.extend(
+                (1..)
+                    .map(|k| k * PIECE)
+                    .take_while(|by| *by <= lo)
+                    .map(|by| self.turned(pose, to * by, false)),
+            );
             while hi - lo > 1 {
                 let mid = (lo + hi) / 2;
                 if past(mid) { hi = mid } else { lo = mid }
@@ -928,7 +999,12 @@ impl Seek {
 /// The course that goes the way `poses` once from world time `t0`, over the heights `y` gives, from a stand to a stand:
 /// no faster than `make` goes, slower in its bends and backwards, slowed and sped up at [`BRAKE`]. `way-too-short` for
 /// a way that goes nowhere.
-pub fn course(poses: &[Pose], make: &Make, y: impl Fn(Xz) -> i64, t0: Micros) -> Result<Course, Refusal> {
+pub fn course(
+    poses: &[Pose],
+    make: &Make,
+    y: impl Fn(Xz) -> i64,
+    t0: Micros,
+) -> Result<Course, Refusal> {
     let none = || Refusal {
         name: "way-too-short",
         detail: "it stands there already".into(),
@@ -945,11 +1021,17 @@ pub fn course(poses: &[Pose], make: &Make, y: impl Fn(Xz) -> i64, t0: Micros) ->
         }
         let by = turn(a.yaw, b.yaw);
         let ahead = axes(a.yaw)[1];
-        let back = i128::from(ahead[0]) * i128::from(d[0]) + i128::from(ahead[1]) * i128::from(d[1]) < 0;
-        let mut cap = if back { BACKING.min(make.speed) } else { make.speed };
+        let back =
+            i128::from(ahead[0]) * i128::from(d[0]) + i128::from(ahead[1]) * i128::from(d[1]) < 0;
+        let mut cap = if back {
+            BACKING.min(make.speed)
+        } else {
+            make.speed
+        };
         if by != 0 {
             // The bend's radius is its way over its turn: v² = a·r.
-            let v2 = i128::from(SIDEWAYS) * i128::from(far) * 57_295_780 / (i128::from(by.abs()) * 1000);
+            let v2 =
+                i128::from(SIDEWAYS) * i128::from(far) * 57_295_780 / (i128::from(by.abs()) * 1000);
             cap = cap.min(v2.isqrt() as i64).max(CREEP.min(make.speed));
         }
         let n = (far + 999_999) / 1_000_000;
@@ -973,7 +1055,10 @@ pub fn course(poses: &[Pose], make: &Make, y: impl Fn(Xz) -> i64, t0: Micros) ->
             at[k] = most[k - 1].0.min(most[k].0);
         }
     }
-    let far: Vec<i64> = ends.windows(2).map(|w| len([w[1].at[0] - w[0].at[0], w[1].at[1] - w[0].at[1]])).collect();
+    let far: Vec<i64> = ends
+        .windows(2)
+        .map(|w| len([w[1].at[0] - w[0].at[0], w[1].at[1] - w[0].at[1]]))
+        .collect();
     let up = |v: i64, d: i64| (sq(v) + 2 * i128::from(BRAKE) * i128::from(d)).isqrt() as i64;
     for k in 1..at.len() {
         at[k] = at[k].min(up(at[k - 1], far[k - 1]));
@@ -981,7 +1066,9 @@ pub fn course(poses: &[Pose], make: &Make, y: impl Fn(Xz) -> i64, t0: Micros) ->
     for k in (0..at.len() - 1).rev() {
         at[k] = at[k].min(up(at[k + 1], far[k]));
     }
-    let paces: Vec<i64> = (0..most.len()).map(|k| ((at[k] + at[k + 1]) / 2).clamp(CREEP.min(make.speed), most[k].0)).collect();
+    let paces: Vec<i64> = (0..most.len())
+        .map(|k| ((at[k] + at[k + 1]) / 2).clamp(CREEP.min(make.speed), most[k].0))
+        .collect();
     let heights: Vec<i64> = ends.iter().map(|p| y(p.at)).collect();
     // Pieces that go on as the one before did are one.
     let mut keep = vec![0];
@@ -992,7 +1079,8 @@ pub fn course(poses: &[Pose], make: &Make, y: impl Fn(Xz) -> i64, t0: Micros) ->
             && (from..=k).all(|j| ends[j].yaw == ends[from].yaw)
             && (from + 1..=k).all(|j| {
                 let n = (k + 1 - from) as i64;
-                let level = heights[from] + (heights[k + 1] - heights[from]) * (j - from) as i64 / n;
+                let level =
+                    heights[from] + (heights[k + 1] - heights[from]) * (j - from) as i64 / n;
                 (heights[j] - level).abs() <= 20_000
             });
         if !same {
