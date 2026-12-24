@@ -96,7 +96,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     bounce: { strength: 1, lamps: 0.5, across: 256 },
 
     // motion, #9946: slow, but plain to see within a few seconds
-    motion: { sway: tiered(0.4, 0), leaf: 0.025, period: 5.5 },
+    motion: { sway: tiered(0.35, 0), leaf: 0.025, period: 5.5 },
 
     // sky, #9997: Mars, with less brown in it than there
     sky: { kind: 'mars-held' },

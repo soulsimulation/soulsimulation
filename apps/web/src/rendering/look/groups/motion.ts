@@ -10,7 +10,7 @@ import { GROWN } from '../plant-surface.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 
 export const motion = {
-  /** Metres the top of a tall plant leans in the slow air; 0: everything stands still. */
+  /** Metres a crown seven metres up leans at most to one side in the slow air; 0: everything stands still. */
   sway: 0,
   /** Metres the tip of a leaf stirs on its own. */
   leaf: 0.012,
@@ -35,8 +35,8 @@ if ( uAir.y > 0.0 ) {
 	float airPuff = 0.5 + 0.5 * sin( airTime * 0.23 - dot( airAt, uAirWay ) * 0.06 + 1.6 * sin( airTime * 0.087 + dot( airAt, airSide ) * 0.05 ) );
 	// one side of a crown is a little behind the other
 	float airA = sin( airTime * airTurn + airOwn + 1.9 * airIn.x + 0.7 * airUp ), airB = sin( airTime * airTurn * 0.73 + airOwn * 1.7 + 2.3 * airIn.z ), airC = sin( airTime * airTurn * 1.31 + airOwn * 0.6 + 2.6 * airIn.x - 1.7 * airIn.z );
-	float airBend = airUp * airUp * smoothstep( 0.04, 0.6, airUp ) * min( 1.0, pow( airTall / 8.0, 0.7 ) ), airLift = 0.3 + 0.7 * airPuff;
-	vec2 airLean = uAirWay * ( 0.5 * airPuff + 0.5 * airA * airLift ) + airSide * 0.4 * airB * airLift;
+	float airBend = smoothstep( 0.0, 0.5, airUp ) * min( 1.0, pow( airUp * airTall / 7.0, 1.1 ) ), airLift = 0.5 + 0.5 * airPuff; // by metres over its root: a wide low plant leans as a slim one of its height, a thick foot hardly
+	vec2 airLean = uAirWay * ( 0.4 * airPuff + 0.6 * airA * airLift ) + airSide * 0.4 * airB * airLift;
 	airMove = uAir.y * airBend * vec3( airLean.x, 0.9 * airOut * airC * airLift, airLean.y );
 	// a leaf on its stalk; a thick petal hardly at all
 	float airSkin = floor( leaf.z * 3.0 + 0.5 ), airReach = min( grain.x * 0.0018, 1.0 );
