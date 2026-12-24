@@ -221,7 +221,10 @@ pub fn look(
         None => {
             let passed = passed(movers, flat(to), half, arrives);
             // What it waited for it still waits for, aside.
-            (passed.max(waits - t) - arrives, nearest(movers, flat(to), arrives))
+            (
+                passed.max(waits - t) - arrives,
+                nearest(movers, flat(to), arrives),
+            )
         }
     };
     c.runs[0].stay = stay.max(ONE);
