@@ -1211,7 +1211,11 @@ mod tests {
 
     const NOW: Micros = 6_000_000;
 
-    /// A crew's load on its way straight down since [`NOW`] at each of `zs`, over one of no crew: each crew and that one.
+    /// How far beside where it is held each load of [`on_their_way`] goes down, along z.
+    const BESIDE: i64 = 450_000;
+
+    /// A crew's load held at each of `zs`, on its way down since [`NOW`] to [`BESIDE`] it, where one of no crew stands:
+    /// each crew and that one.
     fn on_their_way(
         zs: &[i64],
     ) -> (
@@ -1223,13 +1227,13 @@ mod tests {
     ) {
         use super::super::turning::support_tests::crews_fixture;
         use replica::pose::Quat;
-        let under = Some(Vec3::new(0, 0, zs[0]));
+        let under = Some(Vec3::new(0, 0, zs[0] + BESIDE));
         let (mut e, tree, c, acts) = crews_fixture(under, 400_000, 0, zs, true, false, None, None);
         let town = town(&e, &tree, &acts[0]);
         let mut crews = Vec::new();
         for (act, z) in acts.iter().zip(zs) {
             let a = act.target.unwrap();
-            let at = Vec3::new(0, 0, *z);
+            let at = Vec3::new(0, 0, z + BESIDE);
             let stands = |b: &Id| c.body(*b).unwrap().pose.position == at;
             let who = c.ids().find(stands).expect("SETUP: a third");
             assert!(!e.member(a, who), "SETUP: of no crew");
@@ -1240,10 +1244,12 @@ mod tests {
             carry.load.half.y = 20_000;
             carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
             carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+            carry.aside = Some([0, BESIDE]);
             carry
                 .release(&tree, NOW, ground, None, "souls:partner-left")
                 .unwrap();
-            assert_eq!(carry.aside, None, "SETUP: it goes straight down");
+            let h = carry.hoist.unwrap();
+            assert_eq!([h.to.0.x, h.to.0.z], [0, z + BESIDE], "SETUP: beside");
             e.carries.insert(a, carry);
             crews.push((a, who));
         }
@@ -1268,7 +1274,7 @@ mod tests {
     struct Seen {
         down: Option<Micros>,
         asked: Vec<(Micros, Id, usize)>,
-        /// When each load set off for another place.
+        /// When each load set off for another place than the one somebody stands at.
         off: BTreeMap<Id, Micros>,
     }
 
@@ -1326,9 +1332,13 @@ mod tests {
                 seen.asked.push((n, r.activity, k));
                 out.push((n + after, r, free(k)));
             }
-            for (a, _) in &crews {
-                if e.carries.get(a).is_none_or(|k| k.aside.is_some()) {
-                    seen.off.entry(*a).or_insert(n);
+            for ((a, _), z) in crews.iter().zip(zs) {
+                match e.carries.get(a).and_then(|k| k.hoist) {
+                    Some(h) if [h.to.0.x, h.to.0.z] == [0, z + BESIDE] => {}
+                    Some(_) => {
+                        seen.off.entry(*a).or_insert(n);
+                    }
+                    None => assert!(seen.off.contains_key(a), "it came down on somebody"),
                 }
             }
             if e.carries.is_empty() {
@@ -1343,12 +1353,15 @@ mod tests {
     /// places are through, however long that takes.
     #[test]
     fn i9665_a_stopped_load_whose_first_two_places_are_refused_comes_down_at_its_third() {
-        for after in [1, 12, 25] {
+        let all = [1, 12, 25].map(|after| {
             let seen = down(&[0], (after, 400), |k| k == 2);
             println!(
                 "K9665 third place, answers after {after}: down {:?}, asked {:?}",
                 seen.down, seen.asked
             );
+            seen
+        });
+        for seen in all {
             let which: Vec<_> = seen.asked.iter().map(|x| x.2).collect();
             assert_eq!(which, [0, 1, 2], "each is asked about once");
             assert!(seen.down.is_some(), "it comes down");
@@ -1356,24 +1369,25 @@ mod tests {
     }
 
     /// #9665: of six loads stopped together, each with a place that is free, one begins to look at a tick and one goes
-    /// off at a tick, and the last is off within half a second of the first look, as all six were when they looked at the
-    /// same ticks.
+    /// off at a tick, and none waits longer than for those before it: the last is off five ticks after the first.
     #[test]
     fn i9665_six_loads_stopped_together_look_one_at_a_tick_and_none_is_late() {
-        for after in [1, 3] {
+        let all = [1, 3, 12].map(|after| {
             let zs = [0, 5, -5, 10, -10, 15].map(|z| z * 1_000_000);
             let seen = down(&zs, (after, 400), |_| true);
             println!(
                 "K9665 six loads, answers after {after}: down {:?}, asked {:?}, off {:?}",
                 seen.down, seen.asked, seen.off
             );
+            (after, seen)
+        });
+        for (after, seen) in all {
             assert_eq!((seen.asked.len(), seen.off.len()), (6, 6), "one each");
             assert!(seen.down.is_some(), "all come down");
             let mut asked: Vec<_> = seen.asked.iter().map(|x| x.0).collect();
             let mut off: Vec<_> = seen.off.values().copied().collect();
             off.sort_unstable();
-            let half_a_second = 500_000 / sim::activity::carry::HOIST_TICK;
-            assert!(off[5] - asked[0] <= half_a_second, "the last is off");
+            assert!(off[5] - asked[0] <= after + 5, "the last is off");
             asked.dedup();
             off.dedup();
             assert_eq!((asked.len(), off.len()), (6, 6), "one at a tick");
