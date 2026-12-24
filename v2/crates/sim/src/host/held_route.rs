@@ -85,7 +85,6 @@ pub(super) fn corner(
         holders.extend(load.carriers.iter().copied());
     }
     let still = standing(controller, town, me);
-    let low = !still.is_empty();
     holders.extend(still);
     for id in holders {
         let (Some(other), Some(build)) = (controller.body(id), controller.build(id)) else {
@@ -97,10 +96,7 @@ pub(super) fn corner(
         }
     }
     let ahead = town.corners_ahead(me.id);
-    past(from, aim, &ahead, &obstacles, |a, b| match low {
-        true => town.walks(me, a, b),
-        false => town.clear_level_from(me, a, b),
-    })
+    past(from, aim, &ahead, &obstacles, |a, b| town.leads(me, a, b))
 }
 
 /// The way round `obstacles` to `aim`, the walk's next corner. A corner of the ground that lies in the room of a load

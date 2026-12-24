@@ -1,10 +1,13 @@
 //! #4932: a load beside a ride is judged by every box it has, at the clock as where it is written; and what a driven
 //! thing does that the world did not take is tried again, said once, counted, and ends with the thing put down.
 
+use replica::bodies::{Class, SkillShape, Want};
 use replica::effects::{ChangeRec, Envelope, Rest};
-use replica::pose::{Frame, Pose as Place, Quat, Support};
+use replica::encode::Name;
+use replica::pose::{Frame, Mode, Pose as Place, Quat, Support};
 use replica::world_model::Audience;
 use sim::activity::carry::HOIST_TICK;
+use sim::controller::Part;
 use sim::ground::scene::F_SOLIDS;
 use sim::slots::hands::transfer_at;
 
@@ -93,6 +96,42 @@ fn make() -> Make {
 fn over(e: &mut Engine, town: &Town) {
     let (surface, tops) = town.open_ground().expect("a ground");
     e.road.ground = Some((town.ground, 0, surface, tops));
+}
+
+/// One that stands under a roof, a post of it close by, has only the post beside it: it has room there, and is told of no
+/// box that hangs over it.
+#[test]
+fn i4932_a_roof_over_it_is_not_beside_it() {
+    let (e, mut tree, _c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+    let ground = e.carries[&act.target.unwrap()].ground;
+    let (thing, roof) = (mint_id(700), mint_id(701));
+    let at = [0, 2_500_000];
+    for (id, has) in [
+        (thing, &[[0, 0, 175, 850, 0, 0, 900]][..]),
+        (
+            roof,
+            &[
+                [0, 0, 1_000, 1_500, 0, 2_500, 2_600],
+                [700, 0, 50, 50, 0, 0, 2_500],
+            ],
+        ),
+    ] {
+        put(&e, &mut tree, (id, ground), Vec3::new(at[0], 0, at[1]));
+        let solids = Change::Set {
+            node: id,
+            field: F_SOLIDS,
+            to: boxes(has),
+            by: None,
+        };
+        taken(&e, &mut tree, vec![does(id, 5_500_000, solids)]);
+    }
+    let town = town(&e, &tree, &act);
+    let from = Pose { at, yaw: 0 };
+    let ground = e.ground_for(&town, thing, &make(), from).unwrap();
+    assert_eq!(ground.own.len(), 1);
+    assert!(ground.near.iter().any(|b| b.y0 == 0), "the post");
+    assert!(ground.near.iter().all(|b| b.y0 < 2 * M), "not the roof");
+    assert!(ground.clear(&make(), from));
 }
 
 /// Two let go of a load that has a second box 1.5 m beside what they hold; a thing was put down just beyond that one.
@@ -249,7 +288,12 @@ fn i4932_the_clock_and_the_write_judge_a_load_alike() {
 
 /// A thing on its way over the ground, with nothing written of it yet.
 fn on_its_way() -> (Engine, Tree, Controller, Town, Id) {
-    let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+    on_its_way_past(None)
+}
+
+/// [`on_its_way`], with somebody who stands at `third`.
+fn on_its_way_past(third: Option<Vec3>) -> (Engine, Tree, Controller, Town, Id) {
+    let (mut e, mut tree, c, act) = board_fixture(third, 400_000, 0, 0, true, false);
     let ground = e.carries[&act.target.unwrap()].ground;
     let thing = mint_id(703);
     put(&e, &mut tree, (thing, ground), Vec3::new(5 * M, 0, -8 * M));
@@ -421,4 +465,88 @@ fn i4932_one_whose_setting_off_was_not_written_stands_where_it_stood() {
     e.drives_tick(&tree, &c, &mut slots, &town, 6_100_000);
     assert!(e.out.is_empty() && !e.driving());
     assert_eq!(slots.driven_at(thing, 6_100_000), None);
+}
+
+/// Somebody wants to go on where a thing needs the ground that waits, and then looks for another way. They say until when
+/// it waits, then that they wait still, with no end known, and nothing more however long it looks: their walk is as any
+/// other that something is in the way of. Once it goes on an end is known again, and it is gone by then.
+#[test]
+fn i4932_whoever_waits_with_no_end_in_sight_says_so_once() {
+    let at = Vec3::new(5_650_000, 0, -8 * M);
+    let (mut e, tree, mut c, town, thing) = on_its_way_past(Some(at));
+    let who = c.bodies().find(|b| b.pose.position == at).expect("them").id;
+    let legs = SkillShape {
+        name: Name::new("test:legs").expect("a name"),
+        claims: vec![Want::All(Class::Locomotion)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let driver = c.claim(who, &legs).expect("their legs");
+    let goes = Part::Velocity(Vec3::new(-1_000_000, 0, 0), Mode::Surface);
+    c.set(who, driver, goes).expect("they want to go on");
+    let mut slots = Slots::new();
+    let start = 6_000_000;
+    let until = start + WAITS;
+    let d = e.road.on.get_mut(&thing).unwrap();
+    d.clock(start, 0, 0);
+    d.does(Does::Waits {
+        since: start,
+        until,
+        on: None,
+        round: true,
+    });
+    d.looks = Looks::Out(None);
+    let mut now = start;
+    // Each tick up to `to`, and at each of them whether their walk is held to be one that lets something by.
+    let mut ticks = |e: &mut Engine, to: Micros| {
+        let mut said = Vec::new();
+        let mut stands = Vec::new();
+        while now < to {
+            now += HOIST_TICK;
+            e.out.clear();
+            e.drives_tick(&tree, &c, &mut slots, &town, now);
+            stands.push((now, e.let_by().contains(&who)));
+            for out in std::mem::take(&mut e.out) {
+                let Body::Changes(cs) = out.body else {
+                    continue;
+                };
+                for change in cs {
+                    if let Change::Set {
+                        node, field, to, ..
+                    } = change.change
+                        && (node, field) == (who, F_LETS_BY)
+                        && let Value::Map(m) = to
+                    {
+                        let us = |k| m.get(&k).and_then(as_int);
+                        said.push((now, m.get(&1).cloned(), us(2), us(3)));
+                    }
+                }
+            }
+        }
+        (said, stands)
+    };
+    let (first, stands) = ticks(&mut e, until + 100 * HOIST_TICK);
+    println!("#4932 while it looks they said: {first:?}");
+    let by = Some(thing.to_value());
+    let since = Some(start + HOIST_TICK);
+    assert_eq!(
+        first,
+        [
+            (start + HOIST_TICK + LOOKS, by.clone(), since, Some(until)),
+            (until, by.clone(), since, None),
+        ],
+        "until when, and then that no end of it is known"
+    );
+    assert!(stands.iter().all(|&(t, lets)| lets == (t < until)));
+    let from = until + 100 * HOIST_TICK;
+    let d = e.road.on.get_mut(&thing).unwrap();
+    d.looks = Looks::No;
+    d.does(Does::Goes);
+    d.clock(from, FULL_RATE, d.going.brakes());
+    let (then, _) = ticks(&mut e, from + 6 * M);
+    println!("#4932 and as it goes: {then:?}");
+    let [(_, name, _, Some(end)), (gone, None, None, None)] = &then[..] else {
+        panic!("until when, and that it has gone by: {then:?}")
+    };
+    assert!(name == &by && gone <= end, "{then:?}");
 }
