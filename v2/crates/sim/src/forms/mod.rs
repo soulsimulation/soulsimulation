@@ -1258,7 +1258,10 @@ pub struct Forms {
     pub in_way: Vec<InWay>,
     /// #8941: the body each sit refused at its wait's bound names (`place-way-taken`), for the host to say as "somebody"
     /// to one it is kept from ([`Forms::ended`] carries the words); taken with the ending.
-    pub way_named: BTreeMap<RunId, Id>,
+    pub way_named: BTreeMap<RunId, Vec<Id>>,
+    /// The bodies that hold what the last act asked was refused for (#10487), as its words name them: for the host to say
+    /// as "somebody" to one they are kept from, as `way_named` is for an act that ended later.
+    pub held_by: Vec<Id>,
     /// Runs whose rise waits on a way out of a standing place (#7472), named once in [`Forms::waits`], each with when its
     /// wait ends (#7973, [`WAY_OUT_WAIT`]), the words it was named by, and whether its effects were written early.
     blocked: BTreeMap<RunId, (Micros, String, bool)>,
@@ -2380,6 +2383,7 @@ impl Forms {
         {
             return Ok(Asked::Running(p.run));
         }
+        self.held_by.clear();
         let running = self.by_body.get(&body).copied();
         if let Some(old) = running
             && !(matches!(intent.actor, Actor::Soul(_))
@@ -2843,6 +2847,7 @@ impl Forms {
             && !leaves
             && let Some(holder) = whole_holder(self, node)
         {
+            self.held_by = vec![holder.0];
             return Err(reserved(node, holder));
         }
         let view = amounts::View {
@@ -2862,15 +2867,16 @@ impl Forms {
             _ => None,
         };
         if let Some((other, walks)) = other {
-            let left =
-                || time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
-            if let Some(until) = self.kept(other.body).filter(|_| walks) {
+            let left = time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
+            let (other, until) = (other.body, self.kept(other.body));
+            self.held_by = vec![other];
+            if let Some(until) = until.filter(|_| walks) {
                 return Err(Refusal {
                     name: "thing-reserved",
                     detail: format!(
                         "what this act takes of {} is kept for {}, {}",
                         show(node),
-                        show(other.body),
+                        show(other),
                         kept_from(
                             until,
                             now,
@@ -2884,7 +2890,7 @@ impl Forms {
                 });
             }
             return Err(match walks {
-                false => reserved(node, (other.body, None)),
+                false => reserved(node, (other, None)),
                 // (once that one is there the link is full, so asking then is no use)
                 true if links_only => Refusal {
                     name: "thing-reserved",
@@ -2892,8 +2898,8 @@ impl Forms {
                         "the last place at {} is kept for {}, on its way to it{}; next: ask again only if it turns \
                          back, or choose something else",
                         show(node),
-                        show(other.body),
-                        left()
+                        show(other),
+                        left
                     ),
                 },
                 true => Refusal {
@@ -2902,8 +2908,8 @@ impl Forms {
                         "{} is held by {}, on its way to it{}: this act could change what that needs there; next: ask \
                          again once it is there",
                         show(node),
-                        show(other.body),
-                        left()
+                        show(other),
+                        left
                     ),
                 },
             });
@@ -2912,6 +2918,7 @@ impl Forms {
         // thing whole nor that place (#7472).
         for &(thing, slot) in taken.iter().filter(|_| !leaves) {
             if let Some(holder) = whole_holder(self, thing) {
+                self.held_by = vec![holder.0];
                 return Err(reserved(thing, holder));
             }
             // A seat is taken once another run reserves each of its places (one, or a slot's `most`, E16): the
@@ -2928,6 +2935,7 @@ impl Forms {
                 // #10315: one the crowd keeps from it is not in it: until when is said, of several the first to give
                 // up, for one place is free then.
                 if let Some((by, until)) = self.first_to_give_up(&taken) {
+                    self.held_by = vec![by];
                     return Err(Refusal {
                         name: "place-taken",
                         detail: format!(
@@ -2938,6 +2946,7 @@ impl Forms {
                         ),
                     });
                 }
+                self.held_by = taken.iter().copied().collect();
                 return Err(Refusal {
                     name: "place-taken",
                     detail: format!(
@@ -4350,7 +4359,7 @@ impl Forms {
                         self.still_told.remove(&run);
                         if let Some((by, _)) = places.slots.way_body(w.controller, body, node, slot)
                         {
-                            self.way_named.insert(run, by);
+                            self.way_named.insert(run, vec![by]);
                         }
                         self.refused(w, run, way_waited(r), now)
                     }
@@ -4428,7 +4437,7 @@ impl Forms {
                             return self.wake(w, run, Woke::Crowded, now);
                         }
                         if let Some(by) = by {
-                            self.way_named.insert(run, by);
+                            self.way_named.insert(run, vec![by]);
                         }
                         self.refused(w, run, r, now);
                     }
@@ -5105,14 +5114,20 @@ impl Forms {
             };
             match opened {
                 Ok(_) => self.late.push(run),
-                Err(r) => self.ended.push(Ended {
-                    run,
-                    body,
-                    at: now,
-                    how: name(r.name),
-                    why: Some(r.detail).filter(|d| !d.is_empty()),
-                    next: None,
-                }),
+                Err(r) => {
+                    let by = std::mem::take(&mut self.held_by);
+                    if !by.is_empty() {
+                        self.way_named.insert(run, by);
+                    }
+                    self.ended.push(Ended {
+                        run,
+                        body,
+                        at: now,
+                        how: name(r.name),
+                        why: Some(r.detail).filter(|d| !d.is_empty()),
+                        next: None,
+                    });
+                }
             }
         }
     }
@@ -5544,7 +5559,7 @@ impl Forms {
         let body = self.runs.get(&run)?.body;
         let slots = &w.places.as_ref()?.slots;
         let (by, _) = slots.way_body(w.controller, body, node, slot)?;
-        self.way_named.insert(run, by);
+        self.way_named.insert(run, vec![by]);
         Some(way_waited(Refusal {
             name: crate::slots::WAY_CROSSING,
             detail: format!("{}: {} crosses the way", show(node), show(by)),

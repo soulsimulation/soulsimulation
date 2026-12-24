@@ -281,13 +281,25 @@ type Said = (i64, Result<Vec<u64>, String>, String);
 
 /// The thing on open ground, and those who come to it.
 fn built(comers: &[Comer]) -> Replica {
+    built_with(comers, false)
+}
+
+/// [`built`], the first of them private to itself when `hidden`.
+fn built_with(comers: &[Comer], hidden: bool) -> Replica {
     let g = ground();
     let mut built = vec![
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         borrowing(create(reel(), "test:borrower", g, reel_at()), REEL, &[]),
     ];
     for (k, (from, _)) in comers.iter().enumerate() {
-        built.push(create(dancer(k), WALKER, g, about(*from)));
+        let mut made = create(dancer(k), WALKER, g, about(*from));
+        if let Change::Create { audience, .. } = &mut made.1
+            && hidden
+            && k == 0
+        {
+            *audience = Audience::Of(dancer(0));
+        }
+        built.push(made);
     }
     built.extend(corner_posts(g));
     world_of(zone_place(), built)
@@ -295,6 +307,11 @@ fn built(comers: &[Comer]) -> Replica {
 
 /// [`built`] served in lockstep on the log `store` holds.
 fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
+    begun_on(what, comers, built(comers), store)
+}
+
+/// [`begun`] on the world `made`.
+fn begun_on(what: &Together, comers: &[Comer], made: Replica, store: Mem) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     let (of, who) = (what.clone(), comers.to_vec());
@@ -309,7 +326,7 @@ fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
         kinds: Json::Obj(vec![(REEL.into(), what.entry())]).into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(built(comers), rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(made, rules, store.clone(), cfg).expect("the world starts");
     Run {
         world,
         store,
@@ -324,9 +341,20 @@ fn played_on(
     then: &[(usize, Then, i64)],
     until: i64,
 ) -> (Vec<Fared>, Vec<Option<Said>>) {
+    played_with(what, comers, then, until, false)
+}
+
+/// [`played_on`], the first of them private to itself when `hidden`.
+fn played_with(
+    what: &Together,
+    comers: &[Comer],
+    then: &[(usize, Then, i64)],
+    until: i64,
+    hidden: bool,
+) -> (Vec<Fared>, Vec<Option<Said>>) {
     let g = ground();
     let store = Mem::with(Vec::new());
-    let world = begun(what, comers, store.clone()).world;
+    let world = begun_on(what, comers, built_with(comers, hidden), store.clone()).world;
     let send = |tick: i64, bytes: Vec<u8>| {
         let (reply, rx) = std::sync::mpsc::channel();
         world
@@ -397,7 +425,7 @@ fn played_on(
         .map(|(k, (from, _))| (dancer(k), about(*from)))
         .collect();
     let mut step = BTreeMap::<Id, i64>::new();
-    let mut r = built(comers);
+    let mut r = built_with(comers, hidden);
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -597,6 +625,72 @@ fn i10315_a_thing_is_not_taken_away_while_a_place_of_it_is_kept() {
     assert!(answer.is_err() && *tick < 1_500, "{tick}: {answer:?}");
     let (_, again, words) = said[1].as_ref().expect("answered");
     assert!(again.is_ok(), "{words}");
+}
+
+/// `words` name the first of those who came where all may see it, and say "somebody" where it is private to itself.
+fn names(words: &str, hidden: bool, about: &str) {
+    println!("#10487 {about}, hidden {hidden}: {words}");
+    let named = words.contains(&replica::world_model::show(dancer(0)));
+    assert_eq!(named, !hidden, "{about}: {words}");
+    assert_eq!(words.contains("somebody"), hidden, "{about}: {words}");
+    assert!(words.contains("next: "), "{about}: {words}");
+}
+
+/// Who is refused because another holds a place or the thing hears who that is only if it may see them: on their way to
+/// it, kept from it by the crowd, or holding the thing whole. Else it is somebody.
+#[test]
+fn i10487_who_holds_a_place_is_named_only_to_one_who_may_see_it() {
+    let on_its_way: Vec<Comer> = vec![
+        ([-9_000, 0], Some((2, 1))),
+        HOST,
+        ([3_000, 7_500], None),
+    ];
+    let mut kept = shut_in();
+    kept.extend([HOST, ([3_000, 7_500], None)]);
+    let mut whole = on_its_way.clone();
+    whole[0].1 = None;
+    for hidden in [false, true] {
+        for (about, all, first, at) in [
+            ("on its way", &on_its_way, None, 40),
+            ("kept from it", &kept, None, 280),
+            ("holds it whole", &whole, Some((0, Then::JoinsAndCounts(2), 1)), 40),
+        ] {
+            let n = all.len();
+            let mut then: Vec<_> = first.into_iter().collect();
+            then.push((n - 1, Then::Joins(2), at));
+            then.push((n - 2, Then::Does("test:fold"), at));
+            let (_, said) = played_with(&dance(), all, &then, 2_400, hidden);
+            for (k, act) in [(2, "joins"), (1, "folds")] {
+                let (_, answer, words) = said[said.len() - k].as_ref().expect("answered");
+                assert!(answer.is_err(), "{about}, {act}: {words}");
+                names(words, hidden, &format!("{about}, {act}"));
+            }
+        }
+    }
+}
+
+/// The same where the act had waited for its Soul to be seated, and another was on its way to the place by then.
+#[test]
+fn i10487_an_act_that_waited_names_a_holder_only_to_one_who_may_see_it() {
+    for hidden in [false, true] {
+        let mut waited = 0;
+        for at in (10..130).step_by(6) {
+            let all: Vec<Comer> = vec![
+                ([-9_000, 0], Some((2, at + 2))),
+                ([-3_000, -600], Some((1, 1))),
+            ];
+            let then = [(1, Then::Joins(2), at)];
+            let (_, said) = played_with(&meal(), &all, &then, 1_200, hidden);
+            let Some((_, Err(why), words)) = said[0].as_ref() else {
+                continue;
+            };
+            if why == "place-taken" {
+                waited += 1;
+                names(words, hidden, "waited");
+            }
+        }
+        assert!(waited > 0, "SETUP: none waited, hidden {hidden}");
+    }
 }
 
 /// An act that holds the thing whole for its walk would keep everybody from it while the crowd keeps it from its place:
