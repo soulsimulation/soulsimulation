@@ -581,5 +581,5 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   return group;
 }
 
-registerMesh({ gen: 'far-land/1', world: true, build: buildFarLand });
-registerMesh({ gen: 'panorama/1', world: true, build: buildPanorama });
+registerMesh({ gen: 'far-land/1', world: true, ground: 'edge', build: buildFarLand });
+registerMesh({ gen: 'panorama/1', world: true, ground: 'none', build: buildPanorama });
