@@ -1,7 +1,7 @@
 name: trial-n23-archive
 on:
   push:
-    branches: [trial/n23-ops]
+    branches: [trial/n23-archive]
 permissions:
   contents: read
 defaults:
