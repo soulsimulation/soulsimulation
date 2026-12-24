@@ -23,7 +23,7 @@ import { fieldsOf } from './kinds-state.ts';
 import { courseLeaves, courseOf, coursePlaces, type CoursePlaces } from '../course-samples.ts';
 import { GO_ON_US, stands } from '../still-time.ts';
 import { unreadFormat } from '../stream-format.ts';
-import { Moving, roamOf } from './moving.ts';
+import { ifRead, Moving, roamOf } from './moving.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
 import { gestureEvent } from './move-record.ts';
 import { backoffMs } from './backoff.ts';
@@ -184,7 +184,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   };
   const links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   if (links) rec.links = links;
-  Object.assign(rec, roamOf(f, encode)); // #10179: a thing the world itself moves
+  Object.assign(rec, ifRead(roamOf(f, encode), replica.roamAt)); // #10179: a thing the world itself moves, if the replica can say where it is
   // The importer's fields share numbers with a kind's own state fields (a fridge's `open` is field 1): each is read
   // only in the shape the importer writes it.
   const o = f.get(1);

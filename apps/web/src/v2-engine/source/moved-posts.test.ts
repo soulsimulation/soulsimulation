@@ -1,6 +1,7 @@
 // #10179: a world in which the world itself moves nothing pays nothing for it: the reader's worker posts the same bytes as with
 // a replica that cannot tell where such a thing is, never asks for one, and no post has a field for them. One such thing: its
-// posts have its rows, and nothing else in them changes.
+// posts say it is one and have its rows, and nothing else in them changes. With an older world's replica, which cannot tell where
+// it is, and with one that refuses its walk, they say neither: the page draws it where it was placed, like any other thing.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,6 +39,7 @@ export class StreamPlayer {
 `;
 writeFileSync(join(work, 'without.mjs'), fake('export const roamAt = undefined;'));
 writeFileSync(join(work, 'with.mjs'), fake(`export const roamAt = (w, c, from, step, count) => { globalThis.__asked++; return new BigInt64Array(count * ${ROW}); };`));
+writeFileSync(join(work, 'refuses.mjs'), fake(`export const roamAt = (w, c, from, step, count) => { if (w.length > 4) throw Error('roam-malformed'); return new BigInt64Array(count * ${ROW}); };`));
 let replica = '';
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: `${pathToFileURL(join(work, `${replica}.mjs`)).href}?${replica}`, shortCircuit: true } : next(s, c)) });
 
@@ -46,7 +48,7 @@ const before = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, s
 after(() => { globalThis.fetch = before.fetch; globalThis.setInterval = before.setInterval; Date.now = before.now; (globalThis as { self?: unknown }).self = before.self; });
 
 /** Everything the worker posts of a stream of three parts and then a quiet pointer, read with replica `which`. */
-async function posts(which: 'with' | 'without', things: Map<number, unknown>[]): Promise<Posted[]> {
+async function posts(which: 'with' | 'without' | 'refuses', things: Map<number, unknown>[]): Promise<Posted[]> {
   const world = [new Uint8Array(16).fill(7), 1], g = globalThis as { __snapshot?: Uint8Array; __asked?: number };
   g.__snapshot = encode([new Map<number, unknown>([[1, world], [2, 'world']]), ...things.map((f, i) => new Map<number, unknown>([[1, [new Uint8Array(16).fill(9), i + 1]], [2, 'yard:small'], [3, world], [6, f]]))]);
   g.__asked = 0; replica = which;
@@ -92,6 +94,18 @@ test('one that has its walk is posted with its rows, in each part and in a still
   const now = await posts('with', things), old = await posts('without', things);
   const rows = now.filter((m) => m.p?.moved).map((m) => m.t);
   assert.ok(rows.includes('part') && rows.includes('pointer'), rows.join());
-  for (const m of now) if (m.p) delete m.p.moved;
+  const nodes = (m: Posted) => ((m as { s?: { nodes: { roam?: unknown }[] } }).s ?? (m.p as { nodes?: { roam?: unknown }[] } | undefined))?.nodes ?? [];
+  assert.ok(now.some((m) => nodes(m).some((n) => n.roam)), 'the page draws it where it goes, and not at its place');
+  assert.ok(!bytes(old).includes('"moved"') && !bytes(old).includes('"roam"'), 'an older replica: it stands where it was placed');
+  for (const m of now) { if (m.p) delete m.p.moved; for (const n of nodes(m)) delete n.roam; }
   assert.equal(bytes(now), bytes(old));
+});
+
+test('a walk the replica refuses leaves its thing where it was placed, and the others go on', async () => {
+  // the walk of the first is longer than this replica reads
+  const things = [new Map<number, unknown>([[30, 1], [112, new Map([[2, 250_000]])]]), new Map<number, unknown>([[30, 1], [112, new Map([[2, 1]])]])];
+  const now = await posts('refuses', things), last = (id: string) => id.split('.').at(-1), mine = (id: string) => id.startsWith('09');
+  const nodes = now.flatMap((m) => (m as { s?: { nodes: { id: string; roam?: unknown }[] } }).s?.nodes ?? []).filter((n) => mine(n.id));
+  assert.deepEqual(Object.fromEntries(nodes.map((n) => [last(n.id), !!n.roam])), { 1: false, 2: true });
+  assert.deepEqual([...new Set(now.flatMap((m) => Object.keys(m.p?.moved ?? {})).map(last))], ['2']);
 });
