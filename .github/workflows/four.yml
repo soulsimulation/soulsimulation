@@ -1,0 +1,51 @@
+# A trial, not for main: Souls 0.197's own programs (world kit 2.48 is built from that commit) and every client a world serves, from
+# 0.6.10 to 0.6.37, and the next one: does it join, walk, speak and leave? Then main's walk with each. Publishes nothing.
+name: n1-four-words
+on:
+  push:
+    branches: ['trial/n1-four-words']
+permissions:
+  contents: read
+concurrency: { group: n1-four-words, cancel-in-progress: true }
+jobs:
+  four:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: { GH_TOKEN: "${{ github.token }}", BRAIN_MODE: fake }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: The next client, and 0.197's programs from the kit it pins
+        env: { SOUL_SHA: cfe9f14305ee2d3aa7dc757356b13d666145faf2, PIN: .github/pin-now.json }
+        run: |
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout -q "$SOUL_SHA"
+          npm install --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.38 --commit "$SOUL_SHA" --out "$RUNNER_TEMP/new"
+          for p in worldd gatewayd directoryd testworld; do
+            f=$(find kit/bin -type f -name "$p" | head -1); test -n "$f"; echo "$(echo $p | tr a-z A-Z)=$PWD/$f" >> "$GITHUB_ENV"
+          done
+          cd "$GITHUB_WORKSPACE"
+          node -e '
+            const fs = require("fs"), f = "v2/client/release.json", p = JSON.parse(fs.readFileSync(process.env.PIN)), r = JSON.parse(fs.readFileSync(process.argv[1] + "/release.json"));
+            const of = ({ version, sha256, bytes }) => ({ version, sha256, bytes });
+            fs.writeFileSync(f, JSON.stringify({ version: r.version, sha256: r.sha256, bytes: r.bytes, kit: { version: r.kit.version, protocol: r.kit.protocol }, minVersion: p.minVersion, supported: [of(p), ...p.supported] }, null, 2) + "\n");
+          ' "$RUNNER_TEMP/new"
+          echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/new/soul-client-0.6.38.tar" >> "$GITHUB_ENV"
+          git log -1 --format='engine %H on %P'; grep '"version"' v2/client/release.json | tr -d ' \n'
+      - name: Joins, walks, speaks, leaves, one line for each version
+        timeout-minutes: 18
+        working-directory: v2
+        run: |
+          cd client/test/compat/pinned && sed '/^for (const r of \[pin/,$d' walk.test.mjs > four.test.mjs && cat four-part.txt >> four.test.mjs && node --check four.test.mjs && cd -
+          for k in 0 1; do WALK_PART=$k/2 node --test --test-reporter=tap client/test/compat/pinned/four.test.mjs > four$k.tap 2>&1 & done; wait
+          grep -hoE "(FOUR|WHY) .*" four?.tap | sort -V; grep -hE "^# (tests|pass|fail)" four?.tap; tail -5 four0.tap
+          [ "$(grep -hoE '^# FOUR [0-9.]+: joins yes.*walks yes.*speaks yes.*leaves yes' four?.tap | wc -l)" = "$(node -p '1 + require("./client/release.json").supported.length')" ]
+      - name: The walk with every supported client
+        if: always()
+        timeout-minutes: 18
+        working-directory: v2
+        run: |
+          for k in 0 1; do WALK_PART=$k/2 node --test --test-reporter=tap client/test/compat/pinned/walk.test.mjs > walk$k.tap 2>&1 & done; wait
+          grep -hE "^ *(ok|not ok) " walk?.tap | sort -t- -k2 -V; grep -hE -A24 "^ *not ok " walk?.tap || true; grep -hE "^# (tests|pass|fail)" walk?.tap
+          [ "$(grep -hE '^# fail 0$' walk?.tap | wc -l)" = 2 ]
