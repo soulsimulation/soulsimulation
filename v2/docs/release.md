@@ -320,8 +320,8 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
-a world in (`rollback.kept-unread`), then the pin goes back, the world
-restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
+this world in (`rollback.kept-unread`: such a world is named and stays, the others go back), then the pin goes back, the
+world restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
 new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
 new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
 build that reads its stream ([world-restarting.md](runbook/world-restarting.md)). `from` must be a build some staged release brought

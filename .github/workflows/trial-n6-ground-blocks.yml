@@ -23,6 +23,28 @@ jobs:
         run: |
           cargo test -p replica --locked --no-fail-fast --test blocks -- --nocapture 2>&1 | tail -n 120
           cargo test -p worldd --locked --lib seed_parts -- --nocapture 2>&1 | tail -n 40
+      - name: The way back
+        run: |
+          cargo test -p sim --locked --lib -- checkpoint a_row_added_in_a_world a_rows_edit_and_its_undo --nocapture 2>&1 | tail -n 60
+          cargo test -p supervisor --locked --lib -- rollback goes_back --nocapture 2>&1 | tail -n 40
+  older:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: World kit 2.48, the last released engine
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir "$RUNNER_TEMP/kit"; cd "$RUNNER_TEMP/kit"
+          gh release download kit-2.48 -R "$GITHUB_REPOSITORY" -p 'souls-kit-2.48.*'
+          sha256sum -c souls-kit-2.48.sha256; tar xzf souls-kit-2.48.tar.gz
+          find . -name worldd -type f -exec sh -c '{} schemas' \;
+          echo "OLDER_WORLDD=$(find "$PWD" -name worldd -type f)" >> "$GITHUB_ENV"
+      - name: A world it made runs here and goes back to it
+        working-directory: v2
+        run: cargo test -p worldd --locked --test edit_served i10197 -- --ignored --nocapture 2>&1 | tail -n 120
   legs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

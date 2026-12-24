@@ -63,7 +63,7 @@ type R<T> = Result<T, Refusal>;
 /// a rollback's check (#9726). Raised with any key or shape a build before it would refuse: that build finds both
 /// checkpoints unread and does not start the world. The seed has its keeper's own.
 /// 2: a field of tiles is records of blocks under an index (`replica::tree`), not one record. A checkpoint in format 1
-/// is read, and its world stays in that form.
+/// is read, and its world stays in that form: [`kept_form`] tells which a world is in.
 pub const FORMAT: u64 = 2;
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
@@ -314,6 +314,36 @@ fn listed(dir: &Path) -> R<Vec<(u64, PathBuf)>> {
     }
     out.sort_by(|a, b| b.0.cmp(&a.0));
     Ok(out)
+}
+
+/// What the checkpoints kept in a world's folder say of the form it is in ([`kept_form`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeptForm {
+    /// One holds a field of tiles in blocks: only a build that reads [`FORMAT`] 2 goes on from it.
+    Blocks,
+    /// They hold a field of tiles as one record: the world was made before there were blocks, and stays so.
+    Whole,
+    /// They hold no such field. What the log holds from this record on, the older one's, says.
+    Neither(u64),
+}
+
+/// The form the world is in whose checkpoints `dir` keeps (#10197), which a rollback to a build from before blocks asks:
+/// [`FORMAT`] is what this build may write, and a world made before it writes nothing of it. None when no checkpoint
+/// there can be read.
+pub fn kept_form(dir: &Path) -> Option<KeptForm> {
+    let mut form = None;
+    for (record, path) in listed(dir).ok()? {
+        let Some(r) = fs::read(&path).ok().and_then(|b| read_bytes(&b).ok()) else {
+            continue;
+        };
+        match (r.tree.in_blocks_now(), form) {
+            (Some(true), _) => return Some(KeptForm::Blocks),
+            (Some(false), _) => form = Some(KeptForm::Whole),
+            (None, None | Some(KeptForm::Neither(_))) => form = Some(KeptForm::Neither(record)),
+            (None, _) => {}
+        }
+    }
+    form
 }
 
 /// Reads one checkpoint file and its tree, every record checked against its hash. The root record is read whole: a

@@ -267,6 +267,67 @@ fn w8788_a_writer_that_panicked_is_not_busy_and_says_so() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// #10197: a world's folder says which form its world is in. One made before a field of tiles was cut into blocks stays
+/// so through every restart, edit and checkpoint of a build that cuts them; one with such a field since then is in
+/// blocks; one without says from which record its log must be asked.
+#[test]
+fn a_folder_says_whether_its_world_is_in_blocks() {
+    use super::{KeptForm, kept_form};
+    use replica::effects::{Body, Change, ChangeRec, Part};
+    use replica::encode::Value;
+    let h = header();
+    // A node's field of `n` tiles of 4 KiB.
+    let set = |t: &Tree, n: u64| {
+        let set = Part::read(&part_bytes("4-set")).unwrap();
+        let mut e = set.effects[0].clone();
+        e.envelope.sequence = t.next();
+        let row = |k| Value::Array(vec![Value::Uint(k), Value::Uint(0), Value::Bytes(vec![7; 4096])]);
+        e.events = None;
+        e.body = Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: e.envelope.node,
+                field: 90,
+                to: Value::Array((0..n).map(row).collect()),
+                by: None,
+            },
+            rest: Default::default(),
+        }]);
+        Part::of_effects(set.header, vec![e]).unwrap()
+    };
+    for (cut, form) in [(false, KeptForm::Whole), (true, KeptForm::Blocks)] {
+        let d = dir(&format!("form-{cut}"));
+        assert_eq!(kept_form(&d), None, "no folder");
+        let mut t = tree(&h, "0-base");
+        t.cut_fields(cut);
+        let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();
+        if cut {
+            // Without such a field it is not told yet: the log from the older checkpoint on is.
+            for record in [3, 5] {
+                take(&mut c, &mut t, &h, record, b"").unwrap();
+            }
+            c.wait().unwrap();
+            assert_eq!(kept_form(&d), Some(KeptForm::Neither(3)));
+        }
+        let p = set(&t, 100);
+        t.apply(&h, &p).unwrap();
+        take(&mut c, &mut t, &h, 6, b"").unwrap();
+        c.wait().unwrap();
+        assert_eq!(kept_form(&d), Some(form));
+        // On this build, which cuts: restarted, changed and kept again, twice.
+        let mut r = restore(&d).unwrap().unwrap();
+        let mut c = Checkpoints::open(&d, 1, r.blobs).unwrap();
+        for record in [7, 8] {
+            let p = set(&r.tree, 100 + record);
+            r.tree.apply(&h, &p).unwrap();
+            take(&mut c, &mut r.tree, &h, record, b"").unwrap();
+        }
+        c.wait().unwrap();
+        assert_eq!(kept_form(&d), Some(form));
+        drop(c);
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
 /// The root record is read whole too (#5211's rule for a node's record): a key this build does not read, or a seed
 /// its keeper refuses, passes the checkpoint over by name for the one before. Neither is read in part.
 #[test]

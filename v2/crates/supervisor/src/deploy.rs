@@ -43,14 +43,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use directoryd::backup::SUPPORT;
 use directoryd::directory::store::Store;
-use replica::effects::{Actor, read_id};
+use replica::effects::{Actor, Change, Part, read_id};
 use replica::encode::Name;
 use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, sha256};
 use replica::intents::Intent;
 use replica::sync::wire;
+use replica::tree::in_blocks;
+use sim::checkpoint::{KeptForm, kept_form};
 use sim::log::compact::{cut_path, read_cut};
 use sim::log::{FileStore, Header, Log, Recovered, look};
+use sim::recorder::is_input;
 
 use crate::{World, build_path, pin, set_pin};
 
@@ -1617,6 +1620,50 @@ pub fn schemas_said(text: &str) -> Schemas {
     s
 }
 
+/// What a build that cuts a field of tiles into blocks says it may keep a world in, and what one from before it reads.
+const IN_BLOCKS: &str = "checkpoint 2";
+const IN_ONE: &str = "checkpoint 1";
+
+/// `new` as it keeps this world, in `state` (#10197). A build's word ([`Schemas::kept_writes`]) is what it may write; a
+/// world made before blocks holds none however long it ran on a build that has them, and goes back as it always did.
+/// The folder is read only when `old` does not read blocks; where it does not say, the build's word stands.
+pub fn as_kept(mut new: Schemas, old: &Schemas, state: &Path) -> Schemas {
+    if new.kept_writes.contains(IN_BLOCKS)
+        && !old.kept_reads.contains(IN_BLOCKS)
+        && has_blocks(state) == Some(false)
+    {
+        new.kept_writes.remove(IN_BLOCKS);
+        new.kept_writes.insert(IN_ONE.to_owned());
+    }
+    new
+}
+
+/// Whether the world in `state` holds a field of tiles in blocks: its checkpoints say, and where they hold no such field,
+/// its log since the older one. None when neither can be read.
+fn has_blocks(state: &Path) -> Option<bool> {
+    let from = match kept_form(&state.join("checkpoints"))? {
+        KeptForm::Blocks => return Some(true),
+        KeptForm::Whole => return Some(false),
+        KeptForm::Neither(from) => from,
+    };
+    let found = look(&log_path(state)).ok()?;
+    // What the world did; its input records are what it was handed.
+    for record in found.after(from).iter().filter(|r| !is_input(r)) {
+        let part = Part::read(record).ok()?;
+        let mut changes = part.effects.iter().flat_map(|e| e.changes());
+        // One laid since stands in blocks.
+        if changes.any(|c| match &c.change {
+            Change::Create { fields, .. } => fields.iter().any(|(n, v)| in_blocks(*n, v)),
+            Change::Set { field, to, .. } => in_blocks(*field, to),
+            Change::Rows { len, .. } => len.is_some(),
+            _ => false,
+        }) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 /// Whether the world may go back to `old` after `new` ran: always when `new` wrote nothing, else only when `old`
 /// reads every schema `new` writes and every format it keeps a world in (a checkpoint the old build refuses leaves the
 /// world with none, its pin already back).
@@ -2313,7 +2360,10 @@ impl Deploy<'_> {
     ) -> Result<(), String> {
         let check = schemas(&self.path(old))
             .and_then(|o| Ok((o, schemas(&self.path(new))?)))
-            .and_then(|(o, n)| rollback_check(&o, &n, new_wrote).map(|()| (o, n)));
+            .and_then(|(o, n)| {
+                let n = as_kept(n, &o, &state_path(self.root, &self.world));
+                rollback_check(&o, &n, new_wrote).map(|()| (o, n))
+            });
         match check {
             Err(why) => {
                 note(format!("rollback refused: {why}"));
@@ -2766,6 +2816,101 @@ mod tests {
         assert!(e.contains("[\"checkpoint 2\"]"), "{e}");
         assert_eq!(rollback_check(&first, &second, false), Ok(()));
         assert_eq!(rollback_check(&second, &first, true), Ok(()));
+    }
+
+    /// #10197: a build that may keep a world in blocks is left for one from before them where this world has none: made
+    /// before them, whatever it wrote since, or without a field of tiles. One with blocks is refused by name, in its
+    /// checkpoint or laid since, and so is one whose folder does not say.
+    #[test]
+    fn a_world_from_before_blocks_goes_back_and_one_in_blocks_is_refused_by_name() {
+        use replica::effects::{Body, ChangeRec, FIXTURE_HEADER, FIXTURES, fixture_bytes};
+        use replica::ids::Version;
+        use replica::tree::Tree;
+        use sim::checkpoint::{Blobs, Checkpoints};
+        let says = |kept: &str| schemas_said(&format!("reads s\nwrites s\n{kept}"));
+        let line = |k: &str| format!("kept-reads {k}\nkept-writes {k}\n");
+        let old = says(&FIRST_KEPT.map(line).concat());
+        let new = says("kept-writes carry 1\nkept-writes checkpoint 2\nkept-writes cut 1\nkept-writes log 1\n");
+        let h = replica::effects::Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let fixture = |name: &str| {
+            let (_, hex) = FIXTURES.iter().find(|(n, _)| *n == name).unwrap();
+            Part::read(&fixture_bytes(hex).unwrap()).unwrap()
+        };
+        // A node's field of 100 tiles of 4 KiB, set after the fixture's base.
+        let tiles = || {
+            let set = fixture("4-set");
+            let mut e = set.effects[0].clone();
+            let to = (0..100).map(|k| {
+                Value::Array(vec![Value::Uint(k), Value::Uint(0), Value::Bytes(vec![7; 4096])])
+            });
+            e.body = Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: e.envelope.node,
+                    field: 90,
+                    to: Value::Array(to.collect()),
+                    by: None,
+                },
+                rest: Default::default(),
+            }]);
+            Part::of_effects(set.header.clone(), vec![e]).unwrap()
+        };
+        let root = std::env::temp_dir().join(format!("in-blocks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A world with the fixture's base and, `laid`, the tiles; its one checkpoint is after `before` of these parts.
+        let world = |name: &str, cut: bool, laid: bool, before: usize| {
+            let state = root.join(name);
+            std::fs::create_dir_all(state.join("checkpoints")).unwrap();
+            let kind = |k: &&Name| k.as_str().starts_with("souls:place@");
+            let mut t = Tree::start(h.zone, h.kinds.iter().find(kind).unwrap().clone());
+            t.cut_fields(cut);
+            let parts = [fixture("0-base"), tiles()];
+            for p in &parts[..before] {
+                t.apply(&h, p).unwrap();
+            }
+            let mut c =
+                Checkpoints::open(&state.join("checkpoints"), 1, Blobs::default()).unwrap();
+            let version = Version {
+                lineage: Scope(h.lineage.0),
+                zone: h.zone,
+                epoch: 1,
+                sequence: t.next(),
+            };
+            let record = if before == 2 { 3 } else { 1 };
+            c.take(&mut t, version, record, b"").unwrap();
+            c.wait().unwrap();
+            let (mut log, _) =
+                Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
+            let mut records: Vec<Vec<u8>> = parts.iter().map(|p| p.stored().to_vec()).collect();
+            records.truncate(if laid { 2 } else { 1 });
+            // What the world was handed is in its log too, and is no part.
+            records.insert(1, sim::recorder::record(3, &[]).unwrap());
+            let all = records.len() as u64;
+            for r in records {
+                log.append(r).unwrap();
+            }
+            log.wait_durable(all).unwrap();
+            drop(log.close());
+            state
+        };
+        let back = |state: &Path| rollback_check(&old, &as_kept(new.clone(), &old, state), true);
+        assert_eq!(back(&world("before", false, true, 2)), Ok(()));
+        assert_eq!(back(&world("no-tiles", true, false, 1)), Ok(()));
+        for state in [world("made-since", true, true, 2), world("laid-since", true, true, 1)] {
+            let e = back(&state).unwrap_err();
+            assert!(e.starts_with("rollback.kept-unread"), "{e}");
+            assert!(e.contains("[\"checkpoint 2\"]"), "{e}");
+        }
+        // Its folder does not say: no log to read, no folder.
+        std::fs::remove_file(log_path(&root.join("no-tiles"))).unwrap();
+        for state in ["no-tiles", "gone"] {
+            let e = back(&root.join(state)).unwrap_err();
+            assert!(e.starts_with("rollback.kept-unread"), "{state}: {e}");
+        }
+        // A build that reads blocks takes every world.
+        let next = says("kept-reads checkpoint 1\nkept-reads checkpoint 2\nkept-reads carry 1\nkept-reads cut 1\nkept-reads log 1\n");
+        let made = as_kept(new.clone(), &next, &root.join("made-since"));
+        assert_eq!(rollback_check(&next, &made, true), Ok(()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
