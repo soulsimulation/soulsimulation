@@ -226,7 +226,7 @@ export class SceneFromStream {
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c) return;
-    if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) groundTime.streamed(n, n.tilesChanged); return; } // a creator shapes the ground
+    if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) void import('../ground-versions.ts').then((g) => g.streamed(n, n.tilesChanged)); return; } // a creator shapes the ground
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
     // the open ground, with its terrain tiles or none (flat ground: N2's test world)
@@ -234,7 +234,7 @@ export class SceneFromStream {
     this.done = true;
     const s = streamSnapshot([...this.nodes.values()], this.worldId);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
-    groundTime.now(s.heights);
+    groundTime.now = s.heights;
     this.onHeld(s.held);
     offerScene(s);
   }

@@ -86,16 +86,16 @@ test('a kind draws by its imported ref, else by the newest library def of its na
   assert.equal(solidsDef('eden:x@12', []), null);
 });
 
-test('the scene is offered once the stream has shown the open ground', () => {
+test('the scene is offered once the stream has shown the open ground', async () => {
   const scene = new SceneFromStream('hamlet');
   scene.receive({ t: 'snapshot', s: { nodes: [WORLD[0]], removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene, undefined);
   scene.receive({ t: 'part', p: { nodes: WORLD.slice(1), removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: { entities: number } }).__soulsStreamScene?.entities, 5);
   // a creator shapes the ground while the page is open: the page's ground follows; one named again as it was does not
-  const high = () => groundTime.at(null)!.get('0,0')![0]; assert.equal(high(), 1.5); const was = groundTime.at(null);
-  scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1] }], removed: [] } }); assert.equal(groundTime.at(null), was);
-  scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(7500)], tilesChanged: ['0,0'] }], removed: [] } }); assert.equal(high(), 7.5);
+  const high = () => groundTime.now!.get('0,0')![0]; assert.equal(high(), 1.5); const was = groundTime.now;
+  scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1] }], removed: [] } }); await new Promise((r) => setTimeout(r, 200)); assert.equal(groundTime.now, was);
+  scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(7500)], tilesChanged: ['0,0'] }], removed: [] } }); await new Promise((r) => setTimeout(r, 50)); assert.equal(high(), 7.5);
   // K1: flat ground with no terrain tiles (N2's test world) is the open ground too
   delete (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene;
   const flat = new SceneFromStream('flat');

@@ -12,7 +12,8 @@ import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carr
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
 import { dayKeeper, once } from './history-keep.ts';
-import { GroundSender, buffersOf, type GroundField, type GroundNews } from './ground-time.ts';
+import { GroundSender, buffersOf, type GroundNews } from './ground-versions.ts';
+import type { GroundField } from './ground-time.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;

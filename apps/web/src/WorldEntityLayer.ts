@@ -66,7 +66,8 @@ import {WorldEntityStairs,pendingStairDiff} from './WorldEntityStairs.ts';
 import { ScatterPools } from './ScatterPools.ts';
 import { MotionInstancer } from './MotionInstancer.ts';
 import { StreamRing } from './StreamRing.ts';
-import { differs, groundTime, type Heights } from './v2-engine/ground-time.ts';
+import { groundTime, type Heights } from './v2-engine/ground-time.ts';
+import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import { FarGround, blocksOf, largeGround, type Colourer } from './FarGround.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
@@ -1669,7 +1670,7 @@ export class WorldEntityLayer {
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
   private *farSteps(onlyTiles: Set<string> | undefined, from: readonly (readonly number[])[]): Generator<void, Set<string> | null> {
     if (!this.farGroundOn()) { this.dropFar(); return null; }
-    if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; // begun on the old ground
+    this.dropGroundWork(); // begun on the old ground
     const m = this.model!, now = blocksOf(m.ground().extent), had = this.far?.blocks;
     const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz;
     if (!same) {
@@ -1683,7 +1684,8 @@ export class WorldEntityLayer {
     if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
     return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)));
   }
-  private dropFar() { if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; }
+  private dropGroundWork() { if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; }
+  private dropFar() { this.dropGroundWork(); if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; }
   private dropSector(key: string) { const mesh = this.sectors.get(key); if (!mesh) return; this.far?.hide(key, false); this.terrainGroup.remove(mesh); disposeSector(mesh); this.sectors.delete(key); this.coarse.delete(key); }
   /** A sector inside the ground's extent (t4-phone-new: the fill draws the ones the arrival skipped). */
   private wantedSector(sx: number, sz: number): boolean {
@@ -1735,6 +1737,10 @@ export class WorldEntityLayer {
   private sectorMesh(sx: number, sz: number, t: [number, number, number, number], deferMottle = false, step = TERRAIN_STEP, direct = false): THREE.Mesh {
     const steps = this.sectorMeshSteps(sx, sz, t, deferMottle, step, direct); for (;;) { const r = steps.next(); if (r.done) return r.value; }
   }
+  /** For ground-maker.ts: a square on another terrain, beside the one drawn; whether a thing's picture lies on tiles; gives a square back. */
+  private squareSteps(key: string, terrain: Terrain, coloured: () => void) { const [sx, sz] = key.split(',').map(Number); return this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, coloured, terrain); }
+  private reaches(e: Entity, tiles: Set<string>) { return reachesTiles(e, tiles); }
+  private giveBack(mesh: THREE.Mesh) { disposeSector(mesh); }
   /** One sector, some rows of it a step (#10191: made while the camera moves, no frame may hold all of it); `coloured`: called
    *  when its colours are final. */
   private *sectorMeshSteps(sx: number, sz: number, t: [number, number, number, number], deferMottle: boolean, step: number, direct: boolean, coloured?: () => void, terrain = this.model!.terrain): Generator<void, THREE.Mesh> {
@@ -1783,65 +1789,24 @@ export class WorldEntityLayer {
     if (realism) applyWorldRealism(mesh, { classify: () => 'ground' });
     return mesh;
   }
-  /** The ground shown has other heights than before: `count` goes up with each change, by an edit or by looking back in time. */
-  readonly groundChanges: { count: number; list: { n: number; rect: [number, number, number, number] }[] } = { count: 0, list: [] };
-  /** The rectangle `[x0, z0, x1, z1]` (m) in which the ground shown has changed since `count` was `since`; null: nowhere. */
-  groundChangedSince(since: number): [number, number, number, number] | null {
-    const { count, list } = this.groundChanges; if (since >= count || !this.model) return null;
-    if (!list.length || list[0].n > since + 1) return [...this.model.ground().extent] as [number, number, number, number];
-    return list.filter((c) => c.n > since).map((c) => c.rect).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
-  }
+  /** The heights drawn now, of a world drawn from its stream; `groundNext`: those being made (ground-maker.ts). */
   private groundShown: Heights | null = null;
   private groundNext: Terrain | null = null;
-  private groundJob: { to: Heights; steps: Generator<void>; again: boolean } | null = null;
-  /** Tiles whose far form, or what lies on them, may still be of another ground: a job that was given up leaves them here. */
-  private readonly groundOwed = new Set<string>();
-  /** Draws the ground as it was at a moment of the past (µs), or as it is (null); each frame, a few ms of work in one. The old
-   *  ground stays until all of the new one is made, then both change places in one frame, and the camera's and the things'
-   *  heights with it. */
+  private groundMaker: GroundMaker | null = null;
+  private groundAsked = false;
+  /** `count` goes up when the ground shown has other heights than before, by an edit or by looking back in time. */
+  readonly groundChanges = { count: 0 };
+  /** The rectangle `[x0, z0, x1, z1]` (m) in which the ground shown has changed since `count` was `since`; all of the ground
+   *  when that is not known any more; null only when nothing has changed. */
+  groundChangedSince(since: number): [number, number, number, number] | null {
+    return since === this.groundChanges.count || !this.model ? null : this.groundMaker?.changedSince(since) ?? [...this.model.ground().extent] as [number, number, number, number];
+  }
+  /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
   groundOf(us: number | null) {
     if (!this.groundShown || !this.model || !this.active || this.building) return;
-    const to = groundTime.at(us) ?? this.groundJob?.to ?? this.groundShown;
-    // another moment meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
-    if (this.groundJob?.to !== to && !this.groundJob?.again) {
-      if (!this.groundJob && to === this.groundShown) return;
-      const again = !!this.groundJob; this.groundJob?.steps.return(undefined); this.groundJob = { to, steps: this.groundSteps(to), again };
-    }
-    const until = performance.now() + STREAM_SECTOR_MS;
-    do if (this.groundJob!.steps.next().done) { this.groundJob = null; return; } while (performance.now() < until && !this.groundWaits);
-  }
-  private groundWaits = false;
-  private *groundSteps(to: Heights): Generator<void> {
-    const m = this.model!;
-    for (const [k] of differs(this.groundShown!, to)) this.groundOwed.add(k);
-    const [tx0, tz0, tx1, tz1] = this.tileRange(), tiles = new Set([...this.groundOwed].filter((k) => { const [x, z] = k.split(',').map(Number); return x >= tx0 && x <= tx1 && z >= tz0 && z <= tz1; }));
-    this.groundOwed.clear(); if (!tiles.size) { this.groundShown = to; return; }
-    for (const k of tiles) this.groundOwed.add(k);
-    const next = new Terrain(m.ground()), made: { key: string; mesh: THREE.Mesh; ready: boolean }[] = []; fixTerrain(next, to);
-    let placed = false;
-    try {
-      this.groundNext = next;
-      if (this.far) yield* this.far.lay(this.farColours(), tiles);   // far off, before the rest: it says how deep a square's skirt goes
-      const keys = new Set([...tiles].map((k) => k.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(',')));
-      for (const key of keys) {
-        if (!this.sectors.has(key)) continue;
-        const [sx, sz] = key.split(',').map(Number), w = { key, mesh: null as THREE.Mesh | null, ready: false };
-        w.mesh = yield* this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, () => { w.ready = true; }, next); made.push(w as typeof made[number]); yield;
-      }
-      this.groundWaits = true; while (made.some((w) => !w.ready)) yield; this.groundWaits = false;   // a worker's colours
-      m.terrain = next; this.groundShown = to; placed = true;
-      for (const w of made) if (this.sectors.has(w.key)) { this.placeSector(w.key, w.mesh); this.coarse.delete(w.key); } else disposeSector(w.mesh);
-      for (const key of keys) if (this.far && !made.some((w) => w.key === key)) this.dropSector(key);   // drawn meanwhile, on the old ground: groundStep makes it again
-      if (this.groundWork && keys.has(this.groundWork.key)) { if (this.groundWork.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; }
-      this.dropParts();
-    } finally { this.groundWaits = false; this.groundNext = null; if (!placed) for (const w of made) disposeSector(w.mesh); }
-    const at = [...tiles].map((k) => k.split(',').map(Number)), rect: [number, number, number, number] = [Math.min(...at.map((t) => t[0])) * TILE_M, Math.min(...at.map((t) => t[1])) * TILE_M, (Math.max(...at.map((t) => t[0])) + 1) * TILE_M, (Math.max(...at.map((t) => t[1])) + 1) * TILE_M];
-    this.groundChanges.list.push({ n: ++this.groundChanges.count, rect }); if (this.groundChanges.list.length > 64) this.groundChanges.list.shift();
-    this.cover.groundMoved(rect); yield;
-    // what is laid on the ground (roads, painted ground, scrub), one a step; a thing with a place of its own has its height in it
-    for (const e of [...m.entities.values()]) if (this.drawn.get(e.id)?.world && m.entities.get(e.id) === e && reachesTiles(e, tiles)) { this.draw(e, false, true); yield; }
-    if (at.some(([x, z]) => x === tx0 || x === tx1 || z === tz0 || z === tz1)) this.buildHorizon();
-    this.sites.refreshAll(true); this.groundOwed.clear();
+    const to = us === null ? groundTime.now : groundTime.past?.at(us) ?? null;
+    if (this.groundMaker) this.groundMaker.step(to);
+    else if (to && to !== this.groundShown && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   private rebuildWater() {
     this.waterGroup.clear();

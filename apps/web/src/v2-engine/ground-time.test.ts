@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TILE_N } from '@souls/ground';
-import { GroundSender, GroundTime, MOST_TILES, MOST_WINDOWS, differs, heightsOf, type GroundField } from './ground-time.ts';
+import { groundTime, heightsOf, type GroundField } from './ground-time.ts';
+import { GroundPast, GroundSender, MOST_TILES, MOST_WINDOWS, differs, streamed } from './ground-versions.ts';
 
 const S = 1_000_000;
 /** Ground of tiles `0,0`, `1,0`, …, each flat at so many mm. */
@@ -12,16 +13,16 @@ const heights = (...mm: number[]) => new Map(field(...mm).tiles!.map(([x, z, b])
 const seen = (h: ReadonlyMap<string, Float32Array> | null) => (h ? [...h].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, v]) => +v[0].toFixed(3)) : null);
 
 test('live: a named ground with nothing new in it changes nothing; an edit exchanges its tiles and shares the rest', () => {
-  const t = new GroundTime(); assert.equal(t.streamed(field(0, 0)), false, 'no picture yet'); assert.equal(t.at(null), null);
-  t.now(heights(0, 0, 0)); const was = t.at(null)!;
-  assert.equal(t.streamed(field(0, 0, 0)), false); assert.equal(t.at(null), was);
-  assert.equal(t.streamed(field(0, 6000, 0), ['1,0']), true); const is = t.at(null)!;
+  assert.equal(streamed(field(0, 0)), false, 'no picture yet'); assert.equal(groundTime.now, null);
+  groundTime.now = heights(0, 0, 0); const was = groundTime.now!;
+  assert.equal(streamed(field(0, 0, 0)), false); assert.equal(groundTime.now, was);
+  assert.equal(streamed(field(0, 6000, 0), ['1,0']), true); const is = groundTime.now!;
   assert.deepEqual(seen(is), [0, 6, 0]); assert.deepEqual(differs(was, is).map(([k]) => k), ['1,0']); assert.equal(is.get('0,0'), was.get('0,0'));
-  assert.equal(t.streamed({ tileSize: 32_000, tiles: field(1).tiles }), false, 'tiles of another size are not the page\'s'); assert.equal(t.at(null), is);
+  assert.equal(streamed({ tileSize: 32_000, tiles: field(1).tiles }), false, 'tiles of another size are not the page\'s'); assert.equal(groundTime.now, is);
 });
 
 test('the past: a bundle that holds the same ground sends nothing; the ground at a moment, both ways; the same as now is now\'s', () => {
-  const t = new GroundTime(), w = new GroundSender(); t.now(heights(0, 6000)); const now = t.at(null)!;
+  const t = new GroundPast(), w = new GroundSender(); groundTime.now = heights(0, 6000); const now = groundTime.now!;
   const one = w.news([{ at: 100 * S, ground: field(0, 0) }, { at: 110 * S, ground: field(0, 0) }, { at: 150 * S, ground: field(0, 3000) }])!;
   assert.equal(one.whole, true); assert.deepEqual(one.steps.map((s) => s.tiles.length), [2, 0, 1]);
   const two = w.news([{ at: 220 * S, ground: field(0, 6000) }])!, three = w.news([{ at: 340 * S, ground: field(0, 6000) }])!;
@@ -34,14 +35,14 @@ test('the past: a bundle that holds the same ground sends nothing; the ground at
 });
 
 test('a new worker begins from nothing; a tile that is gone is said', () => {
-  const t = new GroundTime(); t.now(heights(0)); t.told(new GroundSender().news([{ at: 0, ground: field(1000, 1000, 1000) }]));
+  const t = new GroundPast(); groundTime.now = heights(0); t.told(new GroundSender().news([{ at: 0, ground: field(1000, 1000, 1000) }]));
   const w = new GroundSender(), span = t.told(w.news([{ at: 0, ground: field(2000, 2000) }, { at: S, ground: field(2000) }]))!;
   assert.deepEqual([seen(span.base), span.steps[0].tiles], [[2, 2], [['1,0', null]]]);
 });
 
 test('what is kept is bounded: windows, tiles, and a stretch with an edit in every step', () => {
-  const t = new GroundTime(), w = new GroundSender(), none: number[] = Array(16).fill(0); t.now(heights(...none));
-  for (let e = 1; e <= 200; e++) t.streamed(field(...none.map((v, k) => (k === e % 16 ? e : v))));
+  const t = new GroundPast(), w = new GroundSender(), none: number[] = Array(16).fill(0); groundTime.now = heights(...none);
+  for (let e = 1; e <= 200; e++) streamed(field(...none.map((v, k) => (k === e % 16 ? e : v))));
   assert.equal(t.tilesKept(), 0, 'the present keeps one ground, whatever was done to it');
   for (let i = 0; i < 30; i++) t.window(i * S, (i + 1) * S, [{ at: i * S, span: t.told(w.news([{ at: i * S, ground: field(...none.map(() => i + 1)) }]))! }]);
   assert.equal([...Array(30).keys()].filter((i) => t.at((i + 0.5) * S)).length, MOST_WINDOWS); assert.equal(t.at(5 * S), null);

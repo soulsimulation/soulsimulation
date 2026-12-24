@@ -13,7 +13,8 @@ import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
-import { groundTime, type GroundSpan } from './ground-time.ts';
+import { groundTime } from './ground-time.ts';
+import type { GroundPast, GroundSpan } from './ground-versions.ts';
 
 /** The world's history export, from the page's config: the route's `v2History`, else beside the stream's `views/`. */
 export function historyBase(stream: string, config: unknown): string | null {
@@ -41,6 +42,7 @@ export class V2History {
   private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>}[]=[];
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   private readonly parts:CarriedParts|undefined;
+  private ground: GroundPast | null = null;
   private readonly grounds = new WeakMap<Seeked, GroundSpan>();
   constructor(base: string, make: () => Worker, frame: Omit<Frame, 'datetime'>, hour?: string,parts?:CarriedParts) { this.base = base; this.make = make; this.frame = frame; this.hour = hour; this.parts=parts; }
   /** The world's body catalogue, as the live bridge is given it (use-v2-souls.ts): without it every past body was drawn
@@ -57,7 +59,7 @@ export class V2History {
       w.onmessage = (e: MessageEvent<HistoryMsg>) => {
         const m = e.data, seq = m.t === 'seeked' ? m.s.seq : m.seq, done = this.waiting.get(seq);
         this.waiting.delete(seq);
-        if (m.t === 'seeked') { const span = groundTime.told(m.s.ground); if (span) this.grounds.set(m.s, span); } // each one, also of a seek given up: they build on each other
+        if (m.t === 'seeked') { const span = this.ground?.told(m.s.ground); if (span) this.grounds.set(m.s, span); } // each one, also of a seek given up: they build on each other
         done?.(m.t === 'seeked' ? m.s : new Error(m.message));
       };
       // #6357: a worker whose script failed to load, or that threw while starting, answers nothing: every waiting seek
@@ -119,6 +121,7 @@ export class V2History {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
     const { feedBundle, thingsHeld } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
+    groundTime.past = this.ground ??= new (await import('./ground-versions.ts')).GroundPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     if (this.catalogue) bridge.looks(this.catalogue);
     bridge.listsSouls = false;
@@ -155,7 +158,7 @@ export class V2History {
       const from2 = Math.floor(next / TICK_US);
       return this.chunks(from2, from2 + (to - from), limit, signal, nowTick ?? to);
     }
-    if(got.size)groundTime.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
+    if(got.size)this.ground.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
     if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies)});if(this.carryWindows.length>12)this.carryWindows.shift();}
     return [...got.values()].sort((a, b) => a.fromTick - b.fromTick).slice(0, limit);
   }
