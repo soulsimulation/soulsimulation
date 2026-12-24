@@ -29,6 +29,22 @@ const EAST: [(i64, i64); 12] = {
     all
 };
 
+/// Twelve beams, half of them on either side of the row.
+const BOTH_SIDES: [(i64, i64); 12] = [
+    (-4_900, -1_448),
+    (4_900, -1_448),
+    (-6_200, -1_448),
+    (6_200, -1_448),
+    (-4_900, 1_448),
+    (4_900, 1_448),
+    (-6_200, 1_448),
+    (6_200, 1_448),
+    (-7_500, -1_448),
+    (7_500, -1_448),
+    (-7_500, 1_448),
+    (7_500, 1_448),
+];
+
 struct Row {
     w: Seeded,
     _server: Served,
@@ -244,13 +260,12 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
 }
 
-/// The first bay stands but for its last beam, on its west side, and the four come from the east: the beam nearest to
-/// them lies there too, and there is no way to the place with it. The like one to the west goes in. Before, the build
-/// went on to the next frame, whose holder then stood in the beam's way for good.
+/// Six build the first bay. Its last beam goes in on the west side, and the first one they bring for it lies to the east:
+/// there is no way to the place with that. The like one to the west goes in. Before, the build went on to the next frame,
+/// whose holder then stood in the beam's way for good.
 #[test]
 fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
-    let beams = [(4_900, -1_448), (4_900, 1_448), (6_200, 1_448), (-6_200, -1_448)];
-    let row = row("like", &[1, 2, 3, 4, 6], (4, 9), &beams);
-    let got = row.fills(5, Duration::from_secs(120));
-    assert_eq!(got, row.beams[3], "the one that lies to the west");
+    let row = row("like", &[], (6, -9), &BOTH_SIDES);
+    let got = row.fills(5, Duration::from_secs(360));
+    assert_eq!(got, row.beams[2], "the one that lies to the west");
 }
