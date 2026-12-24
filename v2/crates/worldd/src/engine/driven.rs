@@ -557,7 +557,8 @@ impl Engine {
             }
         }
         out.extend(self.loads_about(ground).map(|(_, at, r)| (at, r + ROOM)));
-        let unmapped = self.road.unmapped.iter().filter(|(id, _)| *id != thing);
+        let own = |id: Id| id == thing || self.lines.of(id) == Some(thing);
+        let unmapped = self.road.unmapped.iter().filter(|(id, _)| !own(*id));
         for ring in unmapped.flat_map(|(_, boxes)| boxes) {
             let middle = [0, 1].map(|k| ring.iter().map(|p| p[k] / 4).sum::<i64>());
             let far = |p: &Xz| {
@@ -725,8 +726,10 @@ impl Engine {
                 }
             }
         }
+        // What a line hauls goes with it: neither it nor who is on it is in its way.
+        let own = |id: Id| id == thing || self.lines.of(id) == Some(thing);
         for (body, on, points) in &self.road.upon {
-            if *on != thing && self.lines.of(*on) != Some(thing) {
+            if !own(*on) {
                 for &q in points {
                     nearest(&mut met, way.meets(q, radius(c, *body) + ROOM), Some(*body));
                 }
@@ -754,7 +757,7 @@ impl Engine {
         for (id, s) in self.lines.booked(at, Some(way.bounds)) {
             other(id, &s);
         }
-        for (id, boxes) in self.road.unmapped.iter().filter(|(id, _)| *id != thing) {
+        for (id, boxes) in self.road.unmapped.iter().filter(|(id, _)| !own(*id)) {
             for ring in boxes {
                 nearest(&mut met, way.before(ring), Some(*id));
             }
