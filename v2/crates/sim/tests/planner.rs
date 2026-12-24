@@ -292,6 +292,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
                 door: None,
                 ring: None,
                 aim: None,
+                taken: None,
             },
         }],
         ..Default::default()

@@ -32,6 +32,8 @@
 //! - `kind.slot-one-point`, `kind.slot-places`, `kind.slot-hang` (#7748): a thing slot of several at one point with no
 //!   `places_mm`; `places_mm` not one distinct place for each thing a thing slot of several admits; `hang` on a slot
 //!   that does not admit things, or without `fits_mm` ([`slot_places_within`], a new definition only: [`read_new`]);
+//! - `kind.too-many`: over [`SLOT_PLACES_MOST`] places in one slot for things, over [`PLACES_MOST`] in all such slots, or
+//!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -805,13 +807,57 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 
 /// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
-/// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it). A stored record is read by [`read`] alone, so a revision kept before keeps its bytes
-/// and is still found (`stored`, [`kinds_in`], [`entry_named`]).
+/// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
+/// [`not_too_many`]: no more places and boxes than a kind may have). A stored record is read by [`read`] alone, so a
+/// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read(sent, boot)?;
+    not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
     tops_within(&d.entry)?;
     Ok(d)
+}
+
+/// The most places one slot for things has (#10391): the library's most is 20, a wardrobe's rail.
+pub const SLOT_PLACES_MOST: usize = 64;
+/// The most places all the slots for things of a kind have together (#10391), one with no `places_mm` counted as one:
+/// the library's most is 43, a deck's.
+pub const PLACES_MOST: usize = 256;
+/// The most walk boxes a kind lists (#10391, `geometry.solids_mm`): the library's most is 7.
+pub const SOLIDS_MOST: usize = 64;
+
+/// `kind.too-many` (#10391): a kind has at most [`SLOT_PLACES_MOST`] places in a slot for things, [`PLACES_MOST`] in all
+/// of them, and [`SOLIDS_MOST`] boxes.
+fn not_too_many(entry: &Json) -> Result<(), Why> {
+    let no = |why: String| Err(("kind.too-many", why));
+    let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
+    let mut all = 0;
+    for (name, d) in slots {
+        if d.get("admits").and_then(Json::str) != Some("thing") {
+            continue;
+        }
+        let places = d.get("places_mm").and_then(Json::arr);
+        let n = places.map_or(1, <[Json]>::len);
+        if n > SLOT_PLACES_MOST {
+            return no(format!(
+                "slots.{name}.places_mm has {n} places; a slot has at most {SLOT_PLACES_MOST}"
+            ));
+        }
+        all += n;
+    }
+    if all > PLACES_MOST {
+        return no(format!(
+            "its slots for things have {all} places in all; a kind has at most {PLACES_MOST}"
+        ));
+    }
+    let boxes = entry.get("geometry").and_then(|g| g.get("solids_mm"));
+    let boxes = boxes.and_then(Json::arr).map_or(0, <[Json]>::len);
+    if boxes > SOLIDS_MOST {
+        return no(format!(
+            "geometry.solids_mm has {boxes} boxes; a kind has at most {SOLIDS_MOST}"
+        ));
+    }
+    Ok(())
 }
 
 /// The most tops an entry states (#10175).
@@ -2051,6 +2097,50 @@ mod tests {
             let old = read(sent(bad).as_bytes(), &|_| false).expect("a stored record is read");
             let kept = stored(&old.full, &old.bytes).expect("found by its full name");
             assert_eq!(kept.bytes, old.bytes, "{bad}");
+        }
+    }
+
+    /// #10391: a new definition has at most so many places in a slot, in all its slots for things, and boxes; one more of
+    /// any is refused by name. One a world holds from before is read as it did, so a world with it starts and what is
+    /// placed of it keeps its kind. No kind of the library comes near.
+    #[test]
+    fn a_new_definition_has_a_most_of_places_and_of_boxes() {
+        let slot = |name: usize, n: usize| {
+            let at: Vec<String> = (0..n).map(|k| format!("[{k}, 700, 0]")).collect();
+            let places = match n {
+                1 => String::new(),
+                _ => format!(r#", "places_mm": [{}]"#, at.join(", ")),
+            };
+            format!(
+                r#""s{name}": {{"admits": "thing", "most": {n}, "at_mm": [0, 700, 0]{places}}}"#
+            )
+        };
+        let sent = |slots: &[usize], boxes: usize| {
+            let slots: Vec<String> = slots.iter().zip(1..).map(|(n, k)| slot(k, *n)).collect();
+            let rows = vec!["[0, 0, 20, 20, 0, 0, 700]"; boxes].join(", ");
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:rail", "owner": "thing", "geometry": {{"bounds_mm": [1200, 1000, 600], "solids_mm": [{rows}]}}, "slots": {{{}}}}}"#,
+                slots.join(", ")
+            )
+        };
+        let most = [SLOT_PLACES_MOST; PLACES_MOST / SLOT_PLACES_MOST];
+        let full = sent(&most, SOLIDS_MOST);
+        assert!(read_new(full.as_bytes(), &|_| false).is_ok());
+        let over = [&most[..], &[1]].concat();
+        for (bad, why) in [
+            (
+                sent(&[SLOT_PLACES_MOST + 1], 1),
+                "slots.s1.places_mm has 65",
+            ),
+            (sent(&over, 1), "have 257 places in all"),
+            (sent(&[2], SOLIDS_MOST + 1), "solids_mm has 65 boxes"),
+        ] {
+            let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.too-many", "{detail}");
+            assert!(detail.contains(why), "{detail}");
+            let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+            let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+            assert_eq!(kept.bytes, old.bytes, "{why}");
         }
     }
 

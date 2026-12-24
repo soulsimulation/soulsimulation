@@ -24,6 +24,10 @@ const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
 const LOAD: [i64; 2] = [21_250, -18_250];
+/// Where a box lies that one takes in both hands, and where they stand with it beside where it waits: what they set down
+/// goes north of them first, into the room its rider has to step off.
+const HELD: [i64; 2] = [28_000, -18_000];
+const HOLDS: [i64; 2] = [21_000, -18_900];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
 const CARPET: [i64; 2] = [20_000, -20_000];
@@ -49,6 +53,8 @@ enum With {
     Nothing,
     /// The load at [`LOAD`].
     Load,
+    /// The box at [`HELD`].
+    Held,
     /// The carpet and the mat at [`CARPET`] and [`MAT`].
     Low,
     /// The same with the mat at [`NEAR`].
@@ -74,6 +80,16 @@ fn load_entry() -> json::Value {
     json::parse(text).expect("an entry")
 }
 
+/// A box that one takes in both hands.
+fn box_entry() -> json::Value {
+    let text = r#"{"format": "souls-entry/1", "kind": "test:load", "owner": "thing",
+      "points": {"grip": {"role": "grip", "at_mm": [0, 250, 0]}},
+      "forms": {"take": {"who": "anyone", "steps": [{"step": "take", "move": "press", "at": "grip"}]}},
+      "geometry": {"bounds_mm": [500, 500, 500], "solids_mm": [[0, 0, 250, 250, 0, 0, 500]]},
+      "motion": {"how": "two_hands"}, "loose": {"ever": true}}"#;
+    json::parse(text).expect("an entry")
+}
+
 fn seeded(tag: &str) -> Yard {
     seeded_for(tag, 2, With::Nothing)
 }
@@ -95,6 +111,9 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         let carry = root.join("construction/carry.json");
         std::fs::copy(carry, entries.join("carry.json")).expect("a shipped entry");
         std::fs::write(entries.join("load.json"), load_entry().to_json()).unwrap();
+    }
+    if with == With::Held {
+        std::fs::write(entries.join("load.json"), box_entry().to_json()).unwrap();
     }
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let json::Value::Obj(top) = &mut f else {
@@ -147,6 +166,10 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
     if with == With::Load {
         let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
+    }
+    if with == With::Held {
+        let solid = "[0,0,250,250,0,0,500,5,0]";
+        rows.push(more("load", "load", HELD, solid, 0x4932_0006));
     }
     if with.low() {
         let mat = if with == With::Near { NEAR } else { MAT };
@@ -391,6 +414,80 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     assert!(!maps.is_empty(), "it is on no map where it stands");
 }
 
+/// Nobody takes it away while somebody rides it. Taken away once it stands, and that taken back, it is where it stood.
+#[test]
+fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
+    let y = seeded("driven-undo");
+    let server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    let away = |seq: u64| {
+        let node = Ref::Node(y.bicycle);
+        let ops = [Op::Remove { node }];
+        member_bay::try_edit_from(&y.w, &y.socket, y.author, seq, &ops, true)
+    };
+    let got = away(1);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    let got = ada.act("carrier:stop", y.bicycle, BTreeMap::new());
+    assert_eq!(got.kind, 1, "it stops: {got:?}");
+    // Stopped short of where it was steered it says so, and it is put down there: no course is left on it.
+    y.until(&server, Some(3));
+    let none = Some(Value::Map(BTreeMap::new()));
+    assert_eq!(y.field(F_COURSE), none);
+    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
+    assert_eq!(got.kind, 1, "off it: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    let stood = where_is(&y.w, y.bicycle);
+    let got = away(30);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+    // #10360: and is used again at once.
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
+}
+
+/// #10360: its driver leaves the world, and it is taken away while it still brakes. Brought back it stands where it was
+/// put down last, and somebody else rides it at once.
+#[test]
+fn i10360_taken_away_while_it_brakes_it_is_ridden_after_an_undo() {
+    let y = seeded("driven-brakes");
+    let _server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    ada.send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut ada.s).kind, 1, "gone");
+    let node = Ref::Node(y.bicycle);
+    let ops = [Op::Remove { node }];
+    let got = member_bay::try_edit_from(&y.w, &y.socket, y.author, 1, &ops, true);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    // It was still on its way: it wrote no end of it.
+    let put_down = logged_all(&y.w).iter().any(|p| {
+        p.effects.iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field: F_COURSE, to: Value::Map(m), .. }
+                    if *node == y.bicycle && m.is_empty())
+            }),
+            _ => false,
+        })
+    });
+    assert!(!put_down, "it had come to a stand");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    goes(&y, &mut bea, [START[0] - 1_500, START[1]]);
+    rides(&y, &mut bea);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
+}
+
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
 /// everybody reads, says that it waits and not for whom.
 #[test]
@@ -435,6 +532,21 @@ fn told(w: &Seeded, thing: Id, after: i64) -> Vec<String> {
         .collect()
 }
 
+/// `from` and all that is in it, copied to `to`.
+fn copied(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let (of, to) = (e.file_type()?, to.join(e.file_name()));
+        if of.is_dir() {
+            copied(&e.path(), &to)?;
+        } else if of.is_file() {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
 /// A world started again from its own files while the bicycle brakes, waits or looks for a way round writes from there
 /// on what the one that went on writes.
 #[test]
@@ -448,18 +560,12 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
     let mut copies = Vec::new();
     let mut copy = |what: &'static str| {
         let dir = scratch(&format!("driven-again-{what}")).join("world");
-        let mut stack = vec![(y.w.dir.clone(), dir.clone())];
-        while let Some((from, to)) = stack.pop() {
-            std::fs::create_dir_all(&to).unwrap();
-            for e in std::fs::read_dir(&from).unwrap().map(Result::unwrap) {
-                let to = to.join(e.file_name());
-                match e.file_type().unwrap() {
-                    t if t.is_dir() => stack.push((e.path(), to)),
-                    t if t.is_file() => drop(std::fs::copy(e.path(), to).unwrap()),
-                    _ => {}
-                }
-            }
-        }
+        // The world writes its files meanwhile: when one is gone before it is copied, all of them are copied again.
+        let done = (0..20).any(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+            copied(&y.w.dir, &dir).is_ok()
+        });
+        assert!(done, "{what}: its files are copied");
         copies.push((what, dir, world_tick(&y.w)));
     };
     let note = || match y.field(F_STEER) {
@@ -803,6 +909,55 @@ fn i4932_a_crews_load_is_not_set_down_where_one_that_waits_needs_the_ground() {
     let off = [at.x / 1_000 - LOAD[0], at.z / 1_000 - LOAD[1]];
     assert!(off.iter().all(|v| v.abs() < 100), "{off:?} mm from it");
     y.until(&server, None);
+}
+
+/// Whoever holds a box cannot set it down where one that waits needs the ground: they are told so by name and keep it,
+/// and set it down there once that has gone on.
+#[test]
+fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
+    let y = seeded_for("driven-by-hand", 3, With::Held);
+    let held = y.load.expect("a box");
+    let server = y.serve();
+    let [mut ada, mut bea, mut cal] = [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut cal, [2 * TO[0] - BESIDE[0], BESIDE[1]]);
+    goes(&y, &mut bea, [HELD[0], HELD[1] + 900]);
+    let got = bea.act("test:take", held, BTreeMap::new());
+    assert_eq!(got.kind, 1, "in both hands: {got:?}");
+    goes(&y, &mut bea, [HOLDS[0] + 2_000, HOLDS[1]]);
+    goes(&y, &mut bea, HOLDS);
+    rides(&y, &mut ada);
+    steps_in(&y, &mut cal);
+    y.until(&server, Some(1));
+    // It says so as it begins to brake.
+    let mut stood = y.now();
+    loop {
+        pass(&y.w, Duration::from_millis(100));
+        if std::mem::replace(&mut stood, y.now()) == stood {
+            break;
+        }
+    }
+    let here = || BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    let got = bea.act("hands:set-down", held, here());
+    println!("#4932 by hand: {} {} {}", got.kind, got.reason, got.detail);
+    println!("#4932 the box: {:?}", where_is(&y.w, held));
+    println!("#4932 it waits at {stood:?}, the box is held at {HOLDS:?}");
+    assert_eq!(y.does(), Some(1), "SETUP: it still waits");
+    let beside = (stood[1] - HOLDS[1]).abs() < 1_000;
+    assert!(beside, "SETUP: it waits beside whoever holds the box");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+    let body = body_of(&y.w, bea.soul);
+    assert_eq!(where_is(&y.w, held).0, Some(body), "she keeps it");
+    y.until(&server, Some(0));
+    y.until(&server, None);
+    let got = bea.act("hands:set-down", held, here());
+    assert_eq!(got.kind, 1, "once it has gone on: {got:?}");
+    let (on, slot, at) = where_is(&y.w, held);
+    assert_eq!((on, slot), (Some(y.w.ground), None));
+    println!("#4932 it lies at ({}, {}) mm", at.x / 1_000, at.z / 1_000);
+    assert!(
+        (at.z / 1_000 - stood[1]).abs() < 1_000,
+        "SETUP: beside where it waited"
+    );
 }
 
 /// Where a ride began others walk while its rider is still on the way, with nobody's edit there.

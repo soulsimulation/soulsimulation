@@ -401,7 +401,13 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
   under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
   walk ends; refused `out-of-reach` then, it is answered so (#7253). That walk is watched as a gateway walk is: its
-  act is due at its route's own deadline, and it is answered in progress once planned. A
+  act is due at its route's own deadline, and it is answered in progress once planned. A form's walk to a place that
+  the crowd ended short of it (field 49), out of the place's reach, ends nothing yet (#10315): the Soul stands a
+  second, its way is planned again from there, and it walks on until it is in its place or leaves, also where that later
+  way stalls. No new way is begun later than 60 s after the first time (`forms::WAY_WAIT`); the last one walks to its
+  end, and the place's own refusal is the answer. What its act needs of the thing is asked again at the end of each way.
+  Meanwhile it keeps its place, and holds off no other act of the thing but one that carries it off or removes it. A run that holds its thing whole does not wait
+  so, and a first way that stalls ends the act `walk.blocked`, as every walk. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the

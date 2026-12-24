@@ -171,6 +171,20 @@ test('a live viewer goes on by itself into a stream begun anew: the new baseline
   assert.ok(!fetched.includes(`/a/b/c/d/g/${a.id}/3`), 'no part of the old stream that was never named is asked for');
 });
 
+// A large new world's first cut begins its second generation: a page opened in the moment before had the empty one, which
+// ends with no part and no hand-off.
+test('a page that opened on a world still empty goes on by itself into the generation that holds the world', async () => {
+  const empty = gen(0, 0), world = gen(3, 2);
+  const nothing = JSON.stringify({ ...JSON.parse(pointerOf(empty, 0)), newest: null, newestTo: null });
+  const begun = JSON.stringify({ ...JSON.parse(pointerOf(world, 0)), newest: null, newestTo: null });
+  const { parts, errors, snapshots, formats, fetched } = await viewer([empty, world], [nothing, nothing, begun, pointerOf(world, 0), pointerOf(world, 1)]);
+  assert.deepEqual(errors, [], 'nothing out of step');
+  assert.deepEqual(formats, [], 'the page is not told to reload');
+  assert.deepEqual(parts.map((p) => p.number), [0, 1], "the world's parts, each once");
+  assert.equal(snapshots, 2, 'the empty world, then the whole one');
+  assert.ok(fetched.includes(`/a/b/c/d/g/${world.id}/baseline`), 'its baseline is fetched');
+});
+
 // #4535: the baseline's format (field 1) is what this page's bundle reads, or the page is told to reload for it.
 test('a baseline in a format this page reads plays; one with a field the page does not know plays too', async () => {
   const a = gen(0, 2, [[1, 1]]), b = gen(2, 2, [[1, 1], [5, 7]]);

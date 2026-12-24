@@ -156,9 +156,18 @@ pub trait Geometry {
     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
     }
+    /// Whether `body`'s next step would be refused ([`Host::step_refused`]); `false` by default.
+    fn step_refused(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> bool {
+        false
+    }
     /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
     /// `false` by default.
     fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
+        false
+    }
+    /// Whether another body keeps `body` off the stand point `at` of `node` its walk at step `step` went to, out of its
+    /// next move's reach ([`Host::kept_off`]); `false` by default.
+    fn kept_off(&self, _body: Id, _step: usize, _node: Id, _at: Vec3) -> bool {
         false
     }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
@@ -469,9 +478,19 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         self.geometry.step_position(self.body, input, dt)
     }
 
+    fn step_refused(&self, input: ControllerInput, dt: Micros) -> bool {
+        self.count();
+        self.geometry.step_refused(self.body, input, dt)
+    }
+
     fn in_passage(&self, at: Vec3, more: i64) -> bool {
         self.count();
         self.geometry.in_passage(self.body, at, more)
+    }
+
+    fn kept_off(&self, step: usize, node: Id, at: Vec3) -> bool {
+        self.count();
+        self.geometry.kept_off(self.body, step, node, at)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {
@@ -761,11 +780,13 @@ pub fn carry_past(
                 }
             }
             // Any other crossing (#7549): at its end it lands on a free spot along the end instead when a body stands
-            // where it lands ([`Controller::land_along`]); and none is being carried across the link the other way,
-            // one begun this tick too (#6719, #7664: its line is one track).
+            // where it lands ([`Controller::land_along`]); none is being carried across the link the other way, one
+            // begun this tick too (#6719, #7664: its line is one track); and whoever goes the same way is a body's room
+            // ahead (#10258).
             Ok(Some(t))
                 if !controller.landing_taken(body, &t, LANDING_ROOM, &leaving)
-                    && !controller.oncoming(body, &t) =>
+                    && !controller.oncoming(body, &t)
+                    && !controller.abreast(body, &t, LANDING_ROOM) =>
             {
                 let lands = links.lands_on(body);
                 let ends = along_end(links, &b, link, &t);
@@ -782,7 +803,7 @@ pub fn carry_past(
                 r
             }
             // A shut door being opened, a body standing where it would land (#4215), or one being carried across the
-            // link the other way (#6719): it stands and asks again.
+            // link the other way (#6719) or beside it (#10258): it stands and asks again.
             Ok(_) => controller.set(
                 body,
                 driver,
@@ -1287,6 +1308,12 @@ impl Geometry for Here<'_> {
         )
     }
 
+    fn step_refused(&self, body: Id, input: ControllerInput, dt: Micros) -> bool {
+        let me = self.controller.body(body);
+        me.and_then(|me| self.town.surface_of(me))
+            .is_some_and(|on| self.controller.refuses(on, body, input, dt))
+    }
+
     fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
         self.controller
             .body(body)
@@ -1581,7 +1608,8 @@ pub(crate) fn near_points(
     let ends = controller.lies_along(b).and_then(|along| {
         let build = controller.build(b.id)?;
         let far = (build.height_mm / 2 - build.size.radius_mm()) * 1000;
-        let far = far.clamp(0, LYING_ENDS);
+        // One no longer than wide has no ends.
+        let far = (far > 0).then(|| far.min(LYING_ENDS))?;
         let [x, z] = along.map(|k| k * (far / 1000) / 1000);
         Some([(x, z), (-x, -z)])
     });
