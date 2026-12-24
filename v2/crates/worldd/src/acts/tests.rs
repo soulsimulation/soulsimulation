@@ -35,6 +35,30 @@ fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
     assert_eq!(nearest_even(&unknown, 0), (&unknown[0], false));
 }
 
+/// #10498: a slot none of whose places is free is passed over for another; where there is no other it counts as taken,
+/// with nothing said to lie in the way.
+#[test]
+fn i10498_a_slot_with_no_free_place_is_passed_over() {
+    let of = |text: &str| replica::rules::json::parse(text).unwrap();
+    let entry = of(
+        r#"{ "slots": { "near": { "admits": "thing", "at_mm": [0, 0, 0], "most": 100 },
+        "far": { "admits": "thing", "at_mm": [2000, 0, 0] } } }"#,
+    );
+    let take = of(
+        r#"{ "type": "slot", "select": { "of": "free_slots", "in": "this", "order": "nearest", "rank": 1 } }"#,
+    );
+    let id = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let tree = Tree::start(id, Name::new("souls:zone").unwrap());
+    let pick = |shut: &[(u64, Shut)]| {
+        let refuses = |s: u64| shut.iter().find(|(n, _)| *n == s).map(|(_, why)| *why);
+        free_place_of(&tree, id, &entry, &take, (None, 0), &refuses)
+    };
+    assert_eq!(pick(&[]), Ok("near".to_owned()));
+    assert_eq!(pick(&[(1, Shut::Full)]), Ok("far".to_owned()));
+    let no = pick(&[(1, Shut::Full), (2, Shut::Unfit)]).unwrap_err();
+    assert_eq!((no.taken, no.unfit, no.blocked), (true, true, None));
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")
@@ -5972,6 +5996,69 @@ fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
     }
     assert!(far > 2 * M, "it goes somewhere: {far}");
     assert_eq!(world_at(&tree, thing), Some(still));
+}
+
+/// #10179: and one that lives upstairs in a building that stands turned: its walk is kept in its floor's frame, and an act on
+/// it, a walk to it and what is near have it where that is in the world.
+#[test]
+fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
+    use replica::effects::Cause;
+    use replica::roam::{F_ROAM, Moved, Walk};
+    const M: i64 = 1_000_000;
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+    let mut tree = im.tree;
+    let (floor, room) = (im.nodes["building/floor-1"], im.nodes["building/r1b"]);
+    let of = |tree: &Tree, id: Id| tree.handle(id).expect("a node");
+    let lies = xform_to(&tree, of(&tree, floor), tree.root()).expect("in the world");
+    let at = (tree.node(of(&tree, room)).unwrap().place())
+        .unwrap()
+        .position;
+    let walk = Walk {
+        places: vec![at, Vec3::new(at.x + 2 * M, at.y, at.z + M)],
+        speed: 250_000,
+        rest: [3 * M, 9 * M],
+        bow: 150_000,
+        seed: 7,
+    };
+    let set = crate::carrier::set(room, F_ROAM, walk.to_value());
+    let mut effect =
+        crate::carrier::entry(&tree, room, vec![set], M, Cause::World, Actor::World).unwrap();
+    effect.envelope.sequence = tree.next();
+    let part = replica::encode::Value::Map(BTreeMap::from([
+        (1, replica::encode::Value::Bytes(header.hash().to_bytes())),
+        (2, replica::encode::Value::Array(vec![effect.to_value()])),
+    ]));
+    let bytes = replica::encode::encode(&part).unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&bytes).unwrap())
+        .unwrap();
+    let moved = Moved::of(tree.node(of(&tree, room)).unwrap().fields()).expect("the walk reads");
+    let kinds = Json::Obj(Vec::new());
+    let still = world_at(&tree, room).unwrap();
+    // To the rounding of two turns, um.
+    let same = |a: Vec3, b: Vec3| {
+        let d = a.minus(b).unwrap();
+        d.x.abs().max(d.y.abs()).max(d.z.abs()) <= 3
+    };
+    let mut far = 0;
+    for now in (0..300).map(|s| 1_000 * M + s * M) {
+        let want = lies.point(moved.at(now).at).unwrap();
+        let is = node_where(&tree, &kinds, room, now).unwrap();
+        assert!(same(is, want), "{is:?} {want:?}");
+        let step = running_step(&tree, &kinds, room, now).unwrap_or(Vec3::ZERO);
+        assert!(
+            same(still.plus(step).unwrap(), want),
+            "{step:?} to {want:?}"
+        );
+        if now % (50 * M) == 0 {
+            let here = Here::of(&tree, &kinds, now);
+            let h = of(&tree, room);
+            assert!(here.near(want).any(|(n, p)| *n == h && same(*p, want)));
+        }
+        far = far.max((want.x - still.x).abs() + (want.z - still.z).abs());
+    }
+    assert!(far > M, "it goes somewhere: {far}");
 }
 
 /// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
