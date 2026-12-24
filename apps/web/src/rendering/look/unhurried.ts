@@ -19,7 +19,9 @@ export type When = 'after' | 'soon' | 'first';
 export class Unhurried {
   /** Draws left out since the last `count()`. */
   private missed = 0;
-  private open: THREE.Object3D | null = null; private inside = false; private turn = 0; private kept = false; private lacks = false;
+  private open: THREE.Object3D | null = null; private inside = false; private turn = 0; private kept = false;
+  /** Since when a kept picture has lacked something, turn after turn (0: none does), and whether one did in this turn. */
+  private lackedSince = 0; private lacked = false;
   private undo: (() => void) | null = null;
   private readonly asked = new WeakMap<Program, number>();
   /** What has been drawn since `start`: once somebody has seen it, it is never left out again, whatever program it needs next. */
@@ -48,10 +50,10 @@ export class Unhurried {
     };
     programs.forEach(watch); programs.push = (...more) => { this.asks += more.length; more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
-      // another scene, or none: something drawn once and kept, as the map of a shadow
+      const ours = !!scene && (this.kept || scene === this.open); // another scene, or none: something drawn once and kept, as the map of a shadow
       // none of it is there: nothing is missing in the picture, and nothing is asked for
-      if (scene && scene === this.open && (object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return;
-      if (!scene || !(this.kept || scene === this.open) || this.only && (!this.only.has(material) || this.shown.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); if (scene && scene === this.open) this.saw(object, material); return; }
+      if (ours && (object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return;
+      if (!ours || this.only && (!this.only.has(material) || this.shown.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); if (ours) this.saw(object, material); return; }
       // a few new programs a turn, for whatever else the page asks of the graphics process waits behind them
       if (this.asks >= (this.seenFrom ? ASKS : COVERED)) { this.missed++; return; }
       this.inside = true;
@@ -81,23 +83,24 @@ export class Unhurried {
   begin(scene: THREE.Object3D) { if (this.undo) this.open = scene; }
   end() { this.open = null; }
   /** Draws of any scene into something that is kept: whatever has no program is left out. False: something was, so they count for nothing
-   *  and are made again. That ends once the cover is gone and for `KEPT_MS` no program has come: then they wait for what they lack and are whole. Behind the cover
-   *  they aren't made at all ('after': such a picture shows other things than the page's, which would have to wait for their programs), or
-   *  they are ('soon'), or the cover stays for them ('first'). */
+   *  and are made again. That ends once the cover is gone and for `KEPT_MS` no program has come: then they wait for what they lack and are
+   *  whole. Behind the cover they aren't made at all ('after': such a picture shows other things than the page's, which would have to wait
+   *  for their programs), or they are ('soon'), or the cover stays for them ('first'). */
   whole(draw: () => void, when: When = 'after'): boolean {
-    if (!this.undo || this.seenFrom && performance.now() - this.moved > KEPT_MS) {
-      if (this.undo && !this.told && this.lacks) { this.told = true; console.warn(`look: a picture of the scene still had no program for all of it, and for ${KEPT_MS / 1000} s none has come: the page waits for them now`); }
-      draw(); this.lacks = false; return true;
+    if (!this.undo || this.seenFrom && this.lackedSince && performance.now() - Math.max(this.lackedSince, this.moved) > KEPT_MS) {
+      if (this.undo && !this.told) { this.told = true; console.warn(`look: a picture of the scene still had no program for all of it, and for ${KEPT_MS / 1000} s none has come: the page waits for them now`); }
+      draw(); return true;
     }
     if (!this.seenFrom && when === 'after') return false;
     const { open, only, missed, kept } = this; let left = 0; this.only = null; this.missed = 0; this.kept = true;
-    try { draw(); left = this.missed; if (left) this.lacks = true; return !left; } finally { this.open = open; this.only = only; this.missed = missed + (when === 'first' && !this.seenFrom ? left : 0); this.kept = kept; }
+    try { draw(); left = this.missed; if (left) { this.lackedSince ||= performance.now(); this.lacked = true; } return !left; } finally { this.open = open; this.only = only; this.missed = missed + (when === 'first' && !this.seenFrom ? left : 0); this.kept = kept; }
   }
   /** How many draws were left out since it was last asked; the next turn asks for their programs again. */
   count(): number {
     const n = this.missed, now = performance.now(), took = now - this.counted; this.counted = now;
     if (this.begun) { if (took > HARD_MS) this.most = Math.max(1, this.most >> 1); else if (took < EASY_MS && this.begun >= this.most) this.most *= 2; }
+    if (!this.lacked) this.lackedSince = 0; this.lacked = false;
     this.missed = this.begun = 0; this.late = null; this.asks = 0; this.mark(); this.turn++; return n;
   }
-  stop() { this.late = null; this.open = this.only = null; this.missed = this.seenFrom = this.begun = 0; this.most = BEGIN; this.lacks = false; this.shown = new WeakSet(); this.worn = new WeakSet(); this.undo?.(); this.undo = null; }
+  stop() { this.late = null; this.open = this.only = null; this.missed = this.seenFrom = this.begun = this.lackedSince = 0; this.most = BEGIN; this.lacked = false; this.shown = new WeakSet(); this.worn = new WeakSet(); this.undo?.(); this.undo = null; }
 }
