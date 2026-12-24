@@ -655,7 +655,8 @@ pub struct Stayed {
     /// `changed`: somebody has changed it since, `other` when everyone may see who. `holds`: `other` was put in it since.
     /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
     /// to, is gone. `with`: it only makes sense with `other`, which stays. `taken`, of a `place`: `other` stands there by
-    /// now, so the thing is put beside it.
+    /// now, so the thing is put beside it. `no-undo`: the world has no way back from it. `stopped`, of a `place`: it was in
+    /// motion when it was taken away, and is back at rest where it was.
     pub why: Name,
     pub other: Option<Id>,
 }
