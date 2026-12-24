@@ -1493,6 +1493,13 @@ impl Town {
             .is_none_or(|s| s.check_headroom_at(body, to).is_ok())
     }
 
+    /// Whether something hangs too low for `body`'s head, though not for a usual one's, within `about` µm of it (#8145).
+    pub fn low_near(&self, body: &Body, about: i64) -> bool {
+        let on = self.surfaces_for(self.size_of(body.id));
+        node_of(body) == self.ground
+            && (on.and_then(|s| s.get(&self.ground))).is_some_and(|s| low_about(s, body, about))
+    }
+
     /// Where `body` is to stand to work at `to` of `node`: there, or, where that lies under the edge of something too
     /// low for its head, beside that edge, if it is no farther off than a walk's end may be
     /// ([`crate::orders::ARRIVED`], #8145).
@@ -5182,6 +5189,13 @@ fn plan_on(
     Ok((legs, ground, squares, metrics))
 }
 
+/// Whether something over `on` hangs too low for `body`'s head within `about` µm of it (#8145).
+fn low_about(on: &Surface, body: &Body, about: i64) -> bool {
+    let Vec3 { x, z, .. } = body.pose.position;
+    let bb = [x - about, z - about, x + about, z + about];
+    !on.low_over(body, bb).is_empty()
+}
+
 impl<'a> View<'a> {
     /// What a walker's near query needs to see across nodes (#6719): the tree and which nodes are walked surfaces.
     pub fn across(&self) -> crate::host::Across<'_> {
@@ -5986,12 +6000,10 @@ impl<'a> View<'a> {
         Ok(l)
     }
 
-    /// Whether something hangs too low for `body`'s head, though not for a usual one's, within `about` µm of it (#8145).
-    pub fn low_near(&self, body: &Body, about: i64) -> bool {
-        let Vec3 { x, z, .. } = body.pose.position;
-        let bb = [x - about, z - about, x + about, z + about];
+    /// [`Town::low_near`], of the ground this view walks on.
+    pub(crate) fn low_near(&self, body: &Body, about: i64) -> bool {
         node_of(body) == self.ground
-            && (self.surface_of(body)).is_some_and(|s| !s.low_over(body, bb).is_empty())
+            && (self.surface_of(body)).is_some_and(|s| low_about(s, body, about))
     }
 
     /// The line `points` of a body whose head is higher than its ground is cut for, led round what hangs too low for it
