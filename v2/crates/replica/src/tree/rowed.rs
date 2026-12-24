@@ -62,7 +62,11 @@ pub(super) fn fields_with(
     if let Some(m) = last().iter().find(same) {
         return Ok(Some(Arc::clone(&m.to)));
     }
-    let to = Arc::new(but(fields, field, crate::effects::rows_into(Some(now), rows, len)?));
+    let to = Arc::new(but(
+        fields,
+        field,
+        crate::effects::rows_into(Some(now), rows, len)?,
+    ));
     let mut kept = last();
     if kept.len() == KEPT {
         kept.pop_front();
@@ -119,7 +123,11 @@ mod tests {
         // Another test of this process may push the change out between two tries, never all of them.
         assert!((0..100).any(|_| Arc::ptr_eq(&made(&seventh), &made(&seventh))));
         assert_eq!(*made(&seventh), alone(&seventh));
-        assert_eq!(*made(&ninth), alone(&ninth), "other rows are another change");
+        assert_eq!(
+            *made(&ninth),
+            alone(&ninth),
+            "other rows are another change"
+        );
         // The same rows into fields that were changed since are put into those.
         let next = made(&seventh);
         let both = fields_with(&next, 25, &ninth, None).unwrap().unwrap();
@@ -133,9 +141,13 @@ mod tests {
     #[test]
     fn a_small_field_and_many_rows_are_each_trees_own_and_a_refusal_is_told() {
         let (small, large) = (fields(10), fields(300));
-        let own = |f: &Arc<Fields>, rows: &[Value]| fields_with(f, 25, rows, None).unwrap().is_none();
+        let own =
+            |f: &Arc<Fields>, rows: &[Value]| fields_with(f, 25, rows, None).unwrap().is_none();
         assert!(own(&small, &[row(7, 2, 10)]));
-        assert!(own(&large, &(0..300).map(|at| row(at, 2, 4096)).collect::<Vec<_>>()));
+        assert!(own(
+            &large,
+            &(0..300).map(|at| row(at, 2, 4096)).collect::<Vec<_>>()
+        ));
         assert!(!own(&large, &[row(7, 2, 10)]));
         let refused = fields_with(&large, 25, &[row(900, 2, 10)], None).expect_err("no such row");
         assert_eq!(refused.name, crate::edit::ROWS_SHAPE);

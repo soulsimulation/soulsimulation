@@ -1247,9 +1247,7 @@ impl History {
             .map(|id| (id, settled(&unset, id)))
             .collect();
         let root = tree.node(tree.root()).map(|n| n.id());
-        let was = root
-            .and_then(|r| before.nodes.get(&r))
-            .map(|w| &*w.fields);
+        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())
             .filter(|which| {
                 // A creator's weather may be set by its end alone.

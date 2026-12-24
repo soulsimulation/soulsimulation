@@ -802,10 +802,9 @@ impl Terrain {
         bb: Option<[i64; 4]>,
         last: Option<&Terrain>,
     ) -> Result<Option<Terrain>, String> {
-        let (Some(side), Some(rows)) = (
-            fields.get(&F_TILE_SIZE).and_then(int),
-            fields.get(&F_TILES),
-        ) else {
+        let (Some(side), Some(rows)) =
+            (fields.get(&F_TILE_SIZE).and_then(int), fields.get(&F_TILES))
+        else {
             return Ok(None);
         };
         let side = side * 1000;
@@ -831,10 +830,7 @@ impl Terrain {
             if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
                 return Err("a terrain tile's heights and classes do not agree".into());
             }
-            if let Some(t) = last
-                .and_then(|t| t.tiles.get(&k))
-                .filter(|t| t.holds(h, c))
-            {
+            if let Some(t) = last.and_then(|t| t.tiles.get(&k)).filter(|t| t.holds(h, c)) {
                 tiles.insert(k, Arc::clone(t));
                 continue;
             }
@@ -3683,7 +3679,11 @@ mod tops_moved {
             assert_eq!(now.class_at(x, z), alone.class_at(x, z), "at {x}, {z}");
         }
         assert_eq!(now.height_at(2_000_000, 0), Some(900_000));
-        assert_eq!(was.height_at(2_000_000, 0), Some(700_000), "the old one stays");
+        assert_eq!(
+            was.height_at(2_000_000, 0),
+            Some(700_000),
+            "the old one stays"
+        );
     }
 
     #[test]
