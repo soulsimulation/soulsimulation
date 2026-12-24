@@ -1358,9 +1358,7 @@ pub fn lets_go(
     }
     let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
     let depth = replica::world_model::DEPTH_LIMIT as usize;
-    let within = || {
-        (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node)
-    };
+    let within = || (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node);
     let role = f.and_then(|f| f.get("who")?.get("link")).is_some();
     // (a leave is given nothing: a form that takes an argument is none)
     let none = form_runner::Args::new();

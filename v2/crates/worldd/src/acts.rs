@@ -5460,7 +5460,7 @@ fn select_thing_at(
         return Err(());
     }
     let (ranked, rank) = ranked_things_at(tree, kinds, near, select, node, body, at, now)?;
-    let mut ids = ranked.iter().map(|(_, id)| *id);
+    let ids = ranked.iter().map(|(_, id)| *id);
     Ok(match rank {
         // (asked one by one, up to the one it takes)
         Some(r) => ids.filter(|id| !left_out(*id)).nth(r - 1),

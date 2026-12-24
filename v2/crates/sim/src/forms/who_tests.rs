@@ -1047,7 +1047,10 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
     let private = Err("object.private");
     assert_eq!(may_do("sip", body), Ok(()), "its own body");
     assert_eq!(may_do("sip", mine), Ok(()));
-    assert_eq!((may_do("drop", theirs), may_do("sip", theirs)), (Ok(()), private));
+    assert_eq!(
+        (may_do("drop", theirs), may_do("sip", theirs)),
+        (Ok(()), private)
+    );
     assert_eq!(may_do("drop", lying), private);
     // A leave is asked who may, as ever, and never whose the thing is; to get up from it one is in it.
     assert_eq!(may_do("leave", lying), Err("not-permitted"), "no player");

@@ -7376,7 +7376,10 @@ impl Clock {
         let tree = self.replica.tree();
         let words = |s: Id| replica::who_may::private_to(tree, load, s);
         let whose = words(self.soul_of(open.actor, open.body))?;
-        if e.souls_in(m.activity).into_iter().any(|s| words(s).is_none()) {
+        if e.souls_in(m.activity)
+            .into_iter()
+            .any(|s| words(s).is_none())
+        {
             return None;
         }
         let (owner, _, marked) = replica::who_may::ownership(tree, load)?;

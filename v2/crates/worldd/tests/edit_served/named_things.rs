@@ -829,7 +829,12 @@ async fn a_leave_is_taken_whoever_the_thing_is_by_then() {
         "polish": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
           "effects": [{ "change": "set", "field": "water", "to": 1, "event": "polished" }] } } }"#;
     let perch = At::Ground(-30, 27);
-    let mut r = room_of("private-leave", &[("perch", PERCH)], &[("perch", "test:perch", perch)]).await;
+    let mut r = room_of(
+        "private-leave",
+        &[("perch", PERCH)],
+        &[("perch", "test:perch", perch)],
+    )
+    .await;
     let other = r.w.souls[1];
     r.made.insert("ground", r.w.ground);
     r.set("ground", F_OWNER, other.to_value()).await;
@@ -843,7 +848,12 @@ async fn a_leave_is_taken_whoever_the_thing_is_by_then() {
         r.set("ground", F_ACCESS, Value::Uint(2)).await;
         r.refused("test:polish", "perch", &[], private, "");
         r.done(0, "test:leave", "perch", &[]);
-        r.done(0, way, if way == "eden:stand" { "me" } else { "perch" }, &[]);
+        r.done(
+            0,
+            way,
+            if way == "eden:stand" { "me" } else { "perch" },
+            &[],
+        );
         assert_eq!(r.stands(0).0, Some(r.w.ground), "{way}: up");
         // Up already, it is no leave any more.
         r.refused("test:get_up", "perch", &[], private, "");

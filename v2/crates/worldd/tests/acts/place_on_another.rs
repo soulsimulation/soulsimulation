@@ -3125,10 +3125,7 @@ fn lift_shut_away_and_fill(
     let shut_away = |w: &mut Laid| match fill {
         Fill::Mark => {
             use replica::who_may::{F_ACCESS, F_OWNER};
-            let marks = [
-                (F_OWNER, w3().to_value()),
-                (F_ACCESS, Value::Uint(2)),
-            ];
+            let marks = [(F_OWNER, w3().to_value()), (F_ACCESS, Value::Uint(2))];
             let marks = marks.map(|(field, to)| replica::edit::Op::Set {
                 node: replica::edit::Ref::Node(aimed),
                 field,
@@ -3281,7 +3278,10 @@ fn a_load_made_private_before_its_prepared_lift_is_written_is_not_lifted() {
             assert_eq!(lift, Ok(()), "after {after}: written first");
         }
     }
-    assert!(in_window >= 1, "marked between the lift's intake and its commit in {in_window} runs");
+    assert!(
+        in_window >= 1,
+        "marked between the lift's intake and its commit in {in_window} runs"
+    );
 }
 
 /// #8969: the verbs that let go of an activity, an offer or a carrier, asked by a Soul that has no part in it (no
