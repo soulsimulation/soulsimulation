@@ -880,8 +880,33 @@ fn hall_world_with(
     notice: Option<bool>,
     hall: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    let old = world();
-    let header = hall_header(&old);
+    hall_world_on(
+        &world(),
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        notice,
+        hall,
+    )
+}
+
+/// [`hall_world_with`] on the test world `old`.
+#[allow(clippy::too_many_arguments)]
+fn hall_world_on(
+    old: &Replica,
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    let header = hall_header(old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
         .apply(&furniture_part(
