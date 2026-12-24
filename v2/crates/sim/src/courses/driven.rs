@@ -766,7 +766,8 @@ type Step = (usize, Vec<Pose>, i64, bool);
 pub enum Found {
     /// A way to the point asked for: the poses it goes through, the first where the thing stands.
     Way(Vec<Pose>),
-    /// None; the nearest place to it that the thing can come to, where there is one farther on than it stands.
+    /// None; and about the nearest place to it that the thing can come to: one it was found a way to, within its own
+    /// length of the nearest square of ground that is joined to where it stands. That may be where it stands.
     None(Option<Xz>),
 }
 
@@ -861,7 +862,7 @@ impl Seek {
             self.tries -= 1;
             if let Some(way) = way {
                 return Some(if self.short {
-                    Found::None(way.last().filter(|p| **p != self.from).map(|p| p.at))
+                    Found::None(way.last().map(|p| p.at))
                 } else {
                     Found::Way(way)
                 });
@@ -994,8 +995,7 @@ impl Seek {
             gone: come,
             back,
         });
-        self.open
-            .push(Reverse((come + rest, self.tried.len() - 1)));
+        self.open.push(Reverse((come + rest, self.tried.len() - 1)));
         Ok(())
     }
 

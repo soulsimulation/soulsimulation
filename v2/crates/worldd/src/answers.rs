@@ -9649,7 +9649,11 @@ impl Clock {
                 .unwrap_or_default();
             for id in waiting {
                 let steer = self.engine.as_ref().is_some_and(|e| e.steer_waits(id));
-                let why = if steer { "way-search-off" } else { "carry-way-off" };
+                let why = if steer {
+                    "way-search-off"
+                } else {
+                    "carry-way-off"
+                };
                 if let Some(e) = self.engine.as_mut() {
                     e.way_late(id);
                 }
