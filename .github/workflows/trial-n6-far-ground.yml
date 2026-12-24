@@ -23,5 +23,6 @@ jobs:
         run: cargo clippy -p replica -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -v "Compiling\|Checking" | head -n 400
       - name: Its own tests
         run: |
-          cargo test -p replica --locked --lib stream -- --nocapture 2>&1 | tail -n 120
+          cargo test -p replica --locked --test far -- --nocapture 2>&1 | tail -n 60
+          cargo test -p replica --locked --lib stream 2>&1 | tail -n 40
           cargo test -p worldd --locked --lib view_out -- --nocapture 2>&1 | tail -n 160

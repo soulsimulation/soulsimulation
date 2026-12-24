@@ -530,7 +530,8 @@ fn a_refused_part_leaves_the_records_as_they_were() {
 fn a_copy_that_reads_on_while_an_edit_lands_has_the_old_ground_whole() {
     let mut w = World::new(Audience::Everyone, true, ground(14, &hills));
     let was = w.tiles();
-    let before = w.seal().hashes();
+    w.seal();
+    let before = w.field_hash();
     let old = w.replica.tree().frozen();
     let fields = |t: &Tree| {
         let n = t.node(t.handle(w.ground).unwrap()).unwrap();
@@ -573,11 +574,13 @@ fn a_copy_that_reads_on_while_an_edit_lands_has_the_old_ground_whole() {
     });
     // The world took every edit, the last undoing the one before; the copy never saw any.
     assert_eq!(w.tiles(), was);
-    assert_eq!(w.seal().hashes(), before);
+    w.seal();
+    assert_eq!(w.field_hash(), before);
     w.write(vec![tile(0, 0, &flat)], None);
     assert_ne!(w.tiles(), was);
-    assert_eq!(old.node(old.handle(ground_id).unwrap()).unwrap().fields()[&TILES], was);
-    assert!(std::sync::Arc::ptr_eq(&shared, old.node(old.handle(ground_id).unwrap()).unwrap().shared_fields()));
+    let held = fields(&old);
+    assert_eq!(held[&TILES], was);
+    assert!(std::sync::Arc::ptr_eq(&shared, &held));
 }
 
 #[test]
