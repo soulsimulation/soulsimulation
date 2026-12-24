@@ -88,7 +88,7 @@ use sim::host::{Geometry, Staged};
 use sim::mover::Body as Moved;
 use sim::moves::{Moves, Reach};
 use sim::timers::{DueList, Timer};
-use sim::walk::stall::{Watch, blocker, closers, placed_closers};
+use sim::walk::stall::{OnLine, Watch, blocker, closers, placed_closers};
 use sim::walk::town::{Split, View};
 use skills::form_runner::Limits;
 
@@ -180,12 +180,14 @@ fn closed_by(by: &[(Option<(Id, i64)>, bool)]) -> Option<String> {
 }
 
 /// [`closed_by`] as the Soul of `body` may be told it: a body it may not be told of ([`crate::closed::Closed::tells_of`])
-/// is "somebody", at no distance. What every order whose walk was closed off says (#9344).
+/// is "somebody", at no distance. What every order whose walk was closed off says (#9344). With nobody there who could
+/// step aside (`by`), those in their places who close the way are named (`placed`, [`stopped_by`]).
 pub(crate) fn way_closed(
     closed: &crate::closed::Closed,
     tree: &Tree,
     body: Id,
-    by: Vec<(Id, i64, bool)>,
+    by: OnLine,
+    placed: OnLine,
 ) -> Option<String> {
     let by: Vec<_> = by
         .into_iter()
@@ -194,7 +196,9 @@ pub(crate) fn way_closed(
             (seen.then_some((id, far)), still)
         })
         .collect();
-    closed_by(&by)
+    let seen = |id: Id| closed.tells_of(tree, id, Some(body)).then_some(id);
+    let placed: Vec<_> = placed.iter().map(|(id, ..)| seen(*id)).collect();
+    closed_by(&by).or_else(|| (!placed.is_empty()).then(|| stopped_by(&placed, "")))
 }
 
 /// What a walk ended [`BLOCKED`] says when nobody who could step aside closes its way (#10423): those held in a place of
@@ -9342,7 +9346,8 @@ impl Acts {
                     && (0..2).any(|k| (to[k] - here[k]).abs() > skills::route::AT_SPOT)
                 {
                     let by = closers(&b.runner.controller, body, node, here, aim);
-                    if let Some(by) = way_closed(&self.closed, tree, body, by) {
+                    let placed = placed_closers(&b.runner.controller, body, node, here, aim);
+                    if let Some(by) = way_closed(&self.closed, tree, body, by, placed) {
                         self.held_short.insert(body, by);
                     }
                 }
@@ -9388,13 +9393,9 @@ impl Acts {
         // #9248: a Soul that closes the way is what is named, with what to do; else those in their places who do, or the
         // thing or the edge nearest (#10423).
         for (body, by, placed, thing) in blocked {
-            let by = way_closed(&self.closed, tree, body, by);
-            let words = by.unwrap_or_else(|| {
-                let seen = |id: Id| self.closed.tells_of(tree, id, Some(body)).then_some(id);
-                let placed: Vec<_> = placed.iter().map(|(id, ..)| seen(*id)).collect();
-                stopped_by(&placed, &thing)
-            });
-            self.blocked.insert(body, words);
+            let by = way_closed(&self.closed, tree, body, by, placed);
+            self.blocked
+                .insert(body, by.unwrap_or_else(|| stopped_by(&[], &thing)));
         }
         self.approached = approached;
         for t in fired {

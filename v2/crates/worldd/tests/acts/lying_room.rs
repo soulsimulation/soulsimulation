@@ -792,6 +792,23 @@ fn i10258_whoever_is_in_the_way_is_in_one_list_alone() {
     }
 }
 
+/// #10423: who sits in a place 0.8 m beside a walk's line, nearer to the walker than a metre, is not in its way: the one
+/// who sits on the line is named alone.
+#[test]
+fn i10423_who_sits_beside_the_way_is_not_in_it() {
+    use sim::walk::stall::{closers, placed_closers};
+    let beds = [bed(0, 0, 1), bed(800, 0, 1), bed(-800, 0, 1)];
+    let mut b = scene(&[at(0, -3_000)], &beds);
+    take_places(&mut b, 1, &beds, |thing| Ask::Sit { thing });
+    let (here, aim) = (at(0, -500), at(0, 3_000));
+    let c = &b.runner.controller;
+    let named = [closers, placed_closers].map(|list| {
+        let by = list(c, who(0), ground(), [here.x, here.z], [aim.x, aim.z]);
+        by.into_iter().map(|(id, ..)| id).collect::<Vec<_>>()
+    });
+    assert_eq!(named, [Vec::new(), vec![who(1)]]);
+}
+
 /// A number from `lo` to `hi`, the `k`th of case `n`.
 fn some(n: u64, k: u64, lo: i64, hi: i64) -> i64 {
     let mut x = ((n << 8) | k).wrapping_mul(0x9e37_79b9_7f4a_7c15);

@@ -75,3 +75,8 @@ void test('what the page\'s own square holds fades over its last five metres, ho
   const { shadow } = new THREE.DirectionalLight(); for (const half of [24, 160]) { shadow.camera.left = -half; shadow.camera.right = half; tellSunRim(shadow); assert.ok(Math.abs(sunShadeUniforms.uSunRim.value * 2 * half - 5) < 1e-9); }
   tellSunRim(undefined); assert.equal(sunShadeUniforms.uSunRim.value, 0);
 });
+
+void test('the map of what moves is asked with four reads at any distance, so that a small body keeps its outline', () => {
+  const own = (placed: boolean) => { const t = patched(new THREE.MeshStandardMaterial(), placed); return t.slice(t.indexOf('float lookSunShade()')); };
+  assert.match(own(true), /sunRead\( directionalShadowMap\[ 0 \],[^;]*vDirectionalShadowCoord\[ 0 \], 1\.0 \)/); assert.match(own(false), /sunRead\( directionalShadowMap\[ 0 \],[^;]*sunFar\(\) \)/);
+});
