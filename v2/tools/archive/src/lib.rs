@@ -1373,7 +1373,7 @@ pub struct Shelf<S: Store> {
 }
 
 /// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them.
-const GROUNDS: &str = "history/f/";
+pub const GROUNDS: &str = "history/f/";
 
 impl<S: Store> Shelf<S> {
     pub fn new(store: S, prefix: &str) -> Shelf<S> {
