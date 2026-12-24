@@ -36,95 +36,13 @@ jobs:
       - name: Try
         run: |
           set +e
-          export CARGO_TARGET_DIR=$PWD/v2/target
-          git fetch -q --depth=1 origin 3724f7552c2820b922d6f60e35ab87ac7deb45c2 218c7ef8a2a015df73614e3e369acf04a5583752 2>/dev/null
-          mkdir -p .local/import-eden /tmp/old /tmp/mid
-          git show 3724f7552c2820b922d6f60e35ab87ac7deb45c2:worlds/templates/eden-2026.json > /tmp/old/eden-2026.json; git show 218c7ef8a2a015df73614e3e369acf04a5583752:worlds/templates/eden-2026.json > /tmp/mid/eden-2026.json
           X=v2/tools/import-eden/export/export.ts
           node $X && node $X --template worlds/templates/mars-camp.json --map content/worlds/mars/map.json --out .local/import-eden/mars-camp.facts.json
-          node $X --template /tmp/old/eden-2026.json --out /tmp/old/eden.facts.json
-          node $X --template /tmp/mid/eden-2026.json --out /tmp/mid/eden.facts.json
-          ls -l .local/import-eden /tmp/old /tmp/mid | awk '{print $5,$9}'
-          export MARS_CAMP_FACTS=$PWD/.local/import-eden/mars-camp.facts.json
-          cat >> v2/crates/sim/tests/spots.rs <<'EOR'
-          
-          #[test]
-          #[ignore = "a measurement"]
-          fn n4_measure() {
-              let towns = ["eden", "mars-camp"].map(|m| (m, changed_town(m)));
-              for (i, s) in CHANGED.iter().enumerate() {
-                  let base = &towns.iter().find(|(m, _)| *m == s.map).unwrap().1;
-                  for n in 1..=4 {
-                      let order: Vec<usize> = (0..n).collect();
-                      let mut t = base.duplicate();
-                      let node = Id::new(t.ground.scope(), s.node).unwrap();
-                      let on = |t: &Town, [x, z]: [i64; 2]| {
-                          let y = t.map.spot(node, Vec3::new(x, 0, z)).map_or(0, |s| s.at[1]);
-                          Vec3::new(x, y * 1_000, z)
-                      };
-                      let target = Target::new(node, on(&t, s.to));
-                      let mut c = Runner::new(TICK);
-                      for &k in &order {
-                          let b = stand(&t, id(k as u64 + 1), node, on(&t, s.from[k]));
-                          send(&mut c, b, SPEED, target, id(5_001 + k as u64)).expect("sent");
-                      }
-                      c.tick(&mut t).unwrap();
-                      let got: Vec<Vec3> = order.iter().map(|&k| c.granted[&id(k as u64 + 1)]).collect();
-                      let walk = |t: &mut Town, k: usize, p: Vec3| {
-                          let from = on(t, s.from[k]);
-                          t.with_ground(|_, gr| gr.walk(node, from, node, p)).unwrap_or(-1_000_000) / 1_000
-                      };
-                      let gaps: Vec<i64> = got.iter().map(|p| s.gap(*p) / 1_000).collect();
-                      let walks: Vec<i64> = order.iter().map(|&k| walk(&mut t, k, got[k])).collect();
-                      let rec: Vec<Vec3> = s.places[..n].iter().map(|p| on(&t, *p)).collect();
-                      let near = |v: &[Vec3]| {
-                          let mut b = i64::MAX;
-                          for (i, a) in v.iter().enumerate() {
-                              for q in &v[i + 1..] {
-                                  b = b.min(flat(*a, *q) / 1_000);
-                              }
-                          }
-                          b
-                      };
-                      println!(
-                          "N4 set {} n={n} {}: places {:?} gaps {gaps:?} sum {} walks {walks:?} sum {} longest {} nearest pair {}",
-                          i + 1,
-                          if got.iter().map(|p| [p.x, p.z]).eq(s.places[..n].iter().copied()) { "AS RECORDED" } else { "OTHER" },
-                          got.iter().map(|p| [p.x / 1000, p.z / 1000]).collect::<Vec<_>>(),
-                          gaps.iter().sum::<i64>(),
-                          walks.iter().sum::<i64>(),
-                          walks.iter().max().unwrap(),
-                          near(&got),
-                      );
-                      if n == 4 {
-                          let rg: Vec<i64> = rec.iter().map(|p| s.gap(*p) / 1_000).collect();
-                          let rw: Vec<i64> = (0..4).map(|k| walk(&mut t, k, rec[k])).collect();
-                          println!("N4   recorded: gaps {rg:?} walks here {rw:?} sum {}", rw.iter().sum::<i64>());
-                          let mut table: Vec<(i64, u16, u16, Vec3)> = t.spots.table(&target).unwrap().places.iter()
-                              .map(|q| (s.gap(q.at) / 1_000, q.ring, q.k, q.at)).collect();
-                          table.sort_unstable_by_key(|q| (q.0, q.1, q.2));
-                          for (g, r, k, p) in table.into_iter().filter(|q| q.0 < 1_500) {
-                              let w = walk(&mut t, 3, p);
-                              let to_held = got[..3].iter().map(|h| flat(*h, p) / 1_000).min().unwrap();
-                              println!("N4   place {:?} ring {r} k {k} gap {g} from the fourth: walk {w} cost {} to those held {to_held}{}",
-                                  [p.x / 1000, p.z / 1000], w + 3 * g, if got[3] == p { "  <- given" } else { "" });
-                          }
-                      }
-                  }
-              }
-          }
-          EOR
-          cd v2
-          go() { # label
-            for f in now=$OLDPWD/.local/import-eden/eden-2026.facts.json mid=/tmp/mid/eden.facts.json old=/tmp/old/eden.facts.json; do
-              echo "=== rule $1, town ${f%%=*}"
-              EDEN_FACTS=${f#*=} cargo test -p sim --release --locked --no-fail-fast --test spots -- --ignored --nocapture --test-threads=1 n4_measure known_cost > ../out.txt 2>&1
-              grep -E '^N4|^#5592|^error|^test .*(FAILED|ok)$|^(FAILED|ok)$|panicked|left:|right:|test result' ../out.txt | cut -c1-420
-            done
-          }
-          go now
-          python3 - <<'P'
-          p='crates/sim/src/spots/mod.rs'; s=open(p).read(); a='if !keeps && !beside {'; assert s.count(a)==1; open(p,'w').write(s.replace(a,'let _ = beside; if !keeps {'))
-          P
-          go before-10210
-          echo EXITS done
+          F=$PWD/.local/import-eden; export MARS_CAMP_FACTS=$F/mars-camp.facts.json EDEN_FACTS=$F/eden-2026.facts.json
+          cd v2; cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          run() { cargo test -p sim --release --locked --no-fail-fast --test spots -- --ignored --nocapture --test-threads=1 known_cost > ../out.txt 2>&1; c=$?
+            grep -E '^#5592|^error|^test .*(FAILED|ok)$|^(FAILED|ok)$|panicked|left:|right:|test result' ../out.txt | cut -c1-300; return $c; }
+          run; k=$?
+          cargo clippy -p sim --tests --locked -- -D warnings > ../clippy.txt 2>&1; l=$?; tail -5 ../clippy.txt
+          echo "EXITS known=$k clippy=$l"
+          [ $k$l = 00 ]
