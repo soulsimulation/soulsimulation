@@ -20,6 +20,7 @@ fn kept() -> Kept {
     let section = Section {
         along: vec!["a".into()],
         calls_at: vec!["b".into()],
+        hauls: Vec::new(),
         stands: 20 * M,
         waits: 60 * M,
         returns: false,
@@ -33,13 +34,18 @@ fn kept() -> Kept {
         width: 7 * M,
     };
     let stops = [[3_500_000, 50 * M], [-203_500_000, 40 * M]];
-    let laid = lines::lay(&section, &make, [1_850_000, 0], &way, &stops, |_| 0).unwrap();
     let from = Pose {
         at: [0, 20 * M],
         yaw: 0,
     };
+    let first = Car {
+        make: make.clone(),
+        at: from,
+        doors: vec![[1_850_000, 0]],
+    };
+    let laid = lines::lay(&section, &[first], &way, &stops, |_| 0).unwrap();
     let course = lines::begun(&laid, &make, from, lines::MEET, 0).unwrap();
-    let mut under = Under::new(course, Line::new(laid.calls), make, 3 * M).unwrap();
+    let mut under = Under::new(course, Line::new(laid.calls), make, 3 * M, Vec::new()).unwrap();
     under.read = [0, under.table().period];
     Kept {
         found: None,
@@ -47,6 +53,7 @@ fn kept() -> Kept {
         lay: false,
         said: Calls::default(),
         put: Vec3::ZERO,
+        others: Vec::new(),
         wrote: None,
         rest: Micros::MIN,
     }

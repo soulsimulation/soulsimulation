@@ -532,7 +532,11 @@ impl Engine {
             return;
         };
         let all = self.lines.about(at);
+        let mut nears: BTreeMap<Id, bool> = BTreeMap::new();
         for &(id, p, far) in &all {
+            if nears.get(&id).is_some_and(|near| *near) {
+                continue;
+            }
             let close = |q: Xz, r: i64| (0..2).all(|k| (p[k] - q[k]).abs() < far + r);
             let near = !c.near().bodies_within(ground, p, far).is_empty()
                 || c.crossers().any(|b| close(sim::index::place_of(b).1, 0))
@@ -546,11 +550,10 @@ impl Engine {
                         m.reach() + m.speed / 1_000 * (stops / 1_000),
                     )
                 })
-                || self
-                    .road
-                    .parked
-                    .values()
-                    .any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
+                || self.road.parked.values().any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
+            nears.insert(id, near);
+        }
+        for (id, near) in nears {
             let Some(mut line) = self.lines.take(id) else {
                 continue;
             };

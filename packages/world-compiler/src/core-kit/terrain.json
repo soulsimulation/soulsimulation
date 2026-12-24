@@ -278,6 +278,55 @@
  },
  {
   "schema": "def/1",
+  "name": "core-railway",
+  "version": 1,
+  "description": "A railway along a path: two steel rails on timber sleepers in a ballast bed level with the ground, straight between the points of the path with a bend of 24 m radius at each, graded gently and bridged over water. A path that ends where it begins is a loop.",
+  "tags": [
+   "rail",
+   "railway",
+   "path-network",
+   "terrain"
+  ],
+  "form": "path",
+  "layer": "surface",
+  "make": {
+   "kind": "gen",
+   "gen": "railway/1"
+  },
+  "size": {
+   "box": [
+    10,
+    0.42,
+    10
+   ]
+  },
+  "params": {
+   "width": {
+    "type": "number",
+    "min": 2.4,
+    "max": 6,
+    "default": 2.8,
+    "doc": "the bed; the rails keep their gauge"
+   },
+   "maxGrade": {
+    "type": "number",
+    "min": 0,
+    "max": 0.1,
+    "default": 0.03,
+    "doc": "carve/fill to keep slope below this (0 = follow terrain)"
+   },
+   "autoBridge": {
+    "type": "bool",
+    "default": true
+   },
+   "grade": {
+    "type": "json",
+    "doc": "frozen by prepareRoad"
+   }
+  }
+ },
+ {
+  "schema": "def/1",
   "name": "core-river",
   "version": 1,
   "description": "A river: carves its bed, flows from the first point to the last; snapRiver snaps the ends into lakes and ponds and freezes the flow; waterfalls where the ground steps; shores.",

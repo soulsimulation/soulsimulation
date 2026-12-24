@@ -13,6 +13,9 @@ use replica::schedule::course::{Course, Table};
 use sim::courses::driven::{Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
+#[path = "line_hauled.rs"]
+mod hauled;
+
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
 const EDGES: [i64; 4] = [-50_000, 50_000, -130_000, -70_000];
@@ -66,22 +69,6 @@ struct Line {
 
 /// The test world with the line, `stops` of its stops standing, and two Souls by the first stop.
 fn seeded(tag: &str, stops: &[&str]) -> Line {
-    let d = scratch(tag);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let entries = d.join("entries");
-    std::fs::create_dir_all(&entries).unwrap();
-    for f in [
-        "body/humanoid.json",
-        "vehicles/bus.json",
-        "vehicles/tram_stop.json",
-    ] {
-        let name = Path::new(f).file_name().unwrap();
-        std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
-    }
-    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
-    let json::Value::Obj(top) = &mut f else {
-        panic!("facts")
-    };
     let mut things = vec![
         format!(
             r#"{{"id":"way","def":"core-road@1","ref":"core-road@1","parent":null,"pose":[0,0,0,0],"scale_ppm":1000000,"name":"way","shape":{{"path":{},"width":7000}}}}"#,
@@ -107,6 +94,35 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
         ("tram-stop", "point"),
         ("plinth", "point"),
     ];
+    let ids = stops.iter().copied().chain(["way", "bus", "box"]);
+    let ids: Vec<&str> = ids.collect();
+    let entries = ["vehicles/bus.json", "vehicles/tram_stop.json"];
+    made(tag, &entries, &kinds, &things, &ids, "bus", (56, -96))
+}
+
+/// The test world with `things` of `kinds` and the shipped `entries`, two Souls near `souls` (m), and what has the names
+/// `ids` in it; `first` is the line's.
+fn made(
+    tag: &str,
+    shipped: &[&str],
+    kinds: &[(&str, &str)],
+    things: &[String],
+    ids: &[&str],
+    first: &str,
+    souls: (i64, i64),
+) -> Line {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for f in ["body/humanoid.json"].iter().chain(shipped) {
+        let name = Path::new(f).file_name().unwrap();
+        std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
+    }
+    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
     let kinds = kinds.iter().zip(0x1018_2000_u64..).map(|((k, form), n)| {
         let row = format!(
             r#"{{"ref":"core-{k}@1","hash":"{n:064x}","name":"core:{}","form":"{form}"}}"#,
@@ -128,13 +144,13 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
     }
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
-    let ids: BTreeMap<String, Id> = (stops.iter().copied().chain(["way", "bus", "box"]))
-        .map(|k| (k.to_owned(), nodes[k]))
+    let ids: BTreeMap<String, Id> = (ids.iter())
+        .map(|&k| (k.to_owned(), nodes[k]))
         .collect();
-    let w = seed_entries(&d, &text, 2, (56, -96), Some(&entries));
+    let w = seed_entries(&d, &text, 2, souls, Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
-    let bus = ids["bus"];
+    let bus = ids[first];
     Line {
         socket: d.join("s"),
         w,
@@ -171,9 +187,13 @@ impl Line {
     }
 
     fn field(&self, f: u64) -> Option<Value> {
+        self.field_of(self.bus, f)
+    }
+
+    fn field_of(&self, thing: Id, f: u64) -> Option<Value> {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
-        t.node(t.handle(self.bus)?)?.fields().get(&f).cloned()
+        t.node(t.handle(thing)?)?.fields().get(&f).cloned()
     }
 
     /// What the line says of itself.
@@ -291,7 +311,11 @@ impl Line {
 
     /// How near the thing came to `body` while that was on the ground, µm, at every tick the log has of the two.
     fn nearest(&self, body: Id) -> i64 {
-        let [x, z] = HALF;
+        self.near_of(self.bus, HALF, body)
+    }
+
+    /// The same of `thing`, that is on a course of its own and `half` its width and length, µm.
+    fn near_of(&self, thing: Id, [x, z]: [i64; 2], body: Id) -> i64 {
         let size = Solid {
             ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
             y0: 0,
@@ -329,7 +353,7 @@ impl Line {
                     if let Change::Set {
                         node, field, to, ..
                     } = &c.change
-                        && (*node, *field) == (self.bus, F_COURSE)
+                        && (*node, *field) == (thing, F_COURSE)
                     {
                         table = Course::read(to).map(|c| c.load().expect("it loads"));
                     }
@@ -385,10 +409,14 @@ fn goes(l: &Line, soul: &mut Hand, [x, z]: [i64; 2]) -> Id {
 
 /// `soul` gets on, and its seat.
 fn boards(l: &Line, soul: &mut Hand, body: Id) -> u64 {
-    let got = soul.act("eden:board", l.bus, BTreeMap::new());
+    boards_on(l, l.bus, soul, body)
+}
+
+fn boards_on(l: &Line, thing: Id, soul: &mut Hand, body: Id) -> u64 {
+    let got = soul.act("eden:board", thing, BTreeMap::new());
     assert_eq!(got.kind, 1, "aboard: {got:?}");
     let (on, slot, _) = l.seat(body);
-    assert_eq!(on, l.bus, "aboard");
+    assert_eq!(on, thing, "aboard");
     slot.expect("in a seat")
 }
 

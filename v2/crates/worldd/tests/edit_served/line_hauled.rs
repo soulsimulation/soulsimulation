@@ -1,0 +1,228 @@
+//! #10182, served: a line of several things one behind the other. On rails across open ground, with a bend in them and a
+//! stop by each end, the first one hauls the two that stand coupled behind it, there and back without turning round.
+use super::*;
+
+/// The rails, m: straight, round two bends of 45 degrees, and straight again; and how far beside them a stop stands, mm.
+const RAILS: [[i64; 2]; 4] = [[-80, -100], [20, -100], [60, -140], [60, -230]];
+const BESIDE: i64 = 3_200;
+const NEAR: [i64; 2] = [-48_000, -100_000 - BESIDE];
+const FAR: [i64; 2] = [60_000 + BESIDE, -200_000];
+/// Half the width and length of the first one and of each behind it, µm, and how far apart their middles are, mm.
+const FIRST: [i64; 2] = [1_120_000, 4_025_000];
+const CAR: [i64; 2] = [830_000, 2_020_000];
+const APART: [i64; 2] = [6_345, 4_340];
+const CARS: [&str; 2] = ["car_1", "car_2"];
+
+fn seeded(tag: &str) -> Line {
+    let rails: Vec<String> = RAILS
+        .iter()
+        .map(|[x, z]| format!("[{x}000,{z}000]"))
+        .collect();
+    let mut things = vec![format!(
+        r#"{{"id":"way","def":"core-railway@1","ref":"core-railway@1","parent":null,"pose":[0,0,0,0],"scale_ppm":1000000,"name":"way","shape":{{"path":[{}],"width":2800}}}}"#,
+        rails.join(",")
+    )];
+    let mut add = |id: &str, kind: &str, [x, z]: [i64; 2], yaw: i64, solid: String| {
+        things.push(format!(
+            r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[{solid}]}}"#
+        ));
+    };
+    let solid = |[x, z]: [i64; 2], y: i64| format!("[0,0,{},{},0,0,{y},0,0]", x / 1000, z / 1000);
+    let mut x = -50_000;
+    add("engine", "locomotive", [x, -100_000], 90_000, solid(FIRST, 3_200));
+    for (id, apart) in CARS.iter().zip(APART) {
+        x -= apart;
+        add(id, "rail-wagon", [x, -100_000], 90_000, solid(CAR, 1_450));
+    }
+    let shelter = "[880,0,20,1400,0,0,2500,0,0]";
+    add("near", "tram-stop", NEAR, 90_000, shelter.into());
+    add("far", "tram-stop", FAR, 0, shelter.into());
+    let kinds = [
+        ("railway", "path"),
+        ("locomotive", "point"),
+        ("rail-wagon", "point"),
+        ("tram-stop", "point"),
+    ];
+    let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
+    let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+    let ids = ["way", "engine", "car_1", "car_2", "near", "far"];
+    made(tag, &entries, &kinds, &things, &ids, "engine", (-48, -108))
+}
+
+/// Every one of its things, the first one first.
+fn all(l: &Line) -> [Id; 3] {
+    [l.bus, l.ids[CARS[0]], l.ids[CARS[1]]]
+}
+
+/// The course and the calls of each of its things.
+fn goes_on(l: &Line) -> Vec<(Option<Value>, Option<Value>)> {
+    let of = |id: Id| (l.field_of(id, F_COURSE), l.field_of(id, F_CALLS));
+    all(l).map(of).to_vec()
+}
+
+fn tables(l: &Line) -> [Table; 3] {
+    all(l).map(|id| {
+        let c = l.field_of(id, F_COURSE).as_ref().and_then(Course::read);
+        c.expect("a course").load().expect("it loads")
+    })
+}
+
+/// How far `body` stands on the ground from (x, z), mm, once it has stepped down from its place.
+fn off(l: &Line, body: Id, [x, z]: [i64; 2]) -> i64 {
+    pass(&l.w, Duration::from_secs(3));
+    let (on, slot, p) = l.seat(body);
+    assert_eq!((on, slot), (l.w.ground, None), "on the ground");
+    let [dx, dz] = [p.x / 1000 - x, p.z / 1000 - z];
+    (dx * dx + dz * dz).isqrt()
+}
+
+/// Two Souls get on behind the first one, each on another of those it hauls. The world is served again half way; one gets
+/// off at the other end, and one rides back to where they got on, the same way round.
+#[test]
+fn i10182_what_a_line_hauls_takes_its_riders_there_and_back() {
+    let l = seeded("line-hauls");
+    let (server, _) = l.serve(&[]);
+    let said = l.until("it is laid", |c| !c.calls.is_empty());
+    let named: Vec<Id> = said.calls.iter().map(|c| c.stop).collect();
+    assert_eq!(named[..2], [l.ids["near"], l.ids["far"]], "{said:?}");
+    for id in &all(&l)[1..] {
+        let own = l.field_of(*id, F_CALLS).as_ref().and_then(Calls::read);
+        let own = own.expect("each says the line's calls");
+        assert_eq!(own.behind, Some(l.bus), "and behind what it goes");
+        assert_eq!(own.next, said.next);
+    }
+    // Each keeps its place behind the one before it, all the way round and back.
+    let on = tables(&l);
+    let (from, lap) = (l.now(), on[0].period);
+    println!("#10182 there and back takes {} s", lap / M);
+    let mut apart = [[i64::MAX, 0]; 2];
+    for t in (from..from + lap).step_by(100_000) {
+        let at = [0, 1, 2].map(|k| on[k].at(t).expect("where it is").0);
+        for (k, far) in apart.iter_mut().enumerate() {
+            let [dx, dz] = [at[k].x - at[k + 1].x, at[k].z - at[k + 1].z].map(|d| d / 1000);
+            let d = (dx * dx + dz * dz).isqrt();
+            *far = [far[0].min(d), far[1].max(d)];
+        }
+    }
+    println!("#10182 their middles are {apart:?} mm apart");
+    for (far, is) in apart.iter().zip(APART) {
+        assert!(far[0] >= is - 100 && far[1] <= is + 100, "{far:?} for {is}");
+    }
+
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    let b = goes(&l, &mut bea, [-52_000, -103_000]);
+    let [car_1, car_2] = CARS.map(|c| l.ids[c]);
+    l.at("near");
+    let yaw = |l: &Line| l.table().yaw(l.now()).expect("its turn").expect("headed");
+    let faced = yaw(&l);
+    let ada_in = boards_on(&l, car_1, &mut ada, a);
+    let bea_in = boards_on(&l, car_2, &mut bea, b);
+    l.between(4_000);
+    let rose = alone(&mut ada, "eden:rise");
+    println!("#10182 a rise between two stops: {} {}", rose.reason, rose.detail);
+    assert_eq!((rose.kind, rose.reason.as_str()), (2, "boarding-frame-away"));
+
+    let was = goes_on(&l);
+    drop(server);
+    let (_server, start) = l.serve(&[]);
+    println!("#10182 served again: {start}");
+    assert_eq!(goes_on(&l), was, "all three go on as they were");
+    let [mut ada, mut bea] = [&ada, &bea].map(|s| {
+        let mut again = Hand::new(&l.socket, &l.w, s.soul);
+        again.sequence = s.sequence;
+        again
+    });
+    l.at("far");
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "Ada gets off: {rose:?}");
+    let far = off(&l, a, FAR);
+    println!("#10182 Ada stands {far} mm from the far stop");
+    assert!(far < 6_000, "by the stop");
+    l.at("near");
+    assert_eq!(yaw(&l), faced, "it came back without turning round");
+    let rose = alone(&mut bea, "eden:rise");
+    assert_eq!(rose.kind, 1, "Bea gets off: {rose:?}");
+    let far = off(&l, b, NEAR);
+    println!("#10182 Bea stands {far} mm from the near stop");
+    assert!(far < 8_000, "by the stop");
+    for (body, car, slot, who) in [(a, car_1, ada_in, "Ada"), (b, car_2, bea_in, "Bea")] {
+        let rows = l.rows(body);
+        let aboard = |r: &(Id, Option<u64>, Vec3)| r.0 == car;
+        let first = rows.iter().position(aboard).expect("aboard");
+        let last = rows.iter().rposition(aboard).expect("aboard");
+        for r in &rows[first..=last] {
+            assert_eq!((r.0, r.1), (car, Some(slot)), "{who} in one place");
+        }
+    }
+    let faults: Vec<Calls> = l.said().into_iter().filter(|c| c.fault.is_some()).collect();
+    assert_eq!(faults, Vec::<Calls>::new());
+}
+
+/// Somebody stands on the rails before the first one, and on the way back before the last: it stands before her both
+/// times, whichever of them comes to her first, and touches her with none.
+#[test]
+fn i10182_whichever_comes_first_stops_before_who_is_on_the_rails() {
+    let l = seeded("line-rails");
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let on = [0, -100_000];
+    goes(&l, &mut bea, [0, -108_000]);
+    l.at("near");
+    let holds = |who: Id| move |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == who);
+    let mut stands = |to_far: bool| {
+        let b = goes(&l, &mut bea, on);
+        let stood = l.seat(b);
+        l.until("it waits for her", holds(b));
+        pass(&l.w, Duration::from_secs(8));
+        assert_eq!(l.seat(b), stood, "nobody moved her");
+        let near = all(&l).map(|id| {
+            let half = if id == l.bus { FIRST } else { CAR };
+            l.near_of(id, half, b)
+        });
+        println!("#10182 nearest to her, there {to_far}: {near:?} um");
+        assert!(near.iter().all(|&n| n >= 280_000), "none touched her: {near:?}");
+        goes(&l, &mut bea, [0, -108_000]);
+        l.until("it goes on", |c| c.waits.is_none());
+        near
+    };
+    let there = stands(true);
+    assert!(there[0] < 3 * M, "the first one stands before her");
+    l.at("far");
+    l.between(1_000);
+    let back = stands(false);
+    assert!(back[2] < 3 * M, "the last one stands before her");
+    l.at("near");
+}
+
+/// A creator takes the first one away while it is under way with a rider behind it: those it hauled stand where they are,
+/// say nothing of a line any more, their rider gets off, and walkers go round them where they stand.
+#[test]
+fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
+    let l = seeded("line-lost");
+    let (server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    let car = l.ids[CARS[0]];
+    l.at("near");
+    boards_on(&l, car, &mut ada, a);
+    l.between(6_000);
+    let node = Ref::Node(l.bus);
+    l.edit(1, Op::Remove { node });
+    pass(&l.w, Duration::from_secs(2));
+    for id in &all(&l)[1..] {
+        let said = l.field_of(*id, F_CALLS).as_ref().and_then(Calls::read);
+        assert_eq!(said.unwrap_or_default(), Calls::default(), "on no line");
+    }
+    let stood = CARS.map(|c| where_is(&l.w, l.ids[c]));
+    println!("#10182 without the first they stand at {stood:?}");
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off where it stands: {rose:?}");
+    assert_eq!(l.seat(a).0, l.w.ground);
+    // Bea goes from one side of the rails to the other, right through where they stand now.
+    let x = stood[0].2.x / 1000;
+    goes(&l, &mut bea, [x, -106_000]);
+    goes(&l, &mut bea, [x, -94_000]);
+    assert_eq!(CARS.map(|c| where_is(&l.w, l.ids[c])), stood);
+    maps(&server);
+}
