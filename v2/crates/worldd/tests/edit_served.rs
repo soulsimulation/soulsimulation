@@ -1398,9 +1398,27 @@ struct Got {
     detail: String,
     /// Where a refusal says to stand (its field 9).
     stand: Option<replica::intents::Stand>,
+    /// What an undo left as it is, each its thing, fact, field, why, and who or what (its field 12).
+    left: Vec<(Id, String, Option<u64>, String, Option<Id>)>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
+}
+
+fn read_left(v: &Value) -> (Id, String, Option<u64>, String, Option<Id>) {
+    let Value::Map(m) = v else {
+        panic!("a fact left")
+    };
+    let id = |k| m.get(&k).map(|v| replica::effects::read_id(v).unwrap());
+    let text = |k| match m.get(&k) {
+        Some(Value::Text(t)) => t.as_str().to_owned(),
+        _ => panic!("a text"),
+    };
+    let field = m.get(&3).map(|v| match v {
+        Value::Uint(n) => *n,
+        _ => panic!("a field"),
+    });
+    (id(1).expect("a thing"), text(2), field, text(4), id(5))
 }
 
 fn read_answer(v: &Value) -> Got {
@@ -1433,6 +1451,10 @@ fn read_answer(v: &Value) -> Got {
             _ => String::new(),
         },
         stand: a.get(&9).and_then(replica::intents::Stand::from_value),
+        left: match a.get(&12) {
+            Some(Value::Array(all)) => all.iter().map(read_left).collect(),
+            _ => Vec::new(),
+        },
         version,
         names: match a.get(&6) {
             Some(Value::Map(names)) => names

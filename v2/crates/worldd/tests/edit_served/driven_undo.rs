@@ -37,22 +37,25 @@ fn undone(tag: &str, paint: bool) {
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&y.w, Duration::from_secs(2));
-    let mut said = Vec::new();
-    for seq in [60, 90] {
-        let got = member_bay::undo_from(&y.w, &y.socket, y.author, seq);
-        said.push(format!("{} {} {}", got.kind, got.reason, got.detail));
-    }
+    // Moved, it stays where they left it, and the answer names it; painted, the paint goes and nothing else does.
+    let said = [60, 90].map(|seq| member_bay::undo_from(&y.w, &y.socket, y.author, seq));
+    let left = |got: &Got| -> Vec<(Id, String)> {
+        let left = got.left.iter();
+        left.map(|(node, fact, ..)| (*node, fact.clone())).collect()
+    };
+    let place = (!paint).then(|| (y.bicycle, "place".to_owned()));
+    assert_eq!(left(&said[0]), Vec::from_iter(place), "{said:#?}");
     let free = where_is(&y.w, y.box_).2 == stood;
     println!("DRIVEN paint {paint}: the older edit is taken back: {free}; {said:#?}");
-    assert!(free, "{said:#?}");
+    assert!(free && said[1].left.is_empty(), "{said:#?}");
 }
 
 #[test]
-fn n26_moved_and_driven_since() {
-    undone("n26-driven", false);
+fn i10401_moved_and_driven_since() {
+    undone("i10401-driven", false);
 }
 
 #[test]
-fn n26_painted_and_driven_since() {
-    undone("n26-driven-p", true);
+fn i10401_painted_and_driven_since() {
+    undone("i10401-driven-p", true);
 }

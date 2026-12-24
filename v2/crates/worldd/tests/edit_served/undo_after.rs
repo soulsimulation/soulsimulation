@@ -3,8 +3,14 @@
 //! edits of others.
 use super::*;
 
-/// What was asked and what the creator was answered, in order.
-type Said = Vec<String>;
+/// What the creator was answered to the undo of the change, and to that of the edit before it.
+type Said = [Got; 2];
+
+/// What an undo left: the fact, its field, and why.
+fn left(got: &Got) -> Vec<(&str, Option<u64>, &str)> {
+    let left = got.left.iter();
+    left.map(|(_, f, n, w, _)| (f.as_str(), *n, w.as_str())).collect()
+}
 
 /// A served world with a few of the library's things, one Soul beside where they are placed.
 struct Yard {
@@ -25,6 +31,7 @@ impl Yard {
         for file in [
             "body/humanoid.json",
             "containers/cut_flower.json",
+            "doors/door.json",
             "lights/candle.json",
             "plants/wildflowers.json",
             "water/pitcher.json",
@@ -112,13 +119,13 @@ enum Edit {
 }
 
 /// The creator places another thing, changes a thing of the kind `plain` as `edit` says, and a Soul does with it as
-/// `does` says. Then the creator takes back twice: what was said to each, and whether the other thing is gone.
+/// `does` says. Then the creator takes back twice: the older edit is taken back whole, whatever became of the newer.
 fn used_since(
     tag: &str,
     plain: &str,
     edit: Edit,
     does: impl Fn(&Yard, &mut Hand, Id),
-) -> (Said, bool) {
+) -> Said {
     let y = Yard::new(tag);
     let thing = match edit {
         Edit::Moved => Some(y.place(plain, FIRST)),
@@ -146,15 +153,17 @@ fn used_since(
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     does(&y, &mut ada, thing);
     pass(&y.w, Duration::from_secs(2));
-    let mut said = Vec::new();
-    for _ in 0..2 {
-        let got = y.undo();
-        said.push(format!("{} {} {}", got.kind, got.reason, got.detail));
-    }
+    let said = [y.undo(), y.undo()];
     let free = !y.stands(other);
-    println!("USED {edit:?} {plain} ({tag}): the older edit is taken back: {free}; {said:#?}");
+    for got in &said {
+        println!("USED {edit:?} {plain} ({tag}): {} {} {}", got.kind, got.reason, got.detail);
+        let of_it = got.left.iter().all(|(node, ..)| *node == thing);
+        assert!(got.kind == 1 && of_it, "{got:?}");
+    }
+    assert!(free, "the older edit is taken back: {said:#?}");
+    assert_eq!(left(&said[1]), [], "{said:#?}");
     drop(y.served);
-    (said, free)
+    said
 }
 
 fn walks(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
@@ -191,44 +200,87 @@ fn carries_off(y: &Yard, soul: &mut Hand, pitcher: Id) {
     assert_eq!(got.kind, 1, "it is set down: {got:?}");
 }
 
+/// She takes it, walks away and comes back, and sets it down where it stood.
+fn carries_back(y: &Yard, soul: &mut Hand, pitcher: Id) {
+    looks(y, soul, pitcher);
+    does(soul, "eden:take", pitcher);
+    walks(y, soul, AWAY);
+    looks(y, soul, pitcher);
+    let here = Value::Text(Name::new("place:here").unwrap());
+    let got = soul.act("hands:set-down", pitcher, BTreeMap::from([(1, here)]));
+    assert_eq!(got.kind, 1, "it is set down: {got:?}");
+    println!("USED set down again at {:?}", where_is(&y.w, pitcher).2);
+}
+
+fn opens(y: &Yard, soul: &mut Hand, door: Id) {
+    looks(y, soul, door);
+    does(soul, "eden:open", door);
+}
+
+const PLACE: (&str, Option<u64>, &str) = ("place", None, "changed");
+
 #[test]
-fn n26_nobody_used_it_since() {
-    let (said, free) = used_since("n26-none", "eden:candle", Edit::Moved, looks);
-    assert!(free, "{said:#?}");
+fn i10401_nobody_used_it_since() {
+    let said = used_since("i10401-none", "eden:candle", Edit::Moved, looks);
+    assert_eq!((left(&said[0]), said[0].detail.as_str()), (vec![], ""));
 }
 
 #[test]
-fn n26_moved_and_lit_since() {
-    let (said, free) = used_since("n26-ml", "eden:candle", Edit::Moved, lights);
-    assert!(free, "{said:#?}");
+fn i10401_moved_and_lit_since() {
+    let said = used_since("i10401-ml", "eden:candle", Edit::Moved, lights);
+    assert_eq!(left(&said[0]), []);
 }
 
 #[test]
-fn n26_painted_and_lit_since() {
-    let (said, free) = used_since("n26-pl", "eden:candle", Edit::Painted, lights);
-    assert!(free, "{said:#?}");
+fn i10401_painted_and_lit_since() {
+    let said = used_since("i10401-pl", "eden:candle", Edit::Painted, lights);
+    assert_eq!(left(&said[0]), []);
 }
 
 #[test]
-fn n26_placed_and_lit_since() {
-    let (said, free) = used_since("n26-l", "eden:candle", Edit::Placed, lights);
-    assert!(free, "{said:#?}");
+fn i10401_placed_and_lit_since() {
+    let said = used_since("i10401-l", "eden:candle", Edit::Placed, lights);
+    assert_eq!(left(&said[0]), []);
 }
 
 #[test]
-fn n26_moved_and_picked_from_since() {
-    let (said, free) = used_since("n26-f", "eden:wildflowers", Edit::Moved, picks);
-    assert!(free, "{said:#?}");
+fn i10401_painted_and_opened_since() {
+    let said = used_since("i10401-d", "eden:door", Edit::Painted, opens);
+    assert_eq!(left(&said[0]), []);
 }
 
 #[test]
-fn n26_moved_and_carried_off_since() {
-    let (said, free) = used_since("n26-mc", "eden:pitcher", Edit::Moved, carries_off);
-    assert!(free, "{said:#?}");
+fn i10401_moved_and_picked_from_since() {
+    let said = used_since("i10401-f", "eden:wildflowers", Edit::Moved, picks);
+    assert_eq!(left(&said[0]), []);
+}
+
+/// Carried off, it stays where it was set down; the answer says which thing, that its place stays, and by whom.
+#[test]
+fn i10401_moved_and_carried_off_since() {
+    let said = used_since("i10401-mc", "eden:pitcher", Edit::Moved, carries_off);
+    assert_eq!(left(&said[0]), [PLACE]);
+    assert!(said[0].left[0].4.is_some(), "whose body: {said:#?}");
+    for words in ["pitcher", "'s place, changed since by ", "; next: "] {
+        assert!(said[0].detail.contains(words), "{words}: {said:#?}");
+    }
+}
+
+/// Set down again where it stood, but for a hand's breadth: it stays as she left it all the same.
+#[test]
+fn i10401_moved_and_carried_back_since() {
+    let said = used_since("i10401-mb", "eden:pitcher", Edit::Moved, carries_back);
+    assert_eq!(left(&said[0]), [PLACE]);
 }
 
 #[test]
-fn n26_painted_and_carried_off_since() {
-    let (said, free) = used_since("n26-pc", "eden:pitcher", Edit::Painted, carries_off);
-    assert!(free, "{said:#?}");
+fn i10401_painted_and_carried_off_since() {
+    let said = used_since("i10401-pc", "eden:pitcher", Edit::Painted, carries_off);
+    assert_eq!(left(&said[0]), []);
+}
+
+#[test]
+fn i10401_placed_and_carried_off_since() {
+    let said = used_since("i10401-c", "eden:pitcher", Edit::Placed, carries_off);
+    assert_eq!(left(&said[0]), [PLACE]);
 }

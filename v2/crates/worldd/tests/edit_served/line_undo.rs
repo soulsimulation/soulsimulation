@@ -44,8 +44,8 @@ fn at(l: &Line, thing: Id) -> Vec3 {
 }
 
 #[test]
-fn n26_a_move_of_it_is_undone_after_it_drove_on() {
-    let l = seeded("n26-line", &ALL);
+fn i10401_a_move_of_it_is_undone_after_it_drove_on() {
+    let l = seeded("i10401-line", &ALL);
     let (_server, _) = l.serve(&[]);
     let mut said = Vec::new();
     let mut ask = |first: u64, what: &str, asked: &Asked| {
@@ -72,13 +72,14 @@ fn n26_a_move_of_it_is_undone_after_it_drove_on() {
     ask(120, "the box's move done again", &Asked::Redo);
     l.between(3_000);
     ask(150, "its move done again", &Asked::Redo);
+    l.between(1_000);
     assert!(back && said.iter().all(|(_, kind)| *kind == 1), "{said:#?}");
 }
 
 /// Taken away and that taken back, it drives on; its removal is done again.
 #[test]
-fn n26_a_removal_of_it_is_done_again_after_it_drove_on() {
-    let l = seeded("n26-line-r", &ALL);
+fn i10401_a_removal_of_it_is_done_again_after_it_drove_on() {
+    let l = seeded("i10401-line-r", &ALL);
     let (_server, _) = l.serve(&[]);
     l.at("stop_1");
     let node = Ref::Node(l.bus);
@@ -96,8 +97,8 @@ fn n26_a_removal_of_it_is_done_again_after_it_drove_on() {
 
 /// Painted, it drives on, and the paint is taken back.
 #[test]
-fn n26_a_colour_of_it_is_undone_after_it_drove_on() {
-    let l = seeded("n26-line-p", &ALL);
+fn i10401_a_colour_of_it_is_undone_after_it_drove_on() {
+    let l = seeded("i10401-line-p", &ALL);
     let (_server, _) = l.serve(&[]);
     l.at("stop_1");
     let part = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
@@ -111,4 +112,77 @@ fn n26_a_colour_of_it_is_undone_after_it_drove_on() {
         got.kind, got.reason, got.detail
     );
     assert_eq!(got.kind, 1, "{got:?}");
+}
+
+/// Somebody rides it: the undo of its move is refused for as long as they do, in words that say what to do, and goes
+/// through once they got off. Nothing older is shut for longer.
+#[test]
+fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
+    let l = seeded("i10401-line-in", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    let to = spot(&l, [EDGES[1], -82_000], 180_000);
+    let node = Ref::Node(l.bus);
+    l.edit(1, Op::Move { node, at: to });
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    for (seq, when) in [(30, "as it stands"), (60, "on its way")] {
+        let got = asks(&l, seq, &Asked::Undo);
+        println!("LINE its move under a rider, {when}: {} {} {}", got.kind, got.reason, got.detail);
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"), "{got:?}");
+        assert!(got.detail.contains("; next: "), "{got:?}");
+        l.between(1_000);
+    }
+    l.at("stop_2");
+    let got = alone(&mut ada, "eden:rise");
+    assert_eq!(got.kind, 1, "off it: {got:?}");
+    pass(&l.w, Duration::from_secs(3));
+    let got = asks(&l, 90, &Asked::Undo);
+    println!("LINE its move, nobody in it: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+    l.until("it goes on", |c| c.at.is_none() && c.next.is_some());
+}
+
+/// A line of three, one behind the other: moved on a little in one edit and off on its way, each is put back where it
+/// stood, and they go on together.
+#[test]
+fn i10401_a_move_of_a_whole_line_is_undone_after_it_drove_on() {
+    let l = hauled::seeded("i10401-hauls");
+    let (_server, _) = l.serve(&[]);
+    let paints = |node: Id| {
+        let part = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
+        let to = Value::Array(vec![Value::Array(vec![part, Value::Uint(0xff_0000)])]);
+        let (node, field) = (Ref::Node(node), replica::tint::F_TINT);
+        Op::Set { node, field, to }
+    };
+    l.edit(1, paints(l.ids["far"]));
+    l.at("near");
+    let all = hauled::all(&l);
+    let stood = all.map(|id| at(&l, id));
+    let on = |id: Id| {
+        let (parent, slot, p) = where_is(&l.w, id);
+        assert_eq!((parent, slot), (Some(l.w.ground), None));
+        let at = spot(&l, [p.x / 1000 + 1_500, p.z / 1000], 90_000);
+        Op::Move { node: Ref::Node(id), at }
+    };
+    let ops = all.map(on);
+    member_bay::edit_from(&l.w, &l.socket, l.author, 30, &ops, true);
+    l.between(3_000);
+    let got = asks(&l, 60, &Asked::Undo);
+    println!("LINE the move of all three undone: {} {} {}", got.kind, got.reason, got.detail);
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+    println!("LINE they stand at {:?}, stood at {stood:?}", all.map(|id| at(&l, id)));
+    l.between(3_000);
+    let behind = |id: &Id| {
+        let own = l.field_of(*id, F_CALLS);
+        own.as_ref().and_then(Calls::read).expect("its line's calls").behind
+    };
+    assert_eq!([behind(&all[1]), behind(&all[2])], [Some(l.bus); 2]);
+    let got = asks(&l, 90, &Asked::Undo);
+    assert_eq!((got.kind, got.left.len()), (1, 0), "and the colour before it: {got:?}");
+    for (seq, what) in [(120, "the colour"), (150, "the move")] {
+        let got = asks(&l, seq, &Asked::Redo);
+        assert_eq!((got.kind, got.left.len()), (1, 0), "{what} done again: {got:?}");
+    }
 }
