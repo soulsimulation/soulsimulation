@@ -9395,7 +9395,8 @@ impl Clock {
             // A world with no bodies still fires its forms' timers (#3991): a form with no steps there sets one (a
             // bell's fade), and one never fired stayed due, so the world never slept and the thing stayed as it was.
             let tick = u64::try_from(self.tick).unwrap_or(0);
-            self.forms.tick(self.replica.tree(), None, tick, now);
+            self.forms
+                .tick(self.replica.tree(), None, tick, now, |_| false);
             return;
         };
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
@@ -9515,8 +9516,15 @@ impl Clock {
         for (key, checked) in std::mem::take(&mut self.made) {
             self.forms.made(key, checked);
         }
+        // #4932: a walk that lets something go by does not stall, an act's or one of its own.
+        let let_by = self.engine.as_ref().map(Engine::let_by).unwrap_or_default();
         self.forms
-            .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
+            .tick(self.replica.tree(), self.bodies.as_mut(), tick, now, |id| {
+                let_by.contains(&id)
+            });
+        if let Some(b) = self.bodies.as_mut() {
+            b.unstuck.ladder.let_by = let_by;
+        }
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
