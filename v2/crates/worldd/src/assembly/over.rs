@@ -75,12 +75,7 @@ fn level(from: Pose, to: Pose, d: i64) -> Pose {
 
 /// How high its carriers take a part they hold at `from` over their heads, and how far in from there every one of them
 /// reaches it, by their reach alone. None where they take it over no head, or that is no lower than its place.
-fn over_heads<T>(
-    carriers: &[Carrier],
-    from: Pose,
-    to: Pose,
-    feed: &Feed<T>,
-) -> Option<(i64, i64)> {
+fn over_heads<T>(carriers: &[Carrier], from: Pose, to: Pose, feed: &Feed<T>) -> Option<(i64, i64)> {
     let high = (feed.over)(carriers, from.1)?.max(from.0.y);
     if high >= to.0.y || out_of_reach(carriers, from).is_err() {
         return None;
@@ -202,6 +197,49 @@ pub(super) fn judged_from<T>(
 /// What a refused put says where members apart are there to take the part over and no place holds it with them where
 /// they stand. [`where_to_stand`] is its next step.
 pub const UNHELD_FROM: &str = "it is held the whole way from no place beside it";
+
+/// A place beside a slot that is clear to put the part in from, whoever holds it on the way: the crew comes as near the
+/// slot there as it can stand, on the side it is on, else on the nearest side round from that. None where every side is
+/// blocked. It sweeps each side once from as far out as a feed goes, then one side's places inward.
+pub(super) fn clear_place<T>(
+    t: &T,
+    carriers: &[Carrier],
+    (from, to): (Pose, Pose),
+    feed: &Feed<T>,
+) -> Option<Vec3> {
+    // The eighths of a turn, the crew's own side first.
+    const SIDES: [(i64, i64); 8] = [
+        (1, 0),
+        (1, 1),
+        (1, -1),
+        (0, 1),
+        (0, -1),
+        (-1, 1),
+        (-1, -1),
+        (-1, 0),
+    ];
+    let (x, z) = (from.0.x - to.0.x, from.0.z - to.0.z);
+    let spot = |(c, s): (i64, i64), d: i64| {
+        let (u, v) = (i128::from(c * x - s * z), i128::from(s * x + c * z));
+        let long = (u * u + v * v).isqrt();
+        let k = |a: i128| i64::try_from(a * i128::from(d) / long).ok();
+        (long > 0).then(|| Some(Vec3::new(to.0.x + k(u)?, from.0.y, to.0.z + k(v)?)))?
+    };
+    let clear = |p: Vec3| legs_clear(t, p, to, feed);
+    let stands = |p: Vec3| {
+        carriers_at(carriers, from, (p, to.1))
+            .is_ok_and(|crew| (crew.iter()).all(|c| (feed.walk)(t, c.body, c.feet, c.feet)))
+    };
+    SIDES.into_iter().find_map(|side| {
+        spot(side, feed.most).filter(|p| clear(*p))?;
+        (1..=feed.most / ABOUT_STEP)
+            .rev()
+            .filter_map(|n| spot(side, n * ABOUT_STEP))
+            .skip_while(|p| !stands(*p) || !clear(*p))
+            .take_while(|p| stands(*p) && clear(*p))
+            .last()
+    })
+}
 
 /// What those apart from the crew are told to do where no place holds the part with them where they stand: as many as
 /// its crew within reach of its grips from where it comes up on their level, set off from about `at`, to its slot. Where
@@ -377,7 +415,9 @@ mod tests {
         let from = hands(-1_900 * MM);
         let crew = below(-1_900 * MM);
         put(true, i64::MAX, |f, to| {
-            let ask = (from, Vec3::new(0, from.0.y, -500 * MM), to);
+            let at = clear_place(&(), &crew, (from, to), f).expect("a clear side");
+            assert_eq!(at.x, 0, "on the side the crew is on: {at:?}");
+            let ask = (from, at, to);
             let first = first_grips(&crew, ask, f);
             println!("{first:?} {}", where_to_stand(&crew, ask, f));
             assert_eq!(first.len(), 2, "as many as carry it");
@@ -399,6 +439,15 @@ mod tests {
             let whole = format!("{UNHELD_FROM}{words}");
             assert!(whole.len() <= replica::intents::DETAIL_MOST, "{whole}");
         });
+    }
+
+    /// Where the opening is too shallow, no side is clear: nobody is told to stand elsewhere for it.
+    #[test]
+    fn a_blocked_opening_has_no_clear_place() {
+        let from = hands(-1_900 * MM);
+        let crew = below(-1_900 * MM);
+        let p = put(true, 700 * MM, |f, to| clear_place(&(), &crew, (from, to), f));
+        assert_eq!(p, None);
     }
 
     /// Where the opening over the stage is too shallow for it, the part is refused by that name, however it goes up.

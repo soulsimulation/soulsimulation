@@ -5523,7 +5523,8 @@ impl Assembly {
                                     asks,
                                 )?;
                                 if found.is_none() {
-                                    unheld.set(fed().map(|f| f.0));
+                                    let ask = (from, end);
+                                    unheld.set(over::clear_place(&*tree, &judged, ask, feed));
                                 }
                                 return Some(found.map(|p| (p, front_toward(p, end))));
                             }
