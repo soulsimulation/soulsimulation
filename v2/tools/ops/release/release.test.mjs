@@ -946,6 +946,53 @@ test('rollback refuses a build from before #4954 for a world on a store generati
   assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [`deploy rollback ${fresh} ${to} --from ${from} --leave-asleep --entries-within-s 300`]);
 });
 
+test('rollback of a whole site: a world the older build cannot read stays, one it cannot start is named apart, the others go back (#10197)', () => {
+  const m = join(dir, 'rollback-site'), data = join(m, 'data'), root = join(data, 'worlds'), log = join(m, 'log');
+  const [from, to] = ['f', '7'].map((c) => `1220${c.repeat(64)}`);
+  const [first, made, last, dead, lost] = ['a', 'b', 'c', 'd', 'e'].map((c) => `${c.repeat(32)}-${c.repeat(32)}-0`);
+  // The stand-in keeps each world's pin and ends as `deploy rollback` does: a world made since is refused before its pin
+  // (its header says its ground is in blocks); the pin of one whose old build does not start has moved by then; and one
+  // whose pin cannot be read.
+  exe(join(data, 'releases', sha, 'bin/deploy'), [
+    `if [ "$1" = pinned ]; then [ "$2" != ${lost} ] || exit 2; cat ${m}/pin-$2; exit; fi`,
+    `echo "$2" >> ${log}`,
+    `[ "$2" != ${made} ] || { echo 'refused: rollback.kept-unread: the new build keeps the world in ["checkpoint 2"]'; exit 1; }`,
+    `[ "$2" != ${lost} ] || { echo 'refused: store: no answer'; exit 1; }`,
+    `echo "$3" > ${m}/pin-$2`,
+    `[ "$2" != ${dead} ] || { echo 'refused: canary.not-serving: it does not start'; exit 1; }`].join('\n'));
+  writeFileSync(join(data, 'releases', sha, 'manifest.json'),
+    `{"commit":"${sha}","version":"0.198.1","files":[]}\n{"name":"worldd","hash":"${from}","path":"bin/worldd"}\n`);
+  for (const b of [from, to]) exe(join(root, 'builds', b, 'worldd'), '# generation-bad: ');
+  const back = (...worlds) => {
+    rmSync(log, { force: true });
+    for (const w of worlds) {
+      mkdirSync(join(root, 'worlds', w), { recursive: true });
+      writeFileSync(join(m, `pin-${w}`), `${from}\n`);
+      exe(join(data, 'releases', sha, 'moved', w), '');
+    }
+    const got = run(['rollback', to, from, ...worlds], { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: join(m, 'etc') });
+    assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), worlds, 'each in turn, those after a refused one too');
+    const says = got.stdout.trim().split('\n'), moved = worlds.filter((w) => existsSync(join(data, 'releases', sha, 'moved', w)));
+    return { status: got.status, moved, says, named: says.filter((l) => /^refused: rollback\.(stayed|not-serving|pin-unknown): /.test(l)) };
+  };
+  const stays = `refused: rollback.stayed: ${made} did not go back and stays on ${from.slice(0, 16)}… (why is above, at each)`;
+  const one = back(first, made, last);
+  assert.equal(one.status, 3);
+  assert.deepEqual([one.says.at(-1), one.named, one.moved], [stays, [stays], [made]]);
+  assert.ok(existsSync(join(root, 'builds', from, 'worldd')), 'the build it still runs on is there');
+  // A world whose old build does not start has gone back by its pin and stands still: it is never said to have stayed.
+  const all = back(first, made, dead, lost, last);
+  assert.equal(all.status, 3);
+  assert.equal(all.named.length, 3, all.says.join('\n'));
+  assert.equal(all.named[0], stays);
+  assert.match(all.named[1], new RegExp(`^refused: rollback\\.not-serving: ${dead} is pinned to ${to.slice(0, 16)}… .*may stand still.*deploy <world> ${from} takes it forward again$`));
+  assert.match(all.named[2], new RegExp(`^refused: rollback\\.pin-unknown: ${lost} `));
+  assert.deepEqual(all.says.slice(-3), all.named, 'the last lines');
+  assert.deepEqual(all.moved, [made, lost], 'a world back on the old build is no longer one this release moved');
+  const whole = back(first, last);
+  assert.deepEqual([whole.status, whole.named, whole.moved], [0, [], []]);
+});
+
 test('move: a world whose rehearsal fails keeps its build and the other worlds move; the canary\'s, or any later failure, stops the move', async () => {
   const m = join(dir, 'kept'), data = join(m, 'data'), root = join(data, 'worlds'), rel = join(data, 'releases', sha);
   const log = join(m, 'log');
@@ -1398,23 +1445,24 @@ exit $m`);
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
   for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
-  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow');
+  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow'), mended = join(m, 'agent-mended');
   put(join(etc, 'directory.args'), '--listen 127.0.0.1:1\n');
   // A unit is up or down by a file. MADE_IN_THE_PAUSE: a world whose placement the host agent finishes as it stops.
-  // KILL_AT: the release is killed once that call is done.
+  // KILL_AT: the release is killed once that call is done. AGENT_ENDS: the host agent ends at each start, but answers the
+  // first ask; the release's start of it is on the new ops/ and stays up.
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
-  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ] && { [ -z "$AGENT_ENDS" ] || [ -e ${mended} ]; }; exit ;;
   "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
-  "is-active souls-host.service") [ -e ${hostDown} ] || echo active; exit ;;
+  "is-active souls-host.service") if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then echo activating; elif [ ! -e ${hostDown} ]; then echo active; fi; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}
     [ -z "$MADE_IN_THE_PAUSE" ] || { mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; } ;;
   "restart souls-host.service") if [ -n "$AGENT_DEAD" ]; then touch ${hostDown}; else rm -f ${hostDown}; fi; [ -z "$AGENT_SLOW" ] || echo x > ${slow} ;;
-  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown} ;;
+  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown}; touch ${mended} ;;
 esac
 [ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
   // what \`timeout -k 5 <seconds> <command>\` allows, and the command
@@ -1426,6 +1474,7 @@ esac
   if [ -s ${slow} ]; then echo 'no answer yet' >> ${log}; if grep -q xx ${slow}; then rm ${slow}; else echo xx > ${slow}; fi; exit 7; fi
   [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
   if [ -n "$AGENT_WAS_OLD" ] && [ "$(grep -c '^restart souls-host.service' ${log})" -gt 1 ]; then echo '{"refused":"host-verb-unknown"}'; exit; fi
+  if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then [ ! -e ${told} ] || exit 7; touch ${told}; fi
   if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
   if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
     mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
@@ -1669,6 +1718,12 @@ test('placement: a host agent that knows the pause runs through it and restarts 
     assert.deepEqual([q.live(), existsSync(list(q)), calls(q)], [BEFORE, false, []]);
     q.running('not paused any more');
   }
+  // One that ends at each start, but answers in the moment it is asked: it is stopped for the renames, not waited for.
+  const ends = machine('agent-ends'), mends = ends.place('run', { PAUSES: '1', AGENT_ENDS: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(mends.status, 0, mends.stdout + mends.stderr);
+  ends.whole('an agent that ends at each start');
+  assert.deepEqual(calls(ends), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service']);
+
   // The new catalogue does not answer: all of it goes back, and the agent restarts on the ops/ from before.
   const dead = machine('agent-dead'), back = dead.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1' });
   assert.equal(back.status, 3, back.stdout + back.stderr);

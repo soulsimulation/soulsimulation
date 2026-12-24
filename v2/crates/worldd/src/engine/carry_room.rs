@@ -657,15 +657,25 @@ pub(super) fn offset_free(
     places: &PlacesAt,
     original: Option<&super::contact::Contacts>,
 ) -> bool {
-    let Some(h) = carry.hoist else { return false };
-    let Some(node) = tree.handle(carry.board).and_then(|x| tree.node(x)) else {
-        return false;
-    };
+    offset_barred(tree, c, carry, places, original).is_ok()
+}
+
+/// [`offset_free`], else the first body that bars it, or none where it cannot be judged.
+pub(super) fn offset_barred(
+    tree: &Tree,
+    c: &Controller,
+    carry: &Carry,
+    places: &PlacesAt,
+    original: Option<&super::contact::Contacts>,
+) -> Result<(), Option<Id>> {
+    let h = carry.hoist.ok_or(None)?;
+    let node = tree.handle(carry.board).and_then(|x| tree.node(x));
+    let node = node.ok_or(None)?;
     let Some(slot) = node
         .place()
         .filter(|_| node.parent() == Some(carry.activity))
     else {
-        return false;
+        return Err(None);
     };
     let held = (slot.position, slot.orientation);
     let mut leg = Vec::with_capacity(3);
@@ -676,13 +686,13 @@ pub(super) fn offset_free(
             continue;
         }
         let Some(s) = Leg::new(&carry.load, held, [from, to]) else {
-            return false;
+            return Err(None);
         };
         leg.push(s);
         from = to;
     }
-    c.ids().all(|id| {
-        body_path(
+    let barring = c.ids().find(|&id| {
+        !body_path(
             tree,
             carry.ground,
             c,
@@ -697,7 +707,8 @@ pub(super) fn offset_free(
                     && leg[1].sweep.clear(path)
                     && original.is_some_and(|pair| pair.opens(tree, c, carry, id)))
         })
-    })
+    });
+    barring.map_or(Ok(()), |id| Err(Some(id)))
 }
 
 /// A piece of a crew's walk: each member's feet at its start and its end, and its load's samples there.

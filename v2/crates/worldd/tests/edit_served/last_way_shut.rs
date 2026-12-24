@@ -2,7 +2,8 @@
 //! (`sim::links::WHOLE_BODY`) the flight has no room beside the wall and stays offered only as that floor's last way
 //! (`sim::links::last_way`), so the edit is refused for the Soul up there as one that takes the way out of a room is.
 //! With the check off nobody sees the wall in the flight, and the edit commits. A floor with nobody on it may be shut
-//! off so, but not one with a free place somebody could have taken (#8544).
+//! off so, but not one with a free place somebody could have taken (#8544). What an edit leaves open with no room is on
+//! the world's list of such crossings soon after it, and off it once it is mended, without a restart.
 
 use super::deck::body_on;
 use super::*;
@@ -29,6 +30,18 @@ fn stair_middle(text: &str, im: &import_eden::Import) -> (i64, Vec3) {
     )
     .unwrap();
     (half, on_ground.point(v3(half, 0, 0)).unwrap())
+}
+
+/// Waits until the world's list of the crossings with no room (`crossings.kept`) is there, or is not.
+async fn listed(w: &Seeded, there: bool) -> Option<String> {
+    let path = w.dir.join("crossings.kept");
+    for _ in 0..200 {
+        if path.exists() == there {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    std::fs::read_to_string(path).ok()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -58,15 +71,26 @@ async fn i9127_a_wall_across_the_one_flight_to_a_soul_is_refused_until_it_is_dow
     let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, across())).await;
     if !sim::links::WHOLE_BODY {
         assert_eq!(got.kind, 1, "unseen with the check off: {got:?}");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(listed(&w, false).await, None, "nor listed");
         return;
     }
     let refused = (got.kind, got.reason.as_str());
     assert_eq!(refused, (2, "edit.would-cut-off"), "{got:?}");
+    assert_eq!(listed(&w, false).await, None, "every crossing has room");
     hand.walk_to(w.ground, v3(x * M, 0, z * M));
     let down = socket_end(&mut hand.s);
     assert_eq!(down.kind, 1, "the Soul comes down: {down:?}");
     let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, across())).await;
     assert_eq!(got.kind, 1, "nobody is up there now: {got:?}");
+    let list = listed(&w, true).await.expect("the list, renewed");
+    assert!(list.contains("link-no-room-kept: Stairs"), "{list}");
+    let down = Op::Remove {
+        node: Ref::Node(got.names[&1]),
+    };
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 3, got.version, down)).await;
+    assert_eq!(got.kind, 1, "the wall comes down: {got:?}");
+    assert_eq!(listed(&w, false).await, None, "nothing is left on it");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -124,7 +124,8 @@
 #                                  on a failed check and puts the file before back on a failed check after the write).
 #                                  Its failure is `warn: release.front-door: <its last line>`, never the release's stop
 #   rollback <to> <from> <world>...   `deploy rollback`: refuses unless each world is pinned to <from>, and a world on
-#                                  a store generation (#4954) unless <to> reads it
+#                                  a store generation (#4954) unless <to> reads it. Exit 3 names those that did not go
+#                                  back whole: still on <from>, on <to> and not serving, or on neither
 #   reseed <sha> check|run [<label>]   Eden fresh on this release's build (reseed/reseed-eden.sh with this release's
 #                                  world-aside and kinds); with <label>, resumes that reseed. check changes nothing
 #   reseed-undo <label> check|run  undoes that reseed, with the undo the release it moved to carried
@@ -1596,8 +1597,12 @@ service() {
   "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
 }
 
+# Each world on its own: one the older build cannot read (`rollback.kept-unread`, `rollback.schema-unread`) is refused by
+# name and stays on the new build, and the others go back. The whole step then ends 3 although they did: its last lines
+# name those that did not, by what their pin says. The pin moves before the restart, so a world whose old build then does
+# not start or answer is on <to> with nothing serving it: it did not stay. Nothing here removes a folder of builds/.
 rollback() {
-  local to=$1 from=$2 w rel status=0
+  local to=$1 from=$2 w i rel stayed=() down=() unknown=() bad=()
   shift 2
   [ $# -gt 0 ] || die "rollback <to> <from> <world>..."
   [ "$to" != "$from" ] || refuse "rollback.same: to and from are one build"
@@ -1618,17 +1623,30 @@ rollback() {
     # the old world's record, take its shipping over and stop on a restart gap at every start.
     if [ -f "$WORLDS_ROOT/worlds/$w/generation" ] && ! grep -qa 'generation-bad: ' "$WORLDS_ROOT/builds/$to/worldd"; then
       echo "refused: rollback.generation: $w is on store generation g/$(tr -d '[:space:]' < "$WORLDS_ROOT/worlds/$w/generation")/, which ${to:0:16}… cannot read (a build from before #4954)"
-      status=3
+      stayed+=("$w")
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
     if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep --entries-within-s "$ENTRIES_WITHIN_S" ${kinds[@]+"${kinds[@]}"}; then
       rm -f "$rel/moved/$w"
     else
-      status=3
+      case $("$rel/bin/deploy" pinned "$w" 2> /dev/null || true) in
+        "$from") stayed+=("$w") ;;
+        "$to")
+          rm -f "$rel/moved/$w"
+          down+=("$w")
+          ;;
+        *) unknown+=("$w") ;;
+      esac
     fi
   done
-  return $status
+  [ ${#stayed[@]} -eq 0 ] || bad+=("rollback.stayed: ${stayed[*]} did not go back and stays on ${from:0:16}… (why is above, at each)")
+  [ ${#down[@]} -eq 0 ] || bad+=("rollback.not-serving: ${down[*]} is pinned to ${to:0:16}… and was not seen to serve on it (why is above, at each): it may stand still. On the machine: world-health.sh <world> says whether it runs, deploy <world> $from takes it forward again")
+  [ ${#unknown[@]} -eq 0 ] || bad+=("rollback.pin-unknown: ${unknown[*]} is pinned to neither build, or its pin could not be read: deploy pinned <world> says which")
+  [ ${#bad[@]} -gt 0 ] || return 0
+  echo "rollback: every world the next lines do not name went back"
+  for ((i = 0; i < ${#bad[@]} - 1; i++)); do echo "refused: ${bad[i]}"; done
+  refuse "${bad[i]}"
 }
 
 # 0.133 R13: Eden's reseed as a release step, by the scripts, world-aside and kinds this release staged. The script
@@ -2070,7 +2088,8 @@ placement() {
     waits "$sha" "$pin"
     return 0
   fi
-  if [ -n "$(host_placing)" ]; then
+  # One that ends at each start may answer in the moment it runs; it would not be there to say that it has finished.
+  if [ -z "$ends" ] && [ -n "$(host_placing)" ]; then
     # on the list, so a run killed from here on is known to have paused it, and the next restarts it
     KEPT=1
     printf 'stopped\tsouls-host.service\n' >> "$RENAMING"

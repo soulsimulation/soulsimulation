@@ -28,7 +28,7 @@
       "act": {"this": "cg1", "form": "grind"},
       "state": {"actor": "b1", "nodes": {"cg1": {"kind": "eden:coffee_grinder", "fields": {"beans": 0, "grounds": 2}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "beans", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "beans", "found": 0, "wanted": {"at_least": 1}}, "fix": {"form": "fill_beans"}}
     },
     {
       "name": "coffee_grinder_grind_drawer_full",

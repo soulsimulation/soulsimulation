@@ -267,6 +267,133 @@ fn w8788_a_writer_that_panicked_is_not_busy_and_says_so() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// The world the fixture's base makes under `h`, and its node's field of `n` tiles of 4 KiB, a part a tick.
+fn with_tiles(h: &Header, t: &mut Tree, n: u64) {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::encode::Value;
+    let mut effects = Part::read(&part_bytes("4-set")).unwrap().effects;
+    effects.truncate(1);
+    let row = |k| {
+        let bytes = Value::Bytes(vec![7; 4096]);
+        Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+    };
+    let e = &mut effects[0];
+    e.envelope.sequence = t.next();
+    e.events = None;
+    e.body = Body::Changes(vec![ChangeRec {
+        change: Change::Set {
+            node: e.envelope.node,
+            field: 90,
+            to: Value::Array((0..n).map(row).collect()),
+            by: None,
+        },
+        rest: Default::default(),
+    }]);
+    let part = Part::of_effects(h.hash().to_bytes(), effects).unwrap();
+    t.apply(h, &part).unwrap();
+}
+
+fn base(h: &Header) -> Tree {
+    let mut t = Tree::start(h.zone, root_kind(h));
+    let effects = Part::read(&part_bytes("0-base")).unwrap().effects;
+    let part = Part::of_effects(h.hash().to_bytes(), effects).unwrap();
+    t.apply(h, &part).unwrap();
+    t
+}
+
+/// #10197: a world stays in the form its header says it was made in through every checkpoint and start of this build,
+/// with a field of tiles laid before the first of them or after; a tree that began from a checkpoint hashes as the one
+/// that went on.
+#[test]
+fn a_world_stays_in_the_form_its_header_says_through_its_checkpoints() {
+    for h in [header(), header().beginning(1).unwrap()] {
+        for laid_at in [1, 2] {
+            let in_blocks = h.tiles_in_blocks();
+            let d = dir(&format!("form-{in_blocks}-{laid_at}"));
+            let mut t = base(&h);
+            let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();
+            for record in 1..5 {
+                if record >= laid_at {
+                    with_tiles(&h, &mut t, 100 + record);
+                }
+                take(&mut c, &mut t, &h, record, b"").unwrap();
+                c.wait().unwrap();
+                // A start from it, and what both do next.
+                let mut r = restore(&d).unwrap().unwrap();
+                assert_eq!(r.root.record, record);
+                with_tiles(&h, &mut r.tree, 200);
+                let mut on = t.frozen();
+                with_tiles(&h, &mut on, 200);
+                assert_eq!(r.tree.cuts_fields(), in_blocks, "{record}");
+                assert_eq!(
+                    r.tree.seal().unwrap().hashes(),
+                    on.seal_whole().unwrap().hashes(),
+                    "{record}"
+                );
+            }
+            drop(c);
+            fs::remove_dir_all(&d).unwrap();
+        }
+    }
+}
+
+/// A checkpoint that lacks a block of a field, or holds one with other bytes, is passed over by name for the one
+/// before; when no other is kept, the world does not start on less than its ground.
+#[test]
+fn a_checkpoint_with_a_block_missing_or_damaged_is_passed_over_by_name() {
+    use replica::encode::{Value, decode, encode};
+    let h = header().beginning(1).unwrap();
+    let map = |b: &[u8]| match decode(b).unwrap().value {
+        Value::Map(m) => m,
+        _ => panic!("a record is a map"),
+    };
+    for (what, name) in [
+        ("missing", "checkpoint-missing"),
+        ("damaged", "checkpoint-hash"),
+    ] {
+        let d = dir(&format!("block-{what}"));
+        let mut t = base(&h);
+        let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();
+        take(&mut c, &mut t, &h, 1, b"").unwrap();
+        with_tiles(&h, &mut t, 100);
+        take(&mut c, &mut t, &h, 2, b"").unwrap();
+        c.wait().unwrap();
+        drop(c);
+        let newer = d.join(format!("ckpt-{:020}", 2));
+        let b = fs::read(&newer).unwrap();
+        let mut root = map(&b[..b.len() - 4]);
+        let Some(Value::Array(records)) = root.get_mut(&5) else {
+            panic!("the records are root field 5")
+        };
+        // A block: rows (key 15), and no hashes below it.
+        let block = |r: &Value| match r {
+            Value::Array(p) => matches!(&p[1], Value::Bytes(b) if map(b).contains_key(&15)),
+            _ => false,
+        };
+        let at = records.iter().position(block).expect("a block");
+        if what == "missing" {
+            records.remove(at);
+        } else if let Value::Array(p) = &mut records[at]
+            && let Value::Bytes(b) = &mut p[1]
+        {
+            let last = b.len() - 1;
+            b[last] ^= 1;
+        }
+        let mut b = encode(&Value::Map(root)).unwrap();
+        let sum = crc32c(0, &b).to_le_bytes();
+        b.extend_from_slice(&sum);
+        fs::write(&newer, &b).unwrap();
+        let r = restore(&d).unwrap().unwrap();
+        assert_eq!(r.root.record, 1, "{what}");
+        assert_eq!(r.rejected.len(), 1);
+        assert_eq!(r.rejected[0].1.name, name);
+        fs::remove_file(d.join(format!("ckpt-{:020}", 1))).unwrap();
+        let e = restore(&d).err().expect("no other checkpoint");
+        println!("{what}: {}: {}", e.name, e.detail);
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
 /// The root record is read whole too (#5211's rule for a node's record): a key this build does not read, or a seed
 /// its keeper refuses, passes the checkpoint over by name for the one before. Neither is read in part.
 #[test]
@@ -290,8 +417,8 @@ fn a_root_key_or_a_seed_this_build_does_not_read_passes_the_checkpoint_over() {
     assert!(why.detail.contains("key 8"), "{}", why.detail);
     assert_eq!(
         super::FORMAT,
-        1,
-        "a root of keys 1 to 7: a key more is another format"
+        2,
+        "a root of keys 1 to 7, and a tree's fields of tiles in blocks: a key more is another format"
     );
     assert_eq!(r.root.record, 1);
     fs::remove_dir_all(&d).unwrap();

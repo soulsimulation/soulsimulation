@@ -17,6 +17,8 @@ use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
 
+mod far_ground;
+
 thread_local! {
     /// Replays with the whole-state reference path instead of the tree-reading one (#3667's regression).
     pub(super) static WHOLE_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -4502,6 +4504,7 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
                 &h,
                 Some((&i3948_closed(&h), true)),
                 Some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()
@@ -5038,7 +5041,14 @@ fn ends_run(incremental: bool) -> (Vec<u8>, Vec<(&'static str, bool)>) {
         }
         // The reader holds the source's public state after each.
         let closed = i3948_closed(&h);
-        let truth = shown(&h, Some((&closed, out.unnames)), None, actual.tree()).unwrap();
+        let truth = shown(
+            &h,
+            Some((&closed, out.unnames)),
+            None,
+            &Default::default(),
+            actual.tree(),
+        )
+        .unwrap();
         assert_eq!(out.public_player().state(), &truth, "{what}");
     }
     let mut all = Vec::new();
@@ -8729,6 +8739,7 @@ fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
                 &h,
                 Some((&closed, true)),
                 keeps.then_some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()

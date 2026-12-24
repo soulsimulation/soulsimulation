@@ -9,6 +9,19 @@ fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
     );
 }
 
+/// #10038: the same shade is built to its end when the first waits in it five minutes for the others.
+#[test]
+fn i10038_a_shade_is_built_to_its_end_by_others_who_join_five_minutes_later() {
+    super::member_bay::run_build_joined(
+        "k10038-end",
+        "carpentry/shade_site",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        (5, 6),
+        false,
+        std::time::Duration::from_secs(300),
+    );
+}
+
 /// #8717, the same on an assembly that is not a rack: the cloth of a timber shade, laid by four over its two rails. The
 /// thing that cannot be carried away is a post through the cloth's place, so no way in is clear of it; all else is as in
 /// [`super::member_wait::a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gone`].
@@ -38,10 +51,13 @@ fn i9197_an_idle_member_under_a_cloth_the_build_sets_down_is_walked_off() {
 fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_later() {
     super::member_wait::turned_back(
         "shade-turned-back",
-        "carpentry/shade_site.json",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
-        "timber_rail",
+        (
+            "carpentry/shade_site.json",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        ),
         ["rail_l", "rail_r"],
+        // 310 mm from the side of the rail at -850, which is 100 mm across.
+        (-490, 0),
     );
 }
 

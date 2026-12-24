@@ -142,6 +142,8 @@ case "${1:-}" in
       after=$(grep -c ' start' "$O1_ROOT/health/$stopped.log")
       procs=$(pgrep -fc "worlds/$stopped" || true)
       listed=$(grep -c "^$stopped " "$O1_ROOT/directory/alarms/local" || true)
+      # Stopped while it slept: its record says so, though it had no process whose end could write it.
+      grep -q '"state":"stopped"' "$O1_ROOT/health/$stopped.json" || { echo "stopped $rep: its record says $(cat "$O1_ROOT/health/$stopped.json")"; exit 1; }
       before=$(serves "$control")
       WORLDS_ROOT=$O1_ROOT "$SUP" wake "$control"
       t0=$(( $(now_us) / 1000 ))

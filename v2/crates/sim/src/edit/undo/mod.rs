@@ -41,7 +41,8 @@
 //! - **Told to its creator (#8862).** With each batch it keeps when it was made and what it did to which thing
 //!   ([`replica::edit::kept`]), so the creator can be told what is still undoable, what an undo took back and what a redo
 //!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
-//!   as the rest of the history: a start has none.
+//!   as the rest of the history: a start has none. A creator who edited before the start and asks for an undo or a redo
+//!   when none was made since is told so by a name of its own, [`BEFORE_START`] (#10099).
 //! - **Bound.** The history keeps at most [`KEPT_MOST`] bytes of inverse effects (64 MiB, an eighth of today's 512 MB
 //!   journal cap), measured as their encoded size; the oldest batches leave first and can no longer be undone.
 
@@ -72,6 +73,12 @@ use unset::{States, Unset};
 
 /// The most bytes of inverse effects a history keeps (the module's notes).
 pub const KEPT_MOST: usize = 64 << 20;
+
+/// The refusal of an undo or a redo by a creator whose edits are all from before the world's start (#10099): they
+/// stand, and the history a start begins with has none of them.
+pub const BEFORE_START: &str = "undo.before-start";
+const BEFORE_START_SAYS: &str = "the world has started again since: undo and redo reach only edits made after its last \
+     start. What was edited before stands: change it by hand, naming the thing to move, set or remove";
 
 /// The named events of an undo's and a redo's effects (#5006 row 14).
 pub const EV_UNDONE: &str = "souls:undone";
@@ -275,7 +282,8 @@ struct Was {
     /// Its pose in its parent's frame; none for the zone's root.
     pose: Option<Pose>,
     audience: Audience,
-    fields: BTreeMap<u64, Value>,
+    /// Shared with the tree they were read from: the open ground's hold all its tiles.
+    fields: Arc<BTreeMap<u64, Value>>,
     moving: bool,
 }
 
@@ -337,7 +345,7 @@ impl Before {
                     parent: n.parent(),
                     pose,
                     audience: n.audience(),
-                    fields: n.fields().clone(),
+                    fields: Arc::clone(n.shared_fields()),
                     moving: n.moved().is_some(),
                 },
             );
@@ -413,8 +421,10 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset ([`unset`], and a part's origin laid back), so such a field and its absence are the same state, and what the
 /// world alone writes after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the
-/// air (#9493), and on its root the sky's facts, which its timers write (#9771; those an edit set itself are compared
-/// apart, [`Batch::sky`]).
+/// air (#9493), where a thing it moves itself walks (#10179), and on its root the sky's facts, which its timers write
+/// (#9771; those an edit set itself are compared apart, [`Batch::sky`]). It is worked out on the live tree once for an
+/// edit and three times for its undo, so a ground as large as the world stands in it by its blocks' hash (#10197). It is
+/// kept in memory only, with the rest of the history ([`History`]): no build ever compares one it did not make itself.
 fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
     use crate::activity::carry;
     let n = unset.tree.handle(id).and_then(|h| unset.tree.node(h))?;
@@ -427,6 +437,7 @@ fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
             || k == crate::structure::F_BRACED
             || k == crate::structure::F_KEEPS
             || [carry::F_LEFT_HELD, carry::F_LEFT_IN_AIR].contains(&k)
+            || [replica::roam::F_ROAM, replica::roam::F_ROAM_NOW].contains(&k)
     };
     // A part's origin laid back (#5453: `[]`) reads as none: a part put back exactly where it lay is unchanged.
     let no_origin = |k, v: &replica::encode::Value| {
@@ -534,8 +545,10 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
     let mut created = Vec::new();
     let mut linked = Vec::new();
     let mut changed = BTreeSet::new();
-    // The fields the batch wrote as rows: they go back as rows too (#8380).
-    let mut rowed = BTreeSet::new();
+    // The fields the batch wrote as rows: they go back as rows too (#8380). With each the rows it wrote, or none where
+    // it wrote the field's length; and the fields it set whole.
+    let mut rowed: BTreeMap<(Id, u64), Option<Vec<&Value>>> = BTreeMap::new();
+    let mut set = BTreeSet::new();
     for e in &part.effects {
         let Body::Changes(cs) = &e.body else {
             return no_inverse("a body that is not changes");
@@ -545,11 +558,24 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 Change::Create { node, .. } => created.push(*node),
                 Change::Link { link, .. } => linked.push(*link),
                 Change::Remove { .. } => {}
-                Change::Rows { node, field, .. } => {
+                Change::Rows {
+                    node,
+                    field,
+                    rows,
+                    len,
+                } => {
                     changed.insert(*node);
-                    rowed.insert((*node, *field));
+                    let all = rowed.entry((*node, *field)).or_insert(Some(Vec::new()));
+                    match all {
+                        Some(all) if len.is_none() => all.extend(rows),
+                        _ => *all = None,
+                    }
                 }
-                Change::Reparent { node, .. } | Change::Set { node, .. } => {
+                Change::Set { node, field, .. } => {
+                    changed.insert(*node);
+                    set.insert((*node, *field));
+                }
+                Change::Reparent { node, .. } => {
                     changed.insert(*node);
                 }
                 other => return no_inverse(format!("no generic inverse for {other:?}")),
@@ -617,7 +643,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 kind: w.kind.clone(),
                 pose,
                 audience: w.audience,
-                fields: w.fields.clone(),
+                fields: (*w.fields).clone(),
             },
         });
         stack.extend(kids.get(&id).into_iter().flatten().rev());
@@ -692,20 +718,32 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 },
             });
         }
-        for (field, to) in &w.fields {
+        for (field, to) in w.fields.iter() {
+            let at = (*id, *field);
             let here = n.fields().get(field);
-            if here == Some(to) {
+            // #10197: of a field in blocks, which may be as large as the world, only the rows written are compared.
+            let written = rowed.get(&at).and_then(Option::as_ref);
+            let only = here
+                .zip(written)
+                .filter(|(h, _)| !set.contains(&at) && tree.keeps_in_blocks(*field, h))
+                .and_then(|(h, rows)| replica::edit::rows_written(h, to, rows));
+            let (here, was) = match &only {
+                Some((here, was)) => (Some(here), was),
+                None => (here, to),
+            };
+            if here == Some(was) {
                 continue;
             }
             // #8380: a field the batch wrote as rows goes back as the rows it changed.
             let rows = here
-                .filter(|_| rowed.contains(&(*id, *field)))
-                .and_then(|h| replica::edit::changed_rows(h, to));
+                .filter(|_| rowed.contains_key(&at))
+                .and_then(|h| tree.changed_to(*field, h, was));
             let change = match rows {
-                Some(rows) => Change::Rows {
+                Some((rows, len)) => Change::Rows {
                     node: *id,
                     field: *field,
                     rows,
+                    len,
                 },
                 None => Change::Set {
                     node: *id,
@@ -816,6 +854,8 @@ pub struct History {
     /// The `first` the next edit that writes nothing is told by (#8380): counted down from 2^53 - 1, the largest whole
     /// number a JavaScript reader holds exactly, so it is never an effect's sequence nor another kept edit's.
     nothing: u64,
+    /// The creators an earlier run of the world took an edit of (#10099).
+    earlier: BTreeSet<Id>,
 }
 
 /// The first `first` an edit that wrote nothing is told by (#8380): 2^53 - 1, exact in a JavaScript number.
@@ -845,6 +885,33 @@ impl History {
             limit,
             states: States::default(),
             nothing: NOTHING_TOP,
+            earlier: BTreeSet::new(),
+        }
+    }
+
+    /// The history of a world that starts again: an earlier run took edits of `creators` (#10099).
+    pub fn after(self, creators: BTreeSet<Id>) -> History {
+        History {
+            earlier: creators,
+            ..self
+        }
+    }
+
+    /// The refusal of an undo (or, with `redo`, a redo) that `actor` asks for when there is none.
+    fn none(&self, redo: bool, actor: Actor) -> Refused {
+        let since = !self.done.is_empty() || !self.undone.is_empty();
+        let earlier = by(actor).is_some_and(|id| self.earlier.contains(&id));
+        let (name, detail) = match redo {
+            // Undone since the start or not: what an undo would go on to is from before it.
+            false if earlier => (BEFORE_START, BEFORE_START_SAYS),
+            true if earlier && !since => (BEFORE_START, BEFORE_START_SAYS),
+            false => ("undo.nothing", "no batch to undo"),
+            true => ("undo.nothing-to-redo", "no undo to redo"),
+        };
+        Refused {
+            op: None,
+            name,
+            detail: detail.to_owned(),
         }
     }
 
@@ -934,18 +1001,11 @@ impl History {
         at: Micros,
     ) -> Result<Vec<Effect>, Refused> {
         let b = if redo {
-            self.undone.last().ok_or_else(|| Refused {
-                op: None,
-                name: "undo.nothing-to-redo",
-                detail: "no undo to redo".to_owned(),
-            })?
+            self.undone.last()
         } else {
-            self.done.back().ok_or_else(|| Refused {
-                op: None,
-                name: "undo.nothing",
-                detail: "no batch to undo".to_owned(),
-            })?
+            self.done.back()
         };
+        let b = b.ok_or_else(|| self.none(redo, actor))?;
         let (writes, _) = self.admit(b, live, world, actor, at)?;
         Ok(effects(
             &writes,
@@ -994,11 +1054,7 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let Some(b) = self.done.back() else {
-            return Err(Refused {
-                op: None,
-                name: "undo.nothing",
-                detail: "no batch to undo".to_owned(),
-            });
+            return Err(self.none(false, actor));
         };
         let (r, next) = self.reverse(b, live, world, actor, at, rule, named(false))?;
         self.done.pop_back();
@@ -1017,11 +1073,7 @@ impl History {
         rule: Rule<'_>,
     ) -> Result<Reversed, Refused> {
         let Some(u) = self.undone.last() else {
-            return Err(Refused {
-                op: None,
-                name: "undo.nothing-to-redo",
-                detail: "no undo to redo".to_owned(),
-            });
+            return Err(self.none(true, actor));
         };
         let (r, next) = self.reverse(u, live, world, actor, at, rule, named(true))?;
         self.undone.pop();
@@ -1224,7 +1276,7 @@ impl History {
             .map(|id| (id, settled(&unset, id)))
             .collect();
         let root = tree.node(tree.root()).map(|n| n.id());
-        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &w.fields);
+        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())
             .filter(|which| {
                 // A creator's weather may be set by its end alone.

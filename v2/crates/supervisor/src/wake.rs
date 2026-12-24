@@ -51,6 +51,7 @@ use std::time::{Duration, Instant};
 use directoryd::directory::store::Store;
 
 use crate::alarm::Record;
+use crate::health::Event;
 use crate::{World, world_folder};
 
 /// The shortest lead a world is woken with, µs: before any wake is measured, and the floor after.
@@ -73,6 +74,8 @@ pub const GOING_DOWN_US: i64 = 20_000_000;
 pub const WAKE_MAX_US: i64 = 30_000_000;
 /// The longest the daemon blocks before it reads the wall clock again, µs.
 pub const RECHECK_US: i64 = 1_000_000;
+/// The restart records are read this often, for worlds asleep with no line ([`Daemon::telling`]).
+pub const RECORDS_US: i64 = 60_000_000;
 /// How long a world nobody is connected to must also go unwatched before its alarm is lazy, µs (#6531): ten minutes.
 pub const QUIET_US: i64 = 600_000_000;
 /// Wakes measured that the lead is the longest of.
@@ -310,10 +313,14 @@ pub struct Daemon<S: Store> {
     /// when it said so or the origin last said `watched`, the later. In memory only.
     seen: BTreeMap<String, (bool, i64)>,
     wakes: VecDeque<i64>,
-    /// #9931: the worlds whose last start was lost ([`WAKE_MAX_US`]), each since its first lost start; and the file
-    /// that tells the machine's look of them (`v2/tools/ops/watch/look.mjs`), if any.
+    /// #9931: the worlds whose last start was lost ([`WAKE_MAX_US`]), each since its first lost start.
     lost: BTreeMap<String, i64>,
-    lost_file: Option<PathBuf>,
+    /// The worlds whose restart record says asleep and that have no line here, so nothing wakes them, each since that was
+    /// first seen; and when the records were last read ([`RECORDS_US`]).
+    alone: BTreeMap<String, i64>,
+    records_read: Option<i64>,
+    /// The worlds root, where the machine's look is told of both (`v2/tools/ops/watch/look.mjs`), if it is.
+    root: Option<PathBuf>,
     /// A file named for each archived world: its unit starts nothing then, and that is no trouble.
     fences: PathBuf,
 }
@@ -329,34 +336,77 @@ impl<S: Store> Daemon<S> {
             seen: BTreeMap::new(),
             wakes: VecDeque::new(),
             lost: BTreeMap::new(),
-            lost_file: None,
+            alone: BTreeMap::new(),
+            records_read: None,
+            root: None,
             fences: PathBuf::new(),
         }
     }
 
-    /// Tells the worlds asked for that did not come up in `file`, `{"<world>": <ms since its first lost start>}`: a new
-    /// daemon knows of none. A world with a fence in `fences` is archived, and never told.
-    pub fn telling(mut self, file: PathBuf, fences: PathBuf) -> Daemon<S> {
-        self.lost_file = Some(file);
+    /// Tells two kinds of worlds under the worlds root `root`, each file `{"<world>": <ms since when>}`: those asked for
+    /// that did not come up (`not-up.json`), and those asleep that nothing wakes (`no-alarm.json`). A new daemon knows of
+    /// none. A world with a fence in `fences` is archived, and never told.
+    pub fn telling(mut self, root: PathBuf, fences: PathBuf) -> Daemon<S> {
+        self.root = Some(root);
         self.fences = fences;
         self.tell_lost();
+        self.tell("no-alarm.json", &self.alone);
         self
     }
 
-    /// Writes the file whole, by a rename; one that fails is written at the next change.
     fn tell_lost(&self) {
-        let Some(file) = &self.lost_file else {
+        self.tell("not-up.json", &self.lost);
+    }
+
+    /// Reads the restart records, at most once in [`RECORDS_US`]: a world whose last word there is that it sleeps, with no
+    /// line in the alarm record, is started by no alarm and no act. An operator's stop ends that word
+    /// ([`crate::health::stopped`]), so this is a line that was lost, or a stop from before that was written.
+    fn find_alone(&mut self, now: i64) {
+        let Some(root) = &self.root else {
+            return;
+        };
+        if self.records_read.is_some_and(|at| now - at < RECORDS_US) {
+            return;
+        }
+        self.records_read = Some(now);
+        let Ok(files) = std::fs::read_dir(root.join("health")) else {
+            return;
+        };
+        let alone: BTreeMap<String, i64> = files
+            .filter_map(|f| {
+                let name = f.ok()?.file_name();
+                Some(name.to_str()?.strip_suffix(".log")?.to_owned())
+            })
+            .filter(|w| !self.record.alarms.contains_key(w) && !self.fences.join(w).exists())
+            .filter(|w| {
+                crate::health::read(root, w)
+                    .last()
+                    .is_some_and(|(_, e)| *e == Event::Asleep)
+            })
+            .map(|w| {
+                let since = self.alone.get(&w).copied().unwrap_or(now);
+                (w, since)
+            })
+            .collect();
+        if alone != self.alone {
+            self.alone = alone;
+            self.tell("no-alarm.json", &self.alone);
+        }
+    }
+
+    /// Writes the file whole, by a rename; one that fails is written at the next change.
+    fn tell(&self, name: &str, worlds: &BTreeMap<String, i64>) {
+        let Some(file) = self.root.as_ref().map(|r| r.join(name)) else {
             return;
         };
         // A world's name is hex digits and dashes: nothing to escape.
-        let rows: Vec<String> = self
-            .lost
+        let rows: Vec<String> = worlds
             .iter()
             .map(|(w, at)| format!("\"{w}\":{}", at / 1000))
             .collect();
         let new = file.with_extension("json.new");
         let written = std::fs::write(&new, format!("{{{}}}\n", rows.join(",")))
-            .and_then(|()| std::fs::rename(&new, file));
+            .and_then(|()| std::fs::rename(&new, &file));
         if let Err(e) = written {
             eprintln!("alarms: {}: {e}", file.display());
         }
@@ -607,6 +657,7 @@ impl<S: Store> Daemon<S> {
     /// Runs until the socket's sender is gone: fires what is due, then waits for a message or the next wake time.
     pub fn run(&mut self, rx: &Receiver<Msg>, waker: &mut dyn Waker, mut now: impl FnMut() -> i64) {
         loop {
+            self.find_alone(now());
             let t = now();
             let next = self.fire(t, waker);
             let wait = next.map_or(RECHECK_US, |n| (n - t).clamp(0, RECHECK_US));
@@ -934,13 +985,14 @@ mod tests {
     /// long as that is so: until it is up, or an operator stops it.
     #[test]
     fn a_world_asked_for_and_not_up_is_told_until_it_is_up() {
-        let file =
-            std::env::temp_dir().join(format!("supervisor-not-up-{}.json", std::process::id()));
+        let root = std::env::temp_dir().join(format!("supervisor-not-up-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("made");
+        let file = root.join("not-up.json");
         let told = || std::fs::read_to_string(&file).expect("written");
         let store = Memory::default();
-        let fences = file.with_extension("fences");
+        let fences = root.join("fences");
         std::fs::create_dir_all(&fences).expect("made");
-        let mut d = daemon(&store).telling(file.clone(), fences.clone());
+        let mut d = daemon(&store).telling(root.clone(), fences.clone());
         let mut w = Woken::default();
         assert_eq!(told(), "{}\n");
         d.record.set("a", None).expect("set");
@@ -975,8 +1027,48 @@ mod tests {
             assert_eq!(told(), want);
             std::fs::write(fences.join("c"), "").expect("fenced");
         }
-        let _ = std::fs::remove_file(&file);
-        let _ = std::fs::remove_dir_all(&fences);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #10010: a world asleep with no line in the record is told, until it is up, asleep anew or stopped; one with a line, one
+    /// stopped, one that runs and one archived are not.
+    #[test]
+    fn a_world_asleep_with_no_line_is_told() {
+        use crate::health::{record, stopped};
+        let root = std::env::temp_dir().join(format!("supervisor-no-alarm-{}", std::process::id()));
+        let fences = root.join("fences");
+        std::fs::create_dir_all(&fences).expect("made");
+        let told = || std::fs::read_to_string(root.join("no-alarm.json")).expect("written");
+        let store = Memory::default();
+        let mut d = daemon(&store).telling(root.clone(), fences.clone());
+        assert_eq!(told(), "{}\n");
+        for (world, last) in [
+            ("alone", Event::Asleep),
+            ("lined", Event::Asleep),
+            ("stopped", Event::Asleep),
+            ("up", Event::Ready),
+            ("archived", Event::Asleep),
+        ] {
+            record(&root, world, 1, last).expect("recorded");
+        }
+        d.record.set("lined", None).expect("set");
+        assert!(stopped(&root, "stopped", 2).expect("stopped"));
+        std::fs::write(fences.join("archived"), "").expect("fenced");
+        d.find_alone(1_000_000);
+        assert_eq!(told(), "{\"alone\":1000}\n");
+        // Read again after a minute, not before; since when it was first seen stays.
+        record(&root, "alone", 3, Event::Start).expect("recorded");
+        d.record.forget("lined");
+        d.find_alone(1_000_000 + RECORDS_US - 1);
+        assert_eq!(told(), "{\"alone\":1000}\n");
+        d.find_alone(1_000_000 + RECORDS_US);
+        assert_eq!(told(), "{\"lined\":61000}\n");
+        d.find_alone(1_000_000 + 2 * RECORDS_US);
+        assert_eq!(told(), "{\"lined\":61000}\n");
+        d.record.set("lined", None).expect("set");
+        d.find_alone(1_000_000 + 3 * RECORDS_US);
+        assert_eq!(told(), "{}\n");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `agents <world> <n>` at `now`.

@@ -172,6 +172,7 @@ test('Build\'s place, move and remove are the batch\'s operations 1, 2 and 4; th
   assert.equal(f.t === 'receipt' && f.names.get(1), `${'1a'.repeat(16)}.41`, 'the new thing\'s id, as the stream keys it');
   assert.match(refusalText('edit.would-bury'), /^Refused: edit\.would-bury \(a Soul stands there now/, 'build safety\'s refusal by name, in plain words');
   assert.equal(refusalText('edit.node-missing'), 'Refused: edit.node-missing');
+  assert.match(refusalText('undo.before-start'), /^The world has started again,.*What you built before stands/, '#10099: an undo of what is from before the start');
 });
 
 test('#5006 row 9: a turn is one move whose spot carries the new facing where the thing stands; build safety\'s refusal of it comes back by name', async () => {

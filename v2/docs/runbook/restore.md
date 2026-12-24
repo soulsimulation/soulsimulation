@@ -85,6 +85,13 @@ enough) and claims nothing:
    `templates/.aside/eden-2026.own`: the template of a world made from it under the release that build is pinned to.
    Nothing else gives back an older `eden-2026` or a `mars-camp`: a release makes them again from what the machine's
    catalogue holds.
+   **Which template (#9580):** the world's row in the directory's `world-list` can say two things. `template_hash`,
+   `1220` and the SHA-256 of a `<template>/template` file, finds a kept copy: the one whose file has that hash. It
+   says nothing against a template made again: each making gives a template a lineage of its own, so that file is
+   another one every time, and the right template made again never has the row's hash. There `made_release` counts,
+   the release whose commit and `worldd` to take. While a row has no `made_release`, take the release that was
+   installed at the row's `made` (seconds since 1970), and for a world made close to a release try both. One that does
+   not fit is refused (`restore-support-mismatch`) and nothing is left, so a wrong try costs only its time.
    If the template its release made does not fit either, the world's facts or header in the
    bucket are what is wrong: keep the bucket as it is and file an issue with the refusal's lines.
    A support given with `--support` is always used as given (`ops world-restore --from <folder> --from-only`).
@@ -189,6 +196,27 @@ The bars, declared before the run: serving within 10 minutes of the loss; at mos
 counted; the shipped checkpoint's state hashes equal to its root record's; a returning A refused by its epoch, all
 three ways. `cargo test -p ops` also checks that the restored state hash equals the lost writer's own at the last
 shipped version.
+
+### The drill for each template (#9580)
+
+`.github/workflows/restore-drill.yml`, once a night and by hand (`gh workflow run restore-drill.yml`), on a hosted
+runner: the same for a placed world, for each template a person can make a world from (`empty`, `pond-village`,
+`mars-camp`, `eden-2026`), a job for each. Folders stand for the store and the bucket, and no machine is touched. The
+worlds are made by releases as they were published, built from their tags: 0.196, which shipped no support, and the
+newest. A Soul walks in each world and the machine is lost:
+
+- **A:** made at the release, moved to main as a release moves a world that sleeps, started. It comes back with no template.
+- **B:** made at main, then given a kind more by a release: lost before its next start, and lost after it.
+- **C:** made at the release and never started on main, so its support is not in the bucket. The restore refuses, says
+  why and leaves nothing. It comes back with the template its release published, and after `ops support-ship`.
+
+Each time its `facts.json`, `world.json` and support are the lost ones byte for byte (for one made again from its
+template, `world.kinds` and `facts.courses` only once it has started: each start writes them), each record of its log
+is the lost one up to past the last walk and gives the same state, it starts, and the Soul walks the same way again. A
+red night means that one of these worlds would not come back today. It is told in the one issue titled
+`the nightly restore drill did not pass`, which a person closes. The steps are in
+`v2/tools/ops/restore-after-release.test.mjs`, under "The drill". It says nothing of a real bucket's speed, nor of a
+world as large and as old as the living Eden.
 
 ## The first measurement (19 Nov 2026, a laptop, the folder store)
 

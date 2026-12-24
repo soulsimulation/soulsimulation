@@ -43,7 +43,7 @@ async function openPage(browser, page, o, { dist, look }) {
   return { tab, ctx, clock, flips, errors };
 }
 const aim = (tab, v, fov) => tab.evaluate(async (v) => {
-  const P = window.__lookProof; P.pin = { eye: v.eye, at: v.at, fov: v.fov };
+  const P = window.__lookProof; P.aim({ eye: v.eye, at: v.at, fov: v.fov });
   window.__shotCamera = { eye: v.eye, at: v.at, lifted: 0, closer: 0, raised: 0 };   // the page's own pin, so what it culls and details follows the camera
   await P.step(20, 50); await P.waitFrames(4);
 }, { ...v, fov });

@@ -29,9 +29,9 @@ const WORLD = /^\/(preview\/)?w\/([a-z0-9][a-z0-9-]{0,62})(\/.*)?$/;
 // The machines list and the one check are one copy for every reader, kept beside today's launcher because nothing
 // outside v2/ may import from v2/ (K14): in a checkout it is the launcher's file, installed it is beside this one
 // (install.sh `origin`), as ops.mjs reads the launcher's overview data.
-const { MACHINES, dialOf, gatewayOf, keptRoutes, local, machinesOrProblem, readMachines, tryLock, unlock } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
+const { MACHINES, dialOf, gatewayOf, keptRoutes, local, machinesOrProblem, readMachines } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
   ? './world-machines.mjs' : '../../../tools/world-launcher/world-machines.mjs');
-export { MACHINES, dialOf, gatewayOf, machinesOrProblem, readMachines, tryLock, unlock };
+export { MACHINES, dialOf, gatewayOf, machinesOrProblem, readMachines };
 /** K3 (0.133): an allowed upload a creator's kind names (gatewayd's `GET /v2/uploads/<hash>`, immutable by hash). */
 const UPLOAD = /^\/v2\/uploads\/1220[0-9a-f]{64}$/;
 /** #6471: the creator's list of the world's uploads (GET), beside its removal of one (DELETE on UPLOAD). */

@@ -380,6 +380,49 @@ processor time from every other world for as long as it looped, so its next laun
 
 `v2/tools/ops/o1-hold.sh` runs all of this under a real systemd, as an unprivileged user on Linux.
 
+## Words that do not read (`text-corrupt`)
+
+A world keeps its words in `log.text/text`, and the list of the hidden and the erased ones in `log.text/removed`. Up to
+and including 0.197, a start that finds one of the two damaged ends, exit 1. The unit tries again for ever
+(`restart-loop`), and no try can succeed: the file stays as it is. The last line of each try in
+`journalctl -u worldd@<world>` names the file and the byte: `worldd serve: the text store: text-corrupt: text: the
+record at byte 8421 does not check`; `removed:` in the place of `text:` for the list. A later release starts such a
+world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986). Where a record's length is
+damaged so that it points past the end of the file, 0.197 says nothing: it starts without the words from there on
+(#9956), and this section does not help.
+
+As root on its machine, from a checkout of `main` in which `cargo build --release -p ops` has run:
+
+```sh
+bash v2/tools/ops/world-words.sh <world>
+```
+
+Both files only grow and each record keeps its place, so the backup's copy is an earlier beginning of the same file. The
+command stops the world, reads that copy from the bucket, puts after it what the world's own file has beyond the copy's
+end, and starts the world. It writes nothing to the bucket, and says what is lost and where the damaged file is kept. It
+reads the world's whole log on the way, so an old world takes minutes and, meanwhile, the room of its log.
+
+- **What is lost:** nothing, when the damaged byte lies within the copy. Past its end, the words from the damaged one
+  on: they were said after the last copy, which is at most 270 s old while `backup` in `health.json` says `current`.
+  What was erased or hidden stays so. The next words said take the places of the lost ones: an old event in the history
+  can show a newer sentence. Where the lost one was hidden or erased, the new one in its place is not read either, and
+  an erased one's words are deleted at the next start.
+- **A second damaged place** is named by the next start: run it again.
+- **When it says that the world could not be read from the bucket,** nothing has changed and the world stays stopped. The
+  line above names the reason: mend that and run it again. At `backup-sealed`, check first that the file
+  `SOULS_BACKUP_KEY_FILE` names is the key the backups were made with: a wrong key gives the same line, `--no-copy` then
+  gives up words that the backup has, and the world's next save replaces that copy. With the right key it is a copy that
+  does not read:
+- **When it says that the copy does not read either,** nothing has changed and the world stays stopped. For `text:` run
+  it again with `--no-copy`: the world comes back without the words from the damaged one on, and the kept file still has
+  them. For `removed:` it refuses that, and also a damaged place past the copy's end, because words that were erased or
+  hidden would be read again: keep the world stopped and file an issue with the line.
+- **When the command is cut off** (a lost connection), the world may stand stopped, and a `words-mend.…` folder with
+  people's words is left in `/var/lib/souls`. Run it again: that is safe, for the file is replaced in one step. The
+  folder that was left may hold the only file with the lost words, so it goes when the other does:
+- **Afterwards** remove the folder it names (`words-mend.…`, root's alone: people's words are in it), once the world has
+  run for a day and `backup` in its `health.json` says `current`.
+
 ## The health record
 
 A world that cannot start writes nothing, so the supervisor keeps its own, in `$WORLDS_ROOT/health/`:
@@ -420,6 +463,7 @@ make until it is reseeded, and those with no definition here. A start that refus
 | `header-missing` | no `header` file, and the log names another header than this build's: restore the folder's `header` and `header.kinds` from its backup, or reseed the world |
 | `header-mismatch` | the `header` file is not the header the log names: restore it from the backup (never hand-edit it), or reseed |
 | `world-identity-mismatch` | the `header` (or the folder) is another world's: the folder holds files of two worlds; restore it from this world's backup |
+| `text-corrupt` | 0.197 and before: the file of its words is damaged; [one command](#words-that-do-not-read-text-corrupt) brings the world back |
 
 ## The runs (O1's proof)
 

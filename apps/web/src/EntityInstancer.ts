@@ -7,7 +7,7 @@ import type { InstanceOrder } from './InstanceOrder.ts';
 import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.ts';
 
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
-type Pool = { key: string; parts: Part[]; meshes: THREE.InstancedMesh[]; capacity: number; count: number; slots: Map<string, number>; free: number[]; radius: number; dirty: boolean;
+type Pool = { key: string; /** The published kind it draws, for a look that draws the kind in its own way (rendering/look/grown-plants.ts). */ def: unknown; parts: Part[]; meshes: THREE.InstancedMesh[]; capacity: number; count: number; slots: Map<string, number>; free: number[]; radius: number; dirty: boolean;
   /** Per part, only while its material asks to be drawn back to front (InstanceOrder.ts). */ orders: (InstanceOrder | null)[] | null };
 
 const tmp = new THREE.Matrix4(), tmp2 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
@@ -30,10 +30,12 @@ export class EntityInstancer {
   private pools = new Map<string, Pool>();
   /** PERF-BAKED-SHADOWS: changes whenever an instance is placed, moved or removed (the cached sun shadow redraws). */
   revision = 0;
-  constructor() { this.group.name = 'entity-instances'; }
+  /** The kinds of the things to come, once the world is read and before any of them is made: work on a kind can begin then. */
+  coming: (() => unknown[]) | null = null;
+  constructor() { this.group.name = 'entity-instances'; this.group.userData.instancer = this; }
 
   /** Register a prototype object for a key (first time only); later calls reuse it. */
-  ensure(key: string, proto: THREE.Object3D) {
+  ensure(key: string, proto: THREE.Object3D, def: unknown = null) {
     if (this.pools.has(key)) return;
     proto.updateMatrixWorld(true);
     const inv = new THREE.Matrix4().copy(proto.matrixWorld).invert();
@@ -44,7 +46,7 @@ export class EntityInstancer {
     });
     // PERF-BATCH: the prototype's own radius; with every instance's position it bounds the pool (updateBounds)
     const box = new THREE.Box3().setFromObject(proto), radius = box.isEmpty() ? 1 : box.getBoundingSphere(new THREE.Sphere()).radius + box.getBoundingSphere(new THREE.Sphere()).center.length();
-    const pool: Pool = { key, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null };
+    const pool: Pool = { key, def, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null };
     this.pools.set(key, pool);
     this.grow(pool, 8);
   }
@@ -97,6 +99,14 @@ export class EntityInstancer {
         ((pool.orders ??= pool.parts.map(() => null))[k] ??= drawOrder.make!(pool.capacity)).update(mesh, pool.count);
       } else if (order) { order.release(mesh, pool.count); pool.orders![k] = null; }
     }
+  }
+  /** The pools as they stand: read only. A pool that grows has new meshes. */
+  placed(): Iterable<{ readonly key: string; readonly def: unknown; readonly meshes: readonly THREE.InstancedMesh[]; readonly slots: ReadonlyMap<string, number> }> { return this.pools.values(); }
+  /** Where a thing of `key` stands (its own frame, whatever part of it). False: it is not here. */
+  matrixOf(key: string, id: string, out: THREE.Matrix4): boolean {
+    const pool = this.pools.get(key), i = pool?.slots.get(id); if (!pool?.meshes.length || i === undefined) return false;
+    pool.meshes[0].getMatrixAt(at(pool, 0, i), out); out.multiply(tmp.copy(pool.parts[0].local).invert());
+    return true;
   }
   /** Draw calls this instancer adds (one per part per non-empty pool). */
   get draws() { let n = 0; for (const p of this.pools.values()) if (p.slots.size) n += p.parts.length; return n; }

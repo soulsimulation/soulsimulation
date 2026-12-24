@@ -305,7 +305,7 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   /** `seat` picks `thing` up: the hand takes it from where it stood, so the holder must be there. */
   const picksUp = (phase, seat, thing, opts = {}) => { const stood = where(thing); return step(phase, seat, ['act', 'pick_up', thing, '--wait'], { ...opts,
     check: async () => { const at = where(seat.body), d = stood && at ? Math.hypot(stood[0] - at[0], stood[1] - at[1]) : null; return [{ name: 'taken within reach', contract: true, pass: d != null && d <= 2.5, detail: d == null ? 'not in the public stream' : `the thing stood ${round(d)} m from where its taker stands (at most 2.5)` }]; } }); };
-  const table = () => { const n = viewer.node(ids.table) ?? {}; const f = n.fields ?? {}; return { cards: f[28] ?? null, phase: String(f[29] ?? '').replace(/^eden:/, '') || null, pile: f[30] ?? null, links: viewer.links(ids.table).map((l) => ({ link: l.type.replace(/^eden:/, ''), who: bySoul.get(l.end)?.name ?? l.end })) }; };
+  const table = () => { const n = viewer.node(ids.table) ?? {}; const f = n.fields ?? {}; return { cards: f[28] ?? null, pile: f[30] ?? null, links: viewer.links(ids.table).map((l) => ({ link: l.type.replace(/^eden:/, ''), who: bySoul.get(l.end)?.name ?? l.end })) }; };
   const holder = (link) => bySoul.get(viewer.links(ids.table).find((l) => l.type === `eden:${link}`)?.end) ?? null;
   const turn = async (ms = 10_000) => { for (const until = Date.now() + ms; Date.now() < until; await sleep(150)) { const s = holder('turn'); if (s) return s; } return null; };
 
@@ -391,10 +391,10 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   observed.whatson = (await lena.cli('whatson')).souls?.find((r) => r.placeId === ids.table)?.souls ?? null;
   const linked = (await lena.cli('inspect', ids.table)).linked ?? {};
   observed.inspectNamesLinks = Object.values(linked).flat().every((l) => l.name && l.name !== l.id);
-  await step('C deal', hana, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'round on', pass: t.phase === 'playing', detail: `phase ${t.phase}, turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}` }]; } });
+  await step('C deal', hana, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'round on', pass: t.links.some((l) => l.link === 'turn'), detail: `turn ${t.links.find((l) => l.link === 'turn')?.who ?? 'nobody'}` }]; } });
 
   const dealt = table();
-  observed.dealt = { phase: dealt.phase, cards: dealt.cards, players: dealt.links.filter((l) => l.link === 'player').map((l) => l.who), turn: dealt.links.find((l) => l.link === 'turn')?.who ?? null, hands: handsOf(viewer.nodes, seats) };
+  observed.dealt = { cards: dealt.cards, players: dealt.links.filter((l) => l.link === 'player').map((l) => l.who), turn: dealt.links.find((l) => l.link === 'turn')?.who ?? null, hands: handsOf(viewer.nodes, seats) };
 
   let interrupted = null;
   async function play(n) {
@@ -447,7 +447,7 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   await play(3);
   await play(4);
   const top = holder('top');
-  if (top) await step('C round ends', top, ['act', `take_the_pile:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'won', pass: t.phase === 'over' && t.links.some((l) => l.link === 'winner' && l.who === top.name), detail: `phase ${t.phase}, winner ${t.links.find((l) => l.link === 'winner')?.who ?? 'nobody'}` }]; } });
+  if (top) await step('C round ends', top, ['act', `take_the_pile:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'won', pass: !t.links.some((l) => l.link === 'turn') && t.links.some((l) => l.link === 'winner' && l.who === top.name), detail: `winner ${t.links.find((l) => l.link === 'winner')?.who ?? 'nobody'}` }]; } });
   observed.said = viewer.said().length;
   observed.afterRound = { ...table(), hands: handsOf(viewer.nodes, seats) };
 
@@ -482,7 +482,7 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   // the return: the room as the next person finds it, and whether it works for them
   const before = table();
   await step('D return', kofi, ['join', ids.table], { note: 'the next person to come: minutes later here, not a day', check: seated(kofi) });
-  await step('D return', kofi, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'a new round', pass: t.phase === 'playing' && t.pile === 0 && !t.links.some((l) => l.link === 'winner'), detail: `phase ${t.phase}, pile ${t.pile}, cards ${t.cards}` }]; } });
+  await step('D return', kofi, ['act', `deal:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const t = table(); return [{ name: 'a new round', pass: t.links.some((l) => l.link === 'turn') && t.pile === 0 && !t.links.some((l) => l.link === 'winner'), detail: `pile ${t.pile}, cards ${t.cards}` }]; } });
   await step('D return', kofi, ['leave', ids.table], { check: async (_, settle) => { await settle(1200); return [within('stood up by the table', kofi.body, ids.table, 3)]; } });
 
   onPart(null);

@@ -242,17 +242,17 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       return last ? { request, accepted: true, last_refused: last } : { request, accepted: true };
     },
     // directoryd's `placed` (worlds/list/placement.rs): a status of this name and lineage that is ready is placed; one
-    // not ready and written in the last ten minutes, or one that cannot be read, is not known yet; else none.
+    // not ready and written in the last ten minutes is not known yet; else none. One that cannot be read may be any world's:
+    // it makes the answer not known only for a world found in no other.
     async status({ name, lineage }) {
       if (typeof name !== 'string' || !SLUG.test(name) || typeof lineage !== 'string' || !LINEAGE.test(lineage)) refuse('host-world-invalid');
       const folder = join(config.placement, 'status');
-      let unknown = null;
+      let unknown = null, unreadable = false;
       for (const file of await readdir(folder)) {
         if (!REQUEST.test(file)) continue;
-        // As `placed`: a status that cannot be read or parsed makes the answer not known at once.
         let value, st;
         try { st = await lstat(join(folder, file)); value = st.isFile() ? JSON.parse(await data(join(folder, file))) : null; } catch { /* below */ }
-        if (!value || typeof value !== 'object') return { state: 'unknown', why: 'unreadable' };
+        if (!value || typeof value !== 'object') { unreadable = true; continue; }
         if (value.name !== name || value.lineage !== lineage) continue;
         if (value.ready === true) {
           // The world's own route here (place-created-world's publishData): the paths the front's route names (#6540).
@@ -263,7 +263,7 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
         }
         if (now() < st.mtimeMs + PLACING_FOR_MS) unknown = 'placing';
       }
-      return unknown ? { state: 'unknown', why: unknown } : { state: 'none' };
+      return unknown || unreadable ? { state: 'unknown', why: unknown ?? 'unreadable' } : { state: 'none' };
     },
     async tokens({ world, tokens, souls }) {
       if (!text(tokens) || !text(souls) || (tokens === undefined && souls === undefined)) refuse('host-body-invalid');

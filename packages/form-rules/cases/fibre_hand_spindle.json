@@ -31,6 +31,20 @@
       "expect": {"verdict":"no","reason":"hand_not_empty","need":0,"detail":{"holding":1},"fix":{"step":"put"},"says":"put_down_first"}
     },
     {
+      "name": "spindle_spin_soft_with_no_amount_said",
+      "act": {"this":"s1","form":"spin_soft"},
+      "state": {"actor":"b1","nodes":{"s1":{"kind":"eden:hand_spindle","fields":{"fibre":1,"yarn":5}},"b1":{"hands":{"left":null,"right":null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict":"yes"}
+    },
+    {
+      "name": "spindle_spin_soft_with_no_amount_said_and_no_fibre",
+      "act": {"this":"s1","form":"spin_soft"},
+      "state": {"actor":"b1","nodes":{"s1":{"kind":"eden:hand_spindle","fields":{"fibre":0,"yarn":6}},"b1":{"hands":{"left":null,"right":null}}}},
+      "asker": {"sees": ["public"]},
+      "expect": {"verdict":"no","reason":"not_enough","need":1,"detail":{"node":"s1","field":"fibre","has":0,"amount":1},"fix":null,"says":"not_enough_fibre"}
+    },
+    {
       "name": "spindle_spin_soft_not_enough_fibre",
       "act": {"this":"s1","form":"spin_soft","args":{"amount":2}},
       "state": {"actor":"b1","nodes":{"s1":{"kind":"eden:hand_spindle","fields":{"fibre":1,"yarn":5}},"b1":{"hands":{"left":null,"right":null}}}},
@@ -91,7 +105,7 @@
       "act": {"this":"s1","form":"unspin","args":{"amount":1}},
       "state": {"actor":"b1","nodes":{"s1":{"kind":"eden:hand_spindle"},"b1":{"hands":{"left":null,"right":null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"yarn","found":0,"wanted":{"at_least":1}},"fix":{"form":"spin_firm","takes":["amount"]},"says":"no_winding"}
+      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"yarn","found":0,"wanted":{"at_least":1}},"fix":{"form":"spin_firm"},"says":"no_winding"}
     },
     {
       "name": "spindle_unspin_more_than_spun",

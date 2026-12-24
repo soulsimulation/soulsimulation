@@ -54,7 +54,8 @@ export type SunShadowSource = {
   enabled: () => boolean;
   /** The still things' roots (their whole subtrees cast into the cached map); asked once per shadow frame, at render. */
   statics: () => readonly THREE.Object3D[];
-  /** Changes whenever a still thing appears, goes, moves, shows or hides. */
+  /** Changes whenever a still thing appears, goes, moves, shows or hides. (Who stops one throwing its shadow, or lets it
+   *  again, counts up `userData.stillChanged` of the cached light.) */
   revision: () => number;
 };
 
@@ -100,7 +101,7 @@ export class SunShadowCache {
     const cam = this.sun.shadow.camera, t = this.sun.target.position, p = this.sun.position;
     const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z, l = Math.hypot(dx, dy, dz);
     if (!(l > 0) || !(cam.right > 0)) return null;
-    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: [dx / l, dy / l, dz / l], revision: this.source.revision() };
+    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: [dx / l, dy / l, dz / l], revision: this.source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0) };
   }
 
   /** The cached light on the sun's box centre and direction, the box widened by the margin at the same texel size. */

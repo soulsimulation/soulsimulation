@@ -50,6 +50,19 @@
         { "change": "timer", "form": "boiled", "after_us": 150000000, "event": "will_boil" }
       ]
     },
+    "switch_off": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "heating", "is": true },
+        { "need": "within_reach", "point": "button" }
+      ],
+      "steps": [{ "step": "move", "move": "press", "at": "button" }],
+      "effects": [
+        { "change": "set", "field": "heating", "to": false, "event": "switched_off" },
+        { "change": "set", "field": "heat", "rate": -50, "event": "cooling" }
+      ]
+    },
     "boiled": {
       "who": "world",
       "starts": "timer",

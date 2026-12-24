@@ -439,6 +439,28 @@ test('#7615: a how-to step may give its act\'s counts and choices; anything else
   assert.deepEqual(bad([12]), ['howtos.play.steps.3.args']);
 });
 
+test('#10154: an argument may state the value it has when the act leaves it out, of its own type', () => {
+  const kind = (path) => JSON.parse(readFileSync(root + 'content/kinds/' + path, 'utf8'));
+  const chess = kind('games/chess_table.json'), spindle = kind('fibre/hand_spindle.json');
+  for (const f of ['move_white', 'move_black']) assert.deepEqual(chess.forms[f].takes, { from: { type: 'count' }, to: { type: 'count' }, promotion: { type: 'count', default: 0 } });
+  for (const f of ['spin_soft', 'spin_firm', 'spin_hard', 'unspin']) assert.deepEqual(spindle.forms[f].takes, { amount: { type: 'count', default: 1 } });
+  assert.deepEqual(F.validateEntry(spindle), []);
+  const at = (take, starts = 'act') => {
+    const e = structuredClone(chess);
+    e.forms.move_white.takes.promotion = take;
+    e.forms.move_white.starts = starts;
+    return [...new Set(F.validateEntry(e).map((x) => x.path))].filter((p) => p.startsWith('forms.move_white.takes'));
+  };
+  const D = 'forms.move_white.takes.promotion.default';
+  assert.deepEqual(at({ type: 'count', default: 5 }), []);
+  assert.deepEqual(at({ type: 'duration', default: 0 }), []);
+  for (const v of ['0', -1, 1.5, true, null, [0], 2 ** 53]) for (const type of ['count', 'duration']) assert.deepEqual(at({ type, default: v }), [D], `${type} ${JSON.stringify(v)}`);
+  assert.deepEqual(at({ type: 'value', of: ['queen', 'rook'], default: 'queen' }), []);
+  for (const v of ['king', 0, null]) assert.deepEqual(at({ type: 'value', of: ['queen', 'rook'], default: v }), [D], `value ${JSON.stringify(v)}`);
+  for (const type of ['thing', 'slot', 'text', 'part', 'placement']) assert.deepEqual(at({ type, default: 0 }), [D], `${type}: no value to state`);
+  assert.deepEqual(at({ type: 'count', default: 0 }, 'timer'), [D], 'no Soul leaves out the argument of a timer\'s form');
+});
+
 test('#8300: a moving part turns as its looks draw it, and a point names a part it declares', () => {
   const door = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/doors/door.json', import.meta.url)), 'utf8'));
   assert.deepEqual(F.validateEntry(door), []);
@@ -476,4 +498,12 @@ test('#9006: where a load\'s crew stands sits beside its meaning: its hash keeps
   bad({carry_mm: [[0, 0, -1000001], [0, 0, 760]]}, 'crew.carry_mm', 'from -1000000 to 1000000');
   bad({carry_mm: [[0, 0, 760]]}, 'crew.carry_mm', 'two different places');
   bad({hold_mm: [[0, 0, 500], [0, 0, 500]]}, 'crew.hold_mm', 'two different places');
+});
+
+test('#10175: a kind states 1 to 16 tops, each within its bounds but for 50 mm', () => {
+  const table = tops => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/furniture/table.json', import.meta.url)), 'utf8')); e.geometry.tops = tops; return F.validateEntry(e).map(f => f.path); };
+  const row = {top_mm: 750, size_mm: [1170, 770], at_mm: [5, -5]};
+  assert.deepEqual([table([row]), table(Array(16).fill(row))], [[], []]);
+  assert.deepEqual([table([]), table(row), table(Array(17).fill(row))], [['geometry.tops'], ['geometry.tops'], ['geometry.tops']]);
+  for (const past of [{top_mm: 800}, {size_mm: [1400, 770]}, {at_mm: [0, 100]}]) assert.deepEqual(table([row, {...row, ...past}]), ['geometry.tops.1']);
 });
