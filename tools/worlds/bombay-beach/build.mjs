@@ -33,6 +33,9 @@ function cut(poly, [x0, z0, x1, z1] = INNER) {
   }
   return poly;
 }
+/** The bounds and `m` metres more: the page draws whole 64 m tiles of ground, and the far land takes its colour from the
+ *  bare ground at their edge, so what is painted here goes on past the bounds and meets the far land's own paint. */
+const wide = (m) => [BOX[0] - m, BOX[1] - m, BOX[2] + m, BOX[3] + m];
 const place = (def, name, shape, params, about) => ({ op: 'place', def, name, shape, params, ...(about ? { about } : {}) });
 const path = (def, name, line, params, about) => { const p = L.clip(line, INNER); return p.length < 2 ? [] : [place(def, name, { path: p }, params, about)]; };
 const area = (def, name, poly, params, about, box) => { const p = cut(poly, box); return p.length < 3 ? [] : [place(def, name, { area: p }, params, about)]; };
@@ -40,23 +43,23 @@ const area = (def, name, poly, params, about, box) => { const p = cut(poly, box)
 const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).reverse()];
 
 // --- the land -----------------------------------------------------------------------------------------------------------
-const flats = [...L.FLATS, ...L.SHORE.slice().reverse().map(([x, z]) => [x, z + 30])];
-const DARK = { material: 'dirt', color: '#8b8a72', edge: 10 };
 const thick = { cluster: 0.6, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
+const TONE = { dark: '#8b8a72', flat: '#cbc6bc', salt: '#e6e4de' };
+const paint = (name, poly, tone, about, edge = 0) => area('core/ground-paint@1', name, poly, { material: tone === 'dark' ? 'dirt' : 'sand', color: TONE[tone], edge }, about, wide(110));
 const land = [
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
   ...area('core/lake@1', 'salton-sea', [...L.SHORE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 3, edge: 30 },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
-    [BOX[0] - 100, BOX[1] - 100, BOX[2] + 100, BOX[3] + 100]),
-  ...area('core/ground-paint@1', 'salt-flats', flats, { material: 'sand', color: '#cbc6bc', edge: 10 },
-    { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }),
-  ...[60, 95, 150, 230].flatMap((d, i) => area('core/ground-paint@1', `shore-line-${i + 1}`, band(L.beside(L.OLD_SHORE.slice(1), -d), [9, 16, 7, 12][i]), { material: 'sand', color: '#e6e4de', edge: 4 })),
+    wide(100)),
+  ...paint('salt-flats', L.FLATS, 'flat', { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }),
+  ...paint('flats-west', L.FLATS_WEST, 'flat'), ...paint('flats-rim', L.FLATS_RIM, 'flat'),
+  ...paint('salt-crust', L.SALT_CRUST, 'salt', { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }),
+  // the old shore's dark ground carries the line of its bushes where they are too small to see; the salt lines lie below it
+  ...L.BANDS.flatMap((b, i) => paint(b[2] === 'dark' ? 'old-shore-ground' : `flats-band-${i}`, L.band(b), b[2])),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
-  // the dark ground the bushes stand on: it carries their line where they are too small to see
-  ...area('core/ground-paint@1', 'old-shore-ground', band(L.OLD_SHORE, 30), DARK),
-  ...L.WASHES.flatMap(([line, w], i) => area('core/ground-paint@1', `wash-ground-${i + 1}`, band(line, w), DARK)),
-  ...area('core/ground-paint@1', 'basin-ground', L.BASIN, DARK),
+  ...L.WASHES.flatMap(([line, w], i) => paint(`wash-ground-${i + 1}`, band(line, w), 'dark')),
+  ...paint('basin-ground', L.BASIN, 'dark'),
   ...area('core/desert-scrub@1', 'old-shore-bushes', band(L.OLD_SHORE, 40), { density: 0.03, ...thick },
     { title: 'The Old Shore', what: 'A long curve of dark bushes where the water once stood, from the town round to the green basin.', aliases: ['old shore line', 'line of bushes'], kind: 'scrub', role: 'minor', salience: 1 }),
   ...L.WASHES.flatMap(([line, w], i) => area('core/desert-scrub@1', i ? `wash-strand-${i + 1}` : 'scrub-toward-the-wash', band(line, w), { density: 0.012, ...thick },
@@ -72,10 +75,10 @@ if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('s
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel([...L.FLATS, [3200, 880], [3200, 2400], [-2700, 2400]]), m: 'beach', edge: 25, shrubs: 30 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
-  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), { pts: rel(L.OLD_SHORE), w: 30, m: 'scrub', shrubs: 60 }],
+  areas: [{ pts: rel(L.FAR_FLATS), m: 'beach', c: TONE.flat, edge: 4 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
+  strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), { pts: rel(L.OLD_SHORE), w: 30, edge: 4, m: 'scrub', c: TONE.dark, shrubs: 60 }],
   roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12 }],
-  sea: { ...far.params.sea, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1640]]) },
+  sea: { ...far.params.sea, beach: L.CRUST, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1640]]) },
 };
 
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------

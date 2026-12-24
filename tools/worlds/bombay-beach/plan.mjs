@@ -11,9 +11,9 @@ const text = (x, z, s, { size = 15, c = '#2b2a27', a = 'start', b = '', turn = 0
 const dist = (p) => Math.round(Math.hypot(p[0], p[1]) / 10) * 10;
 const o = [];
 o.push(`<rect width="${w}" height="${h}" fill="#dccdb4"/>`);
-o.push(area([...L.FLATS, [2700, 2300], [-2700, 2300]], '#efe9dc'));
+o.push(area(L.FAR_FLATS, '#efe9dc'));
 o.push(area(L.FAN, '#8a9a66', 'opacity="0.4"'), area(L.BASIN, '#6f8050'), ...L.WASHES.map(([l, w]) => line(l, '#6f8050', w * K)));
-o.push(line(L.OLD_SHORE, '#6f8050', 5, 'stroke-dasharray="9 5"'), ...[70, 120].map((d) => line(L.beside(L.OLD_SHORE.slice(1), -d), '#ffffff', 3)));
+o.push(line(L.OLD_SHORE, '#6f8050', 5, 'stroke-dasharray="9 5"'), ...L.BANDS.filter((b) => b[2] === 'salt').map((b) => area(L.band(b), '#ffffff')), area(L.SALT_CRUST, '#ffffff'));
 o.push(area([...L.SHORE, [2700, 2300], [-2900, 2300]], '#7fb8d6'));
 for (const r of [500, 1000, 1500, 2000]) o.push(`<circle cx="${X(0)}" cy="${Y(0)}" r="${r * K}" fill="none" stroke="#2b2a27" stroke-opacity=".28" stroke-dasharray="3 6"/>`, text(r * 0.9848 + 8, r * 0.1736, `${r} m`, { size: 12, c: '#6a655c' }));
 o.push(line(L.POWER, '#7a4b2b', 1.4, 'stroke-dasharray="1 6"'), line(L.RAILWAY, '#4b4744', 4), line(L.RAILWAY, '#dccdb4', 2, 'stroke-dasharray="5 5"'));

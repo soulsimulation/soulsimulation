@@ -54,9 +54,9 @@ export const CAMP_ROAD = [[-30, 25], [-130, 62], [-300, 165], [-520, 335], [-740
 // --- the bus's round -----------------------------------------------------------------------------------------------------
 /** A bus is 10 m long and turns on a middle line of 10 m radius or more. LANE: how far its line lies from the road's
  *  middle. TURN: the radius of the round at the camp and of the one at the beach. The stops stand on the door's side.
- *  The library's bus has its door on the left, so the round is driven the other way about and the bus keeps to the left
- *  of the road; for a bus with its door on the right, DOOR is all that changes. */
-export const DOOR = 'left';
+ *  The bus has its door on the right and keeps to the right of the road; for a bus with its door on the left, DOOR turns
+ *  the round about and the stops stay where they are. */
+export const DOOR = 'right';
 export const LANE = 2.5, TURN = 15, CORNER = 14;
 const unit = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -122,10 +122,31 @@ export const STOPS = [
 // --- the sea and the land above it ----------------------------------------------------------------------------------
 export const SHORE = [[-2800, 1640], [-1500, 1660], [-600, 1720], [0, 1780], [900, 1880], [1800, 2000], [2600, 2060]];
 export const SEA_LEVEL = -1.2;
+/** A line's corners cut off twice (Chaikin), so that it runs as a curve. */
+function curve(path) {
+  for (let k = 0; k < 2; k++) path = [path[0], ...path.slice(1).flatMap((b, i) => { const a = path[i]; return [0.25, 0.75].map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }), path.at(-1)];
+  return path.map(([x, z]) => [Math.round(x), Math.round(z)]);
+}
 /** The old shore: from the town's east side it swings up north of 1st Street's level and comes down again at the green
  *  basin, with dark bushes along it. The pale flats lie between it and the water. */
-export const OLD_SHORE = [[-1060, 1490], [-1040, 1200], [-900, 1000], [-650, 850], [-350, 730], [0, 640], [350, 585], [750, 610], [1100, 700], [1350, 800]];
-export const FLATS = [[-2700, 1500], [-1900, 1490], ...OLD_SHORE, [1950, 850], [2700, 870]];
+export const OLD_SHORE = curve([[-1060, 1490], [-1040, 1200], [-900, 1000], [-650, 850], [-350, 730], [0, 640], [350, 585], [750, 610], [1100, 700], [1270, 765]]);
+/** The flats below it lie in bands along its curve, [from, to] metres from its middle, dark, pale and salt-white in turn. */
+export const BANDS = [[-15, 15, 'dark'], [15, 60, 'flat'], [60, 69, 'salt'], [69, 95, 'flat'], [95, 111, 'salt'], [111, 150, 'flat'], [150, 157, 'salt']];
+const below = (d) => right(OLD_SHORE, d).map(([x, z]) => [Math.round(x), Math.round(z)]);
+export const band = ([from, to]) => [...below(from), ...below(to).reverse()];
+/** The salt crust: how far up the beach it reaches from the water. */
+export const CRUST = 22;
+const upBeach = (d) => SHORE.map(([x, z]) => [x, z - d]);
+/** The rest of the flats, down to the crust: a rim along the last band, and the wide open part in an outline of few points
+ *  (the page measures every point of the ground against every side of it). */
+const inner = right(OLD_SHORE, 230).filter((_, i, l) => i % 5 === 0 || i === l.length - 1).map(([x, z]) => [Math.round(x), Math.round(z)]);
+export const FLATS_RIM = [...below(157), ...inner.slice().reverse()];
+const meet = (() => { const [a, b] = upBeach(CRUST).slice(1, 3), x = inner[0][0]; return [x, Math.round(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]))]; })();
+export const FLATS = [...inner, [1450, 965], [1700, 965], [1930, 915], [2700, 890], ...upBeach(CRUST).slice(2).reverse(), meet];
+export const FLATS_WEST = [[-2800, 1490], below(-15)[0], below(157)[0], inner[0], meet, ...upBeach(CRUST).slice(0, 2).reverse()];
+/** All of them in one outline, for the land past the bounds. */
+export const FAR_FLATS = [[-2800, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2800, 2400]];
+export const SALT_CRUST = [...upBeach(CRUST), ...upBeach(-30).reverse()];
 export const PIER = { from: [avenueX('e') + 30, 1640], to: [avenueX('e') + 45, 1760] };
 export const BEACH = [avenueX('e') - 60, 1625];
 /** The bushy wash: dark strands side by side from the highway down, [line, width]; the first is mars-two's own line. */
