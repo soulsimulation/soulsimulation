@@ -1,0 +1,69 @@
+# Trial, never merged: four made-up Souls build the rack bay with one join each, on worlds this job starts (Souls 0.198 and main), with the client that is to be published next.
+name: trial-rack-join
+on: { push: { branches: [trial/n1-rack-stays] } }
+permissions: { contents: read }
+jobs:
+  build-by-join:
+    name: engine ${{ matrix.engine }}
+    runs-on: ubuntu-24.04
+    strategy: { fail-fast: false, matrix: { engine: [9dacf0f4d6d1089f28a3353cbaa8642e0d33f4ac] } }
+    timeout-minutes: 105
+    env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_MAIN: cfe9f14305ee2d3aa7dc757356b13d666145faf2 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.engine }}' }
+      - run: git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/scripts/rack-join && git log -1 --format='engine %H'
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: The page and the engine, built side by side
+        timeout-minutes: 45
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          (cd v2 && rustup target add wasm32-unknown-unknown)
+          (
+            timeout 840 pnpm assets:pull --quiet --set web,runtime && pnpm --filter web build && pnpm build:viewer &&
+            pnpm --filter @souls/web exec playwright install --with-deps chromium
+          ) > "$RUNNER_TEMP/page" 2>&1 & page=$!
+          cd v2
+          cargo build --release --locked -q -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -q -p assets --bin assets-check
+          cargo build --release --locked -q -p directoryd --bin register-world
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked --root target/tools --quiet
+          cargo build -q -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          cd ..
+          wait $page || { tail -40 "$RUNNER_TEMP/page"; exit 1; }
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
+      - name: The two clients, each built as a release is
+        run: |
+          git clone -q https://github.com/soulsimulation/soul.git "$RUNNER_TEMP/soul"
+          cd "$RUNNER_TEMP/soul"
+          git checkout -q "$SOUL_MAIN"; npm install --no-audit --no-fund --silent; node tools/kit.mjs fetch
+          node tools/release.mjs build --version 0.6.91 --commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/client-1"
+          git log -1 --format='client %H %s'; ls "$RUNNER_TEMP/client-1"
+          echo "SOUL_CLIENT_RELEASE=$RUNNER_TEMP/client-1/release.json" >> "$GITHUB_ENV"
+      - name: Is each Soul told that the whole is done? Each stays 45 s after it was told, so nobody hears it by another one leaving
+        timeout-minutes: 55
+        run: |
+          red=0; C="$RUNNER_TEMP/client-1/client/soul.mjs"
+          walk() { node .github/scripts/rack-join/walk.mjs "$1" "$C" "$2" "$3" 0.6.91 || red=1; }
+          export STAY=45
+          walk stay-together 7400 0,2,4,6
+          walk stay-apart 8200 0,25,50,75
+          exit $red
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'rack-join-${{ matrix.engine }}', path: .local/rack-join/out, include-hidden-files: true, if-no-files-found: ignore, retention-days: 3 }
