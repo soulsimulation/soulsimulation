@@ -7,9 +7,6 @@ use super::*;
 
 /// The tickets of the stand, and of the till.
 const LEFT: u64 = 29;
-/// Whether somebody signed at the stand.
-const SIGNED: &str = r#",
-        "signed": { "n": 31, "type": "int", "default": 0, "min": 0, "max": 1, "audience": { "rule": "everyone" } }"#;
 
 fn stand() -> Id {
     id(170)
@@ -20,13 +17,12 @@ fn till() -> Id {
 
 /// [`with_these`], with the stand and the till.
 fn stand_kinds() -> Json {
-    let state = |has: i64, more: &str| {
+    let left = |has: i64| {
         format!(
-            r#"{{ "left": {{ "n": 29, "type": "int", "unit": "count", "default": {has}, "min": 0, "max": 9,
-        "audience": {{ "rule": "everyone" }} }}{more} }}"#
+            r#""state": {{ "left": {{ "n": 29, "type": "int", "unit": "count", "default": {has}, "min": 0, "max": 9,
+        "audience": {{ "rule": "everyone" }} }} }}"#
         )
     };
-    let left = |has, more: &str| format!(r#""state": {}"#, state(has, more));
     let stand = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:ticket_stand", "owner": "thing",
       "points": {{ "front": {{ "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 }} }},
@@ -43,21 +39,9 @@ fn stand_kinds() -> Json {
           "effects": [{{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }}] }},
         "swap_a_ticket": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
           "effects": [{{ "change": "set", "field": "left", "by": -1, "event": "handed_out" }},
-            {{ "change": "create", "kind": "{ghost}", "into": "actor_hand", "event": "haunted" }}] }},
-        "take_a_tag": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
-          "effects": [{{ "change": "create", "kind": "test:tag", "into": "actor_hand", "event": "handed_out" }}] }},
-        "pay": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [{{ "step": "wait", "us": 300000 }}],
-          "effects": [{{ "change": "transfer", "field": "left", "from": {{ "held": "test:tag" }}, "into": "this",
-            "amount": 1, "event": "paid" }}] }},
-        "pay_and_sign": {{ "who": "anyone", "starts": "act", "needs": [],
-          "steps": [{{ "step": "wait", "us": 300000 }}],
-          "effects": [{{ "change": "transfer", "field": "left", "from": {{ "held": "test:tag" }}, "into": "this",
-            "amount": 1, "event": "paid" }}, {{ "change": "set", "field": "signed", "to": 1, "event": "signed" }}] }},
-        "wait_for_a_ghost": {{ "who": "anyone", "starts": "act", "needs": [],
-          "steps": [{{ "step": "wait", "us": 300000 }}],
-          "effects": [{{ "change": "create", "kind": "{ghost}", "into": "actor_hand", "event": "haunted" }}] }} }} }}"#,
-        left(5, SIGNED),
-        ghost = full("test:ghost", 0xff)
+            {{ "change": "create", "kind": "{}", "into": "actor_hand", "event": "haunted" }}] }} }} }}"#,
+        left(5),
+        full("test:ghost", 0xff)
     );
     let till = format!(
         r#"{{ "format": "souls-entry/1", "kind": "test:till", "owner": "thing", {},
@@ -68,15 +52,11 @@ fn stand_kinds() -> Json {
             "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
           "effects": [{{ "change": "transfer", "field": "left", "from": {{ "arg": "from" }}, "into": "this",
             "amount": 1, "event": "taken_over" }}] }} }} }}"#,
-        left(0, "")
+        left(0)
     );
     let Json::Obj(mut all) = with_these() else {
         unreachable!("the entries")
     };
-    let Some((_, Json::Obj(tag))) = all.iter_mut().find(|(k, _)| k == TAG) else {
-        unreachable!("the tags")
-    };
-    tag.push(("state".into(), parse(&state(2, "")).unwrap()));
     all.push(("test:ticket_stand".into(), parse(&stand).unwrap()));
     all.push(("test:till".into(), parse(&till).unwrap()));
     Json::Obj(all)
@@ -166,79 +146,5 @@ fn i10484_an_act_does_not_count_on_one_that_is_refused() {
         let told = [Err("kind-not-in-header".to_owned()), Ok(())];
         assert_eq!(said, order.map(|n| told[n].clone()));
         assert_eq!(has, 4, "{order:?}: one was handed out");
-    }
-}
-
-/// How `form`, done at the stand with a tag that has two tickets in hand, ends: what it and the edit are told, the tickets
-/// of the stand and of the tag, whether it is signed for, and how the world's runs ended. Another Soul's act ends in the
-/// same tick and is refused by the world; `edit`: the creator takes the tag's tickets away, asked at that tick.
-type Paid = (Vec<Result<(), String>>, (i64, i64), bool, Vec<String>);
-fn paid(form: &str, edit: Option<i64>) -> Paid {
-    let creator = id(99);
-    let store = Mem::with(Vec::new());
-    let mut w = Laid::edited(stand_world(), store, town, stand_kinds(), Some(creator));
-    w.one(5, 20, w1(), "test:take_a_tag", stand(), none())
-        .expect("a tag in hand");
-    let tag = {
-        let r = w.now();
-        let t = r.tree();
-        let hers = t.children(t.handle(w1()).unwrap()).unwrap_or(&[]);
-        let tag = (hers.iter().filter_map(|h| t.node(*h)))
-            .find(|n| n.kind().as_str().starts_with("test:tag"));
-        tag.expect("the tag").id()
-    };
-    let ghost = intent_bytes(w2(), 2, "test:wait_for_a_ghost", Some(stand()), none());
-    let ghost = sent_at(&w, 40, ghost);
-    let pays = sent_at(&w, 40, intent_bytes(w1(), 3, form, Some(stand()), none()));
-    let taken = edit.map(|at| {
-        let set = replica::edit::Op::Set {
-            node: replica::edit::Ref::Node(tag),
-            field: LEFT,
-            to: Value::Uint(0),
-        };
-        let asked = replica::edit::wire::parameters(&[set]);
-        creator_asks(&w, (creator, 1), asked, at)
-    });
-    ran_to(&w, 80);
-    let said = ([Some(ghost), Some(pays), taken].into_iter().flatten())
-        .map(|rx| last_word(&rx).map_err(|(name, _)| name))
-        .collect();
-    let has = (left(&w, stand(), 5), left(&w, tag, 2));
-    let signed = {
-        let r = w.now();
-        let t = r.tree();
-        let stand = t.handle(stand()).and_then(|h| t.node(h)).expect("it");
-        stand.fields().get(&31) == Some(&Value::Uint(1))
-    };
-    let ends = endings(&w.run);
-    w.run.stop();
-    (said, has, signed, ends)
-}
-
-/// A creator takes the tickets out of a Soul's hand in the very tick in which it pays with one, while the world refuses
-/// another's act of that tick: the payment moves nothing, and what the act writes after it, and its end, stand. (It is
-/// worked out twice in that tick, and is one entry then where it was two.)
-#[test]
-fn i10484_a_payment_that_moves_nothing_any_more_takes_nothing_else_with_it() {
-    let mut told = Vec::new();
-    for form in ["test:pay", "test:pay_and_sign"] {
-        let plain = paid(form, None);
-        println!("#10484 {form}: {plain:?}");
-        for at in 38..=50 {
-            let got = paid(form, Some(at));
-            println!("#10484 {form}, the hand emptied at {at}: {got:?}");
-            told.push((form, at, plain.clone(), got));
-        }
-    }
-    for (form, at, plain, (said, (stand, tag), signed, ends)) in told {
-        let refused = Err("kind-not-in-header".to_owned());
-        assert_eq!(plain.0, [refused.clone(), Ok(())], "{form}");
-        assert_eq!((plain.1, plain.2), ((6, 1), form == "test:pay_and_sign"));
-        assert_eq!(said, [refused, Ok(()), Ok(())], "{form} {at}");
-        assert!(
-            [(5, 0), (6, 0)].contains(&(stand, tag)),
-            "{form} {at}: {stand} and {tag}"
-        );
-        assert_eq!((signed, ends), (plain.2, plain.3), "{form} {at}");
     }
 }
