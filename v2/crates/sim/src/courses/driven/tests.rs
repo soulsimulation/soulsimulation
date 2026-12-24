@@ -362,3 +362,99 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
 fn braked_at(c: &Course, t: Micros, by: Micros, m: &Moving) -> Course {
     c.clocked(t, 0, m.within(t, by)).unwrap()
 }
+
+/// TRIAL, never merged: what a search costs in a town of 100 houses of 16 m with streets of 6 m, a field about it, and one
+/// closed yard, cut in squares of 16 m as the walkers' open ground is.
+#[test]
+#[ignore = "a measure"]
+#[allow(clippy::disallowed_methods)]
+fn what_a_search_costs_in_a_town() {
+    use crate::ground::{HUMAN_RADIUS, Turn, cut_floor, scene};
+    let mut solids = Vec::new();
+    for i in 0..10 {
+        for j in 0..10 {
+            let (x, z) = ((11 + 22 * i) * M, (11 + 22 * j) * M);
+            if (i, j) == (5, 5) {
+                solids.push(solid(x, z - 7_900_000, 8 * M, 100_000));
+                solids.push(solid(x, z + 7_900_000, 8 * M, 100_000));
+                solids.push(solid(x - 7_900_000, z, 100_000, 8 * M));
+                solids.push(solid(x + 7_900_000, z, 100_000, 8 * M));
+            } else {
+                solids.push(solid(x, z, 8 * M, 8 * M));
+            }
+        }
+    }
+    let mut pieces = Vec::new();
+    let side = 16 * M;
+    let begun = std::time::Instant::now();
+    for a in -3..45_i64 {
+        for b in -3..45_i64 {
+            let [x0, z0, x1, z1] = [a * side, b * side, (a + 1) * side, (b + 1) * side];
+            let near = solids.iter().filter(|s| {
+                let on = |k: usize, lo: i64, hi: i64| {
+                    let all = s.ring.iter().map(|p| p[k]);
+                    all.clone().min().unwrap() <= hi + M && all.max().unwrap() >= lo - M
+                };
+                on(0, x0, x1) && on(1, z0, z1)
+            });
+            let s = scene::Scene {
+                surfaces: vec![scene::Surface {
+                    y: 0,
+                    ring: vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+                }],
+                solids: near.cloned().collect(),
+                ..Default::default()
+            };
+            pieces.extend(cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap().pieces);
+        }
+    }
+    println!("COST the town is cut in {} ms, {} pieces", begun.elapsed().as_millis(), pieces.len());
+    let ground = Ground {
+        surface: Surface::new(Id::new(Scope([1; 16]), 1).unwrap(), pieces),
+        tops: None,
+        own: Vec::new(),
+        near: Vec::new(),
+        about: Vec::new(),
+        from: None,
+    };
+    let street = |i: i64, j: i64| at(22 * i, 22 * j, 0);
+    let to = |i: i64, j: i64| [22 * i * M, 22 * j * M];
+    let yard = [121 * M, 121 * M];
+    let within = Pose { at: yard, yaw: 0 };
+    for (make, name) in [(bicycle(), "bicycle"), (car(), "car")] {
+        for (what, from, to) in [
+            ("one street on", street(1, 1), to(1, 3)),
+            ("across the town, 240 m", street(1, 1), to(9, 8)),
+            ("across the field, 500 m", street(0, 0), [-30 * M, 500 * M]),
+            ("into a closed yard", street(1, 1), yard),
+            ("into a house", street(1, 1), [77 * M, 99 * M]),
+            ("out of a closed yard", within, to(1, 1)),
+        ] {
+            let begun = std::time::Instant::now();
+            let mut s = Seek::new(ground.clone(), make.clone(), from, to);
+            let (mut n, mut most) = (0, 0);
+            let found = loop {
+                let one = std::time::Instant::now();
+                let f = s.go(32);
+                most = most.max(one.elapsed().as_micros());
+                n += 1;
+                if let Some(f) = f {
+                    break f;
+                }
+            };
+            let all = begun.elapsed().as_micros();
+            let let_go = std::time::Instant::now();
+            drop(s);
+            let said = match found {
+                Found::Way(w) => format!("a way of {} poses", w.len()),
+                Found::None(p) => format!("none, nearest {p:?}"),
+            };
+            println!(
+                "COST {name} {what}: {:.1} ms in {n} slices, the longest {:.1} ms, let go in {:.1} ms: {said}",
+                all as f64 / 1e3,
+                most as f64 / 1e3,
+                let_go.elapsed().as_micros() as f64 / 1e3
+            );
+        }
+    }
+}

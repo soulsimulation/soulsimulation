@@ -293,9 +293,31 @@ fn world(driven: &[Thing]) -> String {
                     a.push(on_ground(d.name, d.kind, d.at, d.solid));
                 }
                 a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, ""));
-                for (id, at, half) in BOXES {
+                let mut all: Vec<(String, [i64; 2], [i64; 2])> =
+                    BOXES.map(|(id, at, half)| (id.to_owned(), at, half)).to_vec();
+                if std::env::var_os("TOWN").is_some() {
+                    for i in 0..10 {
+                        for j in 0..10 {
+                            let at = [71_000 + 22_000 * i, -11_000 - 22_000 * j];
+                            if (i, j) == (5, 5) {
+                                for (k, off, half) in [
+                                    (0, [0, 7_900], [8_000, 100]),
+                                    (1, [0, -7_900], [8_000, 100]),
+                                    (2, [7_900, 0], [100, 8_000]),
+                                    (3, [-7_900, 0], [100, 8_000]),
+                                ] {
+                                    let at = [at[0] + off[0], at[1] + off[1]];
+                                    all.push((format!("yard-{k}"), at, half));
+                                }
+                            } else {
+                                all.push((format!("house-{i}-{j}"), at, [8_000, 8_000]));
+                            }
+                        }
+                    }
+                }
+                for (id, at, half) in all {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
-                    a.push(on_ground(id, "testworld-box", at, &solid));
+                    a.push(on_ground(&id, "testworld-box", at, &solid));
                 }
             }
             _ => {}
@@ -1194,4 +1216,53 @@ fn a_sofa_on_castors_goes_by_the_same_rule() {
     assert!(beside(last_at(&rows), end.at, 1_800), "off beside it");
     drop(served);
     place.end();
+}
+
+/// TRIAL, never merged: the world's steps while one Soul asks for a place nothing comes to, again and again, against the
+/// same world where nobody asks.
+#[test]
+#[ignore = "a measure: TOWN=1, a release worldd"]
+fn what_a_step_costs_while_one_soul_asks_again_and_again() {
+    let health = |dir: &Path| std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+    let ticks = |t: &str| {
+        let at = t.find("\"ticks\":").map_or(0, |k| k);
+        t[at..].chars().take(110).collect::<String>()
+    };
+    let phases = |t: &str| {
+        let at = t.find("\"phases\":").map_or(0, |k| k);
+        t[at..].chars().take(900).collect::<String>()
+    };
+    for thing in [BICYCLE, CAR] {
+        for asks in [false, true] {
+            let place = Place::with(&format!("cost-{}-{asks}", thing.name), &[thing]);
+            let served = serve(&place.dir);
+            let (mut a, _) = place.join(1);
+            a.form("ride", place.thing);
+            std::thread::sleep(Duration::from_secs(5));
+            println!("COST {} asks {asks}: before {}", thing.name, ticks(&health(&place.dir)));
+            let from = Instant::now();
+            let (mut n, mut longest) = (0, Duration::ZERO);
+            while from.elapsed() < Duration::from_secs(60) {
+                if asks {
+                    let one = Instant::now();
+                    let said = a.act("carrier:steer", Some(place.thing), there([181_000, -121_000]));
+                    assert!(said.is_err(), "nothing comes there");
+                    longest = longest.max(one.elapsed());
+                    n += 1;
+                } else {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            std::thread::sleep(Duration::from_secs(4));
+            let h = health(&place.dir);
+            println!(
+                "COST {} asks {asks}: {n} asks, the longest answer {longest:?}; after {}",
+                thing.name,
+                ticks(&h)
+            );
+            println!("COST {} asks {asks}: {}", thing.name, phases(&h));
+            drop(served);
+            place.end();
+        }
+    }
 }
