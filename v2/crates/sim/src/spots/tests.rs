@@ -555,6 +555,55 @@ fn a_walk_round_is_kept_to_ground_and_to_the_body_that_keeps_the_point() {
     );
 }
 
+/// #10188: open ground round a desk 1.4 by 0.7 m whose middle is the target: no standard body stands within its radius
+/// of the desk.
+struct RoundADesk;
+impl ClassGround for RoundADesk {
+    fn stand(&self, _: Size, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        (p.y == 0 && (p.x.abs() >= 980_000 || p.z.abs() >= 630_000)).then_some((p, p))
+    }
+    fn passage(&self, _: Size, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Size, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b))
+    }
+}
+
+/// #10188: an asker 4.2 m from a desk with another body at rest right beside it, on the desk's side: the body alone
+/// shuts the straight way to every place by the desk. The way round it is open, so the asker is granted a place by the
+/// desk, as it is with nobody there (before, one beside its own feet). With a second body beside the first, neither
+/// alone shuts the way: it is not walked round, as in any crowd.
+#[test]
+fn a_body_beside_the_asker_keeps_no_place_by_a_desk_from_it() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x60; 16]), n).unwrap();
+    let ask = ask_6040(Vec3::new(2_259_000, 0, 3_572_000));
+    let granted = |rest: &[(i64, i64)]| {
+        let rest: Vec<_> = (100..)
+            .zip(rest)
+            .map(|(n, &(x, z))| (id(n), node(), Vec3::new(x, 0, z), Size::Standard))
+            .collect();
+        let mut spots = Spots::new();
+        spots
+            .write_sized(&mut RoundADesk, &[(ask, Size::Standard)], &rest, 0)
+            .unwrap();
+        flat(
+            spots.of(ask.who, &ask.target).unwrap().unwrap(),
+            Vec3::ZERO,
+        )
+    };
+    let alone = granted(&[]);
+    let beside = granted(&[(2_000_000, 3_000_000)]);
+    println!("{alone} µm from the desk's middle alone, {beside} with a body beside the asker");
+    assert!(alone < 1_000_000, "{alone}");
+    assert!(
+        beside < 1_000_000,
+        "as near with a body beside it: {beside}"
+    );
+    let two = granted(&[(1_700_000, 3_200_000), (2_260_000, 2_950_000)]);
+    assert!(two > 1_400_000, "two bodies are not walked round: {two}");
+}
+
 /// #6040: a walker granted a place of ring 1 before the ring stood round it, and held still on its way for [`STUCK`],
 /// lets the place go (`way-shut`, named to the runner) and is granted one it can walk to from where it stands. Held
 /// for less, or moving, it keeps its place.
