@@ -10,6 +10,8 @@ const WAYS = 32;
 function reachOf(count: number, at: (i: number) => readonly [number, number]): Float32Array {
   const far = new Float32Array(WAYS); for (let i = 0; i < count; i++) { const [a, b] = at(i); for (let k = 0; k < WAYS; k++) far[k] = Math.max(far[k], a * Math.cos(k / WAYS * Math.PI * 2) + b * Math.sin(k / WAYS * Math.PI * 2)); } return far;
 }
+/** From the middle to the outline that such reaches enclose. */
+const outline = (reach: Float32Array, way: number) => { let far = Infinity; for (let k = 0; k < WAYS; k++) { const c = Math.cos(way - k / WAYS * Math.PI * 2); if (c > 0.1) far = Math.min(far, reach[k] / c); } return Math.max(1e-6, far); };
 /** The separate bodies in one shape, each with the way it lies and its box in that frame. */
 export function bodiesOf(geometry: THREE.BufferGeometry): Part[] {
   const p = geometry.attributes.position, index = geometry.index, at = new Map<string, number>(), up: number[] = [], id = new Int32Array(p.count), root = (a: number): number => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
@@ -86,9 +88,9 @@ export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
-    // as far each way as it reached, by what stands out of the sand; a corner's move shifts its neighbours' reach, so a few times over
-    const share = new Float32Array(WAYS).fill(1), fit = (a: number, b: number) => { const u = ((Math.atan2(b, a) / Math.PI / 2 + 1) % 1) * WAYS, i = Math.floor(u) % WAYS, t = u - Math.floor(u); return share[i] * (1 - t) + share[(i + 1) % WAYS] * t; };
-    if (alone !== undefined && part.reach) for (let n = 0; n < 4; n++) { const now = reachOf(p.count, (i) => { if ((p.getY(i) - from.y) * scale.y < -0.19 * size.y) return [0, 0]; const a = (p.getX(i) - from.x) * scale.x, b = (p.getZ(i) - from.z) * scale.z, as = fit(a, b); return [a * as, b * as]; }); for (let k = 0; k < WAYS; k++) share[k] *= part.reach[k] / Math.max(1e-6, now[k]); }
+    // its outline from above laid on the one it had, by what stands out of the sand
+    const now = alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
+    const fit = (a: number, b: number) => { if (!now) return 1; const way = Math.atan2(b, a); return outline(part.reach!, way) / outline(now, way); };
     for (let i = 0; i < p.count; i++) {
       step.fromBufferAttribute(p, i).sub(from).multiply(scale); const as = fit(step.x, step.z); step.x *= as; step.z *= as; own.push(step.x / even, step.y / even, step.z / even); step.applyQuaternion(tip); n.fromBufferAttribute(q, i).divide(scale).normalize().applyQuaternion(tip);
       pos.push(part.middle.x + (step.x + mid.x) * co - (step.z + mid.z) * si, step.y + mid.y, part.middle.y + (step.x + mid.x) * si + (step.z + mid.z) * co);

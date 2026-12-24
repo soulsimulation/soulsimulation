@@ -102,7 +102,7 @@ void test('sand meets a wall that runs across the squares in a calm line, not in
 void test('a rock the world has placed singly keeps its height and its reach each way, and no two break alike', () => {
   const g = new THREE.IcosahedronGeometry(1, 1).scale(1.2, 0.8, 0.9).rotateY(0.4).translate(0.1, 0.7, 0), reach = (of: THREE.BufferGeometry, way: number) => { const p = of.attributes.position; let far = 0; for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) far = Math.max(far, p.getX(i) * Math.cos(way) + p.getZ(i) * Math.sin(way)); return far; };
   const a = restone(g, [], 4000, 3), b = restone(g, [], 4000, 4); g.computeBoundingBox();
-  for (const now of [a, b]) { assert.ok(Math.abs(now.boundingBox!.max.y - g.boundingBox!.max.y) < 0.01); for (let w = 0; w < 6.28; w += 0.2) assert.ok(Math.abs(reach(now, w) - reach(g, w)) < 0.15, `${w.toFixed(1)}: ${((reach(now, w) - reach(g, w)) * 100).toFixed(0)} cm`); }
+  for (const now of [a, b]) { assert.ok(Math.abs(now.boundingBox!.max.y - g.boundingBox!.max.y) < 0.01); for (let w = 0; w < 6.28; w += 0.2) { const more = reach(now, w) - reach(g, w); assert.ok(more < 0.04 && more > -0.25, `${w.toFixed(1)}: ${(more * 100).toFixed(0)} cm; no farther out than it was, and less only where a corner broke off`); } }
   assert.notDeepEqual(Array.from(a.attributes.position.array.slice(0, 90)), Array.from(b.attributes.position.array.slice(0, 90)));
 });
 void test('strewn rocks become stone where they lay: as many, as large, and given back as they were', () => {
