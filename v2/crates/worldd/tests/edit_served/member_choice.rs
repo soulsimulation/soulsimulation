@@ -53,8 +53,8 @@ struct Row {
     frames: Vec<Id>,
     /// The loose beams, in that order too.
     beams: Vec<Id>,
-    /// The stools in the way.
-    stools: Vec<Id>,
+    /// The pallets in the way.
+    pallets: Vec<Id>,
     socket: PathBuf,
     /// Who made the site.
     author: (Id, Actor),
@@ -64,14 +64,14 @@ struct Row {
 }
 
 /// The site with the places `filled` filled by a creator, a loose frame and beam for each other place that takes one (the
-/// beams along the row, each at its x and z in `beams`, mm, as many as that has) and a stool at each of `stools`, then
+/// beams along the row, each at its x and z in `beams`, mm, as many as that has) and a pallet at each of `pallets`, then
 /// `joins` Souls who start `off` m east of it and join its build once each.
 fn row(
     tag: &str,
     filled: &[u64],
     (joins, off): (u64, i64),
     beams: &[(i64, i64)],
-    stools: &[(i64, i64)],
+    pallets: &[(i64, i64)],
 ) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -137,8 +137,8 @@ fn row(
             _ => {}
         }
     }
-    let barred: Vec<u64> = (stools.iter())
-        .map(|(x, z)| add("eden:stool", (*x, *z, 0)))
+    let barred: Vec<u64> = (pallets.iter())
+        .map(|(x, z)| add("mars:pallet_crates", (*x, *z, 0)))
         .collect();
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
     for dx in [-12_500, 0, 12_500] {
@@ -183,7 +183,7 @@ fn row(
         build,
         frames: frames.iter().map(|k| ids[k]).collect(),
         beams: part.iter().map(|k| ids[k]).collect(),
-        stools: barred.iter().map(|k| ids[k]).collect(),
+        pallets: barred.iter().map(|k| ids[k]).collect(),
         from: world_tick(&w),
         socket,
         author,
@@ -283,23 +283,25 @@ fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
     assert_eq!(row.fills(7, Duration::from_secs(150)), row.frames[0]);
 }
 
-/// Two stools bar the ground the middle frame would be raised from, on both sides of it, and neither end's. The ends wait
-/// for the middle: with both of them up there would be no ground left for it at all. The stools gone, it goes up. Before,
+/// Two pallets, as high as a frame is carried, bar the ground the middle frame would be raised from, on both sides of it
+/// and neither end's. The build passes the middle over, and the ends wait for it. The pallets gone, it goes up. Before,
 /// the build went on with an end.
 #[test]
 fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
-    let row = row("middle", &[], (4, -9), &EAST, &[(0, 1_000), (0, -1_000)]);
+    let row = row("middle", &[], (4, -9), &EAST, &[(0, 900), (0, -900)]);
     let ends = || {
         let (copy, _) = served_copy(&row.w);
         [2, 7].map(|k| in_slot(copy.tree(), row.site, k))
     };
-    // Until the build has said that a stool is in the way, and a while on.
+    // Until the build has passed the middle over for a pallet, and a while on.
     let mut barred = None;
     loop {
         let since = world_since(&row.w, row.from);
         let said = row.said();
         assert_eq!(ends(), [None; 2], "after {since:?}; said {said:?}");
-        let names = |s: &String| row.stools.iter().any(|id| s.contains(&show(*id)));
+        let names = |s: &String| {
+            s.contains("place 1 is passed over") && row.pallets.iter().any(|id| s.contains(&show(*id)))
+        };
         if barred.is_none() && said.iter().any(names) {
             println!("barred after {since:?}: {said:?}");
             barred = Some(since);
@@ -310,7 +312,7 @@ fn i9142_the_ends_of_a_row_wait_for_the_middle_while_its_ground_is_barred() {
         assert!(since < Duration::from_secs(400), "never barred: {said:?}");
         pass(&row.w, Duration::from_secs(1));
     }
-    let gone: Vec<Op> = (row.stools.iter())
+    let gone: Vec<Op> = (row.pallets.iter())
         .map(|id| Op::Remove {
             node: Ref::Node(*id),
         })
