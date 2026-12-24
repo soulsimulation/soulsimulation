@@ -483,6 +483,10 @@ pub const ACTIVITIES_EVERY_US: Micros = 10_000_000;
 /// Parts in one public generation before the next baseline (#3825): 2 minutes of a busy world at 2 parts a second,
 /// so a new viewer fetches the baseline and at most 2 minutes of parts.
 pub const GENERATION_PARTS: u64 = 240;
+/// A world whose first cut makes this many things or more has it in a baseline, never in a part
+/// ([`PublicWriter::begins_large`]). A smaller first part costs a visitor less than a tenth of a second on a slow line,
+/// and stays as it was.
+const LARGE_FIRST_CUT: usize = 1000;
 /// Recovery-store objects of old generations deleted after each published part (#3833): a generation's few hundred
 /// objects go in about a minute of a busy world, and no part waits on more than this many deletes.
 const DELETES_PER_PART: usize = 16;
@@ -4003,6 +4007,17 @@ impl<S: ObjectStore> PublicWriter<S> {
             && self.chunks.is_empty()
             && !self.force_remainder
     }
+    /// Whether the open cut is a new world's first and holds a large world: what it is made of, from its template or
+    /// from another world's export. A part holds each thing twice, as the entry that makes it and as its row in the state,
+    /// and every visitor of the first generation reads that part (Eden: 3.1 MB on the wire, where its baseline is 1.1).
+    /// So such a cut begins the next generation, whose baseline holds it once. Only where the public has nothing yet but
+    /// the world's root: later on a generation without a hand-off would make every open page start again.
+    fn begins_large(&self) -> bool {
+        self.player.next() == 0
+            && self.made.len() >= LARGE_FIRST_CUT
+            && matches!(self.player.state(), Value::Map(state)
+                if matches!(state.get(&2), Some(Value::Array(nodes)) if nodes.len() <= 1))
+    }
     /// The sequences of `part`'s entries that put a thing into a closed container or touch one in it, as the view
     /// hub keeps them to their actor (#3915, [`Inside`]): the public is nobody's, so they are left out (#3948). Each
     /// part is followed once, in order, whether or not this generation keeps them out.
@@ -5658,15 +5673,17 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.clear_pending();
             return Ok(());
         }
-        // A ground that this cut makes too large to give whole begins the next generation, which holds the cut (#10197).
+        // A ground that this cut makes too large to give whole begins the next generation, which holds the cut (#10197);
+        // so does a new world's first cut, when it is large.
         if self.migration_cut.is_none()
             && !self.force_remainder
-            && self.grounds.borrow().grown(
-                &self.header,
-                self.rules(),
-                self.canonical.tree(),
-                self.touched.iter(),
-            )
+            && (self.begins_large()
+                || self.grounds.borrow().grown(
+                    &self.header,
+                    self.rules(),
+                    self.canonical.tree(),
+                    self.touched.iter(),
+                ))
         {
             self.fresh = true;
             return self.fresh_generation();
