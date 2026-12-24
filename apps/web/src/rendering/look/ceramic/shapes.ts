@@ -5,26 +5,29 @@
  *  none stood in its place before: so levels of detail that take turns are each read once, and then never again. What a
  *  vertex has beside it is only ever replaced by something nearer: glaze that gathered there does not run back.
  *
+ *  The long part, what is beside each vertex, is worked out in a worker (beside.worker.ts); here only its arrays are copied, a
+ *  little a frame. Without one, or for a still picture, it is worked out here.
+ *
  *  Nothing here keeps a thing alive: a holder is let go when its geometry is disposed of or its mesh leaves the scene, and a
  *  shape is known by weak references. */
 import * as THREE from 'three';
-import { beside, type Points } from './beside.ts';
+import { copied, written, type Ask, type Plain, type Points } from './beside.ts';
 import { packed, sliced, squash } from './curvature.ts';
 
 /** 0 flat, above 0 standing out, 0.5 at HALF (curvature.ts): for rims, for hollows; then rust. An asset may bring its own (a
  *  glTF `_CURVATURE`); one that has none reads 0 until it is worked out here. */
 export const CURVATURE = '_curvature';
 /** The way to the nearest place of a holder, in the shape's own axes, 1 for `beside` metres of the world; and 1 where they
- *  touch, 0 where there is none. The last stays under TOUCH: a shape without the attribute reads 1. */
+ *  touch, 0 where there is none. The last stays under TOUCH (beside.ts): a shape without the attribute reads 1. */
 export const BESIDE = '_beside';
-export const TOUCH = 0.99;
-const FULL = 32767;
 export type ShapeValues = { rims: number; hollows: number; drawn: number; beside: number };
 export type Drawn = { object: THREE.Object3D; material: THREE.Material; geometry: THREE.BufferGeometry | null };
 type Is = (material: THREE.Material, object: THREE.Object3D) => boolean;
 type Shape = { mesh: WeakRef<THREE.Mesh>; box: THREE.Box3; seen: THREE.Box3[]; bent: boolean };
 type Near = { points: Points; box: THREE.Box3 };
-type Work = { step: (ms: number) => boolean; end: () => void };
+/** `waits`: another thread has it, there is nothing to do here; `here`: the same work on this one. */
+type Work = { step: (ms: number) => boolean; end: () => void; waits?: () => boolean; here?: () => Work };
+const ownWorker = (): Worker | null => { try { return typeof Worker === 'undefined' || typeof document === 'undefined' ? null : new Worker(new URL('./beside.worker.ts', import.meta.url), { type: 'module' }); } catch { return null; } };
 
 const point = new THREE.Vector3(), one = new THREE.Matrix4();
 const inScene = (o: THREE.Object3D, scene: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === scene) return true; return false; };
@@ -45,22 +48,32 @@ export class CeramicShapes {
   private skipped = new WeakSet<THREE.BufferGeometry>();
   private readonly ours = new Set<WeakRef<THREE.BufferGeometry>>();
   private work: Work | null = null;
-  constructor(glazed: Is, holder: Is) { this.is = { glazed, holder }; }
+  private worker: Worker | null = null;
+  private asked = 0;
+  private make: () => Worker | null;
+  constructor(glazed: Is, holder: Is, make = ownWorker) { this.is = { glazed, holder }; this.make = make; }
 
-  /** Works for about `ms`; false once there is nothing left to do. */
-  read(scene: THREE.Object3D, opaque: readonly Drawn[], v: ShapeValues, ms: number): boolean {
-    const until = performance.now() + ms;
+  /** Works for about `ms`; false once there is nothing left to do. What is nearest to `eye` comes first. */
+  read(scene: THREE.Object3D, opaque: readonly Drawn[], v: ShapeValues, ms: number, eye?: THREE.Vector3): boolean {
+    const from = performance.now(), more = this.some(scene, opaque, v, ms, from + ms, eye); this.longest = Math.max(this.longest, performance.now() - from); return more;
+  }
+  private some(scene: THREE.Object3D, opaque: readonly Drawn[], v: ShapeValues, ms: number, until: number, eye?: THREE.Vector3): boolean {
+    if (ms === Infinity && this.work?.here) this.work = this.work.here();
     this.look(scene, opaque, v.beside);
     do {
-      if (!this.work && !(this.work = this.next(scene, opaque, v))) return false;
-      if (this.work.step(until - performance.now())) { this.work.end(); this.work = null; }
+      if (!this.work && !(this.work = this.next(scene, opaque, v, eye, ms === Infinity))) { this.leave(); return false; }
+      if (this.work.step(until - performance.now())) { this.work.end(); this.work = null; } else if (this.work.waits?.()) return true;
     } while (performance.now() < until);
     return true;
   }
+  /** The longest a frame spent here, in ms, and whether something is being worked out (for the probe). */
+  longest = 0;
+  get busy() { return !!this.work; }
+  private leave() { this.worker?.terminate(); this.worker = null; }
   /** Everything is to be read again (the values changed), or the look goes off. */
   forget() {
     for (const ref of this.ours) { const g = ref.deref(); if (!g) continue; g.deleteAttribute(BESIDE); if (this.shapes.get(g)?.bent) g.deleteAttribute(CURVATURE); }
-    this.ours.clear(); this.shapes = new WeakMap(); this.skipped = new WeakSet(); this.work = null;
+    this.ours.clear(); this.shapes = new WeakMap(); this.skipped = new WeakSet(); this.work = null; this.leave();
     for (const geometry of [...this.holders.keys()]) this.drop(geometry);
   }
   /** How many holders are kept (for the test and the probe). */
@@ -81,7 +94,7 @@ export class CeramicShapes {
       this.holders.set(geometry, { mesh: object as THREE.Mesh, box: worldBox(geometry, object.matrixWorld).expandByScalar(reach), gone });
     }
   }
-  private next(scene: THREE.Object3D, opaque: readonly Drawn[], v: ShapeValues): Work | null {
+  private next(scene: THREE.Object3D, opaque: readonly Drawn[], v: ShapeValues, eye: THREE.Vector3 | undefined, now: boolean): Work | null {
     for (const { object, material, geometry } of opaque) {
       if (!geometry || this.shapes.has(geometry) || this.skipped.has(geometry) || !this.asks('glazed', material, object) || !(object as THREE.Mesh).isMesh || !geometry.drawRange.count) continue;
       if (!single(object) || !geometry.attributes?.position) { this.skipped.add(geometry); continue; }
@@ -89,13 +102,16 @@ export class CeramicShapes {
       this.shapes.set(geometry, { mesh: new WeakRef(mesh), box: worldBox(geometry, at), seen: [], bent }); this.ours.add(new WeakRef(geometry));
       if (bent) return this.bend(geometry, at, v);
     }
-    if (this.holders.size) for (const ref of this.ours) {
+    if (!this.holders.size) return null;
+    let first: { geometry: THREE.BufferGeometry; mesh: THREE.Mesh; shape: Shape; fresh: Near[] } | null = null, least = Infinity;
+    for (const ref of this.ours) {
       const geometry = ref.deref(), shape = geometry && this.shapes.get(geometry), mesh = shape?.mesh.deref();
       if (!geometry || !shape) { this.ours.delete(ref); continue; }
       if (!mesh || !inScene(mesh, scene)) continue;
-      const fresh = this.near(shape, v.beside); if (fresh.length) return this.gather(geometry, place(mesh), shape, fresh, v.beside);
+      const far = eye ? shape.box.distanceToPoint(eye) : 0; if (far >= least) continue;
+      const fresh = this.near(shape, v.beside); if (fresh.length) { first = { geometry, mesh, shape, fresh }; least = far; }
     }
-    return null;
+    return first && this.gather(first.geometry, place(first.mesh), first.shape, first.fresh, v.beside, now);
   }
   /** The holders a shape touches and has not been read with: neither they nor others in their place (their boxes agree). */
   private near(shape: Shape, reach: number) {
@@ -108,22 +124,23 @@ export class CeramicShapes {
     const step = sliced(packed({ vertices: count, triangles: Math.floor(corners / 3), corner, at }, [rims, hollows], { source: (bend) => Math.min(1, Math.max(0, squash(bend, 0) - 0.14) * 4), metres: drawn }));
     return { step, end: () => { geometry.setAttribute(CURVATURE, new THREE.BufferAttribute(step.value!, 4, true)); } };
   }
-  private gather(geometry: THREE.BufferGeometry, by: THREE.Matrix4, shape: Shape, fresh: Near[], reach: number): Work {
-    const axes = new THREE.Vector3().setFromMatrixScale(by), { count } = geometry.attributes.position, step = sliced(written(points(geometry, by), fresh.map((h) => h.points), reach, new THREE.Matrix3().setFromMatrix4(by).invert().multiplyScalar(Math.min(axes.x, axes.y, axes.z) / reach), geometry.attributes[BESIDE]?.array as Int16Array | undefined));
-    shape.seen.push(...fresh.map((h) => h.box));
-    return { step, end: () => { if (geometry.attributes[BESIDE]) geometry.attributes[BESIDE].needsUpdate = true; else if (step.value!.length === 4 * count) geometry.setAttribute(BESIDE, new THREE.BufferAttribute(step.value!, 4, true)); } };
+  private gather(geometry: THREE.BufferGeometry, by: THREE.Matrix4, shape: Shape, fresh: Near[], reach: number, now: boolean): Work {
+    const axes = new THREE.Vector3().setFromMatrixScale(by), { count } = geometry.attributes.position, turn = new THREE.Matrix3().setFromMatrix4(by).invert().multiplyScalar(Math.min(axes.x, axes.y, axes.z) / reach).elements;
+    const own = points(geometry, by), others = fresh.map((h) => h.points), had = geometry.attributes[BESIDE]?.array as Int16Array | undefined; shape.seen.push(...fresh.map((h) => h.box));
+    const end = (out: Int16Array) => { const a = geometry.attributes[BESIDE]; if (a) { if (out !== a.array) a.array.set(out); a.needsUpdate = true; } else if (out.length === 4 * count) geometry.setAttribute(BESIDE, new THREE.BufferAttribute(out, 4, true)); };
+    const here = (): Work => { const step = sliced(written(own, others, reach, turn, had)); return { step, end: () => end(step.value!) }; };
+    if (now || !(this.worker ??= this.make())) return here();
+    const worker = this.worker, id = ++this.asked, copy = sliced(function* () { const all: Plain[] = []; for (const p of [own, ...others]) all.push(yield* copied(p)); return all; }());
+    let sent = false, out: Int16Array | null = null, failed: Work | null = null;
+    const fail = () => { if (this.worker === worker) { this.leave(); this.make = () => null; } failed = here(); };
+    worker.onmessage = ({ data }: MessageEvent<{ id: number; out: Int16Array | null }>) => { if (data.id !== id) return; out = data.out; if (!out) fail(); };
+    worker.onerror = fail;
+    const step = (ms: number) => {
+      if (failed) return failed.step(ms); if (sent) return !!out; if (!copy(ms)) return false;
+      const [plain, ...rest] = copy.value!, ask: Ask = { id, shape: plain, others: rest, reach, turn, into: had?.slice() }; sent = true;
+      try { worker.postMessage(ask, [...copy.value!.flatMap((p) => [p.at.buffer, p.index.buffer]), ...(ask.into ? [ask.into.buffer] : [])]); } catch { fail(); }
+      return false;
+    };
+    return { step, end: () => failed ? failed.end() : end(out!), waits: () => sent && !out && !failed, here };
   }
-}
-
-/** Into 16 bits, turned into the shape's own axes and measured by its shortest (BESIDE, glaze.ts): by a longer one a way along the shortest
- *  would not fit. Where `into` has something nearer it stays. */
-function* written(shape: Points, others: readonly Points[], reach: number, turn: THREE.Matrix3, into?: Int16Array): Generator<void, Int16Array> {
-  const found = yield* beside(shape, others, reach), out = into ?? new Int16Array(found.length), way = new THREE.Vector3();
-  yield;
-  for (let i = 0; i < found.length; i += 4) {
-    const w = Math.round(FULL * TOUCH * found[i + 3]);
-    if (w > out[i + 3]) { way.fromArray(found, i).applyMatrix3(turn).toArray(out, i); for (let k = 0; k < 3; k++) out[i + k] = Math.round(FULL * Math.min(1, Math.max(-1, way.getComponent(k)))); out[i + 3] = w; }
-    if (i % 8192 === 8188) yield;
-  }
-  return out;
 }

@@ -194,7 +194,7 @@ const MIRROR = /* glsl */`
 }
 #endif`;
 
-/** A shape that knows of no holder reads 1 as the fourth of `_beside`: more than any vertex says (TOUCH, shapes.ts). Each
+/** A shape that knows of no holder reads 1 as the fourth of `_beside`: more than any vertex says (TOUCH, beside.ts). Each
  *  vertex hands on the place it found, in the world, weighed by whether it found one. */
 const BESIDE = /* glsl */`{
 	float cHas = _beside.w > 0.0 && _beside.w < 0.995 ? 1.0 : 0.0; mat4 cTurn = modelMatrix;

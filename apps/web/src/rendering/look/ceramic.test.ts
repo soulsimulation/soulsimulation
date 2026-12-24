@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { beside } from './ceramic/beside.ts';
+import { answered, beside, type Ask } from './ceramic/beside.ts';
 import { bends, packed, sliced } from './ceramic/curvature.ts';
 import { CeramicShapes, type Drawn } from './ceramic/shapes.ts';
 import { LookNext, type LookValues } from './index.ts';
@@ -102,13 +102,13 @@ void test('a seal with a metre between its rings is as near in the middle as at 
 });
 /** A pot with a seal beside it, as the page's list of drawn things has them, and how often each geometry's points were asked for. */
 const VALUES_READ = { rims: 0.25, hollows: 1.6, drawn: 0.5, beside: 0.5 };
-const wall = () => {
+const wall = (make: () => Worker | null = () => null) => {
   const scene = new THREE.Scene(), asked = new Map<THREE.BufferGeometry, number>(), clay = new THREE.MeshStandardMaterial({ name: 'pot' }), rubber = new THREE.MeshStandardMaterial({ name: 'seal' });
   const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, x = 0) => {
     const at = geometry.attributes.position as THREE.BufferAttribute, get = at.getX.bind(at); asked.set(geometry, 0); at.getX = (i) => { if (i === 0) asked.set(geometry, asked.get(geometry)! + 1); return get(i); };
     const m = new THREE.Mesh(geometry, material); m.position.x = x; scene.add(m); return m; };
   const pot = (parts: number) => mesh(new THREE.SphereGeometry(1, parts, parts), clay), seal = (parts: number, x = 1.2) => mesh(new THREE.TorusGeometry(0.1, 0.02, parts, parts), rubber, x);
-  const shapes = new CeramicShapes((m) => m.name === 'pot', (m) => m.name === 'seal');
+  const shapes = new CeramicShapes((m) => m.name === 'pot', (m) => m.name === 'seal', make);
   const read = () => { scene.updateMatrixWorld(true); const drawn: Drawn[] = scene.children.map((o) => ({ object: o, material: (o as THREE.Mesh).material as THREE.Material, geometry: (o as THREE.Mesh).geometry })); while (shapes.read(scene, drawn, VALUES_READ, Infinity)); };
   const near = (m: THREE.Mesh) => { const a = m.geometry.attributes._beside; let most = 0; for (let i = 0; i < a.count; i++) most = Math.max(most, a.getW(i)); return most; };
   return { scene, shapes, pot, seal, read, near, asked };
@@ -149,6 +149,18 @@ void test('in a shape stretched along one axis every vertex still points at the 
     assert.ok(Math.hypot(Math.hypot(to.x - 1.4, to.y) - 0.1, to.z) < 0.03, to.toArray().join(' '));
   }
   assert.ok(met > 0 && far > 0.27, `${met} ${far}`);
+});
+void test('a worker brings the same as the page works out itself; the page waits without working, and does it itself when the worker fails', async () => {
+  const asks: Ask[] = [], made: { onmessage: ((e: unknown) => void) | null; onerror: (() => void) | null; ended: number }[] = [], make = () => { const w = { onmessage: null, onerror: null, ended: 0, postMessage: (a: Ask, move: ArrayBuffer[]) => { asks.push(structuredClone(a, { transfer: move })); }, terminate() { w.ended++; } }; made.push(w); return w as unknown as Worker; };
+  const go = (w: ReturnType<typeof wall>, ms: number) => { w.scene.updateMatrixWorld(true); const drawn: Drawn[] = w.scene.children.map((o) => ({ object: o, material: (o as THREE.Mesh).material as THREE.Material, geometry: (o as THREE.Mesh).geometry })); return () => w.shapes.read(w.scene, drawn, VALUES_READ, ms, new THREE.Vector3()); };
+  const set = (w: ReturnType<typeof wall>) => { const p = w.pot(24); p.rotation.y = 1; p.scale.set(1, 2, 1); w.seal(8); return p; }, plain = wall(), want = set(plain); plain.read();
+  for (const how of ['answers', 'breaks', 'still']) {
+    asks.length = made.length = 0; const w = wall(make), p = set(w), read = go(w, 5); let n = 0; while (!asks.length) { assert.ok(read()); assert.ok(n++ < 1e5); }
+    const t = performance.now(); for (let i = 0; i < 50; i++) assert.ok(read()); assert.ok(performance.now() - t < 50, 'waits without working'); assert.ok(w.shapes.busy && !p.geometry.hasAttribute('_beside'));
+    if (how === 'answers') made[0].onmessage!({ data: { id: asks[0].id, out: answered(asks[0]) } }); if (how === 'breaks') made[0].onerror!();
+    const on = how === 'still' ? go(w, Infinity) : read; while (on()) assert.ok(n++ < 1e5);
+    assert.deepEqual([...p.geometry.attributes._beside.array], [...want.geometry.attributes._beside.array], how); assert.equal(made.length, 1); assert.ok(made[0].ended > 0 && !w.shapes.busy);
+  }
 });
 void test('a level on its way to the graphics card stands nowhere yet, and is not read there', () => {
   const { shapes, pot, seal, read } = wall(), p = pot(12), s = seal(6); p.geometry.setDrawRange(0, 0); s.geometry.setDrawRange(0, 0);

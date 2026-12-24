@@ -7,7 +7,7 @@ import { drawCeramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
 import { CeramicShapes, type Drawn } from '../ceramic/shapes.ts';
 import { patchSources } from '../ceramic/sources.ts';
 import type { LookRecord } from '../record.ts';
-import { registerLookFrame, registerLookPatch } from '../registry.ts';
+import { registerLookFrame, registerLookPatch, lookProbe } from '../registry.ts';
 import type { LookTier } from '../tiered.ts';
 import { insidePicture, mirrorPlace } from './reflections.ts';
 import { lookMatches } from './subjects.ts';
@@ -137,12 +137,12 @@ registerLookPatch({
 
 /** How long a frame may read shapes, in ms. */
 const FILL_MS = 2;
-let maps: CeramicMaps | null = null, px = 0, shapes: CeramicShapes | null = null, readFor = '';
+let maps: CeramicMaps | null = null, px = 0, shapes: CeramicShapes | null = null, readFor = ''; const eye = new THREE.Vector3();
 registerLookFrame({
   id: 'ceramic',
-  start: () => () => { shapes?.forget(); shapes = null; readFor = ''; maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = uniforms.uCeramicInside.value = null; },
+  start: () => { const unask = lookProbe('__ceramicShapes', () => shapes && { held: shapes.held, busy: shapes.busy, longest: shapes.longest }); return () => { unask(); shapes?.forget(); shapes = null; readFor = ''; maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = uniforms.uCeramicInside.value = null; }; },
   frame(ctx) {
-    const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight } = ctx;
+    const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight, camera } = ctx;
     const own = wanted(record, tier); if (!own && !coats(record, tier)) return;
     // by day (the sun 13 degrees up and more) the sun's highlight stays as it is; at sunset (0.3) the page's pale fill light, its moon, already outshines it here
     uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0.3, 1), c.moon, c.lamp, c.moonWide);
@@ -165,6 +165,6 @@ registerLookFrame({
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicReach.value.set(c.beside, c.corner, 0, 0);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
-    shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS);
+    shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });

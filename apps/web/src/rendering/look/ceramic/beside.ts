@@ -75,3 +75,34 @@ export function* beside(shape: Points, others: readonly Points[], reach: number)
   }
   return near;
 }
+
+const FULL = 32767;
+/** Of four 16-bit numbers the last at a place that touches: a shape without the attribute reads 1. */
+const TOUCH = 0.99;
+/** `beside` in 16 bits, turned into the shape's own axes (`turn`, by columns) and measured by its shortest (BESIDE, glaze.ts): by a longer
+ *  one a way along the shortest would not fit. Where `into` has something nearer it stays. */
+export function* written(shape: Points, others: readonly Points[], reach: number, t: ArrayLike<number>, into?: Int16Array): Generator<void, Int16Array> {
+  const found = yield* beside(shape, others, reach), out = into ?? new Int16Array(found.length);
+  yield;
+  for (let i = 0; i < found.length; i += 4) {
+    const w = Math.round(FULL * TOUCH * found[i + 3]);
+    if (w > out[i + 3]) { for (let k = 0; k < 3; k++) out[i + k] = Math.round(FULL * Math.min(1, Math.max(-1, t[k] * found[i] + t[k + 3] * found[i + 1] + t[k + 6] * found[i + 2]))); out[i + 3] = w; }
+    if (i % 8192 === 8188) yield;
+  }
+  return out;
+}
+
+/** The same work for a worker (beside.worker.ts): plain arrays, copied a little at a time. */
+export type Plain = { at: Float32Array; index: Uint32Array };
+export type Ask = { id: number; shape: Plain; others: Plain[]; reach: number; turn: number[]; into?: Int16Array };
+export function* copied({ count, at, corners = 0, corner }: Points): Generator<void, Plain> {
+  const out = new Float32Array(3 * count), p = new Float64Array(3); yield;
+  const index = new Uint32Array(corner ? corners : 0); yield;
+  for (let i = 0; i < count; i++) { at(i, p); out.set(p, 3 * i); if (i % 2048 === 2047) yield; }
+  for (let i = 0; i < index.length; i++) { index[i] = corner!(i); if (i % 16384 === 16383) yield; }
+  return { at: out, index };
+}
+const points = ({ at, index }: Plain): Points => ({ count: at.length / 3, corners: index.length, corner: (i) => index[i], at: (i, out) => { out[0] = at[3 * i]; out[1] = at[3 * i + 1]; out[2] = at[3 * i + 2]; } });
+export function answered({ shape, others, reach, turn, into }: Ask): Int16Array {
+  const work = written(points(shape), others.map(points), reach, turn, into); for (;;) { const now = work.next(); if (now.done) return now.value; }
+}
