@@ -1215,6 +1215,9 @@ pub struct Config {
     /// How many edits and undos the clock has handed off to be dropped ([`Clock::let_go`]).
     #[cfg(test)]
     let_go: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many edits' build steps the clock holds after a tick's edits (#10197).
+    #[cfg(test)]
+    steps_held: Arc<std::sync::atomic::AtomicUsize>,
     /// Debug-only observation of the live map after a form's atomic effect/map commit (#7820).
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
@@ -1632,6 +1635,8 @@ impl Config {
         Config {
             #[cfg(test)]
             let_go: Arc::default(),
+            #[cfg(test)]
+            steps_held: Arc::default(),
             #[cfg(any(test, debug_assertions))]
             form_committed: None,
             #[cfg(any(test, debug_assertions))]
@@ -2099,6 +2104,8 @@ impl EditsOf {
 struct Clock {
     #[cfg(test)]
     let_go: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    steps_held: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
     replica: Replica,
@@ -4865,6 +4872,8 @@ impl Clock {
             None => None,
         };
         let verb = engine::Verb::of(intent.verb.as_str());
+        // The build's step an edit is, kept once the edit is open: one refused before leaves nothing.
+        let mut named_step = None;
         let taken = match (spotted, moved, verb, intent.kind()) {
             _ if by_kind.is_some() => match by_kind.as_ref().map(Result::as_ref) {
                 Some(Err(r)) => Err(*r),
@@ -4909,9 +4918,7 @@ impl Clock {
                     (true, Ok(edit::wire::Asked::Batch(_, step))) => {
                         match edit::wire::edit_of(&intent, id) {
                             Some(e) => {
-                                if let Some((build, name)) = step {
-                                    self.steps.insert(id, sim::edit::undo::Step { build, name });
-                                }
+                                named_step = step;
                                 Ok(Taken::Edit(e))
                             }
                             None => Err("intent.not-an-edit"),
@@ -5188,6 +5195,9 @@ impl Clock {
         self.reopening = None;
         let untold =
             matches!(&taken, Taken::Engine(a) if a.verb == engine::Verb::SetDown).then_some(due);
+        if let Some((build, name)) = named_step {
+            self.steps.insert(id, sim::edit::undo::Step { build, name });
+        }
         self.open.insert(
             id,
             Open {
@@ -5248,7 +5258,17 @@ impl Clock {
             Taken::Engine(a) => self.engine_acts.push(a),
             // #10197: who asks is looked at before the line, as for a check-only edit: a creator or a creator's helper.
             Taken::Edit(_) | Taken::Undo(_) if !matches!(actor, Actor::Creator(_)) => {
-                self.end(id, |c| c.refusal(actor, sequence, "edit.not-the-creator"));
+                // In the checker's words.
+                let detail = match &taken {
+                    Taken::Undo(_) => "only the world's creator undoes",
+                    _ => "only the world's creator edits it, or a claim's helper under that claim",
+                };
+                let r = Refused {
+                    op: None,
+                    name: "edit.not-the-creator",
+                    detail: detail.into(),
+                };
+                self.end(id, |c| c.edit_refusal(actor, sequence, &r));
             }
             // #5216: the checker's line has its own limit; past it an edit, an undo or a redo is refused by name, never
             // left to wait. Nothing of it is kept, so it is sent again as it was.
@@ -6512,8 +6532,11 @@ impl Clock {
     /// #10197).
     fn let_go(&self, kept: Vec<sim::walk::town::RebindSurfaces>, spent: Vec<Box<dyn Send>>) {
         #[cfg(test)]
-        self.let_go
-            .fetch_add(spent.len(), std::sync::atomic::Ordering::SeqCst);
+        {
+            use std::sync::atomic::Ordering::SeqCst;
+            self.let_go.fetch_add(spent.len(), SeqCst);
+            self.steps_held.store(self.steps.len(), SeqCst);
+        }
         let Some(tx) = &self.edits else {
             return;
         };
@@ -14149,6 +14172,8 @@ pub fn start<S: Storage + 'static>(
     let build = move || Clock {
         #[cfg(test)]
         let_go: Arc::clone(&cfg.let_go),
+        #[cfg(test)]
+        steps_held: Arc::clone(&cfg.steps_held),
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
         replica: world,
@@ -19248,6 +19273,7 @@ mod tests {
     struct Placing {
         world: World,
         let_go: Arc<std::sync::atomic::AtomicUsize>,
+        steps_held: Arc<std::sync::atomic::AtomicUsize>,
         creator: Id,
         root: Id,
         room: Id,
@@ -19271,10 +19297,12 @@ mod tests {
             cfg.measures = false;
             cfg.edits = Some(edit::World { creator, kinds });
             let let_go = Arc::clone(&cfg.let_go);
+            let steps_held = Arc::clone(&cfg.steps_held);
             let store = Held::new(Vec::new());
             let mut p = Placing {
                 world: start(w.replica, toggles::rules(), store, cfg).unwrap(),
                 let_go,
+                steps_held,
                 creator,
                 root,
                 room,
@@ -19369,6 +19397,17 @@ mod tests {
         }
     }
 
+    /// The words an answer carries beside its name.
+    fn told(frame: &[u8]) -> Option<Value> {
+        let Value::Map(m) = decode(frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        a.get(&8).cloned()
+    }
+
     /// What an answer is by name, `receipt` for one, and the world's version it names.
     fn named(frame: &[u8]) -> (String, u64) {
         let Value::Map(m) = decode(frame).unwrap().value else {
@@ -19449,11 +19488,24 @@ mod tests {
         p.ticks(2);
         let (name, version) = named(&answer(&placed));
         assert_eq!(name, "receipt", "the creator's is taken");
-        for rx in &sent {
-            assert_eq!(named(&answer(rx)).0, "edit.not-the-creator");
+        let refused: Vec<_> = sent.iter().map(answer).collect();
+        for frame in &refused {
+            assert_eq!(named(frame).0, "edit.not-the-creator");
+        }
+        // In the words the checker has for a creator's helper with no claim: of an edit, and of an undo.
+        let by_helper = Actor::Creator(Id::new(Scope([0xc9; 16]), 7).unwrap());
+        for (k, asked) in [p.place(2), parameters_of(&Asked::Undo)]
+            .into_iter()
+            .enumerate()
+        {
+            let sent = p.send_by(by_helper, k as u64 + 1, version, Micros::MAX, asked);
+            p.ticks(2);
+            let frame = answer(&sent);
+            assert_eq!(named(&frame).0, "edit.not-the-creator");
+            assert!(told(&frame).is_some(), "words");
+            assert_eq!(told(&frame), told(&refused[k]), "the same words");
         }
         // The creator gives a helper an area, 20 m to 40 m along the room, and the helper places a thing there.
-        let helper = Id::new(Scope([0xc9; 16]), 7).unwrap();
         let name = |n: &str| Name::new(n).unwrap();
         let int = replica::sky::int;
         let claim = Value::Array(vec![
@@ -19475,9 +19527,42 @@ mod tests {
         let (ends, version) = named(&answer(&given));
         assert_eq!(ends, "receipt", "the claim stands");
         let under = with_claim(p.place(30), Some(&name("c:a")));
-        let built = p.send_by(Actor::Creator(helper), 1, version, Micros::MAX, under);
+        let built = p.send_by(by_helper, 3, version, Micros::MAX, under);
         p.ticks(2);
         assert_eq!(named(&answer(&built)).0, "receipt", "the helper's is taken");
+        p.world.stop();
+    }
+
+    /// #10197: the step of a build an edit names is kept while the edit is open: one refused for a text that is no name,
+    /// one refused for who asks and one that is placed leave none.
+    #[test]
+    fn an_edit_that_has_ended_keeps_no_build_step() {
+        let mut p = Placing::new(5);
+        let soul = Actor::Soul(Id::new(Scope([0xdd; 16]), 1).unwrap());
+        let creator = Actor::Creator(p.creator);
+        let step = |mut asked: BTreeMap<u64, Value>| {
+            asked.insert(3, Value::Bytes(b"a shed".to_vec()));
+            asked.insert(4, Value::Bytes(b"its floor".to_vec()));
+            asked
+        };
+        let no_name = step(replica::edit::wire::parameters(&[replica::edit::Op::Set {
+            node: replica::edit::Ref::Node(p.room),
+            field: 90,
+            to: Value::Text(Name::new("no-name").unwrap()),
+        }]));
+        let ends = [
+            (creator, 1, no_name.clone(), TEXT_NOT_A_NAME),
+            (soul, 1, no_name, TEXT_NOT_A_NAME),
+            (soul, 2, step(p.place(1)), "edit.not-the-creator"),
+            (creator, 2, step(p.place(1)), "receipt"),
+        ];
+        for (actor, sequence, asked, name) in ends {
+            let sent = p.send_by(actor, sequence, 0, Micros::MAX, asked);
+            p.ticks(2);
+            assert_eq!(named(&answer(&sent)).0, name);
+            let held = p.steps_held.load(std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(held, 0, "a step is left of {name}");
+        }
         p.world.stop();
     }
 
