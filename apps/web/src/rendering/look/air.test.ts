@@ -5,7 +5,7 @@ import type { Daylight } from '../../daylight.ts';
 import { installAtmosphereChunks } from '../../atmosphere/chunks.ts';
 import { airLight, readAirLight } from './air-light.ts';
 import { AirDust } from './air-dust.ts';
-import { dustTime } from './groups/air.ts';
+import { dustTime, sunHigh } from './groups/air.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { lookPasses, lookPatches, type LookShader } from './registry.ts';
 
@@ -30,6 +30,11 @@ void test('the sun is read through both of the page\'s shadow maps, and not at a
   assert.equal(readAirLight(day(sun), k), true); assert.equal(airLight.tAirSunStill.value, sun.shadow.map!.depthTexture, 'one map holds everything');
   assert.equal(readAirLight(day(shadowed(0)), k), false); assert.equal(airLight.uAirSun.value.r, 0);
   assert.equal(readAirLight(day(new THREE.DirectionalLight(0xffffff, 3)), k), false);
+});
+
+void test('the sun is low up to 20 degrees and high from 50, wherever its light aims', () => {
+  const at = (degrees: number) => { const target = new THREE.Object3D(); target.position.set(40, 3, -7); const a = degrees * Math.PI / 180; return sunHigh({ position: new THREE.Vector3(40 + 90 * Math.cos(a), 3 + 90 * Math.sin(a), -7), target }); };
+  assert.equal(at(12), 0); assert.equal(at(19), 0); assert.ok(at(35) > 0.3 && at(35) < 0.7); assert.equal(at(51), 1); assert.equal(at(90), 1);
 });
 
 void test('distance goes into what the page fogs, and leaves glow and unfogged things alone', () => {

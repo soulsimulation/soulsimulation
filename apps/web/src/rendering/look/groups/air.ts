@@ -14,6 +14,9 @@ export const air = {
   tint: '#ffffff',
   /** Sunbeams: the share of the sun's light that 100 m of lit air send to an eye looking into the sun; 0: none. */
   beams: 0,
+  /** What is left of it with a high sun, 0 to 1 (`sunHigh`): with the sun in every pane of a roof at once the lit air is no
+   *  beam any more but a veil over all that is dark. */
+  beamsHigh: 1,
   /** What is left of that looking across the sun, 0 to 1. With the sun behind there is none. */
   aside: 0.15,
   /** How fast it falls from the one to the other: 0 evenly, towards 1 only close to the sun. */
@@ -58,6 +61,9 @@ let still: MediaQueryList | null = null;
 /** Seconds the dust has been moving; one fixed instant on a `?shot` page and for people who ask for less motion. */
 export const dustTime = (seconds: number, shot: boolean, less: boolean) => shot || less ? 100 : seconds % 3600;
 
+/** How high the sun is: 0 up to 20 degrees, 1 from 50. */
+export const sunHigh = ({ position: p, target: { position: t } }: Pick<THREE.DirectionalLight, 'position' | 'target'>) => THREE.MathUtils.smoothstep((p.y - t.y) / Math.max(p.distanceTo(t), 1e-6), 0.34, 0.77);
+
 registerLookPass({
   id: 'air', order: 100, gives: 'light',
   wants: ({ air: k }) => k.beams > 0 || k.glow > 0,
@@ -74,7 +80,7 @@ registerLookPass({
     const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
-    march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = k.sky;
+    march.uniforms.uAirBeams.value = sun ? k.beams * (1 + (k.beamsHigh - 1) * sunHigh(light.sun)) / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = k.sky;
     const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), half = map('air-half', scale), to = map('air', scale);
     fill(march, rough);
     across.uniforms.tAir.value = rough.texture; blur.uniforms.tAir.value = half.texture;
