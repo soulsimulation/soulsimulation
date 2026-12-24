@@ -460,7 +460,7 @@ impl Seek {
     }
 
     /// [`Ground::clear`], asked for whole squares at once where nothing is near and where the ground is level.
-    fn clear(&mut self, p: Pose) -> bool {
+    pub(super) fn clear(&mut self, p: Pose) -> bool {
         let at = p.at.map(|v| v.div_euclid(EASY));
         let (open, level) = match self.easy.get(&(at[0], at[1])) {
             Some(e) => *e,
@@ -490,7 +490,8 @@ impl Seek {
             && self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
         let most = (2 * make.half[0].min(make.half[1]) / SLOPE).min(EDGE) - 2;
         let b = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
-        let level = (self.ground.tops.as_ref()).is_none_or(|t| t.level_to(b, most));
+        let level = (self.ground.tops.as_ref())
+            .is_none_or(|t| t.level_to(b, most) || t.gentle(b, SLOPE.max(200_000 / EDGE)));
         (open, level)
     }
 
