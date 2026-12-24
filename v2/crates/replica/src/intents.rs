@@ -740,8 +740,8 @@ pub enum Answer {
     /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
     /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
     /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
-    /// were brought to ones that their fields take (`souls:state-value`, #9928). A reader that knows neither reads a
-    /// receipt.
+    /// were brought to ones that their fields take (`souls:state-value`, #9928); nobody can board something it put down
+    /// where it lies (`souls:no-ground`, #10384). A reader that knows none of them reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,

@@ -5502,6 +5502,12 @@ impl<'a> View<'a> {
         sealed_on(self.map, self.entry, node, at)
     }
 
+    /// Whether `node` has any dry ground for this view's body size within `within` (µm) of `at`: `false` only where nobody
+    /// could stand at any point that near ([`Map::dry_near`]).
+    pub fn dry_near(&self, node: Id, at: Vec3, within: i64) -> bool {
+        self.map.dry_near(node, at, within)
+    }
+
     /// The town's buildings, as this view reads them: borrowed, so a caller that asks the view its questions and reads
     /// the buildings beside them copies none (#8943).
     pub fn buildings(&self) -> &'a [Building] {

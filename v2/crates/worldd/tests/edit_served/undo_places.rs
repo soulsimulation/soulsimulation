@@ -478,18 +478,30 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     s.edit(&[Op::Remove { node }]);
     s.does("its removal undone", &Asked::Undo);
     s.boards("whose removal is undone", (&mut ada, a), boat);
-    // Out of reach of any ground it is refused at once, and brought back it is boarded again.
-    s.edit(&[Op::Move {
+    // Out of reach of any ground it is moved as asked, and the creator is told that nobody can board it there; whoever
+    // asks to is refused at once, and brought back it is boarded again.
+    let far = vec![Op::Move {
         node,
         at: s.spot([18, 0]),
-    }]);
+    }];
+    let told = |what: &str, got: &Got| {
+        println!("#10384 {what}: {}", got.detail);
+        assert_eq!(got.kind, 1, "{what}: {got:?}");
+        let show = replica::world_model::show(boat);
+        let says = got.detail.contains(&format!("the canoe {show} (2 places)"));
+        assert!(says && got.detail.contains("; next: "), "{what}: {got:?}");
+    };
+    told("moved far out", &socket_end(&mut s.sends(far)));
     let got = ada.act("eden:ride", boat, BTreeMap::new());
     println!("#10384 a boat far out: {} {}", got.reason, got.detail);
     assert_eq!(
         (got.kind, got.reason.as_str()),
         (2, sim::moves::NO_PLACE_TO_STAND)
     );
-    s.does("its move far out undone", &Asked::Undo);
+    let back = s.asks(&Asked::Undo);
+    assert_eq!((back.kind, back.detail.as_str()), (1, ""), "{back:?}");
+    told("moved far out again", &s.asks(&Asked::Redo));
+    s.does("its move far out undone again", &Asked::Undo);
     s.boards("brought back from far out", (&mut ada, a), boat);
     drop(served);
     let _served = s.serve();

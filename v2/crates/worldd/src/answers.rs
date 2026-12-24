@@ -2693,32 +2693,39 @@ type Checked = (
     Option<String>,
 );
 
-/// The receipt of an edit that made `entries` and `names`: with the words of `brought` when it brought state values to
-/// ones their fields take.
+/// The receipt of an edit, an undo or a redo that made `entries` and `names`: with what there is to `tell` of it beside,
+/// each a name and its words ([`Answer::ReceiptLeft`]).
 fn edit_receipt(
     (actor, sequence, intent): (Actor, u64, Id),
     entries: Vec<u64>,
     names: BTreeMap<u64, Id>,
-    brought: Option<String>,
+    tell: Vec<(&'static str, String)>,
 ) -> Answer {
-    match brought {
-        Some(words) => Answer::ReceiptLeft {
+    if tell.is_empty() {
+        return Answer::Receipt {
             actor,
             sequence,
             intent,
             entries,
             names,
-            left: vec![name(crate::state_values::BROUGHT)],
-            words,
-        },
-        None => Answer::Receipt {
-            actor,
-            sequence,
-            intent,
-            entries,
-            names,
-        },
+        };
     }
+    let (left, words): (Vec<_>, Vec<_>) = tell.into_iter().map(|(n, w)| (name(n), w)).unzip();
+    Answer::ReceiptLeft {
+        actor,
+        sequence,
+        intent,
+        entries,
+        names,
+        left,
+        words: words.join(". "),
+    }
+}
+
+/// `brought`, what became of an edit's state values ([`crate::state_values`]), as its receipt tells it.
+fn values_brought(brought: Option<String>) -> Vec<(&'static str, String)> {
+    let told = brought.map(|words| (crate::state_values::BROUGHT, words));
+    told.into_iter().collect()
 }
 
 /// Only creator records affect this projection. Empty activity and release pins are independent.
@@ -6287,7 +6294,7 @@ impl Clock {
                 &b.runner.controller,
                 tree,
                 &self.boot,
-                &moved,
+                (&moved, &edited),
             );
         }
         let judged = again.union(&edited).copied().collect();
@@ -6480,10 +6487,20 @@ impl Clock {
                     // The places of what it brought back, took away or moved, filed as an edit's are (#10360).
                     let replaced = places.as_ref().map(|p| p.things(&c.names));
                     let replaced = replaced.unwrap_or_default();
+                    let mut tell = Vec::new();
+                    if weather_stays {
+                        tell.push((WEATHER_STAYS, WEATHER_STAYS_WORDS.to_owned()));
+                    }
                     if let (Some(b), Some(places)) = (&mut self.bodies, places) {
-                        if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            self.faults += 1;
-                            eprintln!("worldd: undo places {}", e.name);
+                        match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
+                            Ok(nobody) => {
+                                let words = nobody_boards(self.replica.tree(), &nobody);
+                                tell.extend(words.map(|w| (NO_GROUND, w)));
+                            }
+                            Err(e) => {
+                                self.faults += 1;
+                                eprintln!("worldd: undo places {}", e.name);
+                            }
                         }
                         b.file_seats(self.replica.tree(), replaced.iter().copied());
                     }
@@ -6512,23 +6529,8 @@ impl Clock {
                     if weather {
                         self.weather_back(now);
                     }
-                    self.end(id, |_| match weather_stays {
-                        true => Answer::ReceiptLeft {
-                            actor,
-                            sequence,
-                            intent: id,
-                            entries,
-                            names: BTreeMap::new(),
-                            left: vec![Name::new(WEATHER_STAYS).expect("a constant name")],
-                            words: WEATHER_STAYS_WORDS.to_owned(),
-                        },
-                        false => Answer::Receipt {
-                            actor,
-                            sequence,
-                            intent: id,
-                            entries,
-                            names: BTreeMap::new(),
-                        },
+                    self.end(id, |_| {
+                        edit_receipt((actor, sequence, id), entries, BTreeMap::new(), tell)
                     });
                 }
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
@@ -6715,7 +6717,8 @@ impl Clock {
                 self.steps.remove(&id);
                 match judged {
                     Ok(brought) => self.end(id, |_| {
-                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), brought)
+                        let tell = values_brought(brought);
+                        edit_receipt((actor, sequence, id), Vec::new(), BTreeMap::new(), tell)
                     }),
                     Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
                 }
@@ -6779,10 +6782,17 @@ impl Clock {
                 Ok((c, mine, places, before, update, brought)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
+                    let mut tell = values_brought(brought);
                     if let Some(b) = &mut self.bodies {
-                        if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            self.faults += 1;
-                            eprintln!("worldd: edit places {}", e.name);
+                        match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
+                            Ok(nobody) => {
+                                let words = nobody_boards(self.replica.tree(), &nobody);
+                                tell.extend(words.map(|w| (NO_GROUND, w)));
+                            }
+                            Err(e) => {
+                                self.faults += 1;
+                                eprintln!("worldd: edit places {}", e.name);
+                            }
                         }
                         // A seat the edit made is found by a sit by kind too (#3178).
                         b.file_seats(self.replica.tree(), c.names.values().copied());
@@ -6824,7 +6834,7 @@ impl Clock {
                     );
                     self.end(id, |k| {
                         let entries = k.receipts.entries(id).to_vec();
-                        edit_receipt((actor, sequence, id), entries, c.names, brought)
+                        edit_receipt((actor, sequence, id), entries, c.names, tell)
                     });
                 }
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
