@@ -230,7 +230,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float share = 0.20 + 0.50 * wild * smoothstep( 0.05, 0.95, land.z + ( wisp - 0.5 ) * 0.7 + ( fine.x - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.25 ) + 0.26 * dune + ( wisp - 0.5 ) * 0.40 - facing * 0.10
     + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * smoothstep( 0.42, 0.78, fine.z * 0.5 + wisp * 0.5 ) * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
   share = mix( share, 0.44 + ( soft.x - 0.5 ) * 0.55 + ( fine.x - 0.5 ) * 0.35 + ( lumps.z - 0.5 ) * 0.35, tended );
-  share -= 0.60 * gather * uGroundMix.y + 0.10 * crusted * crust.w;
+  share -= 0.60 * gather * uGroundMix.y + 0.03 * crusted * crust.w;
   float gGrain = grains.w > 0.5 ? grains.w * 2.0 - 1.0 : 0.5, gSee = smoothstep( 0.010, 0.0025, gPixel ); // single grains, while they can be seen
   float gDark = clamp( uGroundMix.w * smoothstep( 0.10, 0.92, share + ( grains.w - 0.5 ) * 0.55 * gSee + ( lumps.z - 0.5 ) * 0.16 ), 0.0, 0.92 );
   gBase = mix( dust, dark, gDark );
@@ -242,7 +242,7 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   gLight *= mix( 1.0, ( 0.80 + 0.50 * grains.z ) * ( 0.72 + 0.58 * gGrain ), uGroundRelief.w * 0.9 * ( 1.0 - 0.6 * rocky ) );
   float gGrit = lumps.w > 0.5 ? lumps.w * 2.0 - 1.0 : -1.0; // grit: chips of dark stone, a few pale
   if ( gGrit >= 0.0 ) gBase = mix( gBase, mix( uGroundSand * ( 0.62 + 0.5 * fine.z ), dust, 0.18 + 0.5 * fine.w ), smoothstep( 0.0, 0.16, gGrit ) * 0.75 * min( 1.0, settled * 1.4 ) * ( 1.0 - 0.7 * gather ) );
-  gBase = mix( gBase, mix( dust, uGroundRock, 0.45 ) * ( 0.88 + 0.3 * crust.z ), crusted * crust.w * 0.35 );
+  gBase = mix( gBase, mix( dust, uGroundRock, 0.45 ) * ( 0.88 + 0.3 * crust.z ), crusted * crust.w * 0.35 * ( 1.0 - gDark ) ); // where dark sand lies it covers the flakes too: pale ones with a hard rim look like paint that peels
   if ( rocky > 0.0 ) { // stone: beds of slightly different tone; in its joints and on its flat top lies what lies round it, so none shines out of dark sand
     float tone_ = clamp( ( rock.w - 0.25 ) / 0.75, 0.0, 1.0 );
     vec3 stone = mix( groundTint( uGroundRock, gOwn, uGroundOwn.x * 0.4 ), gBase, 0.35 ) * ( 0.70 + 0.48 * tone_ ) * ( 0.90 + 0.22 * grains.z );
