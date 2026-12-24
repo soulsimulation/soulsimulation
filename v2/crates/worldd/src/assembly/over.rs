@@ -153,7 +153,15 @@ pub(super) fn held_from<T>(
     under: Under,
 ) -> Option<(Vec3, bool)> {
     const OFF: i64 = skills::route::AT_SPOT;
-    let holds = |p: Vec3| holds_from(t, carriers, (from, p, to), feed, under);
+    // Who would hold it is asked first, as if nothing were in its way: a sweep reads the ground, and costs far more.
+    let unswept = Feed {
+        clear: &|_, _, _| Ok(()),
+        ..*feed
+    };
+    let holds = |p: Vec3| {
+        let ask = |feed: &Feed<T>| holds_from(t, carriers, (from, p, to), feed, under);
+        ask(&unswept) && ask(feed)
+    };
     let along = starts_along(from.0, to, feed).map(|(p, ..)| [p.x, p.z]);
     let about = spots_about(from.0, to.0, feed.most);
     let mut held = Vec::new();

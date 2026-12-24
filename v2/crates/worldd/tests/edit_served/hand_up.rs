@@ -277,7 +277,11 @@ impl Deck {
 
     /// Souls 2.. join `crew` apart from those who carry, `n` of them.
     fn join_apart(&mut self, crew: Id, n: usize) {
-        for k in 2..2 + n {
+        self.join_apart_from(crew, 2..2 + n);
+    }
+
+    fn join_apart_from(&mut self, crew: Id, souls: std::ops::Range<usize>) {
+        for k in souls {
             let role = Value::Text(Name::new("mars:stay").unwrap());
             let got = self.hands[k].act("activity:join", crew, BTreeMap::from([(1, role)]));
             assert_eq!(got.kind, 1, "Soul {k} joins apart: {got:?}");
@@ -366,7 +370,14 @@ impl Deck {
         let up = up.collect::<std::collections::BTreeSet<_>>().len();
         let (crew, part) = self.lifted(n, name, [(0, lies[0]), (1, lies[1])], above);
         self.carry_once(crew, away);
-        self.join_apart(crew, up);
+        // One above is too few from everywhere: every place is asked for, and it takes this long.
+        self.join_apart(crew, 1);
+        let to = BTreeMap::from([(1, self.row.to_value()), (2, Value::Uint(self.number(name)))]);
+        let real = Instant::now();
+        let got = self.hands[0].act("part:put", crew, to);
+        println!("TOLD {name}, one above, after {} ms: {} {}", real.elapsed().as_millis(), got.kind, got.reason);
+        assert_eq!(got.kind, 2, "{name}: one above: {got:?}");
+        self.join_apart_from(crew, 3..2 + up);
         let place = self.told_place(crew, name);
         self.carry_once(crew, place);
         let at = self.node(crew);
