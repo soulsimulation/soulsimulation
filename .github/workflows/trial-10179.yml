@@ -1,0 +1,63 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-slope-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          python3 - <<'P'
+          f='crates/skills/src/route.rs'; s=open(f).read()
+          a="        // A step the world refuses ends a walk. Not one in which"
+          assert s.count(a)==1
+          dbg='        if std::env::var("TRACE").is_ok() { println!("T {} p {} {} {} aim {} {} step {:?} lost {} detour {:?} giving {:?} kept {:?} lying {:?}", body.counter(), p.x/1000, p.y/1000, p.z/1000, aim.x/1000, aim.z/1000, step, self.lost, self.detour.map(|d| (d.0.x/1000, d.0.z/1000, d.2)), self.giving.is_some(), kept.iter().map(|n| (n.id.counter(), n.position.x/1000, n.position.z/1000, n.end)).collect::<Vec<_>>(), self.lying.iter().map(|l| l.1).collect::<Vec<_>>()); }\n'
+          s=s.replace(a,dbg+a); open(f,'w').write(s)
+          f='crates/sim/tests/walkable_tops.rs'; s=open(f).read()
+          i=s.index("fn i10258_two_go_round_one_who_lies_between_them_on_a_slope_too()"); h,u=s[:i],s[i:]
+          u=u.replace("fn i10258_two_go_round_one_who_lies_between_them_on_a_slope_too()","fn zz_slope()",1)
+          u=u.replace("let go = |slope: i64, ends: [[i64; 2]; 2], turned: i64| {","let go = |slope: i64, ends: [[i64; 2]; 2], turned: i64, how: u8, two: bool| {",1)
+          u=u.replace("r.controller.add(common::humanoid(), lies).unwrap();","if how > 0 { r.controller.add(common::humanoid(), lies).unwrap(); }",1)
+          u=u.replace("lies_down(&mut r.controller, id(100));","if how > 1 { lies_down(&mut r.controller, id(100)); }",1)
+          u=u.replace("let body = stood(","if !two && who == id(2) { continue; } let body = stood(",1)
+          u=u.replace("let at = [id(1), id(2)].map(|w| r.controller.body(w).unwrap().pose.position);","let at = [id(1), if two { id(2) } else { id(1) }].map(|w| r.controller.body(w).unwrap().pose.position);",1)
+          k=u.index("    let mut wrong = Vec::new();")
+          u=u[:k]+"""    if std::env::var("TRACE").is_ok() { let r = go(30, [[-4000, 0], [4000, 0]], 0, 2, true); println!("T end {r:?}"); return; }
+              for ends in [[[-4000, 0], [4000, 0]], [[0, -4000], [0, 4000]]] { for two in [false, true] { for (how, turned) in [(0, 0), (1, 0), (2, 0), (2, 45), (2, 90), (2, 135)] { for slope in [0, 30, 100] {
+                  println!("S {ends:?} two {two} {} turned {turned} slope {slope}: {:?}", ["nobody there", "one stands", "one lies"][usize::from(how)], go(slope, ends, turned, how, two));
+              } } } }
+          }
+          """
+          open(f,'w').write(h+u)
+          P
+          cargo test -p sim --test walkable_tops -- zz_slope --nocapture 2>&1 | grep '^error\|^S \|-->\|panicked' | cut -c1-300
+          TRACE=1 cargo test -p sim --test walkable_tops -- zz_slope --nocapture 2>&1 | grep '^T ' | cut -c1-420
