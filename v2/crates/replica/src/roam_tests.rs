@@ -31,7 +31,7 @@ fn made_up(n: i64) -> Roam {
         speed,
         rest: [least, least + some(n, 4, 0, 10 * S)],
         bow: some(n, 5, 0, 300_000),
-        seed: mix(1, n, 0, 0),
+        seed: seed(mix(1, n, 0, 0)),
     }
     .load()
     .expect("a made-up walk loads")
@@ -331,6 +331,13 @@ fn a_walk_out_of_bounds_does_not_load() {
             "no speed",
             Walk {
                 speed: 0,
+                ..good.clone()
+            },
+        ),
+        (
+            "a seed the log cannot hold",
+            Walk {
+                seed: SEED_MOST + 1,
                 ..good.clone()
             },
         ),

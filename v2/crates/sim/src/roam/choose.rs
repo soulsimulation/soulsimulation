@@ -4,7 +4,7 @@
 //! ways bow.
 
 use replica::pose::Vec3;
-use replica::roam::{PLACES_MOST, Walk, between, envelope, mix};
+use replica::roam::{self, PLACES_MOST, Walk, between, envelope, mix};
 
 use super::{Ground, Still, Wants, dist, flat, off_line};
 
@@ -49,7 +49,7 @@ impl Choice {
     ) -> Choice {
         let crowded = stills.iter().any(|s| !clear_of(s, now, now, wants.half));
         Choice {
-            seed,
+            seed: roam::seed(seed),
             home,
             wants,
             stills,

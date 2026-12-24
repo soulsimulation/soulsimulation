@@ -130,6 +130,14 @@ fn div_round(n: i128, d: i128) -> i64 {
     q as i64
 }
 
+/// The most a walk's seed may be: the log's numbers are signed ones of 64 bits.
+pub const SEED_MOST: u64 = u64::MAX >> 1;
+
+/// `h` as a walk's seed.
+pub const fn seed(h: u64) -> u64 {
+    h & SEED_MOST
+}
+
 /// A hash of the seed, two counters and what is chosen: the walk's only source of choice.
 pub fn mix(seed: u64, a: i64, b: i64, tag: u64) -> u64 {
     let mut h = seed;
@@ -422,6 +430,9 @@ impl Walk {
         }
         if !(1..=SPEED_MOST).contains(&self.speed) || !(0..=APART_MOST).contains(&self.bow) {
             return malformed(format!("speed {} um/s, bow {} um", self.speed, self.bow));
+        }
+        if self.seed > SEED_MOST {
+            return malformed(format!("seed {}", self.seed));
         }
         let [least, most] = self.rest;
         if least < TURN || most < least || most > ROUND {

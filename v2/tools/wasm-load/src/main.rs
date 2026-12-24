@@ -48,7 +48,7 @@ fn walks_read(walks: i64) {
             speed,
             rest: [least, least + some(n, 3, 0, 10 * S)],
             bow: some(n, 4, 0, 300_000),
-            seed: roam::mix(2, n, 0, 0),
+            seed: roam::seed(roam::mix(2, n, 0, 0)),
         }
         .load()
         .expect("a made-up walk loads");

@@ -5933,8 +5933,9 @@ fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
         seed: 7,
     };
     let set = crate::carrier::set(thing, F_ROAM, walk.to_value());
-    let effect =
+    let mut effect =
         crate::carrier::entry(&tree, thing, vec![set], M, Cause::World, Actor::World).unwrap();
+    effect.envelope.sequence = tree.next();
     let part = replica::encode::Value::Map(BTreeMap::from([
         (1, replica::encode::Value::Bytes(header.hash().to_bytes())),
         (2, replica::encode::Value::Array(vec![effect.to_value()])),

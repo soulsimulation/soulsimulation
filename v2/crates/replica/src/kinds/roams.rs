@@ -75,7 +75,9 @@ impl Roams {
             .filter(|[a, b]| REST[0] <= *a && a <= b && *b <= REST[1])
             .ok_or_else(|| {
                 let [a, b] = REST;
-                format!("roams.rest_us: its shortest and its longest rest, microseconds, {a} to {b}")
+                format!(
+                    "roams.rest_us: its shortest and its longest rest, microseconds, {a} to {b}"
+                )
             })?;
         // Its walk is laid out ten minutes at a time: the longest way there and back, and a rest, fit in half of that.
         if 4 * within_mm * 1_000_000 / speed_mm_s + rest_us[1] > 300_000_000 {

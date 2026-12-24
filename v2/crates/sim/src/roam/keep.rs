@@ -6,7 +6,7 @@
 //! moment and the walker goes on unhindered: this code makes the time short, it does not promise there is none.
 
 use replica::pose::Vec3;
-use replica::roam::{Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
+use replica::roam::{self, Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
 use replica::time::Micros;
 
 use super::choose::BOW;
@@ -345,7 +345,7 @@ pub fn stands(now: &Reading, t: Micros, wants: &Wants, seed: u64) -> Option<Move
         speed: wants.speed,
         rest: wants.rest,
         bow: BOW,
-        seed,
+        seed: roam::seed(seed),
     }
     .load()
     .ok()?;
