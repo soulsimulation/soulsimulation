@@ -124,7 +124,7 @@ function rules(entry) {
       // a thing or a slot from a selector or a choice list. A body's own moves (their counts are the Soul's) are not
       // offers on a thing; a duration is a time the agent picks (a calendar entry's start).
       if (f.starts !== 'act' || isBody || Array.isArray(a.of) || a.select) continue;
-      if (a.type === 'count' && !howtoArgs(fn).has(an)) add('targets', `${p}.takes.${an}`, `no how-to step gives "${an}" a value, so an agent has no published count to send`, `add a how-to step {"form": "${fn}", "args": {"${an}": <a count>}}, or list its choices in "of"`);
+      if (a.type === 'count' && a.default === undefined && !howtoArgs(fn).has(an)) add('targets', `${p}.takes.${an}`, `no how-to step gives "${an}" a value, so an agent has no published count to send`, `add a how-to step {"form": "${fn}", "args": {"${an}": <a count>}}, state the count it is when left out in "default", or list its choices in "of"`);
       if (a.type === 'thing' || a.type === 'slot') add('targets', `${p}.takes.${an}`, `argument "${an}" is a ${a.type} with no selector and no choices, so an agent has no published ${a.type} to send`, `add "select" (its kind and where it is, such as "in": "held") or list its choices in "of"`);
     }
     // makes: a create is paid for in its own form (something is removed, or a field the form needed is spent). A stock's
