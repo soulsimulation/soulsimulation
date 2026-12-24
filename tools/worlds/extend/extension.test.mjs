@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf } from './extension.mjs';
+import { arrived, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf } from './extension.mjs';
 import { back, planOf, send, unchanged, undo } from './extend.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
@@ -155,6 +155,20 @@ test('somebody\'s thing where a road or a house would go is listed, and nothing 
   const no = await send(ext(), { call: c.call, importOf, library });
   assert.deepEqual([no.code, no.in_the_way.map((w) => w.kind), c.log.length], ['extend.in-the-way', ['eden:chair'], 0]);
   assert.equal((await send(ext(), { call: c.call, importOf, library, anyway: true })).ok, true);
+});
+test('a road or a pier of the extension\'s own kind has no box of its kind\'s bounds at the world\'s middle, and one that got it is told', async () => {
+  const c = client(small()); await send(ext(), { call: c.call, importOf, library });
+  const [r, h] = ['road', 'hut'].map((k) => c.world.nodes.find((n) => n.kind === `bigtown:${k}@1`)); assert.deepEqual(r.fields[F.SOLIDS], []); assert.deepEqual(h.fields[F.SOLIDS], hut.fields[F.SOLIDS], 'what is solid stays so');
+  r.fields[F.SOLIDS] = [[0, 0, 10000, 2000, 0, 0, 2000]]; const names = new Map([['eden:road', 'bigtown:road'], ['eden:hut', 'bigtown:hut']]);
+  assert.match(arrived(ext(), c.world, { lift: () => 0, names }).differ.map((d) => d.what).join(), /field 12/);
+});
+test('an edit whose answer is late is looked for in the world: made, it is not sent again; not made, it is', async () => {
+  for (const landed of [true, false]) {
+    const c = client(small()); let late = 0;
+    const call = async (r) => { if (r.step !== 'things-2' || late++) return c.call(r); if (landed) await c.call(r); return { ok: false, code: 'act.timed-out' }; };
+    const said = await send(ext(), { call, importOf, library, lateMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); assert.deepEqual(said.new, { brought: 5, as_planned: 5, to_bring: 5, differ: [] });
+    assert.deepEqual([late, c.log.filter((r) => r.step === 'things-2').length, said.edits], [landed ? 1 : 2, 1, c.log.length]);
+  }
 });
 test('a refusal in the middle stops it and says how to take back what was sent', async () => {
   const c = client(small(), { refuse: (r) => (r.step === 'things-2' ? { code: 'edit.x', detail: 'no' } : null) }), said = await send(ext(), { call: c.call, importOf, library });

@@ -288,7 +288,7 @@ export const broughtBy = (ext, live) => { const o = byOrigin(live); return ext.n
 /** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most. */
 const BUILDINGS_MOST = 16;
 /** The most other things (a fence, a pole, a lake) one edit stands on the ground: each changes the ground round it. */
-const THINGS_MOST = 48;
+export const THINGS_MOST = 16;
 /**
  * The edits that place what `things` holds (the client's import of `thingsOf`'s file), each a list of operations with
  * names of its own (`@1:7`) for what it places, for `bound`. First the houses and roads as shells; then the floors, one
@@ -370,7 +370,9 @@ export function thingsOf(ext, live, lift, names = new Map()) {
     return by ? { ...n, pose: { ...n.pose, at: [x, y + by, z] } } : n;
   };
   const top = (id, n, parent) => ({ id, kind: n.kind, parent, fields: {} });
-  const file = { format: 'souls-world/1', nodes: [top('root', root, null), top('ground', ground, 'root'), ...ext.nodes.map(raised).map((n) => ({ ...n, kind: names.get(n.kind) ?? n.kind }))], words: ext.words };
+  // a thing of a kind that a creator's edit defines stands as its kind's bounds unless it says itself that nothing of it is solid; a pier or a road is written at the world's middle, and would stand there as an unseen box
+  const kinded = (n) => { const own = names.get(n.kind); return !own ? n : { ...n, kind: own, ...(own.includes('@') || n.fields[F.SOLIDS] !== undefined ? {} : { fields: { ...n.fields, [F.SOLIDS]: [] } }) }; };
+  const file = { format: 'souls-world/1', nodes: [top('root', root, null), top('ground', ground, 'root'), ...ext.nodes.map(raised).map(kinded)], words: ext.words };
   // a target with nothing in it but the ground: so nothing of the running world can be taken for a new thing
   const target = { nodes: [{ ...top(root.id, root, null) }, { ...top(ground.id, ground, root.id) }] };
   return { file, target };

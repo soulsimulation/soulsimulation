@@ -6,7 +6,7 @@ restarts, Souls go on with what they do, and what people have built stays as it 
 
 | Step | Command (`node tools/worlds/extend/extend.mjs …`) |
 |---|---|
-| 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] --out <file>` |
+| 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>] --out <file>` |
 | 2. What would be sent, and what is in the way | `list <file> --home <home> --creator <c_…>` |
 | 3. Send it | `send <file> --home <home> --creator <c_…>` |
 | Take it back before the world restarts | `undo <file> --home <home> --creator <c_…>` |
@@ -26,8 +26,13 @@ What it holds to:
 - **Kinds.** A world takes things of the kinds it pins. A kind it lacks that no library entry gives, or a building that
   could not hold its floors there, comes as a kind of the extension's own (`<name>:road`); it looks the same. A library
   kind that the world lacks comes with a release (`extend.kind-missing`).
+- **One house's floors an edit.** With two new ones in an edit the world builds all its walking ground again, which takes
+  a large world longer than an edit may wait. So a town of 130 houses and roads takes about 150 edits, some minutes.
+- **Left out.** A template may hold things that stand in each other, as a chair within its table's parasol. An edit may
+  not place those (`edit.overlaps-thing`): `make --without <what holds it>/<kind>` leaves them out and counts them.
 - **In the way.** A thing that somebody put where a road, a house or water would go is listed, and nothing is sent
   until it is moved, or `--anyway` is given.
 - **Taking it back.** `undo` takes back everything, the land and the backdrop too, while the extension's edits are the
-  newest. `back` knows the things by the names the extension gave them. It takes those away and leaves the land, since
-  no edit removes tiles; what somebody put in one of its houses goes with the house, so that is listed first.
+  newest and no Soul stands on the new land; it says who does. `back` knows the things by the names the extension gave
+  them. It takes those away and leaves the land, since no edit removes tiles; what somebody put in one of its houses
+  goes with the house, so that is listed first.
