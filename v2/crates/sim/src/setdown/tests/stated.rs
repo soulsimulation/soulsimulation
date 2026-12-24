@@ -352,3 +352,21 @@ fn every_library_top_takes_two_mugs() {
         }
     }
 }
+
+/// Two footprints meet on the plan when they overlap by more than nothing: side by side they do not, nor does a turned
+/// one whose bounds alone reach the other; a thing of no size meets the one it lies inside.
+#[test]
+fn footprints_meet_where_they_overlap() {
+    let square = |x: i64, z: i64, r: i64| {
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(|[u, v]| [x + u * r, z + v * r])
+    };
+    let turned = |x: i64, z: i64, r: i64| [[x, z - r], [x + r, z], [x, z + r], [x - r, z]];
+    let (one, meets) = (square(0, 0, 50), crate::setdown::overlap);
+    assert!(meets(&one, &one));
+    assert!(meets(&one, &square(99, 0, 50)));
+    assert!(!meets(&one, &square(100, 0, 50)), "side by side");
+    assert!(meets(&one, &turned(90, 90, 100)));
+    assert!(!meets(&one, &turned(110, 110, 100)), "its bounds alone");
+    assert!(meets(&square(0, 0, 0), &one), "a point inside");
+    assert!(!meets(&square(50, 0, 0), &one), "a point on its side");
+}
