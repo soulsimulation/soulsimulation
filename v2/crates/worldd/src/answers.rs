@@ -6487,7 +6487,7 @@ impl Clock {
                             self.faults += 1;
                             eprintln!("worldd: undo places {}", e.name);
                         }
-                        b.file_seats(self.replica.tree(), replaced.iter().copied());
+                        b.refile_seats(self.replica.tree(), &replaced);
                     }
                     self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
@@ -6786,8 +6786,9 @@ impl Clock {
                             self.faults += 1;
                             eprintln!("worldd: edit places {}", e.name);
                         }
-                        // A seat the edit made is found by a sit by kind too (#3178).
-                        b.file_seats(self.replica.tree(), c.names.values().copied());
+                        // A seat the edit made is found by a sit by kind too (#3178), and one it gave another entry by
+                        // that one's (#4932).
+                        b.refile_seats(self.replica.tree(), &replaced);
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
