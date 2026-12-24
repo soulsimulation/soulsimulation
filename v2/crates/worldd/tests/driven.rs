@@ -607,6 +607,7 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
 }
 
 /// Told to stop in an alley 2.2 m wide, with a Soul that stepped in front of it: it stands, and its rider gets off there.
+/// The Soul has walked past the bicycle where it stood before, its rider still in the saddle.
 #[test]
 fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     let place = Place::new("alley");
@@ -620,7 +621,14 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     a.done("carrier:steer", place.bicycle, there([0, -70_000]));
     b.done("eden:walk", place.ground, on_foot([0, -54_000]));
     std::thread::sleep(Duration::from_millis(2_500));
-    a.done("carrier:stop", place.bicycle, BTreeMap::new());
+    // Steered back at the last moment and then told to stop: the stop holds, whenever the other way is found.
+    a.send("carrier:steer", Some(place.bicycle), there([0, -40_000]));
+    a.send("carrier:stop", Some(place.bicycle), BTreeMap::new());
+    let mut said = [a.answer("a steer or a stop"), a.answer("a steer or a stop")];
+    said.sort();
+    assert_eq!(said[0], Ok(()), "the stop");
+    let over = said[1].as_ref().expect_err("the steer");
+    assert!(over.starts_with("steer-overtaken"), "{over}");
     let ride = place.stands(Duration::from_secs(20));
     ride.check(&place.on_foot(other));
     let end = ride.now();
