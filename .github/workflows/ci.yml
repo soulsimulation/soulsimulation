@@ -37,11 +37,9 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - name: Does it compile, and say no word it may not
         run: bash .github/trial/run.sh compile
-      - name: The rides in a served world, and the ways a thing finds
-        run: |
-          a=0
-          bash .github/trial/run.sh ride || a=1
-          bash .github/trial/run.sh way || a=1
-          exit $a
+      - name: The rides in a served world
+        run: bash .github/trial/run.sh ride
+      - name: The ways a thing finds
+        run: bash .github/trial/run.sh way
       - name: What was there before
         run: bash .github/trial/run.sh same
