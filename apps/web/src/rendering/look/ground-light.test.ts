@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { pageTarget, sceneFinish } from '../WorldLook.ts';
-import { hallPlan } from './hall-light.ts';
+import { HALL_DEEP, hallPlan } from './hall-light.ts';
 import { volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
 import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
@@ -142,7 +142,7 @@ function inHallOf(parts: ShellPart[], box: VolumeBox) {
   const mask = new ShellMask(box, volumeGrid(box, 2.2), parts, 10); mask.step(); assert.ok(mask.closed); const { deep, nx, ny, nz } = hallPlan(mask)!, { dx, dy, dz } = mask.grid, foot = box[1] + 0.5, high = 60, cells = 96, across = 256;
   const between = (n: number, u: number) => { const v = Math.min(n - 1, Math.max(0, u - 0.5)), i = Math.min(n - 2, Math.floor(v)); return [i, v - i] as const; };
   const deepAt = (p: readonly number[]) => { const q = p.map((v, i) => Math.min(box[i + 3], Math.max(box[i], v))), [i, f] = between(nx, (q[0] - box[0]) / dx), [j, g] = between(ny, (q[1] - box[1]) / dy), [k, h] = between(nz, (q[2] - box[2]) / dz); let all = 0;
-    for (let n = 0; n < 8; n++) all += (n & 1 ? f : 1 - f) * (n & 2 ? g : 1 - g) * (n & 4 ? h : 1 - h) * deep[((k + (n >> 2)) * ny + j + ((n >> 1) & 1)) * nx + i + (n & 1)];
+    for (let n = 0; n < 8; n++) all += (n & 1 ? f : 1 - f) * (n & 2 ? g : 1 - g) * (n & 4 ? h : 1 - h) * deep[((k + (n >> 2)) * ny + j + ((n >> 1) & 1)) * nx + i + (n & 1)] * 2 * HALL_DEEP / 255;
     return Math.max(0, all - Math.hypot(...p.map((v, n) => v - q[n]))); };
   const known = new Map<number, number>(), cell = (i: number, l: number, k: number) => { const n = (k * cells + i) * LAYERS + l; let v = known.get(n); if (v === undefined) known.set(n, v = deepAt([((i + 0.5) / cells - 0.5) * across, foot + layerHeight(l, high), ((k + 0.5) / cells - 0.5) * across])); return v; };
   const look = ([x, y, z]: readonly number[]) => { const [i, f] = between(cells, (x / across + 0.5) * cells), [k, h] = between(cells, (z / across + 0.5) * cells), [l, g] = between(LAYERS, Math.min(1, Math.log2(1 + Math.max(0, y - foot) / 1.5) / Math.log2(1 + high / 1.5)) * (LAYERS - 1) + 0.5); let all = 0;
