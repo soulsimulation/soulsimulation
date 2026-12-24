@@ -1395,6 +1395,7 @@ fn vessel_on_course(dwell: i64) -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     let mut all: Vec<_> = built()
         .into_iter()
@@ -1594,6 +1595,7 @@ fn vessel_from(placed: Vec3, to: Vec3) -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     vessel_from_course(placed, course)
 }
@@ -1697,6 +1699,7 @@ fn the_vessel_out_and_back() -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     vessel_from_course(placed, course)
 }
@@ -1762,6 +1765,7 @@ fn a_planter_come_near() -> Replica {
                     speed: 5_000_000,
                     t0: 0,
                     within: 20_000_000,
+                    going: Default::default(),
                 };
                 fields.insert(replica::schedule::F_COURSE, course.to_value());
                 (

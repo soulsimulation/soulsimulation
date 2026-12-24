@@ -120,6 +120,7 @@ pub fn course(
         speed: ride.speed,
         t0,
         within: Micros::MAX / 4,
+        going: Default::default(),
     };
     // It states exactly the time from leaving its stop to coming back to it.
     let table = c.load().ok()?;
@@ -339,6 +340,7 @@ pub fn seat_runs(
             speed: ride.speed,
             t0,
             within: Micros::MAX / 4,
+            going: Default::default(),
         };
         // It states the time from leaving a stop to reaching the next: a stop is always reached within a lap.
         let Ok(table) = course.load() else {
@@ -620,6 +622,48 @@ mod tests {
         let horses = seat_runs(&c, &places_of(&c), &|p| Some(p), &|_, _| Some(0), 0);
         assert_eq!(horses.len(), 6);
         assert!(horses.iter().all(|r| r.stops.len() == 6));
+    }
+
+    /// #10108: no published kind's seat runs out of the thing it belongs to. A ride's `stops` are where its seats go,
+    /// so a kind that names the two steps of a cab as its stops has its seats carried out through the cab's side.
+    #[test]
+    fn i10108_no_published_rides_seat_leaves_its_thing() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let mut files = Vec::new();
+        for family in std::fs::read_dir(root).unwrap() {
+            let family = family.unwrap().path();
+            if family.is_dir() {
+                files.extend(
+                    std::fs::read_dir(family)
+                        .unwrap()
+                        .map(|f| f.unwrap().path()),
+                );
+            }
+        }
+        files.retain(|f| f.extension().is_some_and(|e| e == "json"));
+        files.sort();
+        let mut ran = 0;
+        let mut out = Vec::new();
+        for f in &files {
+            let e = parse(&std::fs::read_to_string(f).unwrap()).unwrap();
+            if e.get("ride").is_none() {
+                continue;
+            }
+            let size = at_mm(e.get("geometry").unwrap().get("bounds_mm")).unwrap();
+            // A cabin's seat at a station may stand up to a metre past the edge of the thing's box.
+            let past = |at: i64, wide: i64| at.abs() > wide / 2 + 1_000_000;
+            for r in seat_runs(&e, &places_of(&e), &|p| Some(p), &|_, _| Some(0), 0) {
+                ran += 1;
+                for s in &r.course.stations {
+                    if past(s.at.x, size.x) || past(s.at.z, size.z) {
+                        out.push(format!("{} slot {}: {:?}", f.display(), r.slot, s.at));
+                    }
+                }
+            }
+        }
+        // The cable car's 2 cabins, the big wheel's 16 gondolas and the carousel's 6 horses at least.
+        assert!(ran >= 24, "{ran} places run");
+        assert!(out.is_empty(), "{out:#?}");
     }
 
     /// N14 review: a slot is boarded at its own stations, marked by index, and stands its rider at the registered

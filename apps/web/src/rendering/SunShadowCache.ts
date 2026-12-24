@@ -49,12 +49,19 @@ export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'f
 }
 
 type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
+/** Someone who keeps the cached map himself (`userData.stillShadow` of the cached light; rendering/look/still-sun.ts): asked
+ *  in every shadow pass of the scene, he draws what he needs with the page's own pass and says which still things his map
+ *  holds; the rest is drawn into the sun's own map, with what moves. Of copies drawn together his map may hold a part:
+ *  `outside` shows the others for that pass, until the function that comes back is called. Until his first map is complete
+ *  he is not `ready` and answers nothing, and the page keeps the cached map as it does without him. */
+export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined; outside(scene: THREE.Scene): () => void };
 export type SunShadowSource = {
   /** False: the cached map is cleared (casts nothing) and the sun's map draws everything, as without the cache. */
   enabled: () => boolean;
   /** The still things' roots (their whole subtrees cast into the cached map); asked once per shadow frame, at render. */
   statics: () => readonly THREE.Object3D[];
-  /** Changes whenever a still thing appears, goes, moves, shows or hides. */
+  /** Changes whenever a still thing appears, goes, moves, shows or hides. (Who stops one throwing its shadow, or lets it
+   *  again, counts up `userData.stillChanged` of the cached light.) */
   revision: () => number;
 };
 
@@ -76,6 +83,7 @@ export class SunShadowCache {
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, sun: THREE.DirectionalLight, baked: THREE.DirectionalLight, source: SunShadowSource) {
     this.renderer = renderer; this.scene = scene; this.sun = sun; this.baked = baked; this.source = source;
+    baked.userData.shadowSource = source;
     const map = renderer.shadowMap, owner = this;
     this.original = map.render;
     this.wrapped = function (lights, s, camera) { return owner.render(lights, s, camera); } as ShadowRender;
@@ -88,7 +96,8 @@ export class SunShadowCache {
   /** Before each draw (before culling), with whether this frame redraws shadows: aims the cached map when it is due. */
   prepare(shadowFrame: boolean, now = performance.now()) {
     this.now = now; this.armed = false; this.due = null;
-    if (!this.source.enabled()) { if (!this.cleared) this.clear(); return; }
+    if (!this.source.enabled()) { if (!this.cleared && !this.keeper?.ready) this.clear(); return; }   // a keeper's map and the sun's then hold the same
+    if (this.keeper?.ready) { this.armed = true; this.cleared = false; this.last = null; return; }
     if (!shadowFrame) return;
     this.cleared = false; this.armed = true;
     const key = this.key(), reason = key && bakeReason(this.last, key, now);
@@ -96,11 +105,12 @@ export class SunShadowCache {
     this.due = key; this.stats.reason = reason; this.aim(key);
   }
 
+  private get keeper(): StillShadow | undefined { return this.baked.userData.stillShadow as StillShadow | undefined; }
   private key(): BakeKey | null {
     const cam = this.sun.shadow.camera, t = this.sun.target.position, p = this.sun.position;
     const dx = p.x - t.x, dy = p.y - t.y, dz = p.z - t.z, l = Math.hypot(dx, dy, dz);
     if (!(l > 0) || !(cam.right > 0)) return null;
-    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: [dx / l, dy / l, dz / l], revision: this.source.revision() };
+    return { half: cam.right, mapSize: this.sun.shadow.mapSize.x, cx: t.x, cy: t.y, cz: t.z, dir: [dx / l, dy / l, dz / l], revision: this.source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0) };
   }
 
   /** The cached light on the sun's box centre and direction, the box widened by the margin at the same texel size. */
@@ -116,14 +126,17 @@ export class SunShadowCache {
   }
 
   private render(lights: THREE.Light[], scene: THREE.Scene, camera: THREE.Camera) {
-    const map = this.renderer.shadowMap;
+    const map = this.renderer.shadowMap, kept = this.armed && scene === this.scene ? this.keeper?.draw(this.original, camera) : undefined;
     if (!this.armed || scene !== this.scene || (!map.autoUpdate && !map.needsUpdate)) return this.original.call(map, lights, scene, camera);
     this.armed = false;
-    const statics = this.source.statics(), hidden: THREE.Object3D[] = [];
-    if (this.due) this.bake(statics, camera, this.due);
+    const statics = kept ?? this.source.statics(), hidden: THREE.Object3D[] = [];
+    if (kept) this.due = null; else if (this.due) this.bake(statics, camera, this.due);
     for (const o of statics) if (o.visible) { o.visible = false; hidden.push(o); }
+    // a stand-in for the shadow pass alone is shown by its hook in the pass itself (gen-mesh/shadow-proxy.ts)
+    const quiet = kept?.filter((o) => o.castShadow) ?? []; for (const o of quiet) o.castShadow = false;
     this.stats.statics = statics.length; this.stats.hidden = hidden.length;
-    try { return this.original.call(map, lights, scene, camera); } finally { for (const o of hidden) o.visible = true; }
+    const back = kept && this.keeper?.outside(scene);
+    try { return this.original.call(map, lights, scene, camera); } finally { back?.(); for (const o of hidden) o.visible = true; for (const o of quiet) o.castShadow = true; }
   }
 
   /** Still things (whose ancestors are all shown) into the cached map; the proxy hook first, as in the scene. */

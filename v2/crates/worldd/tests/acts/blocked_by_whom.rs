@@ -31,7 +31,7 @@ fn askers() -> [(Id, Vec3); 3] {
 
 /// The test world's town with walls 2.4 m high about `at` on its open ground: each a box, its middle's x and z from
 /// `at` and its half sizes, mm.
-fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
+pub(super) fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut facts else {
         panic!("facts")
@@ -63,7 +63,7 @@ fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
 }
 
 /// `who` standing on `town`'s ground, those of `staying` by their own orders to stay.
-fn standing(
+pub(super) fn standing(
     (town, ground): (Town, Id),
     who: &[(Id, Vec3)],
     staying: &[Id],
@@ -297,14 +297,15 @@ fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
             arrive(&run, 1, act)
         })
         .collect();
-    run_to(&run, 1_000);
+    // #10315: one whose walk was let end close by walks on to its seat for a minute before it is refused.
+    run_to(&run, 2_400);
     let how: Vec<_> = answers.iter().map(ended).collect();
     println!("#9248 three at the gap: {how:?}");
     // One whose walk was let end close by is refused at the move after it instead (#9251).
     assert_eq!(how[0].1, Err(worldd::acts::BLOCKED.to_owned()));
     assert!(how.iter().all(|(_, how, _)| how.is_err()), "none gets in");
     // 5 s on.
-    run_to(&run, 1_100);
+    run_to(&run, 2_500);
     let mut at: BTreeMap<Id, Vec3> = askers().into_iter().chain(in_gap()).collect();
     at.extend(stood(&run.store));
     run.stop();

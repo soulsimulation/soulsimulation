@@ -17,7 +17,7 @@ export const FORMAT = 'souls-entry/1';
 /** Every section has a number, so a section can be added without moving the others. Sections 1 to 19 are the kind's
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
-export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
+export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
@@ -158,6 +158,25 @@ export function parseEntry(text) {
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
 /** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
 export const GRIP_CLEAR_MM = 150;
+// The most a length, a speed and a time of a kind are (#10440), as the world has them (`replica::kinds::defined`): 100 km,
+// 1 km for a length of the thing itself (one in OWN_SECTIONS), 100 m/s, a year; a wait in a step, and what is said in ms or s, a day. A number's name says its unit.
+// packages/form-rules/cases/words/numbers.json lists which name has which range, and both sides are tested against it.
+export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
+export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
+export const mostOf = (key, step, own = false) =>
+  ['set_us', 'from_us', 'to_us'].includes(key) ? [Number.MAX_SAFE_INTEGER, 'a whole number']
+    : key === 'us' && step ? [DAY_S * 1_000_000, 'a wait of a day at most']
+    : ['lasts_s', 'for_s'].includes(key) ? [DAY_S, 'a time of a day at most']
+    : key.endsWith('_mm_s') ? [SPEED_MOST_MM_S, 'a speed of 100 m/s at most']
+    : own && key.endsWith('_mm') ? [OWN_LENGTH_MOST_MM, 'a length of 1 km at most']
+    : key.endsWith('_mm') ? [LENGTH_MOST_MM, 'a length of 100 km at most']
+    : key === 'us' || key.endsWith('_us') ? [TIME_MOST_US, 'a time of a year at most']
+    : key.endsWith('_ms') ? [DAY_S * 1_000, 'a time of a day at most']
+    : [Number.MAX_SAFE_INTEGER, 'a whole number'];
+/** The least: as far below 0, but for how far off somebody or something may be, 1 mm or more. */
+export const leastOf = (key, step, own = false) => key === 'within_mm' ? 1 : -mostOf(key, step, own)[0];
+/** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
+export const SLOT_PLACES_MOST = 64, PLACES_MOST = 256, SOLIDS_MOST = 64;
 /** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
 export const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
 
@@ -355,6 +374,7 @@ export function validateEntry(entry) {
   roles(entry, err);
   motion(entry, err);
   ground(entry, err);
+  roams(entry, err);
   nowLine(entry, err);
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
@@ -475,15 +495,35 @@ export function validateEntry(entry) {
     if (s.hang !== undefined && !(s.hang === true && s.admits === 'thing' && Array.isArray(s.fits_mm))) err(`${p}.hang`, 'kind.slot-hang: a thing slot with fits_mm only: true when what it holds hangs from its place, its top edge there, the longer of the width and depth it fits hanging down');
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
+  // Not too many places and boxes (replica::kinds::defined::not_too_many).
+  const placed = Object.entries(slots).filter(([, s]) => s?.admits === 'thing').map(([n, s]) => [n, Array.isArray(s.places_mm) ? s.places_mm.length : 1]);
+  for (const [n, k] of placed) if (k > SLOT_PLACES_MOST) err(`slots.${n}.places_mm`, `kind.too-many: ${k} places; a slot has at most ${SLOT_PLACES_MOST}`);
+  const inAll = placed.reduce((sum, [, k]) => sum + k, 0);
+  if (inAll > PLACES_MOST) err('slots', `kind.too-many: its slots for things have ${inAll} places in all; a kind has at most ${PLACES_MOST}`);
+  if (entry.geometry?.solids_mm?.length > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${entry.geometry.solids_mm.length} boxes; a kind has at most ${SOLIDS_MOST}`);
   rows(slots, err);
   places(entry, points, slots, err);
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
+      // #10175: the tops things are set down on, as drawn (replica::kinds::ways::Top)
+      const tops = entry.geometry.tops, pair = v => Array.isArray(v) && v.length === 2 && v.every(isInt);
+      if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0 && tops.length <= 16)) err('geometry.tops', 'a list of 1 to 16 tops, or left out');
+      else (tops ?? []).forEach((t, k) => {
+        const p = `geometry.tops.${k}`;
+        if (!isObj(t)) { err(p, 'an object'); return; }
+        only(t, ['top_mm', 'size_mm', 'at_mm'], p, err);
+        if (!(isInt(t.top_mm) && t.top_mm > 0)) err(`${p}.top_mm`, 'a whole number of mm above 0');
+        if (!(pair(t.size_mm) && t.size_mm.every(v => v > 0))) err(`${p}.size_mm`, '[x, z] in whole mm, above 0 each way');
+        if (t.at_mm !== undefined && !pair(t.at_mm)) err(`${p}.at_mm`, '[x, z] in whole mm');
+        // Within the thing's bounds, but for 50 mm (kinds::defined::tops_within).
+        const b = entry.geometry.bounds_mm, past = (i, k) => 2 * Math.abs(t.at_mm?.[i] ?? 0) + t.size_mm[i] > b[k] + 100;
+        if (pair(t.size_mm) && Array.isArray(b) && (t.top_mm > b[1] + 50 || past(0, 0) || past(1, 2))) err(p, 'a top lies within geometry.bounds_mm');
+      });
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
@@ -544,17 +584,20 @@ function arrange(s, points, p, err) {
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.
-function scan(v, path, err) {
+function scan(v, path, err, key = '', step = false, own = false) {
   if (typeof v === 'number' && !isInt(v)) err(path, `a floating-point number (${v}); write a whole number in stated units`);
-  else if (typeof v === 'string' && !path.startsWith('text.')) {
+  else if (typeof v === 'number') {
+    const [most, what] = mostOf(key, step, own), least = leastOf(key, step, own);
+    if (v < least || v > most) err(path, `${v} is not ${what}, from ${least} to ${most}; next: write a number in that range`);
+  } else if (typeof v === 'string' && !path.startsWith('text.')) {
     if (TICK.test(v)) err(path, 'nothing is counted in ticks; durations are microseconds, rates per second');
     if (SOUL_ID.test(v)) err(path, 'names a Soul inside a field; a relation is a link');
     if (/\s/.test(v)) err(path, 'human words go in the text table and are named by reference');
-  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err));
+  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err, key, step, own));
   else if (isObj(v)) for (const [k, x] of Object.entries(v)) {
     const p = path ? `${path}.${k}` : k;
     if (TICK.test(k)) err(p, 'nothing is counted in ticks; durations are microseconds, rates per second');
-    scan(x, p, err);
+    scan(x, p, err, k, 'step' in v, own || (key === '' && OWN_SECTIONS.includes(k)));
   }
 }
 
@@ -881,6 +924,41 @@ function ground(entry, err) {
   }
 }
 
+/** Section 12, `roams` (#10179): a thing the world itself moves. It wanders round where a creator puts it and makes way
+ *  for everybody: `within_mm` how far from there it goes, `speed_mm_s` how fast it walks, `hurry_mm_s` how fast it gets out
+ *  of somebody's way (left out: twice as fast), `rest_us` its shortest and its longest rest, and `body` the released body
+ *  it is drawn with (left out: its own look). It is a thing: it has no mind and nobody can tell it what to do. */
+export const ROAMS = Object.freeze({within_mm: [1_000, 30_000], speed_mm_s: [50, 1_200], hurry_mm_s: [50, 2_400], rest_us: [2_000_000, 120_000_000]});
+/** The longest side such a thing may have: it walks where a grown body may, and is no wider. */
+export const ROAMS_SIDE_MOST_MM = 1_500;
+function roams(entry, err) {
+  const r = entry.roams;
+  if (r === undefined) return;
+  if (entry.owner !== 'thing') return err('roams', 'a thing wanders; a body goes where its Soul sends it');
+  if (!isObj(r)) return err('roams', 'an object: {"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}');
+  only(r, ['within_mm', 'speed_mm_s', 'hurry_mm_s', 'rest_us', 'body'], 'roams', err);
+  const inside = (v, [least, most]) => isInt(v) && v >= least && v <= most;
+  const says = {within_mm: 'how far from where it was put it goes, whole millimetres', speed_mm_s: 'how fast it walks, whole millimetres a second', hurry_mm_s: 'how fast it makes way, whole millimetres a second'};
+  for (const [k, what] of Object.entries(says)) {
+    if (k === 'hurry_mm_s' && r[k] === undefined) continue;
+    if (!inside(r[k], ROAMS[k])) err(`roams.${k}`, `${what}, ${ROAMS[k].join(' to ')}`);
+  }
+  if (isInt(r.hurry_mm_s) && r.hurry_mm_s < r.speed_mm_s) err('roams.hurry_mm_s', 'no slower than it walks');
+  const rest = r.rest_us;
+  if (!(Array.isArray(rest) && rest.length === 2 && rest.every((v) => inside(v, ROAMS.rest_us)) && rest[0] <= rest[1]))
+    err('roams.rest_us', `its shortest and its longest rest, microseconds, ${ROAMS.rest_us.join(' to ')}`);
+  // Its walk is laid out ten minutes at a time: the longest way there and back, and a rest, fit in half of that.
+  else if (r.within_mm > 0 && r.speed_mm_s > 0 && 4 * (r.within_mm / r.speed_mm_s) + rest[1] / 1e6 > 300)
+    err('roams.speed_mm_s', 'too slow for how far it goes: twice across and back, and its longest rest, take more than five minutes');
+  if (r.body !== undefined && !(typeof r.body === 'string' && /^[a-z][a-z0-9_]*$/.test(r.body))) err('roams.body', 'the name of a released body');
+  const sides = entry.geometry?.bounds_mm;
+  if (!(Array.isArray(sides) && sides.length === 3 && sides.every((v) => isInt(v) && v > 0) && Math.max(sides[0], sides[2]) <= ROAMS_SIDE_MOST_MM))
+    err('geometry.bounds_mm', `a thing that wanders says how large it is, no longer or wider than ${ROAMS_SIDE_MOST_MM} mm`);
+  if (entry.geometry?.solids_mm !== undefined) err('geometry.solids_mm', 'a thing that wanders stands in nobody\'s way: leave it out');
+  for (const k of ['slots', 'children', 'vehicle', 'ride']) if (entry[k] !== undefined) err(k, 'a thing that wanders has none: nothing is put on it');
+  if (entry.motion?.how !== 'fixed') err('motion.how', 'fixed: nobody carries or pushes a thing that wanders');
+}
+
 export const MOTIONS = Object.freeze(['one_hand', 'two_hands', 'pushed_by_one', 'two_souls', 'wheeled', 'fixed']);
 export const CARRIED = Object.freeze({one_hand: 1, two_hands: 2});
 export const PUSHED = Object.freeze({pushed_by_one: 1, wheeled: 1, two_souls: 2});
@@ -953,16 +1031,44 @@ function vehicle(entry, err) {
   }
 }
 
+/** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
+const LINE_STANDS_MS = 5000;
+
+/** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
+function line(entry, r, slots, points, err) {
+  if (!isObj(r.line)) { err('ride.line', 'an object: {"along", "calls_at", "stands_ms", "waits_ms"}'); return; }
+  only(r.line, ['along', 'calls_at', 'hauls', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  const kinds = (k, what) => {
+    const v = r.line[k];
+    if (!Array.isArray(v) || !v.length || v.some(n => typeof n !== 'string' || !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(n)) || new Set(v).size !== v.length) err(`ride.line.${k}`, `one or more kinds of ${what}, each once, as "eden:<name>"`);
+  };
+  kinds('along', 'drawn way it goes along');
+  kinds('calls_at', 'thing it stops at, beside that way');
+  if (r.line.hauls !== undefined) kinds('hauls', 'thing it takes with it, coupled behind it');
+  if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
+  if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
+  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
+  if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
+  if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round (or round a way that closes), false if its way is a round');
+  // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.
+  const bodies = Object.entries(slots).filter(([, s]) => s?.admits === 'body');
+  const sides = new Set(bodies.map(([, s]) => Math.sign(points[s.stand]?.at_mm?.[0] ?? 0)));
+  // What hauls others runs on a way nobody else drives on: its riders may step off to both sides, and a stop stands on either.
+  if (sides.has(0) || !(sides.size === 1 || (r.line.hauls && sides.size === 2))) err('ride.seats', 'the stand points of a line\'s seats are all on one side of it: its stops stand there (one that hauls others may have them on both)');
+  if (Array.isArray(r.seats)) for (const [n] of bodies) if (!r.seats.includes(n)) err('ride.seats', `names every slot a body takes in it: "${n}" goes along too`);
+}
+
 /** A ride: a set trip between stops, as a ride on a track (Engine v2 N12). Nobody steers; it may go across and back. */
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
-  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}'); return; }
-  only(r, ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'], 'ride', err);
+  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
   if (!Array.isArray(r.seats) || !r.seats.length) err('ride.seats', 'a list of slots that admit a body');
   else r.seats.forEach((n, i) => { if (!(slots[n]?.admits === 'body')) err(`ride.seats.${i}`, 'names a slot of this kind that admits a body'); });
+  if (r.line !== undefined) { line(entry, r, slots, points, err); return; }
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
@@ -1044,6 +1150,18 @@ export function joinErrors(entry, kinds) {
       }
     });
   }
+  return errors;
+}
+
+/** What one line hauls runs no line of its own (#10182), `kinds` a Map of kind -> entry: it goes where the first one takes it.
+ *  Asked from both sides, so whichever of the two is written later is refused. Returns `{path, reason}` as validateEntry does. */
+export function haulErrors(entry, kinds) {
+  const line = e => isObj(e?.ride) && isObj(e.ride.line) ? e.ride.line : undefined;
+  const hauls = e => Array.isArray(line(e)?.hauls) ? line(e).hauls : [];
+  if (!line(entry)) return [];
+  const errors = hauls(entry).filter(k => k === entry.kind || line(kinds.get(k)))
+    .map(k => ({path: 'ride.line.hauls', reason: `"${k}" runs a line of its own: what a line hauls has none`}));
+  for (const [k, e] of kinds) if (k !== entry.kind && hauls(e).includes(entry.kind)) errors.push({path: 'ride.line', reason: `"${k}" hauls this kind: what a line hauls has none of its own`});
   return errors;
 }
 
@@ -1913,10 +2031,10 @@ if (isMain(import.meta.url)) {
     const {entry, errors} = parseEntry(readFileSync(file, 'utf8'));
     return {file, entry, errors: entry ? [...errors, ...validateEntry(entry)] : errors};
   });
-  // a join is checked against the kinds it names: the library's, under the files given
+  // a join, and what a line hauls, are checked against the kinds they name: the library's, under the files given
   const library = loadDir(fileURLToPath(new URL('../../content/kinds', import.meta.url))).map(f => parseEntry(readFileSync(f, 'utf8')).entry).filter(isObj);
   const kinds = new Map([...library, ...rows.map(r => r.entry).filter(isObj)].map(e => [e.kind, e]));
-  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds));
+  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds), ...haulErrors(r.entry, kinds));
   let hashes = new Map(), hashError;
   try { hashes = hashKinds(rows.filter(r => !r.errors.length).map(r => r.entry)); } catch (e) { hashError = e.message; }
   for (const r of rows) console.log(JSON.stringify({file: r.file, kind: r.entry?.kind, ref: hashes.get(r.entry?.kind)?.ref, provisional: true, errors: r.errors}));

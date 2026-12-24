@@ -7,6 +7,7 @@ import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
 import type { DefaultFamily } from './family-record.ts';
+import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
@@ -64,6 +65,12 @@ export type NodeRec = {
   /** The open ground's terrain tiles: side mm (field 24) and `[tx, tz, heights, classes]` (field 25). */
   tileSize?: number;
   tiles?: [number, number, Uint8Array, Uint8Array][];
+  /** Which of them (`tx,tz`) are other than the page was last given; absent where all may be. */
+  tilesChanged?: string[];
+  /** #10197: in a large world, in place of `tiles`, the names of its ground's sheets (far-ground.ts, which reads them). */
+  far?: SheetName[];
+  /** With `far`: the box the ground covers, `[x0, z0, x1, z1]` m, known before any sheet is here. */
+  farBox?: number[];
   /** A body's public name and one-line description (fields 30, 31, by reference; V1b), null while unknown. */
   name?: string | null;
   description?: string | null;
@@ -89,6 +96,8 @@ export type NodeRec = {
   /** A moving node's course (field 80, `replica::schedule::F_COURSE`), its value's canonical bytes, for the replica's
    *  `courseAt` (#3603). */
   course?: Uint8Array;
+  /** #4932: its course says its headings: it is turned as it goes, and whoever sits in it stays seated. */
+  turns?: true;
   /** N14: the courses of a ride's seats that move with their cabins (field 88, `replica::schedule::F_SEAT_COURSES`), by
    *  slot, each its value's canonical bytes for `courseAt`: the slot's point in the thing's frame. */
   seats?: Record<number, Uint8Array>;

@@ -66,6 +66,16 @@ removal end to end (W7) and who may act (F6) are not here.
    stream begun before keeps them until its next generation, which starts without them and, when that differs, with
    no hand-off (a viewer starts again from its baseline). Code: `v2/crates/worldd/src/closed.rs`,
    `v2/crates/worldd/src/view_out/mod.rs`.
+   **What a Soul names is asked one question** (`Closed::sight`): is it there for that Soul. It is not when it is
+   gone, when a closed container above it leaves the Soul out, or when it, or something it is in, has an audience the
+   Soul is not of; the Soul's own body, and what that holds, always is. An act that names such a thing is answered as
+   for one that is gone, in the same words at the same moment: as it is asked, as each walk, move and sit of it begins,
+   as a sit hands the body over, and as it lands, this tick's entries counted. A leave is always taken. A search
+   finds what is in a place that is closed to whoever searches it. A bare sit or lie is asked the same, and so are a
+   walk, a follow, a queue and a crew's way round who stands there; a refusal's words, its next step and its place to
+   stand name no such thing. **What goes to everyone names only what everyone may see** (`Closed::hidden_from_all`):
+   neither in a closed container nor shown to some alone. So a body sits and lies only there, for everyone sees where
+   it is, and a queue for a place follows the same rule as sitting there directly.
    **A field's audience is kept on delivery.** A field whose `audience` in its kind's `state` is not everyone's, or
    which the kind's `closed` section names, is told to that audience alone, resolved at the thing itself as rule 2
    has it, by the links as they stand now. A Soul outside it has the thing's record without the field in its sync
@@ -96,6 +106,10 @@ removal end to end (W7) and who may act (F6) are not here.
    reaches anyway, as a member of the speaker's circle, is counted and reads "heard", as a visible member does. For a
    speaker in the open or hidden, naming a Soul never tells whether it hides (#8962). A line said to what is no body there is refused `say.to-not-a-body`, whatever
    it is.
+   A line with nothing in it is not said: aloud, shouted, whispered or into an activity, words that are empty or only
+   spaces, line breaks and most hidden characters are refused `intent.no-words`, as a line that carries none is. Nothing is
+   written and no words are kept. A line with one character that can be seen is said as it was sent, its spaces
+   included; a name or a description may be empty.
    A line said from inside a closed container (a Soul hiding in a wardrobe) is heard, of those who would hear it,
    only by the Souls that every closed container above the speaker shows its contents to, by the container's own
    `closed` audience rule as the log stands at that line: one who opened it hears, until it is shut or the speaker

@@ -7,7 +7,7 @@
     "side": { "role": "stand", "at_mm": [0, 0, 850], "yaw_mdeg": 180000 },
     "top": { "role": "contact", "at_mm": [0, 750, 0] }
   },
-  "geometry": { "bounds_mm": [900, 750, 900], "front": "none" },
+  "geometry": { "bounds_mm": [900, 750, 900], "tops": [{ "top_mm": 750, "size_mm": [690, 570] }], "front": "none" },
   "forms": {
     "wipe": {
       "who": "anyone",

@@ -20,9 +20,48 @@ function icoPositions(detail: 0 | 1): Float32Array {
   return (ico0 ??= (new THREE.IcosahedronGeometry(1, 0).attributes.position.array as Float32Array));
 }
 
+/** From this many corners on a mesh stores equal ones once (`Soup.settle`). The largest in Eden and Mars has 61,000. */
+const SHARE_FROM = 100_000;
+/** #10191: corners equal in place, normal and colour, bit for bit, are kept once, and the triangles name them: the same
+ *  picture from a third of the memory where a large ground is painted (5.3 million corners in a town of 2 km, 1.2 of them
+ *  different). */
+class SharedCorners {
+  private data = new Float32Array(9 << 16); private bits = new Uint32Array(this.data.buffer); private n = 0;
+  private index = new Uint32Array(1 << 18); count = 0;
+  private table = new Int32Array(1 << 17).fill(-1);
+  private hash(o: number): number { const b = this.bits; let h = 0; for (let k = 0; k < 9; k++) h = Math.imul(h ^ b[o + k], 0x9e3779b1) ^ h >>> 15; return (h ^ h >>> 13) >>> 0; }
+  private find(o: number): number { // the slot of the corner at `o`, or the empty one where it belongs
+    const { bits: b, table: t } = this, mask = t.length - 1; let s = this.hash(o) & mask;
+    for (; t[s] >= 0; s = s + 1 & mask) { const q = t[s] * 9; let k = 0; while (k < 9 && b[q + k] === b[o + k]) k++; if (k === 9) break; }
+    return s;
+  }
+  take(pos: readonly number[], nor: readonly number[], col: readonly number[]) {
+    const more = pos.length / 3;
+    if (this.count + more > this.index.length) { const to = new Uint32Array((this.count + more) * 2); to.set(this.index.subarray(0, this.count)); this.index = to; }
+    for (let i = 0; i < pos.length; i += 3) {
+      let o = this.n * 9; if (o === this.data.length) { const to = new Float32Array(o * 2); to.set(this.data); this.data = to; this.bits = new Uint32Array(to.buffer); }
+      for (let k = 0; k < 3; k++) { this.data[o + k] = pos[i + k]; this.data[o + 3 + k] = nor[i + k]; this.data[o + 6 + k] = col[i + k]; }
+      const s = this.find(o); if (this.table[s] >= 0) { this.index[this.count++] = this.table[s]; continue; }
+      this.table[s] = this.index[this.count++] = this.n++;
+      if (this.n * 2 > this.table.length) { this.table = new Int32Array(this.table.length * 2).fill(-1); for (let q = 0; q < this.n; q++) { o = q * 9; this.table[this.find(o)] = q; } }
+    }
+  }
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry(), { n, data } = this;
+    ['position', 'normal', 'color'].forEach((name, a) => { const to = new Float32Array(n * 3); for (let i = 0, o = a * 3; i < to.length; i += 3, o += 9) { to[i] = data[o]; to[i + 1] = data[o + 1]; to[i + 2] = data[o + 2]; } g.setAttribute(name, new THREE.BufferAttribute(to, 3)); });
+    g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.count), 1)); return g;
+  }
+}
+
 export class Soup {
   pos: number[] = []; nor: number[] = []; col: number[] = [];
-  get tris() { return this.pos.length / 9; }
+  private shared: SharedCorners | null = null;
+  get tris() { return ((this.shared?.count ?? 0) + this.pos.length / 3) / 3; }
+  /** Called now and then while a large mesh is made: once it has `SHARE_FROM` corners more, equal ones are put together. */
+  settle(last = false) {
+    if (this.pos.length < SHARE_FROM * 3 && !(last && this.shared)) return;
+    (this.shared ??= new SharedCorners()).take(this.pos, this.nor, this.col); this.pos = []; this.nor = []; this.col = [];
+  }
   /** One triangle; flat normal unless given per-vertex normals. */
   tri(a: V3, b: V3, c: V3, color: RGB | [RGB, RGB, RGB], normals?: [V3, V3, V3]) {
     let n: [V3, V3, V3];
@@ -138,12 +177,14 @@ export class Soup {
     }
   }
   /** Merge another soup in. */
-  add(o: Soup) { this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
+  add(o: Soup) { if (o.shared) throw new Error('a soup whose corners are shared already cannot be added to another'); this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
   geometry(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    this.settle(true); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
+    if (!this.shared) {
+      g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    }
     g.computeBoundingSphere(); g.computeBoundingBox();
     return g;
   }
@@ -155,35 +196,35 @@ export function vertexMaterial(): THREE.MeshStandardMaterial {
   return (vcMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
 }
 export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean } = {}): THREE.Mesh | null {
-  if (!s.pos.length) return null;
+  if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), vertexMaterial());
   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.userData.cameraTransparent = true;
+  if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
 }
 
 // ---------- draping ----------
 
 type Sample = (x: number, z: number) => number;
-function distEdge(px: number, pz: number, poly: [number, number][]) { let b = Infinity; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[j], c = poly[i], vx = c[0] - a[0], vz = c[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((px - a[0]) * vx + (pz - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; b = Math.min(b, Math.hypot(px - a[0] - vx * t, pz - a[1] - vz * t)); } return b; }
-/** Clip a polygon to an axis-aligned rectangle (Sutherland–Hodgman). */
-function clipRect(poly: [number, number][], x0: number, z0: number, x1: number, z1: number): [number, number][] {
-  let out = poly;
-  const edges: [(p: [number, number]) => boolean, (a: [number, number], b: [number, number]) => [number, number]][] = [
-    [(p) => p[0] >= x0, (a, b) => { const t = (x0 - a[0]) / (b[0] - a[0]); return [x0, a[1] + (b[1] - a[1]) * t]; }],
-    [(p) => p[0] <= x1, (a, b) => { const t = (x1 - a[0]) / (b[0] - a[0]); return [x1, a[1] + (b[1] - a[1]) * t]; }],
-    [(p) => p[1] >= z0, (a, b) => { const t = (z0 - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z0]; }],
-    [(p) => p[1] <= z1, (a, b) => { const t = (z1 - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z1]; }],
-  ];
-  for (const [inside, cut] of edges) {
-    const inp = out; out = [];
-    for (let i = 0; i < inp.length; i++) {
-      const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length];
-      if (inside(cur)) { if (!inside(prev)) out.push(cut(prev, cur)); out.push(cur); } else if (inside(prev)) out.push(cut(prev, cur));
-    }
-    if (!out.length) return out;
+/** How far (px, pz) is from the piece of an outline from a to c. */
+function pieceAway(px: number, pz: number, a: [number, number], c: [number, number]): number {
+  const vx = c[0] - a[0], vz = c[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((px - a[0]) * vx + (pz - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - a[0] - vx * t, pz - a[1] - vz * t);
+}
+function distEdge(px: number, pz: number, poly: [number, number][]) { let b = Infinity; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) b = Math.min(b, pieceAway(px, pz, poly[j], poly[i])); return b; }
+type Outline = [number, number][];
+/** One side of a Sutherland–Hodgman clip: what of `inp` lies at or beyond `at` along x (0) or z (1); `up` keeps the larger side. */
+function clipSide(inp: Outline, axis: 0 | 1, at: number, up: boolean): Outline {
+  const out: Outline = [], other = 1 - axis;
+  for (let i = 0; i < inp.length; i++) {
+    const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length], inCur = up ? cur[axis] >= at : cur[axis] <= at, inPrev = up ? prev[axis] >= at : prev[axis] <= at;
+    if (inCur !== inPrev) { const t = (at - prev[axis]) / (cur[axis] - prev[axis]), v = prev[other] + (cur[other] - prev[other]) * t; out.push(axis ? [v, at] : [at, v]); }
+    if (inCur) out.push(cur);
   }
   return out;
 }
+/** How many cells of a drape share one short list of the outline's pieces that can be nearest. */
+const NEAR_CELLS = 16;
 /**
  * Drape a polygon on the ground as a dense mesh: a grid of `cell` m clipped to the polygon (proper
  * interior triangulation, so it follows hills and hollows), each vertex at ground + lift.
@@ -192,25 +233,61 @@ function clipRect(poly: [number, number][], x0: number, z0: number, x1: number, 
 export function drapeArea(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB) {
   for (const _ of drapeAreaSteps(s, poly, cell, sample, lift, color)) { /* every row now */ }
 }
-/** #7047: drapeArea a row of cells per step (a wide lawn at 1.5 m cells was seconds of a slowed phone in one task). */
+/**
+ * #7047: drapeArea a row of cells per step (a wide lawn at 1.5 m cells was seconds of a slowed phone in one task).
+ * #10191: a grid point's height and colour are asked for once, not once per cell round it; a cell the outline's strip does
+ * not reach costs one comparison; and a point is measured against the pieces of the outline that can be nearest to it only.
+ */
 export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB): Generator<void> {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-  const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
-  const C = (x: number, z: number) => color(x, z, distEdge(x, z, poly));
-  for (let gz = Math.floor(z0 / cell) * cell; gz < z1; gz += cell) { if (gz !== Math.floor(z0 / cell) * cell) yield; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) {
-    const cx = gx + cell / 2, cz = gz + cell / 2;
-    const corners: [number, number][] = [[gx, gz], [gx + cell, gz], [gx + cell, gz + cell], [gx, gz + cell]];
-    const allIn = corners.every(([x, z]) => inPoly(x, z, poly)) && distEdge(cx, cz, poly) > cell * 0.72;
-    if (allIn) { s.topQuad(V(gx, gz), V(gx, gz + cell), V(gx + cell, gz + cell), V(gx + cell, gz), [C(gx, gz), C(gx, gz + cell), C(gx + cell, gz + cell), C(gx + cell, gz)]); continue; }
-    const piece = clipRect(poly, gx, gz, gx + cell, gz + cell);
-    if (piece.length < 3) continue;
-    for (let k = 1; k < piece.length - 1; k++) {
-      const a = piece[0], b = piece[k], c = piece[k + 1];
-      const A = V(a[0], a[1]), B = V(b[0], b[1]), Cc = V(c[0], c[1]);
-      const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
-      if (ny >= 0) s.tri(A, B, Cc, [C(a[0], a[1]), C(b[0], b[1]), C(c[0], c[1])]); else s.tri(A, Cc, B, [C(a[0], a[1]), C(c[0], c[1]), C(b[0], b[1])]);
+  const xs: number[] = [], n = poly.length; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) xs.push(gx);
+  const nx = xs.length; if (!nx) return; xs.push(xs[nx - 1] + cell);
+  // the outline clipped to each column of cells, and how far along z that reaches
+  const strips: Outline[] = [], lo = new Float64Array(nx), hi = new Float64Array(nx);
+  for (let i = 0; i < nx; i++) {
+    const strip = strips[i] = clipSide(clipSide(poly, 0, xs[i], true), 0, xs[i] + cell, false);
+    lo[i] = Infinity; hi[i] = -Infinity; for (const [, z] of strip) { if (z < lo[i]) lo[i] = z; if (z > hi[i]) hi[i] = z; }
+  }
+  // distEdge over the pieces that can be nearest: a piece farther from the middle of the block than the nearest one by more than its width never is
+  const wide = NEAR_CELLS * cell, reach = wide * Math.SQRT2 * 1.001; let row = 0, near: (Outline | undefined)[] = [];
+  const edgeAt = (x: number, z: number, i: number): number => {
+    const k = Math.floor(i / NEAR_CELLS); let list = near[k];
+    if (!list) {
+      const cx = xs[k * NEAR_CELLS] + wide / 2, cz = row + wide / 2, d = poly.map((c, m) => pieceAway(cx, cz, poly[(m + n - 1) % n], c)), most = Math.min(...d) + reach;
+      list = near[k] = []; for (let m = 0; m < n; m++) if (d[m] <= most) list.push(poly[(m + n - 1) % n], poly[m]);
     }
-  } }
+    let b = Infinity; for (let m = 0; m < list.length; m += 2) b = Math.min(b, pieceAway(x, z, list[m], list[m + 1])); return b;
+  };
+  /** One line of grid points: inside or not, and what was asked about them. */
+  type Points = { z: number; inside: Uint8Array; at: (V3 | undefined)[]; col: (RGB | undefined)[] };
+  const points = (z: number): Points => {
+    const inside = new Uint8Array(nx + 1), cross: number[] = [];   // inPoly for the whole line: where the outline crosses it
+    for (let i = 0, j = n - 1; i < n; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z)) cross.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
+    cross.sort((a, b) => a - b); for (let i = 0, k = 0; i <= nx; i++) { while (k < cross.length && cross[k] <= xs[i]) k++; inside[i] = (cross.length - k) & 1; }
+    return { z, inside, at: [], col: [] };
+  };
+  const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
+  const P = (l: Points, i: number) => (l.at[i] ??= V(xs[i], l.z)), K = (l: Points, i: number) => (l.col[i] ??= color(xs[i], l.z, edgeAt(xs[i], l.z, i)));
+  const start = Math.floor(z0 / cell) * cell; let below = points(start), rows = 0;
+  for (let gz = start; gz < z1; gz += cell) {
+    if (gz !== start) { s.settle(); yield; }
+    if (rows++ % NEAR_CELLS === 0) { row = gz; near = []; }
+    const top = gz + cell, a = below, b = below = points(top), cz = gz + cell / 2;
+    for (let i = 0; i < nx; i++) {
+      if (hi[i] < gz || lo[i] > top) continue;
+      if (a.inside[i] && a.inside[i + 1] && b.inside[i] && b.inside[i + 1] && edgeAt(xs[i] + cell / 2, cz, i) > cell * 0.72) {
+        s.topQuad(P(a, i), P(b, i), P(b, i + 1), P(a, i + 1), [K(a, i), K(b, i), K(b, i + 1), K(a, i + 1)]); continue;
+      }
+      const piece = clipSide(clipSide(strips[i], 1, gz, true), 1, top, false);
+      if (piece.length < 3) continue;
+      const C = (p: [number, number]) => color(p[0], p[1], edgeAt(p[0], p[1], i));
+      for (let k = 1; k < piece.length - 1; k++) {
+        const pa = piece[0], pb = piece[k], pc = piece[k + 1], A = V(pa[0], pa[1]), B = V(pb[0], pb[1]), Cc = V(pc[0], pc[1]);
+        const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
+        if (ny >= 0) s.tri(A, B, Cc, [C(pa), C(pb), C(pc)]); else s.tri(A, Cc, B, [C(pa), C(pc), C(pb)]);
+      }
+    }
+  }
 }
 export { inPoly, distEdge };

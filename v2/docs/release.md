@@ -186,12 +186,22 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
    its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
-   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) is brought up
-   for added kinds only (#6802): its `boot` and its header, written once at the fork, pin the entries it was made
-   with, so `entries plan` lists none of them as a change, whatever the release holds (`a fork's boot pins them, kept
-   as they are`), and adds no entry of a kind its header already pins by some revision. Its start takes an entry its
-   `boot` does not name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or
-   missing pinned entry, a changed header or `boot`), and defines it at its first tick as above. A creator's own kind
+   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) has its
+   `boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
+   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for two, each a `kept:`
+   line of the plan: `entries.pin-changed`, where the kind would get another hash (its places' numbers and what they
+   admit, what it may hold, its roles; not its sizes, points, forms, words or looks), and `entries.changed-here`, where the
+   entry in the world is neither the one it was made with nor one a release put there. No kind gets another hash, so the
+   log before replays unchanged. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
+   lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
+   list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
+   stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
+   `closed`) or of who is told one of its fields has a line of the plan of its own, `who is told what is in <kind>, of the
+   past as well: was ..., now ...` and `who is told the <field> of <kind>, of the past as well: ...`, and a rollback says
+   the same of what it puts back: each start makes the kept history again from the world's records and tells it by the entries the world has then. No
+   entry is added of a kind the fork's header already pins by some revision. Its start takes an entry its `boot` does not
+   name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
+   changed header or `boot`), and defines it at its first tick as above. A creator's own kind
    of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
    `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
    release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
@@ -320,17 +330,42 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
-a world in (`rollback.kept-unread`), then the pin goes back, the world
-restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
+this world in (`rollback.kept-unread`: such a world is named and stays, the others go back), then the pin goes back, the
+world restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
 new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
 new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
 build that reads its stream ([world-restarting.md](runbook/world-restarting.md)). `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
 
+**A run that ends with status 3 is not a failed rollback of every world.** The worlds go back one after the other, and
+one that cannot does not stop the rest. The run's last lines name the worlds that did not go back whole, each by what its
+pin then says:
+
+- `rollback.stayed`: still pinned to `from`. It was refused before its pin moved and nothing of it was touched.
+- `rollback.not-serving`: pinned to `to`, but the old build did not start or did not answer the probe. **It may be
+  standing still.** On the machine, `world-health.sh <world>` says whether it runs and why it last ended, and `deploy
+  <world> <from>` takes it forward again. The rest of the release's worlds need nothing.
+- `rollback.pin-unknown`: pinned to neither, or its pin could not be read: `deploy pinned <world>`.
+
+A world made by a build of checkpoint format 2 (`worldd schemas`) stays (`rollback.kept-unread`) for any build from before
+that format; a world from before goes back. The gateway and the served client from before
+cannot read such a world, so nobody can join it through them: leave those two on the new release, unless the fault is
+theirs. If the new build is so broken that the world cannot run on it, it stands still until a mended build is out: no
+older one can take it.
+
 The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
 library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
-rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).
+rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)), but for one case in a fork, below.
+
+A fork whose entries a release changed (#10234) keeps them on the way back to a build that starts with them (it says so
+itself: `worldd entries unread` prints `entries-fit`), but for the kinds that build cannot read, as any world. A build from
+before that knows no entries of a fork but those it was made with and would not start (`served-fork-support-mismatch`): the
+fork gets all of those back, from its `entries.made/`, whatever that build says or does. They are ready before it is
+asked anything, so nothing it does, and no limit, can keep them back. If they cannot be made ready (a full disk, a lost
+file), the rollback of that world is refused before anything is changed (`entries.made-not-ready`). The rollback names each (`put back <kind> ... (from
+what the world was made with)`), and what the release had in their place is kept in `entries.made/left/`: the next release
+changes them again, and knows by it what the world's things hold.
 
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an
@@ -338,6 +373,22 @@ older build refuses a fork whose `entries/` holds a file its `boot` does not nam
 Such a world goes back only with its `entries.before` put back by hand while it is stopped, and its added kinds stay
 defined in its history with no entry to give them rules. A fork that has not started on the new build rolls back as
 before.
+
+### Builds that must stay
+
+No release or rollback removes a build from the machine. A world whose build is gone does not start (`build.missing`), a
+sleeping one not at its next wake. Nothing in a world's folder names its build: the pin is in the directory's record.
+Whoever makes room by hand under `$WORLDS_ROOT/builds/` keeps every `<hash>` that one of these names, and removes nothing
+when one of them cannot be read:
+
+- `deploy pinned <world>`, for **every** folder in `$WORLDS_ROOT/worlds/`: awake, asleep, stopped or archived;
+- an archived world's receipt (`archives/<world>` in the placement's folder): `build`, and `accepted` and `wrote`
+  where it has them;
+- `build` in `/etc/souls/placement.json`: what the next new world is pinned to;
+- `manifest.json` of the release in place and of the one a rollback would go to, every hash in it (the gateway, the page
+  and the client are kept under `builds/` too);
+- a reseed's receipt in `$WORLDS_ROOT/aside/` (`old=`), as long as its undo may be wanted, and `$WORLDS_ROOT/deploys/<world>`
+  for a world deployed by hand.
 
 ## Configuration
 

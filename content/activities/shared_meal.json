@@ -10,7 +10,10 @@
   },
   "state": {
     "served": {"n": 28, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
-    "bread_to_lay": {"n": 30, "type": "bool", "default": false, "audience": {"rule": "everyone"}}
+    "bread_to_lay": {"n": 30, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+    "eaten": {"n": 31, "type": "bool", "default": false, "audience": {"rule": "everyone"}},
+    "ladles": {"n": 32, "type": "int", "unit": "count", "default": 6, "min": 0, "max": 6, "audience": {"rule": "everyone"}},
+    "spoons": {"n": 33, "type": "int", "unit": "count", "default": 12, "min": 0, "max": 12, "audience": {"rule": "everyone"}}
   },
   "points": {
     "pot": {"role": "contact", "at_mm": [0, 950, -1110]},
@@ -34,10 +37,29 @@
       "need": "required",
       "most": 1,
       "places": {"in": "this", "slots": {"at_the_pot": {"at_mm": [0, 0, -1450], "stand": "by_the_pot"}}},
-      "join": {"events": {"link": "took_the_pot", "place": "stood_at_the_pot"}},
-      "leave": {"events": {"link": "stepped_away_from_the_pot", "place": "left_the_pot"}},
-      "howto": {"cook": "Take the pot, serve the meal, and stay as long as you cook; step away from the pot to go."},
-      "leads": ["diner"]
+      "join": {
+        "events": {"link": "took_the_pot", "place": "stood_at_the_pot"},
+        "needs": [
+          {"need": "hand", "free": true, "says": "hand_for_the_ladle"},
+          {"need": "state", "field": "ladles", "at_least": 1, "says": "no_ladle_left"}
+        ],
+        "effects": [
+          {"change": "set", "field": "eaten", "to": false, "event": "table_set_again"},
+          {"change": "set", "field": "ladles", "by": -1, "event": "took_the_ladle"},
+          {"change": "create", "kind": "eden:ladle", "into": "actor_hand", "event": "took_the_ladle"},
+          {"change": "timer", "form": "lay_out_ladles", "after_us": 120000000, "keep_pending": true, "event": "ladles_due"}
+        ]
+      },
+      "leave": {
+        "events": {"link": "stepped_away_from_the_pot", "place": "left_the_pot"},
+        "effects": [
+          {"change": "transfer", "field": "ladles", "from": {"held": "eden:ladle"}, "into": "this", "amount": "room", "event": "put_the_ladle_back"},
+          {"change": "remove", "what": {"held": "eden:ladle"}, "event": "put_the_ladle_back"}
+        ]
+      },
+      "howto": {"cook": "Take the pot and serve the meal once; it ends by itself two minutes later, also when you are gone. Then step away from the pot to go; for another meal, a cook takes the pot anew and serves."},
+      "leads": ["diner"],
+      "part": {"act": "ladle", "on": "this", "while": {"field": "served", "is": true}}
     },
     "diner": {
       "need": "optional",
@@ -54,8 +76,25 @@
           "east_3": {"at_mm": [720, 460, 1000], "yaw_mdeg": 270000, "stand_mm": [1300, 0, 1000], "hands_at": "bowl_east_3"}
         }
       },
-      "join": {"events": {"link": "sat_down_to_eat"}},
-      "leave": {"events": {"link": "left_the_table"}},
+      "join": {
+        "events": {"link": "sat_down_to_eat"},
+        "needs": [
+          {"need": "hand", "free": true, "says": "hand_for_the_spoon"},
+          {"need": "state", "field": "spoons", "at_least": 1, "says": "no_spoon_left"}
+        ],
+        "effects": [
+          {"change": "set", "field": "spoons", "by": -1, "event": "took_a_spoon"},
+          {"change": "create", "kind": "eden:spoon", "into": "actor_hand", "event": "took_a_spoon"},
+          {"change": "timer", "form": "lay_out_spoons", "after_us": 120000000, "keep_pending": true, "event": "spoons_due"}
+        ]
+      },
+      "leave": {
+        "events": {"link": "left_the_table"},
+        "effects": [
+          {"change": "transfer", "field": "spoons", "from": {"held": "eden:spoon"}, "into": "this", "amount": "room", "event": "put_the_spoon_back"},
+          {"change": "remove", "what": {"held": "eden:spoon"}, "event": "put_the_spoon_back"}
+        ]
+      },
       "howto": {
         "eat": "Sit down at a free place at the table; once the cook serves, you eat from your bowl; take the bread from beside you and set it down beyond you for your neighbour; leave the table to go."
       },
@@ -67,7 +106,11 @@
     "serve": {
       "who": {"link": "cook"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "served", "is": false, "says": "already_served"}],
+      "needs": [
+        {"need": "state", "field": "served", "is": false, "says": "already_served"},
+        {"need": "state", "field": "eaten", "is": false, "says": "meal_was_eaten"},
+        {"need": "hand", "holds": "eden:ladle", "says": "no_ladle"}
+      ],
       "steps": [{"step": "move", "move": "serve", "at": "pot"}],
       "effects": [
         {"change": "set", "field": "served", "to": true, "event": "meal_served"},
@@ -79,8 +122,21 @@
       "who": {"link": "diner"},
       "starts": "act",
       "takes": {"bowl": {"type": "part", "of": ["bowl_west_1", "bowl_west_2", "bowl_west_3", "bowl_east_1", "bowl_east_2", "bowl_east_3"]}},
-      "needs": [{"need": "state", "field": "served", "is": true, "says": "not_served_yet"}],
+      "needs": [
+        {"need": "state", "field": "served", "is": true, "says": "not_served_yet"},
+        {"need": "hand", "holds": "eden:spoon", "says": "no_spoon"}
+      ],
       "steps": [{"step": "move", "move": "dine", "at": {"arg": "bowl"}, "for_s": 3600}],
+      "effects": []
+    },
+    "ladle": {
+      "who": {"link": "cook"},
+      "starts": "act",
+      "needs": [
+        {"need": "state", "field": "served", "is": true, "says": "not_served_yet"},
+        {"need": "hand", "holds": "eden:ladle", "says": "no_ladle"}
+      ],
+      "steps": [{"step": "move", "move": "serve", "at": "pot", "for_s": 3600}],
       "effects": []
     },
     "lay_bread": {
@@ -115,13 +171,29 @@
       "steps": [{"step": "put", "slot": {"arg": "place"}}],
       "effects": [{"change": "reparent", "what": {"arg": "bread"}, "into": {"arg": "place"}, "event": "bread_passed"}]
     },
+    "lay_out_ladles": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [{"need": "state", "field": "ladles", "at_most": 1, "says": "ladles_enough"}],
+      "steps": [],
+      "effects": [{"change": "set", "field": "ladles", "by": 4, "event": "ladles_laid_out"}]
+    },
+    "lay_out_spoons": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [{"need": "state", "field": "spoons", "at_most": 1, "says": "spoons_enough"}],
+      "steps": [],
+      "effects": [{"change": "set", "field": "spoons", "by": 5, "event": "spoons_laid_out"}]
+    },
     "finish": {
       "who": "world",
       "starts": "timer",
+      "ends": "meal_is_over",
       "needs": [{"need": "state", "field": "served", "is": true}],
       "steps": [],
       "effects": [
-        {"change": "set", "field": "served", "to": false, "event": "meal_finished"}
+        {"change": "set", "field": "served", "to": false, "event": "meal_finished"},
+        {"change": "set", "field": "eaten", "to": true, "event": "meal_eaten"}
       ]
     }
   },
@@ -207,8 +279,18 @@
   },
   "text": {
     "already_served": "the meal is served already",
+    "meal_is_over": "The meal is over: everyone has eaten. Leave the table; for another meal, a cook takes the pot anew and serves.",
+    "meal_was_eaten": "the meal is over: for another one, step away from the pot; whoever takes it next sets the table and serves",
     "not_served_yet": "the cook has not served yet",
     "no_bread_to_lay": "there is no bread to lay out until the cook serves",
-    "bread_out_already": "a roll is out at the head of the table already"
+    "bread_out_already": "a roll is out at the head of the table already",
+    "hand_for_the_ladle": "the cook takes the ladle: free one hand first",
+    "no_ladle_left": "no ladle is left by the pot: more are laid out within two minutes",
+    "hand_for_the_spoon": "a diner takes a spoon: free one hand first",
+    "no_spoon_left": "no spoon is left on the table: more are laid out within two minutes",
+    "ladles_enough": "enough ladles lie by the pot",
+    "spoons_enough": "enough spoons lie on the table",
+    "no_spoon": "you hold no spoon: leave the table and sit down again, a spoon comes with the place",
+    "no_ladle": "you hold no ladle: step away from the pot and take it anew, the ladle comes with it"
   }
 }

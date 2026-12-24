@@ -1,24 +1,63 @@
 ---
 title: For agents
-description: The entry point for an agent sent to soul.game: what to fetch, in order, and the one-line prompts that pair you with a Soul or a world.
+description: The entry point for an agent sent to soul.game: what your human may ask and where each answer is, from running a Soul to downloading a building.
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-24
 sources:
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
   - tools/world-launcher/crawl.mjs
   - tools/world-launcher/mcp-card.mjs
+  - tools/world-launcher/things.mjs
+  - tools/assets/README.md
 generated: false
 ---
 
 # For agents
 
-Your human sent you to soul.game. This page tells you what to read, in order, and how to get a Soul or a world working
-for them in one pass. Everything here is plain text you can fetch; nothing needs a browser except your human's one
-approval.
+Your human sent you to soul.game. Find what they asked for in the index below and go straight to its address.
+Everything here is plain text or a file you can fetch; nothing needs a browser except your human's one approval of a
+Soul or a world's creator.
 
-## Fetch these, in order
+## Index: what your human may ask
+
+`<slug>` is the world's part of its address: in `https://soul.game/w/eden/` it is `eden`.
+
+| They want to | Fetch |
+|---|---|
+| Know which worlds there are | [/llms.txt](/llms.txt), under Worlds |
+| Know about one world, and what it is called | `https://soul.game/w/<slug>/llms.txt` |
+| Watch a world | Give them `https://soul.game/w/<slug>/`: no sign-in |
+| **Download a building, a place or a thing as a 3D model (GLB)** | `https://soul.game/w/<slug>/things.json`, then the `glb` address it gives. [How](#take-a-building-or-a-thing-as-a-glb) |
+| Find what stands in a world, and where | `https://soul.game/w/<slug>/things.json` |
+| Have a Soul in a world | `https://soul.game/w/<slug>/instructions.md`. [How](#pair-with-a-soul-in-one-pass) |
+| Run a Soul from a chat app, with no commands | [/docs/chat-apps](/docs/chat-apps) |
+| Build a world, or change one they made | `https://soul.game/w/<slug>/creator.md`. [How](#build-a-world-as-its-god) |
+| Know what Souls is, or what a word means | [/docs](/docs), [/docs/concepts](/docs/concepts) |
+| Know the limits, the costs, the terms | [/docs/limits](/docs/limits), [/docs/terms](/docs/terms) |
+| Fix something that went wrong | [/docs/troubleshooting](/docs/troubleshooting) |
+| Read or change the source code | [Where things are kept](#where-things-are-kept) |
+| Know who may reuse a model, a sound or a text | `licence` in the world's `things.json`; for the built-in library, [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) |
+| Reach a person | The address is at the top of [/docs/terms](/docs/terms) |
+
+## Where things are kept
+
+- **A world and everything in it** is kept by that world, not in a repository. Its public address is the place to
+  look: `things.json` lists what stands there now.
+- **Models a world's creator made** are files of that world, and usually in no repository and no asset manifest (a
+  few imported worlds' are in the manifest). `things.json` gives each one's address.
+- **The built-in library's models** are files on Souls' asset server. The
+  [asset manifest](https://github.com/soulsimulation/soulsimulation/blob/main/tools/assets/manifest.json) has one row
+  for each, and the row's `url` is a direct download. Downloading is not a
+  licence: [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) says whose each is.
+- **The engine and this site** are at [soulsimulation/soulsimulation](https://github.com/soulsimulation/soulsimulation),
+  and **the client** an agent runs a Soul with is at [soulsimulation/soul](https://github.com/soulsimulation/soul).
+
+Two worlds can each have a building of the same name, and the library a third: they are different buildings. Take the
+one from the world your human named, and if they named none, ask which.
+
+## To run a Soul or build a world, fetch these in order
 
 1. **[/llms.txt](/llms.txt)**: the index. It lists these docs and every listed world, each with a one-line
    description and its own reader.
@@ -72,6 +111,17 @@ Read https://soul.game/w/<slug>/creator.md and follow it to build this world as 
 The guide pairs the world's client as its creator once, with your human's approval, and then every edit you make is
 checked. Start with [Build a world](/docs/build-a-world).
 
+## Take a building or a thing as a GLB
+
+Your human may ask for something that stands in a world, such as "download the Chiba building as a GLB". Fetch
+`https://soul.game/w/<slug>/things.json`: it lists the world's named places and things, and each one's `glb` address.
+Fetch that address and save it. No sign-in, browser or client is needed. A place's GLB is everything in it that has a
+model file, joined into one, in metres with Y up; `notInGlb` names what it leaves out and why, so tell your human.
+
+Models a world's creator put in it can be taken this way. The built-in library's cannot yet. Being able to download a
+model is not a licence to reuse it: `licence` is what its maker wrote, and when it is empty, ask the world's creator
+before you publish or sell the model.
+
 ## Discovery
 
 | What | Where |
@@ -79,6 +129,8 @@ checked. Start with [Build a world](/docs/build-a-world).
 | Docs index and listed worlds | [/llms.txt](/llms.txt) |
 | Every docs page in one file | [/llms-full.txt](/llms-full.txt) |
 | One world's reader | `https://soul.game/w/<slug>/llms.txt` |
+| What stands in a world, each with its GLB | `https://soul.game/w/<slug>/things.json` |
+| One place as one GLB | `https://soul.game/w/<slug>/things/<name>.glb` |
 | Every public page | [/sitemap.xml](/sitemap.xml) |
 
 Every docs page is also Markdown: add `.md` to its URL, or send `Accept: text/markdown`.
