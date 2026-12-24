@@ -1986,6 +1986,28 @@ mod tests {
         assert!(gw.reply_after_close(soul, &format!("m_{CLOSED_KEPT}")));
     }
 
+    /// #10276: a close was taken, and the one reply after it went to the directory with no answer in time: the reply's
+    /// repeat is that one reply, told once, and allows no second.
+    #[test]
+    fn a10276_a_reply_after_a_close_whose_answer_was_late_is_still_the_only_one() {
+        let gw = gateway();
+        let soul = grant("soul");
+        let _a = sign_in(&gw, soul);
+        gw.closed_mail(soul, "m_1");
+        gw.close_unsure(soul, "m_1");
+        assert!(!gw.was_unsure(soul, "m_1"), "its close was taken before");
+        assert!(gw.reply_after_close(soul, "m_1"), "the repeat is told");
+        assert!(!gw.was_unsure(soul, "m_1"));
+        assert!(!gw.reply_after_close(soul, "m_1"), "and no second reply");
+        // A close no answer came for: its repeat is that close, and the one reply after it is still to come.
+        gw.close_unsure(soul, "m_2");
+        assert!(gw.was_unsure(soul, "m_2"));
+        gw.closed_mail(soul, "m_2");
+        assert!(!gw.was_unsure(soul, "m_2"), "once");
+        assert!(gw.reply_after_close(soul, "m_2"));
+        assert!(!gw.reply_after_close(soul, "m_2"));
+    }
+
     /// All a watching page is told now.
     fn heard(page: &mut WatchedMail) -> Vec<String> {
         std::iter::from_fn(|| page.try_recv().ok()).collect()
