@@ -142,14 +142,15 @@ void main() { gl_FragColor = airSoft( vec2( 1.0, 0.0 ) ); }`;
  *  beside it. */
 export const BLUR_FRAG = /* glsl */`
 ${AIR_LIGHT_GLSL}${SOFT_GLSL}
-uniform vec3 uVolumeLight, uAirTint; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp, uAirShaft, uAirBare;
+uniform vec3 uVolumeLight, uAirTint; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp, uAirShaft, uAirBare, uAirFull;
 void main() {
 	vec4 sum = airSoft( vec2( 0.0, 1.0 ) );
 	vec3 light = uVolumeLight * ( uAirGlow * sum.b );
 	if ( sum.r > 1e-3 ) {
 		vec3 dir = normalize( mat3( uLookToWorld ) * lookView( vUv ) );
 		float beside = min( 1.0, 2.0 * sum.g / sum.r );
-		light += uAirSun * ( uAirBeams * airTowardsSun( dir ) * sum.a * pow( min( 1.0, sum.r / sum.a ), mix( uAirShaft, uAirCrisp, airIntoSun( dir ) ) ) * mix( uAirOpen, 1.0, beside ) * mix( 1.0, uAirBare, smoothstep( 250.0, 900.0, length( lookView( vUv ) ) ) ) );
+		float beam = uAirBeams * airTowardsSun( dir ) * sum.a * pow( min( 1.0, sum.r / sum.a ), mix( uAirShaft, uAirCrisp, airIntoSun( dir ) ) ) * mix( uAirOpen, 1.0, beside ) * mix( 1.0, uAirBare, smoothstep( 250.0, 900.0, length( lookView( vUv ) ) ) );
+		light += uAirSun * ( beam / ( 1.0 + uAirFull * beam ) );
 	}
 	gl_FragColor = vec4( light * uAirTint, 1.0 );
 }`;
