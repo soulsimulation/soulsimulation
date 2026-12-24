@@ -252,7 +252,7 @@ export class WorldEntityLayer {
   /** How far the camera must see (m): in a large world from one corner over the land drawn past the other; 0 where the usual
    *  view is enough (`seeTo`). */
   viewEnd = 0;
-  private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean } | null = null;
+  private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean; made?: number } | null = null;
   /** Points of the screen that a metre fills at a metre's distance, from the last picture. */
   private perM = 1300;
   /** Whether this world's ground is drawn by distance: a large one, or any under `?stream=<m>`; `?stream=0` never. */
@@ -278,6 +278,7 @@ export class WorldEntityLayer {
     }
     while (!w.mesh && performance.now() < until) { const r = w.steps.next(); if (r.done) w.mesh = r.value; }
     // a worker finishes its colours: it takes the simple form's place once it looks as it will stay
+    if (w.mesh && !w.ready && performance.now() - (w.made ??= performance.now()) > COLOURS_LATE_MS) (w.mesh.userData.finish as () => void)();   // no answer: the colours it has; the finer ones may still come
     if (w.mesh && w.ready) { this.placeSector(w.key, w.mesh); this.groundWork = null; this.streamStats.sectors++; if (this.land?.rough(w.key)) this.settle(new Set(this.sectorTiles(w.key).map(([x, z]) => `${x},${z}`))); }
   }
   /** Draws from what the page holds of a large world's ground, and hears of what comes. */
@@ -1833,7 +1834,7 @@ export class WorldEntityLayer {
     const realism = groundRealismFor((m.state as { ground?: { palette?: string } }).ground?.palette);
     const mesh = new THREE.Mesh(g, this.material(realism ? 'terrain-meadow' : 'terrain', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: realism ? 1 : 0.95, metalness: 0 })));
     mesh.name = `entity-terrain ${sx},${sz}`; mesh.receiveShadow = true;
-    const done = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
+    const done = mesh.userData.finish = () => { if (this.far) skirt(mesh, this.far.missOf(`${sx},${sz}`), nx, nz); coloured?.(); };
     if (deferred && mottled.length) {
       const key = `${sx},${sz}`, colour = g.attributes.color as THREE.BufferAttribute;
       mottleSector(rgb!, xz!, Uint32Array.from(mottled), col, (out) => {
@@ -2152,6 +2153,8 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
 }
 /** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
+/** How long a finished square waits for the worker that finishes its colours. */
+const COLOURS_LATE_MS = 4000;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
 const RESYNC_SLICE_MS = 6;
 /** P7: a phone's arrival bakes the terrain sectors within this distance of its eye or target; the rest start coarse. */

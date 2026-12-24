@@ -346,6 +346,33 @@ fn the_copy_follows_a_ground_that_grows_and_shrinks() {
         // Another size of tile is no ground a sheet can say, and then the size and the tiles anew.
         (vec![w.set(TILE_SIZE, Value::Uint(32_000))], false),
         (vec![w.set(TILE_SIZE, Value::Uint(64_000))], true),
+        // The size and then rows, in one entry: the rows go into tiles, which the copy holds again only then.
+        (
+            vec![
+                w.set(TILE_SIZE, Value::Uint(32_000)),
+                w.rows(vec![tile((1, 0), 5)], None),
+                w.rows(vec![tile((2, 0), 6), tile((3, 0), 7)], None),
+            ],
+            false,
+        ),
+        (
+            vec![
+                w.rows(vec![tile((4, 0), 8)], None),
+                w.set(TILE_SIZE, Value::Uint(64_000)),
+                w.rows(vec![tile((5, 0), 9)], None),
+            ],
+            true,
+        ),
+        (
+            vec![
+                w.set(TILE_SIZE, Value::Uint(32_000)),
+                w.set(200, Value::Uint(4)),
+                w.rows(vec![tile((6, 0), 5)], None),
+                w.set(TILE_SIZE, Value::Uint(64_000)),
+                w.rows(vec![tile((7, 0), 5)], None),
+            ],
+            true,
+        ),
         (
             vec![
                 w.set(TILE_SIZE, Value::Uint(32_000)),

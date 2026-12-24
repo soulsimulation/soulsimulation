@@ -12,6 +12,7 @@ import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
 import type { ThingsPast } from './things-then.ts';
+import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
 import { groundTime } from './ground-time.ts';
@@ -47,6 +48,7 @@ export class V2History {
   /** The world's things as they were, on the page's picture (things-then.ts); null until a past window is read. */
   things: ThingsPast | null = null;
   private readonly parts:CarriedParts|undefined;
+  private readonly begun = new Map<number, GesturesAt[]>();
   private ground: GroundPast | null = null;
   private readonly grounds = new WeakMap<Seeked, GroundSpan>();
   constructor(base: string, make: () => Worker, frame: Omit<Frame, 'datetime'>, hour?: string,parts?:CarriedParts) { this.base = base; this.make = make; this.frame = frame; this.hour = hour; this.parts=parts; }
@@ -125,7 +127,7 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const { feedBundle, thingsHeld, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
+    const { feedBundle, thingsHeld, underWay, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
     groundTime.past = this.ground ??= new (await import('./ground-versions.ts')).GroundPast();
     const { ThingsPast, changesIn } = await import('./things-then.ts'), changes: number[] = [];
     this.things ??= new ThingsPast();
@@ -149,10 +151,12 @@ export class V2History {
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
       weather.push(...weatherIn(s)); changes.push(...changesIn(s));
-      feedBundle(s, bridge, parts, take, first, STEP_US, read);
+      // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
+      const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
+      feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read);
       const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
-      for (let t = (s.timeline?.transitions.at(-1)?.at ?? s.start) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
+      for (let t = Math.max(s.timeline?.transitions.at(-1)?.at ?? s.start, s.gestures?.at(-1)?.at ?? 0) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
         bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: Math.min(t, until) } });
         take();
       }
