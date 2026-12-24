@@ -2163,8 +2163,7 @@ impl Engine {
                             let work = work(turn).ok()?;
                             (work.1.len() == crew && go(turn, &work, fresh)).then_some(work)
                         };
-                        if let Some((turn, work)) =
-                            in_turn(&free, crew, stepping, &self.turns, ask)
+                        if let Some((turn, work)) = in_turn(&free, crew, stepping, &self.turns, ask)
                         {
                             (next, free) = (Ok(work), turn);
                         }
@@ -5446,11 +5445,15 @@ mod station_tests {
             Some(sim::activity::Tested::Body(id(8)))
         );
         assert_eq!(
-            around_stations(&[], &[], 0, choose, across, |_| ()).unwrap().0,
+            around_stations(&[], &[], 0, choose, across, |_| ())
+                .unwrap()
+                .0,
             Some((id(12), 1))
         );
         assert_eq!(
-            around_stations(&both, &[], 60, choose, across, |_| ()).unwrap().0,
+            around_stations(&both, &[], 60, choose, across, |_| ())
+                .unwrap()
+                .0,
             Some((id(11), 2))
         );
         assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
