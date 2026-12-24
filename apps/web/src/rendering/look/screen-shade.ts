@@ -33,6 +33,10 @@ export const screenShade = {
   /** 'lean' looks along one line instead of two, with fewer steps. 'auto': lean once the page has had to draw fewer pixels
    *  than the window has. */
   quality: 'auto' as 'auto' | 'full' | 'lean',
+  /** Texels of its maps to a CSS pixel, each way: a third costs less than half of what a half costs, and small creases blur. */
+  fine: 0.5,
+  /** Steps along each line, each way. */
+  steps: 10,
 };
 
 // A texel of the small maps stands for one pixel of the scene. Its middle falls just between pixels, where rounding would
@@ -155,8 +159,8 @@ void main() {
 const EXACT: THREE.RenderTargetOptions = { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
 const ONE: THREE.RenderTargetOptions = { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
 
-/** The maps are half a CSS pixel fine whatever the screen's density, so a sharper screen does not cost more. */
-export const shadeScale = (pixelRatio: number) => 0.5 / Math.max(1, pixelRatio);
+/** The maps are as fine as `fine` says, in CSS pixels, whatever the screen's density, so a sharper screen does not cost more. */
+export const shadeScale = (pixelRatio: number, fine: number) => fine / Math.max(1, pixelRatio);
 export const shadeLean = (quality: typeof screenShade.quality, pixelRatio: number, shot: boolean) => quality === 'lean' || quality === 'auto' && !shot && pixelRatio < 0.99;
 
 /** The materials, and one frame's work. */
@@ -172,9 +176,9 @@ export class ScreenShade {
     this.away = make(AWAY); this.coarse = make(COARSE); this.side = make(SIDE); this.walk = make(WALK); this.even = make(EVEN(false)); this.last = make(EVEN(true));
   }
   draw({ record: { occlusion: v }, renderer, map, fill, shot }: LookPassContext): THREE.Texture {
-    const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio), lean = shadeLean(v.quality, ratio, shot);
+    const u = this.own, ratio = renderer.getPixelRatio(), scale = shadeScale(ratio, v.fine), lean = shadeLean(v.quality, ratio, shot);
     u.uReach.value.set(v.contactReach, v.contact, v.wideReach, v.wide); u.uThick.value = v.thickness; u.uStrength.value = v.strength; u.uLeast.value = v.least;
-    u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? 7 : 10;
+    u.uLines.value = lean ? 1 : 2; u.uSteps.value = lean ? Math.min(7, v.steps) : v.steps;
     const away = map('shade-away', scale, EXACT), coarse = map('shade-coarse', scale / 4, EXACT), side = map('shade-side', scale, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
     const a = map('shade-a', scale, ONE), b = map('shade-b', scale, ONE), last = map('shade', scale);
     this.cells.value.set(away.width, away.height);

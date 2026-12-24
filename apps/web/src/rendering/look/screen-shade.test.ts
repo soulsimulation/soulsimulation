@@ -34,7 +34,7 @@ void test('a device that cannot keep exact distances falls back to the page\'s o
 });
 
 void test('a sharp screen costs no more, and a page that had to draw fewer pixels looks along fewer lines', () => {
-  assert.deepEqual([0.7, 1, 2].map(shadeScale), [0.5, 0.5, 0.25]);
+  assert.deepEqual([0.7, 1, 2].map((ratio) => shadeScale(ratio, 0.5)), [0.5, 0.5, 0.25]);
   const { look, draw, filled } = view(true, 2); look.values({ occlusion: { strength: 1 } }); draw(); assert.equal(filled[0], '40x20'); look.dispose();
   assert.deepEqual([shadeLean('auto', 1, false), shadeLean('auto', 0.85, false), shadeLean('auto', 0.85, true), shadeLean('full', 0.5, false), shadeLean('lean', 2, true)], [false, true, false, false, true]);
 });
