@@ -94,8 +94,8 @@ impl Placed {
             };
             // Of one that is under way over the ground the log has where it was put down last, not where it is.
             let goes = under_way(thing.fields());
-            let same = !goes & *things.entry(node).or_insert_with(|| {
-                if same && self.fields.get(&node) == Some(thing.fields()) {
+            let same = *things.entry(node).or_insert_with(|| {
+                if same && !goes && self.fields.get(&node) == Some(thing.fields()) {
                     return true;
                 }
                 self.fields.insert(node, thing.fields().clone());

@@ -989,7 +989,7 @@ fn i10182_somebody_asleep_on_a_mat_is_never_run_over() {
     assert!(held(&said), "the mat still lies there: {said:?}");
     let at = Spot {
         slot: None,
-        position: v3(0, 0, -100 * M),
+        position: v3(15 * M, 0, -100 * M),
         orientation: Quat::IDENTITY,
         support: Support::Surface {
             surface: l.w.ground,
