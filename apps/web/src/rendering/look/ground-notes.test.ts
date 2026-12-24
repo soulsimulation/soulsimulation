@@ -48,7 +48,7 @@ void test('the page works out for itself what the card draws: heights, what stan
     const x = -half + (i + 0.5) * CELL, z = -half + (j + 0.5) * CELL; level = Math.max(level, Math.abs(notes.height(x, z)! - seen.high(i, j))); for (const c of [0, 1, 2, 3] as const) off[c] = Math.max(off[c], Math.abs(notes.mark(x, z, c) - seen.marks[(j * seen.n + i) * 5 + c]));
     const solid = seen.split[(j * seen.n + i) * 5 + 1] > 80 / 255; if (solid) stands++; if (solid !== notes.stands(x, z)) other++;
   }
-  assert.ok(level < 0.001, `heights are ${level} m apart`); assert.ok(stands > 60); assert.ok(other <= stands * 0.02, `${other} of ${stands} squares differ`); console.log(level, other, stands, off); off.forEach((v, c) => assert.ok(v < 0.03, `channel ${c}: ${v}`));
+  assert.ok(level < 0.001, `heights are ${level} m apart`); assert.ok(stands > 60); assert.ok(other <= stands * 0.02, `${other} of ${stands} squares differ`); off.forEach((v, c) => assert.ok(v < 0.03, `channel ${c}: ${v}`));
   notes.tint(-15, -12, tint); assert.ok(Math.abs(tint.r - 0.5 * 0.485) < 0.002 && Math.abs(tint.g - 0.3) < 0.002);
 });
 
@@ -63,7 +63,7 @@ void test('whoever walks on keeps what is known, and gets the strip ahead and wh
 });
 void test('what is near the camera comes first, and what is not there yet is said to be missing', () => {
   const { ground, standing } = place(), notes = new GroundNotes(); notes.start({ x: 0, z: 0, size: 256, base: 0 }, SIDE, ground, standing, SCALES, [EVERYWHERE], { x: 5, z: 5 }); assert.equal(notes.knows(5, 5, 8), false);
-  while (!notes.ready) notes.step(-Infinity); notes.turn(); assert.ok(notes.busy && notes.knows(5, 5, 38) && !notes.knows(5, 5, 120)); assert.notEqual(notes.height(5, 5), null);
+  notes.turn(); while (!notes.knows(5, 5, 18)) notes.step(-Infinity); assert.ok(notes.busy && !notes.knows(5, 5, 100)); assert.notEqual(notes.height(5, 5), null);
   while (notes.busy) notes.step(-Infinity); assert.ok(notes.knows(5, 5, 1000));
   // given up half way: nothing half made stays
   notes.start({ x: 64, z: 0, size: 256, base: 0 }, SIDE, ground, standing, SCALES, [], { x: 5, z: 5 }); notes.step(-Infinity); notes.stop(); assert.ok(!notes.busy && notes.knows(5, 5, 40)); notes.dispose(); assert.equal(notes.height(5, 5), null);

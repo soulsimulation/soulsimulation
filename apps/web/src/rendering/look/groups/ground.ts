@@ -75,8 +75,9 @@ registerLookPatch({ id: 'far-rock', order: 60, uniforms: rockUniforms, applies: 
 registerLookPatch({ id: 'far-air', order: 965, uniforms: farUniforms, applies: (material) => farLand.has(material), patch: (shader) => farAir(shader) });
 registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, applies: (material) => material.name === 'look far rock', patch: (shader) => farAir(shader, true) }); // after 'air-distance'
 
-/** Between two looks at what stands there; and how long a frame works on sand and stones. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, NOTES_MS = 2;
+/** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
+ *  know of the ground, before the first picture of it too. */
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, NOTES_MS = 2, FIRST_MS = 6;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
@@ -177,7 +178,7 @@ registerLookFrame({
         drift.touch(changes); still.drew(); changes = [];
       }
     }
-    map.step(shot ? Infinity : now + NOTES_MS);
+    map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
       if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, 1); }

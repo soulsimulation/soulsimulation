@@ -13,8 +13,8 @@ const N = 128, FINE = 2, M = N * FINE;
 export const TILES = 8;
 /** Squares round a tile that the blurs reach; how far the wide one goes; every so many squares a colour is kept. */
 const PAD = 32, WIDE = 20, HUE = 4, HUES = N / HUE;
-/** Metres: a thing that changed may reach so far beyond the square it was counted in; and what is worked out before anything is laid. */
-const BEYOND = 8, FIRST = 40;
+/** Metres: a thing that changed may reach so far beyond the square it was counted in. */
+const BEYOND = 8;
 /** Tiles drawn together, so that a large mesh is gone through once for all of them. */
 const BATCH = 16;
 const NONE = -30000;
@@ -29,30 +29,34 @@ type Solid = { mesh: THREE.Mesh; box: THREE.Box3 | null; id: string; ground: boo
 /** Metres from a place to the nearest point of a square. */
 const away = (s: Square, x: number, z: number) => Math.hypot(Math.max(s.x0 - x, 0, x - s.x1), Math.max(s.z0 - z, 0, z - s.z1));
 
+/** Counts triangles over all meshes: many small ones are as much work as a large one. */
+let turns = 0;
 /** Every triangle of a mesh, in the world, that comes near one of these boxes and between two heights; gives control back
  *  now and then. `up`: does it face the sky? */
 function* triangles(mesh: THREE.Mesh, near: (x0: number, z0: number, x1: number, z1: number) => boolean, low: number, high: number, each: (p: Float64Array, up: boolean, a: number, b: number, c: number) => void): Generator<void, void> {
   const g = mesh.geometry, at = g.attributes.position as THREE.BufferAttribute, index = g.index, raw = !(at as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && at.array instanceof Float32Array && at.itemSize === 3 ? at.array : null;
   if (raw && raw.length < at.count * 3 || index && !index.array.length) return; // its numbers went to the card and were let go
   const corners = Math.min(index ? index.count : at.count, g.drawRange.start + g.drawRange.count), many = mesh as THREE.InstancedMesh, turned = mesh.matrixWorld.determinant() < 0, p = new Float64Array(9), v = new THREE.Vector3(), m = new THREE.Matrix4();
-  const places: THREE.Matrix4[] = [];
-  if (many.isInstancedMesh) { // the page sorts its copies as the camera goes: all of them now, in one go
-    if (!g.boundingBox) g.computeBoundingBox(); const box = new THREE.Box3();
-    for (let i = 0; i < many.count; i++) { m.fromArray(many.instanceMatrix.array, i * 16).premultiply(mesh.matrixWorld); box.copy(g.boundingBox!).applyMatrix4(m); if (box.max.y > low && box.min.y < high && near(box.min.x, box.min.z, box.max.x, box.max.z)) places.push(m.clone()); }
-    yield;
-  } else places.push(mesh.matrixWorld);
-  let count = 0;
-  for (const { elements: e } of places) for (let k = g.drawRange.start; k + 2 < corners; k += 3) {
-    if (!(++count & 2047)) yield;
-    const a = index ? index.getX(k) : k, b = index ? index.getX(k + 1) : k + 1, c = index ? index.getX(k + 2) : k + 2;
-    for (let q = 0; q < 3; q++) {
-      const i = q === 0 ? a : q === 1 ? b : c; let x: number, y: number, z: number;
-      if (raw) { x = raw[i * 3]; y = raw[i * 3 + 1]; z = raw[i * 3 + 2]; } else { v.fromBufferAttribute(at, i); x = v.x; y = v.y; z = v.z; }
-      p[q * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]; p[q * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; p[q * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+  const copies = many.isInstancedMesh ? many.instanceMatrix.array.slice(0, many.count * 16) : null; if (!g.boundingSphere) g.computeBoundingSphere(); // the page sorts its copies as the camera goes: all of them now, in one go
+  for (let n = 0; n < (copies ? many.count : 1); n++) {
+    const e = copies ? m.fromArray(copies, n * 16).premultiply(mesh.matrixWorld).elements : mesh.matrixWorld.elements;
+    if (copies) {
+      if (!(++turns & 511)) yield;
+      const { center: o, radius } = g.boundingSphere!, r = radius * Math.sqrt(Math.max(e[0] ** 2 + e[1] ** 2 + e[2] ** 2, e[4] ** 2 + e[5] ** 2 + e[6] ** 2, e[8] ** 2 + e[9] ** 2 + e[10] ** 2)), x = e[0] * o.x + e[4] * o.y + e[8] * o.z + e[12], y = e[1] * o.x + e[5] * o.y + e[9] * o.z + e[13], z = e[2] * o.x + e[6] * o.y + e[10] * o.z + e[14];
+      if (y + r <= low || y - r >= high || !near(x - r, z - r, x + r, z + r)) continue;
     }
-    if (p[1] <= low && p[4] <= low && p[7] <= low || p[1] >= high && p[4] >= high && p[7] >= high) continue;
-    if (!near(Math.min(p[0], p[3], p[6]), Math.min(p[2], p[5], p[8]), Math.max(p[0], p[3], p[6]), Math.max(p[2], p[5], p[8]))) continue;
-    const up = (p[5] - p[2]) * (p[6] - p[0]) - (p[3] - p[0]) * (p[8] - p[2]); if (Math.abs(up) > 1e-10) each(p, up > 0 !== turned, a, b, c);
+    for (let k = g.drawRange.start; k + 2 < corners; k += 3) {
+      if (!(++turns & 511)) yield;
+      const a = index ? index.getX(k) : k, b = index ? index.getX(k + 1) : k + 1, c = index ? index.getX(k + 2) : k + 2;
+      for (let q = 0; q < 3; q++) {
+        const i = q === 0 ? a : q === 1 ? b : c; let x: number, y: number, z: number;
+        if (raw) { x = raw[i * 3]; y = raw[i * 3 + 1]; z = raw[i * 3 + 2]; } else { v.fromBufferAttribute(at, i); x = v.x; y = v.y; z = v.z; }
+        p[q * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]; p[q * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; p[q * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      }
+      if (p[1] <= low && p[4] <= low && p[7] <= low || p[1] >= high && p[4] >= high && p[7] >= high) continue;
+      if (!near(Math.min(p[0], p[3], p[6]), Math.min(p[2], p[5], p[8]), Math.max(p[0], p[3], p[6]), Math.max(p[2], p[5], p[8]))) continue;
+      const up = (p[5] - p[2]) * (p[6] - p[0]) - (p[3] - p[0]) * (p[8] - p[2]); if (Math.abs(up) > 1e-10) each(p, up > 0 !== turned, a, b, c);
+    }
   }
 }
 /** The squares of a tile whose middles lie under a triangle: calls `at(i, j, height)`. */
@@ -73,21 +77,19 @@ function fill(p: Float64Array, x0: number, z0: number, step: number, side: numbe
 export class GroundNotes {
   private shown: Page | null = null; private next: Page | null = null;
   private work: Generator<void, void> | null = null;
-  private near = false; private marked = '';
+  private marked = '';
   /** Still at it? */
   get busy() { return !!this.work; }
-  /** Is what is near the camera done, so that `turn` may be called? */
-  get ready() { return this.near; }
   /** Begins the tiles of a square. Tiles in use are kept, but for those where something `changed` or other meshes lie now. */
   start(region: Region, side: number, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, changed: readonly Square[], eye: { x: number; z: number }) {
     const { x, z, size } = region, wide = size / TILES, cell = wide / N, a = Math.floor((x - size / 2) / wide + 1e-6), b = Math.floor((z - size / 2) / wide + 1e-6), count = Math.max(Math.ceil((x + size / 2) / wide - 1e-6) - a, Math.ceil((z + size / 2) / wide - 1e-6) - b);
     if (side !== N * TILES) throw new Error('the notes and the picture have other squares');
     const marked = `${cell}|${scales.contact}|${scales.gather}|${scales.growth}|${scales.wind}`, had = this.next ?? this.shown; if (marked !== this.marked) { this.marked = marked; changed = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; }
-    this.next = { a, b, wide: count, cell, tiles: [] }; this.near = false; this.work = this.make(this.next, had && had.cell === cell ? had : null, grounds, standing, scales, changed.slice(), eye.x, eye.z);
+    this.next = { a, b, wide: count, cell, tiles: [] }; this.work = this.make(this.next, had && had.cell === cell ? had : null, grounds, standing, scales, changed.slice(), eye.x, eye.z);
   }
   /** Works until `until` (performance.now()). */
   step(until: number): void { while (this.work) { if (this.work.next().done) this.work = null; if (performance.now() >= until) break; } }
-  /** The new square is the one in use from here on; what is far from the camera may still come. */
+  /** The new square is the one in use from here on; tiles that are not done say so (`known`), and answer with what was there. */
   turn() { if (this.next) { this.shown = this.next; this.next = null; } }
   private *make(page: Page, had: Page | null, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, changed: readonly Square[], x: number, z: number): Generator<void, void> {
     const { a, b, wide, cell } = page, length = cell * N, square = (k: number): Square => ({ x0: (a + k % wide) * length, z0: (b + Math.floor(k / wide)) * length, x1: (a + k % wide + 1) * length, z1: (b + Math.floor(k / wide) + 1) * length });
@@ -98,7 +100,7 @@ export class GroundNotes {
     const within = (s: Solid, q: Square) => !s.box || s.box.min.x < q.x1 && s.box.max.x > q.x0 && s.box.min.z < q.z1 && s.box.max.z > q.z0;
     const drawn = new Map<number, Drawn>(), made: string[] = [];
     for (const k of all) {
-      made[k] = solids.filter((s) => within(s, squares[k])).map((s) => s.id).join(); if (!(k & 7)) yield;
+      made[k] = solids.filter((s) => within(s, squares[k])).map((s) => s.id).join(); if (!(k & 3)) yield;
       const i = had ? k % wide + a - had.a : -1, j = had ? Math.floor(k / wide) + b - had.b : -1, t = had && i >= 0 && j >= 0 && i < had.wide && j < had.wide ? had.tiles[j * had.wide + i] : null; if (!t) { page.tiles[k] = null; continue; }
       const old = t.old || t.made !== made[k] || changed.some((c) => meets(c, squares[k], BEYOND)); page.tiles[k] = old ? { ...t, old } : t; if (!old) drawn.set(k, t.drawn);
     }
@@ -115,16 +117,14 @@ export class GroundNotes {
         page.tiles[k] = { drawn: from[4]!, from, marks: yield* blurred(from, scales, cell), made: made[k], old: false }; yield;
       }
     };
-    const close = order.filter((k) => away(squares[k], x, z) < FIRST);
-    yield* mark(); this.near = close.every((k) => page.tiles[k] && !page.tiles[k]!.old);
+    yield* mark();
     // tiles are drawn with those around them, which their marks need
     for (;;) {
       const batch: number[] = []; for (const k of order) { if (batch.length >= BATCH) break; for (const n of around(k)) if (n !== null && !drawn.has(n) && !batch.includes(n)) batch.push(n); }
       if (!batch.length) break;
       for (const [k, d] of yield* draw(batch, squares, solids, within, cell, drawn, page)) drawn.set(k, d);
-      yield* mark(); this.near ||= close.every((k) => page.tiles[k] && !page.tiles[k]!.old);
+      yield* mark();
     }
-    this.near = true;
   }
   /** Is everything within so many metres of a place worked out, as far as the square goes? */
   knows(x: number, z: number, reach: number): boolean { return this.known({ x0: x - reach, z0: z - reach, x1: x + reach, z1: z + reach }); }
@@ -145,8 +145,8 @@ export class GroundNotes {
   stands(x: number, z: number): boolean { if (!this.shown) return false; const i = Math.floor(x / this.shown.cell), j = Math.floor(z / this.shown.cell), s = this.tile(i, j)?.drawn.split; return !!s && s[((j & N - 1) * N + (i & N - 1)) * 4 + 1] > 80; }
   tint(x: number, z: number, out: THREE.Color): THREE.Color { if (!this.shown) return out; const i = Math.floor(x / this.shown.cell), j = Math.floor(z / this.shown.cell), t = this.tile(i, j); if (!t) return out; const k = (((j & N - 1) >> 2) * HUES + ((i & N - 1) >> 2)) * 3, h = t.drawn.hues; return out.setRGB(h[k], h[k + 1], h[k + 2]); }
   /** Gives up what is being made. The next start makes everything new. */
-  stop() { this.work = null; this.next = null; this.near = false; this.marked = ''; }
-  dispose() { this.work = null; this.shown = this.next = null; this.near = false; }
+  stop() { this.work = null; this.next = null; this.marked = ''; }
+  dispose() { this.work = null; this.shown = this.next = null; }
 }
 
 /** Draws these tiles as the card does: the ground, then what is tended, then what a slab lying on the ground cuts. */
@@ -207,35 +207,32 @@ function* draw(batch: readonly number[], squares: readonly Square[], solids: rea
   return out;
 }
 
-const weights = (width: number) => { const out: number[] = []; let all = 0; for (let d = -WIDE; d <= WIDE; d++) { const w = Math.exp(-0.5 * d * d / (width * width)); out.push(w); all += w; } return out.map((w) => w / all < 1e-5 ? 0 : w / all); };
+/** A blur's weights, as far as they count: `out[k]` for the squares `k - reach` away. */
+const weights = (width: number) => { const out: number[] = []; let all = 0; for (let d = -WIDE; d <= WIDE; d++) { const w = Math.exp(-0.5 * d * d / (width * width)); out.push(w); all += w; } let cut = 0; while (cut < WIDE && out[cut] / all < 1e-5) cut++; return out.slice(cut, out.length - cut).map((w) => w / all); };
 /** How near a tile's squares are to what is there: the card's two blurs, across and then along, over the tiles around. */
 function* blurred(from: readonly (Drawn | null)[], scales: MapScales, cell: number): Generator<void, Uint8Array | null> {
   if (from.every((d) => !d?.split)) return null;
-  const W = N + 2 * PAD, seen = new Float32Array(W * W * 4), half = new Float32Array(W * W * 4), out = new Uint8Array(N * N * 4), any = new Uint8Array(W);
-  for (let j = 0; j < W; j++) { const v = j - PAD, b = v < 0 ? 0 : v < N ? 1 : 2; for (let i = 0; i < W; i++) { const u = i - PAD, s = from[b * 3 + (u < 0 ? 0 : u < N ? 1 : 2)]?.split; if (!s) continue; const at = ((v & N - 1) * N + (u & N - 1)) * 4; for (let c = 0; c < 4; c++) if (s[at + c]) { seen[(j * W + i) * 4 + c] = s[at + c] / 255; any[j] = 1; } } }
-  yield;
-  const kinds = [scales.contact, scales.gather, scales.growth].map((w) => weights(w / cell)), shift = [-Math.cos(scales.wind), -Math.sin(scales.wind)].map((w) => w * scales.gather * 0.45 / cell), box = weights(1).map((_, k) => Math.abs(k - WIDE) < 3 ? 0.2 : 0); kinds.push(box);
-  for (let j = 0; j < W; j++) {
-    if (!any[j]) continue; if (!(j & 15)) yield;
-    for (let c = 0; c < 4; c++) { const w = kinds[c], more = c === 1 ? PAD - WIDE : 0; for (let i = PAD - more; i < PAD + N + more; i++) { let sum = 0; for (let d = -WIDE; d <= WIDE; d++) { const k = w[d + WIDE]; if (k) sum += seen[(j * W + i + d) * 4 + c] * k; } half[(j * W + i) * 4 + c] = sum; } }
-  }
-  // the second time what gathers is looked up a little into the wind
-  const su = Math.floor(shift[0]), sv = Math.floor(shift[1]), p = shift[0] - su, q = shift[1] - sv, near = 1 - p;
-  for (let j = 0; j < N; j++) {
-    if (!(j & 15)) yield; const swept = from[4]?.swept;
-    let some = 0; for (let d = -PAD; d <= PAD; d++) some |= any[j + PAD + d] ?? 0; if (!some) continue;
-    for (let i = 0; i < N; i++) {
-      const at = (j * N + i) * 4;
-      for (let c = 0; c < 4; c++) {
-        const w = kinds[c]; let sum = 0;
-        for (let d = -WIDE; d <= WIDE; d++) {
-          const k = w[d + WIDE]; if (!k) continue; const row = j + PAD + d; if (c !== 1) { sum += half[(row * W + i + PAD) * 4 + c] * k; continue; }
-          const a = ((row + sv) * W + i + PAD + su) * 4 + 1; sum += ((half[a] * near + half[a + 4] * p) * (1 - q) + (half[a + W * 4] * near + half[a + W * 4 + 4] * p) * q) * k;
-        }
-        if (c === 1) sum = (1 - Math.exp(-7 * sum)) * (1 - 0.8 * (swept ? swept[j * N + i] / 255 : 0)); // a thin shell is a wall too; floors and mats stay swept
-        out[at + c] = Math.min(255, Math.round(sum * 255));
+  const W = N + 2 * PAD, out = new Uint8Array(N * N * 4), swept = from[4]?.swept, own = new Float32Array(W * W), across = new Float32Array(W * W), sum = new Float32Array(N), held = new Uint8Array(W);
+  const shift = [-Math.cos(scales.wind), -Math.sin(scales.wind)].map((w) => w * scales.gather * 0.45 / cell), su = Math.floor(shift[0]), sv = Math.floor(shift[1]), p = shift[0] - su, q = shift[1] - sv;
+  for (let c = 0; c < 4; c++) {
+    let any = false; own.fill(0); held.fill(0);
+    for (let j = 0; j < W; j++) { const v = j - PAD, b = v < 0 ? 0 : v < N ? 3 : 6; for (let a = 0; a < 3; a++) { const s = from[b + a]?.split; if (!s) continue; const i0 = a === 0 ? 0 : a === 1 ? PAD : PAD + N, i1 = a === 0 ? PAD : a === 1 ? PAD + N : W; for (let i = i0; i < i1; i++) { const k = s[((v & N - 1) * N + (i - PAD & N - 1)) * 4 + c]; if (k) { own[j * W + i] = k; held[j] = 1; any = true; } } } }
+    yield; if (!any) continue;
+    const w = c === 3 ? [0.2, 0.2, 0.2, 0.2, 0.2] : weights([scales.contact, scales.gather, scales.growth][c] / cell), reach = (w.length - 1) / 2; across.fill(0);
+    for (let j = 0; j < W; j++) if (held[j]) for (let k = 0; k < w.length; k++) { const by = w[k], at = j * W, d = k - reach; for (let i = WIDE; i < W - WIDE; i++) across[at + i] += own[at + i + d] * by; }
+    yield;
+    for (let j = 0; j < N; j++) {
+      let some = false; sum.fill(0);
+      for (let k = 0; k < w.length; k++) {
+        const row = j + PAD + k - reach;
+        if (c !== 1) { if (!held[row]) continue; some = true; const by = w[k], at = row * W + PAD; for (let i = 0; i < N; i++) sum[i] += across[at + i] * by; continue; }
+        // what gathers is looked up a little into the wind
+        if (!held[row + sv] && !held[row + sv + 1]) continue; some = true; const at = (row + sv) * W + PAD + su, a = w[k] * (1 - p) * (1 - q), b = w[k] * p * (1 - q), l = w[k] * (1 - p) * q, r = w[k] * p * q; for (let i = 0; i < N; i++) sum[i] += across[at + i] * a + across[at + i + 1] * b + across[at + W + i] * l + across[at + W + i + 1] * r;
       }
+      if (some) for (let i = 0; i < N; i++) out[(j * N + i) * 4 + c] = Math.min(255, c === 1 ? 255 * (1 - Math.exp(-7 / 255 * sum[i])) * (1 - 0.8 / 255 * (swept ? swept[j * N + i] : 0)) : sum[i]) + 0.5; // a thin shell is a wall too; floors and mats stay swept
+      if (c === 1 && j === 63) yield;
     }
+    yield;
   }
   return out;
 }
