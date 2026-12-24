@@ -21,14 +21,14 @@ export const airLight = {
   uAirSun: { value: new THREE.Color(0, 0, 0) },
   /** x: how fast it falls from towards the sun to aside (Henyey and Greenstein's g), y: what is left aside, z: metres up at
    *  which a third of the air's dust is left. */
-  uAirShape: { value: new THREE.Vector3(0.6, 0.1, 60) },
+  uAirShape: { value: new THREE.Vector4(0.6, 0.1, 60, 0) },
   /** Where there is air that shows light: least and most corner, metres. */
   uAirMin: { value: new THREE.Vector3() }, uAirMax: { value: new THREE.Vector3() },
 };
 /** GLSL for a point of the air, in the world: how much sun gets there, and how it scatters towards the eye. */
 export const AIR_LIGHT_GLSL = /* glsl */`
 uniform highp sampler2DShadow tAirSunStill, tAirSunMoving;
-uniform mat4 uAirSunStill, uAirSunMoving; uniform vec3 uAirToSun, uAirSun, uAirShape, uAirMin, uAirMax;
+uniform mat4 uAirSunStill, uAirSunMoving; uniform vec3 uAirToSun, uAirSun, uAirMin, uAirMax; uniform vec4 uAirShape;
 // 1 in the middle of a box of 0..1, 0 at its sides
 float airInside( vec3 at, vec3 soft ) { vec3 e = smoothstep( vec3( 0.0 ), soft, min( at, 1.0 - at ) ); return e.x * e.y * e.z; }
 // how much sun gets to a point, 0 to 1; known: how well the shadow maps know it, falling to 0 at the sides of their box
@@ -46,18 +46,20 @@ float airShadeBeside( vec3 world, vec2 aside ) {
 	a.xy += aside * airMetre( uAirSunMoving ); b.xy += aside * airMetre( uAirSunStill );
 	return 1.0 - min( texture( tAirSunMoving, a ), texture( tAirSunStill, b ) );
 }
-// how much of it comes to an eye that looks this way: all into the sun, little aside, none with the sun behind
-float airTowardsSun( vec3 dir ) {
-	float g = uAirShape.x, c = dot( dir, uAirToSun ), k = ( 1.0 - g ) * ( 1.0 - g ) / ( 1.0 + g * g - 2.0 * g * c );
-	return mix( uAirShape.y, 1.0, k * sqrt( k ) ) * smoothstep( - 0.75, 0.35, c );
-}
 // 1 looking towards the sun, 0 aside: there the air is a glow, here it shows only as beams between shade
 float airIntoSun( vec3 dir ) { return smoothstep( 0.35, 0.9, dot( dir, uAirToSun ) ); }
+// the same for an eye that looks past the sun: 1 up to about 50 degrees from it, 0 from 80
+float airRoundSun( vec3 dir ) { return smoothstep( 0.2, 0.65, dot( dir, uAirToSun ) ); }
+// how much of it comes to an eye that looks this way: all into the sun, uAirShape.w round it, uAirShape.y aside, none with the sun behind
+float airTowardsSun( vec3 dir ) {
+	float g = uAirShape.x, c = dot( dir, uAirToSun ), k = ( 1.0 - g ) * ( 1.0 - g ) / ( 1.0 + g * g - 2.0 * g * c );
+	return mix( mix( uAirShape.y, uAirShape.w, airRoundSun( dir ) ), 1.0, k * sqrt( k ) ) * smoothstep( - 0.75, 0.35, c );
+}
 `;
 /** The two maps, their matrices and the sun, as this frame draws them. False: no sun or no shadow map. */
 export function readAirLight(light: Daylight, k: LookRecord['air'], box: LookRecord['subjects']['box'] = null): boolean {
   const u = airLight, { sun, baked } = light, map = sun.shadow.map?.depthTexture ?? null, still = baked?.shadow.map?.depthTexture ?? null;
-  u.uAirShape.value.set(k.forward, k.aside, k.height);
+  u.uAirShape.value.set(k.forward, k.aside, k.height, k.around < 0 ? k.aside : k.around);
   if (box) { u.uAirMin.value.set(box[0], box[1], box[2]); u.uAirMax.value.set(box[3], box[4], box[5]); } else { u.uAirMin.value.setScalar(-1e5); u.uAirMax.value.setScalar(1e5); }
   u.uAirToSun.value.copy(sun.position).sub(sun.target.position).normalize();
   u.uAirSun.value.copy(sun.color).multiplyScalar(sun.intensity / Math.PI);
@@ -149,15 +151,15 @@ void main() { gl_FragColor = airSoft( vec2( 1.0, 0.0 ) ); }`;
  *  beside it. */
 export const BLUR_FRAG = /* glsl */`
 ${AIR_LIGHT_GLSL}${SOFT_GLSL}
-uniform vec3 uVolumeLight, uAirTint; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp, uAirShaft, uAirBare, uAirFull;
+uniform vec3 uVolumeLight, uAirTint, uAirTintAside; uniform float uAirBeams, uAirGlow, uAirOpen, uAirCrisp, uAirShaft, uAirBare, uAirFull;
 void main() {
 	vec4 sum = airSoft( vec2( 0.0, 1.0 ) );
-	vec3 light = uVolumeLight * ( uAirGlow * sum.b );
+	vec3 light = uAirTint * uVolumeLight * ( uAirGlow * sum.b );
 	if ( sum.r > 1e-3 ) {
 		vec3 dir = normalize( mat3( uLookToWorld ) * lookView( vUv ) );
 		float beside = min( 1.0, 2.0 * sum.g / sum.r );
 		float beam = uAirBeams * airTowardsSun( dir ) * sum.a * pow( min( 1.0, sum.r / sum.a ), mix( uAirShaft, uAirCrisp, airIntoSun( dir ) ) ) * mix( uAirOpen, 1.0, beside ) * mix( 1.0, uAirBare, smoothstep( 250.0, 900.0, length( lookView( vUv ) ) ) );
-		light += uAirSun * ( beam / ( 1.0 + uAirFull * beam ) );
+		light += mix( uAirTintAside, uAirTint, airRoundSun( dir ) ) * uAirSun * ( beam / ( 1.0 + uAirFull * beam ) );
 	}
-	gl_FragColor = vec4( light * uAirTint, 1.0 );
+	gl_FragColor = vec4( light, 1.0 );
 }`;
