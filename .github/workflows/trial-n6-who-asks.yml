@@ -1,0 +1,87 @@
+# Trial, never merged: who asks is looked at before the line. Format (as a patch in the log), compile, its own tests.
+name: trial-n6-who-asks
+on: { push: { branches: [trial/n6-who-asks] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-who-asks, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  own:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check || cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
+      - name: Compile
+        run: cargo clippy -p sim -p worldd --all-targets --locked --keep-going 2>&1 | grep -v "Compiling\|Checking" | head -n 500
+      - name: The line's
+        if: always()
+        run: |
+          for t in only_a_creators an_undo_whose_check_panics undos_past an_edit_whose_time undo_twice a_check_only_edit s10c i8788 g1b_edits; do
+            cargo test -p worldd --locked --lib --bins -- --nocapture $t 2>&1 | grep -v "Compiling" | tail -n 40
+          done
+      - name: Red without it
+        if: always()
+        run: |
+          cat > /tmp/r.py <<'P'
+          import sys
+          p='crates/worldd/src/answers.rs'
+          def r(a,b,n):
+              s=open(p).read(); assert s.count(a)==n,(s.count(a),a); open(p,'w').write(s.replace(a,b,1))
+          if sys.argv[1]=='1': r("if edits && !matches!(actor, Actor::Creator(_)) {","if check && !matches!(actor, Actor::Creator(_)) {",1)
+          else: r("|p| Err(check_panicked(&mut town, p.as_ref()))","|p| std::panic::resume_unwind(p)",2)
+          P
+          for n in 1 2; do
+            python3 /tmp/r.py $n
+            cargo test -p worldd --locked --lib --no-run 2>&1 | tail -n 2
+            if timeout 240 cargo test -p worldd --locked --lib -- only_a_creators an_undo_whose_check_panics > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
+            echo "RED $n"; grep -h "^test .*\(FAILED\|ok\)\|test result\|panicked\|left:\|right:\|over 60" -A1 red.txt || tail -n 20 red.txt
+            git checkout -q -- crates
+          done
+  legs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { leg: [rust, worldd, worldd-slow, worldd-long, worldd-edit-0, worldd-edit-1] }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Free disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt -c clippy --no-self-update
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Small file systems for the full-disk tests
+        if: matrix.leg == 'worldd'
+        run: |
+          disks=$RUNNER_TEMP/small-disks
+          for t in o10_a_full_disk_never_freezes_a_world o10_b_a_low_disk_is_said_before_it_is_full w5634_a_full_disk_ends_the_world_whatever_stderr_is; do
+            mkdir -p "$disks/$t"
+            sudo mount -t tmpfs -o "size=64m,mode=700,uid=$(id -u),gid=$(id -g)" tmpfs "$disks/$t"
+          done
+          echo "WORLDD_SMALL_DISKS=$disks" >> "$GITHUB_ENV"
+      - name: The leg
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: bash v2/tools/ci.sh ${{ matrix.leg }}
