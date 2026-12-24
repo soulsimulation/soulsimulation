@@ -142,7 +142,10 @@ export class StillSun implements StillShadow {
     if (!source || !(sun.intensity > 0)) return;
     const top = topOf(this.baked), revision = source.revision() + ((this.baked.userData.stillChanged as number | undefined) ?? 0), other = key !== this.box, anew = this.things.changed(top, now) || revision !== this.revision || other;
     if (other) this.shownOf = NOTHING;   // of another box: the page draws all until this one's map is there
-    if (anew) { this.revision = revision; this.box = key; this.collect(top, source.statics(), now, box); this.stale = this.hurry = true; }
+    if (anew) {
+      this.revision = revision; this.box = key; this.collect(top, source.statics(), now, box); this.stale = this.hurry = true;
+      if (this.shown) this.renderer.shadowMap.needsUpdate = true;   // the page draws its shadows in every second picture only: what came has its own in this one
+    }
     if (!this.shown && !this.parts.length) return;   // a world still on its way: an empty map would take the place of the page's own
     const behind = this.shown ? THREE.MathUtils.radToDeg(this.dir.angleTo(this.shownFor)) : Infinity;
     if (this.at < 0 && !this.stale && behind < SUN_STEP) return;
