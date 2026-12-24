@@ -689,7 +689,10 @@ fn posted_from_an_empty_board(kind: &'static str) {
             "post: yes".to_owned()
         ]
     );
-    assert_eq!(r.field(it(), 28), Some(Value::Uint(23)), "of 24 new ones");
+    // (the world's own refill, on its way since the board was empty, may have filled it again by now)
+    let sets: Vec<Value> = r.sets(it(), 28).into_iter().map(|(_, to)| to).collect();
+    let new = [Value::Uint(24), Value::Uint(23)];
+    assert!(sets.starts_with(&new), "of 24 new ones: {sets:?}");
     assert!(r.field(notice, 30).is_some(), "its words are on it");
     let now = replay(&r.initial, &r.store);
     assert_eq!(linked(&now, notice, "poster"), 1, "posted by the walker");

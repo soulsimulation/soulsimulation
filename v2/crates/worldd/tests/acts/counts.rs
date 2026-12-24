@@ -1,7 +1,7 @@
 //! A count is changed as an act's effects are written, never from a number read earlier (`sim::forms::recount`), on a
 //! served world (lockstep, 50 ms a tick). The thing is a ticket stand: a roll of tickets, each handed out with the place
-//! beside the stand. A Soul may also clear a cart that walkers go round out of the way, for which the stand has a ticket
-//! more: that act waits for the walkers' maps before it is written.
+//! beside the stand. A Soul may also hang a cart that walkers go round on the stand, out of the way, for which there is a
+//! ticket more: that act waits for the walkers' maps before it is written.
 //! `cargo test -p worldd --test acts counts -- --nocapture`.
 use super::*;
 
@@ -31,8 +31,11 @@ fn stand_kinds() -> Json {
         "clear_the_way": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
           "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:cart", "in": "here",
             "anchor": "me", "order": "nearest", "rank": 1 } } },
-          "effects": [{ "change": "remove", "what": { "arg": "item" }, "event": "cleared" },
-            { "change": "set", "field": "left", "by": 1, "event": "given_back" }] } } }"#;
+          "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "hook_1", "event": "cleared" },
+            { "change": "set", "field": "left", "by": 1, "event": "given_back" }] },
+        "tear_one_off": { "who": "anyone", "starts": "act", "steps": [],
+          "needs": [{ "need": "state", "field": "left", "at_least": 1 }],
+          "effects": [{ "change": "set", "field": "left", "by": -1, "event": "torn_off" }] } } }"#;
     let Json::Obj(mut all) = with_these() else {
         unreachable!("the entries")
     };
@@ -110,7 +113,7 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
         let cleared = sent_at(&w, at, ask);
         ran_to(&w, lands + 40);
         let said = [last_word(&taken), last_word(&cleared)];
-        let there = w.now().tree().handle(id(161)).is_some();
+        let there = parent(&w.now(), id(161));
         let has = left(&w);
         w.run.stop();
         println!("#10484 cleared at {at}, a ticket at {lands}: {said:?}, {has} left");
@@ -118,7 +121,7 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
     }
     for (at, said, there, has) in told {
         assert_eq!(said, [Ok(()), Ok(())], "{at}");
-        assert!(!there, "{at}: the cart is gone");
+        assert_eq!(there, (Some(pegs()), Some(1)), "{at}: the cart hangs");
         assert_eq!(has, 5, "{at}: one taken, one given");
     }
 }
@@ -127,19 +130,24 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
 /// less than it was before.
 #[test]
 fn i10484_an_edit_in_the_tick_of_a_take_is_not_lost() {
-    let lands = handed_out();
     let mut told = Vec::new();
-    for at in lands - 3..=lands + 1 {
-        let w = served(&stand_world(), &Mem::with(Vec::new()));
-        let ask = intent_bytes(w2(), 1, "test:take_a_ticket", Some(pegs()), none());
-        let taken = sent_at(&w, 1, ask);
-        ran_to(&w, at - 1);
-        let set = edits(&w, 1, 8, at);
-        ran_to(&w, lands + 40);
-        let (taken, set, has) = (last_word(&taken), last_word(&set), left(&w));
-        w.run.stop();
-        println!("#10484 set at {at}, a ticket at {lands}: {taken:?} {set:?}, {has} left");
-        told.push((at, taken, set, has));
+    for (takes, sets) in [(10, 9), (10, 10), (10, 11)] {
+        for first in [true, false] {
+            let w = served(&stand_world(), &Mem::with(Vec::new()));
+            ran_to(&w, 8);
+            let take = || {
+                let ask = intent_bytes(w1(), 1, "test:tear_one_off", Some(pegs()), none());
+                sent_at(&w, takes, ask)
+            };
+            let early = first.then(take);
+            let set = edits(&w, 1, 8, sets);
+            let taken = early.unwrap_or_else(take);
+            ran_to(&w, 40);
+            let (taken, set, has) = (last_word(&taken), last_word(&set), left(&w));
+            w.run.stop();
+            println!("#10484 taken at {takes}, set to 8 at {sets}: {taken:?} {set:?}, {has} left");
+            told.push((sets, taken, set, has));
+        }
     }
     let mut both = 0;
     for (at, taken, set, has) in told {
@@ -148,7 +156,7 @@ fn i10484_an_edit_in_the_tick_of_a_take_is_not_lost() {
             Ok(()) => assert!([7, 8].contains(&has), "{at}: {has} left"),
             Err(_) => assert_eq!(has, 4, "{at}"),
         }
-        both += usize::from(set.is_ok());
+        both += usize::from(set.is_ok() && at == 10);
     }
-    assert!(both > 0, "an edit got in");
+    assert!(both > 0, "an edit got in in the same tick");
 }

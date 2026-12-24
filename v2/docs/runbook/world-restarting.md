@@ -48,8 +48,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
-  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader; with none,
-  nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
+  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader (the shipper
+  moves its mark as often then, #10460); with none, nothing is shed and the line says so. What to do:
+  [operations](../../../docs/operations.md) (low disk).
 - **A world with no entries** (#9483). A start that finds no `entries/` in the world's folder never refuses. When
   `entries.before` holds exactly the set the world last served (`entries.served` keeps its digest), it puts that back and
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
@@ -65,21 +66,28 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   (`worldd: entries.shown: …`). To show such a kind again, put an entry for it back into the stopped world's `entries/`,
   without the `closed` section and with no `audience` on its state fields, and start the world.
 - **A world on an old library entry** (#7412). `health.json` has `"entries_held":[{"kind":"…","why":"…"}]` for each kind
-  whose new entry the last deploy, or the last `entries take`, did not give the world, and `"entries_pinned":<n>` for a
-  fork, whose start pins its own. The world runs well on what it has. The reason says what holds it: a value on that many
-  things, or an entry of the world's own that reads it. Neither field: the world is on the release's entries, or a deploy or
-  a rollback put its entries back, and then what it holds is asked again at the next stage. The list is the last
-  stage's: after a deploy that staged and did not swap, or rolled back and left the entries, a start shows it until the
-  next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
-  says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
-  named.
-- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was made
-  with by its hash. A start that finds one changed or gone looks for the same bytes in the world's `entries.before`, the
-  machine's templates and the ones set aside beside them, puts the file back and says so: `worldd: entries.mended: <file>:
-  …`. The changed file is kept in the world's `entries.damaged/`, under the time of that start. Nothing is to be done; the
-  folder may be removed once somebody has looked at it. Without such a copy the start is refused,
-  `served-fork-support-mismatch`, with the file's name: [restore](restore.md) into a new folder, copy only the named files
-  from its `entries/` into the stopped world, and start the world.
+  whose new entry the last deploy, or the last `entries take`, did not give the world. The world runs well on what it
+  has. The reason says what holds it: a value on that many things, or an entry of the world's own that reads it; in a
+  world made from a template also a kind that would get another hash, or an entry somebody else changed (#10234). No such
+  field: the world is on the release's entries, or a deploy or a rollback put its entries back, and then what it holds
+  is asked again at the next stage. The list is the last stage's: after a deploy that staged and did not swap, or rolled
+  back and left the entries, a start shows it until the next stage. A deploy or a rollback that put the world's entries
+  back (#9512) removes it and says `entries: entries.held removed`: the world is then on its earlier entries, whole or
+  for the kinds that rollback named.
+- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was
+  made with by its hash, and `entries.made/changes` each text a release put in its place since (#10234). A start that
+  finds one that is neither, or gone, looks in the world's `entries.made/left/`, `entries.made/` and `entries.before`,
+  the machine's templates and the ones set aside beside them: first for a text a release put there, by its hash and the
+  last first, then for the bytes `boot` names. It puts the file back and says so: `worldd: entries.mended: <file>: …`.
+  A file put back that a release had changed keeps the rule that stood for its kind (`entries.made/stood`), until the
+  next release or an operator gives it another text. The changed file is kept in the world's `entries.damaged/`, under
+  the time of that start.
+  Nothing is to be done; the folder may be removed once somebody has looked at it. Without such a copy the start is
+  refused, `served-fork-support-mismatch`, with the file's name: [restore](restore.md) the newest backup into a new folder,
+  copy only the named files from its `entries/` into the stopped world, and start the world. A file from before a
+  release goes by its own words: it shows again what that release closed, until a release changes it. A file a release
+  added, which `boot` does not name, is never put back: changed by hand, it is served as it is, and no release changes it
+  (`entries.changed-here`).
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
@@ -113,6 +121,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the claim or of an unforked world's archive open (`restart-gap`, another writer's claim, a record that does not
   decode) ends the process by name, `worldd serve: <refusal>`, as before; the unit restarts it and a deploy's canary
   fails `canary.exited`.
+- **`restart-gap` ends a start:** this folder is older than the store, which holds records the folder lacks. Start the
+  world from its newest folder, or run `ops world-restore` ([restore.md](restore.md)) into a new, empty one. Never
+  `world-aside` for this: it would move the newer history aside.
 - **A degraded public stream** (R12). When the public stream cannot recover from the store (refused or out of reach
   after its patient tries), the world does not exit: it serves its Souls with no viewers (no `views/world.json`) and
   tries again after 1, 2, 4 … s, then every 60 s, until the store answers. The journal says `worldd: the public
@@ -355,6 +366,10 @@ parts are the log's` (a fork's: records), or with 1 and why:
 | `archive-head-missing` | the archive has no head (or, a fork's, not its base), but objects of it or a copy put aside are there. When it names a copy: make the archive again by it, below. Else keep all of it as it is and file an issue |
 | `archive-bad` | the archive's head, or the mark of a remake, cannot be read. Neither command goes on. Keep everything as it is and file an issue |
 | `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
+
+On the machine of the worlds, start this and the remake below under a memory limit of its own, so that a peak ends this
+command (`Killed`) and never a world, as root: `systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 ops
+archive-compare <instance> --dir <the world's folder>`. Without the second limit the command goes on in swap instead.
 
 **Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
 that differs is found while it still runs as before.
