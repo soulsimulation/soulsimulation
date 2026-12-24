@@ -18,6 +18,14 @@ function leans({ reach, rings = [] }: Foot, k: number, y: number): number {
 }
 /** Metres: the most sand at a rock's face. It is no wall: a body that walks by goes round it. */
 const MOST = 0.19, RINGS = 6;
+/** What more is heaped into the angle where two bodies of a rock meet, and how far from the other's face that begins. */
+const ANGLE = 0.13, NEAR = 0.5;
+/** How near a point of the shape's own frame is to the face of another of its bodies: 1 at it or in it, 0 from `NEAR` metres. */
+function between(feet: readonly Foot[], own: Foot, x: number, z: number, metres: number): number {
+  let out = 0;
+  for (const f of feet) if (f !== own) { const way = Math.round(Math.atan2(z - f.z, x - f.x) / (Math.PI * 2) * AROUND + AROUND) % AROUND; out = Math.max(out, 1 - smooth(0.03, NEAR, (Math.hypot(x - f.x, z - f.z) - f.reach[way]) * metres)); }
+  return out;
+}
 /** Of its rings from inside the rock outwards: how far out, and how much of the shade in the crevice each has. */
 const OUT = [0, 0, 0, 0.10, 0.30, 0.62, 1], TOUCH = [1, 1, 0.8, 0.2, 0, 0, 0], SHADE = 0.55;
 export type Placed = { feet: readonly Foot[]; matrix: THREE.Matrix4 };
@@ -31,7 +39,7 @@ export function rockFeet(placed: readonly Placed[], map: Pick<GroundMap, 'height
     const first = pos.length / 3, tall = Math.hypot(...matrix.elements.slice(4, 7)); let whole = true;
     for (let k = 0; k < AROUND; k++) {
       const a = k / AROUND * Math.PI * 2; at.set(x + Math.cos(a) * reach[k], 0, z + Math.sin(a) * reach[k]).applyMatrix4(matrix); const dx = at.x - mid.x, dz = at.z - mid.z, low = Math.hypot(dx, dz) || 1, lee = (dx * wx + dz * wz) / low;
-      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = MOST * Math.min(1, low / 0.8) * (0.75 + 0.35 * Math.max(0, -lee) + 0.15 * Math.max(0, lee)) * (0.12 + 0.88 * smooth(0.28, 0.68, uneven)), far = low * leans(foot, k, ((map.height(at.x, at.z) ?? base) + h - matrix.elements[13]) / tall), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), jump = Math.max(...[1, AROUND - 1].map((d) => Math.abs(reach[(k + d) % AROUND] / reach[k] - 1))), dark = foot.open ? 0 : SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16)) * (1 - smooth(0.25, 0.5, jump)); // where its outline leaps no crevice runs
+      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = MOST * Math.min(1, low / 0.8) * (0.75 + 0.35 * Math.max(0, -lee) + 0.15 * Math.max(0, lee)) * (0.12 + 0.88 * smooth(0.28, 0.68, uneven)) + ANGLE * Math.min(1, low / 0.8) * between(feet, foot, x + Math.cos(a) * reach[k], z + Math.sin(a) * reach[k], tall), far = low * leans(foot, k, ((map.height(at.x, at.z) ?? base) + h - matrix.elements[13]) / tall), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), jump = Math.max(...[1, AROUND - 1].map((d) => Math.abs(reach[(k + d) % AROUND] / reach[k] - 1))), dark = foot.open ? 0 : SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16)) * (1 - smooth(0.25, 0.5, jump)); // where its outline leaps no crevice runs
       for (let r = 0; r <= RINGS; r++) { const d = r === 0 ? far * 0.6 : r === 1 ? Math.max(far * 0.7, far - 0.10) : far + (r === 2 ? Math.min(0.03, 0.1 * wide) : wide * OUT[r]), px = mid.x + dx / low * d, pz = mid.z + dz / low * d, y = map.height(px, pz); if (y === null) { whole = false; break; } const u = smooth(0, 1, Math.max(0, (d - far) / wide)); pos.push(px, y + h * (1 - u) ** 1.5 - 0.012 * u, pz); shade.push(dark * TOUCH[r]); }
       if (!whole) break;
     }
