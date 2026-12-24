@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 
-use directoryd::directory::store::{Store, When};
+use directoryd::directory::store::{Store, Tag, When};
 use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use replica::audience::{REFERENCE, WORDS};
@@ -237,6 +237,10 @@ impl<S: Store> Store for Shared<S> {
 
     fn list(&self, prefix: &str) -> R<Vec<String>> {
         self.0.list(prefix)
+    }
+
+    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
+        self.0.listed(prefix)
     }
 
     fn delete(&self, key: &str) -> R<()> {
@@ -1381,6 +1385,12 @@ struct Shelved {
     hash: [u8; 32],
 }
 
+/// A bundle object that a start found in the store: its window's start, and what the store's list says it holds.
+struct Found {
+    start: i64,
+    tag: Tag,
+}
+
 /// The most older copies one call of [`Shelf::let_go`] removes. A store that refused for a day leaves thousands due at
 /// once; what is to be saved, and a stop's last window, wait for one call and not for all of them.
 pub const LET_GO_MOST: usize = 16;
@@ -1406,11 +1416,12 @@ pub struct Shelf<S: Store> {
     /// The ETag of each view written here (V4's event index and coarse levels), to write over it.
     etags: BTreeMap<String, String>,
     pub writes: Writes,
+    /// The bundles made again that the store has as they were made, by its list, so neither sent nor read (#10008).
+    pub found: u64,
     based: bool,
-    /// #8939: the bundle objects a start found, each with its window's start, that this run has not written again.
-    /// Once the run has passed a window it did not write, its object is gone from its day's index and the store
-    /// ([`Shelf::drop_stale`]).
-    stale: BTreeMap<String, i64>,
+    /// #8939: the bundle objects a start found that this run has not made again. Once the run has passed a window it did
+    /// not make, its object is gone from its day's index and the store ([`Shelf::drop_stale`]).
+    stale: BTreeMap<String, Found>,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
@@ -1429,6 +1440,7 @@ impl<S: Store> Shelf<S> {
             ahead: None,
             etags: BTreeMap::new(),
             writes: Writes::default(),
+            found: 0,
             based: false,
             stale: BTreeMap::new(),
             grounds: None,
@@ -1458,16 +1470,16 @@ impl<S: Store> Shelf<S> {
     }
 
     /// #8939: every bundle object in the store, by key, with its window's start (`<start>` or `<start>-<hash>`).
-    fn bundle_objects(&self) -> R<BTreeMap<String, i64>> {
+    fn bundle_objects(&self) -> R<BTreeMap<String, Found>> {
         Ok(self
             .store
-            .list(&format!("{}bundles/", self.prefix))?
+            .listed(&format!("{}bundles/", self.prefix))?
             .into_iter()
-            .filter_map(|key| {
+            .filter_map(|(key, tag)| {
                 let name = key.rsplit('/').next()?;
                 let start = hashed_start(&key).unwrap_or(name);
                 let start = start.parse::<i64>().ok()?;
-                Some((key, start))
+                Some((key, Found { start, tag }))
             })
             .collect())
     }
@@ -1515,6 +1527,8 @@ impl<S: Store> Shelf<S> {
         });
         for key in &due[..gone] {
             self.older.remove(key);
+            // Not in the store any more: made again, it is written again (#10008).
+            self.stale.remove(key);
         }
         if done.is_err() {
             for key in &due[gone..] {
@@ -1535,8 +1549,8 @@ impl<S: Store> Shelf<S> {
         let gone: Vec<(String, i64)> = self
             .stale
             .iter()
-            .filter(|(_, start)| start.saturating_add(WINDOW) <= reached)
-            .map(|(k, s)| (k.clone(), *s))
+            .filter(|(_, found)| found.start.saturating_add(WINDOW) <= reached)
+            .map(|(k, found)| (k.clone(), found.start))
             .collect();
         let mut days: BTreeMap<i64, std::collections::BTreeSet<&str>> = BTreeMap::new();
         for (key, start) in &gone {
@@ -1663,11 +1677,17 @@ impl<S: Store> Shelf<S> {
             self.day = None;
         }
         let key = self.bundle_key(b, hashed);
-        self.stale.remove(&key);
-        if hashed {
-            immutable_store(&self.store, &key, &bundle_stored(b))?;
+        let stored = bundle_stored(b);
+        // #10008: a start makes every window again, and the store's list says which of them it has as they were made.
+        if self.stale.remove(&key).is_some_and(|f| f.tag.is(&stored)) {
+            self.found += 1;
         } else {
-            put(&self.store, &key, &bundle_stored(b), None)?;
+            if hashed {
+                immutable_store(&self.store, &key, &stored)?;
+            } else {
+                put(&self.store, &key, &stored, None)?;
+            }
+            self.writes.bundles += 1;
         }
         self.index_row(Shelved {
             start: b.start,
@@ -1692,10 +1712,16 @@ impl<S: Store> Shelf<S> {
 
     /// A bundle written under its content hash, which no index names yet (#7722): a re-derivation writes each one as
     /// it is made and keeps only its row, so what it holds does not grow with the history. Its day index is written
-    /// with [`Shelf::index_row`] once every bundle is made.
-    fn put_unindexed(&self, b: &Bundle) -> R<Shelved> {
-        let key = self.bundle_key(b, true);
-        immutable_store(&self.store, &key, &bundle_stored(b))?;
+    /// with [`Shelf::index_row`] once every bundle is made, and until then `stale` keeps it. One that the store has as
+    /// it was made is not sent (#10008).
+    fn put_unindexed(&mut self, b: &Bundle) -> R<Shelved> {
+        let (key, stored) = (self.bundle_key(b, true), bundle_stored(b));
+        if self.stale.get(&key).is_some_and(|f| f.tag.is(&stored)) {
+            self.found += 1;
+        } else {
+            immutable_store(&self.store, &key, &stored)?;
+            self.writes.bundles += 1;
+        }
         Ok(Shelved {
             start: b.start,
             key,
@@ -1711,7 +1737,6 @@ impl<S: Store> Shelf<S> {
             self.write_index()?;
             self.day = None;
         }
-        self.writes.bundles += 1;
         if self.day.is_none() {
             let existing = if self.based {
                 self.store.get(&self.index_key(day))?

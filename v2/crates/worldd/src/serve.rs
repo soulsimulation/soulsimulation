@@ -132,7 +132,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use archive::{Archiver, Base as ArchiveBase, Shared};
 use directoryd::accounts::principal_text;
 use directoryd::directory::Directory;
-use directoryd::directory::store::{Object, Store, When};
+use directoryd::directory::store::{Object, Store, Tag, When};
 use directoryd::worlds::list::creator_of as directory_creator_of;
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
@@ -3619,6 +3619,9 @@ impl Store for Again {
     fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
         self.answered(|| self.store.list(prefix))
     }
+    fn listed(&self, prefix: &str) -> Result<Vec<(String, Tag)>, Refusal> {
+        self.answered(|| self.store.listed(prefix))
+    }
     fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
         // Listed as pending before the store holds it, until its copy is placed (#5485).
         let write = if history_public_key(key) {
@@ -4448,6 +4451,15 @@ fn archive_parts(
             feed.cut
         );
     }
+    // Said also when none was found: a store whose list gives no MD5 is seen by it (#10008).
+    if a.shelf.found + a.shelf.writes.bundles > 0 {
+        let _ = writeln!(
+            std::io::stdout(),
+            "archive: {} minutes of the public history made again are in the store as made, {} were sent",
+            a.shelf.found,
+            a.shelf.writes.bundles
+        );
+    }
     // How far its closed objects reach, for the log's compactor (#3837), and no farther than the parts taken since it
     // began: each of those was found to be the one that is archived ([`Archiver::push`]). And what the open one holds
     // (#9795).
@@ -4524,6 +4536,8 @@ fn archive_parts(
                 return Ok(());
             }
         }
+        // A bundle was written, so its day's index names it at once. One made again at a start that the store has is not
+        // written: the index there names it already, or the next one published does (#10008).
         if feed.place.ended == 0 && a.shelf.writes.bundles != indexed {
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
