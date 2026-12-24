@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -35,7 +36,8 @@ test('a body that darkens the ground itself, and one nobody sees, are left out',
 
 test('the ground\'s lamp light, and nothing else, is less below a body; no texture more; without the volume the text stays', () => {
   const lamps = 'irradiance += max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) * uVolumeLight;';
+  assert.ok(readFileSync(new URL('./groups/volume.ts', import.meta.url), 'utf8').includes('max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) )'), 'the volume says it in other words now: change both');
   const shader = { vertexShader: '', fragmentShader: `#include <common>\nuniform sampler3D uVolume;\n${lamps}`, uniforms: {} } as never as { fragmentShader: string }, patch = (s: object) => bodyRest.patch!(s as never, null as never);
-  assert.equal(patch(shader), true); assert.match(shader.fragmentShader, /\) \) \* uVolumeLight \* restLeaves\( vEdenNightWorld, volumeN, volumeCell \);/); assert.equal(shader.fragmentShader.match(/sampler/g)!.length, 1);
+  assert.equal(patch(shader), true); assert.match(shader.fragmentShader, /dot\( volumeCell\.xyz, volumeN \) \) \* restLeaves\( vEdenNightWorld, volumeN, volumeCell \) \* uVolumeLight;/); assert.equal(shader.fragmentShader.match(/sampler/g)!.length, 1);
   const none = { vertexShader: '', fragmentShader: '#include <common>', uniforms: {} }; assert.equal(patch(none), true); assert.equal(none.fragmentShader, '#include <common>');
 });

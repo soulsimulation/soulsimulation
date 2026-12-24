@@ -46,7 +46,7 @@ export const screenShade = {
   lamps: 0,
   /** Metres to walk towards them, how wide a lamp is seen (a share of the way: the edge gets softer with it), and how low they
    *  can seem to stand (the rise of the walk for its length): lamps in the grass would throw shadows without an end. */
-  lampReach: 3, lampWide: 0.35, lampRise: 0.25,
+  lampReach: 2.2, lampWide: 0.35, lampRise: 0.25,
 };
 
 // A texel of the small maps stands for one pixel of the scene. Its middle falls just between pixels, where rounding would
@@ -107,12 +107,14 @@ float shadeLamps( vec3 at, vec3 side, float low, float k ) {
 	if ( much < 0.02 ) return 1.0;
 	vec3 to = from.xyz / one; float rise = dot( to, up ); to = normalize( to + up * ( max( rise, uLampRise ) - rise ) );
 	to = normalize( to + normalize( cross( to, up ) + 1e-4 ) * ( ( k + 0.5 ) / 16.0 - 0.5 ) * uLampWalk.z ) * turn;
+	vec3 start = at + side * low; vec4 p0 = uLookProjection * vec4( start, 1.0 ), p1 = uLookProjection * vec4( to, 0.0 ); // on the screen too it is a straight line
 	for ( int s = 0; s < uLampSteps; s ++ ) {
-		float t = ( float( s ) + fract( k * 0.618034 + 0.31 ) ) / float( uLampSteps ), gone = 2.0 * low + uLampWalk.y * t * t;
-		vec3 q = at + side * low + to * gone; if ( q.z > -0.05 ) break;
-		vec2 uv = lookOnScreen( q ); if ( any( notEqual( uv, clamp( uv, 0.0, 1.0 ) ) ) ) break;
-		float before = -q.z - shadeAway( ivec2( uv * vec2( uCells ) ) );
-		if ( before < low || before > 0.25 + 0.35 * gone ) continue;
+		// short steps first: a stone a hand high throws a shade no longer than itself
+		float t = ( float( s ) + fract( k * 0.618034 + 0.31 ) ) / float( uLampSteps ), gone = 2.0 * low + uLampWalk.y * t * t * sqrt( t );
+		vec4 q = p0 + p1 * gone; float deep = - start.z - to.z * gone; if ( deep < 0.05 ) break;
+		vec2 uv = q.xy / q.w * 0.5 + 0.5; if ( any( notEqual( uv, clamp( uv, 0.0, 1.0 ) ) ) ) break;
+		float before = deep - shadeAway( ivec2( uv * vec2( uCells ) ) );
+		if ( before < 0.25 * low || before > 0.25 + 0.35 * gone ) continue;
 		vec3 there = lookShown( uv ).rgb; if ( min( there.r, there.g ) > 0.85 ) continue; // a lamp is in nobody's way
 		return 1.0 - much * ( 1.0 - smoothstep( 0.4, 1.0, gone / uLampWalk.y ) );
 	}

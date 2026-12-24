@@ -54,8 +54,8 @@ float restLeaves( vec3 at, vec3 up, vec4 cell ) {
 	}
 	return pow( left, uRestMuch );
 }`;
-/** The line of groups/volume.ts that adds the lamps' light. */
-const LAMPS = '+ 0.5 * dot( volumeCell.xyz, volumeN ) ) * uVolumeLight;';
+/** What comes straight from the lamps, as groups/volume.ts reckons it; what else it adds stays as it is. */
+const LAMPS = 'max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) )';
 export const bodyRest: LookPatch = {
   id: 'body-rest', order: 151, uniforms, // after the volume, whose line it changes
   applies: (material, object, record, tier) => tier === 'full' && record.light.underBodies > 0 && record.subjects.bodies.length > 0 && !!record.subjects.box && record.volume.strength > 0
@@ -63,7 +63,7 @@ export const bodyRest: LookPatch = {
   patch: (shader) => {
     if (!shader.fragmentShader.includes('uniform sampler3D uVolume;')) return true; // the volume was left out, and said so
     if (!shader.fragmentShader.includes(LAMPS)) return false;
-    shader.fragmentShader = shader.fragmentShader.replace(LAMPS, () => `${LAMPS.slice(0, -1)} * restLeaves( vEdenNightWorld, volumeN, volumeCell );`);
+    shader.fragmentShader = shader.fragmentShader.replace(LAMPS, () => `${LAMPS} * restLeaves( vEdenNightWorld, volumeN, volumeCell )`);
     return insertShaderText(shader, 'fragmentShader', '#include <common>', REST_GLSL);
   },
 };
