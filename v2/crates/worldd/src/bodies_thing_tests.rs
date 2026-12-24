@@ -1125,10 +1125,8 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
 fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
     let desk = solid("desk", (-30_000, 27_000), (700, 350), 750);
     for other in [(10_000, 20_000), (-28_000, 30_000)] {
-        let (mut b, live, closed) = bench_at(
-            std::slice::from_ref(&desk),
-            [(-27_741, 30_572), other],
-        );
+        let (mut b, live, closed) =
+            bench_at(std::slice::from_ref(&desk), [(-27_741, 30_572), other]);
         b.closed = Arc::new(closed);
         let walker = live.nodes["walker"];
         let id = Id::new(Scope([0x88; 16]), 31).unwrap();
@@ -1148,9 +1146,17 @@ fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
         let at = b.pose(walker).expect("on the ground").1;
         let off = level(at, Vec3::new(-30 * M, 0, 27 * M)) / 1_000;
         let told = b.away_of.get(&id).map(|a| a.1);
-        println!("the other at {other:?} mm: {ended:?} at {at:?}, {off} mm from its middle, told {told:?}");
+        println!(
+            "the other at {other:?} mm: {ended:?} at {at:?}, {off} mm from its middle, told {told:?}"
+        );
         assert_eq!(ended, Some((id, Ok(()))), "the other at {other:?}");
-        assert!(off < 1_100, "the other at {other:?}: {off} mm from the desk's middle");
-        assert!(told.is_some_and(|mm| mm < 500), "the other at {other:?}: {told:?}");
+        assert!(
+            off < 1_100,
+            "the other at {other:?}: {off} mm from the desk's middle"
+        );
+        assert!(
+            told.is_some_and(|mm| mm < 500),
+            "the other at {other:?}: {told:?}"
+        );
     }
 }

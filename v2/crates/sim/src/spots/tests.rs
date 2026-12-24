@@ -587,10 +587,7 @@ fn a_body_beside_the_asker_keeps_no_place_by_a_desk_from_it() {
         spots
             .write_sized(&mut RoundADesk, &[(ask, Size::Standard)], &rest, 0)
             .unwrap();
-        flat(
-            spots.of(ask.who, &ask.target).unwrap().unwrap(),
-            Vec3::ZERO,
-        )
+        flat(spots.of(ask.who, &ask.target).unwrap().unwrap(), Vec3::ZERO)
     };
     let alone = granted(&[]);
     let beside = granted(&[(2_000_000, 3_000_000)]);
