@@ -1670,7 +1670,9 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
         ],
         "Souls 1 and 2 walk off",
     );
+    // The first of the two to leave stands where the 2x4 would lie: it goes down once that one has stepped aside.
     k.leave(3, c);
+    k.walk(&[(3, Bay::at(1_100, dz + 1_500))], "Soul 4 steps aside");
     k.leave(2, c);
 }
 
