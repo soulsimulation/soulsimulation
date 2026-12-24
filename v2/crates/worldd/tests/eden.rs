@@ -4914,7 +4914,7 @@ fn punts(facts: &str, tag: &str) -> Vec<Punt> {
     punts
 }
 
-/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh walk` runs it when a world's
+/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh eden-uses` runs it when Eden's
 /// template changes: a path laid otherwise takes a punt away without a word, or leaves it under a jetty.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
