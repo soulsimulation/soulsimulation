@@ -444,9 +444,9 @@ pub struct Follow {
     swing: Option<([i64; 2], Micros)>,
     /// With `at`: the place at the last step, and when, for its pace.
     place: Option<(Vec3, Micros)>,
-    /// With `at` (#8776): how far the body was from its place at its last step (an exact arrival: the nearest it has
-    /// come, #10138), when, and the speed it asked for; and
-    /// the ticks in a row it has come less than a quarter of that way nearer its place while its leader stood.
+    /// With `at` (#8776): how far the body was from its place at its last step (an exact arrival within
+    /// [`THERE`] of it: the nearest it has come, #10138), when, and the speed it asked for; and the ticks in a row it has come less than a quarter of that
+    /// way nearer its place while its leader stood.
     asked: Option<(i64, Micros, i64)>,
     short: u32,
 }
@@ -580,11 +580,14 @@ impl Follow {
         // stands in its way or on its place, and nothing moves it aside. Stepping aside round a body counts no more than
         // standing. It stops where it stands and ends by name ([`NO_WAY`]), as a walk does, never creeping on.
         // #10138: one that is to stand exactly on its place goes on within [`THERE`] of it, so it is counted there too,
-        // and from the nearest it has come: stopped by a body a few millimetres short, it steps to and fro there, a
-        // little nearer and a little farther, and nothing else would ever end it.
+        // and, once there, from the nearest it has come: stopped by a body a few millimetres short, it steps to and
+        // fro, a little nearer and a little farther, and nothing else would ever end it.
         let exact = matches!(self.arrival, FollowArrival::Exact { .. });
         let there = if exact { 0 } else { THERE };
-        let mut nearest = gap;
+        let nearest = match self.asked {
+            Some((was, ..)) if exact && pace < THERE && was <= THERE => gap.min(was),
+            _ => gap,
+        };
         if let Some((was, at, speed)) = self.asked
             && speed > 0
             && now > at
@@ -592,9 +595,6 @@ impl Follow {
             let asked = i128::from(speed) * i128::from(now - at) / i128::from(MICROS_PER_SECOND);
             let short = pace < THERE && gap > there && i128::from(was - gap) * 4 < asked;
             self.short = if short { self.short + 1 } else { 0 };
-            if exact && pace < THERE {
-                nearest = gap.min(was);
-            }
         }
         if self.short >= STALL_END {
             go(host, Vec3::ZERO);
