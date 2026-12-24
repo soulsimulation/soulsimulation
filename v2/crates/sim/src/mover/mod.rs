@@ -477,6 +477,20 @@ impl Surface {
         self.cut.headroom.permits(terrain, body.extent(), a, b)
     }
 
+    /// Whether the ground carries `body` straight from where it stands to `to` (x and z, µm) with headroom all the way:
+    /// the walk a step first tries ends on that very point, before a slope shortens it ([`Surface::step`]). On level
+    /// ground a step of that length ends there too, or neither does.
+    pub fn leads_to(&self, body: &Body, to: [i64; 2]) -> bool {
+        let p = body.pose.position;
+        let end = [i128::from(to[0]), i128::from(to[1])];
+        let from = [i128::from(p.x), i128::from(p.z)];
+        matches!(body.pose.support, Support::Surface { surface, .. } if surface == self.node)
+            && self.walk(body.piece, body.tri, from, end).2 == end
+            && self
+                .check_headroom(body, Vec3::new(to[0], p.y, to[1]))
+                .is_ok()
+    }
+
     /// The outlines about `bb` (µm), grown by its radius, of what hangs too low for `body` alone:
     /// [`crate::ground::Headroom::low`].
     pub(crate) fn low_over(&self, body: &Body, bb: [i64; 4]) -> Vec<Vec<crate::ground::scene::Xz>> {

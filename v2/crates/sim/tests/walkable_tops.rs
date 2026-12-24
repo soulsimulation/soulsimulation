@@ -14,7 +14,7 @@ use replica::ids::Id;
 use replica::kinds::defined::{carried_kind, solids_of};
 use replica::pose::{Frame, Quat, Vec3};
 use replica::rules::json::{Value as Json, parse};
-use sim::host::Runner;
+use sim::host::{Carried, Runner};
 use sim::mover::Body;
 use sim::unstick::{Ladder, Rung};
 use sim::walk::town::{Spent, Town};
@@ -1833,4 +1833,82 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     .unwrap();
     assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
     assert_eq!(c.body(who).unwrap().pose.position, free);
+}
+
+/// #8109: a load held across a walker's way, 2 m long and 0.9 m up, its two carriers at its ends, is walked round on
+/// ground that rises 0 to 100 mm a metre as on level ground, up it, down it and across, and up onto a paving 100 mm
+/// high; between two walls that leave no room beside the load it is not passed on any of them. Before, only ground
+/// level to the micrometre had a way round: on any other the walker went straight on and stood before the load.
+#[test]
+fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
+    let walls = || {
+        let solid = "[0,0,4000,100,0,0,2400]";
+        [-1700, 1700]
+            .map(|z| boxes("wall", [0, z], [4000, 100], 2400, solid))
+            .into()
+    };
+    let turned = || {
+        let solid = "[0,0,100,4000,0,0,2400]";
+        [-1700, 1700]
+            .map(|x| boxes("wall", [x, 0], [100, 4000], 2400, solid))
+            .into()
+    };
+    let paving = || {
+        vec![Placed {
+            name: "paving".into(),
+            entry: kit_box("paving", [3000, 100, 3000]),
+            at: [0, 2500],
+        }]
+    };
+    let mut wrong = Vec::new();
+    let mut go = |what: &str, things: Vec<Placed>, slope: i64, along: bool, open: bool| {
+        // The walk's own way is along x (up and down) or along z (across).
+        let turn = |[a, b]: [i64; 2]| if along { [a, b] } else { [b, a] };
+        for back in [false, true] {
+            let (mut t, g, _) = yard_on(&things, [-9000, -9000, 9000, 9000], slope, Entries::AtImport);
+            let mut r = Runner::new(TICK);
+            let held = [-1200, 1200].map(|b| turn([0, b]));
+            for (k, p) in (100..).zip(held) {
+                let still = stood(&t, g, id(k), p[0], p[1]).expect("ground to stand on");
+                r.add_body(common::humanoid(), still).unwrap();
+            }
+            let um = |p: [i64; 2]| turn(p).map(|v| v * 1000);
+            let ends = (um([0, 1000]), um([0, -1000]));
+            let mut load = Carried::new(id(200), g, ends, 20_000, 900_000, Vec3::ZERO, vec![id(100), id(101)]);
+            let ring = [[-20, -1000], [20, -1000], [20, 1000], [-20, 1000]];
+            load.outline = Some((ring.map(um), [800_000, 1_000_000]));
+            r.carrying(vec![load]);
+            let side = if back { 4000 } else { -4000 };
+            let [from, to] = [[side, 0], [-side, 0]].map(turn);
+            let body = stood(&t, g, id(1), from[0], from[1]).expect("ground to start from");
+            walk(&mut r, &mut t, body, SPEED, g, Vec3::new(to[0] * 1000, 0, to[1] * 1000)).expect("a plan");
+            let (mut ticks, mut to_load, mut to_carrier) = (0, i64::MAX, i64::MAX);
+            while r.running(id(1)) && ticks < 500 {
+                r.tick(&mut t).unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+                let p = r.controller.body(id(1)).unwrap().pose.position;
+                let [a, b] = turn([p.x / 1000, p.z / 1000]);
+                let far = |a: i64, b: i64| (a.pow(2) + b.pow(2)).isqrt();
+                to_load = to_load.min(far((a.abs() - 20).max(0), (b.abs() - 1000).max(0)));
+                to_carrier = to_carrier.min(far(a, b.abs() - 1200));
+                ticks += 1;
+            }
+            let how = r.ended.get(&id(1)).map(|(_, p)| format!("{p:?}"));
+            let done = how.as_deref() == Some("Done");
+            println!(
+                "I8109 {what}, {slope} mm a metre, back {back}: {how:?} after {ticks} ticks, nearest {to_load} mm to \
+                 the load, {to_carrier} mm to a carrier"
+            );
+            if done != open || to_load < 240 || to_carrier < 290 {
+                wrong.push((what.to_owned(), slope, back, how, to_load, to_carrier));
+            }
+        }
+    };
+    for slope in [0, 1, 5, 10, 30, 100] {
+        go("up and down", Vec::new(), slope, true, true);
+        go("across", Vec::new(), slope, false, true);
+        go("between walls, up and down", walls(), slope, true, false);
+        go("between walls, across", turned(), slope, false, false);
+    }
+    go("by a paving", paving(), 0, true, true);
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
