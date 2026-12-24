@@ -159,7 +159,11 @@ fn i10415_with_no_clear_spot_so_near_it_is_refused_by_name() {
     println!("BESIDE refused: {} {}", r.name, r.detail);
     assert_eq!(r.name, OVERLAPS);
     assert!(r.detail.contains(&show(w.boxes[0])), "{}", r.detail);
-    assert!(r.detail.contains("no clear spot within 3 m; next: move "), "{}", r.detail);
+    assert!(
+        r.detail.contains("no clear spot within 3 m; next: move "),
+        "{}",
+        r.detail
+    );
 }
 
 /// One in a slot has no other place, and one joined to what stays has none either.

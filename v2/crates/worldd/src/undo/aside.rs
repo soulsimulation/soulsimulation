@@ -13,7 +13,7 @@ use super::{part_on, refused};
 use crate::engine::Physical;
 use replica::apply::Replica;
 use replica::edit::Refused;
-use replica::effects::{Body, Change, Effect, Part};
+use replica::effects::{Body, Change, Effect};
 use replica::ids::Id;
 use replica::pose::{Pose, Vec3};
 use replica::rules::json::Value as Json;

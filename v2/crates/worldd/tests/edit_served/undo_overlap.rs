@@ -37,7 +37,12 @@ fn i10415_what_comes_back_to_where_a_bicycle_stands_stands_beside_it() {
     };
     let far = |[x, z]: [i64; 2]| ((x - TO[0]).pow(2) + (z - TO[1]).pow(2)).isqrt();
     let (got, at) = asks(90, "undone", Asked::Undo);
-    let taken = ("place".to_owned(), None, "taken".to_owned(), Some(y.bicycle));
+    let taken = (
+        "place".to_owned(),
+        None,
+        "taken".to_owned(),
+        Some(y.bicycle),
+    );
     let left = got.left.iter().cloned();
     let left: Vec<_> = left.map(|(id, f, n, w, o)| (id, (f, n, w, o))).collect();
     assert_eq!(left, [(y.box_, taken)]);
