@@ -56,7 +56,7 @@ test('a hamlet from its stream: things at their world pose by their library defs
   assert.match(byId.get('e_odd1')!.def, /^v2-eden-lab-thing-/);
   assert.ok(s.plain.some((p) => p.startsWith('eden:lab_thing: its solids')));
   assert.deepEqual(s.state, { sky: { palette: 'dusk' }, time: { clock: 'real' } });
-  assert.equal(s.heights.get('0,0')![0], 1.5);
+  assert.equal((s.heights as Map<string, Float32Array>).get('0,0')![0], 1.5);
   // the snapshot is one the old page's model reads
   const m = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
   assert.equal(m.entities.size, 5);
