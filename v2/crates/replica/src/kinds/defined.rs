@@ -2481,7 +2481,7 @@ mod tests {
             let sent = of(n, more);
             let d = read(sent.as_bytes(), &|_| false).expect("a stored record is read");
             let numbers = [n, more].map(|n| u64::try_from(n).unwrap());
-            for section in NUMBERED {
+            for section in ["state", "links"] {
                 let all = d.entry.get(section).and_then(Json::obj).unwrap();
                 let read = all.iter().map(|(_, v)| v.get("n").cloned());
                 let same = [n, more].map(|n| Some(Json::Int(n)));

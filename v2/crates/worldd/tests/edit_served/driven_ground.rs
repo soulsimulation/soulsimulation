@@ -71,7 +71,7 @@ impl With {
 }
 
 /// A flat load for two, one at each end of it.
-fn load_entry() -> json::Value {
+pub(super) fn load_entry() -> json::Value {
     let text = r#"{"format": "souls-entry/1", "kind": "test:load", "owner": "thing",
       "points": {
         "left": {"role": "grip", "at_mm": [0, 150, -550]},

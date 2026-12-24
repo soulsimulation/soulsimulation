@@ -4,6 +4,7 @@
 // come from the model: solids (footprints), roads/paths/plazas/pitches (surfaces), buildings.
 // Owner: L3.
 import { centreLine, expandKitProgram, kitWhen, orchardPoints, paletteOf, queryOf, scatter2Points, type KitShape, type ScatterPoint } from '@souls/generators';
+import { eachCell, ownReach } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
 import { meshFor, registerMesh, type MeshCtx } from './registry.ts';
@@ -87,7 +88,10 @@ export function blockedBy(model: WorldModel, self: Entity, pad = 0.6): (x: numbe
 }
 const OUTSIDE_SLOTS = new Set(['front', 'porch', 'balcony']);
 function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells, C = BLOCK_CELL): void {
-  const put = (x0: number, z0: number, x1: number, z1: number, s: BlockShape) => { for (let gz = Math.floor(z0 / C); gz <= Math.floor(z1 / C); gz++) for (let gx = Math.floor(x0 / C); gx <= Math.floor(x1 / C); gx++) { const k = `${gx},${gz}`; const l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); } };
+  // cut to the world, and a thing's own box to 1 km across (packages/ground cells.ts), whatever its state has made of it
+  const world = model.ground().extent;
+  const put = (x0: number, z0: number, x1: number, z1: number, s: BlockShape) => eachCell([x0, z0, x1, z1], C, world, (gx, gz) => { const k = `${gx},${gz}`; const l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); });
+  const own = (c: readonly number[], h: readonly number[], pad: number, s: BlockShape) => { const r = ownReach(Math.hypot(h[0], h[1]) + pad); put(c[0] - r, c[1] - r, c[0] + r, c[1] + r, s); };
   {
     // t4-phone: a thing in a building's room or floor stands inside its floor plan, which the building blocks whole (below):
     // no slot pose or bake for it (Eden 2026: ~3,200 pieces of furniture; their poses bake every house's layout). The
@@ -110,13 +114,13 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
     if (gen === 'building/1') { const fp = model.footprint(e, d), yaw = model.worldPose(e).yaw, co = Math.cos(yaw), si = Math.sin(yaw); let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity, cx = 0, cz = 0;
       for (const o of fp) { cx += o.c[0] / fp.length; cz += o.c[1] / fp.length; }
       for (const o of fp) { const oc = Math.cos(o.yaw), os = Math.sin(o.yaw); for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = o.c[0] + i * o.half[0] * oc + j * o.half[1] * os - cx, z = o.c[1] - i * o.half[0] * os + j * o.half[1] * oc - cz, a = x * co - z * si, b = x * si + z * co; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); } }
-      if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad], r = Math.hypot(h[0], h[1]); put(c[0] - r, c[1] - r, c[0] + r, c[1] + r, { kind: 'obb', c, h, yaw, id: e.id }); }
+      if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad]; own(c, h, 0, { kind: 'obb', c, h, yaw, id: e.id }); }
     }
-    for (const o of model.footprint(e, d)) { const r = Math.hypot(o.half[0], o.half[1]) + pad; put(o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id }); }
+    for (const o of model.footprint(e, d)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
     // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
     // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
     // footprint is (a scattered plant's point is jittered after its test)
-    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) { const r = Math.hypot(o.half[0], o.half[1]) + pad; put(o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id }); }
+    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
     // #870: a footprinted kit's (or a mesh sidecar's) ground rooms are walkable floor, not colliders, but no meadow either:
     // each floor-0 room polygon is blocked in the thing's world pose (the bake footprint() just made, memoised). Only a
     // def with a footprint has rooms: the rest skip the second bake lookup

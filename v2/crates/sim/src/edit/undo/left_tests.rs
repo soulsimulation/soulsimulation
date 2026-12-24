@@ -47,6 +47,41 @@ fn undo(w: &mut W) -> Reversed {
     w.undo(&mut |_, _| Ok(())).expect("undone")
 }
 
+/// What `r` left, and why.
+fn whys(r: &Reversed) -> Vec<(Id, Fact, Why)> {
+    r.stays.iter().map(|s| (s.thing, s.fact, s.why)).collect()
+}
+
+/// What stayed is named by the undo after the redo too, as often as it is asked, until it can be taken back: then it is.
+#[test]
+fn what_stayed_is_named_again_and_taken_back_once_it_can_be() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, _, _) = w.furnish(None);
+    let key = w.puts(room, "souls:key", spot(8, None));
+    let was = field(&w, cr, FIELD);
+    w.edit(vec![set(cr, FIELD, Value::Uint(6)), moved(key, 5)], None);
+    w.sets(cr, FIELD, Value::Uint(3));
+    carries(&mut w, key, room, 7);
+    let by = |actor| Why::Changed(Some(actor));
+    let theirs = [
+        (cr, Fact::Field(FIELD), by(Actor::World)),
+        (key, Fact::Place, by(soul())),
+    ];
+    for _ in 0..3 {
+        let mut named = whys(&undo(&mut w));
+        named.sort_by_key(|(id, _, _)| *id != cr);
+        assert_eq!(named, theirs);
+        assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(3)));
+        assert_eq!(facts(&w.redo().expect("redone")), []);
+        assert_eq!(x(&w, key), Some(7));
+    }
+    w.sets(cr, FIELD, Value::Uint(6));
+    assert_eq!(whys(&undo(&mut w)), theirs[1..]);
+    assert_eq!(field(&w, cr, FIELD), was);
+    assert_eq!(whys(&w.redo().expect("redone")), []);
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(6)));
+}
+
 /// One edit set a field and moved the thing; a Soul has set the field since. The move is taken back, the field stays as
 /// the Soul left it, and the undo names it and whose doing it is. The redo does again what the undo did, no more.
 #[test]
@@ -202,7 +237,9 @@ fn the_place_of_a_thing_that_goes_by_itself_is_always_taken_back() {
     let load = w.puts(cr, "souls:key", spot(0, Some(1)));
     let refused = w.undo(&mut |_, _| Ok(())).expect_err("a load is on it");
     assert_eq!(refused.name, "edit.in-use", "{refused:?}");
-    assert!(refused.detail.contains("next:"), "{refused:?}");
+    // To take the load off first is an edit of the creator's too, which the next undo would take back.
+    let next = format!("; next: {BY_HAND}");
+    assert!(refused.detail.ends_with(&next), "{refused:?}");
     w.foreign(load, Change::Remove { node: load });
     assert_eq!((facts(&undo(&mut w)), x(&w, cr)), (vec![], Some(11)));
     assert_eq!(facts(&undo(&mut w)), []);
@@ -390,6 +427,35 @@ fn a_change_from_before_the_edit_is_nobodys_reason() {
     assert_eq!(whys, [owner, (Fact::Field(F_ACCESS), Why::With(cr))]);
 }
 
+/// A link the edit made stays with what it wrote on the link's end, once somebody has changed that, and is named by itself
+/// as what joins the thing.
+#[test]
+fn a_link_stays_with_what_somebody_changed_on_its_end_and_is_named() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, _, _) = w.furnish(None);
+    let link = Op::Link {
+        name: 0,
+        ty: Name::new("test:near").expect("a name"),
+        ends: [Ref::Node(cr), Ref::Node(room)],
+        owner: End::First,
+        field: 0,
+        row: Vec::new(),
+        door: None,
+        bare: true,
+    };
+    let c = w.edit(vec![link, set(cr, FIELD, Value::Uint(6))], None);
+    w.sets(cr, FIELD, Value::Uint(3));
+    let r = undo(&mut w);
+    let all: Vec<_> = r.stays.iter().map(|s| (s.thing, s.fact, s.why)).collect();
+    let theirs = Why::Changed(Some(Actor::World));
+    let want = [
+        (cr, Fact::Field(FIELD), theirs),
+        (cr, Fact::Join, Why::With(cr)),
+    ];
+    assert_eq!(all, want);
+    assert!(w.live.tree().link(c.names[&0]).is_some());
+}
+
 const APART: i64 = 12_000_000;
 
 /// `n` crates in a row in the room, the others behind the first, as a line that stands at a stop says it of them.
@@ -439,37 +505,69 @@ fn what_went_behind_another_is_put_back_only_where_it_goes_with_it() {
         for (k, id) in all[..2].iter().enumerate() {
             put_down(&mut w, *id, room, stood - k as i64 * APART);
         }
-        let r = undo(&mut w);
+        let named = whys(&undo(&mut w));
         let with = at == Some(0);
-        let named: Vec<_> = r.stays.iter().map(|s| (s.thing, s.fact, s.why)).collect();
         let gone_on = (last, Fact::Place, Why::GoneOn(all[0]));
         assert_eq!(named, Vec::from_iter((!with).then_some(gone_on)));
         let to = if with { -2 * APART } else { aside };
         assert_eq!(x(&w, last), Some(to));
+        // Where the edit put it, it stands in nobody's way, whether they have gone on or not.
+        let those = if with { &all[..] } else { &all[..2] };
+        says(&mut w, those, None);
         assert_eq!(facts(&w.redo().expect("redone")), []);
+        assert_eq!(x(&w, last), Some(aside));
+        w.sets(last, F_CALLS, Calls::default().to_value());
+        assert_eq!(whys(&undo(&mut w)), [gone_on]);
         assert_eq!(x(&w, last), Some(aside));
     }
 }
 
+/// One that was moved a little goes with the others again. They have gone on with it, so it stays with them, and is
+/// said to go behind the first, not to have been left.
+#[test]
+fn what_goes_behind_the_same_one_again_stays_with_it_and_is_said_to() {
+    let (mut w, _, all) = in_a_row(3);
+    let (last, to) = (all[2], -2 * APART - 500_000);
+    w.edit(vec![moved(last, to)], None);
+    says(&mut w, &all, None);
+    let behind = (last, Fact::Place, Why::Behind(all[0]));
+    assert_eq!(whys(&undo(&mut w)), [behind]);
+    assert_eq!(x(&w, last), Some(to));
+}
+
 /// One that was taken away has to be somewhere: it is back where it stood, and named where it goes with the others no
-/// more. Not where the first is gone altogether.
+/// more: gone on, or gone altogether. So does the undo after the redo.
 #[test]
 fn what_went_behind_another_is_back_when_its_removal_is_undone_and_named() {
-    for (at, first_is_gone) in [(None, false), (Some(0), false), (None, true)] {
-        let (mut w, _, all) = in_a_row(3);
+    for (at, first_is_gone) in [
+        (None, false),
+        (Some(0), false),
+        (Some(1), false),
+        (None, true),
+    ] {
+        let (mut w, room, all) = in_a_row(3);
         let node = Ref::Node(all[2]);
         w.edit(vec![Op::Remove { node }], None);
         says(&mut w, &all[..2], at);
+        for (k, id) in all[..2].iter().enumerate().filter(|_| at == Some(1)) {
+            put_down(&mut w, *id, room, 50_000_000 - k as i64 * APART);
+        }
         if first_is_gone {
             let node = all[0];
             w.foreign(node, Change::Remove { node });
         }
-        let r = undo(&mut w);
-        assert_eq!(x(&w, all[2]), Some(-2 * APART));
-        let alone = at.is_none() && !first_is_gone;
-        let named: Vec<_> = r.stays.iter().map(|s| (s.thing, s.fact, s.why)).collect();
         let gone_on = (all[2], Fact::There, Why::GoneOn(all[0]));
-        assert_eq!(named, Vec::from_iter(alone.then_some(gone_on)));
+        let named = Vec::from_iter((at != Some(0)).then_some(gone_on));
+        for _ in 0..2 {
+            assert_eq!(whys(&undo(&mut w)), named);
+            assert_eq!(x(&w, all[2]), Some(-2 * APART));
+            // By itself it goes behind nothing, once the world has seen that.
+            if at.is_none() {
+                w.sets(all[2], F_CALLS, Calls::default().to_value());
+            }
+            assert_eq!(facts(&w.redo().expect("redone")), []);
+            assert_eq!(x(&w, all[2]), None);
+        }
     }
 }
 
