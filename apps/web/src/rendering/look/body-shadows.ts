@@ -95,8 +95,9 @@ export class BodyShadows {
  *  are there and nobody asks them. This asks both and takes the darker, so what stands in both counts once. The second keeps
  *  still things, or those of one space (still-sun.ts), and never a body. The first, about the camera, holds all the rest, and
  *  with it the coarse copy above: a point asks there from as far towards the sun as a body is thick, past all of its own.
- *  Each point asks for itself, through the same soft filter as the ground: a shadow's edge runs from the floor over the
- *  body. It takes no texture more. */
+ *  Each point asks for itself, and as softly as the ground does: a shadow's edge runs from the floor over the body. The
+ *  page's filter turns its sixteen reads anew at each pixel; sand hides that, on pale glaze it is a fine weave. Here they
+ *  stand still: each blends four texels and the disc is at most 3.5 wide, so they leave no gaps. It takes no texture more. */
 const bodyDeep = { value: 0 };
 /** Before each draw: how far that is, in the first map's own depth. */
 export function stepPastBodies(deep: number, { near, far }: { near: number; far: number }) { bodyDeep.value = deep / (far - near); }
@@ -110,15 +111,35 @@ export const bodyShade: LookPatch = {
   uniforms: { uBodyDeep: bodyDeep },
   patch: (shader) => askMaps(shader),
 };
-const LIGHTS = '#include <lights_fragment_begin>';
-const PAST_ITSELF = 'getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias - uBodyDeep, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] )';
+const LIGHTS = '#include <lights_fragment_begin>', PARS = '#include <shadowmap_pars_fragment>';
+const GLSL = /* glsl */`
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2
+uniform float uBodyDeep;
+#ifdef SHADOWMAP_TYPE_PCF
+float bodySun( sampler2DShadow map, DirectionalLightShadow s, vec3 at, float nearer ) {
+	#ifdef USE_REVERSED_DEPTH_BUFFER
+		at.z -= s.shadowBias - nearer;
+	#else
+		at.z += s.shadowBias - nearer;
+	#endif
+	if ( any( lessThan( at.xy, vec2( 0.0 ) ) ) || any( greaterThan( at.xy, vec2( 1.0 ) ) ) || at.z > 1.0 ) return 1.0;
+	float lit = 0.0; vec2 wide = s.shadowRadius / s.shadowMapSize;
+	for ( int k = 0; k < 16; k ++ ) lit += texture( map, vec3( at.xy + vogelDiskSample( k, 16, 0.0 ) * wide, at.z ) );
+	return mix( 1.0, lit * 0.0625, s.shadowIntensity );
+}
+#define BODY_SUN( i, nearer ) bodySun( directionalShadowMap[ i ], directionalLightShadows[ i ], vDirectionalShadowCoord[ i ].xyz, nearer )
+#else
+#define BODY_SUN( i, nearer ) getShadow( directionalShadowMap[ i ], directionalLightShadows[ i ].shadowMapSize, directionalLightShadows[ i ].shadowIntensity, directionalLightShadows[ i ].shadowBias - nearer, directionalLightShadows[ i ].shadowRadius, vDirectionalShadowCoord[ i ] )
+#endif
+#endif`;
+const BOTH = 'min( BODY_SUN( 1, 0.0 ), BODY_SUN( 0, uBodyDeep ) );';
 /** Where a surface receives no shadows, both maps too, the first from beyond the body. False where the page has no second
- *  map. With the map of a whole space (sun-shade.ts) the same choice stands there a second time, under names of its own. */
+ *  map. With the map of a whole space (sun-shade.ts) the same choice stands there a second time, under a name of its own. */
 export function askMaps(shader: LookShader, lights: string = THREE.ShaderChunk.lights_fragment_begin): boolean {
-  const both = /\? min\( (getShadow\( directionalShadowMap\[ i \][^;]*\)), (getShadow\( directionalShadowMap\[ 1 \][^;]*\)) \) : 1\.0;/, whole = '? LOOK_SUN_SHADE : 1.0;';
-  if (!shader.fragmentShader.includes(LIGHTS) || !both.test(lights) || (lights.includes('LOOK_SUN_SHADE') && !lights.includes(whole))) return false;
-  if (!insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform float uBodyDeep;')) return false;
-  const text = lights.replace(whole, () => `? LOOK_SUN_SHADE : min( LOOK_SUN_STILL, ${PAST_ITSELF} );`).replace(both, (_, own: string, still: string) => `? min( ${own}, ${still} ) : min( ${still}, ${PAST_ITSELF} );`);
+  const page = /(\? min\( getShadow\( directionalShadowMap\[ i \][^;]*\), getShadow\( directionalShadowMap\[ 1 \][^;]*\) \) : )1\.0;/, whole = '? LOOK_SUN_SHADE : 1.0;';
+  if (!shader.fragmentShader.includes(LIGHTS) || !page.test(lights) || (lights.includes('LOOK_SUN_SHADE') && !lights.includes(whole))) return false;
+  if (!insertShaderText(shader, 'fragmentShader', PARS, GLSL)) return false;
+  const text = lights.replace(whole, `? LOOK_SUN_SHADE : ${BOTH}`).replace(page, (_, received: string) => received + BOTH);
   shader.fragmentShader = shader.fragmentShader.replace(LIGHTS, () => text);
   return true;
 }
