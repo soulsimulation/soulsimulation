@@ -80,7 +80,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	float cAway = 1e3; if ( vCeramicSeal.w > 1e-3 ) cAway = max( distance( cP, vCeramicSeal.xyz / vCeramicSeal.w ), 0.5 * vCeramicBend.w / vCeramicSeal.w );
 	cAway *= 1.0 - 0.5 * cRun;
 	float cCorner = uCeramicReach.w * ( 1.0 - smoothstep( 0.35 * uCeramicReach.y, 1.3 * uCeramicReach.y, cAway ) ), cHollow = saturate( cCrook + cCorner );
-	float cLies = 0.36 + ( 0.16 * cRun + 0.10 * ( cSlow.y - 0.5 ) ) * cSeen - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cTint = saturate( cLies + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) );
+	float cLies = 0.36 + 0.16 * cRun * cSeen + 0.10 * ( cSlow.y - 0.5 ) - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cTint = saturate( cLies + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) );
 	float cStand = cTones * ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
 	float cThin = smoothstep( 0.40, 0.95, cStand ) * uCeramicWear.y;
 
@@ -94,8 +94,9 @@ const SURFACE = /* glsl */`{${PLACE}
 	// crackle: a wide net where the glaze is thin, finer cracks between where it is thick
 	float cNet = mix( 0.62, 0.0, smoothstep( 0.24, 0.62, cThick + 0.30 * cRun + 0.25 * ( cSlow.y - 0.5 ) ) ), cHair = 1.0 - smoothstep( 0.6, 1.5, cPixel / uCeramicMore.z );
 	// too fine to follow, the net is still there: as much darker as its lines cover, line by line where a pixel holds one, until it is even. An old glaze's cracks are stained
-	// wider than they are open, and a net this fine would be lost on a wall across a room: so it counts more than it covers
-	float cFaint = ( 1.0 - cHair ) * ( 1.0 - smoothstep( 3.0, 8.0, cPixel / uCeramicMore.z ) ) * min( 1.0, uCeramicOwn.w * cMarks.x ) * ( 1.0 - 0.8 * cNet );
+	// wider than they are open, and a net this fine would be lost on a wall across a room: so it counts more than it covers, in patches a metre or two wide
+	// where the glaze gathered: an even net over a whole wall reads as wallpaper
+	float cFaint = ( 1.0 - cHair ) * ( 1.0 - smoothstep( 3.0, 8.0, cPixel / uCeramicMore.z ) ) * min( 1.0, mix( 0.6, uCeramicOwn.w, smoothstep( 0.46, 0.62, cSlow.y ) ) * cMarks.x ) * ( 1.0 - 0.8 * cNet );
 	float cLine = ( saturate( ( cMarks.x - cNet ) / ( 1.0 - cNet ) ) * cHair + cFaint ) * uCeramicWear.z;
 	cColour *= mix( vec3( 1.0 ), uCeramicStain * 1.1, 0.8 * cLine );
 	cColour = mix( cColour, uCeramicIron, 0.85 * cSpeck * uCeramicWear.w );
