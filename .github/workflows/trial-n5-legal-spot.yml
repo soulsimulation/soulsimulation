@@ -18,9 +18,23 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
       - name: Format, as a patch
-        run: cd v2 && cargo fmt -p sim && git diff -- . && git diff --quiet -- . || echo "format differs"
+        run: cd v2 && cargo fmt -p sim && git diff -- . ; git checkout -- .
       - name: The comparison
         run: cd v2 && cargo test --locked -p sim --lib a_surface_ -- --nocapture
+      - name: Without the look for a rounded centre the two thin triangles are red
+        run: |
+          cd v2 && sed -i 's/|| self.centres(\[i128::from(at.x), i128::from(at.z)\]) \&\&/|| false \&\&/' crates/sim/src/mover/mod.rs && ! git diff --quiet -- crates/sim/src/mover/mod.rs
+          grep -n "|| false" crates/sim/src/mover/mod.rs
+          if cargo test --locked -p sim --lib a_surface_ -- --nocapture > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep -A3 "on, given back, kept" out.txt
+          git checkout -- crates/sim/src/mover/mod.rs
+      - name: Reading every triangle for each spot off the ground is red
+        run: |
+          cd v2 && sed -i 's/|| self.centres(\[i128::from(at.x), i128::from(at.z)\]) \&\&/|| true \&\&/' crates/sim/src/mover/mod.rs && ! git diff --quiet -- crates/sim/src/mover/mod.rs
+          grep -n "|| true" crates/sim/src/mover/mod.rs
+          if cargo test --locked -p sim --lib a_surface_ -- --nocapture > out.txt 2>&1; then cat out.txt; exit 1; fi
+          grep -A3 "for a rounded centre only" out.txt
+          git checkout -- crates/sim/src/mover/mod.rs
       - name: Everything of sim
         run: cd v2 && cargo test --locked -p sim
       - name: Clippy
