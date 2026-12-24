@@ -1725,7 +1725,10 @@ fn stands_beside(l: &Line, ada: &mut Hand, bea: &mut Hand) -> (Id, i64) {
     let said = l.until("it waits for her", |c| {
         c.at.is_none() && c.waits.is_some_and(|(_, until)| until.is_some())
     });
-    (a, said.waits.and_then(|(_, until)| until).expect("until when"))
+    (
+        a,
+        said.waits.and_then(|(_, until)| until).expect("until when"),
+    )
 }
 
 /// Ada's walk goes close round it while it stands for Bea, who does not go: what she said, to when the walk had ended. She
@@ -1736,13 +1739,21 @@ fn waits_and_ends(l: &Line, a: Id, until: i64) {
     pass(&l.w, Duration::from_secs(1));
     let said = let_by(l, a);
     println!("#4932 it stood so until {until}, her walk ended at {ended}");
-    let [(_, by, _, Some(first)), (at, _, _, None), (_, None, None, None)] = &said[..] else {
+    let [
+        (_, by, _, Some(first)),
+        (at, _, _, None),
+        (_, None, None, None),
+    ] = &said[..]
+    else {
         panic!("until when, that no end is known, and that she waits no more: {said:?}")
     };
     assert_eq!(by, &Some(l.bus.to_value()));
     assert!((until..until + M).contains(first) && (until..until + M).contains(at));
     let after = ended - until;
-    assert!((2 * M..25 * M).contains(&after), "by its own watch: {after}");
+    assert!(
+        (2 * M..25 * M).contains(&after),
+        "by its own watch: {after}"
+    );
     let near = l.nearest(a);
     assert!(near >= 280_000, "it touched her: {near}");
 }

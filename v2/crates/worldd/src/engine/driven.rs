@@ -1225,7 +1225,12 @@ impl Engine {
             .collect();
         let mut says: Vec<(Id, Value)> = Vec::new();
         for id in gone {
-            if self.road.holds.remove(&id).is_some_and(|h| h.said.is_some()) {
+            if self
+                .road
+                .holds
+                .remove(&id)
+                .is_some_and(|h| h.said.is_some())
+            {
                 says.push((id, Value::Map(BTreeMap::new())));
             }
         }
