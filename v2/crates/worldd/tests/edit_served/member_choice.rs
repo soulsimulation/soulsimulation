@@ -40,7 +40,10 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
             std::fs::copy(f.path(), entries.join(f.file_name())).unwrap();
         }
     }
-    for (from, to) in [("body/humanoid.json", "humanoid.json"), ("seating/stool.json", "stool.json")] {
+    for (from, to) in [
+        ("body/humanoid.json", "humanoid.json"),
+        ("seating/stool.json", "stool.json"),
+    ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
     // The library's plan opens no joined build yet: this world's copy does.
@@ -98,7 +101,12 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         add(kind, (*dx, *dz, 0));
     }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
-    for (dx, dz) in [(-12_500, -13_000), (0, -13_000), (-12_500, 11_000), (0, 11_000)] {
+    for (dx, dz) in [
+        (-12_500, -13_000),
+        (0, -13_000),
+        (-12_500, 11_000),
+        (0, 11_000),
+    ] {
         add("eden:stool", (dx, dz, 0));
     }
     let ids = place(&w, &socket, author, &ops);
@@ -150,7 +158,10 @@ impl Row {
             }
             let since = world_since(&self.w, self.from);
             if lifted.is_some() || since > most {
-                println!("lifted {:?} after {since:?}; said {said:?}", lifted.map(show));
+                println!(
+                    "lifted {:?} after {since:?}; said {said:?}",
+                    lifted.map(show)
+                );
                 return (lifted.map(|id| (id, since)), said);
             }
             pass(&self.w, Duration::from_millis(500));
@@ -165,7 +176,10 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
     let row = row("choice-kept", &[]);
     let (lifted, said) = row.first_lift(Duration::from_secs(60));
     let (part, _) = lifted.expect("a frame is lifted");
-    assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
+    assert_eq!(
+        part, row.frames[0],
+        "the one nearest to them as they set out"
+    );
     let gathering = |s: &String| s.starts_with("member.crew-gathering");
     assert!(!said.iter().any(gathering), "{said:?}");
 }
