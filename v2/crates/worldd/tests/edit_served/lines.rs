@@ -161,7 +161,7 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         .chain(more.iter().map(|(k, _)| *k))
         .map(|k| (k.to_owned(), nodes[k]))
         .collect();
-    let w = seed_entries(&d, &text, 2, (56, -96), Some(&entries));
+    let w = seed_entries(&d, &text, if tag.starts_with("line-fifty") { 50 } else { 2 }, (56, -96), Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
     let bus = ids["bus"];
@@ -1468,4 +1468,64 @@ fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
         );
         drop(server);
     }
+}
+
+/// TRIAL, never merged: what a bus costs with one Soul near it, and with fifty of whom twenty sit on things.
+#[test]
+#[ignore = "a measurement"]
+fn i10182_measures_a_bus_with_fifty_near() {
+    let names: Vec<String> = (0..20).map(|k| format!("carpet_{k}")).collect();
+    let at = |k: i64| [62_000 + 4_000 * (k % 5), -88_000 - 5_000 * (k / 5)];
+    let carpets: Vec<(&str, String)> = (names.iter().zip(0..))
+        .map(|(n, k)| (n.as_str(), lying(n, "round-carpet", at(k), [1_580, 1_600, 50])))
+        .collect();
+    let l = seeded_among("line-fifty", &ALL, &carpets, 10_000);
+    let mark = l.w.dir.join("mark");
+    let env = mark.to_string_lossy().into_owned();
+    let (server, _) = l.serve_in(&[], &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TRIAL_MARK", &env)]);
+    let say = |name: &str| {
+        let new = mark.with_extension("new");
+        std::fs::write(&new, name).unwrap();
+        std::fs::rename(&new, &mark).unwrap();
+        while mark.exists() {
+            pass(&l.w, Duration::from_millis(50));
+        }
+        pass(&l.w, Duration::from_millis(200));
+        for line in server.lines.try_iter().filter(|l| l.contains("TRIAL cost")) {
+            println!("{line}");
+        }
+    };
+    // From one stand at the first stop to the next one there.
+    let lap = |what: &str| {
+        l.at("stop_1");
+        say("before");
+        for name in ["stop_2", "stop_3", "stop_4", "stop_1"] {
+            l.at(name);
+        }
+        pass(&l.w, Duration::from_secs(5));
+        say(what);
+    };
+    let mut hands = Vec::new();
+    for k in 0..50i64 {
+        let mut one = Hand::new(&l.socket, &l.w, l.w.souls[k as usize]);
+        let to = match k {
+            1..=20 => at(k - 1).map(|v| v + 2_500),
+            _ => {
+                let n = if k == 0 { 0 } else { k - 20 };
+                [57_000 + 3_000 * (n % 10), -110_000 - 3_000 * (n / 10)]
+            }
+        };
+        goes(&l, &mut one, to);
+        hands.push(one);
+        if k == 0 {
+            lap("a lap, one signed in");
+        }
+    }
+    lap("a lap, all fifty stand");
+    for (k, name) in names.iter().enumerate() {
+        let got = hands[k + 1].act("eden:sit", l.ids[name.as_str()], BTreeMap::new());
+        assert_eq!(got.kind, 1, "{k} sits down: {got:?}");
+    }
+    lap("a lap, twenty of them sit on things");
+    println!("#10182 a lap takes {} s", l.table().period / M);
 }
