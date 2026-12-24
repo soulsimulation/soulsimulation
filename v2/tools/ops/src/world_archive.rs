@@ -258,15 +258,16 @@ impl<S: Store + Sync> Ahead<S> {
                 });
             }
         });
-        let mut found = Ok(None);
+        let mut found = None;
         for (key, answer) in read.into_inner().unwrap_or_else(|e| e.into_inner()) {
             if key == asked {
-                found = answer;
+                found = Some(answer);
             } else if let Ok(Some(object)) = answer {
                 held.insert(key.clone(), object);
             }
         }
-        found
+        // Not read is never "not there".
+        found.unwrap_or_else(|| self.store.get(asked))
     }
 }
 
