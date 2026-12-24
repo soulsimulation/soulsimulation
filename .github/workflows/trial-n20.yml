@@ -57,10 +57,11 @@ jobs:
           s+='''
           #[test]
           fn clock_of_a_crowd() {
-              for n in [50, 200] {
-                  for shut in [false, true] {
+              for n in [200] {
+                  for shut in [false] {
                       let (what, all) = at_once(n, shut);
-                      let fared = played(&what, &all, &[], 3_000);
+                      let fared = played(&what, &all, &[], 8_000);
+                      for (k, f) in fared.iter().enumerate() { if !matches!(f.answer, Some((_, Ok(_)))) { println!("LAST {k} {:?} {}", f.answer, f.words); } }
                       println!("CLOCK n {n} shut {shut}: left out {}", left_out(&all, &fared));
                   }
               }
@@ -68,15 +69,14 @@ jobs:
           '''
           open(p,'w').write(s)
           PY
-            clock() { cargo test --locked --release -p worldd --test acts -- --nocapture --test-threads=1 clock_of_a_crowd > ../k.txt 2>&1; k=$?; grep -aE '^error|CLOCK|panicked|test result' -A4 ../k.txt | grep -av "there false" | cut -c1-500 | head -60; }
+            clock() { cargo test --locked --release -p worldd --test acts -- --nocapture --test-threads=1 clock_of_a_crowd > ../k.txt 2>&1; k=$?; grep -aE '^error|CLOCK|LAST|panicked|test result' -A4 ../k.txt | grep -av 'there ' | cut -c1-420 | tail -110; }
             # its helpers are in debug builds only
             perl -0pi -e 's/#\[path = "acts\/same_moment.rs"\]\nmod same_moment;\n//' crates/worldd/tests/acts.rs; grep -c same_moment crates/worldd/tests/acts.rs
             echo "hosted, not to be compared with the farm"
             nproc; grep -m1 'model name' /proc/cpuinfo
             echo "== with"; clock; k1=$k
-            sed -i 's/if fr.runner.place_walk().is_none() || self.reserved/if true || self.reserved/' $F; git --no-pager diff --stat
-            echo "== without"; clock
-            echo "EXITS clock=$k1"; exit $k1
+            cargo test --locked --release -p worldd --test acts -- --test-threads=2 way_to_ones_place > ../r.txt 2>&1; r=$?; grep -aE '^error|^test |panicked' ../r.txt | cut -c1-300 | tail -40
+            echo "EXITS clock=$k1 release=$r"; exit $k1
           fi
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
