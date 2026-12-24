@@ -8,6 +8,7 @@ import { createEdenDaylight } from '../../atmosphere/visual-transitions.ts';
 import { setEquatorSun, sunSite } from '../../sun-site.ts';
 import { lookExposure } from '../WorldLook.ts';
 import { readSky, skyColours } from './environment/sky-colours.ts';
+import { sunLeft } from './groups/light.ts';
 import { opens } from './groups/tone.ts';
 import { resolveLook } from './record.ts';
 import { airNow, airOf, luma, readAir } from './sky/air.ts';
@@ -40,4 +41,15 @@ void test('from 17:10 to 19:20 it grows dark evenly: no step a visitor sees, and
     assert.ok(light < 1.2 * least, `${all[i].at}: brighter again\n${said}`);
   });
   assert.ok(all[0].light > 1.4 * least, said);
+});
+
+void test('the sun\'s light, and every shadow with it, is gone once the disc is down, while the daylight goes on', async () => {
+  (globalThis as { location?: unknown }).location ??= new URL('https://world.test/');   // the page's code reads its own address
+  const { Daylight } = await import('../../daylight.ts'), light = new Daylight(new THREE.Scene()); light.setNightLighting(true); setEquatorSun(true);
+  try {
+    const at = (time: string, from: number) => { light.setLookScale(1, 1, 1); light.update(`2026-06-21T${time}:00`); const page = light.sun.intensity; light.setLookScale(sunLeft(light.elevation, from), 1, 1); return { page, look: light.sun.intensity, height: light.elevation! }; };
+    for (const time of ['12:00', '17:10']) { const { page, look } = at(time, 4); assert.equal(look, page, time); }
+    for (const time of ['18:12', '18:24', '18:36', '18:48']) { const { page, look, height } = at(time, 4); assert.ok(height < 0 && page > 0.1, `${time}: the page's own sun still shines (${page.toFixed(2)})`); assert.equal(look, 0, time); assert.equal(at(time, 0).look, page); }
+    let was = Infinity; for (let m = 17 * 60 + 20; m <= 18 * 60 + 6; m += 2) { const { look } = at(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, 4); assert.ok(look <= was && (was === Infinity || was - look < 0.35), `${m}: ${was} to ${look}`); was = look; }
+  } finally { setEquatorSun(false); }
 });
