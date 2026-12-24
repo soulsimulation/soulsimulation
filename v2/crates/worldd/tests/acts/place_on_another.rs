@@ -2218,6 +2218,101 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
     }
 }
 
+/// #3915: a put is aimed only at what its Soul may see. A body's own `put` (its entry from `content/kinds`) asked of a
+/// body in a closed locker, whole or with an argument left out, is answered as one asked of an id that never was: the
+/// whole answer is the same but for the id its words name, and the tag stays in the hand. Asked of a body in the open,
+/// or by the locker's owner, the whole one is done and the other is told what the act needs.
+#[test]
+fn i3915_a_put_is_aimed_only_at_what_its_soul_may_see() {
+    let (locker, kept, never, tag) = (id(150), id(181), id(999), tags()[0]);
+    let body = parse(include_str!(
+        "../../../../../content/kinds/body/humanoid.json"
+    ))
+    .unwrap();
+    let put = (body.get("forms").and_then(|f| f.get("put"))).expect("a body's put");
+    let kinds = || {
+        let Json::Obj(mut all) = with_these() else {
+            unreachable!("the entries")
+        };
+        for (kind, entry) in &mut all {
+            if let (WALKER, Json::Obj(fields)) = (kind.as_str(), entry)
+                && let Some((_, Json::Obj(forms))) = fields.iter_mut().find(|(k, _)| k == "forms")
+            {
+                forms.push(("put".to_owned(), put.clone()));
+            }
+        }
+        Json::Obj(all)
+    };
+    let pair = |key: &str, v: Value| Value::Array(vec![Value::Bytes(key.into()), v]);
+    let ask = |owned: bool, on: Id, whole: bool| {
+        let mut more = vec![
+            create(locker, LOCKER, ground(), spot(-2_000_000, 2_200_000)),
+            inside(kept, WALKER, locker, 1),
+        ];
+        if owned {
+            more.push((
+                locker,
+                Change::Link {
+                    link: id(151),
+                    ty: Name::new(replica::audience::OWNS).unwrap(),
+                    ends: [w1(), locker],
+                    owner: replica::world_model::End::Second,
+                    audience: Audience::Everyone,
+                },
+            ));
+        }
+        let made = laid_out(false, &[], more);
+        let mut w = Laid::of_kinds(made, Mem::with(Vec::new()), town, kinds());
+        w.one(1, 200, w1(), "test:take", tag, none())
+            .expect("taken in the hand");
+        let mut args = vec![pair("thing", tag.to_value())];
+        if whole {
+            args.push(pair("at", Value::Bytes(b"here".to_vec())));
+        }
+        let args = BTreeMap::from([(1, Value::Array(args))]);
+        let end = w.final_frame((201, 800), w1(), "test:put", Some(on), args);
+        let held = parent(&w.now(), tag).0;
+        w.run.stop();
+        let got = answer_in(&end).1.map(|_| ());
+        let got = got.map_err(|e| (e, detail_in(&end)));
+        println!("#3915 put, owned {owned}, on {on:?}, whole {whole}: {got:?}; held by {held:?}");
+        (got, held, end)
+    };
+    // The answer as it was sent, the id its words name put as "it".
+    let sent = |frame: &[u8], on: Id| {
+        let Value::Map(mut m) = decode(frame).unwrap().value else {
+            panic!("a frame")
+        };
+        let words = detail_in(frame).replace(&replica::world_model::show(on), "it");
+        let Some(Value::Map(a)) = m.get_mut(&2) else {
+            panic!("an answer")
+        };
+        a.insert(8, Value::Bytes(words.into_bytes()));
+        m
+    };
+    for whole in [false, true] {
+        let [a, b] = [kept, never].map(|on| {
+            let (got, held, end) = ask(false, on, whole);
+            assert_eq!(got.err(), Some(gone(on)), "whole {whole}");
+            assert_eq!(held, Some(w1()), "whole {whole}: still in the hand");
+            sent(&end, on)
+        });
+        assert_eq!(a, b, "whole {whole}: one answer");
+        for (owned, on) in [(false, w2()), (true, kept)] {
+            let (got, held, _) = ask(owned, on, whole);
+            if whole {
+                assert_eq!(got, Ok(()), "owned {owned}");
+                assert_eq!(held, Some(ground()), "owned {owned}: put down");
+            } else {
+                let (name, words) = got.expect_err("an argument is left out");
+                assert_eq!(name, "arg-missing", "owned {owned}: {words}");
+                assert!(words.starts_with("it needs at ("), "{words}");
+                assert_eq!(held, Some(w1()), "owned {owned}: still in the hand");
+            }
+        }
+    }
+}
+
 /// #8901, the third path: what the first walker is told, and where the tag ends, when it walks to the second walker's
 /// tag from 10 m off, and meanwhile the second walker picks the tag up and, through a sorting table beside it, puts it
 /// on the shelf of its own closed locker, which the first walker's Soul does not see into. The answer of the walk, and

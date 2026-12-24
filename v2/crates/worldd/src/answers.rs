@@ -4892,13 +4892,15 @@ impl Clock {
             acts::Args::default()
         };
         // #7246: a form's put that names a place, not a slot (a body's `put thing=.. at=..`), is the set-down E4
-        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt.
+        // checks, taken here as `hands:set-down` is: the same check, the same commit, one receipt. A put is aimed only
+        // at what its Soul may see: aimed at anything else it goes to its start, which answers for a thing not there.
         let set_down = match &taken {
             Taken::Form(a) if self.bodies.is_some() && a.spot.is_none() => {
-                a.candidates.first().and_then(|c| {
-                    self.forms
-                        .set_down_of(self.replica.tree(), c.this, &c.form, &form_args)
-                })
+                let tree = self.replica.tree();
+                let by_soul = matches!(intent.actor, Actor::Soul(_));
+                (a.candidates.first())
+                    .filter(|c| !(by_soul && self.forms.hides_from(tree, c.this, a.body)))
+                    .and_then(|c| (self.forms).set_down_of(tree, c.this, &c.form, &form_args))
             }
             _ => None,
         };
