@@ -1666,7 +1666,7 @@ fn lets_by(l: &Line, b: Id) -> [i64; 3] {
     for c in l.said() {
         println!("LOOK said {c:?}");
     }
-    let from = at.min(*gone) - 2_000_000;
+    let from = (*at).min(*gone) - 2_000_000;
     for p in logged_all(&l.w) {
         for e in p.effects.iter().filter(|e| (from..*gone + 2_000_000).contains(&e.envelope.at)) {
             println!("LOOK {} {:?} {:?}", e.envelope.at, e.envelope.node, e.body);
