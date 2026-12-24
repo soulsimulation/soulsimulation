@@ -583,20 +583,11 @@ pub fn reach_standing(stands: bool, reach: i64) -> i64 {
 pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
     for c in carriers {
         for grip in c.hands.unwrap_or([c.grip; 2]) {
-            let g = node
-                .1
-                .rotate(grip)
-                .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
-            let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
-            let (dx, dz) = (i128::from(at.x - c.feet.x), i128::from(at.z - c.feet.z));
-            let squared = dx * dx + dz * dz;
+            let (squared, up, beyond) = stretch(c, grip, node)?;
+            if !beyond {
+                continue;
+            }
             let off = squared.isqrt();
-            let up = at.y - c.feet.y;
-            let beyond = if c.hands.is_some() {
-                squared > i128::from(GRIP_REACH).pow(2)
-            } else {
-                off > i128::from(GRIP_REACH)
-            };
             if c.reach == i64::MIN {
                 return Err(refusal(
                     "part.grip-out-of-reach",
@@ -619,22 +610,48 @@ pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
                     ),
                 ));
             }
-            if beyond || up > c.reach {
-                return Err(refusal(
-                    "part.grip-out-of-reach",
-                    format!(
-                        "{} would stand {} mm from its grip, {} mm below it; at most {} mm and {} mm",
-                        show(c.body),
-                        off / 1000,
-                        up / 1000,
-                        GRIP_REACH / 1000,
-                        c.reach / 1000
-                    ),
-                ));
-            }
+            return Err(refusal(
+                "part.grip-out-of-reach",
+                format!(
+                    "{} would stand {} mm from its grip, {} mm below it; at most {} mm and {} mm",
+                    show(c.body),
+                    off / 1000,
+                    up / 1000,
+                    GRIP_REACH / 1000,
+                    c.reach / 1000
+                ),
+            ));
         }
     }
     Ok(())
+}
+
+/// How far `c`'s hand at `grip` is from its feet with the crew's node at `node`: on the plan (squared, µm) and up, and
+/// whether that is out of its reach, by the rule of [`out_of_reach`].
+fn stretch(c: &Carrier, grip: Vec3, node: (Vec3, Quat)) -> R<(i128, i64, bool)> {
+    let g = node
+        .1
+        .rotate(grip)
+        .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+    let at = Vec3::new(node.0.x + g.x, node.0.y + g.y, node.0.z + g.z);
+    let (dx, dz) = (i128::from(at.x - c.feet.x), i128::from(at.z - c.feet.z));
+    let squared = dx * dx + dz * dz;
+    let up = at.y - c.feet.y;
+    // Each hand of an authored pair to the last µm; the one hold of the others to the whole µm.
+    let least = match c.hands {
+        Some(_) => i128::from(GRIP_REACH).pow(2) + 1,
+        None => i128::from(GRIP_REACH + 1).pow(2),
+    };
+    let beyond = c.reach == i64::MIN || up <= -HOLD_BELOW || squared >= least || up > c.reach;
+    Ok((squared, up, beyond))
+}
+
+/// Whether `c` reaches its hold with the crew's node at `node`: [`out_of_reach`], with nothing said of why not.
+pub(crate) fn reaches(c: &Carrier, node: (Vec3, Quat)) -> bool {
+    let hands = c.hands.unwrap_or([c.grip; 2]);
+    let other = c.hands.is_some();
+    let near = |grip| stretch(c, grip, node).is_ok_and(|s| !s.2);
+    near(hands[0]) && (!other || near(hands[1]))
 }
 
 /// A carrier's walk beside its crew's part on a set-in track or its way back (#5067): its body, where it stands when
