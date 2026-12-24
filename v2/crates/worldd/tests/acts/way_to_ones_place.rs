@@ -882,3 +882,24 @@ fn i10315_fifty_at_once_are_all_answered() {
         }
     }
 }
+
+#[test]
+fn n23_variants() {
+    for beside in [true, false] {
+        for from in [[-6_000, 0], [-5_000, 0], [-4_000, 0], [-3_500, 0], [-5_000, 700], [-5_000, -700], [-6_000, 300], [-4_500, 200]] {
+            for to in [[0, 0], [500, 0], [500, 500]] {
+                let mut of = kept_door();
+                if !beside { of.places.truncate(1); }
+                let mut all: Vec<Comer> = (of.places.iter().enumerate())
+                    .map(|(k, [x, z])| ([x * 5 / 2, z * 5 / 2], Some((k + 1, 1))))
+                    .collect();
+                let me = all.len();
+                all.push((from, Some((1, 9_000))));
+                let (fared, said) = played_on(&of, &all, &[(me, Then::Walks(to), 300)], 1_600);
+                let (tick, how, words) = said[0].as_ref().expect("answered");
+                let at = fared[me].at.map(|p| [(p.x - reel_at().x) / 1000, (p.z - reel_at().z) / 1000]);
+                println!("VARIANT beside {beside} {from:?} to {to:?}: {how:?} at {tick}, ends {at:?}: {words}");
+            }
+        }
+    }
+}
