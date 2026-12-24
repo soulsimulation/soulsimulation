@@ -1446,3 +1446,77 @@ fn what_they_cost() {
         }
     }
 }
+
+/// Every entry under `dir`, by its kind.
+fn read_entries(dir: &std::path::Path, out: &mut Vec<(String, Json)>) {
+    let files = std::fs::read_dir(dir).expect("the entries' folder");
+    let mut paths: Vec<_> = files.map(|e| e.expect("a file").path()).collect();
+    paths.sort();
+    for p in paths {
+        if p.is_dir() {
+            read_entries(&p, out);
+        } else if p.extension().is_some_and(|x| x == "json") {
+            let text = std::fs::read_to_string(&p).expect("a file");
+            let said = replica::rules::json::parse(&text).ok();
+            let of = |v: Json| Some((v.get("kind").and_then(Json::str)?.to_owned(), v));
+            out.extend(said.and_then(of));
+        }
+    }
+}
+
+/// The same in a world of a facts file, `ROAM_FACTS` (`v2/tools/import-eden/README.md`), with the library's entries:
+/// placed within 110 m of its middle, and, with `ROAM_WIDE=<m>`, as far as that to each side with nobody there. What the
+/// first tick takes, which reads the whole tree; what the two minutes do in which each finds its first walk; the walking
+/// itself; and the second after a wall was put across one's way.
+#[test]
+#[ignore = "a measurement"]
+fn what_they_cost_in_a_world_of_facts() {
+    let text = std::env::var("ROAM_FACTS").expect("ROAM_FACTS: a facts file");
+    let text = std::fs::read_to_string(text).expect("the facts");
+    let mut library = Vec::new();
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+    read_entries(std::path::Path::new(dir), &mut library);
+    let library = Arc::new(Json::Obj(library));
+    let wide = std::env::var("ROAM_WIDE").ok().and_then(|v| v.parse().ok());
+    let for_min = minutes(10);
+    let us = |ns: u64| ns as f64 / 1_000.0;
+    let mean = |c: &Cost| us(c.ns) / f64::from(c.ticks);
+    let mut arms = Vec::new();
+    for n in [0, 12, 100, 200] {
+        arms.extend([(n, 0, 110), (n, 8, 110)]);
+        arms.extend(wide.filter(|_| n > 0).map(|wide| (n, 0, wide)));
+    }
+    println!(
+        "things people within m   have a walk   first tick us   choosing: mean most   walking: mean most   \
+         a wall: most of the second after it   bytes an hour"
+    );
+    for (n, crowd, far) in arms {
+        let mut w = W::of(&text, [[-far, far]; 2], n, 0);
+        w.entries = Arc::clone(&library);
+        let people: Vec<Id> = (0..crowd).map(|k| w.person(k)).collect();
+        w.tick(&[]);
+        let first = std::mem::take(&mut w.cost);
+        let walking = w.settle();
+        let choosing = std::mem::take(&mut w.cost);
+        stroll(&mut w, &people, for_min);
+        let goes = std::mem::take(&mut w.cost);
+        let one = w.things.keys().next().map(|id| w.at(*id));
+        let at = one.unwrap_or(Vec3::ZERO);
+        let wall = w.boxed(1, Vec3::new(at.x + 2 * M, at.y, at.z), [60_000, M], [0, 2 * M]);
+        let (_, effects) = w.build(vec![wall]);
+        w.tick(&effects);
+        for _ in 1..M / TICK {
+            w.tick(&[]);
+        }
+        println!(
+            "{n:6} {crowd:6} {far:8}   {walking:11}   {:13.0}   {:14.1} {:7.0}   {:13.1} {:7.0}   {:35.0}   {:13}",
+            us(first.most),
+            mean(&choosing),
+            us(choosing.most),
+            mean(&goes),
+            us(goes.most),
+            us(w.cost.most),
+            goes.bytes * 60 / u64::try_from(for_min).unwrap()
+        );
+    }
+}
