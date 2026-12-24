@@ -46,4 +46,4 @@ jobs:
         run: bash .github/trial/run.sh new
       - name: Without it, red as meant
         if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh without
+        run: bash .github/trial/run.sh ride

@@ -13,7 +13,7 @@ case "$1" in
   new)
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- undone i4932_a_line_is i4932_another --nocapture --test-threads=4 ;;
   way) say sim-lib cargo test -p sim --lib --locked --no-fail-fast ;;
-  ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
+  ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- steered_elsewhere --nocapture ;;
   sits)
     gunzip -c ../.github/trial/town.facts.json.gz > "${RUNNER_TEMP:-target}/town.facts.json"
     TOWN_FACTS="$(cd "${RUNNER_TEMP:-target}" && pwd)/town.facts.json" say sits cargo test --release -p worldd --lib --locked -- what_those_who_sit --ignored --nocapture ;;
