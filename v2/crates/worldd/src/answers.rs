@@ -1220,6 +1220,11 @@ pub struct Config {
     /// [`Config::test_places_judged`]).
     #[cfg(any(test, debug_assertions))]
     places_judged: Option<PlacesJudgedHook>,
+    /// Called as a debug build plans a set-down ([`Config::test_set_down_planned`]).
+    #[cfg(any(test, debug_assertions))]
+    set_down_planned: Option<SetDownPlannedHook>,
+    /// How often a set-down is planned again ([`SET_DOWN_AGAIN`]).
+    set_down_again: u32,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1601,6 +1606,19 @@ impl Config {
         self.places_judged = Some(Box::new(hook));
     }
 
+    /// A debug build's test of a plan that fails: `hook` is called on the edit checker's thread as each set-down is
+    /// planned. Release builds have neither this setter nor the call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_set_down_planned(&mut self, hook: impl Fn() + Send + 'static) {
+        self.set_down_planned = Some(Box::new(hook));
+    }
+
+    /// A debug build's test of a crowded spot: a set-down is planned again at most `times` times.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_set_down_again(&mut self, times: u32) {
+        self.set_down_again = times;
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
             #[cfg(any(test, debug_assertions))]
@@ -1609,6 +1627,9 @@ impl Config {
             part_checked: None,
             #[cfg(any(test, debug_assertions))]
             places_judged: None,
+            #[cfg(any(test, debug_assertions))]
+            set_down_planned: None,
+            set_down_again: SET_DOWN_AGAIN,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -2173,6 +2194,8 @@ struct Clock {
     /// words named at the intake (#8920, [`crate::setdown::Ask::named`]) are asked the hiding rule at its commit,
     /// whatever the checker answers.
     set_down_out: BTreeMap<Id, (crate::setdown::Ask, u32)>,
+    /// [`SET_DOWN_AGAIN`], or what a test sets ([`Config::test_set_down_again`]).
+    set_down_again: u32,
     /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// #7820: form runs' entries that move a thing walkers go round, by intent, held until the walkers' maps are
@@ -3696,7 +3719,7 @@ fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
     })
 }
 
-/// How often a set-down is planned again because something came to rest near its spot meanwhile.
+/// How often a set-down is planned again because something came to rest on its spot meanwhile.
 const SET_DOWN_AGAIN: u32 = 32;
 
 /// #8926: whether a planned put-down of a thing left on a ride waits half a minute before it is tried again: no place
@@ -5267,9 +5290,10 @@ impl Clock {
     /// (`Bodies::commit_map`): the town they route on and the planner's copy take the same part, or nothing is written
     /// (`edit.map-unchecked` when no maps were prepared).
     ///
-    /// One whose spot another thing came to rest near since its check is planned again on the world as it is now, before
-    /// anything is refused or written ([`crate::setdown::came`]). Of those that chose one spot in one tick the first is
-    /// written, so each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is written as it was checked.
+    /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
+    /// is written ([`crate::setdown::came`]); one whose maps went stale is refused before that. Of those that chose one
+    /// spot in one tick the first is written, so each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is
+    /// refused by name, the thing still in the hand, and never written into another.
     fn set_downs(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (id, checked) in std::mem::take(&mut self.set_down) {
@@ -5331,13 +5355,21 @@ impl Clock {
             // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
-            if let (Ok((c, _)), Some((mut a, again))) = (&checked, asked)
-                && again < SET_DOWN_AGAIN
-                && crate::setdown::came(self.replica.tree(), c).is_some()
+            if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
+                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
             {
                 keep(&mut checked);
-                (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
-                self.plan_set_down(a, again + 1, (actor, sequence));
+                if again < self.set_down_again {
+                    (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
+                    self.plan_set_down(a, again + 1, (actor, sequence));
+                } else {
+                    let r = Refusal {
+                        name: "edit.stale",
+                        detail: "others keep putting things down where it would go; next: ask again"
+                            .into(),
+                    };
+                    self.end(id, |c| c.refused(actor, sequence, &r));
+                }
                 continue;
             }
             let done = checked.and_then(|(c, maps)| {
@@ -12980,6 +13012,10 @@ type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
 #[cfg(any(test, debug_assertions))]
 type PlacesJudgedHook = Box<dyn Fn() + Send>;
 
+/// Called as a set-down is planned ([`Config::test_set_down_planned`]).
+#[cfg(any(test, debug_assertions))]
+type SetDownPlannedHook = Box<dyn Fn() + Send>;
+
 #[cfg(any(test, debug_assertions))]
 fn part_maps_prepared(checked: &Result<Option<PartMaps>, crate::setdown::PartRefusal>) -> bool {
     matches!(checked, Ok(Some(part)) if part.maps.is_some())
@@ -13791,6 +13827,8 @@ pub fn start<S: Storage + 'static>(
                 cfg.part_checked.take(),
                 #[cfg(any(test, debug_assertions))]
                 cfg.places_judged.take(),
+                #[cfg(any(test, debug_assertions))]
+                cfg.set_down_planned.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -13971,6 +14009,7 @@ pub fn start<S: Storage + 'static>(
         set_down: Vec::new(),
         aboard: None,
         set_down_out: BTreeMap::new(),
+        set_down_again: cfg.set_down_again,
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
@@ -14733,6 +14772,7 @@ fn edit_checker(
     mut kept_ways: Option<crate::kept_ways::List>,
     #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
     #[cfg(any(test, debug_assertions))] places_judged: Option<PlacesJudgedHook>,
+    #[cfg(any(test, debug_assertions))] set_down_planned: Option<SetDownPlannedHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -14974,56 +15014,72 @@ fn edit_checker(
                             .max(a.planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
-                        let checked = match &mut set_downs {
-                            _ if late || copy.version() < needed => Err(Told::from(Refusal {
-                                name: "edit.stale",
-                                detail: if late {
-                                    "the bodies at the job's tick were not built in time".into()
-                                } else {
-                                    "the published copy has not reached the map basis".into()
-                                },
-                            })),
-                            Some((rules, mint)) => {
-                                let souls = buildsafe::souls(&copy, &kinds);
-                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
-                                let t = town.on(&copy, ground, false);
-                                let classes = &snapshot.classes;
-                                let said = (&*entries, &*closed);
-                                crate::setdown::check(
-                                    &a, &copy, said, t, rules, mint, &bodies, classes, souls,
-                                )
+                        // A plan that fails answers its own set-down by name, and the thread goes on.
+                        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            #[cfg(any(test, debug_assertions))]
+                            if let Some(hook) = &set_down_planned {
+                                hook();
                             }
-                            None => Err(Told::from(Refusal {
-                                name: "setdown-off",
-                                detail: String::new(),
-                            })),
-                        };
-                        let checked = checked.and_then(|c| {
-                            let maps = match (&snapshot.map, c.walk) {
-                                (Some(source), true) => {
-                                    let p = sim::setdown::part(
-                                        copy.header(),
-                                        copy.version(),
-                                        a.at,
-                                        a.soul,
-                                        Cause::Intent(a.id),
-                                        c.entries.clone(),
-                                    )?;
-                                    let maps = buildsafe::PreparedMaps::prepare_part(
-                                        &copy,
-                                        Arc::new(p),
-                                        source,
-                                        &snapshot.movers,
+                            let checked = match &mut set_downs {
+                                _ if late || copy.version() < needed => Err(Told::from(Refusal {
+                                    name: "edit.stale",
+                                    detail: if late {
+                                        "the bodies at the job's tick were not built in time".into()
+                                    } else {
+                                        "the published copy has not reached the map basis".into()
+                                    },
+                                })),
+                                Some((rules, mint)) => {
+                                    let souls = buildsafe::souls(&copy, &kinds);
+                                    let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                    let t = town.on(&copy, ground, false);
+                                    let classes = &snapshot.classes;
+                                    let said = (&*entries, &*closed);
+                                    crate::setdown::check(
+                                        &a, &copy, said, t, rules, mint, &bodies, classes, souls,
                                     )
-                                    .map_err(|r| Refusal {
-                                        name: r.name,
-                                        detail: r.detail,
-                                    })?;
-                                    Some(maps)
                                 }
-                                _ => None,
+                                None => Err(Told::from(Refusal {
+                                    name: "setdown-off",
+                                    detail: String::new(),
+                                })),
                             };
-                            Ok((c, maps))
+                            checked.and_then(|c| {
+                                let maps = match (&snapshot.map, c.walk) {
+                                    (Some(source), true) => {
+                                        let p = sim::setdown::part(
+                                            copy.header(),
+                                            copy.version(),
+                                            a.at,
+                                            a.soul,
+                                            Cause::Intent(a.id),
+                                            c.entries.clone(),
+                                        )?;
+                                        let maps = buildsafe::PreparedMaps::prepare_part(
+                                            &copy,
+                                            Arc::new(p),
+                                            source,
+                                            &snapshot.movers,
+                                        )
+                                        .map_err(|r| Refusal {
+                                            name: r.name,
+                                            detail: r.detail,
+                                        })?;
+                                        Some(maps)
+                                    }
+                                    _ => None,
+                                };
+                                Ok((c, maps))
+                            })
+                        }))
+                        .unwrap_or_else(|_| {
+                            // Built whole again for the next, its classes prepared (#6285).
+                            town.reset();
+                            Err(Told::from(Refusal {
+                                name: EDIT_FAILED,
+                                detail: "its place could not be worked out; next: ask for another place"
+                                    .into(),
+                            }))
                         });
                         if events
                             .send(Event::SetDown(Box::new((a.id, checked))))
