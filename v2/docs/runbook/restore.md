@@ -40,8 +40,8 @@ enough) and claims nothing:
    archive's closed objects reach in the store, or the checkpoint's place if that is earlier, so the archive resumes
    with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
    history to that part from the archive's closed objects (#6761). A world whose oldest hours were thinned (#10378) and
-   that is set back to more than an hour before the time its mark names publishes only the first minute of each hour
-   until it has passed that time. Its archive holds everything: to have every minute, remove the mark, `history/kept`
+   that is set back to before the time its mark names publishes only the first minute of each hour until it has passed
+   that time. Its archive holds everything: to have every minute, remove the mark, `history/kept`
    among its history in the store, before it starts. An archive whose next part is past the shipped
    pieces' last, or a fork's whose next record is, is refused (`restore-archive-ahead`, naming both): the world would
    number new parts, a fork new records, that the archive already holds. If the world still runs, restore again a

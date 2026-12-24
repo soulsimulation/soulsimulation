@@ -2949,6 +2949,8 @@ enum Fill {
     /// Nothing; and in place of the lift the second walker proposes at a tray on the ground, which is what is shut away.
     /// (A plank is solid: its move is written after its tick's other entries. A tray's is written with them.)
     Propose,
+    /// Nothing; and in place of the shutting away the world's creator marks the plank as the third walker's alone.
+    Mark,
 }
 
 /// [`lift_with_the_load_shut_away_at`], with the first walker, a carrier of the crew, filling a hand as `fill` says.
@@ -3026,6 +3028,10 @@ fn lift_shut_away_and_fill(
     kind.children.insert(PAIR.to_owned());
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
+    cfg.edits = matches!(fill, Fill::Mark).then(|| replica::edit::World {
+        creator: id(99),
+        kinds: rules.kinds.clone(),
+    });
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         let (town, ground) = town();
         let on = |who: Id, p: Vec3| {
@@ -3116,7 +3122,20 @@ fn lift_shut_away_and_fill(
         ended(j).expect("answered").0.expect("joined");
     }
     let started = send(&mut w, 13, w1(), "activity:start", carry, BTreeMap::new());
-    let shut_away = |w: &mut Laid| send(w, 21 + after, w3(), "test:shut_away", aimed, none());
+    let shut_away = |w: &mut Laid| match fill {
+        Fill::Mark => {
+            use replica::who_may::{F_ACCESS, F_OWNER};
+            let marks = [(F_OWNER, w3().to_value()), (F_ACCESS, Value::Uint(2))];
+            let marks = marks.map(|(field, to)| replica::edit::Op::Set {
+                node: replica::edit::Ref::Node(aimed),
+                field,
+                to,
+            });
+            let asked = replica::edit::wire::parameters(&marks);
+            creator_asks(w, (id(99), 1), asked, 21 + after)
+        }
+        _ => send(w, 21 + after, w3(), "test:shut_away", aimed, none()),
+    };
     let mut shut = first.then(|| shut_away(&mut w));
     let mut filling = match fill {
         Fill::Take(t) => Some(send(&mut w, t, w1(), "test:take", vessel(), none())),
@@ -3231,6 +3250,43 @@ fn i8920_a_load_shut_away_before_its_prepared_lift_is_written_is_not_lifted() {
     assert!(
         in_window >= 1,
         "the plank was shut away between the lift's intake and its commit in {in_window} runs"
+    );
+}
+
+/// A load made another Soul's alone after its crew's lift was taken and before it is written is not lifted, at whichever
+/// tick of that window: refused by whose it is, as at the intake; the plank stays where it lay and both carriers leave.
+#[test]
+fn a_load_made_private_before_its_prepared_lift_is_written_is_not_lifted() {
+    let alone = lift_shut_away_and_fill((300, false), Fill::Mark).0;
+    let (written, answer) = alone.expect("the lift is answered");
+    answer.expect("lifted");
+    let mut in_window = 0;
+    for after in -6..=(written - 21) {
+        let (lifted, marked, on, _, free, _) =
+            lift_shut_away_and_fill((after, after < 0), Fill::Mark);
+        let (lift_at, lift) = lifted.expect("the lift is answered");
+        let (marked_at, marked) = marked.expect("the marks are answered");
+        println!("marked {after}: {marked:?} at {marked_at}, the lift {lift:?} at {lift_at}");
+        if marked.is_ok() && marked_at < lift_at {
+            in_window += i32::from(marked_at > 21);
+            let (name, words) = lift.expect_err("somebody else's by then");
+            assert_eq!(name, "object.private", "{words}");
+            let whose = format!(
+                "who may: {}: it is Soul {}'s and private; next: its owner joins this crew, in the place of one of you if \
+                 its grips are taken",
+                replica::world_model::show(plank()),
+                replica::world_model::show(w3())
+            );
+            assert_eq!(words, whose);
+            assert_eq!(on, Some(ground()), "after {after}: the plank lies there");
+            assert!(free, "after {after}: the crew holds nothing and leaves");
+        } else if marked_at > lift_at {
+            assert_eq!(lift, Ok(()), "after {after}: written first");
+        }
+    }
+    assert!(
+        in_window >= 1,
+        "marked between the lift's intake and its commit in {in_window} runs"
     );
 }
 
