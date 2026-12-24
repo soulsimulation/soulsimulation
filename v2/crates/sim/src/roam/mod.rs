@@ -27,6 +27,9 @@ pub trait Ground {
 
     /// Where a straight walk from `from` to `to` (x, z) ends, when all of it lies on such ground, but for a few mm.
     fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3>;
+
+    /// Told of `n` places compared with somebody's: for whoever bounds the work of one moment, ground and people together.
+    fn compared(&self, _n: usize) {}
 }
 
 /// What its kind's entry says of it.

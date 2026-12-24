@@ -94,6 +94,12 @@ impl Mover {
         self.ahead.last().copied().unwrap_or(self.at)
     }
 
+    /// Whether it can come to where a thing at `p` that goes at `speed` may be, `for_us` µs from now at the latest.
+    fn can_meet(&self, p: [i64; 2], half: i64, speed: i64, for_us: Micros) -> bool {
+        let both = i128::from(self.speed) + i128::from(speed);
+        i128::from(self.gap(0, p, half)) <= both * i128::from(for_us) / i128::from(ONE)
+    }
+
     /// The room between it and a thing at `p` `half` µm to each side, `dt` µs from now.
     fn gap(&self, dt: Micros, p: [i64; 2], half: i64) -> i64 {
         dist(self.after(dt), p) - self.room - half
@@ -133,8 +139,15 @@ impl Room {
 
 /// How a thing that is where `at` says does over `until` µs from now. Somebody already on it at the start is counted in
 /// the least room only while the two come nearer still, and in how it ends as everybody is.
-fn room(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Micros) -> Room {
+fn room(
+    at: impl Fn(Micros) -> [i64; 2],
+    movers: &[&Mover],
+    half: i64,
+    until: Micros,
+    ground: &impl Ground,
+) -> Room {
     let here = at(0);
+    ground.compared(movers.len() * (until / MOMENT) as usize);
     let first: Vec<i64> = movers.iter().map(|m| m.gap(0, here, half)).collect();
     let mut room = Room {
         ends: 0,
@@ -170,15 +183,20 @@ pub fn look(
     let here = flat(now.at);
     let half = wants.half;
     // Nobody can be here in the time it looks ahead, and nobody near comes to it.
+    let fast = wants.hurry.max(now.speed);
     let matters = |m: &Mover| {
-        let speed = i128::from(m.speed) + i128::from(wants.hurry.max(now.speed));
-        let far = (speed * i128::from(AHEAD) / i128::from(ONE)) as i64;
-        m.gap(0, here, half) <= far || (m.moves() && dist(m.at, here) <= VISIT_FROM)
+        m.can_meet(here, half, fast, AHEAD) || (m.moves() && dist(m.at, here) <= VISIT_FROM)
     };
     if !movers.iter().any(matters) {
         return Look::On;
     }
-    let as_it_goes = room(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
+    // Whoever cannot come to it while a plan is followed is no part of any.
+    let near = |for_us| -> Vec<&Mover> {
+        let meets = |m: &&Mover| m.can_meet(here, half, fast, for_us);
+        movers.iter().filter(meets).collect()
+    };
+    let goes = |dt| flat(moved.at(t + dt).at);
+    let as_it_goes = room(goes, &near(AHEAD), half, AHEAD, ground);
     // One it waits for already, or is about to, is waited for.
     let waits = moved.change.as_ref().and_then(Change::waits).unwrap_or(t);
     let visitor = movers.iter().find(|m| {
@@ -190,6 +208,7 @@ pub fn look(
     if as_it_goes.clear() && visitor.is_none() {
         return Look::On;
     }
+    let near = near(WEIGHED);
     let begins = beginning(&now, t, ground);
     let stands = begins.stands();
     let mut best: Option<(Room, Change)> = None;
@@ -212,7 +231,7 @@ pub fn look(
             sees: None,
         });
         let at = |dt| flat(c.read(t + dt).map_or(to, |r| r.at));
-        let room = room(at, movers, half, WEIGHED);
+        let room = room(at, &near, half, WEIGHED, ground);
         if best.as_ref().is_none_or(|(b, _)| room > *b) {
             best = Some((room, c));
         }

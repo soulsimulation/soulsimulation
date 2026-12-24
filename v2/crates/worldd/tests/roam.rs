@@ -1498,16 +1498,15 @@ fn among_walkers_they_make_way() {
     );
 }
 
-/// What they cost a tick and the log: none, 12, 100 and 200 of them, with nobody there and among eight who walk. Read
-/// it on a machine with nothing else to do, from
+/// What they cost a tick and the log: none, 12, 100 and 200 of them, with nobody there, among eight who walk, and for five
+/// minutes among 200 who go to and fro between them. Read it on a machine with nothing else to do, from
 /// `cargo test --release -p worldd --test roam -- --ignored --nocapture what_they_cost`.
 #[test]
 #[ignore = "a measurement"]
 fn what_they_cost() {
-    let for_min = minutes(60);
     println!("things people   mean us  most us a tick   records an hour  bytes an hour");
     for n in [0, 12, 100, 200] {
-        for crowd in [0u64, 8] {
+        for (crowd, for_min) in [(0u64, minutes(60)), (8, minutes(60)), (200, 5)] {
             let mut w = W::new(n, 0);
             let people: Vec<Id> = (0..crowd).map(|k| w.person(k)).collect();
             w.settle();

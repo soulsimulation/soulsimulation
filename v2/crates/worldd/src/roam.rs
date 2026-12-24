@@ -66,6 +66,8 @@ const LEVEL: i64 = 250_000;
 /// Steps of the ground asked in one tick, over all things, before what is left of it waits for the next. The last thing
 /// asked may go over it by one look, whose own ways are bounded ([`look`]).
 const STEPS: usize = 800;
+/// How many places compared with somebody's take as long as one of those steps.
+const COMPARED: usize = 100;
 /// How far ahead a thing whose walk is being checked must have open ground, µs: its glide to a stand, and two ticks.
 const OPEN: Micros = GLIDE + 100_000;
 /// Somebody who has not moved for this long stands, µs.
@@ -154,6 +156,10 @@ impl Yard<'_> {
 }
 
 impl Ground for Yard<'_> {
+    fn compared(&self, n: usize) {
+        self.steps.set(self.steps.get() + n / COMPARED);
+    }
+
     fn rest(&self, p: [i64; 2]) -> Option<Vec3> {
         self.steps.set(self.steps.get() + 1);
         self.seen(&self.on(self.there(p))?)
