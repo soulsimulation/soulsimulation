@@ -11,7 +11,7 @@ const here = (p) => import(pathToFileURL(resolve(p)).href);
 const { startOldPage } = await here('tools/playtest/arena/new-engine/old-page.mjs');
 const { newWorld, testOwner, creatorGrantOf } = await here('tools/playtest/rack-bay/staged.mjs');
 const { chromium, launchOptions } = await here('tools/world-launcher/deploy/ship/browser.mjs');
-const [arm, client, port, gaps] = process.argv.slice(2);   // gaps: seconds before each Soul's own start, after the set stands
+const [arm, client, port, gaps, want] = process.argv.slice(2);   // gaps: seconds before each Soul's own start, after the set stands
 const starts = gaps.split(',').map(Number), NAMES = ['Ada', 'Bo', 'Cy', 'Di'];
 const dir = resolve('.local/rack-join', arm), out = resolve('.local/rack-join/out');
 rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true }); mkdirSync(out, { recursive: true });
@@ -51,13 +51,16 @@ try {
   const god = (...w) => maker.run(['god', ...w]);
   await maker.run(['version'], { show: 300 });
   const paired = await maker.run(['god', 'pair', world, '--creator', creatorGrantOf(await owner.owned()), '--wait'], { show: 900 }); if (paired.code) throw Error('the creator did not pair');
+  // The home's first pair installs what the world serves: each home must run the client under test, or this proves nothing.
+  const ranBy = async (s) => { const v = (await s.run(['version'], { show: 400 })).j; if (v.local !== want) throw Error(`${s.name}'s home runs the client ${v.local}, not ${want}`); };
+  await ranBy(maker);
   await god('recommend', 'build a rack');
   const placed = await maker.run(['god', 'scene', 'place', 'rack-bay', '--at', '4,8.5'], { show: 1200 }); if (!placed.j.ok) throw Error('the set was not placed');
   const nodes = async () => (await maker.run(['god', 'describe'], { quiet: true })).j.nodes ?? [];
   const plan = dash((await nodes()).find((n) => n.kind.startsWith('mars:deck_single')).id); say(`the plan is ${plan}`);
   browser = await chromium().launch(launchOptions(['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'], process.env));
   page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'en-US' })).newPage(); await page.goto(`${world}?hour=12:00`, { timeout: 120_000 }).catch((e) => say(`page: ${e.message.split('\n')[0]}`));
-  for (const n of NAMES) { const s = seat(n); seats.push([s, ['quit']]); const r = await s.run(['pair', world, '--name', n, '--wait'], { show: 700 }); if (r.code) throw Error(`${n} did not come in`); }
+  for (const n of NAMES) { const s = seat(n); seats.push([s, ['quit']]); const r = await s.run(['pair', world, '--name', n, '--wait'], { show: 700 }); if (r.code) throw Error(`${n} did not come in`); await ranBy(s); }
   await shot('1-before');
   const inPlan = (d) => d.filter((n) => dash(n.parent) === plan && n.slot != null).length;
   let built = null, first = null, over = false; const told = {};
@@ -72,7 +75,7 @@ try {
     }
     if (!mine) return stuck(s.name, 'its look prints no `join` for the rack bay');
     say(`${s.name}'s look gives join ${mine === plan ? 'the plan\'s id' : `another id than the plan's, ${mine}`}`);
-    const j = await s.run(['join', plan], { show: 900 }); first ??= Date.now();
+    const j = await s.run(['join', mine], { show: 900 }); first ??= Date.now();
     if (!j.j.ok) return stuck(s.name, `join refused: ${j.j.code}`);
     let half = false;
     while (!over) {
