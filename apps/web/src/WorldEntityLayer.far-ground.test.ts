@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
-import { WorldModel, coreLibrary } from '@souls/world-compiler';
+import { WorldModel, applyBatch, coreLibrary } from '@souls/world-compiler';
 import { REAL_WITHIN_M, type FarGround } from './FarGround.ts';
 import { BLOCK_M } from './ground-size.ts';
 import { NO_GROUND, type Sheet, type Tile } from './v2-engine/source/far-ground.ts';
@@ -80,4 +80,21 @@ test('a ground that comes in pieces: real only where its tiles are here, simple 
   for (let x = 0; x <= 1200; x += 8) frame(x, 10, 0); assert.ok(!ground.held('-1,0') && ground.size < 60, `${ground.size} squares held`); assert.ok([...self.sectors.keys()].every((k) => ground.held(k)));
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture?stream=0'); self.rebuildTerrain(); assert.ok(self.far && self.sectors.size < 60, 'there are no other full tiles to draw the whole from');
   layer.dispose(); assert.equal(land.land, null); assert.equal(ground.on, null);
+});
+
+test('a field of plants that is laid again on new ground is never empty: the old one stands until the worker has answered', async () => {
+  const asks: { id: number }[] = []; let worker: { onmessage: (e: { data: unknown }) => void } | null = null; const had = (globalThis as { Worker?: unknown }).Worker;
+  (globalThis as { Worker?: unknown }).Worker = class { onmessage = () => {}; constructor() { worker = this as never; } postMessage(m: { id: number }) { asks.push(m); } terminate() {} };
+  try {
+    const { layer, self, frame } = await layerOf(300); await import('./gen-mesh/desert.mesh.ts'); layer.freezeSettled = true;
+    const l = self as unknown as { draw(e: unknown, ease: boolean, force?: boolean): void; undraw(id: string): void; thingsGroup: THREE.Group };
+    const r = applyBatch(self.model, { ops: [{ op: 'place', def: 'core/desert-scrub@1', name: 'scrub', shape: { area: [[-60, -60], [60, -60], [60, 60], [-60, 60]] } }] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true);
+    const e = self.model.get('scrub')!, answer = async () => { worker!.onmessage({ data: { id: asks.at(-1)!.id, pts: null } }); await new Promise((ok) => setTimeout(ok)); };
+    const plants = () => { let n = 0; const m = new THREE.Matrix4(); layer.group.traverseVisible((o) => { const im = o as THREE.InstancedMesh; if (im.isInstancedMesh) for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); if (m.elements[5]) n++; } }); return n; };
+    let x = 0; const frames = (n: number) => { for (let i = 0; i < n; i++) frame(x += 0.1, 10, 0); };
+    l.draw(e, false); frames(2); assert.equal(plants(), 0, 'the first time there is nothing to keep'); await answer(); frames(5); const all = plants(); assert.ok(all > 20, `${all} plants`);
+    l.draw(e, false, true); for (let i = 0; i < 5; i++) { frames(1); assert.equal(plants(), all, `frame ${i} after the ground came`); }
+    l.draw(e, false, true); frames(1); assert.equal(plants(), all, 'and again, before the worker has answered'); await answer(); for (let i = 0; i < 4; i++) { assert.equal(plants(), all, 'the new one instead, not both'); frames(1); }
+    assert.equal(l.thingsGroup.children.length, 1); l.draw(e, false, true); l.undraw(e.id); frames(120); assert.equal(plants(), 0, 'gone from the world: none stays'); assert.equal(l.thingsGroup.children.length, 0); layer.dispose();
+  } finally { (globalThis as { Worker?: unknown }).Worker = had; }
 });
