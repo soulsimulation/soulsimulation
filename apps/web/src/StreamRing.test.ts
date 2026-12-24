@@ -71,3 +71,15 @@ test('moving entries retain only occupied cells while preserving wanted state an
   ring.delete('anchor'); assert.equal(ring.cellCount, 0);
   ring.clear(); assert.equal(ring.cellCount, 0);
 });
+
+test('each thing at its own distance: small ones only near, large ones far off, with the eye\'s height and lens (#10191)', () => {
+  const ring = new StreamRing({ inner: 80, outer: 104, step: 0 }), wanted = () => [...ring.wanted].sort();
+  ring.set('cup', 150, 0, 1, false, 100); ring.set('house', 1500, 0, 8, false, 8000); ring.set('chair', 1500, 5, 8, false, 700);
+  ring.update(0, 0); assert.deepEqual(wanted(), ['house']);
+  ring.update(60, 0); assert.deepEqual(wanted(), ['cup', 'house']);
+  ring.update(30, 0); assert.deepEqual(wanted(), ['cup', 'house'], 'it stays to 1.3 times its distance');
+  ring.update(0, 0); ring.update(-20, 0); assert.deepEqual(wanted(), ['house']);
+  ring.update(900, 0); assert.deepEqual(wanted(), ['chair', 'house']);
+  ring.update(900, 0, false, 1400); assert.deepEqual(wanted(), ['house'], 'from high up the chair is far');
+  ring.update(0, 0, false, 2, 5); assert.deepEqual(wanted(), ['chair', 'cup', 'house'], 'a long lens brings small things near');
+});

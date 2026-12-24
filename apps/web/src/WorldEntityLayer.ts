@@ -117,7 +117,9 @@ export class WorldEntityLayer {
    *  streams in what the camera approaches and unloads what it left beyond `outer` (removed from its batch, pool or
    *  instance slot at once; built again when it comes back). The ground is then drawn as a large world's is (`far`). Opt in with `?stream=<m>`; off by default at every world size.
    *  Distance alone is not a visibility bound: far geometry, shadows and offset children can still be visible. */
-  streaming: { inner: number; outer: number } | null = null;
+  /** `bySize` (#10191): what a large world does. Each thing is there from the distance at which `cull` would draw it, by its
+   *  size: only what nobody could see is not loaded. */
+  streaming: { inner: number; outer: number; bySize?: true } | null = null;
   private ring: StreamRing | null = null;
   private readonly streamEye = new THREE.Vector3(); private streamEyeSet = false;
   private streamQueue: string[] = []; private readonly streamQueued = new Set<string>();
@@ -129,17 +131,18 @@ export class WorldEntityLayer {
   streamFrom(eye: THREE.Vector3) { this.streamEye.copy(eye); this.streamEyeSet = true; }
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
   streamState(id: string) { return this.ring ? { wanted: this.ring.isWanted(id), queued: this.streamQueued.has(id), drawn: this.drawn.has(id), ringed: this.ring.has(id) } : null; }
-  private streamOption(): { inner: number; outer: number } | null {
+  private streamOption(): WorldEntityLayer['streaming'] {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
     if (q === '0' || q === 'off') return null;
     const inner = q !== null && Number.isFinite(Number(q)) && Number(q) > 0 ? Number(q) : 0;
-    return inner > 0 ? { inner, outer: inner * STREAM_OUTER_RATIO } : null;
+    if (inner > 0) return { inner, outer: inner * STREAM_OUTER_RATIO };
+    return this.model && largeGround(this.model.ground().extent) ? { inner: NEAR_LEAST_M, outer: NEAR_LEAST_M * STREAM_OUTER_RATIO, bySize: true } : null;
   }
   /** A thing's ring entry from its root's stored pose or shape (no slot bakes: a building's furniture goes with its building).
    *  Pinned (always built): Souls' bodies and what they carry, things without a pose (world-wide landforms), the horizon
    *  and the arrival spot. */
   private ringSet(e: Entity, def: StoredDef) {
-    const ring = this.ring!, m = this.model!;
+    const ring = this.ring!, m = this.model!, near = (radius: number) => this.streaming?.bySize ? Math.max(ring.inner, radius * SEEN_AT_M) : ring.inner;
     let r = e, rdef = def;
     for (let depth = 0; r.in.parent !== 'world' && depth < 8; depth++) { const up = m.entities.get(r.in.parent); if (!up) break; r = up; rdef = m.resolvedDef(r.def) ?? rdef; }
     const pinned = !!def.components.body || !!rdef.components.body || r.name === 'arrival' || def.tags.includes('horizon');
@@ -147,13 +150,14 @@ export class WorldEntityLayer {
     if (pts && pts.length) {
       let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
       for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < z0) z0 = p[1]; if (p[1] > z1) z1 = p[1]; }
-      ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, Math.hypot(x1 - x0, z1 - z0) / 2 + 8, pinned); return;
+      const reach = Math.hypot(x1 - x0, z1 - z0) / 2 + 8; ring.set(e.id, (x0 + x1) / 2, (z0 + z1) / 2, reach, pinned, near(reach)); return;
     }
     const p = (r as { p?: unknown }).p;
     if (!Array.isArray(p) || p.length < 3 || !Number.isFinite(p[0]) || !Number.isFinite(p[2])) { ring.set(e.id, 0, 0, 0, true); return; }
     const box = (rdef as { size?: { box?: unknown } }).size?.box, sc = Math.max(1, Math.abs(Number((r as { s?: unknown }).s)) || 1);
     const reach = Array.isArray(box) && box.length === 3 ? Math.hypot(Number(box[0]) || 0, Number(box[2]) || 0) / 2 * sc + 4 : 8;
-    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned);
+    const own = (def as { size?: { box?: unknown } }).size?.box, known = Array.isArray(own) && own.length === 3, scale = Math.max(1, Math.abs(Number((e as { s?: unknown }).s)) || 1);
+    ring.set(e.id, p[0] as number, p[2] as number, reach, pinned || (!!this.streaming?.bySize && !known), known ? near(Math.hypot(...own.map((v) => Number(v) || 0)) / 2 * scale) : ring.inner, Number(p[1]) || 0);
   }
   /** Take a drawn thing out of the picture now (it left the ring): its instance slot, pool instances, batch membership and
    *  scene object; its geometry when nothing else drawn shares it. Built again by draw() when it comes back. */
@@ -194,12 +198,14 @@ export class WorldEntityLayer {
   private readonly onPoolGeometryAdded = (event: { target: THREE.Object3D }) => {
     if (!this.geometryOwners.has(event.target)) this.retainGeometry(event.target);
   };
+  /** The eye's height, and how much larger than usual its lens shows things: they count where things go by their size. */
+  private eyeFor(): [number, number] { return this.streaming?.bySize ? [this.streamEye.y, this.perM / USUAL_PER_M] : [0, 1]; }
   /** Per frame under streaming: re-evaluate the ring when the camera moved, unload what left and draw what entered (nearest
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
     const ring = this.ring, m = this.model; if (!ring || !m || !this.streamEyeSet) return;
     const t0 = performance.now(), until = t0 + STREAM_SLICE_MS, x = this.streamEye.x, z = this.streamEye.z;
-    const { enter, leave } = ring.update(x, z);
+    const { enter, leave } = ring.update(x, z, false, ...this.eyeFor());
     if (enter.length || leave.length) {
       this.streamStats.updates++;
       for (const id of leave) this.unloadQueue.push(id);
@@ -236,7 +242,7 @@ export class WorldEntityLayer {
   viewEnd = 0;
   private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean } | null = null;
   /** Points of the screen that a metre fills at a metre's distance, from the last picture. */
-  private perM = 1300;
+  private perM = USUAL_PER_M;
   /** Whether this world's ground is drawn by distance: a large one, or any under `?stream=<m>`; `?stream=0` never. */
   private farGroundOn(): boolean {
     const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('stream');
@@ -690,7 +696,7 @@ export class WorldEntityLayer {
         let until = performance.now() + buildSliceMs(0), n = 0;
         for (const e of snap.entities) { const def = m.resolvedDef(e.def); if (def) this.ringSet(e, def); if ((++n & 1023) === 0 && performance.now() >= until) { const waited = await nextTask(); if (signal.aborted || this.model !== m) return; until = performance.now() + buildSliceMs(waited); } }
         this.streamEye.set(pose.eye[0], pose.eye[1], pose.eye[2]); this.streamEyeSet = true;
-        const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true);
+        const { enter } = this.ring.update(pose.eye[0], pose.eye[2], true, ...this.eyeFor());
         sorted = enter.flatMap((id) => { const e = m.entities.get(id); return e ? [e] : []; }); far = -1;
         if (!workersLater) { this.prefetchBuildings(m, sorted, pending); await nextTask(); if (signal.aborted || this.model !== m) return; }
         (window as unknown as { __soulsStream?: unknown }).__soulsStream = { inner: this.ring.inner, outer: this.ring.outer, things: this.ring.size, ring: sorted.length, stats: this.streamStats };   // probes
@@ -964,10 +970,10 @@ export class WorldEntityLayer {
   }
   /** K4 (0.135): the id of the top-level thing named `name` (a new-engine world records a ride under its thing's id). */
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
-  /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
-   *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. */
+  /** PERF-STREAM: the records a scan of the world's lights should visit: under `?stream=<m>` only the drawn things (a lamp beyond
+   *  the ring lights nothing anyone sees); else null (every record: a lamp too small to be seen still shines). world-env.ts. */
   lightCandidates(): Iterable<Entity> | null {
-    const m = this.model; if (!this.ring || !m) return null;
+    const m = this.model; if (!this.ring || this.streaming?.bySize || !m) return null;
     const out: Entity[] = []; for (const id of this.drawn.keys()) { const e = m.entities.get(id); if (e) out.push(e); }
     return out;
   }
@@ -2073,7 +2079,10 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
   }
   done(out); if (mottled.length) mottleSector(rgb as Float64Array, xz as Float64Array, Uint32Array.from(mottled), out, done);
 }
-/** Experimental `?stream=<m>` ring hysteresis and per-frame time slices. */
+/** #10191: a metre at a metre's distance on a usual screen (1,080 points high, 45 degrees); how far off, per metre of its
+ *  radius, a thing falls under `cullPx` there, with a tenth to spare; and the least distance at which anything is there. */
+const USUAL_PER_M = 1300, SEEN_AT_M = USUAL_PER_M / 1.25 * 1.1, NEAR_LEAST_M = 80;
+/** Streaming: how much farther a thing goes than it came, and the time slices a frame. */
 const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */
 const RESYNC_SLICE_MS = 6;

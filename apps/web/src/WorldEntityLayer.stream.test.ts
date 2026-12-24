@@ -72,7 +72,7 @@ test('a diff draws a new thing only when it is near the camera; a far one waits 
   assert.equal(f.layer.streamState('e_newnear00')?.ringed, false);
 });
 
-test('distance streaming requires an explicit positive radius; world size never enables it', async t => {
+test('one distance for all needs an explicit positive radius; the number of things never enables it', async t => {
   const f = await fixture(); t.after(() => f.layer.dispose());
   // There is no visibility proof for automatically excluding far geometry at the former 12,000-thing threshold.
   Object.defineProperty(f.model.entities, 'size', { get: () => 50_140 });
@@ -84,4 +84,19 @@ test('distance streaming requires an explicit positive radius; world size never 
   }
   globals.location = new URL('http://offline.invalid/w/fixture?stream=320');
   assert.deepEqual(f.self.streamOption(), { inner: 320, outer: 416 });
+});
+
+test('a large world loads each thing by its size and nothing more has to be asked; a small one is loaded whole (#10191)', async () => {
+  const f = await fixture(), self = f.self as unknown as { model: WorldModel; streaming: { bySize?: true } | null; streamOption(): { inner: number; outer: number; bySize?: true } | null; ring: StreamRing | null; ringSet(e: Entity, def: StoredDef): void };
+  (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
+  assert.equal(self.streamOption(), null, 'a kilometre: whole');
+  const model = new WorldModel({ constants: { ground: 'land', extent: 4000 }, seed: 'stream' }); model.library = coreLibrary();
+  const r = applyBatch(model, { ops: [{ op: 'place', def: 'core/floor-lamp@2', name: 'here', p: [10, 0] }, { op: 'place', def: 'core/floor-lamp@2', name: 'there', p: [1700, 0] }] }, 'god', 1); assert.equal(r.result.accepted, true);
+  self.model = model; const o = self.streamOption()!; assert.equal(o.bySize, true); self.streaming = o; self.ring = new StreamRing({ ...o, step: 0 });
+  for (const e of model.entities.values()) self.ringSet(e, model.resolvedDef(e.def)!);
+  const names = () => [...f.self.drawn.keys()].map((id) => model.entities.get(id)?.name).sort();
+  const box = model.resolvedDef([...model.entities.values()][0].def)!.size!.box, seen = Math.hypot(...box) / 2 * 1300 / 1.25; assert.ok(seen < 1600, `a lamp is under the drawing limit from ${seen} m on`);
+  for (let i = 0; i < 4; i++) f.frame([0, 5, 0]); assert.deepEqual(names(), ['here']);
+  assert.equal(f.layer.lightCandidates(), null, 'the far lamp still shines: lights go by the world\'s facts');
+  for (let i = 0; i < 4; i++) f.frame([1700 - seen * 1.02, 5, 0]); assert.ok(names().includes('there'), 'there before it would be drawn at all');
 });

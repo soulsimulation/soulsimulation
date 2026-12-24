@@ -1,11 +1,12 @@
-// Experimental distance streaming: the viewer builds only the things within `inner` metres of the camera and
-// drops those beyond `outer` (hysteresis: a thing on the edge is never built and dropped every frame). Entries are
+// Distance streaming: the viewer builds only the things within `inner` metres of the camera (or within a thing's own
+// `near`: a large world's things go by their size, #10191) and drops those beyond `outer`, as much farther for each
+// (hysteresis: a thing on the edge is never built and dropped every frame). Entries are
 // kept in a grid of `cell` m cells, so an update around a point touches a few cells, not the world. Pure: no three.js,
 // no DOM (unit tests: StreamRing.test.ts). WorldEntityLayer feeds it every root thing's pose (a building's furniture
-// shares its building's entry) and asks it what to build or unload when the camera has moved. This distance policy
-// does not prove that omitted geometry is invisible; the layer enables it only through an explicit experiment flag.
-export type RingEntry = { id: string; x: number; z: number; r: number; cell: Cell; wanted: boolean; pinned: boolean };
-type Cell = { key: string; x0: number; z0: number; x1: number; z1: number; entries: Set<RingEntry>; maxR: number };
+// shares its building's entry) and asks it what to build or unload when the camera has moved. One distance for all
+// (`?stream=<m>`, an experiment) does not prove that omitted geometry is invisible; a thing's own does, by its size.
+export type RingEntry = { id: string; x: number; z: number; r: number; /** Its height, and how near the eye must be (m) at the usual lens. */ y: number; near: number; cell: Cell; wanted: boolean; pinned: boolean };
+type Cell = { key: string; x0: number; z0: number; x1: number; z1: number; entries: Set<RingEntry>; maxR: number; maxNear: number };
 export type RingOptions = { inner: number; outer: number; cell?: number; /** the camera must move this far for `update` to re-evaluate (0: always). */ step?: number };
 
 const rectDistance = (x: number, z: number, x0: number, z0: number, x1: number, z1: number) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
@@ -20,6 +21,7 @@ export class StreamRing {
   private readonly wantedSet = new Set<string>();
   /** The last centre `update` evaluated around (null before the first). */
   centre: { x: number; z: number } | null = null;
+  private eyeY = 0; private lens = 1;
   constructor(opts: RingOptions) {
     if (!(opts.outer >= opts.inner) || !(opts.inner > 0)) throw new Error(`StreamRing: outer (${opts.outer}) must be at least inner (${opts.inner}) > 0`);
     this.inner = opts.inner; this.outer = opts.outer; this.cell = opts.cell ?? 96; this.step = opts.step ?? Math.max(4, this.inner / 32);
@@ -34,14 +36,14 @@ export class StreamRing {
   /** Add or move a thing: its centre and the radius its picture reaches from it (a road's or wood's shape: half its
    *  diagonal). A moved thing keeps its wanted state until the next `update` (or `probe`). A pinned thing is always
    *  wanted (Souls' bodies, world-wide builders, the arrival spot). */
-  set(id: string, x: number, z: number, r = 0, pinned = false) {
+  set(id: string, x: number, z: number, r = 0, pinned = false, near = this.inner, y = 0) {
     let e = this.entries.get(id);
     if (e) {
-      if (e.x === x && e.z === z && e.r === r && e.pinned === pinned) return;
+      if (e.x === x && e.z === z && e.r === r && e.pinned === pinned && e.near === near && e.y === y) return;
       e.cell.entries.delete(e); if (!e.cell.entries.size) this.cells.delete(e.cell.key);
-      e.x = x; e.z = z; e.r = r; e.pinned = pinned;
-    } else { e = { id, x, z, r, cell: null as unknown as Cell, wanted: false, pinned }; this.entries.set(id, e); }
-    const cell = this.cellAt(x, z); cell.entries.add(e); cell.maxR = Math.max(cell.maxR, r); e.cell = cell;
+      e.x = x; e.z = z; e.r = r; e.pinned = pinned; e.near = near; e.y = y;
+    } else { e = { id, x, z, r, y, near, cell: null as unknown as Cell, wanted: false, pinned }; this.entries.set(id, e); }
+    const cell = this.cellAt(x, z); cell.entries.add(e); cell.maxR = Math.max(cell.maxR, r); cell.maxNear = Math.max(cell.maxNear, near); e.cell = cell;
   }
   delete(id: string) {
     const e = this.entries.get(id); if (!e) return;
@@ -56,7 +58,7 @@ export class StreamRing {
     const e = this.entries.get(id); if (!e) return false;
     if (e.wanted) return true;
     if (!this.centre) return false;
-    if (e.pinned || this.distance(e, this.centre.x, this.centre.z) <= this.inner) { e.wanted = true; this.wantedSet.add(id); return true; }
+    if (e.pinned || this.eyeDistance(e, this.centre.x, this.centre.z) <= e.near * this.lens) { e.wanted = true; this.wantedSet.add(id); return true; }
     return false;
   }
   /** Things within `distance` of a point, nearest first (diagnostics, tests). */
@@ -71,33 +73,36 @@ export class StreamRing {
 
   /** Re-evaluate around the camera. `enter`: things now wanted that were not (nearest first: build them in this order);
    *  `leave`: things that were wanted and are now beyond `outer` (unload them). Nothing happens (empty lists) when the
-   *  camera has moved less than `step` since the last evaluation, unless `force`. */
-  update(x: number, z: number, force = false): { enter: string[]; leave: string[] } {
+   *  camera has moved less than `step` since the last evaluation, unless `force`. `y`: the eye's height, when it counts;
+   *  `lens`: how much larger than usual the lens shows things. */
+  update(x: number, z: number, force = false, y = 0, lens = 1): { enter: string[]; leave: string[] } {
     const enter: [number, string][] = [], leave: string[] = [];
-    if (!force && this.centre && Math.hypot(x - this.centre.x, z - this.centre.z) < this.step) return { enter: [], leave };
-    this.centre = { x, z };
+    if (!force && this.centre && Math.hypot(x - this.centre.x, z - this.centre.z, y - this.eyeY) < this.step && Math.abs(lens / this.lens - 1) < 0.05) return { enter: [], leave };
+    this.centre = { x, z }; this.eyeY = y; this.lens = lens; const keep = this.outer / this.inner;
     for (const cell of this.cells.values()) {
       const near = rectDistance(x, z, cell.x0, cell.z0, cell.x1, cell.z1) - cell.maxR;
-      if (near > this.outer) {   // the whole cell is out: drop what it had
+      if (near > cell.maxNear * lens * keep) {   // the whole cell is out: drop what it had
         for (const e of cell.entries) { if (e.pinned) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([0, e.id]); } } else if (e.wanted) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
         continue;
       }
       for (const e of cell.entries) {
         if (e.pinned) { if (!e.wanted) { e.wanted = true; this.wantedSet.add(e.id); enter.push([0, e.id]); } continue; }
-        const d = this.distance(e, x, z);
-        if (e.wanted) { if (d > this.outer) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
-        else if (d <= this.inner) { e.wanted = true; this.wantedSet.add(e.id); enter.push([d, e.id]); }
+        const d = this.eyeDistance(e, x, z), most = e.near * lens;
+        if (e.wanted) { if (d > most * keep) { e.wanted = false; this.wantedSet.delete(e.id); leave.push(e.id); } }
+        else if (d <= most) { e.wanted = true; this.wantedSet.add(e.id); enter.push([d, e.id]); }
       }
     }
     enter.sort((a, b) => a[0] - b[0]);
     return { enter: enter.map(([, id]) => id), leave };
   }
 
+  /** With the eye's height, where one was given. */
+  private eyeDistance(e: RingEntry, x: number, z: number) { const d = this.distance(e, x, z); return this.eyeY ? Math.hypot(d, Math.max(0, Math.abs(this.eyeY - e.y) - e.r)) : d; }
   private distance(e: RingEntry, x: number, z: number) { return Math.max(0, Math.hypot(e.x - x, e.z - z) - e.r); }
   private cellAt(x: number, z: number): Cell {
     const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell), key = `${cx},${cz}`;
     let c = this.cells.get(key);
-    if (!c) { c = { key, x0: cx * this.cell, z0: cz * this.cell, x1: (cx + 1) * this.cell, z1: (cz + 1) * this.cell, entries: new Set(), maxR: 0 }; this.cells.set(key, c); }
+    if (!c) { c = { key, x0: cx * this.cell, z0: cz * this.cell, x1: (cx + 1) * this.cell, z1: (cz + 1) * this.cell, entries: new Set(), maxR: 0, maxNear: 0 }; this.cells.set(key, c); }
     return c;
   }
 }
