@@ -3102,7 +3102,10 @@ mod take_tests {
         assert!(e.ready_current(&take(a.id)).is_ok(), "its raise waits");
         // One of an act before this one, whose raise was given up.
         let before = take(Id::new(Scope([0x18; 16]), 1).unwrap());
-        assert_eq!(e.ready_current(&before).unwrap_err().name, "part.turned-back");
+        assert_eq!(
+            e.ready_current(&before).unwrap_err().name,
+            "part.turned-back"
+        );
         e.part_committed(&before, false, 0, &tree, None);
         assert!(e.raising.contains_key(&activity), "this one goes on");
         e.raising.remove(&activity);

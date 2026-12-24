@@ -397,7 +397,10 @@ fn i10418_a_look_ends_once_its_edit_is_answered_whoever_else_is_answered_then() 
     println!("#10418 a stool asked for behind three long looks: {got:?} after {took:?}");
     assert_eq!(got.kind, 1, "{got:?}");
     let after = Duration::from_secs(7)..Duration::from_secs(25);
-    assert!(after.contains(&took), "once all three were answered: {took:?}");
+    assert!(
+        after.contains(&took),
+        "once all three were answered: {took:?}"
+    );
     for _ in 0..3 {
         let got = socket_end(&mut link);
         assert_eq!(got.reason, "act.timed-out", "{got:?}");

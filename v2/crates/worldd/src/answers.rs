@@ -2541,7 +2541,11 @@ impl Turns {
             _ => None,
         };
         let (line, beside) = (&self.line, &mut self.beside);
-        let put = |crew: Id| line.iter().filter_map(part).any(|(a, s)| a == crew && s.seating());
+        let put = |crew: Id| {
+            line.iter()
+                .filter_map(part)
+                .any(|(a, s)| a == crew && s.seating())
+        };
         beside.retain(|_, other| raising.contains(other) || put(*other));
         let stands = |w: &InLine| {
             part(w).is_some_and(|(crew, step)| step == Step::Taken && beside.contains_key(&crew))
