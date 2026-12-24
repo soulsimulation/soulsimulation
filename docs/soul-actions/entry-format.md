@@ -479,7 +479,8 @@ stairs or ladders; `deep_water`: water deep enough to swim in). Its size is `geo
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
 is room for all of its size, and beside it for each rider to step off, on ground level enough for it. With no such way the
-steer is refused `no-way-for-its-size`, naming the nearest place it can come to, and nothing moves. On its way it keeps the
+steer is refused `no-way-for-its-size`, naming the nearest place it can come to, and nothing moves; one whose way is not
+found by the act's deadline is refused `no-way-in-time`. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
 ground it needs. Any rider stops it (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's
@@ -500,6 +501,8 @@ across and back (`returns` true, a cable car) each seat waits at the stop its `s
 keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
 or more seats, a big wheel or a carousel) the seats turn one step at a time between their declared points. Each waits
 3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
+A thing whose riders sit still in it has no `ride`: the steps on the two sides of a cab are the `stand` points of its
+seats, never `stops`, which would carry the seats out through its side (#10108).
 The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
 `air`, one there and back between stops more than 5 m apart, and a ring that turns over, unless the ride's def has cars of its
 own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
@@ -657,7 +660,9 @@ Delivering to viewers is the new engine's view tier. Point and slot names share 
 **Points, slots and the thing's own frame** (SA-D3, [#2855](https://github.com/soulsimulation/soulsimulation/issues/2855);
 feeds Engine v2 K3, E2, E3 and B3). Every place is whole millimetres in the thing's own frame: the origin at the centre
 of its footprint on the ground, x to its right, y up, z to its front. `bounds_mm` is [width, height, depth], so x runs
-from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. A point is a name, a `role` (`grip`, `contact`
+from -width/2 to width/2, y from 0 to height, z from -depth/2 to depth/2. A thing carried in the hand
+that has no walk box is kept clear of others by this size when things are set down, unless it is 50 mm high or less or
+is there to sit or lie on (#9948): state it as large as the thing is drawn. A point is a name, a `role` (`grip`, `contact`
 for a button or switch, `outlet` for a spout, `stand` for where a body stands, `joint` for a connector), a position and
 an optional `yaw_mdeg`. A `joint` point is where a part joins another (Engine v2 B17,
 [#3338](https://github.com/soulsimulation/soulsimulation/issues/3338)): it names its `connector` kind and the kind it `mates`

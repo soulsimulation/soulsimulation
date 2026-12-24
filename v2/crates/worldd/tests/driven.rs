@@ -515,16 +515,21 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     let served = serve(&place.dir);
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
-    b.done("eden:walk", place.ground, on_foot([12_000, -29_000]));
+    let near = [6_500, -14_000];
+    b.done("eden:walk", place.ground, on_foot(near));
     a.form("ride", place.bicycle);
     let to = [20_000, START[1] - 300_000];
     // A passenger's word is no driver's, and who is not in the saddle steers nothing.
     let not = b.act("carrier:steer", Some(place.bicycle), there(to));
     assert!(not.is_err_and(|e| e.starts_with("not-aboard")));
     a.done("carrier:steer", place.bicycle, there(to));
-    // Into its way, where it would be in 12 s, and it stays there.
-    let on = place.ride().at(answers::now() + 12_000_000).at.map(|v| v / 1_000);
-    println!("the other Soul steps to {on:?} mm");
+    // Into its way, where that passes nearest, 6 to 20 s on, and it stays there.
+    let (way, now) = (place.ride(), answers::now());
+    let ahead = (120..400).map(|k| way.at(now + k * 50_000).at.map(|v| v / 1_000));
+    let off = |p: &[i64; 2]| (p[0] - near[0]).pow(2) + (p[1] - near[1]).pow(2);
+    let on = ahead.min_by_key(off).unwrap();
+    println!("the other Soul steps from {near:?} to {on:?} mm");
+    assert!(off(&on) < 4_000_i64.pow(2), "its way passes by");
     b.done("eden:walk", place.ground, on_foot(on));
     // Nobody gets off while it goes.
     let off = a.act("eden:stand", Some(me), BTreeMap::new());
@@ -536,11 +541,11 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
         beside(end.at, [to[0] * 1_000, to[1] * 1_000], 300),
         "at the place it was steered to: {end:?}"
     );
-    let (gone, near) = ride.check(&place.on_foot(other));
+    let (gone, nearest) = ride.check(&place.on_foot(other));
     println!(
         "{:.1} m; nearest to the other Soul {:.3} m",
         gone as f64 / 1e6,
-        near as f64 / 1e6
+        nearest as f64 / 1e6
     );
     assert!(gone > 300_000_000, "300 m and the way round the wall");
     let waits: Vec<_> = (ride.said.iter())
@@ -555,7 +560,10 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
         "it says for whom it waits and for how long at most"
     );
     // The other Soul stood in its way all along: it went round, no nearer than that Soul is wide.
-    assert!((280_000..2_000_000).contains(&near), "{near} µm from the other Soul");
+    assert!(
+        (280_000..2_000_000).contains(&nearest),
+        "{nearest} µm from the other Soul"
+    );
     a.form("stand", me);
     let rows = place.on_foot(me);
     assert!(beside(last_at(&rows), end.at, 1_500), "off beside it");
@@ -617,8 +625,25 @@ fn stopped_in_a_narrow_alley_with_somebody_in_front_its_rider_gets_off() {
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
     a.form("ride", place.bicycle);
-    a.done("carrier:steer", place.bicycle, there([0, -40_000]));
-    place.stands(Duration::from_secs(60));
+    // While it stands, too, a stop holds against the steer before it, and of two steers the later: the first is for the
+    // pen, whose search is long, and is answered as soon as it is overtaken.
+    let pen = there([-20_000, -64_000]);
+    let asked = Instant::now();
+    a.send("carrier:steer", Some(place.bicycle), pen.clone());
+    a.send("carrier:stop", Some(place.bicycle), BTreeMap::new());
+    a.send("carrier:steer", Some(place.bicycle), pen);
+    a.send(
+        "carrier:steer",
+        Some(place.bicycle),
+        there([0, -40_000]),
+    );
+    let mut said = [(); 4].map(|()| a.answer("steer, stop, steer, steer"));
+    said.sort();
+    let names = said.map(|r| r.map_or_else(|e| e.split(':').next().unwrap().to_owned(), |()| "ok".into()));
+    assert_eq!(names, ["ok", "not-moving", "steer-overtaken", "steer-overtaken"]);
+    println!("the later steer answered after {:?}", asked.elapsed());
+    let ride = place.stands(Duration::from_secs(60));
+    assert!(beside(ride.now().at, [0, -40_000_000], 300), "{:?}", ride.now());
     b.done("eden:walk", place.ground, on_foot([-1_600, -56_500]));
     a.done("carrier:steer", place.bicycle, there([0, -70_000]));
     b.done("eden:walk", place.ground, on_foot([0, -54_000]));

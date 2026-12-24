@@ -33,7 +33,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
 
     // panes, #9594
-    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
+    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
+      // thick coloured panes, #9597
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.25 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
@@ -56,7 +58,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ceramic, #9607
     ceramic: {
       of: ['eden-ceramic'],
-      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8d9290', rough: 0.45, metal: 0.9 }],
+      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
     },
 
     // plants, #9941
