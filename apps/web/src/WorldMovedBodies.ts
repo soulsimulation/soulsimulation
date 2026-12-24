@@ -3,24 +3,22 @@
 // page does not know, and for one that fails, a plain shape of the kind's size stands in, so where it is can always be
 // seen. Presentation only: where a body is comes from the world, and nothing here moves one.
 import * as THREE from 'three';
-import type { MovedBody, MovedState } from './v2-engine/moved-bodies.ts';
+import type { Ground, Look } from './creatures/looks.ts';
+import type { MovedBody } from './v2-engine/moved-bodies.ts';
+import type { WorldEntityLayer } from './WorldEntityLayer.ts';
 
-/** What a look's code gives for one body (creatures/looks.ts `Creature`). */
-type Creature = { object: THREE.Object3D; ready: Promise<void>; step(state: MovedState & { fresh?: boolean }, dt: number, at: (t: number) => MovedState): void; dispose(): void };
-type Look = { make(seed: number, options?: { ground?: (x: number, z: number, y: number) => number }): Creature };
-export type LoadLook = (name: string) => Promise<Look | null>;
-
-/** The page's looks, if it has the file: a world without such bodies fetches nothing. */
-const pageLooks: LoadLook = async (name) => {
-  const files = import.meta.glob('./creatures/looks.ts') as Record<string, () => Promise<{ loadLook: LoadLook }>>;
-  const file = Object.values(files)[0];
-  return file ? (await file()).loadLook(name) : null;
-};
+type Creature = ReturnType<Look['make']>;
+/** What the page gives such a body beside its place: a file of its own, fetched with the first one. */
+export type Page = Pick<typeof import('./moved-looks.ts'), 'loadLook' | 'laidGround' | 'mirrorAt'>;
+/** What is read of the page's scenery (WorldEntityLayer.ts): `shadowRevision` counts what changed in it. */
+export type Scenery = Pick<WorldEntityLayer, 'groundAt' | 'readGround' | 'shadowRevision'>;
 
 /** Farther from the eye than this, m, a body is a speck and is not drawn. */
 const FAR = 150;
 /** The picture's time went on by more than this between two frames, ms (or back): the feet are set down anew. */
 const JUMP = 1_000;
+/** What is laid on the ground is read again at most this often while the scenery changes, ms of the viewer's time. */
+const LAID_AGAIN = 2_000;
 
 type Drawn = { root: THREE.Group; look: string | null; size: string; stand: THREE.Object3D | null; creature: Creature | null; seen: boolean };
 
@@ -34,26 +32,33 @@ export class WorldMovedBodies {
   private readonly eye = new THREE.Vector3();
   private readonly view = new THREE.Frustum();
   private readonly projected = new THREE.Matrix4();
-  private readonly load: LoadLook;
+  private readonly load: () => Promise<Page>;
+  private page: Promise<Page> | null = null;
+  private given: Page | null = null;
+  private laid: Ground | null = null;
+  private laidFor = NaN;
+  private laidAt = -Infinity;
+  private scenery: Scenery | null = null;
   private last = NaN;
   private gone = false;
 
-  constructor(load: LoadLook = pageLooks) { this.group.name = 'moved-bodies'; this.load = load; }
+  constructor(load: () => Promise<Page> = () => import('./moved-looks.ts')) { this.group.name = 'moved-bodies'; this.load = load; }
 
-  /** Draws `bodies` as they are at world time `t`, ms. `ground`: the height of the ground the page draws at x, z. */
-  update(bodies: readonly MovedBody[], t: number, see: { camera: THREE.Camera; ground: ((x: number, z: number) => number | null) | null }): void {
+  /** Draws `bodies` as they are at world time `t`, ms. `now`: the viewer's time, ms. */
+  update(bodies: readonly MovedBody[], t: number, see: { camera: THREE.Camera; scenery: Scenery | null }, now = performance.now()): void {
     if (!bodies.length && !this.drawn.size) return;
+    this.scenery = see.scenery;
+    this.readLaid(now);
     this.eye.setFromMatrixPosition(see.camera.matrixWorld);
     this.view.setFromProjectionMatrix(this.projected.multiplyMatrices(see.camera.projectionMatrix, see.camera.matrixWorldInverse));
     const step = t - this.last, jumped = !(step >= 0 && step < JUMP), here = new Set<string>();
     this.last = t;
-    const ground = (x: number, z: number, y: number) => see.ground?.(x, z) ?? y;
     for (const b of bodies) {
       here.add(b.id);
-      const s = b.at(t), size = b.size_mm.join(), x = s.x / 1000, z = s.z / 1000, y = ground(x, z, s.y / 1000);
+      const s = b.at(t), size = b.size_mm.join(), x = s.x / 1000, z = s.z / 1000, y = this.ground(x, z, s.y / 1000);
       let d = this.drawn.get(b.id);
       if (d && (d.look !== b.look || d.size !== size)) { this.drop(b.id, d); d = undefined; }
-      if (!d) this.drawn.set(b.id, d = this.begin(b, size, ground));
+      if (!d) this.drawn.set(b.id, d = this.begin(b, size));
       const tall = Math.max(...b.size_mm) / 1000;
       this.ball.center.set(x, y + tall / 2, z); this.ball.radius = tall;
       const visible = this.ball.center.distanceTo(this.eye) < FAR && this.view.intersectsSphere(this.ball);
@@ -69,12 +74,23 @@ export class WorldMovedBodies {
     for (const [id, d] of this.drawn) if (!here.has(id)) this.drop(id, d);
   }
 
-  private begin(b: MovedBody, size: string, ground: (x: number, z: number, y: number) => number): Drawn {
+  /** The height of the ground the page draws at x, z, m, with what is laid on it; `y` where it knows none. */
+  private readonly ground: Ground = (x, z, y) => this.laid?.(x, z, y) ?? this.scenery?.groundAt(x, z) ?? y;
+
+  private readLaid(now: number): void {
+    const { given, scenery } = this;
+    if (!scenery) { this.laid = null; this.laidFor = NaN; return; }
+    if (!given || this.laidFor === scenery.shadowRevision || now - this.laidAt < LAID_AGAIN) return;
+    this.laidFor = scenery.shadowRevision; this.laidAt = now;
+    this.laid = scenery.readGround(given.laidGround);
+  }
+
+  private begin(b: MovedBody, size: string): Drawn {
     const root = new THREE.Group(), d: Drawn = { root, look: b.look, size, stand: this.standIn(b), creature: null, seen: false };
     root.name = `moved:${b.kind}`; root.add(d.stand!); this.group.add(root);
     if (b.look) void this.lookOf(b.look).then(async (look) => {
       if (!look || this.drawn.get(b.id) !== d) return;
-      const creature = look.make(b.seed, { ground });
+      const creature = look.make(b.seed, { ground: this.ground, mirror: this.given?.mirrorAt });
       await creature.ready;
       if (this.drawn.get(b.id) !== d) { creature.dispose(); return; }
       d.creature = creature; d.seen = false; root.add(creature.object);
@@ -85,7 +101,10 @@ export class WorldMovedBodies {
 
   private lookOf(name: string): Promise<Look | null> {
     let look = this.looks.get(name);
-    if (!look) this.looks.set(name, look = this.load(name));
+    if (!look) {
+      this.page ??= this.load().then((page) => (this.given = page));
+      this.looks.set(name, look = this.page.then((page) => page.loadLook(name)));
+    }
     return look;
   }
 

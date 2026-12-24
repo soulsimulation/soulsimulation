@@ -1191,7 +1191,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
        // #6812: a thing whose seats the world moves round is drawn turned where the world has its seats, at the time shown
        if(entityLayer.active&&!expansion)for(const id of seatTurnEntities())entityLayer.seatTurn(id,seatTurnAt(id,at.tick*TICK_US));
        for(const [cid,thing] of rideWheels){const c=more.find(x=>x.id===cid),home=(records[cid] as {carrier?:{home?:readonly number[]}}|undefined)?.carrier?.home;entityLayer.wheelRide(thing,c?{p:c.p,aloft:!!home&&Math.hypot(c.p[0]-home[0],c.p[1]-home[1],c.p[2]-home[2])>0.05}:null);}}
-      {const t=at.tick*TICK_US/1000;movedDrawn.update(movedBodies(t,past.current?v2History():null),t,{camera,ground:entityLayer.active?entityLayer.groundAt:null});} // #10179
+      {const t=at.tick*TICK_US/1000;movedDrawn.update(movedBodies(t,past.current?v2History():null),t,{camera,scenery:entityLayer.active?entityLayer:null});} // #10179
       const cards = refresh ? cardsAt(s.plays, at.tick) : null;
       const alive = new Set<string>();
       let focus: THREE.Vector3 | null = null, focusRiding = false;   // first-day E4: the followed Soul rides a vehicle
