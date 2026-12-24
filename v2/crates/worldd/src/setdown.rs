@@ -57,6 +57,9 @@ type R<T> = Result<T, Refusal>;
 
 /// The verb of a set-down.
 pub const VERB: &str = "hands:set-down";
+/// The name by which a receipt says, beside its words, that what was put down counts as somebody else's now
+/// (`replica::who_may::counts_as`).
+pub const COUNTS_AS: &str = "souls:counts-as";
 /// The namespace of a placement word or a facing in the intent: a text in a part is a namespaced name
 /// (`v2/docs/effects.md`), so `here` is sent as `place:here`.
 pub const NS: &str = "place:";
@@ -296,6 +299,8 @@ pub struct Checked {
     pub surface: Id,
     pub at: Vec3,
     pub beside: BTreeMap<Id, Rests>,
+    /// Whether what it goes in and what it stands on were private to someone else when it was chosen ([`shut`]).
+    pub shut: [bool; 2],
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
@@ -645,6 +650,7 @@ pub fn check(
         surface,
         at,
         beside,
+        shut: not_ones_own(copy.tree(), [parent, surface], a.soul),
     })
 }
 
@@ -1140,6 +1146,18 @@ pub fn came(tree: &Tree, rules: &Rules, c: &Checked, lands: &[Landing]) -> bool 
             && l.near(tree, to, c.at)
             && (l.made || e4::will_meet(rules, tree, there, c.parent, own))
     })
+}
+
+/// Which of `on` are private to someone other than `soul`.
+fn not_ones_own(tree: &Tree, on: [Id; 2], soul: Id) -> [bool; 2] {
+    on.map(|n| replica::who_may::private_to(tree, n, soul).is_some())
+}
+
+/// Whether what `c` goes in or stands on was made private to someone other than `soul` since that was chosen: it is
+/// planned again, so the words asked for choose as on a thing that was private all along.
+pub fn shut(tree: &Tree, c: &Checked, soul: Id) -> bool {
+    let now = not_ones_own(tree, [c.parent, c.surface], soul);
+    now.iter().zip(c.shut).any(|(now, then)| *now && !then)
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.
