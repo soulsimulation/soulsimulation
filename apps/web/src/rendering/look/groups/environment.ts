@@ -24,6 +24,9 @@ export const environment = {
   nightCool: 1,
   /** The night sky's light, times the drawn night sky. */
   nightSky: 1,
+  /** The least light the sky gives when it is dark (scene-linear, mean of overhead and horizon), however dark it is drawn.
+   *  Unlike `nightSky` it adds nothing at dusk, while the drawn sky is still bright. */
+  nightLeast: 0,
   /** Colour of the ground, as it throws light back up. */
   ground: '#5b5040',
   /** How much of that light gets through, where nothing knows yet which places see the ground (#9608). */
