@@ -2642,6 +2642,80 @@ fn i10484_a_count_held_back_is_worked_out_as_it_is_written() {
     }
 }
 
+/// #10484: 5 paid out of a hand (`pays` and one more effect beside it) whose vessel another's change of the same tick
+/// empties. A refusal among a tick's acts has the rest counted more than once: each count gives the same, the payment
+/// moves nothing and the other effect stays.
+fn paid_from_an_emptied_hand(pays_last: bool) {
+    let mut b = Bench::new(1, 1, &[0]);
+    let mut does = [
+        r#"{"change":"transfer","field":"amount","from":{"held":"f4:vessel"},"into":"this","amount":5,"event":"paid"}"#,
+        r#"{"change":"set","field":"mood","to":"sad","event":"saddened"}"#,
+    ];
+    if pays_last {
+        does.reverse();
+    }
+    let form = format!(
+        r#""forms":{{"pay":{{"who":"anyone","steps":[{{"step":"wait","us":50000}}],"effects":[{}]}},"#,
+        does.join(",")
+    );
+    let text = b.entry.to_json().replacen(r#""forms":{"#, &form, 1);
+    let entry = parse(&text).expect("JSON");
+    let (body, node) = (id(2), id(100));
+    let start = |b: &mut Bench, form: &str, n: u64| {
+        let asked = b.ask(&entry, body, node, form, None, intent(body, n));
+        assert!(matches!(asked, Ok(Asked::Started(_))), "{form}");
+    };
+    start(&mut b, "make_held", 1);
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let held = b.things().into_keys().find(|t| *t != node).expect("made");
+    b.commit(vec![world_set(held, 5)]);
+
+    start(&mut b, "pay", 2);
+    let sets = |e: &Effect| {
+        let mut all = e.changes().iter();
+        all.any(|c| matches!(c.change, Change::Set { .. }))
+    };
+    for _ in 0..100 {
+        b.tick();
+        if b.p.forms.out.iter().any(sets) {
+            break;
+        }
+        b.flush();
+    }
+    let mut emitted = std::mem::take(&mut b.p.forms.out);
+    // (the link that says who is at the thing while a form runs comes and goes beside them)
+    emitted.retain(sets);
+    assert_eq!(emitted.len(), 3, "out of the vessel, into the thing, mood");
+    b.commit(vec![world_set(held, 0)]);
+    let moods = |effects: &[Effect]| {
+        let changes = effects.iter().flat_map(Effect::changes);
+        let set = |c: &Change| matches!(c, Change::Set { field: 2, .. });
+        let sets: Vec<bool> = changes.map(|c| set(&c.change)).collect();
+        (effects.len(), sets)
+    };
+    for time in 1..=3 {
+        let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+        println!("#10484 count {time}: {:?}", moods(&counted));
+        assert_eq!(moods(&counted), (2, vec![true]), "count {time}");
+    }
+    let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+    b.commit(counted);
+    assert_eq!(b.things(), BTreeMap::from([(node, 0), (held, 0)]));
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_keeps_the_effect_after_it() {
+    paid_from_an_emptied_hand(false);
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_ends_where_the_effects_end() {
+    paid_from_an_emptied_hand(true);
+}
+
 /// Two body-owned forms can start before either reaches contact. Holding every map callback must not hide the
 /// first form's argument from the second. Both arrival orders and cancellation/replacement release the reservation.
 #[test]
