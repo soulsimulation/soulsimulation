@@ -9,7 +9,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
-use super::blocks::{Block, Blocks, Front, Is, LEAST, bounds, middle, nearest_in};
+use super::blocks::{Block, Blocks, Front, Is, LEAST, WIDE, bounds, middle, nearest_in};
 use super::*;
 
 /// How many blocks are judged, and how many poses a way is tried from, before the search gives up.
@@ -24,6 +24,8 @@ pub(super) const BLOCKS_A_POSE: usize = 128;
 /// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
 /// rather than about, and a way may be a few hundredths longer than the shortest.
 const ON: i64 = 150;
+/// How often a block is quartered at most where the nearest place is looked for: to half a metre.
+const NAMED: u8 = 4;
 /// The squares the ground is asked in whether a thing has room all over them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -237,17 +239,43 @@ impl Seek {
             at.push([0, 1].map(|k| (a[k].max(c[k]) + b[k].min(d[k])) / 2));
         }
         at.push(self.to);
-        // Taut, from the one end and then from the other.
+        // How small the blocks are from each point to the next: a straight line may go over none smaller than those it
+        // comes in the place of, so it is not drawn through a gap that the path went round.
+        let mut deep: Vec<u8> = path.iter().map(|b| b.0.max(WIDE)).collect();
+        // Taut, from the one end and then from the other: on from each point to a far one that is seen from there, looked
+        // for twice as far each time and then between the last seen and the first not seen. So few long looks are taken.
         for _ in 0..2 {
-            let mut taut = vec![at[0]];
-            for k in 1..at.len() - 1 {
-                if !blocks.sees(ground, taut[taut.len() - 1], at[k + 1]) {
-                    taut.push(at[k]);
+            let last = at.len() - 1;
+            let (mut taut, mut k) = (vec![at[0]], 0);
+            let mut over = Vec::new();
+            let worst = |k: usize, to: usize| deep[k..to].iter().copied().max().unwrap_or(WIDE);
+            while k < last {
+                let (mut seen, mut by) = (k + 1, 2);
+                let mut past = loop {
+                    let to = (k + by).min(last);
+                    if to == seen {
+                        break to + 1;
+                    }
+                    if !blocks.sees_over(ground, at[k], at[to], worst(k, to)) {
+                        break to;
+                    }
+                    (seen, by) = (to, by * 2);
+                };
+                while past - seen > 1 {
+                    let mid = (seen + past) / 2;
+                    if blocks.sees_over(ground, at[k], at[mid], worst(k, mid)) {
+                        seen = mid;
+                    } else {
+                        past = mid;
+                    }
                 }
+                taut.push(at[seen]);
+                over.push(worst(k, seen));
+                k = seen;
             }
-            taut.push(at[at.len() - 1]);
             taut.reverse();
-            at = taut;
+            over.reverse();
+            (at, deep) = (taut, over);
         }
         // Out of each corner, as far as a bend on its turning circle takes and there is room.
         for k in 1..at.len() - 1 {
@@ -268,8 +296,8 @@ impl Seek {
                     at[k][i] + (i128::from(out[i]) * i128::from(by) / i128::from(l)) as i64
                 });
                 if by > LEAST
-                    && blocks.sees(ground, at[k - 1], to)
-                    && blocks.sees(ground, to, at[k + 1])
+                    && blocks.sees_over(ground, at[k - 1], to, deep[k - 1])
+                    && blocks.sees_over(ground, to, at[k + 1], deep[k])
                 {
                     at[k] = to;
                     break;
@@ -432,7 +460,7 @@ impl Seek {
     }
 
     /// [`Ground::clear`], asked for whole squares at once where nothing is near and where the ground is level.
-    fn clear(&mut self, p: Pose) -> bool {
+    pub(super) fn clear(&mut self, p: Pose) -> bool {
         let at = p.at.map(|v| v.div_euclid(EASY));
         let (open, level) = match self.easy.get(&(at[0], at[1])) {
             Some(e) => *e,
@@ -462,7 +490,8 @@ impl Seek {
             && self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
         let most = (2 * make.half[0].min(make.half[1]) / SLOPE).min(EDGE) - 2;
         let b = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
-        let level = (self.ground.tops.as_ref()).is_none_or(|t| t.level_to(b, most));
+        let level = (self.ground.tops.as_ref())
+            .is_none_or(|t| t.level_to(b, most) || t.gentle(b, SLOPE.max(200_000 / EDGE)));
         (open, level)
     }
 
@@ -656,8 +685,15 @@ impl Near {
             }
             return None;
         }
+        // The thing's own side in turns with that: where it is small it is read soon, and has the answer.
+        self.turn = !self.turn;
+        if self.turn {
+            self.all = self.here.on(blocks, ground).is_none();
+            return None;
+        }
+        // Ground that is free only in pieces smaller than half a metre is gone past, not asked: a place is named to that.
         let Reverse((_, b)) = self.out.pop()?;
-        for (n, _) in blocks.beside(ground, b) {
+        for n in blocks.about(ground, b, NAMED) {
             if self.seen.insert(n) {
                 self.out.push(Reverse((nearest_in(n, to).0, n)));
             }

@@ -17,6 +17,11 @@ use crate::ground::scene::Xz;
 const SIDE: i64 = SQUARE * 1000 / 2;
 /// How often a block is quartered at most: to [`LEAST`].
 const DEEPEST: u8 = 6;
+/// Blocks quartered no oftener are wide: two metres.
+pub(super) const WIDE: u8 = 2;
+/// What a way over a block counts by how often it was quartered, in quarters: a path keeps to wide ground, and goes
+/// through a gap that is as narrow as the thing only where the way round is four times as long.
+const DEAR: [i64; DEEPEST as usize + 1] = [4, 4, 4, 6, 10, 16, 16];
 /// The side of the smallest, µm.
 pub(super) const LEAST: i64 = SIDE >> DEEPEST;
 
@@ -246,6 +251,12 @@ impl Blocks {
 
     /// Every block that has a point in the box `lo` to `hi`, and whether it is free.
     pub fn over(&mut self, ground: &Ground, lo: Xz, hi: Xz) -> Vec<(Block, bool)> {
+        let all = self.over_to(ground, lo, hi, DEEPEST).into_iter();
+        all.map(|(b, is)| (b, is == Is::Free)).collect()
+    }
+
+    /// The same, a block quartered `deepest` times at most: one that is free in part is [`Is::Split`].
+    fn over_to(&mut self, ground: &Ground, lo: Xz, hi: Xz, deepest: u8) -> Vec<(Block, Is)> {
         let on = |v: i64| v.div_euclid(SIDE);
         let mut out = Vec::new();
         let mut rest: Vec<Block> = (on(lo[0]) - 1..=on(hi[0]))
@@ -257,14 +268,14 @@ impl Blocks {
                 continue;
             }
             match self.is(ground, b) {
-                Is::Split => {
+                Is::Split if b.0 < deepest => {
                     let (d, x, z) = (b.0 + 1, b.1 * 2, b.2 * 2);
                     rest.extend([(d, x, z), (d, x + 1, z), (d, x, z + 1), (d, x + 1, z + 1)]);
                 }
-                is => out.push((b, is == Is::Free)),
+                is => out.push((b, is)),
             }
         }
-        out.sort_unstable();
+        out.sort_unstable_by_key(|(b, _)| *b);
         out
     }
 
@@ -276,8 +287,20 @@ impl Blocks {
         out
     }
 
+    /// Every block that touches `b`, quartered `deepest` times at most.
+    pub fn about(&mut self, ground: &Ground, b: Block, deepest: u8) -> Vec<Block> {
+        let [lo, hi] = bounds(b);
+        let all = self.over_to(ground, lo, hi, deepest).into_iter();
+        all.map(|(n, _)| n).filter(|n| *n != b).collect()
+    }
+
     /// Whether the straight line from `a` to `b` goes over free blocks alone.
     pub fn sees(&mut self, ground: &Ground, a: Xz, b: Xz) -> bool {
+        self.sees_over(ground, a, b, DEEPEST)
+    }
+
+    /// The same, over none that was quartered oftener than `deepest` times.
+    pub fn sees_over(&mut self, ground: &Ground, a: Xz, b: Xz, deepest: u8) -> bool {
         let d = [b[0] - a[0], b[1] - a[1]];
         let far = len(d);
         let (mut gone, mut depth) = (0, 0);
@@ -286,6 +309,7 @@ impl Blocks {
             let p = if gone >= far { b } else { [on(0), on(1)] };
             let (block, free) = self.find_from(ground, p, depth);
             depth = block.0;
+            let free = free && depth <= deepest;
             if !free || gone >= far {
                 return free;
             }
@@ -344,7 +368,8 @@ impl Front {
             }
             for (n, free) in blocks.beside(ground, b) {
                 if free && !self.done.contains(&n) {
-                    self.comes(n, gone + off(middle(b), middle(n)), Some(b));
+                    let dear = DEAR[usize::from(b.0)] + DEAR[usize::from(n.0)];
+                    self.comes(n, gone + off(middle(b), middle(n)) * dear / 8, Some(b));
                 }
             }
             return Some(b);

@@ -554,6 +554,38 @@ fn where_it_has_room_no_block_is_shut() {
     assert!(room > 5_000);
 }
 
+/// The search asks for whole squares where nothing is near and the ground is level enough all over: it finds room at the
+/// same poses.
+#[test]
+fn what_is_asked_for_a_whole_square_is_what_each_pose_says() {
+    let (mut room, mut steep) = (0, 0);
+    for n in 0..24 {
+        for make in [bicycle(), car(), sofa()] {
+            let (mut ground, what) = strewn(n, &make);
+            if n % 2 == 1 {
+                // Rises of one in 5 to one in 25, and of one in 6 and a little: across, and aslant.
+                let (run, along) = ([500, 595, 605, 620, 700, 2_500][(n / 2 % 6) as usize], n / 12);
+                let rise = move |x: i64, z: i64| (x + along as i64 * z + 60 * M) * 100 / run;
+                ground.tops = Some(Terrain::shaped(rise).into());
+            }
+            let mut s = Seek::new(ground.clone(), make.clone(), at(0, 0, 0), [M, M]);
+            let mut d = Dice(n + 9);
+            for _ in 0..1_000 {
+                let p = Pose {
+                    at: [0, 1].map(|_| d.roll(-29_000_000, 29_000_000)),
+                    yaw: d.roll(0, 359_999),
+                };
+                let is = ground.clear(&make, p);
+                assert_eq!(s.clear(p), is, "{n} ({what}): {p:?}");
+                room += u32::from(is);
+                steep += u32::from(!is);
+            }
+        }
+    }
+    println!("driven: room at {room} poses, none at {steep}");
+    assert!(room > 5_000 && steep > 5_000);
+}
+
 /// Against the search as it was before, on yards and streets of every kind (`YARDS` of them): each way found is driven;
 /// where that one finds a way it is never said that there is none; and wherever the two differ it is printed.
 #[test]
