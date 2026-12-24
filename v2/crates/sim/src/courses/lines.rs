@@ -56,6 +56,8 @@ pub const OFF: i64 = 3_000_000;
 pub const MEET: i64 = 1_000_000;
 /// The pieces a bend is laid in, millidegrees of turn: as a driven thing's ([`super::driven`]).
 const PIECE: i64 = 11_250;
+/// How far off its circle a piece of a bend may lie, µm: a wide bend is laid in more pieces.
+const CHORD: i64 = 100_000;
 /// How long a line may stand between two stops, because something is in its way, before its riders may get off there, µs:
 /// long enough that somebody who only crosses its way is through, short enough that nobody is shut in.
 pub const STANDS: Micros = 20_000_000;
@@ -263,7 +265,10 @@ fn rounded(drawn: &[Xz], round: bool, radius: i64, room: i64) -> R<Vec<Pose>> {
         let to = put(p, axes(yaw[b]), [0, before]);
         // It circles a point off its own +x where its yaw grows, else one off its -x.
         let side = if by > 0 { r } else { -r };
-        let steps = (by.abs() + PIECE - 1) / PIECE;
+        // A piece that turns by `a` radians lies `r a² / 8` off its circle.
+        let per_radian = (i128::from(r) * PPM / i128::from(8 * CHORD)).isqrt();
+        let fine = (i128::from(by.abs()) * 17_453 * per_radian / 1_000_000_000_000) as i64 + 1;
+        let steps = ((by.abs() + PIECE - 1) / PIECE).max(fine);
         out.push(Pose {
             at: from,
             yaw: yaw[a],

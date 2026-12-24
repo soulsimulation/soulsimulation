@@ -382,13 +382,13 @@ fn it_begins_where_it_stands() {
 #[test]
 fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     let read = |t: &str| Section::of(&parse(t).unwrap());
-    let whole = r#"{"ride":{"seats":["a"],"line":{"along":["w"],"calls_at":["s"],"stands_ms":20000,"waits_ms":60000},
+    let whole = r#"{"ride":{"line":{"along":["w"],"calls_at":["s"],"stands_ms":20000,"waits_ms":60000},
         "returns":false,"speed_mm_s":8000,"turn_mm":10000,"ground":"level"}}"#;
     let s = read(whole).unwrap();
     assert_eq!((s.stands, s.waits, s.speed, s.turn), (20 * S, 60 * S, 8 * M, Some(10 * M)));
     assert_eq!((s.along, s.calls_at, s.returns), (vec!["w".to_owned()], vec!["s".to_owned()], false));
     assert_eq!(read(&whole.replace(r#""along":["w"],"#, "")), None);
     assert_eq!(read(&whole.replace("20000", "1000")), None);
-    let aloft = r#"{"ride":{"seats":["a"],"stops":["x","x"],"returns":false,"speed_mm_s":6000,"ground":"air"}}"#;
+    let aloft = r#"{"ride":{"stops":["x","x"],"returns":false,"speed_mm_s":6000,"ground":"air"}}"#;
     assert_eq!(read(aloft), None);
 }
