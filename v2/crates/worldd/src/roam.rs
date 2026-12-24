@@ -26,7 +26,7 @@ use replica::ids::Id;
 use replica::kinds::defined;
 use replica::kinds::roams::Roams;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
-use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, ONE, Reading, mix, unit};
+use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, ONE, Reading, between, mix, unit};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
@@ -85,8 +85,11 @@ const EIGHT: [[i64; 2]; 8] = [
     [-1000, 0],
     [-707, 707],
 ];
-/// What the seeds of a thing's walks are drawn for.
+/// Things first looked at in the same tick look round within this time of it, µs: a start with many of them is no long tick.
+const SPREAD: Micros = 1_000_000;
+/// What the seeds of a thing's walks, and when it looks, are drawn for.
 const TAG_SEED: u64 = 31;
+const TAG_LOOK: u64 = 32;
 
 /// What `entry` says of a kind that roams (`roams`, entry section 12), or `None` for one that does not.
 pub fn wants_of(entry: &Json) -> Option<Wants> {
@@ -482,7 +485,7 @@ impl Roaming {
                 wants,
                 placed,
                 moved: was,
-                look: now,
+                look: now + spread(id, now, SPREAD),
                 must: !fits,
                 not_before: now,
                 choosing: None,
@@ -625,6 +628,11 @@ fn each(tree: &Tree, mut f: impl FnMut(replica::tree::Handle, &NodeRef<'_>)) {
             f(h, &n);
         }
     }
+}
+
+/// Some of `most` µs, another for each thing and moment: those that look round at one time do not go on doing so together.
+fn spread(id: Id, now: Micros, most: Micros) -> Micros {
+    between(mix(first_seed(id), now, 0, TAG_LOOK), 0, most)
 }
 
 /// Whether `effects` define a kind.
@@ -846,7 +854,8 @@ impl Thing {
     ) {
         let reads = self.reads(now);
         let near = self.movers(&about.movers, reads.at);
-        self.look = now + next_look(flat(reads.at), &near, &self.wants, FASTEST);
+        let next = next_look(flat(reads.at), &near, &self.wants, FASTEST);
+        self.look = now + next - spread(id, now, next / 4);
         let Some(moved) = &self.moved else { return };
         let stood = self.stills(&about.stills);
         let walk = moved.roam.walk();

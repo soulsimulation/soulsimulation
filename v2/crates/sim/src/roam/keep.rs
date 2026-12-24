@@ -165,6 +165,15 @@ pub fn look(
     let now = moved.at(t);
     let here = flat(now.at);
     let half = wants.half;
+    // Nobody can be here in the time it looks ahead, and nobody near comes to it.
+    let matters = |m: &Mover| {
+        let speed = i128::from(m.speed) + i128::from(wants.hurry.max(now.speed));
+        let far = (speed * i128::from(AHEAD) / i128::from(ONE)) as i64;
+        m.gap(0, here, half) <= far || (m.moves() && dist(m.at, here) <= VISIT_FROM)
+    };
+    if !movers.iter().any(matters) {
+        return Look::On;
+    }
     let as_it_goes = room(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
     // One it waits for already, or is about to, is waited for.
     let waits = moved.change.as_ref().and_then(Change::waits).unwrap_or(t);
