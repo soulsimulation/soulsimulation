@@ -169,7 +169,7 @@ fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
 /// world's ground, which goes no farther than what stands on it.
 const BOXES: [(&str, [i64; 2], [i64; 2]); 8] = [
     ("post", [45_000, -300_000], [100, 100]),
-    ("wall", [20_000, -100_000], [30_000, 200]),
+    ("wall", [25_000, -100_000], [30_000, 200]),
     ("pen-north", [-20_000, -60_000], [4_000, 100]),
     ("pen-south", [-20_000, -68_000], [4_000, 100]),
     ("pen-west", [-24_000, -64_000], [100, 4_000]),
@@ -515,15 +515,17 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     let served = serve(&place.dir);
     let (mut a, me) = place.join(1);
     let (mut b, other) = place.join(2);
-    b.done("eden:walk", place.ground, on_foot([22_500, -30_000]));
+    b.done("eden:walk", place.ground, on_foot([12_000, -29_000]));
     a.form("ride", place.bicycle);
     let to = [20_000, START[1] - 300_000];
     // A passenger's word is no driver's, and who is not in the saddle steers nothing.
     let not = b.act("carrier:steer", Some(place.bicycle), there(to));
     assert!(not.is_err_and(|e| e.starts_with("not-aboard")));
     a.done("carrier:steer", place.bicycle, there(to));
-    // Into its way, and it stays there.
-    b.done("eden:walk", place.ground, on_foot([20_000, -30_000]));
+    // Into its way, where it would be in 12 s, and it stays there.
+    let on = place.ride().at(answers::now() + 12_000_000).at.map(|v| v / 1_000);
+    println!("the other Soul steps to {on:?} mm");
+    b.done("eden:walk", place.ground, on_foot(on));
     // Nobody gets off while it goes.
     let off = a.act("eden:stand", Some(me), BTreeMap::new());
     assert!(off.is_err(), "a rise under way: {off:?}");
@@ -553,7 +555,7 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
         "it says for whom it waits and for how long at most"
     );
     // The other Soul stood in its way all along: it went round, no nearer than that Soul is wide.
-    assert!(near >= 200_000, "{near} µm from the other Soul");
+    assert!((280_000..2_000_000).contains(&near), "{near} µm from the other Soul");
     a.form("stand", me);
     let rows = place.on_foot(me);
     assert!(beside(last_at(&rows), end.at, 1_500), "off beside it");

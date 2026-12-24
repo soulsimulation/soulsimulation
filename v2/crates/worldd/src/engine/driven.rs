@@ -915,7 +915,11 @@ impl Engine {
                     format!("{} stands; next: rise to get off", show(id)),
                 ));
             };
-            d.does(Does::Stops);
+            d.order.does = Does::Stops;
+            // Said at once and by whom; the course it brakes on follows.
+            let what = vec![set(id, F_STEER, d.order.to_value())];
+            let by = (Cause::Intent(a.id), Actor::Soul(a.soul));
+            self.out.push(entry(live, id, what, now, by.0, by.1)?);
             return Ok(());
         }
         let driven = self.driven(live, id, town.ground)?;
