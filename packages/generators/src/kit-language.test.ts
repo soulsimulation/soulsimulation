@@ -58,8 +58,9 @@ test('triangle admission includes holes, smooth boxes and path subdivisions', ()
   assert.deepEqual(kitPhysics(small).colliders[0].half, [2, 2]);
 });
 
-test('E2: each gondola hangs from its own pivot; other roles still share one', () => {
+test('E2, #4932: each gondola hangs from its own pivot and each wheel turns about its own axle; other roles still share one', () => {
   const two = (role: string) => kitArgs.safeParse({ v: 2, shapes: [{ kind: 'box', at: [5, 10, 0], role, pivot: [5, 10, 0] }, { kind: 'box', at: [-5, 10, 0], role, pivot: [-5, 10, 0] }] });
   assert.equal(two('gondola').success, true);
-  assert.equal(two('wheel').success, false);
+  assert.equal(two('wheel').success, true);
+  assert.equal(two('crank').success, false);
 });
