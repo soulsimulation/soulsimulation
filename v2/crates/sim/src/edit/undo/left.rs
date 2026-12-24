@@ -467,7 +467,7 @@ pub(super) type Row = Vec<(Id, Place)>;
 #[derive(Clone, Debug)]
 pub(super) struct Went {
     pub(super) row: Row,
-    at: Place,
+    pub(super) at: Place,
 }
 
 /// The thing that `w` puts somewhere, and where.
