@@ -87,7 +87,7 @@ function brushes(pot: Pots, shell: Form, own: number): Record<string, Brush> {
           const inn = 1 - smooth(0.66, 0.78, e + 0.05 * fine), depth = smooth(0.05, 0.75, e); over(d, pot.spot, inn); over(d, pot.spotDeep, inn * clamp(0.85 * depth * depth + 0.30 * (line - 0.5) * smooth(0.12, 0.5, e)));
           over(d, pot.pale, 0.16 * inn * line * smooth(0.2, 0.5, e) * (1 - depth * 0.6)); d.h += -0.00035 * inn + 0.00006 * inn * line; d.g = Math.max(d.g, inn * (1 - 0.45 * depth));
         }
-        d.r = mix(d.r, 0.09, all);
+        d.r = mix(d.r, o.dark ? 0.26 : 0.15, all);                                               // a smooth hollow would flash white as it walks
       }
       for (const k of marks!) { const e = Math.hypot(P[0] - k.at[0], P[1] - k.at[1], P[2] - k.at[2]) / k.r; if (e < 2.4) { over(d, pot.rust, 0.4 * (1 - smooth(1, 2.4, e))); pit(d, 1 - smooth(0.6, 1.15, e), 0.0007, pot.bandDark); } }
     },
