@@ -278,7 +278,7 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     let soul = l.w.souls[1].to_value();
     plant(&l.w, &[car_2], replica::who_may::F_ACCESS, Value::Uint(2));
     plant(&l.w, &[car_2], replica::who_may::F_OWNER, soul);
-    let (_server, _) = l.serve(&[]);
+    let (server, _) = l.serve(&[]);
     let stood = where_is(&l.w, car_2);
     let said = |id: Id| l.field_of(id, F_CALLS).as_ref().and_then(Calls::read);
     l.until("they go", |c| c.at.is_none() && c.next == Some(1));
@@ -288,7 +288,8 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     assert!(course(car_2).is_none(), "on no course");
     assert_eq!(said(car_2).unwrap_or_default(), Calls::default());
 
-    // Two laps long, how near the last of those that go comes to it, middle to middle, mm.
+    // Two laps long, or until they wait on the way back: how near the last of those that go comes to it, middle to
+    // middle, mm.
     let place = |id: Id| match course(id) {
         Some(c) => c.load().expect("it loads").at(l.now()).expect("where it is").0,
         None => where_is(&l.w, id).2,
@@ -299,9 +300,6 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
         let [a, b] = [car_1, car_2].map(place);
         let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
         let apart = (dx * dx + dz * dz).isqrt();
-        if apart < least && (l.now() - from) % (4 * M) < M {
-            println!("#10182 {} s: {apart} mm, {:?}", (l.now() - from) / M, l.says().waits);
-        }
         least = least.min(apart);
         held = l.says().waits.filter(|_| l.says().next == Some(0));
         pass(&l.w, Duration::from_millis(250));
@@ -311,6 +309,7 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     assert_eq!(held.expect("they wait for it").0, None, "not for whom");
     pass(&l.w, Duration::from_secs(30));
     assert_eq!(where_is(&l.w, car_2), stood, "it stands");
+    maps(&server);
 }
 
 /// The rails are moved a metre towards where a Soul stands beside the last one, with nobody in any of them: none is drawn

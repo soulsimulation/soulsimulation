@@ -527,7 +527,8 @@ pub struct Lines {
     down: BTreeSet<Id>,
     /// Those that say they go on a line that has none of them, and whether a creator put them elsewhere.
     strays: BTreeMap<Id, bool>,
-    /// Those of them that stand where they were let go since: the walkers learn of it as of a stop.
+    /// Those of them, and of what a line laid anew hauls no more, that stand where they were let go since: the walkers
+    /// learn of it as of a stop.
     left: BTreeSet<Id>,
     /// When it was last asked whether the world has to stay awake for them, and the answer ([`Lines::awake`]).
     awake: std::sync::Mutex<Option<(Micros, bool)>>,
@@ -1036,7 +1037,15 @@ impl Lines {
             if !due || on.now < kept.rest {
                 continue;
             }
+            let hauls = |k: &Kept| -> Vec<Id> {
+                let all = k.under.iter().flat_map(|u| &u.behind);
+                all.map(|b| b.thing).collect()
+            };
+            let had = hauls(kept);
             let changes = kept.tick(on, slots, thing, coming);
+            // What it hauls no more stands where it was put down: the walkers, and whatever goes on a line, learn of it.
+            let has = hauls(kept);
+            self.left.extend(had.iter().filter(|id| !has.contains(id)));
             let with = || kept.under.as_ref().map(|u| u.course.clone());
             let written = changes.and_then(|all| {
                 let one = |(id, c)| entry(on.live, id, c, on.now, Cause::World, Actor::World);
