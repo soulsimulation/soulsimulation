@@ -403,3 +403,41 @@ fn beside_a_mug_and_facing_it() {
         );
     }
 }
+
+/// Nothing is put `on` a thing that is private to someone else: the refusal says whose it is and what to do instead, the
+/// thing stays in the hand, and each next step it names works. On one's own, and on another's public one, it goes.
+#[test]
+fn on_a_thing_that_is_private_to_another_is_refused_and_the_next_steps_work() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    for (own, access) in [(true, 2), (false, 1), (false, 2)] {
+        let mut e = world();
+        let holder = e.on_ground(spot());
+        let other = e.on_ground(spot().plus(Vec3::new(0, 0, 1_500_000)).unwrap());
+        let row = LOW_TOP.map(|n| n as i64);
+        let owner = if own { holder } else { other };
+        let fields = BTreeMap::from([
+            (F_SOLIDS, solids(&[row])),
+            (F_OWNER, e.souls[&owner].to_value()),
+            (F_ACCESS, Value::Uint(access)),
+        ]);
+        let (kind, g) = (e.names[3].clone(), e.ground);
+        let at = spot().plus(Vec3::new(3_000_000, 0, 0)).unwrap();
+        let table = e.create_with(kind, g, at, g, fields);
+        let got = puts(&mut e, holder, "mug", Word::On, Some(table));
+        if own || access == 1 {
+            assert_eq!(got.map(|(_, p)| p.y), Ok(760_000), "own {own}");
+            continue;
+        }
+        let r = got.expect_err("another's private table");
+        let says = format!(
+            "who may: it is Soul {}'s and private; next: set it down beside it (`next_to`) or where you stand (`here`), \
+             or ask its owner",
+            replica::world_model::show(e.souls[&other])
+        );
+        assert_eq!((r.name, r.detail), ("object.private", says));
+        for (word, by) in [(Word::NextTo, Some(table)), (Word::Here, None)] {
+            let put = puts(&mut e, holder, "mug", word, by);
+            assert_eq!(put.map(|(_, p)| p.y), Ok(0), "{}", word.name());
+        }
+    }
+}
