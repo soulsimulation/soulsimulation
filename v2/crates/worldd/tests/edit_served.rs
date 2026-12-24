@@ -4417,6 +4417,8 @@ mod step_out;
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/undo_after.rs"]
+mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
 
