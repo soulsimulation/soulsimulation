@@ -169,6 +169,67 @@
       "left": null,
       "right": null
      }
+    },
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "served": 1,
+      "eaten": 0,
+      "bread_to_lay": 1,
+      "ladles": 6
+     },
+     "links": {
+      "cook": []
+     },
+     "slots": {
+      "at_the_pot": []
+     }
+    }
+   }
+  },
+  {
+   "name": "shared_meal/more_ladles_are_laid_out",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:shared_meal",
+      "fields": {
+       "ladles": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "lay_out_ladles"
+     },
+     "receipt": "mo_ladles",
+     "expect": {
+      "verdict": "yes"
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:shared_meal",
+     "fields": {
+      "ladles": 4
+     }
     }
    }
   }

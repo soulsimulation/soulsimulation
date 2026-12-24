@@ -43,12 +43,15 @@ vec3 lookView( vec2 uv ) { return lookView( uv, lookDepth( uv ) ); }
 vec3 lookWorld( vec3 view ) { return ( uLookToWorld * vec4( view, 1.0 ) ).xyz; }
 // where a point from lookView stands on the picture
 vec2 lookOnScreen( vec3 view ) { vec4 c = uLookProjection * vec4( view, 1.0 ); return c.xy / c.w * 0.5 + 0.5; }
-// the drawn triangle's own side, towards the eye, in view space; taken from the nearer neighbour each way
+// the drawn triangle's own side, towards the eye, in view space; taken from the nearer neighbour each way, in the outermost
+// row and column from the one inside: there is no other
 vec3 lookNormal( vec2 uv, vec3 at ) {
 	vec2 px = 1.0 / uLookSize;
 	vec3 r = lookView( uv + vec2( px.x, 0.0 ) ) - at, l = at - lookView( uv - vec2( px.x, 0.0 ) );
 	vec3 u = lookView( uv + vec2( 0.0, px.y ) ) - at, d = at - lookView( uv - vec2( 0.0, px.y ) );
-	return normalize( cross( abs( r.z ) < abs( l.z ) ? r : l, abs( u.z ) < abs( d.z ) ? u : d ) );
+	ivec2 p = lookPixel( uv ), last = ivec2( uLookSize ) - 1;
+	bool right = p.x == 0 || p.x < last.x && abs( r.z ) < abs( l.z ), above = p.y == 0 || p.y < last.y && abs( u.z ) < abs( d.z );
+	return normalize( cross( right ? r : l, above ? u : d ) );
 }
 ${UNDO_TONE}
 vec3 lookToe( vec3 c ) { float least = min( c.r, min( c.g, c.b ) ); return c - ( least < 0.08 ? least - 6.25 * least * least : 0.04 ); }

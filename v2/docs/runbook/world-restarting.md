@@ -48,8 +48,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
-  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader; with none,
-  nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
+  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader (the shipper
+  moves its mark as often then, #10460); with none, nothing is shed and the line says so. What to do:
+  [operations](../../../docs/operations.md) (low disk).
 - **A world with no entries** (#9483). A start that finds no `entries/` in the world's folder never refuses. When
   `entries.before` holds exactly the set the world last served (`entries.served` keeps its digest), it puts that back and
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
@@ -113,6 +114,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the claim or of an unforked world's archive open (`restart-gap`, another writer's claim, a record that does not
   decode) ends the process by name, `worldd serve: <refusal>`, as before; the unit restarts it and a deploy's canary
   fails `canary.exited`.
+- **`restart-gap` ends a start:** this folder is older than the store, which holds records the folder lacks. Start the
+  world from its newest folder, or run `ops world-restore` ([restore.md](restore.md)) into a new, empty one. Never
+  `world-aside` for this: it would move the newer history aside.
 - **A degraded public stream** (R12). When the public stream cannot recover from the store (refused or out of reach
   after its patient tries), the world does not exit: it serves its Souls with no viewers (no `views/world.json`) and
   tries again after 1, 2, 4 … s, then every 60 s, until the store answers. The journal says `worldd: the public
@@ -340,8 +344,9 @@ settings the machine's worlds start with, and the world's store generation from 
 
 **Look.** `ops archive-compare <instance> --dir <the world's folder>` reads the archive and the shipped log from record 0
 and compares them, record by record, as far as the archive reaches. It writes nothing and the world may run meanwhile; a
-read-only key is enough. It reads as much as the world has ever logged, one piece after the other: reckon with about 20
-minutes for each day the world has run (reckoned at 0.14 s a piece, not measured on a real world). It ends with 0 and `the archive's <n> closed
+read-only key is enough. It reads as much as the world has ever logged, 16 pieces at once, and says once a minute
+how far it is: reckon with two to three minutes for each day the world has run (9,400 pieces, about a day, took 137 s from
+a stand-in store that answers after 0.14 s; not measured on a real world). It ends with 0 and `the archive's <n> closed
 parts are the log's` (a fork's: records), or with 1 and why:
 
 | it says | what to do |
@@ -351,8 +356,13 @@ parts are the log's` (a fork's: records), or with 1 and why:
 | `archive-ahead` | the archive holds records the shipped log lacks. A running world: compare again a minute later. A stopped one: its last records may not have been shipped, and nothing else holds them, so keep both as they are and file an issue |
 | `archive-remake-unfinished` | a remake was cut off: run it again. First make sure that none still runs |
 | `log-ends-early` | a piece of the shipped log is missing: the log ends before its mark, the last record the world's directory record says is stored. Neither command goes on. Keep both as they are and file an issue |
-| `archive-head-missing` | the archive has no head, but objects of it or a copy put aside are there. Keep all of it as it is and file an issue |
+| `archive-head-missing` | the archive has no head (or, a fork's, not its base), but objects of it or a copy put aside are there. When it names a copy: make the archive again by it, below. Else keep all of it as it is and file an issue |
+| `archive-bad` | the archive's head, or the mark of a remake, cannot be read. Neither command goes on. Keep everything as it is and file an issue |
 | `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
+
+On the machine of the worlds, start this and the remake below under a memory limit of its own, so that a peak ends this
+command (`Killed`) and never a world, as root: `systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 ops
+archive-compare <instance> --dir <the world's folder>`. Without the second limit the command goes on in swap instead.
 
 **Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
 that differs is found while it still runs as before.
@@ -364,17 +374,32 @@ each copy back, takes the old one away, packs the log into a new one and compare
 already it leaves as it is. It reads the log up to four times, so it takes up to four times as long as a look, and the
 world is stopped meanwhile. A request that the store does not answer it makes again, up to five times.
 
+It holds the lock of the log in the world's folder all the while, so a world that runs is refused (`log-locked`), and so is
+a second remake, and the world cannot start meanwhile. A folder without a log has no lock: that is refused too
+(`log-missing`). `claim-taken` says that the world last ran from another folder: use that one, with the world stopped
+there. `--without-lock` goes on without the lock and without that check, also with `--generation` in place of `--dir`:
+then nothing here tells a running world for sure. A running world writes its directory record only with a checkpoint, at
+most once in ten minutes; a remake that sees it written stops (`archive-world-runs`), but a shorter one passes over it.
+So first make sure that the world is stopped on every machine.
+
 One run at a time. Cut off at any place, it is finished by running it again; when only the connection dropped, first make
-sure that the run has ended on the machine. With `--dir` a second one is refused (`log-locked`), and so is a world that
-runs. Without it, a second run takes over and the first stops (`archive-remake-other`). `archive-world-runs` says that the
-world's directory record was written meanwhile: stop the world and run it again.
+sure that the run has ended on the machine. Without the lock a second run takes over, and the first stops
+(`archive-remake-other`). If the archive that is there by then is ahead of the log, the next run takes nothing away
+(`archive-ahead`, above).
+
+**An archive without its head or its base** (`archive-head-missing`), as a remake that was disturbed can leave it. With the
+world stopped and no remake running: `ops archive-remake <instance> --dir <the world's folder> --from-copy <label>`, the
+label one of those it named (`archive-<generation>-<seconds>`). It takes only the archive's identity from that copy and the
+records from the shipped log, and first puts what is left of the archive aside too. Its last line names both copies, and
+says when what was left reaches past the log's end: then nothing else holds that. Then compare.
 
 The world's start then makes its public history from the new archive. The copy under `aside/` stays: it may be the only
 place that holds the records of the other life, and the last line says so when it reached past the log. Delete it only on
 the owner's word.
 
 The drill is part of `cargo test -p ops --test world_restore` (its step A5): a restored world is given another last
-record in its archive, its archiver ends by name, and after the remake it archives on.
+record in its archive, its archiver ends by name, a remake while it serves is refused, and after the one that follows its
+stop it archives on.
 
 ## The machine is full
 
