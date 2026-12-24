@@ -51,6 +51,10 @@ jobs:
           }
           board; b=$?
           out staying $M ../m.rs 'here.filter(|_| from.0 == target.node)' 'here.filter(|_| false)'; board ::whoever; y=$?; cp ../m.rs $M
+          out answer $A ../a.rs 'same_question(&q.query, &query)' 'q.query == query'; board ::whoever_comes_while; q=$?; cp ../a.rs $A
+          out rule $A ../a.rs '            .then(|| self.taken(body, step, node, at))' '            .then(|| None::<(Id, Vec3, sim::spots::Taken)>)'; board; o=$?; cp ../a.rs $A
+          out second $R ../r.rs 'if host.kept_off(self.at, node, at) =>' 'if false && host.kept_off(self.at, node, at) =>'; board; m=$?; cp ../r.rs $R
+          out word $A ../a.rs '            let by = (self.closed.tells_of(self.tree, by, Some(body))).then_some(by);' '            let by = Some(by);'; board ::with_no_place_left; n=$?; cp ../a.rs $A
           T -p worldd --test acts -- --skip crowd_gate; a=$?
           T -p worldd --test join; i=$?
           T -p worldd --test sit_by_kind; d=$?
