@@ -4561,9 +4561,8 @@ impl Bodies {
         (out, walked)
     }
 
-    /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of one
-    /// comes nearer the other than both have room, and neither stands on the other's place, which only its own walk
-    /// clears.
+    /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of each
+    /// comes nearer the other than both have room. Where only one is in the way, its own walk clears it.
     fn ways_meet(&self, (a, to_a): (Id, Vec3), (b, to_b): (Id, Vec3)) -> bool {
         let at = |id| self.runner.controller.body(id).map(|m| m.pose.position);
         let Some((p, q)) = at(a).zip(at(b)) else {
@@ -4572,7 +4571,7 @@ impl Bodies {
         let radius = |id| self.town.size_of(id).radius_mm();
         let room = crate::assembly::passing_room(radius(a), radius(b));
         let clear = |from, to, of| crate::assembly::pass_clear(from, to, of, room);
-        clear(to_a, to_a, q) && clear(to_b, to_b, p) && !(clear(p, to_a, q) && clear(q, to_b, p))
+        !clear(p, to_a, q) && !clear(q, to_b, p)
     }
 
     /// Starts the walk of member `key` (activity, body) to its place `to` on `node` ([`Bodies::take_places`]); one
@@ -6552,8 +6551,10 @@ mod taken_tests {
     }
 
     /// #8145: of a build's two members whose ways to their places meet, both kept from walking at first, the one named
-    /// first goes and the other stands until it is there; so too round a third who stands between them, and after a
-    /// restart before the turn of either. Two whose ways do not meet set out together.
+    /// first goes and the other stands until it is there; so too round a third who stands between them, after a
+    /// restart before the turn of either, and where the second stands within the first one's place, as the crew of four
+    /// wider bodies did. Two whose ways do not meet set out together, and so where one stands on the other's very place
+    /// and walks out of its way.
     #[test]
     fn i8145_two_in_each_others_way_go_one_after_the_other_and_others_together() {
         let (one, two, third) = (id(1), id(2), id(3));
@@ -6561,11 +6562,15 @@ mod taken_tests {
         // Where the second stands and goes, a third between them, and whether the two ways meet.
         let head_on = (at(2_000, 0), at(-2_000, 0));
         let beside = (at(0, 2_000), at(3_000, 2_000));
+        let by_its_place = (at(2_700, 200), at(-2_000, 0));
+        let on_its_place = (at(3_000, 0), at(3_000, 2_000));
         for ((from, to), between, meet, restart) in [
             (head_on, None, true, false),
             (head_on, None, true, true),
             (head_on, Some(at(1_000, 100)), true, false),
+            (by_its_place, None, true, false),
             (beside, None, false, false),
+            (on_its_place, None, false, false),
         ] {
             for turned in [false, true] {
                 let mut stand = vec![(one, at(0, 0)), (two, from)];
@@ -6627,7 +6632,11 @@ mod taken_tests {
                 assert!(left.is_empty(), "both are on their places: {left:?}");
                 if meet {
                     let other = if first == one { two } else { one };
-                    assert_eq!(walked, [first, other].map(|who| BTreeSet::from([who])));
+                    // The first cannot come onto a place the other still stands within: the other's turn is next.
+                    let again = (from == by_its_place.0 && first == one).then_some(first);
+                    let order = [first, other].into_iter().chain(again);
+                    let order: Vec<_> = order.map(|who| BTreeSet::from([who])).collect();
+                    assert_eq!(walked, order, "from {from:?}, turned {turned}");
                 } else {
                     assert_eq!(walked[0], BTreeSet::from([one, two]), "together");
                 }
