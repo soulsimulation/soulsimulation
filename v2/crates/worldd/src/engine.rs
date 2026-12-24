@@ -6145,6 +6145,7 @@ impl Engine {
                         fixed: &|t| geometry(t).as_ref(),
                         installed: &|t| installed_at(t).map(|v| &v.0),
                     };
+                    let cost = std::time::Instant::now();
                     let put = asm.put_in(
                         &mut tree,
                         &self.activities,
@@ -6164,6 +6165,11 @@ impl Engine {
                         Some(&feed),
                         &around,
                         Some(&world),
+                    );
+                    eprintln!(
+                        "worldd: COST put {} us: {}",
+                        cost.elapsed().as_micros(),
+                        put.as_ref().err().map_or("goes in", |r| r.name)
                     );
                     asm.put_ended(activity, put.as_ref().err().map(|r| r.name));
                     let (effects, walks) = put?;
