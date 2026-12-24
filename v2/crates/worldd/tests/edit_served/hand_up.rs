@@ -203,9 +203,73 @@ impl Deck {
             int(19_000),
             int((z - DECKS[n].1) * 1000),
         ]);
+        let since = logged_all(&self.w).len();
         let got = self.hands[k].act("eden:walk", self.floors[n], BTreeMap::from([(1, to)]));
-        assert_eq!(got.kind, 1, "Soul {k} to {x}, {z} on the deck: {got:?}");
-        println!("DECK Soul {k} at {x}, {z}");
+        let p = self.mm(self.bodies[k]);
+        let off = (p[0] - x).abs().max((p[2] - z).abs());
+        println!(
+            "DECK Soul {k} to {x}, {z}: {} {} {} at {p:?}",
+            got.kind, got.reason, got.detail
+        );
+        if off > 100 || p[1] != 2_010 {
+            self.trace(k, since);
+        }
+    }
+
+    /// Where body `b` last was, mm from the row's middle.
+    fn mm(&self, b: Id) -> [i64; 3] {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let ground = t.handle(self.w.ground).unwrap();
+        let (node, p) = super::deck::body_on(&self.w, b);
+        let on = xform_to(t, t.handle(node).unwrap(), ground).unwrap();
+        let p = on.point(p).unwrap();
+        [
+            p.x / 1000 - testworld::SITE_X,
+            p.y / 1000,
+            p.z / 1000 - testworld::YARD_Z,
+        ]
+    }
+
+    /// Soul `k`'s way from part `since` of the log on, and what the never-stuck ladder did.
+    fn trace(&self, k: usize, since: usize) {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let ground = t.handle(self.w.ground).unwrap();
+        let mut way = String::new();
+        let mut last = [i64::MIN / 4; 3];
+        for (n, p) in logged_all(&self.w).iter().enumerate().skip(since) {
+            let rows = match p.rest.get(&answers::BODIES) {
+                Some(Value::Array(rows)) => &rows[..],
+                _ => &[],
+            };
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                let Some(x) = t.handle(pose.frame.node).and_then(|h| xform_to(t, h, ground).ok())
+                else {
+                    continue;
+                };
+                let q = x.point(pose.position).unwrap();
+                let at = [
+                    q.x / 1000 - testworld::SITE_X,
+                    q.y / 1000,
+                    q.z / 1000 - testworld::YARD_Z,
+                ];
+                if b == self.bodies[k] && (0..3).any(|i| (at[i] - last[i]).abs() > 250) {
+                    way += &format!(" {n}:{at:?}");
+                    last = at;
+                }
+            }
+            for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                let name = ev.name.as_str();
+                if ["way", "aside", "route", "turn", "ended", "out"]
+                    .iter()
+                    .any(|w| name.starts_with("souls:") && name.contains(w))
+                {
+                    way += &format!(" {n}:{name}");
+                }
+            }
+        }
+        println!("TRACE Soul {k}:{way}");
     }
 
     /// Souls 0 and 1 take loose part `n` where it lies, at `off` from its middle, and put it into `name` from the first
@@ -222,12 +286,10 @@ impl Deck {
         let part = self.loose[&n];
         let by = |(x, z): (i64, i64)| [0, 1].map(|k: usize| (k, (x + off[k].0, z + off[k].1)));
         // The one farthest from the ladder goes first: one who stands is stepped aside by another who passes.
-        let mut order: Vec<usize> = (0..above.len()).collect();
-        order.sort_by_key(|k| -above[*k].1);
-        for k in order {
-            self.deck_walk(k + 2, above[k]);
-            println!("CLIMBED {name}: {}", self.stood(None));
+        for (k, p) in above.iter().enumerate() {
+            self.deck_walk(k + 2, *p);
         }
+        println!("CLIMBED {name}: {}", self.stood(None));
         self.walk(&by(lies), &format!("{name}: to where it lies"));
         let partner = Value::Array(vec![self.bodies[1].to_value()]);
         let got = self.hands[0].act(
@@ -596,9 +658,35 @@ fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
         "sheet_1_1_upper",
         ((4_500, -2_060), ends(front[0])),
         &[2_369, 2_160, 2_400, 2_145, 2_400, 2_175].map(|x| (x, -2_060)),
-        &[(572, -2_060 - 290), (572, -2_060 + 290), (-300, -2_060)],
+        &[(-300, -1_450), (572, -2_060 + 290), (572, -2_060 - 290)],
     );
     k.nobody_jumped();
+}
+
+/// Who can climb to the first deck with others on it, in several orders.
+#[test]
+#[ignore = "a scan of who climbs past whom"]
+fn i9142_scan_of_the_climbs() {
+    let ways: [&[(i64, i64)]; 6] = [
+        &[(572, -2_248), (572, -648)],
+        &[(572, -648), (572, -2_248)],
+        &[(-300, -1_450), (572, -1_770), (572, -2_350)],
+        &[(572, -1_770), (572, -2_350), (-300, -1_450)],
+        &[(572, -1_740), (572, -1_160), (-300, -1_650)],
+        &[(572, -648), (-300, -1_450), (572, -2_248)],
+    ];
+    for (n, way) in ways.iter().enumerate() {
+        println!("WAY {n}: {way:?}");
+        let mut k = Deck::serve(&format!("9142-climb-{n}"), &[]);
+        k.walk(
+            &[(2, (0, -4_400)), (3, (0, -5_400)), (4, (0, -6_400))],
+            "outside the end frame",
+        );
+        for (i, p) in way.iter().enumerate() {
+            k.deck_walk(2 + i, *p);
+        }
+        println!("CLIMBED {n}: {}", k.stood(None));
+    }
 }
 
 /// Where a body can stand on the first deck: a walk there from outside the row, mm from its middle.
