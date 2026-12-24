@@ -411,9 +411,8 @@ fn shore() -> String {
     };
     // 17 x 17 heights of four bytes and 16 x 16 classes of one, all 0.
     let (heights, classes) = ("A".repeat(1_542) + "==", "A".repeat(342) + "==");
-    let tile = |x: i64| {
-        format!(r#"{{"tx":{x},"tz":0,"heights":"{heights}","classes":"{classes}"}}"#)
-    };
+    let tile =
+        |x: i64| format!(r#"{{"tx":{x},"tz":0,"heights":"{heights}","classes":"{classes}"}}"#);
     format!(
         r#"{{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[{},{}],"bake":{{}},
         "byRef":{{}},"ground":{{"tileM":16,"tiles":[{},{}]}}}}"#,
@@ -429,7 +428,11 @@ fn beside_water_they_keep_to_the_shore() {
     let mut w = W::of(&shore(), [[1, 31], [1, 15]], 10, 2);
     for [x, z] in WATERS {
         let middle = [(x + WIDE / 2) * M, (z + WIDE / 2) * M];
-        assert_eq!(w.stands(middle), None, "the middle of a water is no dry ground");
+        assert_eq!(
+            w.stands(middle),
+            None,
+            "the middle of a water is no dry ground"
+        );
     }
     let walking = w.settle();
     let (mut nearest, mut round) = (i64::MAX, 0);
@@ -442,7 +445,12 @@ fn beside_water_they_keep_to_the_shore() {
             for r in m.window(w.now, 200_000, 18_000) {
                 let p = flat(r.at);
                 // How far outside each side of the water it is; inside all four it is in the water.
-                let off = [x * M - p[0], p[0] - (x + WIDE) * M, z * M - p[1], p[1] - (z + WIDE) * M];
+                let off = [
+                    x * M - p[0],
+                    p[0] - (x + WIDE) * M,
+                    z * M - p[1],
+                    p[1] - (z + WIDE) * M,
+                ];
                 let out = off.into_iter().max().expect("four");
                 assert!(out >= 0, "{id:?} is {} um into the water at {p:?}", -out);
                 nearest = nearest.min(out);
@@ -451,7 +459,9 @@ fn beside_water_they_keep_to_the_shore() {
             round += usize::from(sides.iter().filter(|s| **s).count() > 1);
         }
     }
-    println!("{walking} of 12 walk beside water, {round} times past a corner of it, {nearest} um from it at the nearest");
+    println!(
+        "{walking} of 12 walk beside water, {round} times past a corner of it, {nearest} um from it at the nearest"
+    );
     assert!(walking >= 8 && round > 0, "{walking}, {round}");
 }
 
@@ -711,6 +721,8 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
                 },
                 fallbacks: Vec::new(),
             };
+            // Its controller spoke: it does not wind down.
+            w.bodies.agent_acted(*body, w.now);
             let answers = w.bodies.start(vec![(id, asked)]);
             let taken = answers.iter().all(|(_, r)| r.is_ok());
             sum.refused += usize::from(!taken);
@@ -849,13 +861,30 @@ fn among_walkers_they_make_way() {
         -s.pair_deepest / 1_000
     );
     // Nobody's way is another for them.
-    let walks = |s: &Tally| (s.trips, s.refused, s.failed, s.taken, s.pairs, s.pair_deepest);
+    let walks = |s: &Tally| {
+        (
+            s.trips,
+            s.refused,
+            s.failed,
+            s.taken,
+            s.pairs,
+            s.pair_deepest,
+        )
+    };
     assert_eq!(walks(&s), walks(&o));
     for id in &people {
-        let at = |w: &W| w.bodies.runner.controller.body(*id).map(|b| b.pose.position);
+        let at = |w: &W| {
+            w.bodies
+                .runner
+                .controller
+                .body(*id)
+                .map(|b| b.pose.position)
+        };
         assert_eq!(at(&w), at(&other), "{id:?}");
     }
     assert!(w.moves() >= 10);
+    let last = (w.now - s.taken) / M;
+    assert!(last < 120, "nobody walked for the last {last} s");
     assert!(s.trips > for_min, "{} walks", s.trips);
     let others = i64::try_from(s.others).unwrap();
     assert!(
