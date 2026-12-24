@@ -1,6 +1,6 @@
 // #9592: how strong the sun is against the fill. Multipliers on what daylight.ts computes.
 import { arrivalGate } from '../../../gen-mesh/lazy-assets.ts';
-import { BodyShadows } from '../body-shadows.ts';
+import { BodyShadows, bodyShade, stepPastBodies } from '../body-shadows.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { stillSun } from '../still-sun.ts';
 import { sunShadePatch } from '../sun-shade.ts';
@@ -28,5 +28,7 @@ const bodies = new WeakMap<object, BodyShadows>();
 registerLookFrame({
   id: 'body-shadows', order: -30,
   start: ({ scene }) => { const all = new BodyShadows(scene); bodies.set(scene, all); return () => { bodies.delete(scene); all.dispose(); }; },
-  frame: ({ scene, record }) => { bodies.get(scene)!.update(record.subjects.bodies, arrivalGate.pending()); },
+  frame: ({ scene, record, light }) => { const all = bodies.get(scene)!; all.update(record.subjects.bodies, arrivalGate.pending()); if (all.deep) stepPastBodies(all.deep, light.sun.shadow.camera); },
 });
+// #10272: and they stand in the shade of ribs, trees, walls and each other.
+registerLookPatch(bodyShade);
