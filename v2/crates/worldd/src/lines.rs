@@ -824,6 +824,10 @@ impl Lines {
         })
     }
 
+    pub(crate) fn any_near(&self) -> bool {
+        self.under_way().any(|(_, u)| u.near)
+    }
+
     fn under_way(&self) -> impl Iterator<Item = (Id, &Under)> {
         self.kept
             .iter()
