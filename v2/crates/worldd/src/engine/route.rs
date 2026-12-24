@@ -447,6 +447,17 @@ impl Engine {
         }
     }
 
+    /// TRIAL: what its way is now.
+    pub(super) fn route_said(&self, crew: Id) -> String {
+        match self.routes.get(&crew).map(|r| (&r.state, r.tries, r.found)) {
+            None => "none".into(),
+            Some((State::Asked(n), t, f)) => format!("asked {n} ({t}, {f})"),
+            Some((State::Free, t, f)) => format!("free ({t}, {f})"),
+            Some((State::Blocked(why, ..), t, f)) => format!("blocked {} ({t}, {f})", why.refusal.detail),
+            Some((State::Walking(p, k, d), t, f)) => format!("walking {k} {d:?} of {:?} ({t}, {f})", p.iter().map(|e| (e.0[0] / 1000, e.0[1] / 1000)).collect::<Vec<_>>()),
+        }
+    }
+
     /// `crew`'s way is walked no further: what it does next is worked out afresh from where it stands.
     pub(super) fn route_over(&mut self, crew: Id) {
         if let Some(r) = self.routes.get_mut(&crew) {

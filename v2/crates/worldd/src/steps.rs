@@ -2464,6 +2464,7 @@ impl Engine {
                         (Ok((Some(job), places)), Some((lies, _))) => {
                             let who = free.iter().take(places.len()).map(|m| m.body).collect();
                             let planned = hand_up::Planned::new(*job, lies, who, places.clone());
+                            look("plan", format!("{now} part {} place {} at {:?}", show(job.0), job.1, places.iter().zip(&free).map(|((n, p, _), m)| (show(m.body), show(*n), p.x / 1000, p.y / 1000, p.z / 1000)).collect::<Vec<_>>()));
                             self.hand_ups.insert(activity, planned);
                         }
                         _ => {
@@ -8446,6 +8447,9 @@ impl Engine {
             }
             _ => None,
         };
+        if self.activities.everyone(crew).is_some_and(|all| all.len() > hands.len()) {
+            look("beside", format!("{} carry {} led {} front {:?} back {:?} given up {:?} beside {:?} wait {:?} route {}", show(crew), carry.is_some(), self.beside.contains(&crew), (front.x / 1000, front.z / 1000), (back.x / 1000, back.z / 1000), given_up.as_ref().map(|g| g.1.detail.clone()), beside.map(|b| (b.0.x / 1000, b.0.y / 1000, b.0.z / 1000, b.1)), self.build_waits.get(&crew).map(|w| match w { BuildWait::Held(_, p, r) => format!("held at {:?}: {}", (p.x / 1000, p.z / 1000), r.detail), BuildWait::Off { at, .. } => format!("off at {:?}", (at.x / 1000, at.z / 1000)), _ => "other".into() }), self.route_said(crew)));
+        }
         let c = &mut b.runner.controller;
         let standing = hands
             .iter()
@@ -8690,6 +8694,7 @@ impl Engine {
                 held: actual.0,
                 crew: standing,
             };
+            look("put", format!("{} asks from {:?}", show(crew), (actual.0.x / 1000, actual.0.y / 1000, actual.0.z / 1000)));
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
             // #8717: a put let begin and turned back each time is not asked for ever.
@@ -8706,6 +8711,7 @@ impl Engine {
                 } else {
                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
                     let r = act(self, c, Verb::Put, put);
+                    look("put said", format!("{r:?}"));
                     let asm = self.asm.as_mut().ok_or_else(stale)?;
                     match r {
                         Ok(()) => {
@@ -8864,6 +8870,7 @@ impl Engine {
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
+        look("way", format!("{} front to {:?}", show(crew), (point.x / 1000, point.z / 1000)));
         match self.way_there(
             tree,
             &b.runner.controller,
@@ -9077,4 +9084,18 @@ mod stand_back_tests {
     fn step_to() -> (Vec3, Quat) {
         (at(3000, 0), Quat::IDENTITY)
     }
+}
+
+/// TRIAL: what the engine sees, said once per change.
+pub(super) fn look(key: &str, s: String) {
+    use std::io::Write;
+    static LAST: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+    let mut last = LAST.lock().unwrap();
+    if last.get(key) == Some(&s) {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/look.log") {
+        let _ = writeln!(f, "{key}: {s}");
+    }
+    last.insert(key.to_owned(), s);
 }
