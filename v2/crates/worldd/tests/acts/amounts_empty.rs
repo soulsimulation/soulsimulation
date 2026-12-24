@@ -325,7 +325,9 @@ impl Round {
     /// The act that the last refusal names as the next one, as a Soul reads it.
     fn way(&self) -> String {
         let (_, next) = self.why.rsplit_once("; next: ").expect("a next act named");
-        next.to_owned()
+        // (or to wait, where a refill is on its way)
+        let act = next.split_once(", or ").map_or(next, |(act, _)| act);
+        act.to_owned()
     }
 
     /// `seconds` more, in which nobody acts.
@@ -687,7 +689,10 @@ fn posted_from_an_empty_board(kind: &'static str) {
             "post: yes".to_owned()
         ]
     );
-    assert_eq!(r.field(it(), 28), Some(Value::Uint(23)), "of 24 new ones");
+    // (the world's own refill, on its way since the board was empty, may have filled it again by now)
+    let sets: Vec<Value> = r.sets(it(), 28).into_iter().map(|(_, to)| to).collect();
+    let new = [Value::Uint(24), Value::Uint(23)];
+    assert!(sets.starts_with(&new), "of 24 new ones: {sets:?}");
     assert!(r.field(notice, 30).is_some(), "its words are on it");
     let now = replay(&r.initial, &r.store);
     assert_eq!(linked(&now, notice, "poster"), 1, "posted by the walker");
@@ -754,20 +759,20 @@ fn a_notice_taken_down_is_put_back_on_the_board() {
 #[test]
 fn a_board_is_full_again_an_hour_after_the_first_notice_taken() {
     for kind in ["eden:notice_board", "eden:pin_board"] {
-        println!("{kind}, two blank notices on it, an hour of thirty seconds");
-        let mut r = Round::new(vec![(it(), kind, it_at(), count(28, 2), None)]);
+        println!("{kind}, full, an hour of thirty seconds");
+        let mut r = Round::new(vec![(it(), kind, it_at(), count(28, 24), None)]);
         r.act(it(), "take_notice", &[], 10)
             .act(it(), "take_notice", &[], 10)
             .wait(30);
         assert_eq!(r.ends(), ["take_notice: yes", "take_notice: yes"]);
         let sets = r.sets(it(), 28);
         println!("  {sets:?}");
-        let [(first, one), (_, none), (full, all)] = &sets[..] else {
+        let [(first, one), (_, two), (full, all)] = &sets[..] else {
             panic!("two taken, then filled: {sets:?}")
         };
         assert_eq!(
-            [one, none, all],
-            [&Value::Uint(1), &Value::Uint(0), &Value::Uint(24)]
+            [one, two, all],
+            [&Value::Uint(23), &Value::Uint(22), &Value::Uint(24)]
         );
         // The second take leaves the first one's hour as it is.
         let after = full - first;
