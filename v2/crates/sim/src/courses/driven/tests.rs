@@ -200,6 +200,45 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
+/// What a search has seen of the ground says of every point what the ground itself says: in squares, on their edges and
+/// corners, and along a slanting one with a gap in it.
+#[test]
+fn what_a_search_has_seen_is_the_ground_itself() {
+    let walls = [solid(10 * M, -2 * M, 200_000, 18 * M)];
+    let slanting = Piece {
+        outline: Vec::new(),
+        vertices: [[0, 0], [9_013, 1_201], [7_007, 8_111], [1, 7_999], [4_003, 3_997]]
+            .map(|[x, z]| [x, 0, z])
+            .into(),
+        // Three round one corner; the fourth, over (0, 0) to (1, 7 999), is left out.
+        triangles: vec![[0, 1, 4], [1, 2, 4], [2, 3, 4]],
+        ground: crate::gaits::Ground::Dry,
+    };
+    let node = Id::new(Scope([1; 16]), 1).unwrap();
+    for (surface, least) in [
+        (yard(30, &walls).surface, 8 * M),
+        (Surface::new(node, vec![slanting]), -M),
+    ] {
+        let mut seen = Seen::default();
+        let mut held = 0;
+        // Steps of 31.25 mm meet every edge of the squares; 7 µm beside them, and just off.
+        for i in 0..=400 {
+            for j in 0..=400 {
+                for by in [-7, 0, 7] {
+                    let p = [i, j].map(|k: i64| least + k * 31_250 + by);
+                    let is = surface.holds(p);
+                    assert_eq!(seen.holds(&surface, p), is, "{p:?}");
+                    held += u32::from(is);
+                }
+            }
+        }
+        assert!(held > 1_000 && held < 3 * 401 * 401, "{held}");
+        let sure = seen.blocks.iter().flat_map(|b| b.iter());
+        let [all, none] = [1, 2].map(|k| sure.clone().filter(|v| **v == k).count());
+        assert!(all > 100 && none > 100, "it is sure of {all} and {none}");
+    }
+}
+
 /// A bank right across the yard, one up in three, and one in ten where it runs out at one side: a thing goes over it
 /// there and nowhere else, and over none that is as steep all along. Over a hill of one in ten it goes straight.
 #[test]
