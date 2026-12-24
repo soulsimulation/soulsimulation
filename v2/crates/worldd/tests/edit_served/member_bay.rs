@@ -69,7 +69,15 @@ fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
             (5, 6),
         ),
     ] {
-        run_build_as(tag, file, hash, size, Some(["wide"; 4]), false, Duration::ZERO);
+        run_build_as(
+            tag,
+            file,
+            hash,
+            size,
+            Some(["wide"; 4]),
+            false,
+            Duration::ZERO,
+        );
     }
 }
 

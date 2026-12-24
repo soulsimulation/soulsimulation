@@ -5787,6 +5787,7 @@ mod taken_tests {
             let (arrived, walked) = b.take_places_facing(
                 &[(a, body, id(108), ground, at, outward)],
                 &joins,
+                1,
                 |a, b, j| (a, b, j) == (crew, body, join),
             );
             assert_eq!(arrived.placed, [(a, body)]);
