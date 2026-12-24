@@ -10,7 +10,7 @@ fn i9242_who_comes_to_see_a_rack_bay_stands_clear_of_it() {
     seen_from_beside_it(
         "9242-bay",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
 }
 
@@ -19,7 +19,7 @@ fn i9242_who_comes_to_see_a_timber_shade_stands_clear_of_it() {
     seen_from_beside_it(
         "9242-shade",
         "carpentry/shade_site",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
     );
 }
 
