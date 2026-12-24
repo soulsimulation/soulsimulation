@@ -172,7 +172,7 @@ test('an edit whose answer is late is looked for in the world: made, it is not s
 });
 test('a refusal in the middle stops it and says how to take back what was sent', async () => {
   const c = client(small(), { refuse: (r) => (r.step === 'things-2' ? { code: 'edit.x', detail: 'no' } : null) }), said = await send(ext(), { call: c.call, importOf, library });
-  assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo']);
+  assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo']); assert.match(said.detail, /given up after 1 try, the \d+ edits before it stand/);
   assert.equal(said.edits, c.log.length);
 });
 test('back takes away what the extension brought and nothing else; somebody\'s things in it are listed first', async () => {
@@ -188,9 +188,10 @@ test('back takes away what the extension brought and nothing else; somebody\'s t
 });
 test('undo asks again while a Soul is in the way or the client still works on it, and says what stops it', async () => {
   const before = small(), full = client(small()); await send(ext(), { call: full.call, importOf, library });
-  const answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'edit.body-stale', steps: 3 }, { ok: true, steps: 2 }]; let now = full.world, asked = 0;
+  const answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'edit.body-stale', steps: 3 }, { ok: false, code: 'act.timed-out' }, { ok: true, steps: 2 }]; let now = full.world, asked = 0;
   const call = async (r) => { if (r.op !== 'undo') return client(now).call(r); assert.equal(r.build, 'big-town'); const a = answers[asked++]; if (a.ok) now = before; return a; };
-  const said = await undo(ext(), { call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 3]);
+  const said = await undo(ext(), { call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 4]);
   const stuck = await undo(ext(), { call: async (r) => (r.op === 'undo' ? { ok: false, code: 'edit.would-bury', detail: 'a Soul stands there', changed: { names: ['Birch'] } } : client(full.world).call(r)), waitMs: 0 });
-  assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]);
+  assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]); assert.match(stuck.detail, /0 edits are taken back and 5 things of big-town still stand/);
+  let unsure = 0; const lost = await undo(ext(), { call: async (r) => (r.op === 'undo' ? (unsure++, { ok: false, code: 'edit.unanswered' }) : client(full.world).call(r)), waitMs: 0 }); assert.deepEqual([lost.code, unsure], ['edit.unanswered', 1], 'one more might reach past the extension');
 });

@@ -285,8 +285,8 @@ const byOrigin = (world) => { const m = new Map(); for (const n of world.nodes) 
 /** The running world's nodes that this extension brought. */
 export const broughtBy = (ext, live) => { const o = byOrigin(live); return ext.nodes.flatMap((n) => o.get(textOf(n.fields[F.ORIGIN])) ?? []); };
 
-/** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most. */
-const BUILDINGS_MOST = 16;
+/** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most, and all within the time an edit may take. */
+const BUILDINGS_MOST = 6;
 /** The most other things (a fence, a pole, a lake) one edit stands on the ground: each changes the ground round it. */
 export const THINGS_MOST = 16;
 /**

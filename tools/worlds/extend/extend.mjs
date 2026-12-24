@@ -31,8 +31,8 @@ import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf,
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
 const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off', 'edit.body-stale', 'edit.checker-busy']);
-/** The answer was late: the edit may have been made, or still be. After `LATE_MS` it has been, or it never will. */
-const NO_ANSWER = new Set(['act.timed-out', 'daemon-not-answering']), LATE_MS = 20_000;
+/** The answer was late: after `LATE_MS` the edit has been made whole, or it never will be. */
+const NO_ANSWER = new Set(['act.timed-out', 'edit.unanswered', 'daemon-not-answering']), LATE_MS = 20_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The library's kinds: plain name -> entry, from this checkout. */
@@ -95,7 +95,8 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
       }
       // the copy it was planned on was behind by the edit before it; a change of an old thing only while that is as it was
       const behind = a.code === 'edit.stale' && (!ops.some((o) => o.op === 'set') || changesOf(ext, await exported(call)).changes.length === ops.length);
-      if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}`), { code: a.code, edits: k });
+      // an edit is made whole or not at all: what stands after giving up are the edits before it
+      if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}; given up after ${tries} ${tries > 1 ? 'tries' : 'try'}, the ${k} edits before it stand`), { code: a.code, edits: k });
       await sleep(WAIT_MS);
     }
   };
@@ -137,11 +138,12 @@ export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS }) {
   const live = await exported(call); let edits = 0, a;
   for (let tries = 1; ; tries++) {
     a = await call({ op: 'undo', build: ext.name }); edits += a.steps ?? 0; if (a.steps) { tries = 1; await after(edits, null, a, tries); }
-    // the client goes on with it after its answer is late; asked meanwhile, it says stale
-    if (a.ok || a.code === 'undo.not-the-build' || !(SOUL_THERE.has(a.code) || ['edit.stale', 'daemon-not-answering'].includes(a.code)) || tries === TRIES) break;
+    // the client goes on with it after its answer is late; asked meanwhile, it says stale. `act.timed-out`: the world gave that step up and took nothing of it back.
+    // `edit.unanswered` is not asked again: the step may have been taken back uncounted, and one more would reach past the extension
+    if (a.ok || a.code === 'undo.not-the-build' || !(SOUL_THERE.has(a.code) || ['edit.stale', 'act.timed-out', 'daemon-not-answering'].includes(a.code)) || tries === TRIES) break;
     await sleep(waitMs);
   }
-  if (!a.ok && !(a.code === 'undo.not-the-build' && edits)) return { ok: false, code: a.code, detail: a.detail, edits, ...(a.changed?.names ? { souls: a.changed.names } : {}) };
+  if (!a.ok && !(a.code === 'undo.not-the-build' && edits)) return { ok: false, code: a.code, detail: `${a.detail ?? a.code}; given up, ${edits} edits are taken back and ${broughtBy(ext, await exported(call)).length} things of ${ext.name} still stand: undo again, or back`, edits, ...(a.changed?.names ? { souls: a.changed.names } : {}) };
   const now = await exported(call), left = broughtBy(ext, now).length;
   return left ? { ok: false, code: 'extend.left', detail: `${left} things of ${ext.name} are still there: back takes them away`, edits } : { ok: true, edits, was: live.nodes.length, is: now.nodes.length };
 }
