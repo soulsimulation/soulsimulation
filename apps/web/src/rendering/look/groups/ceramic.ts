@@ -16,17 +16,18 @@ import { namesBody } from './surface.ts';
 export const ceramic = {
   /** What is glazed ceramic: patterns as in `subjects`. None: nothing is drawn, read or worked out. */
   of: [] as readonly string[],
-  /** The clear glaze: how much of it (0 to 1), and how blurred its highlight is. */
-  coat: 1,
-  coatRough: 0.14,
+  /** The clear glaze: how much of it (0 to 1), and how blurred its highlight is. Smoother and stronger than this, a body in the shade
+   *  shows what it mirrors instead of its paint, and the weakest light draws a hard line on every edge: polished metal, not fired clay. */
+  coat: 0.6,
+  coatRough: 0.3,
   /** What the glaze mirrors of the sky, the ground and the inside, 1 as bright as the page draws them; 0: no more than the
    *  body's own light from the sky and the ground. By night it is 1 at most. Above 1 as for the round glass (#9596): the page
    *  draws what stands in the sun far less bright against the shade than it is. */
-  mirror: 1.3,
+  mirror: 1,
   /** How much of it at the rim, where the surface is looked at along itself; 1 is physical. */
-  mirrorRim: 1,
+  mirrorRim: 0.5,
   /** The least blur of what it mirrors (a roughness): unevenness too fine or too slow to be seen as such. */
-  mirrorBlur: 0.3,
+  mirrorBlur: 0.55,
   /** Strength of the slow waves alone, times `relief`. */
   waves: 0.6,
   /** How much of the large tones, green in hollows and rust on rims, a shape gets that brings vertex colours: they are in those. The fine marks,

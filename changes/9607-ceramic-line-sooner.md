@@ -1,4 +1,4 @@
 ---
 type: internal
 ---
-New look, still off: the thicker glaze beside the panes is worked out in a worker and has no bites where the seal dips under the clay, glaze lies a little unevenly, and the seal has the clay's tone.
+New look, still off: glazed ceramic keeps its paint in the shade and shines softly, its crackle carries across a room in patches, and what holds the panes is a dull bronze bar instead of a black line.
