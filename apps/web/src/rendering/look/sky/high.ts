@@ -46,9 +46,10 @@ float airBand( vec3 q, vec3 c, vec3 along, vec3 across, vec2 size, float dense, 
   float x = dot( q, along ) / to, u = x / size.x, t = dot( q, across ) / to + size.y * 0.30 * sin( x * 2.3 + k * 2.0 ); t *= 1.0 + 0.45 * u; float y = t / size.y;
   if ( abs( u ) > 1.25 || y < - 1.65 || y > 2.95 ) return 1.0;
   float soft = textureLod( uNoise, vec2( x * 0.45 + k * 0.31, t * 2.2 + k * 0.17 ), 1.5 ).g, row = t + x * 0.03;
-  float thin = textureLod( uNoise, vec2( x * 0.5 + k * 0.57, row * 9.0 + k * 0.41 ), 1.0 ).r, fine = textureLod( uNoise, vec2( x * 0.8 + k * 0.23, row * 26.0 ), 1.4 ).g;
+  float thin = textureLod( uNoise, vec2( x * 0.5 + k * 0.57, row * 9.0 + k * 0.41 ), 1.0 ).r, fine = textureLod( uNoise, vec2( x * 1.7 + k * 0.23, row * 32.0 ), 1.1 ).g;
   y += 1.1 * ( soft - 0.5 ); float there = pow( 1.0 - smoothstep( 0.05, 1.0, abs( u ) + 0.5 * ( thin - 0.5 ) ), 1.3 ) * smoothstep( - 1.1, - 0.1, y ) * pow( 1.0 - smoothstep( - 0.3, 2.4, y ), 1.5 );
-  return 1.0 - dense * there * ( 0.3 + 0.7 * smoothstep( 0.3, 0.7, soft ) ) * ( 0.35 + 0.65 * smoothstep( 0.28, 0.72, 0.6 * thin + 0.4 * fine ) );
+  float ice = dense * there * ( 0.3 + 0.7 * smoothstep( 0.3, 0.7, soft ) ) * ( 0.22 + 0.78 * smoothstep( 0.30, 0.70, 0.48 * thin + 0.52 * fine ) );
+  return 1.0 - ice * ( 1.0 - 0.45 * ice ); // its core stays thin enough to show the threads
 }
 vec3 airHigh( vec3 col, vec3 d, float off ) {
   if ( uAirHigh.y > 0.0 && d.y > 0.05 ) {
