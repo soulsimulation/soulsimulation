@@ -878,6 +878,22 @@ impl Lines {
             .collect()
     }
 
+    /// Until when at most `thing` keeps whoever stands at `q` from going on: as long as it stands for whoever is in its
+    /// way, else until the last of it is farther than `room` from there, its stand at a stop with it.
+    pub(crate) fn gone_by(&self, thing: Id, at: Micros, q: Xz, room: i64) -> Option<Micros> {
+        let u = self.kept.get(&thing)?.under.as_ref()?;
+        if let (Some(_), Some(stood)) = (u.held, u.stood()) {
+            return Some(stood + STANDS);
+        }
+        let phase = u.going.span(at)[0];
+        let ways = u.over([phase, phase + STANDS + STANDS]);
+        let near = ways.iter().flat_map(|(begins, way)| {
+            let near = way.poses().filter(|(_, p)| u.going.make.off(*p, q) <= room);
+            near.map(move |(t, _)| begins + t)
+        });
+        Some(near.max().map_or(at, |t| at + t - phase))
+    }
+
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,
     /// or could come to what stands on its way. `standing`: every body that stands on the ground, and the room about it.
     /// With nobody and nothing on its way a line goes by its course alone, and is found where that has it.
