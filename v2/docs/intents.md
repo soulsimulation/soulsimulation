@@ -152,7 +152,9 @@ prove interrupted pending operations or crash replay.
    out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
    while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
    grip (the other carrier's answer has the words alone), and a join of an activity on an assembly from too far off
-   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3), and an act
+   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3), and a join
+   of a full one (`activity-full`) whose asker stands where the crews of an unfinished assembly work (#9242: ground
+   beside it, clear of that), and an act
    that says to walk to its thing because what it seeks is told only within reach (#9480: ground in reach of that
    thing, with 3; its words stay `walk to it, then ask again` and name no point). That one is left out where no way on
    foot leads near the thing, where somebody stands at the place, and for a thing under way or in a hand.
@@ -226,7 +228,11 @@ it and the free places (`free: mars:back, mars:side (4)`), one at a full activit
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
 refused `together.too-far`; an activity on an assembly (a build on its plan) is joined from as near to the assembly as
 well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
-opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9); one
+opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9). While
+one of its places is open, a walk to that assembly ends beside it too (#9242): 1.2 m and the body's own room clear of its
+places and of the loose parts they take, on the side the body comes from where there is such ground. One in the crew of a
+build on it or of a carry, or with a part for it in hand, walks to it as to any other thing, and so does anybody once
+every place is filled; a walk to a point ends at that point. One
 resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
 

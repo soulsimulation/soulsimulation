@@ -12,6 +12,7 @@ import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standin
 import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
 import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
+import type { GroundMsg } from './source/far-ground.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { keepPlaces, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
@@ -78,7 +79,7 @@ type Pointer = { newest: number | null; newestTo: number | null; period: number;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number; looks: number; lateTurns: number } };
 type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
 export const CABIN = 'ride-cabin';
@@ -281,11 +282,20 @@ export class V2Bridge {
   /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
   hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
 
+  /** #10197: a large world's ground as it comes (source/far-ground.ts): its sheets, the squares asked for with `wantGround`,
+   *  and what is late. What came before the page listens is kept for it, in order. */
+  ground(on: (m: GroundMsg) => void): void { this.onGround = on; for (const m of this.groundCame.splice(0)) on(m); }
+  private onGround: ((m: GroundMsg) => void) | null = null;
+  private readonly groundCame: GroundMsg[] = [];
+  /** The squares whose full ground is wanted now: the whole list, nearest first, each time it changes. */
+  wantGround(squares: readonly (readonly [number, number])[]): void { this.worker?.postMessage({ want: squares }); }
+
   /** #4535: reload the page for a stream format its bundle cannot read (stream-format.ts); a test replaces it. */
   reloadFor: (format: number) => boolean = (format) => reloadForFormat(format);
 
   receive(m: Msg): void {
     if (m.t === 'error') { this.view.error = m.message; return; }
+    if (m.t === 'ground') { if (this.onGround) this.onGround(m.g); else this.groundCame.push(m.g); return; }
     if (m.t === 'out-of-step') { this.view.outOfStep = m.waits ? 'waits' : 'anew'; return; }
     if (m.t === 'catching') { this.view.catching = { behind: m.behind, said: (this.view.catching?.said ?? 0) + 1 }; return; }
     // #4535: the worker posts this at each try at a baseline it cannot read; a reload refused (one a minute ago for the
@@ -847,8 +857,9 @@ export class V2Bridge {
       // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
       if (seat) { seat.in = this.pageKey(thing); seat.of = thing.kind; }
       if (seat) p[1] -= seat.height;
-      // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it)
-      if (seat && !seat.lie && !seat.ride) {
+      // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it). So
+      // does somebody lying (#10253): the feet that way and the head the other, whichever way it walked up
+      if (seat && !seat.ride) {
         const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
       }

@@ -282,6 +282,25 @@ test('Eden daylight: a world at 15:25 in New York in late November draws dayligh
   } finally { setEquatorSun(false); }
 });
 
+test('#10225: the past has the world\'s zone and the weather of its moment, read from the records the history holds', async () => {
+  const { nodeRec } = await import('./history-nodes.ts'), { CarriedParts, bundledEntries } = await import('./take-parts.ts');
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/x/' };
+  const EST = -5 * 3_600_000_000, origin = Date.UTC(2026, 10, 25, 20, 25) * 1000 - T0, rains = T0 + 5_000_000;
+  // the world's own node as `historyTimeline` gives it: whole numbers may come as bigints
+  const world = (weather: string, rain: number) => ({ ...nodeRec(new Map<number, unknown>([[1, [new Uint8Array(16).fill(1), 0]], [2, 'souls:place@1'],
+    [6, new Map<number, unknown>([[60, 86_400], [61, BigInt(origin)], [62, [[0, EST]]], [75, `souls:${weather}`], [76, 90], [77, rain], [78, 20], [79, BigInt(T0 + BUNDLE)]])]])), id: 'w.0' });
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [world('cloudy', 0), body(0)], samples: [], timeline: { from: T0, transitions: [{ at: rains, nodes: [world('rain', 80)], removed: [], samples: [] }] } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({})));
+  const from = T0 / TICK_US, got = await h.chunks(from, from + 10 * TICKS, 10);
+  assert.match((got[0].take as { finalState: { env: { datetime: string } } }).finalState.env.datetime, /^2026-11-25T15:25/, 'lit at New York\'s hour, not at UTC\'s');
+  assert.deepEqual([h.weather(T0 + 1_000_000)?.kind, h.weather(rains - 1)?.rain, h.weather(rains)?.kind, h.weather(T0 + 9_000_000)?.rain], ['cloudy', 0, 'rain', 0.8]);
+  assert.equal(h.weather(T0 - 60_000_000), null, 'a moment of no window that is held');
+  h.stop();
+});
+
 test('#3358: a read ahead asks the worker for the window\'s first bundle, from the world\'s first moment on, and waits for no answer', async () => {
   const { encode } = await import('cborg');
   const DAY = 86_400_000_000, day = 20781, first = day * DAY + 50_000_000_000;

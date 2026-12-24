@@ -3130,7 +3130,21 @@ impl WorkSite {
         town: &sim::walk::town::Town,
         activity: Id,
     ) -> Option<WorkSite> {
-        let id = tree.node(tree.handle(activity)?)?.parent()?;
+        WorkSite::at(
+            tree,
+            asm,
+            town,
+            tree.node(tree.handle(activity)?)?.parent()?,
+        )
+    }
+
+    /// Assembly `id`'s own (#9242).
+    fn at(
+        tree: &Tree,
+        asm: Option<&crate::assembly::Assembly>,
+        town: &sim::walk::town::Town,
+        id: Id,
+    ) -> Option<WorkSite> {
         let h = tree.handle(id)?;
         let n = tree.node(h)?;
         asm.filter(|a| a.is_assembly(n.kind().as_str()))?;
@@ -3169,7 +3183,8 @@ impl WorkSite {
 
     /// Where `body`, at `from`, may stand to join within `most` µm of a place: round the place nearest it, on the side
     /// it comes from first, half of `most` off, then nearer and farther; where a walk of its own may end
-    /// ([`sim::walk::town::Town::walk_spot`]) and nobody stands now. None when no such place is found.
+    /// ([`sim::walk::town::Town::walk_spot`]) and nobody stands now; clear of `ways` where there is such a place. None
+    /// when no place is found.
     fn stand(
         &self,
         town: &sim::walk::town::Town,
@@ -3177,78 +3192,179 @@ impl WorkSite {
         body: Id,
         from: Option<(Id, [i64; 2])>,
         most: i64,
+        ways: &[steps::Way],
     ) -> Option<Stand> {
         /// The eighths of `most` tried, in order: at least a quarter of it is left for a walk that ends short.
         const EIGHTHS: [i64; 6] = [4, 3, 5, 2, 6, 1];
-        /// Sixteen ways round, the nearest to straight first: (cos, sin) in thousandths.
-        const WAYS: [(i64, i64); 16] = [
-            (1000, 0),
-            (924, 383),
-            (924, -383),
-            (707, 707),
-            (707, -707),
-            (383, 924),
-            (383, -924),
-            (0, 1000),
-            (0, -1000),
-            (-383, 924),
-            (-383, -924),
-            (-707, 707),
-            (-707, -707),
-            (-924, 383),
-            (-924, -383),
-            (-1000, 0),
-        ];
         let here = from.filter(|f| f.0 == self.floor).map(|f| f.1);
         let (gap, near) = match here {
             Some(p) => self.nearest(p)?,
             None => (0, *self.places.first()?),
         };
-        // The unit way from that place to the body, in millionths; along the floor's x when there is none.
+        let look = |ways: &[steps::Way]| {
+            let look = Look::new(
+                self,
+                town,
+                c,
+                body,
+                here,
+                ([near.x, near.z], gap),
+                ways,
+                &[],
+            )?;
+            EIGHTHS.iter().find_map(|k| look.at(most / 8 * k, &ROUND))
+        };
+        // #9242: clear of the work first, for whoever joins last or stays apart waits there; else as near as it must be.
+        let at = look(ways).or_else(|| look(&[]))?;
+        Some(Stand {
+            on: self.floor,
+            at: [at.x, at.y, at.z],
+            again: true,
+            carried: false,
+        })
+    }
+
+    /// What one who doesn't work on it stands clear of (#9242): its places, filled or open, and the loose parts they take
+    /// ([`steps::loose_ways`]).
+    fn ways(&self, of: (&Rules, &BTreeMap<String, Load>), tree: &Tree) -> Option<Vec<steps::Way>> {
+        let mut ways = (self.places.iter())
+            .map(|p| ([*p, *p], steps::STEP_CLEAR_WORK))
+            .collect();
+        steps::loose_ways(of, tree, self.id, self.floor, None, &mut ways)?;
+        Some(ways)
+    }
+
+    /// Where `body` may stand beside it, clear of `ways` and of the points `taken` (#9242): out from the middle of its
+    /// places, the nearest such point on the side the body comes from, else the nearest on any other, where a walk of
+    /// its own may end and nobody stands now. None within [`steps::STEP_CLEAR_MOST`] of that middle.
+    fn aside(
+        &self,
+        town: &sim::walk::town::Town,
+        c: &Controller,
+        body: Id,
+        ways: &[steps::Way],
+        taken: &[(Id, [i64; 2])],
+    ) -> Option<Vec3> {
+        let n = i64::try_from(self.places.len()).ok().filter(|n| *n > 0)?;
+        let mean = |of: fn(&Vec3) -> i64| self.places.iter().map(|p| of(p) / n).sum::<i64>();
+        let middle = [mean(|p| p.x), mean(|p| p.z)];
+        let here = Some(sim::index::place_of(c.body(body)?)).filter(|(on, _)| *on == self.floor);
+        let here = here.map(|(_, p)| p);
+        let gap = here.map_or(0, |p| plan_gap(middle, p));
+        let look = Look::new(self, town, c, body, here, (middle, gap), ways, taken)?;
+        let (ahead, round) = ROUND.split_at(5);
+        [ahead, round].into_iter().find_map(|side| {
+            (0..=steps::STEP_CLEAR_MOST / steps::STEP_CLEAR_PITCH)
+                .find_map(|k| look.at(k * steps::STEP_CLEAR_PITCH, side))
+        })
+    }
+}
+
+/// Sixteen ways round, the nearest to straight first: (cos, sin) in thousandths.
+const ROUND: [(i64, i64); 16] = [
+    (1000, 0),
+    (924, 383),
+    (924, -383),
+    (707, 707),
+    (707, -707),
+    (383, 924),
+    (383, -924),
+    (0, 1000),
+    (0, -1000),
+    (-383, 924),
+    (-383, -924),
+    (-707, 707),
+    (-707, -707),
+    (-924, 383),
+    (-924, -383),
+    (-1000, 0),
+];
+
+/// A look round a point of an assembly's floor for ground `body` may be sent to stand on ([`WorkSite`]).
+struct Look<'a> {
+    town: &'a sim::walk::town::Town,
+    body: &'a sim::mover::Body,
+    floor: Id,
+    from: [i64; 2],
+    /// The unit way from there to the body, in millionths; along the floor's x when there is none.
+    way: (i64, i64),
+    /// The height to look for ground at: the body's own on its floor, else the lowest place's.
+    level: i64,
+    /// What it is to stand clear of, and how much farther from it than that says: its own room.
+    ways: &'a [steps::Way],
+    more: i64,
+    /// Where others stand on that floor, or are sent to.
+    taken: Vec<[i64; 2]>,
+}
+
+impl<'a> Look<'a> {
+    /// Round `from`, which is `gap` from where the body stands, at `here` on that floor.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        site: &WorkSite,
+        town: &'a sim::walk::town::Town,
+        c: &'a Controller,
+        id: Id,
+        here: Option<[i64; 2]>,
+        (from, gap): ([i64; 2], i128),
+        ways: &'a [steps::Way],
+        taken: &[(Id, [i64; 2])],
+    ) -> Option<Self> {
         let way = match here {
             Some(p) if gap > 0 => {
                 let unit = |to: i64, at: i64| {
                     i64::try_from((i128::from(to) - i128::from(at)) * 1_000_000 / gap).ok()
                 };
-                (unit(p[0], near.x)?, unit(p[1], near.z)?)
+                (unit(p[0], from[0])?, unit(p[1], from[1])?)
             }
             _ => (1_000_000, 0),
         };
-        let walker = c.body(body)?;
-        // The height to look for ground at: the body's own on its floor, else the lowest place's.
-        let level = match here.and_then(|_| feet(walker)) {
-            Some(f) if walker.pose.frame.node == self.floor => f.y,
-            _ => self.places.iter().map(|p| p.y).min()?,
+        let body = c.body(id)?;
+        let level = match here.and_then(|_| feet(body)) {
+            Some(f) if body.pose.frame.node == site.floor => f.y,
+            _ => site.places.iter().map(|p| p.y).min()?,
         };
-        let taken: Vec<[i64; 2]> = c
-            .bodies()
-            .filter(|b| b.id != body)
-            .map(sim::index::place_of)
-            .filter(|(on, _)| *on == self.floor)
-            .map(|(_, p)| p)
-            .collect();
-        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000);
-        EIGHTHS.iter().find_map(|k| {
-            let r = most / 8 * k;
-            WAYS.iter().find_map(|(cos, sin)| {
-                let (x, z) = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
-                let off =
-                    |u: i64| i64::try_from(i128::from(u) * i128::from(r) / 1_000_000_000).ok();
-                let p = Vec3::new(
-                    near.x.checked_add(off(x)?)?,
-                    level,
-                    near.z.checked_add(off(z)?)?,
-                );
-                let clear = taken.iter().all(|t| plan_gap(*t, [p.x, p.z]) > room);
-                let at = town.walk_spot(walker, self.floor, p).filter(|_| clear)?;
-                Some(Stand {
-                    on: self.floor,
-                    at: [at.x, at.y, at.z],
-                    again: true,
-                    carried: false,
-                })
-            })
+        let others = (c.bodies().filter(|b| b.id != id)).map(sim::index::place_of);
+        let others = others.chain(taken.iter().copied());
+        Some(Look {
+            town,
+            body,
+            floor: site.floor,
+            from,
+            way,
+            level,
+            ways,
+            more: class_radius(c, id) * 1000 + steps::STEP_CLEAR_MORE,
+            taken: (others.filter(|(on, _)| *on == site.floor))
+                .map(|(_, p)| p)
+                .collect(),
         })
+    }
+
+    /// The first point `r` from there, one of `round` after the other, that is clear and where a walk of the body's own
+    /// may end ([`sim::walk::town::Town::walk_spot`]).
+    fn at(&self, r: i64, round: &[(i64, i64)]) -> Option<Vec3> {
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000);
+        let way = self.way;
+        round.iter().find_map(|(cos, sin)| {
+            let (x, z) = (way.0 * cos - way.1 * sin, way.0 * sin + way.1 * cos);
+            let off = |u: i64| i64::try_from(i128::from(u) * i128::from(r) / 1_000_000_000).ok();
+            let p = Vec3::new(
+                self.from[0].checked_add(off(x)?)?,
+                self.level,
+                self.from[1].checked_add(off(z)?)?,
+            );
+            let clear =
+                self.clear(p) && (self.taken.iter()).all(|t| plan_gap(*t, [p.x, p.z]) > room);
+            clear
+                .then(|| self.town.walk_spot(self.body, self.floor, p))
+                .flatten()
+        })
+    }
+
+    /// Whether `p` is clear of all it is to stand clear of.
+    fn clear(&self, p: Vec3) -> bool {
+        (self.ways.iter()).all(|(w, by)| steps::off_way(p, *w) >= by + self.more)
     }
 }
 
@@ -4986,7 +5102,10 @@ impl Engine {
                             show(opener),
                         );
                         let bare = "walk nearer to it, then join again";
-                        let Some(stand) = site.stand(town, c, a.body, from, most) else {
+                        let ways = site
+                            .ways((&self.rules, &self.loads), &tree)
+                            .unwrap_or_default();
+                        let Some(stand) = site.stand(town, c, a.body, from, most, &ways) else {
                             return Err(refusal("together.too-far", format!("{words}{bare}")));
                         };
                         let t = Told::at(
@@ -5001,7 +5120,7 @@ impl Engine {
                         return Err(t.refusal);
                     }
                 }
-                e.join(
+                let joined = e.join(
                     &mut tree,
                     &mut self.mint,
                     c,
@@ -5010,7 +5129,32 @@ impl Engine {
                     activity,
                     &role,
                     revision,
-                )?;
+                );
+                // #9242: one a full build has no place for is told where to stand clear of it, when it stands where its
+                // crews work.
+                if let Err(r) = &joined
+                    && r.name == "activity-full"
+                    && let Some((site, on, at)) =
+                        self.out_of_work(&tree, (&*c, town), a.body, activity)
+                {
+                    let stand = Stand {
+                        on,
+                        at: [at.x, at.y, at.z],
+                        again: false,
+                        carried: false,
+                    };
+                    let t = Told::at(
+                        "activity-full",
+                        &format!("{}; its crews work where you stand; next: ", r.detail),
+                        (stand, on == town.ground),
+                        ", clear of it",
+                        "stand clear of it",
+                        Some(site),
+                    );
+                    self.told = t.place;
+                    return Err(t.refusal);
+                }
+                joined?;
             }
             Verb::Accept => {
                 let offer = target("accept-needs-an-offer")?;
@@ -7413,22 +7557,25 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
-        let (mut carry, refused) =
-            match self.place_beside(c, tree, carry, here, why, by, (fixed, straight)) {
-                Beside::Goes(carry) => {
-                    if let Some(d) = carry.aside {
-                        let to = (None, Some(d));
-                        self.say_waiting(tree, (activity, load), (rule, why), to, in_way, by);
-                    }
-                    return Some(carry);
+        let still: &Tree = tree;
+        let beside = Fixed::at_one_time(still, || {
+            self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+        });
+        let (mut carry, refused) = match beside {
+            Beside::Goes(carry) => {
+                if let Some(d) = carry.aside {
+                    let to = (None, Some(d));
+                    self.say_waiting(tree, (activity, load), (rule, why), to, in_way, by);
                 }
-                Beside::Judging(carry) => {
-                    self.carries.insert(activity, carry);
-                    self.kept.insert(activity, (why, here));
-                    return None;
-                }
-                Beside::Nowhere(carry, refused) => (carry, refused),
-            };
+                return Some(carry);
+            }
+            Beside::Judging(carry) => {
+                self.carries.insert(activity, carry);
+                self.kept.insert(activity, (why, here));
+                return None;
+            }
+            Beside::Nowhere(carry, refused) => (carry, refused),
+        };
         let between = self.between.get(&activity).copied();
         // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
         // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
