@@ -48,7 +48,7 @@ struct Row {
 /// there (kind, x and z), then `joins` Souls who join its build once each.
 fn row(
     tag: &str,
-    (filled, joins): (usize, usize),
+    (filled, joins): (usize, u64),
     beams: &[(i64, i64)],
     more: &[(&str, i64, i64)],
 ) -> Row {
