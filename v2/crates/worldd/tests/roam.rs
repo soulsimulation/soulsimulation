@@ -1886,6 +1886,44 @@ fn what_is_placed_sets_out_within_seconds() {
     assert!(late.iter().all(|ms| *ms <= 5_000), "{late:?}");
 }
 
+/// A start between a thing's new walk and its first step changes nothing: it sets out when it would have.
+#[test]
+fn a_start_before_its_first_step_does_not_hold_it() {
+    for n in 0..6 {
+        let runs = [false, true].map(|starts| {
+            let mut w = W::new(n + 1, 0);
+            let id = *w.things.keys().last().expect("one");
+            let goes = |m: Moved| m.roam.walk().places.len() > 1;
+            for _ in 0..60 * M / TICK {
+                w.tick(&[]);
+                if w.walk(id).is_some_and(goes) {
+                    break;
+                }
+            }
+            assert_eq!(flat(w.at(id)), flat(w.home(id)), "case {n}: not yet");
+            let says = [F_ROAM, F_ROAM_NOW].map(|f| w.field(id, f));
+            if starts {
+                w.roaming = Roaming::default();
+            }
+            let went: Vec<Vec3> = (0..10 * M / TICK)
+                .map(|_| {
+                    w.tick(&[]);
+                    w.at(id)
+                })
+                .collect();
+            let as_said = says == [F_ROAM, F_ROAM_NOW].map(|f| w.field(id, f));
+            (went, as_said)
+        });
+        let [(alone, _), (started, as_said)] = runs;
+        assert!(as_said, "case {n}: the start wrote another walk");
+        assert_eq!(alone, started, "case {n}");
+        assert!(
+            started.iter().any(|p| p != &started[0]),
+            "case {n}: it goes"
+        );
+    }
+}
+
 /// Placed in a pen too small to walk in it stands; the pen taken away, it goes.
 #[test]
 fn one_let_out_of_a_pen_sets_out_within_seconds() {
