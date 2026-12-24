@@ -1631,6 +1631,19 @@ pub(crate) fn met_at_rest(
     met_among(&at_rest(tree, ground), meets)
 }
 
+/// As [`met_at_rest`], every such thing, by id (#6503).
+pub(crate) fn all_met_at_rest(
+    tree: &Tree,
+    ground: Id,
+    meets: &dyn Fn(&Fixed) -> bool,
+) -> Vec<(Id, bool)> {
+    let things = at_rest(tree, ground);
+    let met = things.iter().filter(|t| meets(&t.boxes));
+    let mut met: Vec<_> = met.map(|t| (t.id, t.loose)).collect();
+    met.sort_unstable();
+    met
+}
+
 /// A thing at rest on a ground: its boxes, and whether it can be carried away.
 struct AtRest {
     id: Id,
