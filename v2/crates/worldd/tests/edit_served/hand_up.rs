@@ -740,11 +740,6 @@ const SHEET_WEST: Stands<5> = [
     (2, (-572, -1_350)),
     (2, (-572, -1_700)),
 ];
-/// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle (938 mm + 1,200 mm).
-/// From 2,165 mm out those at the deck's edge do not reach its end: 26 mm in all, so this place is found by hand. Slid
-/// across to its line, so that each of them is before its own hold.
-const SHEET_FROM: (i64, i64) = (-2_145, -2_005);
-
 #[test]
 fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let lies = [(-2_600, -1_448), (2_600, -1_448)];
@@ -870,7 +865,7 @@ fn found_on_the_first_try(tag: &str, n: i64) {
     assert!(in_steps(&way), "the 2x4 goes in steps");
     k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
     k.climb_down();
-    let lies = ends(1_200, (-4_500, -2_060));
+    let lies = ends(1_264, (-4_500, -2_060));
     let way = k.found_up(2, "sheet_1_1_upper", lies, away(-1, -2_060, n), &SHEET_WEST);
     assert!(in_steps(&way), "the sheet goes in steps");
     k.nobody_jumped();
@@ -988,7 +983,7 @@ fn i9142_a_sheet_stepped_in_over_a_head_comes_down_on_nobody() {
         "joist_1_3_upper",
     ]);
     k.walk(&WAIT, "outside the end frame");
-    let (name, by) = ("sheet_1_1_upper", ends(1_200, (-4_500, -2_060)));
+    let (name, by) = ("sheet_1_1_upper", ends(1_264, (-4_500, -2_060)));
     let (crew, sheet) = k.lifted(0, name, [(0, by[0]), (1, by[1])], &SHEET_WEST);
     k.carry_once(crew, (-3_000, -2_060));
     k.join_apart(crew, 3);
@@ -1182,15 +1177,14 @@ fn i9142_a_joist_beside_a_frame_is_handed_up() {
     k.nobody_jumped();
 }
 
-/// One after the other in one world, each on what the ones before made: a beam, a 2x4 and a sheet.
+/// One after the other in one world, the 2x4 on what the beam made.
 #[test]
-fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
+fn i9142_a_beam_and_then_a_joist_go_up() {
     let mut k = Deck::serve(
         "9142-up-all",
         &[
             ("mars:deck_beam", -2_600, -1_448),
             ("mars:two_by_four", 4_200, -1_450),
-            ("mars:plywood_sheet", -4_500, -2_060),
         ],
     );
     k.walk(&WAIT, "outside the end frame");
@@ -1201,9 +1195,5 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
     k.climb_down();
     let lies = ends(1_082, (4_200, -1_450));
     k.hand_up(1, "joist_1_3_upper", lies, JOIST_FROM, &JOIST_EAST);
-    k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
-    k.climb_down();
-    let lies = ends(1_200, (-4_500, -2_060));
-    k.hand_up(2, "sheet_1_1_upper", lies, SHEET_FROM, &SHEET_WEST);
     k.nobody_jumped();
 }

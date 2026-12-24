@@ -198,47 +198,53 @@ pub(super) fn judged_from<T>(
 /// they stand. [`where_to_stand`] is its next step.
 pub const UNHELD_FROM: &str = "it is held the whole way from no place beside it";
 
-/// A place beside a slot that is clear to put the part in from, whoever holds it on the way: the crew comes as near the
-/// slot there as it can stand, on the side it is on, else on the nearest side round from that. None where every side is
-/// blocked. It sweeps each side once from as far out as a feed goes, then one side's places inward.
+/// A place beside a slot that is clear to put the part in from, whoever holds it on the way: straight or cornerwise off
+/// the slot as it is turned (a skew sends a part through what stands beside its slot), on the side nearest the crew that
+/// is not blocked, and as near the slot as the crew can stand there. None where every side is blocked. It sweeps each
+/// side once, from as far out as a feed goes, then one side's places inward.
 pub(super) fn clear_place<T>(
     t: &T,
     carriers: &[Carrier],
     (from, to): (Pose, Pose),
     feed: &Feed<T>,
 ) -> Option<Vec3> {
-    // The eighths of a turn, the crew's own side first.
-    const SIDES: [(i64, i64); 8] = [
-        (1, 0),
-        (1, 1),
-        (1, -1),
-        (0, 1),
-        (0, -1),
-        (-1, 1),
-        (-1, -1),
-        (-1, 0),
-    ];
-    let (x, z) = (from.0.x - to.0.x, from.0.z - to.0.z);
-    let spot = |(c, s): (i64, i64), d: i64| {
-        let (u, v) = (i128::from(c * x - s * z), i128::from(s * x + c * z));
-        let long = (u * u + v * v).isqrt();
-        let k = |a: i128| i64::try_from(a * i128::from(d) / long).ok();
-        (long > 0).then(|| Some(Vec3::new(to.0.x + k(u)?, from.0.y, to.0.z + k(v)?)))?
+    let axis = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let (ax, az) = (i128::from(axis.x), i128::from(axis.z));
+    let (x, z) = (
+        i128::from(from.0.x - to.0.x),
+        i128::from(from.0.z - to.0.z),
+    );
+    // Each side: how far out on its way the crew is, that way on the plan, and its length.
+    let mut sides: Vec<(i128, [i128; 2], i128)> = [-1, 0, 1]
+        .into_iter()
+        .flat_map(|c| [-1, 0, 1].map(|s| [c * ax - s * az, s * ax + c * az]))
+        .filter_map(|[u, v]| {
+            let long = (u * u + v * v).isqrt();
+            (long > 0).then(|| ((u * x + v * z) / long, [u, v], long))
+        })
+        .collect();
+    sides.sort_by_key(|side| std::cmp::Reverse(side.0));
+    let spot = |(_, [u, v], long): (i128, [i128; 2], i128), d: i64| {
+        let k = |a: i128| i64::try_from(a * i128::from(d) / long).unwrap_or(0);
+        Vec3::new(to.0.x + k(u), from.0.y, to.0.z + k(v))
     };
     let clear = |p: Vec3| legs_clear(t, p, to, feed);
-    let stands = |p: Vec3| {
-        carriers_at(carriers, from, (p, to.1))
-            .is_ok_and(|crew| (crew.iter()).all(|c| (feed.walk)(t, c.body, c.feet, c.feet)))
+    let good = |p: Vec3| {
+        let crew = carriers_at(carriers, from, (p, to.1));
+        let stands = |c: &Carrier| (feed.walk)(t, c.body, c.feet, c.feet);
+        crew.is_ok_and(|crew| crew.iter().all(stands)) && clear(p)
     };
-    SIDES.into_iter().find_map(|side| {
-        spot(side, feed.most).filter(|p| clear(*p))?;
-        (1..=feed.most / ABOUT_STEP)
-            .rev()
-            .filter_map(|n| spot(side, n * ABOUT_STEP))
-            .skip_while(|p| !stands(*p) || !clear(*p))
-            .take_while(|p| stands(*p) && clear(*p))
-            .last()
-    })
+    sides
+        .into_iter()
+        .filter(|side| clear(spot(*side, feed.most)))
+        .find_map(|side| {
+            let inward = (1..=feed.most / ABOUT_STEP).rev();
+            inward
+                .map(|n| spot(side, n * ABOUT_STEP))
+                .skip_while(|p| !good(*p))
+                .take_while(|p| good(*p))
+                .last()
+        })
 }
 
 /// What those apart from the crew are told to do where no place holds the part with them where they stand: as many as
