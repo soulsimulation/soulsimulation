@@ -2,19 +2,24 @@
 // Gives a world that already runs the land, roads, places and vehicles that a larger template has round the same middle,
 // through its creator's own client, as ordinary edits: nothing restarts, and what was there is not placed again.
 //
-//   node tools/worlds/extend/extend.mjs make --name <name> --from <export> --to <export> [--about <batch>] --out <file>
+//   node tools/worlds/extend/extend.mjs make --name <name> --from <export> --to <export> [--about <batch>] [--without <kind>/<kind>]... --out <file>
 //       what the larger template has that the smaller has not (extension.mjs says how), from the exports a creator wrote
-//       (`god export`) of a throwaway world of each: v2/tools/dev/run.sh --facts <file>
+//       (`god export`) of a throwaway world of each: v2/tools/dev/run.sh --facts <file>. `--without eden:cafe_terrace/
+//       eden:chair` leaves out the chairs that stand in a terrace: a template may hold things that stand in each other,
+//       and an edit may not place those (`edit.overlaps-thing`)
 //   node tools/worlds/extend/extend.mjs list <file> --home <the creator's home> --creator <c_...>
 //       what would be sent to that creator's world, and what stands in its way; sends nothing
 //   node tools/worlds/extend/extend.mjs send <file> --home <home> --creator <c_...> [--anyway]
 //       sends it, one edit after the other, all under the build's name `<name>`; then reads the world again and says
 //       whether what was there is the same. `--anyway`: also where something stands in the way
+//   node tools/worlds/extend/extend.mjs undo <file> --home <home> --creator <c_...>
+//       takes all of it back by the world's own undo, newest edit first, the land and its backdrop too: while the world
+//       has not restarted and its creator's client has made no edit since. A Soul on the new land has to leave it first
 //   node tools/worlds/extend/extend.mjs back <file> --home <home> --creator <c_...> [--send] [--anyway]
-//       takes the things away again. While the world has not restarted, `god undo --build <name>` takes back all of it,
-//       the land too; after a restart no undo reaches it, and this does: what it brought is known by its origins. The land
-//       stays, bare, with its backdrop: the world has no edit that takes tiles away. A thing that somebody put in a house
-//       of the extension goes with the house, so it is listed first and nothing is sent without --anyway
+//       takes the things away again after a restart, when no undo reaches them: what the extension brought is known by its
+//       origins. The land stays, bare, with its backdrop: the world has no edit that takes tiles away. A thing that
+//       somebody put in a house of the extension goes with the house, so it is listed first and nothing is sent
+//       without --anyway
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -45,8 +50,8 @@ export async function exported(call) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-/** The kinds the running world pins: plain name -> what each admits as children. */
-export async function pinnedBy(call) { const a = await call({ op: 'describe' }); if (!a.ok) throw Object.assign(new Error(a.detail ?? 'no describe'), { code: a.code }); return new Map(Object.entries(a.kinds).map(([k, v]) => [plain(k), v.admits])); }
+/** The kinds the running world pins, as its creator's client names them (two revisions of one with a piece of their hash) -> what each admits as children. */
+export async function pinnedBy(call) { const a = await call({ op: 'describe' }); if (!a.ok) throw Object.assign(new Error(a.detail ?? 'no describe'), { code: a.code }); return new Map(Object.entries(a.kinds).map(([k, v]) => [k, v.admits])); }
 
 /** What would be sent, before anything is: the kinds the world lacks, the land, the old things that change, how many new ones, what is in the way. */
 export function planOf(ext, live, pinned, library) {
@@ -55,7 +60,7 @@ export function planOf(ext, live, pinned, library) {
 }
 const list = (plan, ext) => ({
   extension: ext.name, kinds_of_its_own: plan.defines.map((d) => d.kind), land: { reaches_m: plan.land.box.map((v) => v * plan.land.tileM), was_m: plan.land.was.map((v) => v * plan.land.tileM), new_tiles: plan.land.rows.length, edits: plan.edits.length },
-  changes: plan.changes.map(({ id, kind, field }) => ({ id, kind, field })), ...(plan.kept.length ? { left_as_somebody_made_them: plan.kept } : {}),
+  changes: plan.changes.map(({ id, kind, field }) => ({ id, kind, field })), ...(Object.keys(ext.left_out ?? {}).length ? { left_out: ext.left_out } : {}), ...(plan.kept.length ? { left_as_somebody_made_them: plan.kept } : {}),
   brings: { things: ext.nodes.length, on_the_ground: Object.fromEntries(Object.entries(Object.groupBy(plan.tops, (n) => n.kind)).map(([k, v]) => [k, v.length])) },
   ...(plan.there.length ? { already_there: plan.there.length } : {}), in_the_way: plan.inTheWay,
 });
@@ -63,7 +68,7 @@ const list = (plan, ext) => ({
 /** Sends `ext` into the world behind `call` (one request of the creator's daemon). `importOf` is its client's; `after(k, ops, answer)` sees each edit. */
 export async function send(ext, { call, importOf, library = libraryKinds(), anyway = false, after = () => {} }) {
   const live = await exported(call), plan = planOf(ext, live, await pinnedBy(call), library), stop = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
-  if (plan.there.length) return stop('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo --build ${ext.name}, or back)`);
+  if (plan.there.length) return stop('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo, or back)`);
   if (plan.inTheWay.length && !anyway) return stop('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
   const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), changes: plan.changes, made: new Set() };
   let k = 0;
@@ -87,7 +92,7 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
       const { names, ops } = bound(some, ids), a = await one(ops, `things-${i + 1}`);
       for (const [own, n] of names) { const id = a.names?.[n]; if (!id) throw Object.assign(new Error(`the world gave no id for ${own}`), { code: 'extend.unplaced' }); ids.set(own, id); }
     }
-  } catch (e) { return stop(e.code ?? 'extend.failed', e.message, { edits: k, take_back: `undo --build ${ext.name}` }); }
+  } catch (e) { return stop(e.code ?? 'extend.failed', e.message, { edits: k, take_back: 'undo' }); }
   return { ok: true, extension: ext.name, edits: k, things: lists.made.size, ...await result(ext, live, plan, call) };
 }
 async function result(ext, live, plan, call) { const now = await exported(call), { differ, ...rest } = unchanged(live, now, plan.changes), a = arrived(ext, now, { lift: plan.land.lift, names: plan.names }); return { ...rest, changed_that_should_not: differ, new: a }; }
@@ -109,6 +114,20 @@ export function unchanged(before, after, changes = []) {
     if (what.length) differ.push({ id: n.id, kind: plain(n.kind), what: what.join(', ') }); else same++;
   }
   return { was_there: before.nodes.length, the_same: same, differ };
+}
+
+/** Undoes the extension's edits, newest first (the client's `undo --build`), asked again while a Soul is in the way. */
+export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS }) {
+  const live = await exported(call); let edits = 0, a;
+  for (let tries = 1; ; tries++) {
+    a = await call({ op: 'undo', build: ext.name }); edits += a.steps ?? 0; if (a.steps) { tries = 1; await after(edits, null, a, tries); }
+    // the client goes on with it after its answer is late; asked meanwhile, it says stale
+    if (a.ok || a.code === 'undo.not-the-build' || !(SOUL_THERE.has(a.code) || ['edit.stale', 'daemon-not-answering'].includes(a.code)) || tries === TRIES) break;
+    await sleep(waitMs);
+  }
+  if (!a.ok && !(a.code === 'undo.not-the-build' && edits)) return { ok: false, code: a.code, detail: a.detail, edits, ...(a.changed?.names ? { souls: a.changed.names } : {}) };
+  const now = await exported(call), left = broughtBy(ext, now).length;
+  return left ? { ok: false, code: 'extend.left', detail: `${left} things of ${ext.name} are still there: back takes them away`, edits } : { ok: true, edits, was: live.nodes.length, is: now.nodes.length };
 }
 
 /** Takes the things of `ext` out of the world again, once undo no longer reaches them. */
@@ -133,21 +152,22 @@ export async function back(ext, { call, send: sending = false, anyway = false, a
 if (isMain(import.meta.url)) {
   const [verb, ...rest] = process.argv.slice(2), read = (f) => JSON.parse(readFileSync(resolve(f), 'utf8'));
   const opt = (k) => { const i = rest.indexOf(k); return i < 0 ? undefined : rest.splice(i, 2)[1]; }, flag = (k) => { const i = rest.indexOf(k); return i >= 0 && !!rest.splice(i, 1); };
-  const usage = () => { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 22).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); };
+  const usage = () => { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').filter((l, i, all) => i && all.slice(1, i + 1).every((x) => x.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); };
   try {
     if (verb === 'make') {
+      const without = []; for (let w; (w = opt('--without'));) without.push(w);
       const [name, from, to, about, out] = ['--name', '--from', '--to', '--about', '--out'].map(opt);
       if (!name || !from || !to || !out) usage();
-      const ext = compile({ name, from: read(from), to: read(to), ...(about ? { about: read(about).ops } : {}), library: libraryKinds() });
+      const ext = compile({ name, from: read(from), to: read(to), ...(about ? { about: read(about).ops } : {}), library: libraryKinds(), without });
       writeFileSync(resolve(out), JSON.stringify(ext));
-      console.log(JSON.stringify({ ok: true, out, tiles: ext.tiles.length, things: ext.nodes.length, changes: ext.changed.map((c) => `${c.def} field ${c.field}`) }));
-    } else if (['list', 'send', 'back'].includes(verb)) {
+      console.log(JSON.stringify({ ok: true, out, tiles: ext.tiles.length, things: ext.nodes.length, changes: ext.changed.map((c) => `${c.def} field ${c.field}`), ...(without.length ? { left_out: ext.left_out } : {}) }));
+    } else if (['list', 'send', 'undo', 'back'].includes(verb)) {
       const home = opt('--home'), creator = opt('--creator'), from = opt('--client'), anyway = flag('--anyway'), sending = flag('--send'), file = rest[0];
       if (!file || !home || !creator || !existsSync(home)) usage();
       const src = from ? resolve(from) : (await (await import('../../lib/pinned-client.mjs')).pinnedClient()).src, part = (f) => import(pathToFileURL(join(src, f)).href);
       const { call: ask } = await part('daemon/client.mjs'), { importOf } = await part('creator/genesis.mjs'), ext = read(file);
-      const call = (req) => ask(resolve(home), creator, req, { ms: 600_000 }), after = (k, ops, a, tries) => console.error(`edit ${k}: ${ops ? `${ops.length} operations` : 'taken away'}${tries > 1 ? `, after ${tries} tries` : ''}`);
-      const said = verb === 'list' ? { ok: true, sent: false, ...list(planOf(ext, await exported(call), await pinnedBy(call), libraryKinds()), ext) } : verb === 'send' ? await send(ext, { call, importOf, anyway, after }) : await back(ext, { call, send: sending, anyway, after });
+      const call = (req) => ask(resolve(home), creator, req, { ms: 600_000 }), after = (k, ops, a, tries) => console.error(`edit ${k}: ${ops ? `${ops.length} operations` : 'taken back'}${tries > 1 ? `, after ${tries} tries` : ''}`);
+      const said = verb === 'list' ? { ok: true, sent: false, ...list(planOf(ext, await exported(call), await pinnedBy(call), libraryKinds()), ext) } : verb === 'send' ? await send(ext, { call, importOf, anyway, after }) : verb === 'undo' ? await undo(ext, { call, after }) : await back(ext, { call, send: sending, anyway, after });
       console.log(JSON.stringify(said, null, 1)); if (!said.ok) process.exitCode = 1;
     } else usage();
   } catch (e) { console.log(JSON.stringify({ ok: false, code: e.code ?? 'extend.failed', detail: String(e.message ?? e).slice(0, 600) })); process.exitCode = 1; }

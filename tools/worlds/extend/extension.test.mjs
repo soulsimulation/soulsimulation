@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf } from './extension.mjs';
-import { back, planOf, send, unchanged } from './extend.mjs';
+import { back, planOf, send, unchanged, undo } from './extend.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
 const hex = (s) => ({ hex: Buffer.from(s).toString('hex') });
@@ -31,7 +31,7 @@ const far = (params) => ({ kind: 'far_land', origin: 'e_aaaa0002', fields: { [F.
 const road = { kind: 'road', origin: 'e_aaaa0001', fields: { [F.DEF]: hex('core-road@1'), [F.LINE]: [[-200_000, 10_000], [-60_000, 10_000]], [F.LINE_WIDTH]: 6000 }, in: [{ kind: 'floor', origin: 'e_aaaa0001/floor-0' }] };
 const hut = { kind: 'hut', origin: 'e_bbbb0002', at: [-100, 0, 40], fields: { [F.DEF]: hex('core-hut@1'), [F.SOLIDS]: [[0, 0, 2000, 2000, 0]], [F.SLOTS]: [[3, 0, 0, 0, 0, 1]] }, in: [{ kind: 'floor', origin: 'e_bbbb0002/floor-0', in: [{ kind: 'bed', origin: 'e_bbbb0002/bed' }] }] };
 const small = () => world('a', [-1, -1, 1, 1], [chair, far('{"a":1}')]), large = () => world('b', [-4, -1, 1, 1], [chair, far('{"a":2}'), road, hut]);
-const ext = () => compile({ name: 'big-town', from: small(), to: large(), about: [] });
+const ext = (more = {}) => compile({ name: 'big-town', from: small(), to: large(), about: [], ...more });
 const library = new Map([['eden:bed', {}], ['eden:hut', { geometry: { bounds_mm: [4000, 3000, 4000] } }]]);
 const PINNED = { 'eden:world@1': { admits: [] }, 'eden:floor@1': { admits: ['thing'] }, 'eden:bed@1': { admits: ['thing'] }, 'eden:hut@1': { admits: ['thing'] }, 'eden:chair@1': { admits: ['thing'] } };
 
@@ -110,6 +110,16 @@ test('a kind that the world has not, or that holds no floor there, comes as the 
   assert.deepEqual(Object.values(defines[1].children).map((c) => c.kind), ['thing', 'eden:floor']);
   pinned.delete('eden:bed'); assert.throws(() => kindsFor(ext(), pinned, library), { code: 'extend.kind-missing' });
 });
+test('where the world pins two revisions of a kind, the new things take the one they are recorded with', () => {
+  const x = ext(); x.kinds['eden:pane'] = { slots: 0, children: [] }; x.revisions = { 'eden:pane': 'eden:pane@1220abcdef' };
+  const pinned = new Map([...Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits]), ['eden:pane@122099', ['thing']], ['eden:pane@1220ab', ['thing']]]);
+  assert.equal(kindsFor(x, pinned, library).names.get('eden:pane'), 'eden:pane@1220ab');
+  x.revisions = {}; assert.throws(() => kindsFor(x, pinned, library), { code: 'extend.kind-missing' });
+});
+test('what a template has standing in each other is left out by its kind and what holds it, and counted', () => {
+  const all = ext(), x = ext({ without: ['eden:floor/eden:bed'] }); assert.deepEqual(x.left_out, { 'eden:floor/eden:bed': all.nodes.filter((n) => n.kind === 'eden:bed').length });
+  assert.ok(x.left_out['eden:floor/eden:bed'] > 0); assert.equal(x.nodes.some((n) => n.kind === 'eden:bed'), false); assert.equal(x.nodes.length, all.nodes.length - x.left_out['eden:floor/eden:bed']);
+});
 test('an edit that would touch an old thing is not sent', () => {
   const lists = { ground: 'a-2', tiles: new Set(['0,0']), changes: [{ id: 'a-4', field: F.PARAMS, from: hex('1'), to: hex('2') }], made: new Set(['a-9']) };
   for (const o of [{ op: 'rows', node: 'a-2', field: F.TILES, rows: [[0, 0]] }, { op: 'set', node: 'a-3', field: 4, value: 1 }, { op: 'set', node: 'a-4', field: F.PARAMS, value: hex('3') }, { op: 'place', name: 1, in: 'a-3' }, { op: 'remove', node: 'a-9' }, { op: 'link', name: 1, ends: ['a-9', 'a-3'], owner: 0 }])
@@ -139,7 +149,7 @@ test('somebody\'s thing where a road or a house would go is listed, and nothing 
 });
 test('a refusal in the middle stops it and says how to take back what was sent', async () => {
   const c = client(small(), { refuse: (r) => (r.step === 'things-2' ? { code: 'edit.x', detail: 'no' } : null) }), said = await send(ext(), { call: c.call, importOf, library });
-  assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo --build big-town']);
+  assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo']);
   assert.equal(said.edits, c.log.length);
 });
 test('back takes away what the extension brought and nothing else; somebody\'s things in it are listed first', async () => {
@@ -152,5 +162,12 @@ test('back takes away what the extension brought and nothing else; somebody\'s t
   assert.equal(c.world.nodes.length, before.nodes.length);
   assert.equal((await back(ext(), { call: c.call })).code, 'extend.not-there');
   assert.equal(planOf(ext(), c.world, new Map(Object.entries(PINNED).map(([k, v]) => [plain(k), v.admits])), library).land.rows.length, 0, 'the land stays');
-  assert.ok(readFileSync(new URL('./extend.mjs', import.meta.url), 'utf8').includes('undo --build'));
+});
+test('undo asks again while a Soul is in the way or the client still works on it, and says what stops it', async () => {
+  const before = small(), full = client(small()); await send(ext(), { call: full.call, importOf, library });
+  const answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'edit.body-stale', steps: 3 }, { ok: true, steps: 2 }]; let now = full.world, asked = 0;
+  const call = async (r) => { if (r.op !== 'undo') return client(now).call(r); assert.equal(r.build, 'big-town'); const a = answers[asked++]; if (a.ok) now = before; return a; };
+  const said = await undo(ext(), { call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 3]);
+  const stuck = await undo(ext(), { call: async (r) => (r.op === 'undo' ? { ok: false, code: 'edit.would-bury', detail: 'a Soul stands there', changed: { names: ['Birch'] } } : client(full.world).call(r)), waitMs: 0 });
+  assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]);
 });

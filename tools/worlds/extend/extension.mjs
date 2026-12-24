@@ -183,8 +183,10 @@ export const originFor = (name, origin) => { const [, id, rest] = /^([eh]_[a-z0-
  * match is one of three: an area grown larger (it stays, the part outside is added), a thing that keeps its kind and
  * place and changes its params (listed in `changed`), or it stands in the way of a truthful extension and is refused.
  * `about`: the template's words for its things (`v2/tools/import-eden/export/about.ts`), which a facts file has not.
+ * `without`: things to leave out, each `<kind of what holds it>/<kind>`: a template may hold a chair within its table's
+ * parasol, and an edit may not place one there (`edit.overlaps-thing`).
  */
-export function compile({ name, from, to, about = [], library = new Map() }) {
+export function compile({ name, from, to, about = [], library = new Map(), without = [] }) {
   if (!/^[a-z][a-z0-9-]{1,40}$/.test(name ?? '')) throw no('extend.name', 'an extension\'s name is lower case letters, digits and dashes');
   const { gone, added } = matched(from, to), g0 = groundOf(from), g1 = groundOf(to), kids = childrenOf(to.nodes);
   const drop = new Set(), changed = [], extra = [], left = [];
@@ -206,8 +208,8 @@ export function compile({ name, from, to, about = [], library = new Map() }) {
     left.push(`${plain(o.kind)} ${textOf(o.fields[F.ORIGIN]) ?? o.id}`);
   }
   if (left.length) throw no('extend.old-differs', `the larger world has other things where the old one has: ${left.join(', ')}`);
-  const ids = new Map([[rootOf(to).id, 'root'], [g1.id, 'ground']]), nodes = [];
-  const take = (n) => { nodes.push(n); for (const c of kids.get(n.id) ?? []) take(c); };
+  const ids = new Map([[rootOf(to).id, 'root'], [g1.id, 'ground']]), nodes = [], leftOut = new Map(without.map((w) => [w, 0]));
+  const take = (n) => { nodes.push(n); for (const c of kids.get(n.id) ?? []) { const w = `${plain(n.kind)}/${plain(c.kind)}`; if (leftOut.has(w)) leftOut.set(w, leftOut.get(w) + 1); else take(c); } };
   for (const n of [...extra, ...added.filter((x) => !drop.has(x))]) { if (n.parent !== g1.id) throw no('extend.old-differs', `a new ${plain(n.kind)} stands in an old thing`); take(n); }
   for (const n of nodes) for (const id of [n.id, ...(n.links ?? []).map((l) => l.id)]) ids.set(id, `x-${ids.size}`);
   const lost = new Set(), mapped = (v) => {
@@ -233,10 +235,16 @@ export function compile({ name, from, to, about = [], library = new Map() }) {
   }
   const land = tilesOf(g1), old = tilesOf(g0);
   for (const [k, t] of old.at) { const u = land.at.get(k); if (u && !same([...t.h], [...u.h])) throw no('extend.old-differs', `the larger world shapes the old ground at tile ${k}`); }
-  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, nodes: out, words, kinds: needs(out),
+  return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
     beside: [...new Set(crossing(out.filter((n) => n.parent === 'ground'), from.nodes.filter((n) => n.parent === g0.id), library).map(([, o]) => seenAs(o)))] };
 }
 
+/** Which revision of its kind each new thing has: plain name -> the name with its hash. */
+function revisionsOf(nodes) {
+  const out = {};
+  for (const n of nodes) if (n.kind.includes('@')) { if (out[plain(n.kind)] && out[plain(n.kind)] !== n.kind) throw no('extend.two-revisions', `new things of two revisions of ${plain(n.kind)}`); out[plain(n.kind)] = n.kind; }
+  return out;
+}
 /** What each kind of the new things holds in them: its highest slot, and what stands in it with none. */
 function needs(nodes) {
   const by = new Map(nodes.map((n) => [n.id, n])), kinds = {};
@@ -254,7 +262,10 @@ function needs(nodes) {
 export function kindsFor(ext, pinned, library) {
   const names = new Map(), defines = [], missing = [], ns = ext.name.replaceAll('-', '');
   for (const [kind, { slots, children }] of Object.entries(ext.kinds)) {
-    const has = pinned.get(kind), entry = library.get(kind);
+    // a world may pin two revisions of a kind (`eden:window` as a house has it, and the library's): the plain name says neither
+    const all = [...pinned].filter(([k]) => plain(k) === kind), mine = all.length > 1 ? all.find(([k]) => k.includes('@') && ext.revisions?.[kind]?.startsWith(k)) : all[0];
+    if (all.length > 1) { if (!mine) { missing.push(kind); continue; } names.set(kind, mine[0]); }
+    const has = mine?.[1], entry = library.get(kind);
     if (has && children.every((c) => has.includes(c) || (c === 'thing' && has.includes('thing')))) continue;
     if (!has && entry) { missing.push(kind); continue; }
     const own = `${ns}:${kind.split(':').at(-1)}`; names.set(kind, own);
@@ -324,7 +335,7 @@ export function arrived(ext, live, { lift, names }) {
     const all = at.get(org(n)) ?? [], m = all[0], what = [];
     if (all.length !== 1) { differ.push({ kind: n.kind, origin: org(n), what: all.length ? `there ${all.length} times` : 'not there' }); continue; }
     brought++;
-    if (plain(m.kind) !== n.kind) what.push(`kind ${plain(m.kind)}`);
+    if (n.kind.includes('@') ? !m.kind.startsWith(n.kind) : plain(m.kind) !== n.kind) what.push(`kind ${m.kind}`);
     if (n.parent !== 'ground' && org(now.get(m.parent)) !== org(by.get(n.parent))) what.push('parent');
     if (n.pose && !(same(n.pose.at.map(Number), m.pose.at.map(Number)) && same(n.pose.orientation.map(Number), m.pose.orientation.map(Number)))) what.push('pose');
     for (const f of Object.keys(n.fields)) if (!JSON.stringify(n.fields[f]).includes('"id"') && !same(n.fields[f], m.fields[f])) what.push(`field ${f}`);

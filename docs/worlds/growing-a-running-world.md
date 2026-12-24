@@ -9,7 +9,7 @@ restarts, Souls go on with what they do, and what people have built stays as it 
 | 1. What the larger template has more | `make --name <name> --from <export> --to <export> [--about <batch>] --out <file>` |
 | 2. What would be sent, and what is in the way | `list <file> --home <home> --creator <c_…>` |
 | 3. Send it | `send <file> --home <home> --creator <c_…>` |
-| Take it back before the world restarts | `souls-god.mjs undo --build <name>` |
+| Take it back before the world restarts | `undo <file> --home <home> --creator <c_…>` |
 | Take it back after a restart | `back <file> --home <home> --creator <c_…> [--send]` |
 
 The two exports for step 1 come from throwaway local worlds of the two templates (`v2/tools/dev/run.sh --facts <file>`,
