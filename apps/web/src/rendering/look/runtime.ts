@@ -104,14 +104,14 @@ export class LookNext {
    *  not in it is asked for once the cover is gone. False: link the scene as ever. */
   asksItself(): boolean {
     if (!this.on || this.options.tier !== 'full' || arrivalOver() || sceneFinish.get(this.options.scene) !== this.passes || !this.unhurried.start(this.options.renderer)) return false;
-    this.unhurried.only = null; this.waitedFrom = 0; return this.waiting = true;
+    this.waitedFrom = 0; return this.waiting = true;
   }
   private arrive() {
     const now = performance.now(); this.waitedFrom ||= now;
     const left = this.unhurried.count();
     if (left) { if (now - this.waitedFrom > LONGEST_MS) { this.unhurried.stop(); console.warn(`look: ${left} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); } return; } // the next frame is whole
     this.waiting = false; if (!this.unhurried.on) return;
-    const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.only = late;
+    const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.watched(late);
     void whenMarked('card-done').then(() => this.askRest(late, () => turn === this.rest && this.on));
   }
   /** Everything of the scene that no picture has shown yet: its programs are asked for, the nearest first, a few in a turn, and it is

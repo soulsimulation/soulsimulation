@@ -51,9 +51,10 @@ void test('three itself holds the page for every program in the frame that needs
 
   // afterwards only what is named is left out; the rest is three's own again, and so is everything once it has ended
   const add = () => { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); o.material.defines = { A: scene.children.length }; scene.add(o); return o.material; };
-  seen.ready = false; const late = add(), at = seen.held; calm.only = new Set([late]); assert.equal(frame(), 1); assert.equal(seen.held, at);
+  seen.ready = false; const late = add(), at = seen.held; calm.watched(new Set([late])); assert.equal(frame(), 1); assert.equal(seen.held, at);
   add(); assert.equal(frame(), 1); assert.equal(seen.held, at + 1, 'not named: waited for, and drawn');
-  calm.stop(); assert.equal(renderer.renderBufferDirect, before.draw); assert.ok(!Object.hasOwn(renderer.info.programs!, 'push')); assert.equal(frame(), 0); assert.equal(seen.held, at + 2);
+  (scene.children.at(-1) as THREE.Mesh).material = late; frame(); assert.equal(seen.held, at + 2, 'and it has been seen since: whatever it wears next is waited for');
+  calm.stop(); assert.equal(renderer.renderBufferDirect, before.draw); assert.ok(!Object.hasOwn(renderer.info.programs!, 'push')); add(); assert.equal(frame(), 0); assert.equal(seen.held, at + 3);
 });
 
 void test('what is drawn once and kept is never left out, and a renderer that cannot tell is left alone', () => {
@@ -61,6 +62,13 @@ void test('what is drawn once and kept is never left out, and a renderer that ca
   renderer.render(scene, camera); assert.equal(calm.count(), 0); assert.ok(seen.held > 0, 'outside a turn');
   const kept = world(); calm.begin(scene); renderer.render(kept.scene, kept.camera); calm.end(); assert.equal(calm.count(), 0, 'another scene');
   calm.stop(); assert.equal(new Unhurried().start({ info: { programs: [] }, extensions: { has: () => false }, renderBufferDirect() {} } as unknown as THREE.WebGLRenderer), false);
+});
+
+void test('a kept picture is made again until it is whole, and five seconds after the cover went it waits for what it lacks, once', (t) => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), told = t.mock.method(console, 'warn', () => {}); let now = 1000; t.mock.method(performance, 'now', () => now);
+  const kept = () => calm.whole(scene, () => renderer.render(scene, camera)); calm.start(renderer); assert.equal(kept(), false); now += 15_000; assert.equal(kept(), false, 'behind the cover it may take longer');
+  calm.watched(new Set()); now += 4900; assert.equal(kept(), false); assert.equal(seen.held, 0); now += 200; seen.drawn = 0; assert.equal(kept(), true); assert.ok(seen.held >= 3); assert.equal(seen.drawn, 4, 'all of it'); assert.equal(told.mock.calls.filter((c) => /still had no program/.test(String(c.arguments[0]))).length, 1);
+  const { held } = seen; assert.equal(kept(), true); assert.equal(seen.held, held); assert.equal(told.mock.calls.length, 1); calm.stop();
 });
 
 void test('the passes of the picture wait for nothing either, and only while the scene is drawn is it unhurried', () => {
