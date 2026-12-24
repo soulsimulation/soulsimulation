@@ -43,6 +43,38 @@ pub(super) fn walk(
     Ok(())
 }
 
+/// What a look for a place beside a load asks once for all its places (#8109): neither the world nor who is in the
+/// controller changes in it. Of one ground, one tree and one time.
+#[derive(Default)]
+pub(super) struct Around {
+    missing: std::cell::OnceCell<bool>,
+    standing: std::cell::OnceCell<Option<Vec<crate::setdown::Standing>>>,
+}
+
+impl Around {
+    /// [`Engine::body_missing`].
+    fn missing(&self, e: &Engine, tree: &Tree, c: &Controller, ground: Id) -> bool {
+        let of = |t: &Tree| e.body_missing(t, c, ground);
+        let missing = *self.missing.get_or_init(|| of(tree));
+        debug_assert_eq!(missing, of(&tree.frozen()));
+        missing
+    }
+
+    /// [`crate::setdown::bodies_on`], none where it cannot be said.
+    pub(super) fn standing(
+        &self,
+        tree: &Tree,
+        with: (&replica::rules::json::Value, Micros),
+        c: &Controller,
+        ground: Id,
+    ) -> Option<&[crate::setdown::Standing]> {
+        let of = || crate::setdown::bodies_on(tree, with, c, ground).ok();
+        let standing = self.standing.get_or_init(of);
+        debug_assert!(*standing == of());
+        standing.as_deref()
+    }
+}
+
 impl Engine {
     /// Check the return of an explicit fit and a level offset with
     /// one remaining carrier, including the live pose at commit.
@@ -291,8 +323,21 @@ impl Engine {
         now: Micros,
         shift: i64,
     ) -> R<Vec<Id>> {
+        self.blockers_about(&Around::default(), live, carry, c, now, shift)
+    }
+
+    /// [`Engine::physical_blockers`], where `around` is of the carry's ground, `live`, `c` and `now`.
+    pub(super) fn blockers_about(
+        &self,
+        around: &Around,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> R<Vec<Id>> {
         let h = carry.hoist.ok_or_else(missing_position)?;
-        if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
+        if h.rest.0 != carry.ground || around.missing(self, live, c, carry.ground) {
             return Err(missing_position());
         }
         let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
@@ -313,8 +358,10 @@ impl Engine {
         // All boxes translate together. Read each body at this instant
         // once, then test it against every physical box and the load.
         let rise = (h.at.0.y - h.to.0.y - shift).max(0);
-        crate::setdown::descent_blockers(live, (&self.entries, now), c, carry.ground, &solids, rise)
-            .map_err(|_| missing_position())
+        around
+            .standing(live, (&self.entries, now), c, carry.ground)
+            .and_then(|standing| crate::setdown::blockers_among(standing, &solids, rise).ok())
+            .ok_or_else(missing_position)
     }
 
     /// A body can enter while a checked landing is in flight. Drop

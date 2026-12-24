@@ -6,12 +6,13 @@
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
-import { lateWords, nodesOf } from './history-nodes.ts';
+import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes.ts';
 import { coursesOver, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
 import { dayKeeper, named, once } from './history-keep.ts';
+import { GroundSender, buffersOf, groundIn, type GroundNews } from './ground-versions.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -20,11 +21,15 @@ export type HistoryTransition = {at:number;nodes:HistoryNode[];removed:string[];
 export type HistorySample = [string, string, number | null, number, number, number, number, [number,number,number,number]?];
 /** What one seek gives the page: the moment's state, its bundle's samples, and where the next bundle starts. */
 export type Seeked = { seq: number; at: number; start: number; length: number; next: number | null; nodes: HistoryNode[]; samples: HistorySample[]; carryChanges?:CarryChange[]; timeline?:{from:number;transitions:HistoryTransition[]};
+  /** #10286: what the bodies did with themselves over the bundle. */
+  gestures?: GesturesAt[];
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
-  courses?: CoursePlaces };
+  courses?: CoursePlaces;
+  /** The open ground over the bundle, as what changed in it since the last one sent (ground-time.ts). */
+  ground?: GroundNews };
 export type HistoryMsg = { t: 'seeked'; s: Seeked } | { t: 'error'; seq: number; message: string };
 
-const post = (m: HistoryMsg) => (self as unknown as Worker).postMessage(m);
+const post = (m: HistoryMsg, transfer: ArrayBuffer[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 type IdValue = [Uint8Array, number];
 const text = new TextDecoder();
@@ -135,8 +140,10 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
-  post({t:'seeked',s:{seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}});
+  const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
+  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
 }
+const sender = new GroundSender();
 
 self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true }>) => {
   const { base, seq, at, now, floor, ahead } = e.data;

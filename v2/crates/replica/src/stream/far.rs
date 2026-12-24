@@ -443,6 +443,13 @@ pub fn read_square(id: Id, at: At, hash: &[u8], file: &[u8]) -> R<Vec<Value>> {
     Ok(rows)
 }
 
+/// Whether `file` is the sheet or the square that `hash` names.
+pub fn is_named(hash: &[u8], file: &[u8]) -> bool {
+    [Purpose::Sheet, Purpose::StatePublic]
+        .into_iter()
+        .any(|p| Hash::of(p, file).to_bytes() == hash)
+}
+
 fn ground(id: Id) -> Of {
     Of {
         id,

@@ -61,11 +61,39 @@ export const paneGlass = {
   /** How much softer they mirror what is farther away, as thick, slightly uneven glass does: levels of that picture for what is
    *  as far from the pane as from the picture's middle. 0: as sharp as `roughness` leaves it. */
   insideSoft: 0,
+  /** Cast glass is thin in the middle and gathers at the rim: its depth there, as shares of `thickness` (1: even), and how many
+   *  metres in from the rim it is deep. */
+  middle: 1,
+  rimDepth: 1,
+  rimWidth: 0.7,
+  /** How much of the panes' colour sunlight takes with it on its way in (./pane-sun.ts); 1 is physical. */
+  sunlight: 0,
+  /** The depth of the middle for that light, in the place of `middle`: under a high sun, whose patches lie on the ground, and
+   *  under a low one, which lights stems and walls; and how wide its deep rim is, metres. Paler than the glass looks: coloured
+   *  light takes the warmth out of red ground, and pale bodies show it best. */
+  sunMiddle: 1,
+  lowSunMiddle: 1,
+  sunRimWidth: 0.7,
+  /** The uneven glass gathers that light into a soft net of brighter light: by how much, as a share. */
+  ripple: 0.4,
+  /** Coloured light keeps at least this share of the luminance white light would have there; 0: what the glass leaves. */
+  sunBright: 0,
+  /** The same under a low sun. */
+  lowSunBright: 0,
+  /** How much of its hue it shows: 1 is the pane's own, 0 is white. */
+  sunHue: 1,
+  /** Share of it that a surface sends back as it came, without its own colour: 0 is a clean matt body. */
+  sunPale: 0,
+  /** The same under a low sun. */
+  lowSunPale: 0,
+  /** The depth of the middle for that light on all but the ground, at the strength of a high sun: ceramic, stems and skin show
+   *  all of its colour, where red ground takes most of it away. 0: as on the ground. */
+  sunOnThings: 0,
 };
 
 /** As many bodies with panes as a world is drawn with; more than that, and the smallest go by the box they stand in. */
 const BODIES = 6;
-const uniforms = {
+export const paneUniforms = {
   /** thickness, edge, edgeWidth, roughness */
   uPane: { value: new THREE.Vector4(1, 0, 1, 0) },
   /** tilt and waves as slopes, lip, lipWidth */
@@ -76,18 +104,19 @@ const uniforms = {
   uPaneMore: { value: new THREE.Vector4(1, 0, 1, 0) },
   /** The boxes of the bodies that have panes, least corner and most corner in turn, the smallest body first. */
   uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
-  uPaneCovered: { value: 0 },
+  uPaneCovered: { value: 0 }, uPaneDepth: { value: new THREE.Vector3(1, 1, 1) },
 };
 /** The picture of the inside, its strength, its last level, where all of a half space is one colour, and `insideSoft`. */
 const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector3() }, ...mirrorPlace };
-const PARS = /* glsl */`
-uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore;
+export const PARS = /* glsl */`
+uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform vec3 uPaneDepth;
 `;
 /** What both draws work out the same way. `p`: place in the world, `n`: the surface there, towards the eye. */
-const SHARED = /* glsl */`
+export const SHARED = /* glsl */`
 // what is left of white light on its way through; px: metres of the pane in one pixel
 vec3 paneThrough( vec3 colour, vec3 pane, float cosine, float px ) {
 	float way = ( pane.x > 0.0 ? pane.x : uPane.x ) / uPane.x / sqrt( 1.0 - ( 1.0 - cosine * cosine ) / 2.31 ); // bent on entering, glass is 1.52
+	way *= mix( uPaneDepth.y, uPaneDepth.x, smoothstep( 0.0, uPaneDepth.z, pane.z ) );
 	float wide = max( uPane.z, px ), rim = uPane.y * exp( - max( pane.z, 0.0 ) / wide ) * uPane.z / wide;
 	return pow( max( colour, vec3( 0.002 ) ), vec3( way ) ) * pow( vec3( 0.36, 0.68, 0.56 ), vec3( rim ) );
 }
@@ -110,7 +139,7 @@ float paneDust( vec3 p, vec3 n, vec3 inward, float edge, float px ) {
 }
 `;
 
-const CORNER = /* glsl */`
+export const CORNER = /* glsl */`
 attribute vec3 _pane; uniform vec3 uPaneBody[ ${BODIES * 2} ]; uniform float uPaneCovered;
 varying vec4 vPane; // _pane, and above 0 on faces turned outwards
 varying vec3 vPaneAt;
@@ -223,7 +252,7 @@ function patchPane(shader: LookShader, phone: boolean): boolean {
 }
 const BLEND = ['blending', 'blendEquation', 'blendSrc', 'blendDst', 'blendEquationAlpha', 'blendSrcAlpha', 'blendDstAlpha', 'premultipliedAlpha'] as const;
 for (const phone of [false, true]) registerLookPatch({
-  id: phone ? 'pane-phone' : 'pane', order: 200, uniforms: { ...uniforms, uPaneWhole: whole, ...(!phone && inside) },
+  id: phone ? 'pane-phone' : 'pane', order: 200, uniforms: { ...paneUniforms, uPaneWhole: whole, ...(!phone && inside) },
   applies: (material, object, record, tier) => (tier === 'phone') === phone && isPane(material, object, record),
   patch: (shader) => patchPane(shader, phone),
   enter: (material, object) => {
@@ -275,7 +304,7 @@ function colourMesh(of: THREE.Mesh, which: 'far' | 'near' | 'near, before the la
   // the weather's own numbers, by reference, as every fogged material has them (atmosphere/chunks.ts)
   const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
   const material = new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...uniforms, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 }, uPart: { value: 1 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...paneUniforms, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 }, uPart: { value: 1 } },
     // alpha is left as it is: glass dims all of the light behind it alike
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const mesh = new THREE.Mesh(of.geometry, material);
@@ -334,15 +363,18 @@ function noShadows(scene: THREE.Scene, record: LookRecord, again: boolean): bool
 /** The page keeps the shadow of still things until one of them comes, goes or moves (SunShadowCache.ts). */
 function shadowsAnew(light: Daylight | undefined) { const still = light?.baked; if (still) still.userData.stillChanged = ((still.userData.stillChanged as number | undefined) ?? 0) + 1; }
 const NOWHERE = { min: new THREE.Vector3().setScalar(1e9), max: new THREE.Vector3().setScalar(-1e9) };
+/** The panes of the scene as the last frame had them, and a number that goes up when one comes, goes or moves. */
+export const panesNow = { meshes: [] as readonly THREE.Mesh[], version: 0 };
 /** Panes whose faces are still being told apart (./pane-sides.ts), and the milliseconds a frame that may take. */
 const asking: Generator<void, void, void>[] = [], ASK_MS = 2;
-function askSides() { for (const until = performance.now() + ASK_MS; asking.length && performance.now() < until;) if (asking[0].next().done) asking.shift(); }
+function askSides() { for (const until = performance.now() + ASK_MS; asking.length && performance.now() < until;) if (asking[0].next().done) { asking.shift(); panesNow.version++; } }
 /** Where the panes stood when their bodies were last worked out. */
 let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>();
 function placeBodies(meshes: readonly THREE.Mesh[]) {
   if (meshes.length === stood.size && meshes.every((m) => { const s = stood.get(m); return s && s.geometry === m.geometry && s.at.equals(m.matrixWorld); })) return;
+  panesNow.version++;
   stood = new Map(meshes.map((m) => [m, { at: m.matrixWorld.clone(), geometry: m.geometry }]));
-  const boxes = paneBodies(meshes).slice(-BODIES), at = uniforms.uPaneBody.value;
+  const boxes = paneBodies(meshes).slice(-BODIES), at = paneUniforms.uPaneBody.value;
   for (let i = 0; i < BODIES; i++) { at[2 * i].copy(boxes[i]?.min ?? NOWHERE.min); at[2 * i + 1].copy(boxes[i]?.max ?? NOWHERE.max); }
   asking.length = 0; // as the shader takes it: of the smallest body a mesh stands in, near the foot
   const own = new THREE.Box3();
@@ -361,16 +393,16 @@ registerLookFrame({
     let differs = false;
     for (const m of shades) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) { m.castShadow = true; shades.delete(m); differs = true; } }
     if (differs) shadowsAnew(light);
-    stood.clear(); asking.length = 0;
+    stood.clear(); asking.length = 0; panesNow.meshes = [];
   },
   frame({ renderer, scene, light, record, tier, changed, night }) {
     const { glass: v, tone, reflections: mirror } = record;
     if (noShadows(scene, record, changed)) shadowsAnew(light);
     if (changed) {
       const c = new THREE.Color(v.dustColour);
-      uniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
-      uniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
-      uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); uniforms.uPaneCovered.value = v.covered;
+      paneUniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
+      paneUniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
+      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneDepth.value.set(v.middle, v.rimDepth, Math.max(v.rimWidth, 1e-3));
     }
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
@@ -400,6 +432,6 @@ registerLookFrame({
         m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
-    placeBodies(here); askSides();
+    placeBodies(here); askSides(); panesNow.meshes = here;
   },
 });
