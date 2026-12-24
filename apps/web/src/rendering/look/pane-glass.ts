@@ -23,6 +23,7 @@
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { isPane, paneWears as wears } from './glass-film.ts';
+import { lookMatches } from './groups/subjects.ts';
 import { mirrorLevels } from './inside-mirror.ts';
 import { insidePicture, MEET, mirrorPlace } from './groups/reflections.ts';
 import type { LookRecord } from './record.ts';
@@ -97,6 +98,9 @@ export const paneGlass = {
   sunPale: 0,
   /** The same under a low sun. */
   lowSunPale: 0,
+  /** On the ground, under a low sun: all light but blue keeps so much red that lit ground is this many times redder than it is
+   *  green. Green light on red sand is olive and looks like moss. 0: what the glass leaves. */
+  lowSunRed: 0,
   /** The depth of the middle for that light on all but the ground, at the strength of a high sun: ceramic, stems and skin show
    *  all of its colour, where red ground takes most of it away. 0: as on the ground. */
   sunOnThings: 0,
@@ -334,18 +338,19 @@ function drop(mesh: THREE.Mesh) {
 function top(o: THREE.Object3D): { root: THREE.Object3D; visible: boolean } { let visible = o.visible; while (o.parent) { o = o.parent; visible &&= o.visible; } return { root: o, visible }; }
 /** The boxes of the bodies these meshes are the panes of, the smallest first. Meshes of one thing are one body. So are meshes
  *  that meet, unless they are known to be of two things: a shell can come in tiles, and in a set of them for each level of
- *  detail. (Two shells in one merged mesh are taken for one.) */
-export function paneBodies(meshes: Iterable<THREE.Mesh>): THREE.Box3[] {
-  const bodies: { box: THREE.Box3; thing: THREE.Object3D | null }[] = [], size = new THREE.Vector3(), long = (b: THREE.Box3) => b.getSize(size).length();
+ *  detail. (Two shells in one merged mesh are taken for one.) What `shell` names (patterns, as `volume.shell`) is one body, of
+ *  however many things it is made. */
+export function paneBodies(meshes: Iterable<THREE.Mesh>, shell: readonly string[] = []): THREE.Box3[] {
+  const bodies: { box: THREE.Box3; things: Set<THREE.Object3D>; named: boolean }[] = [], size = new THREE.Vector3(), long = (b: THREE.Box3) => b.getSize(size).length();
   for (const mesh of meshes) {
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const body = { box: mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld), thing: null as THREE.Object3D | null };
-    for (let o: THREE.Object3D | null = mesh; o && !body.thing; o = o.parent) if (o.userData.entity !== undefined) body.thing = o;
+    const body = { box: mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld), things: new Set<THREE.Object3D>(), named: lookMatches(shell, mesh.material as THREE.Material, mesh) };
+    for (let o: THREE.Object3D | null = mesh; o && !body.things.size; o = o.parent) if (o.userData.entity !== undefined) body.things.add(o);
     for (let i = 0; i < bodies.length; i++) {
-      const b = bodies[i], same = b.thing && body.thing ? b.thing === body.thing : b.box.clone().expandByScalar(0.1 * Math.min(long(b.box), long(body.box))).intersectsBox(body.box);
+      const b = bodies[i], same = (b.named && body.named) || (b.things.size && body.things.size ? [...b.things].some((t) => body.things.has(t)) : b.box.clone().expandByScalar(0.1 * Math.min(long(b.box), long(body.box))).intersectsBox(body.box));
       if (!same) continue;
       // the two are one, and that one may meet others
-      body.box.union(b.box); body.thing ??= b.thing; bodies.splice(i, 1); i = -1;
+      body.box.union(b.box); for (const t of b.things) body.things.add(t); body.named ||= b.named; bodies.splice(i, 1); i = -1;
     }
     bodies.push(body);
   }
@@ -384,12 +389,13 @@ export const panesNow = { meshes: [] as readonly THREE.Mesh[], version: 0 };
 const asking: Generator<void, void, void>[] = [], ASK_MS = 2;
 function askSides() { for (const until = performance.now() + ASK_MS; asking.length && performance.now() < until;) if (asking[0].next().done) { asking.shift(); panesNow.version++; } }
 /** Where the panes stood when their bodies were last worked out. */
-let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>();
-function placeBodies(meshes: readonly THREE.Mesh[]) {
-  if (meshes.length === stood.size && meshes.every((m) => { const s = stood.get(m); return s && s.geometry === m.geometry && s.at.equals(m.matrixWorld); })) return;
-  panesNow.version++;
+let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>(), asShell = '';
+function placeBodies(meshes: readonly THREE.Mesh[], shell: readonly string[]) {
+  const names = shell.join('\n');
+  if (names === asShell && meshes.length === stood.size && meshes.every((m) => { const s = stood.get(m); return s && s.geometry === m.geometry && s.at.equals(m.matrixWorld); })) return;
+  panesNow.version++; asShell = names;
   stood = new Map(meshes.map((m) => [m, { at: m.matrixWorld.clone(), geometry: m.geometry }]));
-  const boxes = paneBodies(meshes).slice(-BODIES), at = paneUniforms.uPaneBody.value;
+  const boxes = paneBodies(meshes, shell).slice(-BODIES), at = paneUniforms.uPaneBody.value;
   for (let i = 0; i < BODIES; i++) { at[2 * i].copy(boxes[i]?.min ?? NOWHERE.min); at[2 * i + 1].copy(boxes[i]?.max ?? NOWHERE.max); }
   asking.length = 0; // as the shader takes it: of the smallest body a mesh stands in, near the foot
   const own = new THREE.Box3();
@@ -448,6 +454,6 @@ registerLookFrame({
         m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
-    placeBodies(here); askSides(); panesNow.meshes = here;
+    placeBodies(here, record.volume.shell); askSides(); panesNow.meshes = here;
   },
 });

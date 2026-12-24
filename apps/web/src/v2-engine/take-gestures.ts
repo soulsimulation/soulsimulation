@@ -194,9 +194,10 @@ export function endReading(gestures: Gesture[], at: number): void {
 }
 
 /** #5064: a repeated toss of a held thing (a move whose drawing is a `toss`, `content/draws`, at the thing the body
- *  holds): the thing, the hand that holds it (the other hand, the one the move claims, is the free one) and the move's
- *  planned end, world µs, which a cut (`Gesture.end`) never changes. */
-export type Juggle = { item: string; hand: 'left' | 'right'; until: number };
+ *  holds): the thing, the hand that holds it, the body's hand slot it is in where the page knows it (that slot's hand is
+ *  then drawn, bridge.ts: a record made before #10386 names the free hand, one made since the hand that holds it) and the
+ *  move's planned end, world µs, which a cut (`Gesture.end`) never changes. */
+export type Juggle = { item: string; hand: 'left' | 'right'; slot?: number; until: number };
 /** The moves the page draws as a held thing's pieces in the air (`mars/viewer/engine/items/juggle.ts`'s pattern). */
 const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.toss).map(([m]) => m));
 /** A tossing move's record at a thing (its target, the thing in the hand: the form needs it held) as a gesture with no
@@ -205,7 +206,7 @@ export function juggleFrom(move: { name: string; start: number; ends: readonly n
   const last = move.ends[move.ends.length - 1];
   if (!TOSSES.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]) || !move.target || !(last > move.start)) return null;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
-  const hand = hands.length === 1 && hands[0] === 'souls:hand-right' ? 'left' : 'right';
+  const hand = hands.length === 1 && hands[0] === 'souls:hand-left' ? 'left' : 'right';
   return { start: move.start, end: last, activity: null, juggle: { item: move.target, hand, until: last }, ...(move.run ? { run: move.run } : {}) };
 }
 
@@ -330,6 +331,14 @@ export const HAND_RETURN = 2_500_000;
 export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
   let g: Gesture | undefined;
   for (const candidate of gestures ?? []) if (candidate.start <= t && candidate.activity && ONE_HAND_GESTURES.has(candidate.activity)) g = candidate;
+  return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
+}
+
+/** #10373: the hand the world recorded for the looped move under way at `t` (a diner's eating), while it goes on, also under a
+ *  reach or another move of the other hand, and while its arm returns; null when it names two hands or none, or there is none. */
+export function loopHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  let g: Gesture | undefined;
+  for (const x of gestures ?? []) if (x.start <= t && x.activity && LOOPS.has(x.activity)) g = x;
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 

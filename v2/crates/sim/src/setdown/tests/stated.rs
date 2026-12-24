@@ -8,16 +8,16 @@ use replica::tree::{F_BORROWS, F_SCALE, Sizes};
 use replica::world_model::plain;
 
 /// Four legs 60 mm square, 700 mm high: all the boxes a table with a thin top has.
-const LEGS: [[i64; 7]; 4] = [
+pub(super) const LEGS: [[i64; 7]; 4] = [
     [-520, -320, 30, 30, 0, 0, 700],
     [520, -320, 30, 30, 0, 0, 700],
     [-520, 320, 30, 30, 0, 0, 700],
     [520, 320, 30, 30, 0, 0, 700],
 ];
-const TABLE: &str = r#"[{"top_mm": 750, "size_mm": [1160, 760]}]"#;
+pub(super) const TABLE: &str = r#"[{"top_mm": 750, "size_mm": [1160, 760]}]"#;
 
 /// A thing's boxes, as its field 12 holds them.
-fn solids(rows: &[[i64; 7]]) -> Value {
+pub(super) fn solids(rows: &[[i64; 7]]) -> Value {
     let int = |n: i64| match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
@@ -28,7 +28,7 @@ fn solids(rows: &[[i64; 7]]) -> Value {
 
 /// A holder on the ground and, 3 m east and `up` µm, a thing turned by `turn` that has the boxes `solids` and whose
 /// kind's entry is `entry`, at `scale`.
-fn stands(
+pub(super) fn stands(
     e: &mut Eden,
     entry: &Json,
     solids: Value,
@@ -49,7 +49,7 @@ fn stands(
 }
 
 /// An entry that states the tops `tops`.
-fn with_tops(tops: &str) -> Json {
+pub(super) fn with_tops(tops: &str) -> Json {
     parse(&format!(r#"{{"geometry": {{"tops": {tops}}}}}"#)).unwrap()
 }
 

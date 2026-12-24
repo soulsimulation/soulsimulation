@@ -1,0 +1,43 @@
+// Offline: node --test --test-concurrency=1 apps/web/src/gen-mesh/rolling.test.ts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { coreLibrary } from '@souls/world-compiler';
+import { buildKit, parseKitArgs } from './kit.mesh.ts';
+import { MaterialLib } from './materials.ts';
+import { CRANK_TURN_M, roll, type Rolled } from './rolling.ts';
+
+const lib = new MaterialLib();
+const built = (name: string) => {
+  const def = coreLibrary().all().find((d) => d.name === name) as unknown as { palette?: Record<string, string>; make: { args: Record<string, unknown> } };
+  const args = parseKitArgs(def.make.args); assert.ok(args.success);
+  return buildKit(args.data, { materials: lib, tint: (k, f) => (k && def.palette?.[k]) || f });
+};
+const role = (o: THREE.Object3D, r: string) => o.children.filter((c) => c.userData.role === r);
+const near = (a: number, b: number) => assert.ok(Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 1e-6, `${a} is not ${b}`);
+
+test('#4932: a bicycle\'s wheels turn each about its own axle by the way it has gone, its cranks slower, and back again', () => {
+  const bike = built('core-bicycle'), [back, front] = role(bike, 'wheel'), [crank] = role(bike, 'crank');
+  assert.deepEqual([back.position.z, front.position.z, crank.position.z], [-0.52, 0.52, -0.06]);
+  let was: Rolled | null = null;
+  // it faces +x and has stood somewhere: nothing turns until it goes
+  bike.rotation.y = Math.PI / 2; bike.position.set(40, 0, 7); was = roll(bike, was);
+  for (let i = 0; i < 5; i++) was = roll(bike, was);
+  near(front.rotation.x, 0);
+  for (let i = 0; i < 10; i++) { bike.position.x += 0.05; was = roll(bike, was); }
+  // rolling forward turns the tread's top forward: about +x, by the way over the axle's height
+  near(front.rotation.x, 0.5 / 0.33); near(back.rotation.x, 0.5 / 0.33); near(crank.rotation.x, 0.5 / CRANK_TURN_M * Math.PI * 2);
+  assert.deepEqual([front.position.z, back.position.z], [0.52, -0.52], 'the axles stay where they are');
+  bike.position.x -= 0.7; was = roll(bike, was); near(front.rotation.x, -0.2 / 0.33);
+  bike.position.z += 0.4; was = roll(bike, was); near(front.rotation.x, -0.2 / 0.33);   // set aside: no wheel turns
+  bike.position.x += 60; was = roll(bike, was); near(front.rotation.x, -0.2 / 0.33);     // a jump is no way gone
+  // drawn anew, it goes on from there
+  const again = built('core-bicycle'); again.rotation.y = Math.PI / 2; again.position.copy(bike.position); roll(again, was); near(role(again, 'wheel')[0].rotation.x, -0.2 / 0.33);
+});
+
+test('#4932: a wheel that does not stand on the ground does not roll when its thing is moved', () => {
+  for (const name of ['core-ferris-wheel', 'core-carousel', 'core-cement-mixer']) {
+    const thing = built(name); assert.ok(role(thing, 'wheel').length, name); assert.equal(roll(thing, null), null, name);
+  }
+  assert.equal(roll(built('core-bench'), null), null);
+});

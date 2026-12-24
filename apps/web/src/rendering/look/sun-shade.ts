@@ -3,17 +3,24 @@
  *  own sixteen soft reads (../WorldLook.ts, stableShadowPCF) are taken near by. Farther off four are, always the same ones,
  *  with an edge about as soft: a read is four texels, weighed, and there a pixel is nearly as wide as a texel. Between
  *  the two one fades into the other, so that no line shows. What moves is not asked for where still things already take
- *  all the light. */
+ *  all the light. The page's own square, with what moves and what stands outside that space, ends a few metres from
+ *  whoever looks: its shadows fade out towards its rim, so that none comes or goes in one step. */
 import * as THREE from 'three';
 import { insertShaderText } from './material-hooks.ts';
 import type { LookPatch } from './registry.ts';
 
 /** Metres from the eye: only the sixteen up to the first, only the four from the second on. */
 const NEAR = 12, FAR = 30;
+/** The square's shadows fade over its last metres; `uSunRim`: how much of the square, side by side, that is. */
+const RIM = 5;
+export const sunShadeUniforms = { uSunRim: { value: 0 } };
+/** Before each draw: the square as it stands now. */
+export function tellSunRim(square: THREE.DirectionalLightShadow | undefined) { const c = square?.camera; sunShadeUniforms.uSunRim.value = c ? Math.min(0.5, RIM / (c.right - c.left)) : 0; }
 const GLSL = /* glsl */`
 #if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2 && ! defined( USE_REVERSED_DEPTH_BUFFER )
 #define LOOK_SUN_SHADE lookSunShade()
 #define LOOK_SUN_STILL lookSunStill()
+uniform float uSunRim;
 /** One map at a place in it, by four reads at the corners of a turned square. */
 float sunFour( sampler2DShadow map, vec2 size, float bias, float radius, vec3 at ) {
 	at.z += bias;
@@ -32,7 +39,8 @@ float sunFar() { return smoothstep( ${NEAR.toFixed(1)}, ${FAR.toFixed(1)}, lengt
 float lookSunStill() { return sunRead( directionalShadowMap[ 1 ], directionalLightShadows[ 1 ], vDirectionalShadowCoord[ 1 ], sunFar() ); }
 float lookSunShade() {
 	float lit = lookSunStill();
-	return lit > 0.0 ? min( lit, sunRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], sunFar() ) ) : lit;
+	vec2 at = min( vDirectionalShadowCoord[ 0 ].xy, 1.0 - vDirectionalShadowCoord[ 0 ].xy ); float held = smoothstep( 0.0, max( uSunRim, 1e-4 ), min( at.x, at.y ) );
+	return lit > 0.0 && held > 0.0 ? min( lit, mix( 1.0, sunRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], sunFar() ), held ) ) : lit;
 }
 #endif`;
 
@@ -41,5 +49,6 @@ const LIT = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLamber
 export const sunShadePatch: LookPatch = {
   id: 'sun-shade', order: 5,
   applies: (material, _object, { light, subjects }, tier) => tier === 'full' && light.wholeShadows && !!subjects.box && LIT.has(material.type),
+  uniforms: sunShadeUniforms,
   patch: (shader) => insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', GLSL),
 };

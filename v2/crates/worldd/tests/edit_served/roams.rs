@@ -161,8 +161,8 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     );
     let walks = |all: &[Said]| all.iter().filter(|s| moved(s).is_some()).count();
     assert_eq!(walks(&first), 1, "one walk, written once: {first:?}");
-    // Its first walk may begin with a stand longer than the wait above: it stays at its home until the walk comes by
-    // there. The walk says where it is at moments still to come too, so a whole round of it is read, and none waited for.
+    // It sets out within seconds (#10395). The walk says where it is at moments still to come too, so a whole round of it is
+    // read, and none waited for.
     let mut was: Option<Reading> = None;
     let mut far = 0;
     let mut leaves = None;
@@ -202,6 +202,11 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     assert!(
         (300_000..=4_000_000).contains(&far),
         "it walked, inside its circle: {far}"
+    );
+    // At most 4 s until it goes, and 300 mm at 250 mm a second.
+    assert!(
+        leaves.is_some_and(|ms| ms <= 6_000),
+        "it goes soon after it was placed: {leaves:?} ms"
     );
 
     // The Soul walks up to where it is.
