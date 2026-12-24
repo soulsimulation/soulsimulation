@@ -59,6 +59,8 @@ void test('one lookup in every lit material on full, none on phones, and off by 
   assert.equal(patch.applies(lit, null, resolveLook('phone', world), 'phone'), false);
   assert.equal(patch.applies(lit, null, resolveLook('full', world), 'full'), true);
   assert.equal(patch.applies(new THREE.MeshBasicMaterial(), null, resolveLook('full', world), 'full'), false);
+  const land = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); land.name = 'far land: ground';
+  assert.equal(patch.applies(land.material, land, resolveLook('full', world), 'full'), false, 'the ground gets none, and has no sampler left for it');
   for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
     const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
     assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);

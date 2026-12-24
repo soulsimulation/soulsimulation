@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GROUND_LIGHT_GLSL, GroundLight, groundLight } from '../ground-light.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { lookPatches, registerLookFrame, registerLookPatch } from '../registry.ts';
+import { lookMatches } from './subjects.ts';
 
 export const bounce = {
   /** Strength of the light from below; 1 is physical, 0: no map, no lookup. */
@@ -24,7 +25,8 @@ export const bounce = {
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
 registerLookPatch({
   id: 'bounce', order: 140, uniforms: groundLight,
-  applies: (m: Lit, _object, { bounce: k }, tier) => tier === 'full' && k.strength > 0 && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial),
+  // the ground itself looks up, and its surface (#9942) has no sampler to spare
+  applies: (m: Lit, object, { bounce: k, ground }, tier) => tier === 'full' && k.strength > 0 && !lookMatches(ground.of, m, object) && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial),
   // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
   patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', GROUND_LIGHT_GLSL)
