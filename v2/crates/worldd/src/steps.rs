@@ -765,15 +765,15 @@ type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 type Place = (Id, Id, Id, Id, Vec3, Quat);
 
 /// How far beyond the room a carried part's way takes a Soul that left its crew steps clear of it (#9201), µm.
-const STEP_CLEAR_MORE: i64 = 300_000;
+pub(super) const STEP_CLEAR_MORE: i64 = 300_000;
 /// How far that Soul stands off a place of the build and off the length of a loose part a crew may take next, µm:
 /// a carrier stands within a hold's reach of the part, and a body its own room from that carrier.
-const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
+pub(super) const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 /// The step of that search, µm, and how far out it looks at most.
-const STEP_CLEAR_PITCH: i64 = 250_000;
+pub(super) const STEP_CLEAR_PITCH: i64 = 250_000;
 /// How far apart, middle to middle, the members of a build stand back from it, µm ([`Engine::stand_back`]).
 const STAND_APART: i64 = 1_250_000;
-const STEP_CLEAR_MOST: i64 = 8_000_000;
+pub(super) const STEP_CLEAR_MOST: i64 = 8_000_000;
 
 /// The public settling observation and the obstruction at the first
 /// set-down are distinct. A body need not be named for its move to matter.
@@ -1106,8 +1106,59 @@ fn stand_apart(
     out
 }
 
+/// The loose parts on `ground` that a place of `plan` takes, each along its length by [`STEP_CLEAR_WORK`]: added to
+/// `ways`, the one named `first` before all others. None when that one is not among them.
+pub(super) fn loose_ways(
+    (rules, loads): (&Rules, &BTreeMap<String, Load>),
+    tree: &Tree,
+    plan: Id,
+    ground: Id,
+    first: Option<Id>,
+    ways: &mut Vec<Way>,
+) -> Option<()> {
+    let gh = tree.handle(ground)?;
+    let site = tree.node(tree.handle(plan)?)?;
+    let takes = rules.kinds.get(site.kind().as_str())?;
+    let mut found = first.is_none();
+    for h in tree.children(gh).unwrap_or(&[]) {
+        let Some(n) = tree.node(*h).filter(|n| n.slot().is_none()) else {
+            continue;
+        };
+        let kind = plain(n.kind().as_str());
+        if !takes.slots.values().any(|allowed| allowed.contains(kind)) {
+            continue;
+        }
+        let (Some(load), Some(place)) = (loads.get(kind), n.place()) else {
+            continue;
+        };
+        let end = |sign: i64| {
+            let off = Vec3::new(
+                load.middle.x + sign * load.long.x,
+                load.middle.y + sign * load.long.y,
+                load.middle.z + sign * load.long.z,
+            );
+            place
+                .orientation
+                .rotate(off)
+                .ok()?
+                .plus(place.position)
+                .ok()
+        };
+        if let (Some(a), Some(z)) = (end(-1), end(1)) {
+            let way = ([a, z], STEP_CLEAR_WORK);
+            if first == Some(n.id()) {
+                found = true;
+                ways.insert(0, way);
+            } else {
+                ways.push(way);
+            }
+        }
+    }
+    found.then_some(())
+}
+
 /// How far `p` is from the stretch `a` to `b`, on the ground plane, µm.
-fn off_way(p: Vec3, [a, b]: [Vec3; 2]) -> i64 {
+pub(super) fn off_way(p: Vec3, [a, b]: [Vec3; 2]) -> i64 {
     let (dx, dz) = ((b.x - a.x) as i128, (b.z - a.z) as i128);
     let (px, pz) = ((p.x - a.x) as i128, (p.z - a.z) as i128);
     let len2 = dx * dx + dz * dz;
@@ -1465,45 +1516,73 @@ impl Engine {
         first: Option<Id>,
         ways: &mut Vec<Way>,
     ) -> Option<()> {
-        let gh = tree.handle(ground)?;
-        let site = tree.node(tree.handle(plan)?)?;
-        let takes = self.rules.kinds.get(site.kind().as_str())?;
-        let mut found = first.is_none();
-        for h in tree.children(gh).unwrap_or(&[]) {
-            let Some(n) = tree.node(*h).filter(|n| n.slot().is_none()) else {
-                continue;
-            };
-            let kind = plain(n.kind().as_str());
-            if !takes.slots.values().any(|allowed| allowed.contains(kind)) {
-                continue;
-            }
-            let (Some(load), Some(place)) = (self.loads.get(kind), n.place()) else {
-                continue;
-            };
-            let end = |sign: i64| {
-                let off = Vec3::new(
-                    load.middle.x + sign * load.long.x,
-                    load.middle.y + sign * load.long.y,
-                    load.middle.z + sign * load.long.z,
-                );
-                place
-                    .orientation
-                    .rotate(off)
-                    .ok()?
-                    .plus(place.position)
-                    .ok()
-            };
-            if let (Some(a), Some(z)) = (end(-1), end(1)) {
-                let way = ([a, z], STEP_CLEAR_WORK);
-                if first == Some(n.id()) {
-                    found = true;
-                    ways.insert(0, way);
-                } else {
-                    ways.push(way);
-                }
-            }
+        loose_ways((&self.rules, &self.loads), tree, plan, ground, first, ways)
+    }
+
+    /// #9242: where a walk of `body` to `thing` ends while `thing` is an assembly that still has an open place: beside it
+    /// ([`WorkSite::aside`]), so that nobody who comes to see it is sent to where its crews work. Clear of `taken` too,
+    /// where others are sent now. None, and the walk ends as one to any other thing, for whoever goes there to work: one
+    /// in the crew of a build on it or of a carry, or with a thing in hand that a place of it takes. None too once every
+    /// place is filled.
+    pub fn beside_work(
+        &self,
+        tree: &Tree,
+        (c, town): (&Controller, &sim::walk::town::Town),
+        body: Id,
+        thing: Id,
+        taken: &[(Id, [i64; 2])],
+    ) -> Option<(Id, Vec3)> {
+        let site = self.unfinished(tree, town, thing)?;
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        let works = |a: &Id| {
+            node(*a).and_then(|n| n.parent()) == Some(thing) || self.carries.contains_key(a)
+        };
+        let crew = |a: Id| self.activities.members(a).unwrap_or_default().iter();
+        let takes = &self.rules.kinds.get(node(thing)?.kind().as_str())?.slots;
+        let brings = (tree
+            .handle(body)
+            .and_then(|h| tree.children(h))
+            .into_iter()
+            .flatten())
+        .filter_map(|h| tree.node(*h))
+        .any(|n| (takes.values()).any(|kinds| kinds.contains(plain(n.kind().as_str()))));
+        if brings
+            || (self.activities.ids().into_iter().filter(works))
+                .any(|a| crew(a).any(|m| m.body == body))
+        {
+            return None;
         }
-        found.then_some(())
+        let ways = site.ways((&self.rules, &self.loads), tree)?;
+        let to = site.aside(town, c, body, &ways, taken)?;
+        Some((site.floor, to))
+    }
+
+    /// Assembly `thing` as a place of work, while one of its places is open (#9242).
+    fn unfinished(&self, tree: &Tree, town: &sim::walk::town::Town, thing: Id) -> Option<WorkSite> {
+        WorkSite::at(tree, self.asm.as_ref(), town, thing)
+            .filter(|site| crate::assembly::filled(tree, thing) < site.places.len())
+    }
+
+    /// #9242: the assembly build `activity` works on and where `body` may stand beside it, for one who stands where its
+    /// crews work. None for one who stands clear of that already, and where nobody works any more.
+    pub(super) fn out_of_work(
+        &self,
+        tree: &Tree,
+        (c, town): (&Controller, &sim::walk::town::Town),
+        body: Id,
+        activity: Id,
+    ) -> Option<(Id, Id, Vec3)> {
+        let thing = tree.node(tree.handle(activity)?)?.parent()?;
+        let site = self.unfinished(tree, town, thing)?;
+        let ways = site.ways((&self.rules, &self.loads), tree)?;
+        let own = class_radius(c, body) * 1000 + STEP_CLEAR_MORE;
+        let (on, [x, z]) = sim::index::place_of(c.body(body)?);
+        let here = Vec3::new(x, 0, z);
+        if on != site.floor || (ways.iter()).all(|(w, by)| off_way(here, *w) >= by + own) {
+            return None;
+        }
+        let to = site.aside(town, c, body, &ways, &[])?;
+        Some((thing, site.floor, to))
     }
 
     /// #6499: the steps back of `who`, members of build `activity` with no more to do on `plan` for now: each to the

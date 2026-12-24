@@ -485,10 +485,10 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   }
   const newest = samples.at(-1);
   if (newest) events.push({ at: newest.at, walking: false, seat: newest.seat });
-  // P5d D2: a recorded sit turns the drawing to its seat's facing from the sit's start, not at the hand-over
+  // P5d D2: a recorded sit, or lie, turns the drawing to its seat's facing from its start, not at the hand-over
   const sits = new Set<number>();
   for (const m of moves) {
-    if (m.kind !== 'sit') continue;
+    if (m.kind === 'rise') continue;
     const seat = sitSeat(samples, m);
     if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
     if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
@@ -664,7 +664,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
-      const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
+      const drawn = standing ?? (seatHere && !seatHere.ride ? seatHere.turns?.(t) ?? handoff ?? ordinary : ordinary);
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;

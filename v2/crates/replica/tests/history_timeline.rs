@@ -73,13 +73,16 @@ fn set(node: Id, n: u64) -> Change {
     }
 }
 fn bundle(h: &Header, state: &State, es: &[Effect], observed: bool) -> Bundle {
+    bundle_from(0, h, state, es, observed)
+}
+fn bundle_from(start: i64, h: &Header, state: &State, es: &[Effect], observed: bool) -> Bundle {
     let snapshot = public_snapshot(state, &Redactions::default());
     let view = Value::Map(BTreeMap::from([(
         8,
         Value::Array(es.iter().map(Effect::to_value).collect()),
     )]));
     if !observed {
-        return Bundle::new(h.hash().to_bytes(), 0, 60_000_000, snapshot, view).unwrap();
+        return Bundle::new(h.hash().to_bytes(), start, 60_000_000, snapshot, view).unwrap();
     }
     let mut s = state.clone();
     let base = project(h, &s).unwrap();
@@ -114,10 +117,10 @@ fn bundle(h: &Header, state: &State, es: &[Effect], observed: bool) -> Bundle {
         ),
         (8, Value::Bytes(vec![0; 32])),
     ]));
-    Bundle::new_based(h.hash().to_bytes(), 0, 60_000_000, snapshot, view, obs).unwrap()
+    Bundle::new_based(h.hash().to_bytes(), start, 60_000_000, snapshot, view, obs).unwrap()
 }
 fn read(h: &Header, b: &Bundle, from: i64) -> Timeline {
-    Timeline::read(h.stored(), b.bytes(), &b.hash(), from, 60_000_000).unwrap()
+    Timeline::read(h.stored(), b.bytes(), &b.hash(), from, from + 60_000_000).unwrap()
 }
 fn parity(h: &Header, b: &Bundle, from: i64, times: &[i64]) {
     let t = read(h, b, from);
@@ -257,12 +260,73 @@ fn rejects_corruption_and_malformed_input() {
             &h,
             &s,
             &[
-                effect(0, 2, h.zone, vec![set(h.zone, 1)]),
-                effect(1, 1, h.zone, vec![set(h.zone, 2)]),
+                effect(0, 2_000_000, h.zone, vec![set(h.zone, 1)]),
+                effect(1, 999_999, h.zone, vec![set(h.zone, 2)]),
             ],
             observed,
         );
-        assert!(Timeline::read(h.stored(), b.bytes(), &b.hash(), 0, 3).is_err());
+        let read = Timeline::read(h.stored(), b.bytes(), &b.hash(), 0, 3_000_000);
+        assert!(read.is_err(), "more than a second back");
+    }
+}
+/// #10251: worlds hold minutes in which a record is a tick older than the one before it. It is played at that one's
+/// time, what it changed kept, and counted; a second back is the most.
+#[test]
+fn a_record_up_to_a_second_older_plays_at_the_time_of_the_one_before() {
+    let h = header();
+    let a = id(&h, 1);
+    let s = State::start(h.zone, h.kinds[0].clone());
+    let es = [
+        effect(0, 1_000_000, h.zone, vec![create(&h, a, h.zone)]),
+        effect(1, 5_000_000, h.zone, vec![set(h.zone, 1)]),
+        effect(2, 4_950_000, a, vec![set(a, 7)]),
+        effect(3, 4_000_000, h.zone, vec![set(h.zone, 2)]),
+        effect(4, 6_000_000, a, vec![Change::Remove { node: a }]),
+    ];
+    for observed in [false, true] {
+        let b = bundle(&h, &s, &es, observed);
+        let t = read(&h, &b, 0);
+        let at: Vec<_> = t.transitions.iter().map(|t| t.at).collect();
+        assert_eq!(at, [1_000_000, 5_000_000, 5_000_000, 5_000_000, 6_000_000]);
+        assert_eq!((t.stats.late.count, t.stats.late.first), (2, Some(2)));
+        let Value::Map(out) = t.to_value() else {
+            panic!("a map")
+        };
+        let said = Value::Array(vec![Value::Uint(2), Value::Uint(2)]);
+        assert_eq!(out.get(&8), Some(&said));
+        parity(&h, &b, 0, &[4_960_000, 5_000_000, 5_500_000, 6_000_000]);
+        let in_order = bundle(&h, &s, &es[..2], observed);
+        let Value::Map(out) = read(&h, &in_order, 0).to_value() else {
+            panic!("a map")
+        };
+        assert_eq!(out.get(&8), None, "nothing to say");
+    }
+}
+/// #10267: a minute, once begun, is never opened again, so the first record of the next may be a tick older than its
+/// start. It is played at the start and counted like any other late one, and a second is the most here too.
+#[test]
+fn a_first_record_from_before_the_minute_plays_at_its_start() {
+    const START: i64 = 60_000_000;
+    let h = header();
+    let a = id(&h, 1);
+    let s = State::start(h.zone, h.kinds[0].clone());
+    let es = |first| {
+        [
+            effect(0, first, h.zone, vec![create(&h, a, h.zone)]),
+            effect(1, START + 1_000_000, a, vec![set(a, 7)]),
+        ]
+    };
+    for observed in [false, true] {
+        let b = bundle_from(START, &h, &s, &es(START - 50_000), observed);
+        let t = read(&h, &b, START);
+        assert!(t.initial.contains_key(&a), "there from the start on");
+        let at: Vec<_> = t.transitions.iter().map(|t| t.at).collect();
+        assert_eq!(at, [START + 1_000_000]);
+        assert_eq!((t.stats.late.count, t.stats.late.first), (1, Some(0)));
+        parity(&h, &b, START, &[START, START + 1_000_000]);
+        let b = bundle_from(START, &h, &s, &es(START - 1_000_001), observed);
+        let read = Timeline::read(h.stored(), b.bytes(), &b.hash(), START, 2 * START);
+        assert!(read.is_err(), "more than a second before the start");
     }
 }
 #[test]

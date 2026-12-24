@@ -568,7 +568,7 @@ fn a1_a2_a3_served_world_ends_a_set_down_thing_once_across_a_restart() {
     let (_, before) = logged(&dir.join("log"));
     assert!(before.is_empty(), "not ended before its time: {before:?}");
 
-    // Served again: the end is rebuilt from the tree's timers and fires once, at its due time.
+    // Served again: the end is rebuilt from the tree's timers and fires once, in the tick of its due time.
     let w = serve(&dir, &socket);
     let restart = w.line("restart: ");
     println!("A2: {restart}");
@@ -577,7 +577,15 @@ fn a1_a2_a3_served_world_ends_a_set_down_thing_once_across_a_restart() {
     w.kill();
     let (records, got) = logged(&dir.join("log"));
     println!("A1/A2: set down at {at}, due {due}; ends {got:?}");
-    assert_eq!(got, vec![(thing, due)], "one end, at set-down + lifetime");
+    let [(ended, when)] = got[..] else {
+        panic!("one end: {got:?}")
+    };
+    // Written in the tick it is due before the end of, at that tick's time (#10251).
+    assert_eq!(ended, thing);
+    assert!(
+        (due - 50_000..=due).contains(&when),
+        "at set-down + lifetime: {when}, due {due}"
+    );
 
     // A3: the log replayed onto the world as built gives a tree without the thing and no end pending: the end is in
     // the log, not recomputed. A third start writes no second end, and starts at the last logged state.
@@ -609,6 +617,6 @@ fn a1_a2_a3_served_world_ends_a_set_down_thing_once_across_a_restart() {
     std::thread::sleep(Duration::from_secs(1));
     w.kill();
     let (_, after) = logged(&dir.join("log"));
-    assert_eq!(after, vec![(thing, due)], "still one end");
+    assert_eq!(after, got, "still one end");
     let _ = std::fs::remove_dir_all(&d);
 }
