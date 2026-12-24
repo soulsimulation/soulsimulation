@@ -79,10 +79,14 @@ export const paneGlass = {
   ripple: 0.4,
   /** Coloured light keeps at least this share of the luminance white light would have there; 0: what the glass leaves. */
   sunBright: 0,
+  /** The same under a low sun. */
+  lowSunBright: 0,
   /** How much of its hue it shows: 1 is the pane's own, 0 is white. */
   sunHue: 1,
   /** Share of it that a surface sends back as it came, without its own colour: 0 is a clean matt body. */
   sunPale: 0,
+  /** The same under a low sun. */
+  lowSunPale: 0,
 };
 
 /** As many bodies with panes as a world is drawn with; more than that, and the smallest go by the box they stand in. */
