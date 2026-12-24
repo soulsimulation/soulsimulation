@@ -83,7 +83,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the time of that start.
   Nothing is to be done; the folder may be removed once somebody has looked at it. Without such a copy the start is
   refused, `served-fork-support-mismatch`, with the file's name: [restore](restore.md) the newest backup into a new folder,
-  copy only the named files from its `entries/` into the stopped world, and start the world.
+  copy only the named files from its `entries/` into the stopped world, and start the world. A file from before a
+  release goes by its own words: it shows again what that release closed, until a release changes it. A file a release
+  added, which `boot` does not name, is never put back: changed by hand, it is served as it is, and no release changes it
+  (`entries.changed-here`).
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's

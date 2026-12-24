@@ -1955,6 +1955,29 @@ mod tests {
         given("stage", &w, &offers("one"));
         let p = plan(&w, &offers("two"), By::Release).unwrap();
         assert_eq!((p.changes.len(), p.held.len()), (1, 0));
+        // Changed by hand since, a listed file is nobody's again, and no start of the world writes it down as a
+        // release's: neither one that came after the world was made, nor one the operator took.
+        for (name, mine) in [
+            ("test.bench.json", bench("mine")),
+            ("test.stool.json", stool("mine")),
+        ] {
+            let at = w.join("entries").join(name);
+            let whole = std::fs::read(&at).unwrap();
+            std::fs::write(&at, &mine).unwrap();
+            let list = || std::fs::read(w.join(ENTRIES_MADE).join(Changes::FILE)).unwrap();
+            let was = list();
+            // The start of the one `boot` names is only this last step: before it, the file is put back.
+            crate::entries_mend::last(&w).unwrap();
+            assert_eq!(list(), was, "{name}");
+            if name == "test.bench.json" {
+                assert!(!crate::entries_mend::at_start(&w).unwrap());
+                let p = plan(&w, &offers("two"), By::Release).unwrap();
+                assert!(p.changes.is_empty(), "a stranger's text is overwritten");
+                assert!(p.held.concat().starts_with(why), "{:?}", p.held);
+            }
+            assert_eq!(std::fs::read(&at).unwrap(), mine.as_bytes());
+            std::fs::write(&at, whole).unwrap();
+        }
         // A list that is there and does not read is no word that no release changed anything.
         let list = w.join(ENTRIES_MADE).join(Changes::FILE);
         std::fs::remove_file(&list).unwrap();

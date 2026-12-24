@@ -99,9 +99,13 @@ pub fn at_start(dir: &Path) -> R<bool> {
 }
 
 /// Of each file a release changed, the text it has now becomes the last on the list ([`Changes`]): the one [`mend`] looks
-/// for first, whatever was staged and never came in, or came in and went out again.
-fn last(dir: &Path) -> R<()> {
+/// for first, whatever was staged and never came in, or came in and went out again. Only a text the list has, or the one
+/// `boot` names: any other is somebody's own, and a start never writes it down as a release's.
+pub(crate) fn last(dir: &Path) -> R<()> {
     let mut changes = Changes::read(dir)?;
+    let boot = std::fs::read(dir.join("boot")).ok();
+    let boot = boot.and_then(|b| boot_entries(&b)).unwrap_or_default();
+    let named = |file: &str, now: &[u8]| boot.iter().any(|(f, hash)| f == file && hash == now);
     let mut moved = Vec::new();
     for file in changes.files() {
         let Ok(now) = std::fs::read(dir.join("entries").join(file)) else {
@@ -109,9 +113,10 @@ fn last(dir: &Path) -> R<()> {
         };
         let now = sha256(&now);
         if changes.of(file).next() != Some(to_hex(&now).as_str()) {
-            // One not listed is the one `boot` names.
-            let by = changes.by(file, &now).unwrap_or(By::Release);
-            moved.push((file.to_owned(), now, by));
+            let made = named(file, &now).then_some(By::Release);
+            if let Some(by) = changes.by(file, &now).or(made) {
+                moved.push((file.to_owned(), now, by));
+            }
         }
     }
     if moved.is_empty() {

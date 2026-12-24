@@ -123,8 +123,9 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
 - A world made from a template whose entries a release changed (#10234) is whole only with `entries.made/`, which is part of
   its support. A copy without it, from a tool of before that, does not fit (`a file boot names differs`): a restore takes
   the newest copy that fits, with the entries the world was made with, or refuses, and leaves nothing. A copy a build from
-  before that ships after a rollback lacks `entries.made/left/`, what the release had put in: the world is whole, but
-  the next release's plan cannot say which of its things still hold something of that release.
+  before that ships after a rollback lacks `entries.made/left/`, what the release had put in. A world restored from it
+  is whole, but a kind whose things still hold a value of that release's is held at the next one
+  (`entries.state-number-held`): it stays on the world's entry.
 - To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
   it is sealed for that key. The world must not run, for a running one ships its folder's again.
 - Each line and the last one say how many supports the bucket keeps beside the newest, and how large they are: `its
