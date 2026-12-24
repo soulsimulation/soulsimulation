@@ -281,6 +281,60 @@ fn o3b_a4_mark_follows_the_pointer_and_an_empty_claim_loses_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// #10475: a start whose folder does not reach the mark, or begins past it, is refused and takes no claim: the record
+/// stays as it was, and the writer in force goes on. The folder that fits takes the next epoch.
+#[test]
+fn i10475_a_refused_start_takes_no_claim() {
+    let store = Memory::default();
+    let mut a = shipper(&store, Fake::default());
+    for n in 0..3 {
+        a.push(item(n, n == 2)).expect("pushes");
+    }
+    a.poll().expect("polls");
+    assert_eq!(a.mark().recorded(), 3);
+    let key = WorldRecord::key(&LINEAGE, zone());
+    let record = || store.get(&key).expect("reads").expect("a record").bytes;
+    let before = record();
+    let mut b = Directory::new(&store, Name::new("machine-b").expect("a name"));
+    for held in [0..2, 4..6] {
+        let e = take_over(&mut b, &LINEAGE, zone(), held.clone()).expect_err("refused");
+        assert_eq!(e.name, "restart-gap", "{held:?}");
+        assert!(record() == before, "{held:?}: the record is as it was");
+    }
+    a.push(item(3, true)).expect("pushes");
+    a.poll().expect("the writer in force ships and moves its mark");
+    assert_eq!(a.mark().recorded(), 4);
+    let claim = take_over(&mut b, &LINEAGE, zone(), 0..4).expect("it fits");
+    assert_eq!((claim.takeover.epoch, claim.takeover.from), (2, 4));
+}
+
+/// #10475: a mark that moves between a claim's read and its write is asked about again: the folder that no longer
+/// reaches it takes no claim.
+#[test]
+fn i10475_a_mark_that_moves_meanwhile_is_asked_about_again() {
+    let store = Memory::default();
+    let mut a = Directory::new(&store, Name::new("machine-a").expect("a name"));
+    a.set_build(&LINEAGE, zone(), &[0x12; 34]).expect("pins");
+    let mut running = a.claim(&LINEAGE, zone()).expect("claims");
+    let mut b = Directory::new(&store, Name::new("machine-b").expect("a name"));
+    let mut asked = Vec::new();
+    let e = b
+        .claim_where(&LINEAGE, zone(), |from| {
+            asked.push(from);
+            if asked.len() == 1 {
+                a.ship(&mut running, 7).expect("the mark moves");
+            }
+            if from > 5 {
+                return refuse("restart-gap", "too old");
+            }
+            Ok(())
+        })
+        .expect_err("refused");
+    assert_eq!((e.name, asked), ("restart-gap", vec![0, 8]));
+    let rec = a.world(&LINEAGE, zone()).expect("a record");
+    assert_eq!(rec.current().expect("a claim").epoch, 1);
+}
+
 /// #7660: a world restored, taken over and lost again seconds later is restored again with every shipped record.
 /// Its folder's checkpoint is at its first record, before its first piece; the pointer never names a piece that has
 /// not landed, so the one in force stays and the pieces it was restored from are still read. Once its first piece
