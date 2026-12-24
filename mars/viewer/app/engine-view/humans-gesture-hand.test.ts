@@ -68,3 +68,27 @@ test('a wave and a touch recorded on one hand are drawn on that arm; with no han
     }
   } finally {setHumanGround(null);}
 });
+
+// #10373: eating is drawn on the hand the record names: at the bowl the world says it touches, then at the mouth; the other rests.
+test('eating recorded on one hand is drawn on that hand, on the other as its mirror; with no hand named, as before',async()=>{
+  setHumanGround(()=>0);
+  try {
+    for(const name of Object.keys(CHARACTER_WIRE)){
+      const {template:source}=await template(name),bowl:[number,number,number]=[.45,.8,0];
+      const run=(extra:Partial<SampledHuman>)=>{
+        const views=new HumanViews();views.setTemplates([source]);const out:Record<'left'|'right',number[]>[]=[];
+        for(let step=0;step<=160;step++){const s=step*.05;
+          views.setFrame([{id:'x',p:[0,0,0],yaw:0,walk:0,walkDist:0,activity:'eat',baseActivity:'sit',seatHeight:.46,activityAge:s+2,handAt:bowl,...extra}],40+s);views.render(1);
+          out.push(Object.fromEntries((views.bones().x.arms as Arm[]).map(a=>[a.side,[...a.palm]])) as Record<'left'|'right',number[]>);}
+        views.clear();return out;
+      };
+      const left=run({loopHand:'left'}),right=run({loopHand:'right'}),none=run({});assert.deepEqual(right,none,`${name}: no hand named is the right one, as before`);
+      const high=(way:Record<'left'|'right',number[]>[],side:'left'|'right')=>Math.max(...way.map(p=>p[side][1])),near=(way:Record<'left'|'right',number[]>[],side:'left'|'right')=>Math.min(...way.map(p=>Math.hypot(p[side][0]-bowl[0],p[side][2]-bowl[2])));
+      for(const [way,hand,other] of [[left,'left','right'],[right,'right','left']] as const){
+        assert(high(way,hand)>high(way,other)+.15,`${name}: the ${hand} hand goes to the mouth (${high(way,hand)}, the other ${high(way,other)})`);
+        assert(near(way,hand)<.03,`${name}: the ${hand} hand comes to its bowl (${near(way,hand)} m)`);
+      }
+      assert(Math.abs(high(left,'left')-high(right,'right'))<.03,`${name}: as high on either side`);
+    }
+  } finally {setHumanGround(null);}
+});

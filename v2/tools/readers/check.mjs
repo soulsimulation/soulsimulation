@@ -2,6 +2,7 @@
 // and the early-ask case. Part N+1 is asked before the pointer names it (it must be a 404 that is not kept), then
 // again once the pointer names it, through the same address: it must arrive, whole (its SHA-256 equal to its ETag).
 // A cache that kept the 404 (Fact 3: three minutes on Cloudflare by default) fails here.
+// A world that has no part yet is said to have none (`noPartYet`), and its baseline is checked instead.
 // Usage: node check.mjs <base URL> <stream path>. Prints one `check {json}` line; exits 1 when a check fails.
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { agentFor, get, readPointer, sha256 } from './readers.mjs';
@@ -26,6 +27,18 @@ export async function check(base, stream) {
   expect(/max-age=1\b/.test(out.pointer.cacheControl) && !/immutable/.test(out.pointer.cacheControl), 'pointer cache-control');
 
   const n = ptr.newest;
+  if (n === undefined) {
+    // A new, large world in which nothing has happened yet: its baseline holds all of it, and there is no part to ask for.
+    out.noPartYet = 'no part yet: only the pointer and the baseline are checked';
+    const baseline = await at(`${ptr.dir}baseline`);
+    out.baseline = { status: baseline.status, cacheControl: cc(baseline) };
+    expect(baseline.status === 200, `baseline ${baseline.status}`);
+    expect(/immutable/.test(cc(baseline)), 'baseline cache-control');
+    expect(ptr.dir === `g/${sha256(baseline.body)}/`, 'baseline checksum');
+    agent.destroy();
+    out.pass = out.failures.length === 0;
+    return out;
+  }
   const part = await at(ptr.dir + n);
   out.part = { number: n, status: part.status, cacheControl: cc(part), etag: part.headers.etag ?? null };
   expect(part.status === 200, `part ${n} ${part.status}`);

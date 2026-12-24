@@ -258,10 +258,22 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   that recovers from the store alone (no `stream-backup/`) cuts no part where the store's chain ends. Its first cut,
   once the world has moved past the recovered cursor, starts a new generation whose baseline holds those records, so
   it does not cut a part again at an address viewers may hold. If the store was behind, the parts it lacked are a gap
-  in the stream's history. One case is left: a generation's address is its baseline's digest, and the stream is
-  deterministic, so if the old machine's lost tail rolled over at the very cursor the new machine first moves to, the
-  two generations' addresses match. Salting the address with the takeover epoch would fix that; it is a format change,
-  follow-up R16.
+  in the stream's history.
+  **One case is left.** A generation's address is its baseline's digest, and the same records make the same baseline. So
+  the new machine's generation has the address of one the lost machine had begun, with other parts after it, when all
+  of this comes together: the machine is lost with its spool; the end of its log is lost too; the store's head still
+  names the generation before; and the new machine begins its generation at the very record the lost one did. Mostly
+  that takes a lost tail that rolled over just there. In two places it is likelier, as the first cut itself begins a
+  generation: in the first seconds of a new world of 1,000 things or more (#10394), and in the seconds after a world's
+  ground grew past 1.5 km a side (#10197), each until the backup has put the new generation's head.
+  - **What one sees:** nothing in the journal or in `health.json`. A page that gets one of the lost machine's parts from
+    a cache refuses it, takes the generation once more, and then stands still at what it could play. A page whose cache
+    holds none of them is well.
+  - **What ends it:** the world's next generation, after 240 parts (about 2 minutes of a busy world, longer where little
+    happens). Those pages then go on by themselves.
+  - **What an operator can do:** wait for that. There is no command that begins a generation by hand.
+  - A mark of the machine in the baseline would close it. Every reader in use refuses a baseline with a field more, so
+    that waits for the next change of the baseline's format.
 - **`"stream_backup":{"state":"fenced"}`** means the store's chain head is another writer's: an older instance of
   this world still running beside a newer one (on this machine or another). The fenced one never writes over it
   and stops backing up for good; its viewers are unaffected. Stop the instance that should not be running. If the
