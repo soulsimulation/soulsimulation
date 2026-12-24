@@ -1,0 +1,50 @@
+name: trial-10179-floors
+on:
+  push:
+    branches: [trial/10179-floors-6]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          bash -c 'source <(sed -n "/^ENGINE_OWN=/,/^no_kind_names/p" tools/ci.sh | sed "\$d"); kind_names'; kn=$?
+          node tools/arch/check.mjs 2>&1 | tail -2; k=${PIPESTATUS[0]}
+          cargo clippy -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -80; c=${PIPESTATUS[0]}
+          cargo test -p worldd --test roam --no-fail-fast -- floors --nocapture 2>&1 | grep -a -v 'Compiling' | cut -c1-600 | tail -120; l=${PIPESTATUS[0]}
+          cargo test -p worldd --test roam --no-fail-fast -- --skip floors 2>&1 | grep -a '^error\|^test \|panicked\|result:' | cut -c1-300 | tail -60; r=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served --no-fail-fast -- roam 2>&1 | grep -a '^error\|^test \|panicked\|result:' | cut -c1-300 | tail -30; e=${PIPESTATUS[0]}
+          cargo test -p worldd --lib --no-fail-fast -- the_world_moves 2>&1 | grep -a '^error\|^test \|panicked\|result:' | cut -c1-300 | tail -30; u=${PIPESTATUS[0]}
+          R=crates/worldd/src/roam.rs; cp $R /tmp/new.rs
+          old() { git fetch -q --depth=1 origin $1; git show $1:v2/$R > $R; echo "== $2"; cargo test -p worldd --test roam --no-fail-fast -- $3 --nocapture 2>&1 | grep -a '^error\|^test \|panicked\|result:\|it was at\|um in the tick' | cut -c1-300; cp /tmp/new.rs $R; }
+          old 15156db083d132f01307a31ebd3528f37a18abfa "with roam.rs of 15156db083 (must fail)" "one_that_lost_its_floor plot_that_is_turned"
+          echo "EXITS fmt=$f kinds=$kn arch=$k clippy=$c floors=$l roam=$r served=$e lib=$u"
+          test "$f$kn$k$c$l$r$e$u" = 00000000
