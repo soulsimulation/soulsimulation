@@ -39,6 +39,8 @@ jobs:
         with: { dest: '${{ runner.temp }}/setup-pnpm' }
       - name: The packages
         run: pnpm install --frozen-lockfile
+      - name: The body models
+        run: timeout 840 pnpm assets:pull --quiet
       - name: The model from its author's file
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh kit
