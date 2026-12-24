@@ -483,6 +483,18 @@ fn maps(server: &Served) -> usize {
     maps.len()
 }
 
+/// Runs the world until its walkers have a map with nothing shut about where a thing was put down last, as a start would
+/// build it.
+fn opens(l: &Line, server: &Served) {
+    let from = l.now();
+    let open = |l: String| l.contains("test-map differ=0 shut=0 ");
+    while !server.lines.try_iter().any(open) {
+        assert!(l.now() - from < 5 * M, "where it stood stays shut");
+        pass(&l.w, Duration::from_millis(250));
+    }
+    println!("#10182 open after {} ms more", (l.now() - from) / 1_000);
+}
+
 /// `soul`'s intent with no target.
 fn alone(soul: &mut Hand, verb: &str) -> Got {
     soul.send_to(verb, None, BTreeMap::new());
@@ -1155,6 +1167,32 @@ fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let got = put(90, "where it stood", [stood.x, stood.z]);
     assert_eq!(got.kind, 1, "{got:?}");
     l.at("stop_2");
+}
+
+/// It goes on from a stop with somebody aboard: the ground it stood on is open at once, as it would be after a start, and
+/// whoever crosses there goes straight over it. No creator's edit cuts a map here.
+#[test]
+fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
+    const Z: i64 = -101_500;
+    let l = seeded("line-left-ground", &ALL);
+    let (server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    // Over against the stop: as it stands there it lies between her and where she goes then.
+    let b = goes(&l, &mut bea, [EDGES[1] - 3_500, Z]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    // What was said before it had her aboard tells nothing of her ride.
+    maps(&server);
+    l.between(0);
+    opens(&l, &server);
+    let had = l.rows(b).len();
+    goes(&l, &mut bea, [EDGES[1] + 2_500, Z]);
+    let aside = |r: &(Id, Option<u64>, Vec3)| (r.2.z / 1_000 - Z).abs();
+    let aside = l.rows(b)[had..].iter().map(aside).max().expect("she went");
+    println!("#10182 she went {aside} mm aside at most");
+    assert!(aside < 500, "straight over where it stood");
+    assert_eq!(l.seat(a).0, l.bus, "with Ada still aboard");
 }
 
 /// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.
