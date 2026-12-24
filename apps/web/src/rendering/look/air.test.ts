@@ -5,7 +5,7 @@ import type { Daylight } from '../../daylight.ts';
 import { installAtmosphereChunks } from '../../atmosphere/chunks.ts';
 import { airLight, readAirLight } from './air-light.ts';
 import { AirDust } from './air-dust.ts';
-import { dustTime, sunHigh } from './groups/air.ts';
+import { dustTime, insideShell, sunHigh } from './groups/air.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { lookPasses, lookPatches, type LookShader } from './registry.ts';
 
@@ -35,6 +35,12 @@ void test('the sun is read through both of the page\'s shadow maps, and not at a
 void test('the sun is low up to 20 degrees and high from 50, wherever its light aims', () => {
   const at = (degrees: number) => { const target = new THREE.Object3D(); target.position.set(40, 3, -7); const a = degrees * Math.PI / 180; return sunHigh({ position: new THREE.Vector3(40 + 90 * Math.cos(a), 3 + 90 * Math.sin(a), -7), target }); };
   assert.equal(at(12), 0); assert.equal(at(19), 0); assert.ok(at(35) > 0.3 && at(35) < 0.7); assert.equal(at(51), 1); assert.equal(at(90), 1);
+});
+
+void test('an eye goes into a shell without a step, and is outside where there is none', () => {
+  const shell = { at: (x: number) => x < 0 ? 1 : 0 }, at = (x: number) => insideShell(shell, new THREE.Vector3(x, 2, 0));
+  assert.equal(at(-10), 1); assert.equal(at(10), 0); assert.equal(insideShell(null, new THREE.Vector3()), 0);
+  for (let x = -5; x < 5; x += 0.5) assert.ok(at(x) - at(x + 0.5) >= 0 && at(x) - at(x + 0.5) < 0.3);
 });
 
 void test('distance goes into what the page fogs, and leaves glow and unfogged things alone', () => {
