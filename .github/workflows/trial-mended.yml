@@ -1,0 +1,105 @@
+name: trial-10234-i
+on:
+  push:
+    branches: [trial/10234-i]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Format
+        working-directory: v2
+        run: cargo fmt --check || echo "FORMAT differs" | tee -a "$RUNNER_TEMP/exits"
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          t() { local name=$1; shift; "$@" > "$RUNNER_TEMP/$name.log" 2>&1; local rc=$?; grep -E "^test result|FAILED|panicked|^error|^not ok|^# (pass|fail)" "$RUNNER_TEMP/$name.log" | tail -25; echo "EXIT $name=$rc" | tee -a "$RUNNER_TEMP/exits"; }
+          t units cargo test -p worldd --locked --lib --bins
+          t served cargo test -p worldd --locked --test edit_served -- --nocapture mended_fork entries fork named_things room_in_a_place
+          grep -E "moments looked back" "$RUNNER_TEMP/served.log"
+          t serve cargo test -p worldd --locked --test serve
+          t directoryd cargo test -p directoryd --locked
+          t ops cargo test -p ops -p supervisor --locked
+          cargo build -p worldd -p templates -p ops -p supervisor -p directoryd --locked --quiet
+          t restore node --test tools/ops/restore-after-release.test.mjs
+          t ship node --test tools/ops/support-ship.test.mjs
+          t lists node --test tools/ops/archive-world.test.mjs tools/ops/tests/operator-archive.test.mjs
+          t release bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 && npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 && mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground && ln -sfn ../../generators ../packages/node_modules/@souls/generators && node --test tools/ops/release/release.test.mjs'
+          t clippy cargo clippy -p directoryd -p worldd -p ops --all-targets --locked -- -D warnings
+      # The engine of the cut before, its own checkout and target folder.
+      - name: The older engine
+        run: |
+          at=$RUNNER_TEMP/older; sha=9dacf0f4d6d1089f28a3353cbaa8642e0d33f4ac
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$sha"
+          git worktree add -q "$at" "$sha"
+          (cd "$at/v2" && CARGO_TARGET_DIR=$RUNNER_TEMP/older-target cargo build -p worldd -p templates --locked --quiet)
+          mkdir -p "$at/v2/target/debug"
+          cp "$RUNNER_TEMP"/older-target/debug/{worldd,templates} "$at/v2/target/debug/"
+          rm -rf "$RUNNER_TEMP/older-target"
+      - name: A world of the older engine, changed by this one, and back
+        working-directory: v2
+        run: |
+          set +e
+          export MADE_ROOT=$RUNNER_TEMP/older MADE_BIN=$RUNNER_TEMP/older/v2/target/debug
+          node --test --test-name-pattern 'mended' tools/ops/restore-after-release.test.mjs > "$RUNNER_TEMP/older.log" 2>&1; rc=$?
+          grep -E "would change|kept as they are|put back for|rolled back|^ok|^not ok" "$RUNNER_TEMP/older.log" | cut -c1-200
+          echo "EXIT older=$rc" | tee -a "$RUNNER_TEMP/exits"
+      # Each arm takes one rule away; it is red when its test does NOT fail.
+      - name: Arms
+        working-directory: v2
+        run: |
+          set +e
+          src=crates/worldd/src/entries_upgrade.rs
+          arm() { # name, file, python edit, test args...
+            local name=$1 file=$2 edit=$3; shift 3
+            cp "$file" "$RUNNER_TEMP/kept"
+            python3 -c "import sys; p=sys.argv[1]; s=open(p).read(); n=eval(sys.argv[2]); assert n != s, 'no edit'; open(p,'w').write(n)" "$file" "$edit" || { echo "ARM $name: no edit" | tee -a "$RUNNER_TEMP/exits"; return; }
+            cargo test -p worldd --locked "$@" > "$RUNNER_TEMP/$name.log" 2>&1; local rc=$?
+            grep -E "^test .*FAILED|panicked at|^error" "$RUNNER_TEMP/$name.log" | head -12; tail -5 "$RUNNER_TEMP/$name.log"
+            if grep -q "^error" "$RUNNER_TEMP/$name.log" && ! grep -q "FAILED" "$RUNNER_TEMP/$name.log"; then rc=compile; fi
+            echo "ARM $name: exit $rc" | tee -a "$RUNNER_TEMP/exits"
+            cp "$RUNNER_TEMP/kept" "$file"
+          }
+          arm fits crates/worldd/src/boot.rs "s.replace('    let named = |file: &str, now: Vec<u8>| match changes.by(file, &now) {', '    let named = |file: &str, now: Vec<u8>| match changes.by(file, &now).filter(|_| made.len() > 1000) {')" --test edit_served mended_fork
+          arm mend crates/worldd/src/entries_mend.rs "s.replace('now.as_slice() == hash || changes.by(file, &now).is_some()', 'now.as_slice() == hash || changes.by(file, &now).is_some() && file.is_empty()')" --test edit_served mended_fork
+          # The whole change away: main's engine under this branch's served tests.
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" 20c2eab00a3afe93b123c6a5583bced40b8a07f9
+          git checkout -q 20c2eab00a3afe93b123c6a5583bced40b8a07f9 -- crates/worldd/src crates/directoryd/src
+          cargo test -p worldd --locked --test edit_served -- mended_fork entries_upgrade_is a_fork_gets > "$RUNNER_TEMP/before.log" 2>&1; rc=$?
+          grep -E "^test .*(FAILED|ok)$|panicked at|^error" "$RUNNER_TEMP/before.log" | head -20
+          grep -q "^test .*FAILED" "$RUNNER_TEMP/before.log" || rc=compile
+          echo "ARM before: exit $rc" | tee -a "$RUNNER_TEMP/exits"
+          cat "$RUNNER_TEMP/exits"
+      - name: The answer
+        run: |
+          cat "$RUNNER_TEMP/exits"
+          ! grep -q "FORMAT" "$RUNNER_TEMP/exits"
+          ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits"
+          test "$(grep -c '^EXIT .*=0$' "$RUNNER_TEMP/exits")" = 11
+          test "$(grep -c '^ARM .*: exit 101$' "$RUNNER_TEMP/exits")" = 3
