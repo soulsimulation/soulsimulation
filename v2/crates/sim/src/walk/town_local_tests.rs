@@ -1491,6 +1491,50 @@ fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
     }
 }
 
+/// #10490: a ground whose parts lie far apart is cut only near them, and what comes between them brings squares of its
+/// own. A wall 40 km from either part is placed and removed: the squares come and go with it, and the town equals the
+/// whole each time, in every prepared class. A wall on the far part is still rebuilt locally.
+#[test]
+fn i10490_between_parts_far_apart_a_wall_comes_and_goes_as_in_the_whole() {
+    let tile = |x: i64| {
+        format!(
+            r#"{{"tx": {x}, "tz": {x}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+          "kinds": [{{"ref": "core-block@1", "hash": "ab", "name": "core:block", "form": "point"}}],
+          "things": [{{"id": "e_1", "def": "core-block@1", "ref": "core-block@1", "parent": null,
+            "pose": [8000, 0, 8000, 0], "world": [8000, 0, 8000, 0], "scale_ppm": 1000000,
+            "solids": [[0, 0, 500, 500, 0, 0, 900, 1, 0]]}}],
+          "doors": [], "places": [], "bake": {{}}, "byRef": {{}},
+          "ground": {{"tileM": 32, "tiles": [{}, {}]}}}}"#,
+        tile(0),
+        tile(2_500)
+    );
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let squares = |t: &Town| t.basis().open.squares.len();
+    let before = squares(&t);
+    for (m, local) in [(40_008, false), (80_008, true)] {
+        for there in [true, false] {
+            let wall = new_id(&t, 10);
+            let p = match there {
+                true => wall_at(&t, Vec3::new(m * M, 0, m * M)),
+                false => part_on(&t, wall, vec![Change::Remove { node: wall }]),
+            };
+            let (whole, why, _) = apply(&mut t, &p);
+            assert_eq!(whole, !local, "at {m} m, there: {there}: {why:?}");
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 0);
+            assert!(d.is_empty(), "at {m} m, there: {there}: {d:?}");
+            let beside = t.surfaces[&t.ground].holds([m * M, (m + 4) * M]);
+            assert_eq!(beside, there || local, "at {m} m, there: {there}");
+        }
+        assert_eq!(squares(&t), before, "at {m} m: as before");
+    }
+}
+
 /// The facts `text` with a deck as Eden's commons deck is exported (#5216): a thing of one floor with no room, 3 m by
 /// 2 m from (x, z) m, 0.24 m up (above a step, so a floor of its own and no ground cover).
 fn with_deck(text: &str, (x, z): (i64, i64)) -> String {
