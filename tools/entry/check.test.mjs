@@ -73,9 +73,9 @@ test('#9210: an act that gives a Soul a place and also changes its thing is warn
   // #10388: nor is it held for one taken from a count into the sitter's own hand; the world asks the count again as it is taken
   const takes = [{change: 'set', field: 'sat', by: -1, event: 'counted'}, {change: 'create', kind: 'eden:ladle', into: 'actor_hand', event: 'counted'}];
   assert.deepEqual(C.checkText(bench(e => { e.forms.sit.needs.push({need: 'state', field: 'sat', at_least: 1}); e.forms.sit.effects.push(...takes); })).warnings, []);
-  // but it is where no need of the act says so, or asks for too little: nobody could be told that none is left
-  for (const need of [[], [{need: 'state', field: 'sat', at_least: 0}]])
-    assert.deepEqual(C.checkText(bench(e => { e.forms.sit.needs.push(...need); e.forms.sit.effects.push(...takes); })).warnings.map(w => w.rule), ['seat-holds-thing']);
+  // but it is where the act's need asks for too little, or the act begins with a rise: whoever came too late could not be told
+  const low = (at_least, rises) => C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least}); f.effects.push(...takes); if (rises) f.steps.unshift({step: 'rise'}); })).warnings.map(w => w.rule);
+  assert.deepEqual([low(1, false), low(0, false), low(1, true)], [[], ['seat-holds-thing'], ['seat-holds-thing']]);
   const file = join(dir, 'counting-bench.json');
   writeFileSync(file, bench(e => { e.forms.sit.effects.push(count); }));
   const r = run(file);
