@@ -4,7 +4,8 @@
 //
 //   node tools/worlds/bombay-beach/build.mjs [--stage first|whole] [--out <file>]
 //
-// Every thing is a def of the core library: nothing here needs a new model. The camp's batches are taken from
+// Every thing is a def of the core library or a kind of this template's own made from one (the roofless house, the
+// signs): nothing here needs a new model. The camp's batches are taken from
 // mars-two.json as they are; only its `land` batch is replaced, keeping the names later batches speak of.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
