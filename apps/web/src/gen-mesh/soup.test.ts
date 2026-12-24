@@ -1,7 +1,7 @@
 // drapeArea (#10191): the same triangles, number for number, as the plain routine it replaced, over awkward outlines.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Soup, distEdge, drapeArea, drapeAreaSteps, hf, inPoly, type RGB, type V3 } from './soup.ts';
+import { Soup, distEdge, drapeArea, drapeAreaSteps, hf, inPoly, soupMesh, type RGB, type V3 } from './soup.ts';
 
 type Outline = [number, number][];
 /** The routine as it was: every cell of the bounding box, every point against the whole outline. */
@@ -78,4 +78,19 @@ test('a long strip asks for the ground once a grid point, not once a cell, and n
   assert.ok(asked < s.tris * 2.2, `${asked} for ${s.tris} triangles`);
   let steps = 0; for (const _ of drapeAreaSteps(new Soup(), strip, 1.5, hills, 0.02, paint)) steps++;
   assert.ok(steps > 200, `${steps} steps: still a row at a time`);
+});
+
+test('a large mesh keeps equal corners once, and its triangles are the same, bit for bit', () => {
+  // flat in the west, hilly in the east; 300 by 400 m at 1 m: 720,000 corners
+  const height = (x: number, z: number) => (x < 0 ? 2 : 2 + Math.sin(x / 9) * Math.cos(z / 7)), colour = (x: number, z: number): RGB => [0.5 + hf(x, z) * 0.1, 0.4, x < -100 ? -0 : 0];
+  const area: Outline = [[-150, -200], [150, -190], [149, 200], [-150, 200]], small: Outline = [[-60, -60], [60, -60], [60, 60], [-60, 60]];
+  const make = (poly: Outline, whole: boolean) => { const s = new Soup(); if (whole) s.settle = () => {}; drapeArea(s, poly, 1, height, 0.02, colour); return { s, g: s.geometry() }; };
+  const { s, g } = make(area, false), old = make(area, true), index = g.index!; assert.ok(index); assert.equal(old.g.index, null); assert.equal(make(small, false).g.index, null, 'a smaller mesh is as it was');
+  assert.equal(index.count, old.g.attributes.position.count); assert.equal(s.tris, old.s.tris); assert.ok(g.attributes.position.count < index.count * 0.6, `${g.attributes.position.count} of ${index.count} corners`);
+  for (const name of ['position', 'normal', 'color']) {
+    const a = new Uint32Array(g.attributes[name].array.buffer), b = new Uint32Array(old.g.attributes[name].array.buffer); let other = 0;
+    for (let i = 0; i < index.count; i++) for (let k = 0; k < 3; k++) if (a[index.array[i] * 3 + k] !== b[i * 3 + k]) other++;
+    assert.equal(other, 0, name);
+  }
+  assert.deepEqual(g.boundingBox, old.g.boundingBox); assert.equal(soupMesh(s, 'large')!.userData.keepDetail, true);
 });
