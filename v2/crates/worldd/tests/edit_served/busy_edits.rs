@@ -30,9 +30,7 @@ fn yard() -> String {
         .zip(["c1", "c2", "c3"])
         .map(|(k, hash)| {
             let hash = hash.repeat(32);
-            format!(
-                r#"{{"ref":"core-{k}@1","hash":"{hash}","name":"eden:{k}","form":"point"}}"#
-            )
+            format!(r#"{{"ref":"core-{k}@1","hash":"{hash}","name":"eden:{k}","form":"point"}}"#)
         })
         .collect();
     let thing = |id: String, k: &str, [x, z]: [i64; 2], solid: [i64; 3]| {
@@ -45,11 +43,21 @@ fn yard() -> String {
     };
     let mut things = vec![thing("chair".into(), "chair", [40, 40], [220, 209, 500])];
     for k in 0..CARRY {
-        things.push(thing(format!("stool{k}"), "stool", post(k), [180, 180, 675]));
+        things.push(thing(
+            format!("stool{k}"),
+            "stool",
+            post(k),
+            [180, 180, 675],
+        ));
     }
     for k in 0..GATES {
         let at = post(CARRY + k);
-        things.push(thing(format!("gate{k}"), "field_gate", at, [790, 40, 1_320]));
+        things.push(thing(
+            format!("gate{k}"),
+            "field_gate",
+            at,
+            [790, 40, 1_320],
+        ));
     }
     format!(
         r#"{{"format":"souls/import-eden/1","kinds":[{}],"things":[{}],"doors":[],"places":[],"bake":{{}},"byRef":{{}},
