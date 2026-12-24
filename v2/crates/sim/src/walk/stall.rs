@@ -437,8 +437,9 @@ pub fn blocker_but(tree: &Tree, ground: Id, here: [i64; 2], but: &[Id]) -> Strin
 
 /// The bodies that close walker `who`'s way (#9248): those on its feet's node within [`NEAR`] of `here`, on or beside
 /// the line to the corner `aim` nearer than both bodies' room, never one behind it nor one held in a place of a thing
-/// ([`placed_closers`]). The line is over ground a body may walk, so with one of these on it the way is open without it.
-/// Nearest first: each with how far it is (µm) and whether it stands still.
+/// ([`placed_closers`]). Somebody lying is on the line by the head and the feet too, nearer than a walk keeps off them
+/// (#10258). The line is over ground a body may walk, so with one of these on it the way is open without it. Nearest
+/// first: each with how far it is (µm) and whether it stands still.
 pub fn closers(
     c: &crate::controller::Controller,
     who: Id,
@@ -449,7 +450,8 @@ pub fn closers(
     on_line(c, who, ground, here, aim, false)
 }
 
-/// [`closers`] of those held in a place of a thing (#10423): they stay there, so the walker goes another way or waits.
+/// [`closers`] of those held in a place of a thing (#10423), seated or lying: they stay there, so the walker goes another
+/// way or waits.
 pub fn placed_closers(
     c: &crate::controller::Controller,
     who: Id,
@@ -487,18 +489,27 @@ fn on_line(
             if (b.pose.support == replica::pose::Support::Slot) != placed {
                 return None;
             }
-            let p = [b.pose.position.x, b.pose.position.z];
-            let (x, z) = (i128::from(p[0] - here[0]), i128::from(p[1] - here[1]));
-            let on = x * dx + z * dz;
-            if l2 == 0 || on <= 0 {
-                return None;
-            }
-            let t = on.min(l2);
-            let q = [
-                here[0] + (dx * t / l2) as i64,
-                here[1] + (dz * t / l2) as i64,
-            ];
-            (len(p, q) < mine.apart_mm(size(id)) * 1000).then_some((id, d, b.linear == Vec3::ZERO))
+            let on_line = |(end, p): (bool, Vec3)| {
+                let p = [p.x, p.z];
+                let (x, z) = (i128::from(p[0] - here[0]), i128::from(p[1] - here[1]));
+                let on = x * dx + z * dz;
+                if l2 == 0 || on <= 0 {
+                    return false;
+                }
+                let t = on.min(l2);
+                let q = [
+                    here[0] + (dx * t / l2) as i64,
+                    here[1] + (dz * t / l2) as i64,
+                ];
+                let room = if end {
+                    2 * skills::route::ROOM + skills::route::SLACK
+                } else {
+                    mine.apart_mm(size(id)) * 1000
+                };
+                len(p, q) < room
+            };
+            let closes = crate::host::near_points(c, b).any(on_line);
+            closes.then_some((id, d, b.linear == Vec3::ZERO))
         })
         .collect();
     out.sort_by_key(|&(id, d, _)| (d, id));
