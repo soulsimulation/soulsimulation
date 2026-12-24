@@ -501,8 +501,14 @@ impl Far {
     /// The box the tiles cover, `[x0, z0, x1, z1]` m: a page knows how far the ground goes before it has a sheet.
     fn box_m(&self) -> Value {
         let ends = |of: fn(&At) -> i64| {
-            let (low, high) = (self.tiles.keys().map(of).min(), self.tiles.keys().map(of).max());
-            [low.unwrap_or(0) * TILE_M, high.map_or(0, |t| t + 1) * TILE_M]
+            let (low, high) = (
+                self.tiles.keys().map(of).min(),
+                self.tiles.keys().map(of).max(),
+            );
+            [
+                low.unwrap_or(0) * TILE_M,
+                high.map_or(0, |t| t + 1) * TILE_M,
+            ]
         };
         let ([x0, x1], [z0, z1]) = (ends(|t| t.0), ends(|t| t.1));
         Value::Array([x0, z0, x1, z1].map(crate::hash::int).into())

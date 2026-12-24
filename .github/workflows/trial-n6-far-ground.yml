@@ -36,6 +36,21 @@ jobs:
       - name: The page's library
         if: always()
         run: rustup target add wasm32-unknown-unknown && cargo check -p replica --lib --target wasm32-unknown-unknown --locked 2>&1 | tail -n 60
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: The probe's tests, thirty times on this and on main
+        run: |
+          here=$(git rev-parse HEAD)
+          for at in "$here" "$(git merge-base HEAD origin/main)"; do
+            git checkout -q "$at"; cargo test -p ops --locked --test probe --no-run 2>&1 | tail -n 1
+            for i in $(seq 1 30); do cargo test -p ops --locked --test probe 2>&1 | grep "^test result\|FAILED\|panicked\|left:\|started at" | tr '\n' ' ' || true; echo; done | sort | uniq -c | cut -c1-600
+            echo "== that was $at"
+          done
   legs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
