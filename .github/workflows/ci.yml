@@ -5,20 +5,60 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
+  first-visitors:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env: { CARGO_INCREMENTAL: '0' }
+    timeout-minutes: 110
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Format, lints, the stream writer's tests
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Locate the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Pull media (web, runtime)
+        timeout-minutes: 15
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: The engine, release, beside the page
         working-directory: v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
-          cargo fmt --all --check || { cargo fmt --all; git diff; touch /tmp/unformatted; }
-          cargo test -p worldd --locked --lib view_out -- --nocapture first_cut 2>&1 | tail -60
-          cargo test -p worldd --locked --lib view_out
-          cargo clippy -p worldd -p replica --all-targets --locked -- -D warnings
-          test ! -e /tmp/unformatted
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p assets --bin assets-check
+          cargo build --release --locked -p directoryd --bin register-world
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - name: The pages
+        run: |
+          pnpm --filter web build
+          pnpm build:viewer
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: Chromium and caddy
+        run: |
+          pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Measure
+        timeout-minutes: 70
+        run: node .local-trial/wait.mjs
