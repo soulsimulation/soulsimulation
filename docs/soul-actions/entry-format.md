@@ -523,7 +523,10 @@ the nearest place a way was found to, and nothing moves; where none was found by
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
 ground it needs: whoever is kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on
-once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
+once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Steered elsewhere
+on its way it brakes and goes there from where it stands. Steered on in the last 10 s of its way, to a place that is not behind
+it there, it goes on without a stand; one steered so too late stands first, and where there is no way on the steer is refused
+and it goes to the end of its way. Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in
