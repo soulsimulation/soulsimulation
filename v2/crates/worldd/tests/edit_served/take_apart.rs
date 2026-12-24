@@ -566,6 +566,11 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
 
 /// Every part of what stands in `y` comes down by the four joins, each to where it lay.
 fn all_down(y: &Yard) {
+    rest_down(y, None);
+}
+
+/// The same from the middle on: `but`, set down on its way, may lie where that was.
+fn rest_down(y: &Yard, but: Option<Id>) {
     let from = world_tick(&y.w);
     let (mut seen, mut last, mut said) = (BTreeSet::new(), from, None);
     while seen.len() < y.beams.len() {
@@ -583,7 +588,7 @@ fn all_down(y: &Yard) {
             let (on, _, p) = place_in(t, y.w.ground, *id);
             let off = (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt();
             if on == Some(y.w.ground)
-                && off <= 1_000_000
+                && (off <= 1_000_000 || but == Some(*id))
                 && crews_in(t, *id).0 == 0
                 && seen.insert(k.clone())
             {
@@ -605,8 +610,78 @@ fn all_down(y: &Yard) {
         assert_eq!(joints_at(&y.w, *id), 0, "{k} detached");
         let off = (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt() / 1000;
         println!("{k} lies {off} mm from where it lay");
-        assert!(off <= 1_000, "{k} {off} mm from where it lay");
+        let set_down = but == Some(*id);
+        assert!(off <= 1_000 || set_down, "{k} {off} mm from where it lay");
     }
+}
+
+/// A whole bay whose sheets, joists and first beam lie on the ground, and the next beam in its crew's hands: that beam
+/// and which of the four carry it.
+fn second_beam_in_hand(tag: &str) -> (Yard, Id, Vec<usize>) {
+    let y = Yard::prepare(tag, BeforeJoining::Whole);
+    let from = world_tick(&y.w);
+    while y.down().len() < 8 {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(300),
+            "the first beam comes down:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    let (beam, _, ks) = y.in_hands(8);
+    println!("{ks:?} carry {}:{}", show(beam), y.seen());
+    (y, beam, ks)
+}
+
+/// #7794: the two who carry a beam leave in the middle. It is set down, and what stands is held by the other two. The
+/// two join again, and the rest comes down.
+#[test]
+fn i7794_two_who_leave_with_a_beam_and_join_again_take_the_rest_down() {
+    let (mut y, beam, ks) = second_beam_in_hand("take-down-back");
+    y.leave(&ks);
+    pass(&y.w, Duration::from_secs(20));
+    println!("without them:{}", y.seen());
+    assert_eq!(where_is(&y.w, beam).0, Some(y.w.ground), "it lies");
+    for k in ks {
+        let got = y.hands[k].act("activity:join", y.apart, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {} is back: {got:?}", k + 1);
+    }
+    rest_down(&y, Some(beam));
+}
+
+/// #7794: one of the two leaves for good, and a fifth joins in its place.
+#[test]
+fn i7794_a_fifth_joins_for_one_who_leaves_and_the_rest_comes_down() {
+    let (mut y, beam, ks) = second_beam_in_hand("take-down-fifth");
+    y.leave(&ks[..1]);
+    pass(&y.w, Duration::from_secs(20));
+    println!("without it:{}", y.seen());
+    let got = y.hands[4].act("activity:join", y.apart, BTreeMap::new());
+    assert_eq!(got.kind, 1, "Soul 5 joins: {got:?}");
+    rest_down(&y, Some(beam));
+}
+
+/// #7794: the world is stopped and started again with a beam in its crew's hands. Nobody asks for anything, and the rest
+/// comes down.
+#[test]
+fn i7794_a_restart_with_a_beam_in_hand_and_the_rest_comes_down() {
+    let (mut y, beam, _) = second_beam_in_hand("take-down-again");
+    let tick = world_tick(&y.w);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    // From here the world runs on the machine's clock.
+    CLOCKS.lock().unwrap().remove(&y.w.dir);
+    y._s = super::deck_kinds::member_part::restart_on_time(&y.w, tick);
+    y._s.line("listening ", 120);
+    let socket = y.w.dir.with_file_name("r");
+    for h in &mut y.hands {
+        let mut again = Hand::new(&socket, &y.w, h.soul);
+        again.sequence = h.sequence;
+        again.crew = h.crew;
+        *h = again;
+    }
+    println!("started again:{}", y.seen());
+    rest_down(&y, Some(beam));
 }
 
 /// #7794: a whole bay comes down by the four joins.
