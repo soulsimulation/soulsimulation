@@ -1529,3 +1529,46 @@ fn i10182_an_undo_brings_it_back_where_it_was_put_down() {
     goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
     l.at("stop_2");
 }
+
+/// TRIAL, never merged: whether anybody can use a mat and the bus again after an undo brought them back. It only prints.
+#[test]
+fn i10182_trial_used_again_after_an_undo() {
+    const AT: [i64; 2] = [4_000, -90_000];
+    let mat = lying("mat", "sleeping-mat", AT, [410, 1_000, 150]);
+    let l = seeded_with("line-undo-seat", &ALL, &[("mat", mat)]);
+    let (server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    goes(&l, &mut ada, [AT[0] + 2_000, AT[1] - 2_000]);
+    goes(&l, &mut bea, [6_000, EDGES[2] - 6_000]);
+    let lies = |who: &mut Hand, what: &str| {
+        let got = who.act("eden:lie", l.ids["mat"], BTreeMap::new());
+        println!("#10182 TRIAL {what}: kind {} {} {}", got.kind, got.reason, got.detail);
+        if got.kind == 1 {
+            let rose = alone(who, "eden:rise");
+            println!("#10182 TRIAL up again: kind {} {}", rose.kind, rose.reason);
+            pass(&l.w, Duration::from_secs(2));
+        }
+    };
+    let taken = |thing: Id, first: u64, what: &str| {
+        let node = Ref::Node(thing);
+        l.edit(first, Op::Remove { node });
+        pass(&l.w, Duration::from_secs(3));
+        let got = member_bay::undo_from(&l.w, &l.socket, l.author, first + 30);
+        println!("#10182 TRIAL {what} taken away and back: kind {} {} {}", got.kind, got.reason, got.detail);
+        pass(&l.w, Duration::from_secs(3));
+    };
+    lies(&mut ada, "the mat before");
+    taken(l.ids["mat"], 1, "the mat");
+    lies(&mut ada, "the mat after the undo");
+    l.at("stop_1");
+    l.between(2_000);
+    taken(l.bus, 100, "the bus");
+    l.at("stop_1");
+    let got = bea.act("eden:board", l.bus, BTreeMap::new());
+    println!("#10182 TRIAL the bus at its stop after the undo: kind {} {} {}", got.kind, got.reason, got.detail);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    lies(&mut ada, "the mat after a restart");
+}
