@@ -284,7 +284,12 @@ fn answer(
             let mut xml = String::from("<ListBucketResult>");
             for k in shown {
                 let key = k.split_once('/').map_or("", |(_, key)| key);
-                xml.push_str(&format!("<Contents><Key>{}</Key></Contents>", escape(key)));
+                let (etag, body) = &objects[*k];
+                xml.push_str(&format!(
+                    "<Contents><Key>{}</Key><ETag>&quot;{etag}&quot;</ETag><Size>{}</Size></Contents>",
+                    escape(key),
+                    body.len()
+                ));
             }
             if keys.len() > page {
                 let last = shown.last().map_or(String::new(), |k| escape(k));
@@ -330,8 +335,10 @@ fn answer(
             if !ok {
                 return (412, None, Vec::new());
             }
-            objects.insert(path, (hash.clone(), body.to_vec()));
-            (200, Some(hash), Vec::new())
+            // As R2 and Ceph's stores name an object put in one piece.
+            let etag = super::store::md5(body);
+            objects.insert(path, (etag.clone(), body.to_vec()));
+            (200, Some(etag), Vec::new())
         }
         // DeleteObject (#3833), as S3 answers it: 204 whether or not the key was there.
         "DELETE" => {
