@@ -1048,8 +1048,11 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
-/// What a rise is told while its body is still on its way into its place, on foot or on its way down.
-pub const ON_ITS_WAY: &str =
+/// What a rise is told while its body is still on foot on its way to its place.
+pub const ON_ITS_WAY: &str = "you are still on your way into your place; next: wait until you are in it, then rise; \
+     or stop, or walk off, which frees you at once";
+/// And while it lets itself down into it, which runs to its end.
+const ON_ITS_WAY_DOWN: &str =
     "you are still on your way into your place; next: wait until you are in it, then rise";
 
 /// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
@@ -1916,6 +1919,33 @@ impl Slots {
             at = last;
         }
         None
+    }
+
+    /// Why the rise of `body`, in a place, would not free its legs now, and what does (#10315): it is on its way down or
+    /// up, or what it sits in is away from its stop, or not at rest. None where a rise does.
+    pub fn rise_waits(&self, body: Id, now: Micros) -> Option<String> {
+        let key = *self.by_body.get(&body)?;
+        match self.held.get(&key)?.state {
+            State::Lowering { .. } => {
+                let words = "you are still on your way down into it; next: wait until you are in it, rise, then ask again";
+                return Some(words.to_owned());
+            }
+            State::Rising(_) => {
+                let words =
+                    "you are getting up already; next: wait until you stand, then ask again";
+                return Some(words.to_owned());
+            }
+            State::Seated(_) => (),
+        }
+        // As [`Slots::rise`] judges it: a cabin with time left at its stop to stand up in.
+        let to_stand = crate::links::boarding::CROSSING;
+        let r = (self.leavable(key.0, now).err())
+            .or_else(|| self.at_rest(key.0).err())
+            .or_else(|| self.stop_now(seat_of(key), now, to_stand).err())?;
+        Some(match r.detail.contains("next: ") {
+            true => r.detail,
+            false => format!("{}; next: rise there, then ask again", r.detail),
+        })
     }
 
     /// Whether the seat of `thing` in `slot` moves with its cabin (N14).
@@ -3802,7 +3832,7 @@ impl Slots {
         let driver = match hold.state {
             State::Seated(driver) => driver,
             State::Lowering { .. } => {
-                return Err(not_seated(Some(ON_ITS_WAY)));
+                return Err(not_seated(Some(ON_ITS_WAY_DOWN)));
             }
             State::Rising(_) => {
                 return Err(not_seated(Some(
