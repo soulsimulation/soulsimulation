@@ -3526,10 +3526,10 @@ fn beside_a_carriers_place(
     edit_more(w, &b.socket, b.author, &[part]);
     if named {
         until("it is named", 40, &mut || {
-            said_on(w, parent)
-                .is_some_and(|s| s.words.contains(&replica::world_model::show(by)))
+            said_on(w, parent).is_some_and(|s| s.words.contains(&replica::world_model::show(by)))
         });
-        until("the part is given up", 60, &mut || {
+        // A put refused for a body in its way is counted for a minute (#8717).
+        until("the part is given up", 75, &mut || {
             worked_on(w, site).is_empty()
         });
         assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
