@@ -124,7 +124,10 @@ pub fn said(
         says.push(format!("what was changed since stays{many}: {first}"));
     }
     let by_hand = |s: &&Stays| !matches!(s.why, Why::Gone | Why::Nowhere);
+    let first_is_gone =
+        |s: &&Stays| matches!(s.why, Why::GoneOn(first) if tree.handle(first).is_none());
     let next = match (went.is_empty(), changed.iter().any(by_hand)) {
+        (false, _) if went.iter().all(first_is_gone) => "; next: put it behind another at a stop",
         (false, _) => "; next: put it behind the other at a stop",
         (true, true) => "; next: change by hand what should be otherwise",
         (true, false) => "",
@@ -144,15 +147,23 @@ fn back_alone(s: &Stays) -> bool {
 /// What is said of a thing that went behind another on its line, which has gone on.
 fn gone_on(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> String {
     let thing = the(tree, s.thing, Some(&s.kind));
-    let is = match back_alone(s) {
-        true => "is back by itself",
-        false => "stays where it is",
-    };
+    let there = |id: &Id| tree.handle(*id).is_some();
     let first = match s.why {
-        Why::GoneOn(first) if !hidden(tree, first) => the(tree, first, None),
-        _ => "what".to_owned(),
+        Why::GoneOn(first) => Some(first).filter(there),
+        _ => None,
     };
-    format!("{thing} {is}: {first} it went behind has gone on")
+    let gone_on = first.map(|first| match hidden(tree, first) {
+        true => "what it went behind has gone on".to_owned(),
+        false => format!("{} it went behind has gone on", the(tree, first, None)),
+    });
+    match (back_alone(s), gone_on) {
+        (true, Some(on)) => {
+            format!("{thing} is back by itself: {on}, and stops before it when it comes round")
+        }
+        (false, Some(on)) => format!("{thing} stays where it is: {on}"),
+        (true, None) => format!("{thing} is back by itself: what it went behind is gone"),
+        (false, None) => format!("{thing} stays where it is: what it went behind is gone"),
+    }
 }
 
 /// The body everyone may see of the Soul that is `actor`.
@@ -186,6 +197,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
         Why::Nowhere => ("nowhere", None),
         Why::With(what) => ("with", Some(what).filter(|what| !hidden(tree, *what))),
         Why::GoneOn(first) => ("gone-on", Some(first).filter(|id| !hidden(tree, *id))),
+        Why::Behind(first) => ("behind", Some(first).filter(|id| !hidden(tree, *id))),
     };
     Stayed {
         thing: s.thing,
@@ -236,6 +248,8 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Why::With(other) if other == s.thing => "it goes with what stays of it".to_owned(),
         Why::With(other) if hidden(tree, other) => "it goes with something that stays".to_owned(),
         Why::With(other) => format!("it goes with {}", the(tree, other, None)),
+        Why::Behind(other) if hidden(tree, other) => "it goes behind another again".to_owned(),
+        Why::Behind(other) => format!("it goes behind {} again", the(tree, other, None)),
         Why::GoneOn(_) => return gone_on(tree, hidden, s),
     };
     format!("{what} ({why})")

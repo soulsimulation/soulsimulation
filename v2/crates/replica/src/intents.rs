@@ -656,7 +656,7 @@ pub struct Stayed {
     /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
     /// to, is gone. `with`: it only makes sense with `other`, which stays, `thing` itself where that is another fact of
     /// it. `gone-on`: it went behind `other` on a line, which is elsewhere by now: of a `place`, it stays where it is; of
-    /// `there`, it is back, by itself.
+    /// `there`, it is back, by itself. `behind`, of a `place`: it goes behind `other` on a line again.
     pub why: Name,
     pub other: Option<Id>,
 }
@@ -777,8 +777,8 @@ pub enum Answer {
     /// were brought to ones that their fields take (`souls:state-value`, #9928); nobody can board something an edit or an
     /// undo put down where it lies (`souls:no-ground`, #10384); an undo or a redo left what somebody has changed since as
     /// it is now (`souls:changed-since`), or what went behind another on a line goes with it no more (`souls:gone-on`),
-    /// and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none. A reader that knows none of these
-    /// reads a receipt.
+    /// and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down counts as somebody
+    /// else's now (`souls:counts-as`). A reader that knows none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,

@@ -425,6 +425,10 @@ fn read_where_they_rest(
         places.retain(|(p, _)| past.iter().all(|q| q.place.slot != p.place.slot));
         places.extend(past.iter().map(|p| (p.clone(), 0)));
         let Some(floor) = places.first().map(|(p, _)| p.floor) else {
+            // It gives none, and whoever it kept one for has left it.
+            if slots.keeping(thing) && slots.replace(thing, Vec::new()).is_ok() {
+                done.insert(thing);
+            }
             continue;
         };
         if own.is_empty() && !past.is_empty() {
@@ -459,6 +463,7 @@ fn read_where_they_rest(
             slots.set_ground(thing, slot, false);
         }
         for p in past {
+            slots.keeps(thing, p.place.slot);
             eprintln!(
                 "worldd: {} gives its place {} no more: it goes with the thing until whoever is in it leaves it",
                 replica::world_model::show(thing),

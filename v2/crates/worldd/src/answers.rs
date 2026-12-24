@@ -3543,9 +3543,13 @@ pub const TIMED_OUT: &str = "act.timed-out";
 /// (`sim::unstick::UNREACHABLE_NEXT`).
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
-/// What an act that ran out of time says when nothing better is known of it (#10418): never a name alone.
-const LATE_ACT: &str =
-    "it had not ended by the act's deadline; next: look again (describe), then ask again";
+/// What an act its deadline ended says next when its form had put the body in its place already, seated, lying or
+/// standing (#10423).
+const LATE_IN_PLACE: &str =
+    "its time is over and you are still in your place; next: leave it when you want to go";
+/// What any other act its deadline ended says next (#10423).
+const LATE_NEXT: &str =
+    "it was not done by the act's deadline; next: look how things are now, then ask again";
 /// The same of one whose thing was still looked at off the clock, with the ground it leaves or comes to (#10418).
 const LATE_MAP: &str =
     "the world had not finished looking at what this moves; nothing is moved; next: ask again";
@@ -5172,8 +5176,10 @@ impl Clock {
                         // #8906: where its ride has it is read by the clock, not at a tick the world owes.
                         let clock = self.opened(now);
                         let planned = self.replica.version();
+                        // Whose Soul the body is, as whose a thing is asks it, also when the creator drives it.
+                        let soul = self.soul_of(actor, body);
                         crate::setdown::read(&intent, id, body, planned, (now, clock))
-                            .map(Taken::SetDown)
+                            .map(|a| Taken::SetDown(crate::setdown::Ask { soul, ..a }))
                     }
                 }
             }
@@ -5270,10 +5276,7 @@ impl Clock {
                 let clock = self.opened(now);
                 Taken::SetDown(crate::setdown::Ask {
                     id,
-                    soul: match intent.actor {
-                        Actor::Soul(s) => s,
-                        _ => a.body,
-                    },
+                    soul: self.soul_of(intent.actor, a.body),
                     body: a.body,
                     thing,
                     word,
@@ -5311,6 +5314,15 @@ impl Clock {
         let uses = match &taken {
             Taken::Edit(_) => false,
             Taken::Move(m) => !matches!(m.ask, replica::move_check::Ask::Walk { .. }),
+            // What a Soul holds it may always put down: with no mark of its own it takes those of the place the Soul
+            // stands in, and nobody keeps a full hand for the marks of a floor. So does the Soul's own body, at which it
+            // puts by its form. Where it goes is asked on its own.
+            Taken::SetDown(a) => {
+                let tree = self.replica.tree();
+                let held = tree.handle(a.thing).and_then(|h| tree.node(h));
+                let held = held.is_some_and(|n| n.parent() == Some(a.body));
+                !matches!(intent.target, Some(Target::Node(n)) if n == a.body || (held && n == a.thing))
+            }
             _ => true,
         };
         // #8901: a thing kept from the Soul in a closed container is answered as a thing not in the world, as a form's
@@ -5804,7 +5816,7 @@ impl Clock {
         } else if mapped || self.begins.contains(&id) {
             LATE_MAP
         } else {
-            LATE_ACT
+            LATE_NEXT
         }
     }
 
@@ -5874,11 +5886,16 @@ impl Clock {
     /// (`edit.map-unchecked` when no maps were prepared).
     ///
     /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
-    /// is written ([`crate::setdown::came`]); one whose maps went stale is refused before that. Of those that chose one
-    /// spot in one tick the first is written, so each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is
-    /// refused by name, the thing still in the hand, and never written into another.
+    /// is written ([`crate::setdown::came`], which also counts what the forms put there and is written after this);
+    /// one whose maps went stale is refused before that. Of those that chose one spot in one tick the first is written, so
+    /// each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is refused by name, the thing still in the hand,
+    /// and never written into another.
     fn set_downs(&mut self, now: Micros) {
         let mut kept = Vec::new();
+        let lands = match self.set_down.is_empty() {
+            true => Vec::new(),
+            false => self.landing(),
+        };
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
             let asked = self.set_down_out.remove(&id);
@@ -5949,8 +5966,12 @@ impl Clock {
             // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
+            // Whose Soul puts it down, and what it puts: what became of it is said when it is done.
+            let puts = self.soul_of(actor, asker);
+            let thing = checked.as_ref().ok().map(|(c, _)| c.thing);
             if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
-                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+                && (crate::setdown::came(self.replica.tree(), e.hand_rules(), c, &lands)
+                    || crate::setdown::shut(self.replica.tree(), c, puts))
             {
                 keep(&mut checked);
                 if again < self.set_down_again {
@@ -6025,12 +6046,30 @@ impl Clock {
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.keep_part(c.part);
-                    self.end(id, |k| Answer::Receipt {
-                        actor,
-                        sequence,
-                        intent: id,
-                        entries: k.receipts.entries(id).to_vec(),
-                        names: BTreeMap::new(),
+                    let whose = thing
+                        .and_then(|t| replica::who_may::counts_as(self.replica.tree(), t, puts));
+                    self.end(id, |k| {
+                        let (intent, names) = (id, BTreeMap::new());
+                        let entries = k.receipts.entries(id).to_vec();
+                        match whose {
+                            Some(words) => Answer::ReceiptLeft {
+                                actor,
+                                sequence,
+                                intent,
+                                entries,
+                                names,
+                                left: vec![name(crate::setdown::COUNTS_AS)],
+                                words,
+                                stays: Vec::new(),
+                            },
+                            None => Answer::Receipt {
+                                actor,
+                                sequence,
+                                intent,
+                                entries,
+                                names,
+                            },
+                        }
                     });
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
@@ -9128,6 +9167,16 @@ impl Clock {
             }),
             None => Ok(()),
         }
+    }
+
+    /// What the forms bring to rest that is worked out and not written yet: this tick's, written after the edits and the
+    /// set-downs ([`Clock::write_forms`]), and what waits for its walkers' maps ([`Clock::hold_solids`]).
+    fn landing(&self) -> Vec<crate::setdown::Landing> {
+        let forms = &self.forms.forms;
+        let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
+        let held = self.held.values().flat_map(|h| &h.first);
+        let all = forms.out.iter().chain(solid).chain(held);
+        crate::setdown::landing(self.replica.tree(), all)
     }
 
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
@@ -12719,6 +12768,7 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .and_then(|b| b.way_closed(self.replica.tree(), body));
+            let held = (self.bodies.as_ref()).and_then(|b| b.sit_held_by(self.replica.tree(), id));
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
             // A form's run whose act timed out is left: it ends at its next stable moment (F3). An act still waiting
             // on its body's run (#4187) is left alone, and never starts.
@@ -12746,18 +12796,17 @@ impl Clock {
                 None => {}
             }
             self.stop_put(id, now);
-            let looking = self.engine.as_mut().is_some_and(|e| e.put_late(id));
+            let detail = match self.engine.as_mut().is_some_and(|e| e.put_late(id)) {
+                true => STILL_LOOKING.to_owned(),
+                false if seated.is_some() => LATE_IN_PLACE.to_owned(),
+                false => held.unwrap_or_else(|| late.to_owned()),
+            };
             let why = Refusal {
                 name: match seated {
                     Some(_) => acts::STILL_SEATED,
                     None => TIMED_OUT,
                 },
-                detail: match seated {
-                    _ if looking => STILL_LOOKING,
-                    Some(_) => "",
-                    None => late,
-                }
-                .to_owned(),
+                detail,
             };
             self.end(id, |c| c.refused(actor, sequence, &why));
         }

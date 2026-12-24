@@ -244,6 +244,48 @@ fn i10401_what_was_hauled_is_back_and_named_when_its_removal_is_undone() {
     assert_eq!(got.kind, 1, "{got:?}");
     assert!(gone_on(&got, last), "{got:?}");
     assert_eq!(at(&l, last), stood);
+    // Done again and undone once more, after the world has seen it stand by itself: it says so again.
+    pass(&l.w, Duration::from_secs(1));
+    let redone = asks(&l, 60, &Asked::Redo);
+    assert_eq!((redone.kind, redone.left.len()), (1, 0), "{redone:?}");
+    let got = asks(&l, 90, &Asked::Undo);
+    println!("LINE its removal undone again: {}", got.detail);
+    assert!(got.kind == 1 && gone_on(&got, last), "{got:?}");
+    assert!(got.detail.contains("stops before it"), "{got:?}");
+}
+
+/// All three are moved on along their rails in one edit, well clear of where they stand, and that is undone once they have
+/// been at the other end: each stands where it stood, none is named, and they run a whole lap together.
+#[test]
+fn i10401_three_that_were_moved_together_go_on_together_when_it_is_undone() {
+    let l = hauled::seeded("i10401-hauls-all");
+    let (_server, _) = l.serve(&[]);
+    l.at("near");
+    let all = hauled::all(&l);
+    let stood = all.map(|id| at(&l, id));
+    let ops = [0, 1, 2].map(|k| {
+        let [x, z] = [stood[k].x, stood[k].z].map(|p| p / 1000);
+        let (node, at) = (Ref::Node(all[k]), spot(&l, [x + 51_000, z], 90_000));
+        Op::Move { node, at }
+    });
+    member_bay::edit_from(&l.w, &l.socket, l.author, 1, &ops, true);
+    l.at("far");
+    l.between(1_000);
+    let got = asks(&l, 30, &Asked::Undo);
+    let now = all.map(|id| at(&l, id));
+    println!("LINE all three undone: {got:?}, at {now:?}, stood at {stood:?}");
+    assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
+    let off = |k: usize| {
+        (now[k].x - stood[k].x)
+            .abs()
+            .max((now[k].z - stood[k].z).abs())
+    };
+    assert!((0..3).all(|k| off(k) < 1_000_000), "{now:?}");
+    runs_a_lap(&l);
+    for id in &all[1..] {
+        let own = l.field_of(*id, F_CALLS).as_ref().and_then(Calls::read);
+        assert_eq!(own.and_then(|c| c.behind), Some(l.bus), "with the others");
+    }
 }
 
 /// The last of three that go one behind the other is moved off the rails and put back behind them, and drives on with
