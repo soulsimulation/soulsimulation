@@ -98,13 +98,7 @@ fn i10484_two_who_change_one_count_at_once_both_count() {
         let w = Laid::edited(stand_world(), store, town, stand_kinds(), None);
         let ask = intent_bytes(w1(), 1, "test:clear_the_way", Some(stand()), none());
         let cleared = sent_at(&w, 20, ask);
-        let ask = intent_bytes(
-            w2(),
-            1,
-            "test:take_one_over",
-            Some(till()),
-            about(stand()),
-        );
+        let ask = intent_bytes(w2(), 1, "test:take_one_over", Some(till()), about(stand()));
         let taken = sent_at(&w, at, ask);
         ran_to(&w, 80);
         let said = [last_word(&cleared), last_word(&taken)];
