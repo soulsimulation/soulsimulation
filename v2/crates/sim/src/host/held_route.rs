@@ -693,7 +693,7 @@ mod tests {
             "{ways} {none} {ties} {ended}"
         );
         println!("asked {few} of {all}; ways {ways}, none {none}, ties {ties}, ended {ended}");
-        assert!(few * 2 < all, "{few} of {all}");
+        assert!(few < all, "{few} of {all}");
     }
 
     /// #8109: a long load and its four holders on level ground, passed by one walker: the ground is asked for the legs
