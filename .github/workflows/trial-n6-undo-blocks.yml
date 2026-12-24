@@ -1,0 +1,42 @@
+# Trial, never merged: the undo's check by blocks. Format (as a patch in the log), its own tests, what each step costs in release.
+name: trial-n6-undo-blocks
+on: { push: { branches: [trial/n6-undo-blocks] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-undo-blocks, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  own:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
+      - name: Clippy
+        run: cargo clippy -p replica -p sim --all-targets --locked -- -D warnings 2>&1 | tail -n 60
+      - name: Its own tests
+        run: |
+          cargo test -p replica --locked --test blocks --test state_hash 2>&1 | tail -n 40
+          cargo test -p sim --locked --lib edit::undo -- --nocapture 2>&1 | tail -n 160
+  cost:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The cost, by blocks
+        run: |
+          cat ../.trial/cost.rs >> crates/sim/src/edit/undo/tests.rs
+          cargo test -p sim --release --locked --lib n6_cost -- --ignored --nocapture 2>&1 | grep -v "^ *Compiling" | tail -n 60
+      - name: The cost, as before
+        run: |
+          (cd .. && git apply -R .trial/mend.patch)
+          cargo test -p sim --release --locked --lib n6_cost -- --ignored --nocapture 2>&1 | grep -v "^ *Compiling" | tail -n 60
