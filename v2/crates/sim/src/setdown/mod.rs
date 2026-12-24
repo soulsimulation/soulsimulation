@@ -87,6 +87,7 @@ use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, show};
 
 use crate::activity::carry::{Quad, yaw_toward};
+use crate::compare::{Boxes, Pairs};
 use crate::edit::safety::{self, Who};
 use crate::ground::cut_round;
 use crate::ground::scene::{F_OUTLINE, F_SOLIDS, F_SURFACES, Terrain, Xform, xform_to};
@@ -1227,10 +1228,46 @@ fn overlap(a: &Quad, b: &Quad) -> bool {
 /// Whether `thing`, where it rests now, overlaps `outline` ([`SetDown::outline`], in `parent`'s frame) on the plan: its
 /// boxes, or the size its entry states where it has none, as a set-down is kept clear of them ([`feet`]). One that keeps
 /// nothing off (a flat thing, a mat) meets none. Lookups only.
-pub fn meets(rules: &Rules, tree: &Tree, thing: Id, parent: Id, outline: &[Quad]) -> bool {
+///
+/// `pairs`: what the whole look at a place's surroundings may still compare ([`Pairs`]).
+pub fn meets(
+    rules: &Rules,
+    tree: &Tree,
+    thing: Id,
+    parent: Id,
+    own: (&Boxes<Quad>, &Pairs),
+) -> bool {
+    root_of(tree, thing).is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+}
+
+/// [`meets`] for `thing` as it will rest once it is written: at `at` turned `turn` in the frame of node `on`.
+pub fn will_meet(
+    rules: &Rules,
+    tree: &Tree,
+    (thing, on, at, turn): (Id, Id, Vec3, Quat),
+    parent: Id,
+    own: (&Boxes<Quad>, &Pairs),
+) -> bool {
+    let there = || {
+        let x = root_of(tree, on)?;
+        let pos = x.point(at).map_err(err)?;
+        let rot = x.rot.then(turn).map_err(err)?;
+        Ok::<_, Refusal>(Xform { pos, rot })
+    };
+    there().is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+}
+
+/// [`meets`] with `thing` at `x` in the root's frame.
+fn meets_from(
+    rules: &Rules,
+    tree: &Tree,
+    (thing, x): (Id, Xform),
+    parent: Id,
+    (outline, pairs): (&Boxes<Quad>, &Pairs),
+) -> bool {
     let rings = || {
         let h = tree.handle(thing)?;
-        let x = root_of(tree, thing).ok().filter(counted)?;
+        let x = Some(x).filter(counted)?;
         let clear = match boxes(tree, h).is_empty() {
             false => [0, 0],
             true => Bulk::of(rules, tree, thing).filter(|b| b.bars)?.half,
@@ -1240,10 +1277,9 @@ pub fn meets(rules: &Rules, tree: &Tree, thing: Id, parent: Id, outline: &[Quad]
             walk: None,
             front: true,
         };
-        outline_at(tree, thing, &o, x.pos, x.rot, parent).ok()
+        Boxes::outlines(outline_at(tree, thing, &o, x.pos, x.rot, parent).ok()?)
     };
-    let rings = rings().unwrap_or_default();
-    rings.iter().any(|r| outline.iter().any(|o| overlap(r, o)))
+    rings().is_some_and(|r| pairs.meet(&r, outline, overlap))
 }
 
 /// Point `p` of node `from`'s frame in node `to`'s, µm.
@@ -2607,6 +2643,31 @@ fn on_top(w: &mut World, a: &Ask, held: &Held, by: Option<By>) -> R<Choice> {
 /// beside a thing on a top (#10338).
 const NEARER: u16 = 4;
 
+/// Why nothing is put `on` the thing `a` names: it is private to someone else (`object.private`), as any other use of it
+/// is refused, with whose it is and what to do instead. Asked of what a Soul puts there out of its hand. A floor or the
+/// ground is not asked: whoever stands there may always put down what it holds.
+fn not_ones_to_use(w: &World, a: &Ask) -> Option<Refusal> {
+    let tree = w.tree;
+    let on = a.anchor.filter(|_| a.word == Word::On)?;
+    let node = tree.node(tree.handle(on)?)?;
+    let kind = node.kind();
+    let known = w.rules.kinds.get(kind.as_str());
+    if is_floor(kind) || known.is_some_and(|k| k.owner != "thing") {
+        return None;
+    }
+    let words = replica::who_may::private_to(tree, on, a.soul)?;
+    let ask = match replica::who_may::ownership(tree, on) {
+        Some((Some(replica::who_may::Owner::Soul(_)), ..)) => ", or ask its owner",
+        _ => "",
+    };
+    Some(Refusal {
+        name: "object.private",
+        detail: format!(
+            "who may: {words}; next: set it down beside it (`next_to`) or where you stand (`here`){ask}"
+        ),
+    })
+}
+
 /// No place fits what is set down.
 const NO_ROOM: &str = "setdown.no-room";
 /// How far from the body another top is looked for, how many are tried, and how high above where it stands one is still
@@ -2825,6 +2886,9 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<Se
     };
     if a.word == Word::Facing {
         return face(w, a, thing, &o, at).map_err(NoPlan::from);
+    }
+    if held && let Some(r) = not_ones_to_use(w, a) {
+        return Err(r.into());
     }
     let by: Vec<Vec3> = [Some(a.body), a.anchor]
         .into_iter()

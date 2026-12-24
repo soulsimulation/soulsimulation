@@ -14,7 +14,7 @@ export const KIND_STATE_URL: string | null = null;
 
 /** Entry slot numbers are one-based, in declaration order. A missing posture declares a standing place; it is not
  *  a seat. Public stream slot coordinates take precedence over these entry coordinates when present. */
-export type BodySlot = { row: number[]; posture: 'stand' | 'sit' | 'lie'; /** #4932: the place the thing is driven from holds this, mm in the thing's own frame */ holds?: number[]; /** #4932: how high over the thing's base the feet of whoever sits there rest, mm */ feet?: number };
+export type BodySlot = { row: number[]; posture: 'stand' | 'sit' | 'lie'; /** #4932: the place the thing is driven from holds this, mm in the thing's own frame */ holds?: number[]; /** #10414: and its two pedals, where its cranks are as built, mm in the thing's own frame */ pedals?: [number[], number[]]; /** #4932: how high over the thing's base the feet of whoever sits there rest, mm */ feet?: number };
 export const KIND_SLOTS: Record<string, BodySlot[]> = {};
 // #7967: how many bodies may join a content kind's thing at once (the `most` of its links from bodies, summed), by kind
 // name, for the kinds more than one may join: Explore lists a place holding one that many join as a gathering

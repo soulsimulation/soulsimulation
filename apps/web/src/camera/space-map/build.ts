@@ -2,6 +2,7 @@
 // and doorways in world metres. A pure function of its input; `SpaceBuilder` keeps the items by owner (a node id) so an
 // edit redraws only the tiles the owner's old and new items touch.
 
+import { eachCell, ownRect, type Rect } from '@souls/ground/cells';
 import { CELL, DOOR, KEY_SPAN, N, ROOFED, SOFT_COVER, TILE, WATER, emptyRooms, terrainAt, tileKey, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
 
 /** An oriented box: centre, half sizes, yaw (about +y, three's sense), height span; `rel`: heights above the terrain at
@@ -36,11 +37,11 @@ export function boundsOf(it: Item): [number, number, number, number] {
   return [x0 - w, z0 - w, x1 + w, z1 + w];
 }
 
-/** The tile keys an item's bounds reach. */
-function tilesOf(it: Item, out: Set<number>): void {
-  const [x0, z0, x1, z1] = boundsOf(it);
-  if (!Number.isFinite(x0)) return;
-  for (let tz = Math.floor(z0 / TILE); tz <= Math.floor(z1 / TILE); tz++) for (let tx = Math.floor(x0 / TILE); tx <= Math.floor(x1 / TILE); tx++) out.add(tileKey(tx, tz));
+/** The tile keys an item's bounds reach, within the world; what a thing has of its own (not a lake or a river, which lie
+ *  as the land does) at most 1 km across (packages/ground cells.ts). */
+function tilesOf(it: Item, world: Rect | null, out: Set<number>): void {
+  const b = boundsOf(it);
+  eachCell(it.t === 'water' && world ? b : ownRect(b), TILE, world, (tx, tz) => out.add(tileKey(tx, tz)));
 }
 
 /** Distance from (x, z) to a line's nearest segment. */
@@ -197,6 +198,15 @@ export class SpaceBuilder {
   private rooms: Rooms = emptyRooms();
   private roomsDirty = false;
   terrain: Terrain | null = null;
+  /** How far the world goes, when the ground says so. */
+  private world: Rect | null = null;
+
+  /** Tells how far the world goes; what is held is entered again when it is another extent. */
+  setWorld(world: Rect | null, dirty: Set<number>): void {
+    if (String(world) === String(this.world)) return;
+    this.world = world;
+    for (const [owner, { items }] of [...this.owners]) this.set(owner, items, dirty);
+  }
 
   /** Sets (or with no items, removes) one owner's items; returns the tiles it touched before and now. */
   set(owner: string, items: Item[], dirty: Set<number>): void {
@@ -205,7 +215,7 @@ export class SpaceBuilder {
     if (!items.length) { this.owners.delete(owner); return; }
     const tiles = new Set<number>();
     for (const it of items) {
-      tilesOf(it, tiles);
+      tilesOf(it, this.world, tiles);
       if (it.t === 'room') this.room(it);
     }
     this.owners.set(owner, { items, tiles });

@@ -96,7 +96,8 @@ pub const F_GIVES_WAY: u64 = 51;
 
 /// A field the world shows on a body that wants to go on and is kept where it stands, because something on its way goes
 /// over the ground before it (#4932): `{1: that thing, 2: since when, 3: until when at most}`, world time µs, 1 only
-/// where everybody may be told of that thing. Said anew should that time pass; empty once the body may go on.
+/// where everybody may be told of that thing, and 3 only where an end is known: not while the thing stands for something
+/// else and does not know for how long. Said anew where any of it has changed; empty once the body may go on.
 pub const F_LETS_BY: u64 = 52;
 
 /// How a skill's step ended (rule 7).

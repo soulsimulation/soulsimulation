@@ -1223,6 +1223,12 @@ impl Lines {
         }
     }
 
+    /// Whether `thing` is hauled on the line of `first`.
+    pub(crate) fn hauls(&self, first: Id, thing: Id) -> bool {
+        let kept = self.kept.get(&first);
+        kept.is_some_and(|k| k.hauls.contains(&thing))
+    }
+
     /// The ground each one has booked at `at`: of those with somebody near, or of those that could come between the two
     /// corners `about`.
     pub(crate) fn booked(&self, at: Micros, about: Option<[Xz; 2]>) -> Vec<(Id, Swept)> {
@@ -1245,12 +1251,14 @@ impl Lines {
             .collect()
     }
 
-    /// Until when at most `thing` keeps whoever stands at `q` from going on: as long as it stands for whoever is in its
-    /// way, else until it and all it hauls are farther than `room` from there, its stand at a stop with it.
+    /// Until when at most `thing` keeps whoever stands at `q` from going on: where it stands for somebody, as long as it
+    /// says so itself, else until it and all it hauls are farther than `room` from there, its stand at a stop with it.
+    /// None where it knows of no end.
     pub(crate) fn gone_by(&self, thing: Id, at: Micros, q: Xz, room: i64) -> Option<Micros> {
-        let u = self.kept.get(&thing)?.under.as_ref()?;
-        if let (Some(_), Some(stood)) = (u.held, u.stood()) {
-            return Some(stood + STANDS);
+        let k = self.kept.get(&thing)?;
+        let u = k.under.as_ref()?;
+        if u.stood().is_some() {
+            return k.said.waits.and_then(|(_, until)| until);
         }
         let phase = u.going.span(at)[0];
         // Each of them by itself, and the last to have gone. A narrower one behind a wider is in the way as well: whoever
@@ -1262,8 +1270,8 @@ impl Lines {
                 (ways.iter()).flat_map(|(from, w)| w.poses().map(move |(t, p)| (from + t, p)));
             while_near(&going.make, poses, q, room + wide - going.make.half[0])
         };
-        let near = u.goings().filter_map(gone).max();
-        Some(near.map_or(at, |t| at + t - phase))
+        let near = u.goings().filter_map(gone).max()?;
+        Some(at + near - phase + u.going.late(at))
     }
 
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,

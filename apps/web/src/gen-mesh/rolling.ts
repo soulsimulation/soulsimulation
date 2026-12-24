@@ -2,17 +2,21 @@
 // stands, backwards when it is moved back, and its cranks with them, slower. Read from where the thing is drawn, frame to
 // frame, so it follows whatever moves it (a rider, a hand, a course). No kind is named: a part rolls when its shape gives
 // it the role `wheel`, an axle (its pivot) and a tread at the thing's foot; a big wheel or a mixer's drum has none, and a
-// thing whose wheel has a turn of its own (`components.spin`: a mill) is not asked here.
+// thing whose wheel has a turn of its own (`components.spin`: a mill) is not asked here. With two axles that have a wheel on
+// either side, the wheels of the front one stand the way it goes round its bend: by how far it turns for each metre it goes.
 import * as THREE from 'three';
+import { crankTurn, goneAt, type Rolled } from '../../../../mars/viewer/app/engine-view/way-gone.ts';
 
-/** How far a thing goes in one turn of its cranks, metres (a city bicycle's middle gear). */
-export const CRANK_TURN_M = 5;
-/** A longer step between two frames is a jump (the page was hidden, the thing came from elsewhere), not a way gone. */
-const JUMP_M = 3;
+export { CRANK_TURN_M, type Rolled } from '../../../../mars/viewer/app/engine-view/way-gone.ts';
+
 /** A wheel's tread is at most this far from the thing's foot, metres. */
 const TREAD_M = 0.06;
 
-type Part = { o: THREE.Object3D; perM: number };
+/** The front wheels turn at most this far (rad), and come to a new bend's angle over about this way, metres. */
+const STEER_MOST = 0.7, STEER_M = 0.4;
+
+/** `apart`: a front wheel's, how far its axle is ahead of the last one, metres. */
+type Part = { o: THREE.Object3D; perM: number; apart?: number };
 const parts = new WeakMap<THREE.Object3D, Part[]>();
 const box = new THREE.Box3(), own = new THREE.Box3(), way = new THREE.Vector3(), toThing = new THREE.Matrix4(), local = new THREE.Matrix4();
 
@@ -29,22 +33,25 @@ function rollingParts(obj: THREE.Object3D): Part[] {
     const axle = local.multiplyMatrices(toThing, o.matrixWorld).elements[13];
     if (axle > TREAD_M && Math.abs(box.min.y) <= TREAD_M) out.push({ o, perM: 1 / axle });
   });
-  if (out.length) for (const o of cranks) out.push({ o, perM: (Math.PI * 2) / CRANK_TURN_M });
+  const beside = out.filter((p) => Math.abs(p.o.position.x) > 0.1), axles = beside.map((p) => p.o.position.z), last = Math.min(...axles), ahead = Math.max(...axles) - last;
+  if (ahead > 0.1) for (const p of beside) if (p.o.position.z > last + ahead - 0.1) { p.apart = ahead; p.o.rotation.order = 'YXZ'; }
+  if (out.length) for (const o of cranks) out.push({ o, perM: crankTurn(1) });
   parts.set(obj, out);
   return out;
 }
-
-/** Where a thing was last drawn and how far it has gone along its own heading since, in metres of its own frame. */
-export type Rolled = { x: number; z: number; gone: number };
 
 /** Turn the wheels of `obj`, which is drawn where it now is, by the way it has gone since `was` (null: it is seen for the
  *  first time). Returns what to give next time, or null when nothing on it rolls. */
 export function roll(obj: THREE.Object3D, was: Rolled | null): Rolled | null {
   const turning = rollingParts(obj); if (!turning.length) return null;
-  const { x, z } = obj.position, next = was ?? { x, z, gone: 0 }, dx = x - next.x, dz = z - next.z;
-  // only the way along its heading (its front is +z) turns a wheel: a thing set aside sideways does not roll
-  if (Math.hypot(dx, dz) <= JUMP_M) { way.set(0, 0, 1).applyQuaternion(obj.quaternion); next.gone += (dx * way.x + dz * way.z) / (obj.scale.x || 1); }
-  next.x = x; next.z = z;
-  for (const p of turning) p.o.rotation.x = (next.gone * p.perM) % (Math.PI * 2);
+  const { x, z } = obj.position, next = was ?? { x, z, gone: 0 };
+  way.set(0, 0, 1).applyQuaternion(obj.quaternion);   // its front is +z
+  const gone = goneAt(next, x, z, way.x, way.z, obj.scale.x || 1), went = gone - next.gone, yaw = Math.atan2(way.x, way.z), front = turning.find((p) => p.apart);
+  if (front && Math.abs(went) > 1e-4) {
+    const by = Math.atan2(Math.sin(yaw - (next.yaw ?? yaw)), Math.cos(yaw - (next.yaw ?? yaw))), to = Math.max(-STEER_MOST, Math.min(STEER_MOST, Math.atan(front.apart! * by / went)));
+    next.steer = (next.steer ?? 0) + (to - (next.steer ?? 0)) * (1 - Math.exp(-Math.abs(went) / STEER_M));
+  }
+  next.gone = gone; next.x = x; next.z = z; next.yaw = yaw;
+  for (const p of turning) { p.o.rotation.x = (next.gone * p.perM) % (Math.PI * 2); if (p.apart) p.o.rotation.y = next.steer ?? 0; }
   return next;
 }

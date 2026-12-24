@@ -5045,6 +5045,23 @@ fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
     live.kill();
     let r = rehearsed(&dir, &d.join("r"), 200);
     assert!(r.served_kept, "{r:?}");
+    // #10234: a release's new kind is offered to it too: what it keeps for that pin defines it, as at its start.
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let new = r#"{"format": "souls-entry/1", "kind": "eden:trial_box", "owner": "thing",
+        "geometry": {"bounds_mm": [300, 300, 300]}}"#;
+    std::fs::write(release.join("trial_box.json"), new).unwrap();
+    let mut plan = worldd();
+    plan.args(["entries", "plan", "--dir"]).arg(&dir);
+    let out = plan.arg("--kinds").arg(&release).output();
+    let out = out.expect("the plan");
+    let said = String::from_utf8_lossy(&out.stdout);
+    println!("{said}");
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(": add eden:trial_box ") && !said.contains("refused: "),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 

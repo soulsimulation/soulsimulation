@@ -40,6 +40,8 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
 1. **No floating-point number.** Every number is a whole number in a stated unit: lengths in millimetres (`_mm`),
    angles in millidegrees (`_mdeg`), durations in microseconds (`_us` or a field of type `duration`), rates per
    second (`<unit>/s`). The validator reads each number's source, so `1.0` is refused too.
+   A number lies from -9007199254740991 to 9007199254740991, what a page and the world both hold exactly; the world
+   refuses a new or changed definition with another `kind.invalid`, naming where it stands (#10434).
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).
@@ -501,20 +503,21 @@ meaning, so covered by the hash.
 **Vehicles and rides** (SA-F14, [#2884](https://github.com/soulsimulation/soulsimulation/issues/2884)). A kind says what a vehicle
 is, never how the engine moves it. `vehicle`: `drive` (a slot admitting one body, posture `sit`: the drive seat; every
 other body slot is a passenger seat), `steer` (a form of this kind, `who` is `holder`, with a `move` step: whoever holds
-the drive seat steers), `speed_mm_s` (whole millimetres per second above zero), `ground` (`level`: ground without doors,
+the drive seat steers), `speed_mm_s` (whole millimetres per second above zero, 30000 at most), `ground` (`level`: ground without doors,
 stairs or ladders; `deep_water`: water deep enough to swim in), and on level ground, optional, `turn_mm` (the radius of its
-tightest bend, whole millimetres; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
+tightest bend, whole millimetres, 1000000 at most; its own length when it says none). Its size is `geometry.bounds_mm`, which is required.
 **Driven over level ground** ([#4932](https://github.com/soulsimulation/soulsimulation/issues/4932),
 `v2/crates/worldd/src/engine/driven.rs`). Whoever sits in the drive seat steers it to a point on the open ground
 (`carrier:steer`, `x` and `z`), and it goes there with everybody in it, by one rule for every such thing: only where there
 is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
 on ground level enough for it, in bends no tighter than its turning circle. With no such way the
-steer is refused `no-way-for-its-size`, naming the nearest place a way was found to, and
-nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
+steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs with its riders stepping off beside it, and
+the nearest place a way was found to, and nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
-ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
+ground it needs: whoever is kept standing by it says so on their body (field 52, `v2/docs/bodies.md`) and their walk goes on
+once it has gone by. Nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in
@@ -1675,8 +1678,13 @@ An entry that passes may also have `warnings`, of the same shape: true of a corr
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that
-place alone. The way out: let the act only seat the Soul, and make the change in an act of its own, offered to whoever
-sits there (the card table's `sit_in`, then `draw_a_hand`).
+place alone. So does one that also takes from a count (`set` with `by` below 0) and makes a thing into the actor's own
+hand, with a `keep_pending` timer that fills the count again (#10388: the meal's cook and its ladle, a ticket with a place
+in a queue), when its own `state` need says `at_least` what it takes: its needs are asked again in the tick it takes, so of
+two at the last one, one gets it and the other is told. Without that need, or in a form that begins with a rise, it holds the
+whole thing. By decision, a counted stock taken from so no longer keeps the whole thing for who is on the way to it. The way
+out for the rest: let the act only seat the Soul, and make the change in an act of its own, offered to whoever sits there
+(the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
 could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place or one the

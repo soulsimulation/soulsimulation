@@ -317,13 +317,13 @@ pub(super) struct Road {
     off: bool,
 }
 
-/// A body kept where it stands: for which thing, since when, until when at most, and whether it says so
-/// ([`F_LETS_BY`]).
+/// A body kept where it stands: for which thing, since when, until when at most (none: no end of it is known), and what
+/// of it it last said ([`F_LETS_BY`]): for which thing, and until when.
 struct Hold {
     by: Id,
     since: Micros,
-    until: Micros,
-    said: bool,
+    until: Option<Micros>,
+    said: Option<(Id, Option<Micros>)>,
 }
 
 /// What stops a thing: the course's own time it has to stand by, and whom or what it is (none: the ground).
@@ -1187,13 +1187,16 @@ impl Engine {
         }
     }
 
-    /// Whether body `id` is kept where it stands by something that goes by: its walk does not stall meanwhile.
-    pub(crate) fn stands_for_ride(&self, id: Id) -> bool {
-        self.road.holds.contains_key(&id)
+    /// Whom something that goes by keeps where they stand, as long as an end of that is known: their walks do not stall
+    /// meanwhile. After it they do as before anything else in their way.
+    pub(crate) fn let_by(&self) -> BTreeSet<Id> {
+        let known = self.road.holds.iter().filter(|(_, h)| h.until.is_some());
+        known.map(|(&id, _)| id).collect()
     }
 
     /// Who wants to go on and stands before ground that something on its way has booked says so, once it has stood a
-    /// while: for which thing, since when and until when at most.
+    /// while: for which thing, since when and, where that is known, until when at most. Said anew only where that has
+    /// changed.
     /// Not whoever has a part in an activity: its steps lead them, and say themselves what they wait for.
     fn drives_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
         let mut held: BTreeMap<Id, (Id, Xz, i64)> = BTreeMap::new();
@@ -1222,26 +1225,29 @@ impl Engine {
             .collect();
         let mut says: Vec<(Id, Value)> = Vec::new();
         for id in gone {
-            if self.road.holds.remove(&id).is_some_and(|h| h.said) {
+            if self
+                .road
+                .holds
+                .remove(&id)
+                .is_some_and(|h| h.said.is_some())
+            {
                 says.push((id, Value::Map(BTreeMap::new())));
             }
         }
         for (id, (by, q, room)) in held {
             let was = self.road.holds.get(&id);
             let since = was.map_or(now, |h| h.since);
-            let same = was.filter(|h| h.by == by && now < h.until);
-            let (until, said) = match same {
-                Some(h) => (h.until, h.said),
-                None => (self.gone_by(by, now, q, room), false),
-            };
-            let says_now = !said && now - since >= LOOKS;
-            if says_now {
-                let by = self.told_to_all(live, Some(by));
-                let by = by.map(|by| (1, by.to_value()));
-                let when = [(2, int(since)), (3, int(until))];
-                says.push((id, Value::Map(when.into_iter().chain(by).collect())));
+            let known = was.filter(|h| h.by == by).and_then(|h| h.until);
+            let until = (known.filter(|&t| now < t)).or_else(|| self.gone_by(by, now, q, room));
+            let mut said = was.and_then(|h| h.said);
+            if now - since >= LOOKS && said != Some((by, until)) {
+                said = Some((by, until));
+                let told = self.told_to_all(live, Some(by));
+                let told = told.map(|by| (1, by.to_value()));
+                let until = until.map(|t| (3, int(t)));
+                let what = [(2, int(since))].into_iter().chain(told).chain(until);
+                says.push((id, Value::Map(what.collect())));
             }
-            let said = said || says_now;
             let hold = Hold {
                 by,
                 since,
@@ -1259,19 +1265,23 @@ impl Engine {
     }
 
     /// Until when at most the thing `by` keeps whoever stands at `q` from going on: as long as it waits itself, else
-    /// until the last of it is farther than `room` from there.
-    fn gone_by(&self, by: Id, now: Micros, q: Xz, room: i64) -> Micros {
-        let Some(d) = self.road.on.get(&by) else {
-            return self.lines.gone_by(by, now, q, room).unwrap_or(now) + way::AHEAD;
+    /// until the last of it is farther than `room` from there. None where no end of it is known: it has waited as long as
+    /// it said, and looks for another way.
+    fn gone_by(&self, by: Id, now: Micros, q: Xz, room: i64) -> Option<Micros> {
+        let until = match self.road.on.get(&by) {
+            None => self.lines.gone_by(by, now, q, room)? + way::AHEAD,
+            Some(d) => match d.order.does {
+                Does::Waits { until, .. } => until,
+                Does::Goes | Does::Stops { .. } => {
+                    let [phase, stands] = d.going.span(now);
+                    let to = phase.saturating_add(GONE_ON).min(d.course.within);
+                    let on = d.going.over([phase, to.max(stands)]);
+                    let near = way::while_near(&d.going.make, on.poses(), q, room)?;
+                    now + near - phase + d.going.late(now) + way::AHEAD
+                }
+            },
         };
-        if let Does::Waits { until, .. } = d.order.does {
-            return until;
-        }
-        let [phase, stands] = d.going.span(now);
-        let to = phase.saturating_add(GONE_ON).min(d.course.within);
-        let on = d.going.over([phase, to.max(stands)]);
-        let near = way::while_near(&d.going.make, on.poses(), q, room);
-        now + near.map_or(0, |t| t - phase) + way::AHEAD
+        (now < until).then_some(until)
     }
 
     /// Whether anything is driven or was just put down, or goes from stop to stop: what is written then is asked of
@@ -1331,10 +1341,13 @@ impl Engine {
     ) -> R<()> {
         let tops = self.road.ground.as_ref().and_then(|g| g.3.as_deref());
         let mut on = boxes.into_iter().filter(|b| in_the_way(b, tops));
+        // All that a line hauls has its ground booked with its first one's: what stands on any of them stands on that.
+        let own = |line: Id| {
+            its.contains(&line) || its.iter().any(|&thing| self.lines.hauls(line, thing))
+        };
         let needed = on.any(|b| {
-            let mut others = booked.by.iter().filter(|(k, _)| !its.contains(k));
-            others.any(|(_, s)| s.needs(&b.ring))
-                || self.line_needs(&b.ring, |k| its.contains(&k), now)
+            let mut others = booked.by.iter().filter(|(k, _)| !own(*k));
+            others.any(|(_, s)| s.needs(&b.ring)) || self.line_needs(&b.ring, own, now)
         });
         if needed { Err(in_use()) } else { Ok(()) }
     }
@@ -1810,7 +1823,7 @@ impl Engine {
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);
                 let next = near.map_or_else(
-                    || "it has no room to move off from where it stands; next: rise, and wheel it to open ground".to_owned(),
+                    || "it has no room to move off now: something or somebody stands too close to it; next: have them make room, or rise and wheel it to open ground".to_owned(),
                     |p| {
                         if p == asked.at {
                             return "no way nearer than where it stands was found; next: rise, and go on on foot".to_owned();
@@ -1825,7 +1838,7 @@ impl Engine {
                 refusal(
                     "no-way-for-its-size",
                     format!(
-                        "from ({:.1}, {:.1}) m there is no way to ({:.1}, {:.1}) m wide and level enough for {} ({:.1} m by {:.1} m): {next}",
+                        "from ({:.1}, {:.1}) m there is no way to ({:.1}, {:.1}) m wide and level enough for {} ({:.1} m by {:.1} m; it needs a way {:.1} m wide, so that its riders can step off beside it): {next}",
                         m(asked.at[0]),
                         m(asked.at[1]),
                         m(to[0]),
@@ -1833,6 +1846,7 @@ impl Engine {
                         show(id),
                         m(size[0]),
                         m(size[1]),
+                        m(driven.make.lane()),
                     ),
                 )
             }
@@ -1896,12 +1910,13 @@ impl Engine {
             if let Some(Value::Map(m)) = n.fields().get(&F_LETS_BY)
                 && !m.is_empty()
             {
-                let when = |k: u64| m.get(&k).and_then(as_int).unwrap_or(0);
+                let when = |k: u64| m.get(&k).and_then(as_int);
+                let by = m.get(&1).and_then(|v| read_id(v).ok()).unwrap_or(n.id());
                 let hold = Hold {
-                    by: m.get(&1).and_then(|v| read_id(v).ok()).unwrap_or(n.id()),
-                    since: when(2),
+                    by,
+                    since: when(2).unwrap_or(now),
                     until: when(3),
-                    said: true,
+                    said: Some((by, when(3))),
                 };
                 self.road.holds.insert(n.id(), hold);
             }

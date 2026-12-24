@@ -40,6 +40,23 @@ test('A1: a vehicle that leaves out what Engine v2 needs is refused, at the fiel
   e = copy(bike); e.ride = load('content/kinds/rides/cable_car.json').ride; refused(e, 'ride', 'not both');
 });
 
+test('#4932: a driven thing has a fastest speed and a widest bend', () => {
+  for (const [file, part] of [['vehicles/open_car', 'vehicle'], ['vehicles/open_bus', 'ride'], ['rides/balloon', 'ride']]) {
+    const e = load(`content/kinds/${file}.json`);
+    e[part].speed_mm_s = F.FASTEST_MM_S;
+    assert.deepEqual(F.validateEntry(e), [], file);
+    e[part].speed_mm_s += 1;
+    refused(e, `${part}.speed_mm_s`, '30000 at most');
+  }
+  for (const [file, part] of [['open_car', 'vehicle'], ['open_bus', 'ride']]) {
+    const e = load(`content/kinds/vehicles/${file}.json`);
+    e[part].turn_mm = F.WIDEST_TURN_MM;
+    assert.deepEqual(F.validateEntry(e), [], file);
+    e[part].turn_mm += 1;
+    refused(e, `${part}.turn_mm`, '1000000 at most');
+  }
+});
+
 test('#4932: the car is driven over level ground from its wheel and says its tightest bend, which only a thing on level ground may', () => {
   const e = load('content/kinds/vehicles/open_car.json');
   assert.deepEqual(F.validateEntry(e), []);
