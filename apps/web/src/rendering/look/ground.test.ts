@@ -5,7 +5,7 @@ import { regionFor } from './ground/map.ts';
 import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
-import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
+import { CLASSES, hash, STEP, stoneGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { finish, FOOT, lumpGeometry, rockGeometry, rockTriangles, rockWork } from './ground/rock.ts';
@@ -46,11 +46,7 @@ void test('a stone is a closed round body with normals that point out, and the s
   }
 });
 
-void test('no stone is longer than 30 cm, and the sand behind one faces up and runs out at its end', () => {
-  assert.ok(CLASSES.every((c) => c.most <= 0.15 && c.least < c.most));
-  const g = tailGeometry(), p = g.attributes.position, n = g.attributes.normal;
-  for (let i = 0; i < p.count; i++) { assert.ok(n.getY(i) > 0, `corner ${i}`); assert.ok(p.getX(i) >= 0 && p.getX(i) <= 1); if (p.getX(i) === 1) assert.ok(p.getY(i) <= 0); }
-});
+void test('no stone is longer than 30 cm', () => { assert.ok(CLASSES.every((c) => c.most <= 0.15 && c.least < c.most)); });
 
 void test('stones lie thicker beside things, never thicker than one, by the place alone', () => {
   let open = 0, beside = 0;

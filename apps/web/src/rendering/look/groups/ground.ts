@@ -92,7 +92,7 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
 const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6, ROCK_MS = 2.5, FIRST_ROCK_MS = 14;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
-let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
+let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
 /** How far the land far off has come in (-1: it isn't there), when it began to, and when the look did. */
 let stood = -1, drawn = 0, began = 0, since = 0, came = '';
@@ -185,8 +185,8 @@ function tellExchanged() { if (strewn && strewn.exchanged !== told) { told = str
 function forget(scene?: THREE.Scene) {
   if (strewn) { strewn.dispose(scene); tellExchanged(); strewn = null; }
   if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
-  undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
-  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
+  undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); map?.dispose(); detail?.dispose();
+  detail = null; map = null; stones = null; drift = null; wear = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
@@ -259,10 +259,10 @@ registerLookFrame({
     }
     u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
-      if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
+      if (!stones) { stones = new GroundStones(); scene.add(stones.group); }
       stones.light(sun, v.stoneShade * stoneShade(direct, rest), u.uGroundDust.value);
       stones.update(map, camera.position, v.stones / Math.max(1, v.coarse), v.stoneColors.map((c) => new THREE.Color(c)), wind, until, v.stonesNear);
-    } else if (stones) { stones.dispose(); tail?.dispose(); stones = null; }
+    } else if (stones) { stones.dispose(); stones = null; }
     took = performance.now() - now;
   },
 });

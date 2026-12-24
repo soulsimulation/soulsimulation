@@ -229,9 +229,6 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * smoothstep( 0.42, 0.78, fine.z * 0.5 + wisp * 0.5 ) * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
   share = mix( share, 0.44 + ( soft.x - 0.5 ) * 0.55 + ( fine.x - 0.5 ) * 0.35 + ( lumps.z - 0.5 ) * 0.35, tended );
   share -= 0.60 * gather * uGroundMix.y + 0.10 * crusted * crust.w;
-  #ifdef GROUND_TAIL
-  share -= 0.30;
-  #endif
   float gGrain = grains.w > 0.5 ? grains.w * 2.0 - 1.0 : 0.5, gSee = smoothstep( 0.010, 0.0025, gPixel ); // single grains, while they can be seen
   float gDark = clamp( uGroundMix.w * smoothstep( 0.10, 0.92, share + ( grains.w - 0.5 ) * 0.55 * gSee + ( lumps.z - 0.5 ) * 0.16 ), 0.0, 0.92 );
   gBase = mix( dust, dark, gDark );

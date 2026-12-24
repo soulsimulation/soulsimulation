@@ -6,13 +6,13 @@ import type { GroundMap } from './map.ts';
 import { lumpGeometry } from './rock.ts';
 import { GROUND_TINT, groundUniforms } from './surface.ts';
 
-export type StoneClass = { /** With a tail of sand in its lee. */ tail: boolean; /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; /** Chips broken off a shape's corners. */ detail: number; /** Near ones are drawn as a rock is, with worn edges and a broken skin. */ worn?: true; shade: boolean };
+export type StoneClass = { /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; /** Chips broken off a shape's corners. */ detail: number; /** Near ones are drawn as a rock is, with worn edges and a broken skin. */ worn?: true; shade: boolean };
 export const CLASSES: readonly StoneClass[] = [
-  { least: 0.005, most: 0.016, reach: 8, dense: 42, cell: 0.5, shapes: 1, detail: 0, shade: false, tail: false },
-  { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true, tail: false },
-  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true, tail: false },
+  { least: 0.005, most: 0.016, reach: 8, dense: 42, cell: 0.5, shapes: 1, detail: 0, shade: false },
+  { least: 0.015, most: 0.040, reach: 18, dense: 12, cell: 1, shapes: 3, detail: 2, shade: true },
+  { least: 0.035, most: 0.075, reach: 38, dense: 3.8, cell: 3, shapes: 5, detail: 4, worn: true, shade: true },
   // as large as a foot steps over: what is larger is the world's to place, or a body would walk through it
-  { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, worn: true, shade: true, tail: true },
+  { least: 0.075, most: 0.15, reach: 78, dense: 0.80, cell: 5, shapes: 6, detail: 7, worn: true, shade: true },
 ];
 /** The highest a stone stands out of the ground, metres. */
 export const STEP = 0.15;
@@ -72,14 +72,6 @@ export function stoneGeometry(seed: number, chips: number, flat = false, plain =
   const size = g.boundingBox!.getSize(new THREE.Vector3()), mid = g.boundingBox!.getCenter(new THREE.Vector3()), by = 2 / Math.max(size.x, size.z), high = flat ? 1 : (1.25 + 0.55 * r(1, 9)) / (size.y * by);
   g.translate(-mid.x, -mid.y, -mid.z); g.scale(by, by * high, by); g.normalizeNormals(); g.computeBoundingBox(); g.computeBoundingSphere(); return g;
 }
-/** The sand a stone keeps in its lee: a low ridge from the stone (x = 0) to its end (x = 1), one unit wide and high. */
-export function tailGeometry(): THREE.BufferGeometry {
-  const LONG = 7, WIDE = 6, pos: number[] = [], index: number[] = [];
-  for (let i = 0; i <= LONG; i++) for (let j = 0; j <= WIDE; j++) { const x = i / LONG, side = j / WIDE * 2 - 1, half = (1 - x) ** 0.7 * (0.75 + 0.25 * Math.sin(x * 3.1)) + 0.02; pos.push(x, (1 - x) ** 1.4 * (1 - side * side) ** 1.5 - 0.06, side * half); }
-  for (let i = 0; i < LONG; i++) for (let j = 0; j < WIDE; j++) { const a = i * (WIDE + 1) + j, b = a + WIDE + 1; index.push(a, a + 1, b, a + 1, b + 1, b); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(index); g.computeVertexNormals(); return g;
-}
-
 export const quiet = (mesh: THREE.Mesh, name: string) => { mesh.name = name; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true; mesh.userData.lookGround = true; };
 /** The heights in uGroundColour are over this. */
 export const landBase = { value: 0 };
@@ -90,7 +82,7 @@ const shared = { uStoneSun: { value: new THREE.Vector4(1, 0, 1, 1) }, uStoneDust
 export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector4 }; fine: boolean }): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
-    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundBase: landBase }, near ? { uStoneNear: near.eye } : {});
+    const { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMix, uGroundSand } = groundUniforms; Object.assign(shader.uniforms, shared, { uGroundColour, uGroundField, uGroundRegion, uGroundOwn, uGroundMix, uGroundSand, uGroundBase: landBase }, near ? { uStoneNear: near.eye } : {});
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh; attribute vec3 stoneOwn; attribute vec4 stoneKind;'}`);
     if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 vStoneOwn = stoneOwn; vStoneKind = stoneKind.xy; vStoneHigh = vec3( stoneKind.zw, 0.0 );
@@ -106,14 +98,15 @@ vStoneAt = ( modelMatrix * vec4( position, 1.0 ) ).xz;
     else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneAt = o.xz; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
 varying vec3 vStoneOwn; varying vec2 vStoneKind, vStoneAt;${reach ? '' : ' varying vec3 vStoneHigh;'} uniform vec3 uStoneDust;
-uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn; uniform float uGroundBase;
+uniform sampler2D uGroundColour, uGroundField; uniform vec4 uGroundRegion, uGroundOwn, uGroundMix; uniform vec3 uGroundSand; uniform float uGroundBase;
 ${GROUND_TINT}
-/** The dust here is that of the ground here: red on what lies in red soil, tan out in the open; and how high the ground lies. */
+/** The dust here is that of the ground here: red on what lies in red soil, tan out in the open, and as bright as the ground is, with
+ *  as much dark sand in it as lies there in the mean and trodden where that is; and how high the ground lies. */
 float stoneLand = -30000.0; // the land's height here
 vec3 stoneDust() {
   vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
-  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; stoneLand = own.a + uGroundBase;
-  return groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) );
+  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust; vec3 mixed = mix( uStoneDust, uGroundSand, 0.36 * uGroundMix.w ); stoneLand = own.a + uGroundBase;
+  return groundTint( mixed, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) ) * mix( 1.0, uGroundOwn.w, tended );
 }
 // noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
 const mat3 STONE_TURN = mat3( 0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60 );
@@ -158,7 +151,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
     dusty = 0.6 * smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y );
     dusty = much * max( dusty, smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) );
   } else {
-    dusty = smoothstep( 0.58, 0.80, up + 0.20 * less + 0.3 * low + 0.7 * torn );
+    dusty = smoothstep( 0.42, 0.98, up + 0.20 * less + 0.3 * low + 0.7 * torn );
     dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
   }
   float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low + ( vStoneHigh.z > 0.5 ? 0.0 : 0.30 * torn ) ) ); // sand blown against it, thinning upwards, in tongues
@@ -195,20 +188,18 @@ function shadeMaterial(reach: number): THREE.ShadowMaterial {
 
 /** Only what is in use goes to the card. */
 const send = (a: THREE.InstancedBufferAttribute, count: number) => { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; };
-type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string };
+type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string };
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
   private work: Generator<void, void> | null = null; private near = 0.5;
-  /** `sand`: what the ground wears, for the tails. */
-  constructor(sand: THREE.Material) {
+  constructor() {
     this.group.name = 'look ground stones'; this.group.userData.cameraTransparent = true;
     CLASSES.forEach((spec, k) => {
       const wear = stoneMaterial(spec.reach), meshes = Array.from({ length: spec.shapes * 2 }, (_, s) => { const m = new THREE.InstancedMesh(shapeOf(spec, k * 10 + s % spec.shapes + 1, s >= spec.shapes), wear, Math.ceil(CAP / spec.shapes)); m.setColorAt(0, new THREE.Color(1, 1, 1)); m.count = 0; quiet(m, `look ground stones ${k}.${s}`); this.group.add(m); return m; });
       let shade: THREE.InstancedMesh | null = null, stone: THREE.InstancedBufferAttribute | null = null;
       if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, shadeMaterial(spec.reach), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
-      const tails = spec.tail ? new THREE.InstancedMesh(tailGeometry(), sand, CAP) : null; if (tails) { tails.count = 0; quiet(tails, `look ground tails ${k}`); this.group.add(tails); }
-      this.laid.push({ spec, meshes, shade, stone, tails, at: new THREE.Vector2(Infinity, Infinity), made: '' });
+      this.laid.push({ spec, meshes, shade, stone, at: new THREE.Vector2(Infinity, Infinity), made: '' });
     });
   }
   /** `sun`: towards it; `share`: how much of the light on level ground is the sun's, 0 to 1. */
@@ -225,10 +216,10 @@ export class GroundStones {
   }
   /** Works out where they lie, then hands all of a class over in one go, so that no half-laid field is seen. */
   private *lay(due: Laid, k: number, map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number): Generator<void, void> {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), turnTo = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color(), one = new THREE.Vector3(1, 1, 1), axis = new THREE.Vector3(), lee = new THREE.Quaternion().setFromAxisAngle(up, -wind), long = new THREE.Vector3();
-      const { spec, meshes, shade, stone, tails } = due, counts = meshes.map(() => 0), most = meshes[0].instanceMatrix.count, high = Math.max(0, eye.y - (map.height(eye.x, eye.z) ?? map.region!.base)), flat = Math.sqrt(Math.max(0, spec.reach ** 2 - high * high)); let shades = 0, tailed = 0;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color(), one = new THREE.Vector3(1, 1, 1), axis = new THREE.Vector3();
+      const { spec, meshes, shade, stone } = due, counts = meshes.map(() => 0), most = meshes[0].instanceMatrix.count, high = Math.max(0, eye.y - (map.height(eye.x, eye.z) ?? map.region!.base)), flat = Math.sqrt(Math.max(0, spec.reach ** 2 - high * high)); let shades = 0;
       const each = Math.max(1, Math.round(spec.dense * amount * spec.cell * spec.cell)), i0 = Math.floor((eye.x - flat) / spec.cell), i1 = Math.floor((eye.x + flat) / spec.cell), j0 = Math.floor((eye.z - flat) / spec.cell), j1 = Math.floor((eye.z + flat) / spec.cell);
-      const lie: number[] = [], stone_: number[][] = meshes.map(() => []), tint: number[][] = meshes.map(() => []), shadeAt: number[] = [], tailAt: number[] = [], sizes: number[] = []; // place, cell and number of each
+      const lie: number[] = [], stone_: number[][] = meshes.map(() => []), tint: number[][] = meshes.map(() => []), shadeAt: number[] = [], sizes: number[] = []; // place, cell and number of each
       if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++, yield) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
         const seed = k * 1000 + e * 11, x = (i + hash(i, j, seed)) * spec.cell, z = (j + hash(i, j, seed + 1)) * spec.cell; if (Math.hypot(x - eye.x, z - eye.z) > flat) continue;
         const contact = map.mark(x, z, 0); if (contact > 0.45) continue;
@@ -245,7 +236,6 @@ export class GroundStones {
         q.setFromUnitVectors(up, n); axis.set(hash(i, j, seed + 6) - 0.5, 0, hash(i, j, seed + 7) - 0.5).normalize(); turn.setFromAxisAngle(up, hash(i, j, seed + 8) * 6.2832);
         p.set(x, y, z);
         if (shade && stone && shades < CAP) { shades++; shadeAt.push(...m.compose(p, q, one).elements); sizes.push(size * 0.86, size * (0.66 - sunk * 0.7)); }
-        if (tails && tailed < CAP) { tailed++; tailAt.push(...m.compose(p, turnTo.copy(q).multiply(lee), long.set(size * (1.7 + 1.5 * hash(i, j, seed + 13)), size * (0.22 - 0.2 * sunk), size * 0.8)).elements); }
         q.multiply(turn).multiply(turn.setFromAxisAngle(axis, (hash(i, j, seed + 9) - 0.5) * 0.7));
         p.addScaledVector(n, size * (0.42 - sunk)); s.setScalar(size); stone_[shape].push(...m.compose(p, q, s).elements);
         const pick = hash(i, j, seed + 10), v = hash(i, j, seed + 12); // stones broken off the rock around, each a little its own
@@ -254,9 +244,8 @@ export class GroundStones {
         counts[shape]++; tint[shape].push(c.r, c.g, c.b);
       }
       meshes.forEach((mesh, a) => { mesh.instanceMatrix.array.set(stone_[a]); mesh.instanceColor!.array.set(tint[a]); mesh.count = counts[a]; mesh.visible = counts[a] > 0; send(mesh.instanceMatrix, counts[a]); send(mesh.instanceColor!, counts[a]); });
-      if (tails) { tails.instanceMatrix.array.set(tailAt); tails.count = tailed; tails.visible = tailed > 0; send(tails.instanceMatrix, tailed); }
       if (shade && stone) { shade.instanceMatrix.array.set(shadeAt); stone.array.set(sizes); shade.count = shades; shade.visible = shades > 0; send(shade.instanceMatrix, shades); send(stone, shades); }
   }
   get count() { return this.laid.reduce((n, l) => n + l.meshes.reduce((a, m) => a + m.count, 0), 0); }
-  dispose() { this.work = null; this.group.removeFromParent(); for (const { meshes, shade, tails } of this.laid) { if (tails) { tails.geometry.dispose(); tails.dispose(); } for (const m of [...meshes, ...(shade ? [shade] : [])]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); } } }
+  dispose() { this.work = null; this.group.removeFromParent(); for (const { meshes, shade } of this.laid) { for (const m of [...meshes, ...(shade ? [shade] : [])]) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); } } }
 }
