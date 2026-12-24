@@ -962,7 +962,7 @@ fn i7793_a_free_standing_screen_keeps_its_first_holder_at_the_same_end_of_a_turn
     assert!(apart(end(slot), end(other)) <= 1);
 }
 
-/// One of several sent at once to their places round the same thing.
+/// One of several a build sends to their places at the same work.
 struct Sent {
     feet: Vec3,
     to: Vec3,
@@ -972,37 +972,69 @@ struct Sent {
     way: Option<Vec<Vec3>>,
 }
 
-/// How long one lets another pass before it sets out all the same.
+/// How long one lets another pass before it goes on all the same: what is in its way is said then, as for any walk.
 const LETS_PASS: Micros = 10_000_000;
 
-/// Which of the others the `i`th of `all` lets pass before it sets out, so that no two meet face to face on their ways
-/// round the same thing: one with a longer way still to go that has not set out, one under way whose way is not known
-/// yet, or one whose way leads through where the `i`th would stand (nearer than `room` of the two). None once nobody
-/// is before it: they are past, have arrived, stopped or left.
-fn lets_pass(all: &[Sent], i: usize, room: impl Fn(usize) -> i64) -> Option<usize> {
+/// Which of the others the `i`th of `all` lets pass: one whose way leads so near the place the `i`th is to stand at that
+/// both have no room there (`room` of the two), and that cannot keep further from it, for no ground is `free` to it on
+/// the side its way goes by (a way along a wall, or round a build). It would find the `i`th in its way and never come
+/// past. Of two in each other's way so, the one with less left to go waits. Everybody else sets out at once, and none is
+/// waited for that is past, has arrived, has stopped or has left: it has no way any more.
+fn lets_pass(
+    all: &[Sent],
+    i: usize,
+    room: impl Fn(usize, usize) -> i64,
+    free: impl Fn(usize, Vec3) -> bool,
+) -> Option<usize> {
     let left = |o: usize| apart(all[o].feet, all[o].to);
-    let me = &all[i];
-    if me.under_way || left(i) <= crate::bodies::ON_PLACE {
+    // Whether the `o`th's way shuts at `at`, once the `n`th stands there.
+    let shuts = |o: usize, n: usize, at: Vec3| {
+        let Some(way) = all[o].way.as_ref().filter(|_| all[o].under_way) else {
+            return false;
+        };
+        // Two places nearer each other than their room are no reason to wait.
+        let room = room(o, n).min(apart(all[n].to, all[o].to));
+        let from = std::iter::once(&all[o].feet).chain(way);
+        from.zip(way).any(|(a, b)| {
+            turning::near_chord(*a, *b, at, room)
+                && !clear_of(*a, *b, at, room).into_iter().any(|q| free(o, q))
+        })
+    };
+    if left(i) <= crate::bodies::ON_PLACE {
         return None;
     }
     (0..all.len()).find(|&o| {
-        let other = &all[o];
-        if o == i || left(o) <= crate::bodies::ON_PLACE {
-            return false;
-        }
-        let Some(way) = other.way.as_ref().filter(|_| other.under_way) else {
-            return other.under_way || (left(o), i) > (left(i), o);
-        };
-        // Two places nearer each other than their room are no reason to wait.
-        let room = room(o).min(apart(me.to, other.to));
-        let from = std::iter::once(&other.feet).chain(way);
-        from.zip(way)
-            .any(|(a, b)| turning::near_chord(*a, *b, me.to, room))
+        o != i
+            && left(o) > crate::bodies::ON_PLACE
+            && shuts(o, i, all[i].to)
+            // One that stands in that way already is no less in it for waiting.
+            && !shuts(o, i, all[i].feet)
+            && !(shuts(i, o, all[o].to) && (left(i), o) > (left(o), i))
     })
 }
 
+/// Where one whose way goes from `a` to `b` passes `at` with `room` between them: on the side of `at` its way goes by, or
+/// on both when it leads right through it.
+fn clear_of(a: Vec3, b: Vec3, at: Vec3, room: i64) -> Vec<Vec3> {
+    let v = |p: Vec3, q: Vec3| [i128::from(q.x - p.x), i128::from(q.z - p.z)];
+    let (d, m) = (v(a, b), v(a, at));
+    let along = d[0] * d[0] + d[1] * d[1];
+    let t = (m[0] * d[0] + m[1] * d[1]).clamp(0, along);
+    let by = |k: usize| d[k] * t / along.max(1) - m[k];
+    let (off, across) = ([by(0), by(1)], [-d[1], d[0]]);
+    let out = |u: [i128; 2]| {
+        let long = (u[0] * u[0] + u[1] * u[1]).isqrt().max(1);
+        let to = |k: usize| (u[k] * i128::from(room) / long) as i64;
+        Vec3::new(at.x + to(0), at.y, at.z + to(1))
+    };
+    match off[0].abs().max(off[1].abs()) > i128::from(skills::route::ON_SPOT) {
+        true => vec![out(off)],
+        false => vec![out(across), out([-across[0], -across[1]])],
+    }
+}
+
 #[test]
-fn i7794_of_two_sent_round_one_thing_the_one_in_the_others_way_sets_out_second() {
+fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
     let (east, west) = (p(1_254, 607), p(-1_254, 607));
     let sent = |feet, to, way: Option<&[Vec3]>| Sent {
@@ -1011,40 +1043,47 @@ fn i7794_of_two_sent_round_one_thing_the_one_in_the_others_way_sets_out_second()
         under_way: way.is_some(),
         way: way.filter(|w| !w.is_empty()).map(<[Vec3]>::to_vec),
     };
-    let wait = |all: &[Sent]| [0, 1].map(|i| lets_pass(all, i, |_| 600_000));
-    // Nobody under way: the longer way first. Then the other waits while that way is searched, and while it leads by
-    // its own place, but not once the first is past it, has stopped or has arrived.
-    let near = || sent(p(-3_000, -400), west, None);
+    // A build 1.8 m by 3.8 m between the two places, nobody's ground.
+    let build = |_: usize, q: Vec3| q.x.abs() > 900_000 || q.z.abs() > 1_900_000;
+    let open = |_: usize, _: Vec3| true;
+    let waits = |all: &[Sent]| [0, 1].map(|i| lets_pass(all, i, |_, _| 560_000, build));
     let round = [p(-938, 2_000), p(938, 2_000), east];
-    assert_eq!(
-        wait(&[sent(p(-3_000, -1_200), east, None), near()]),
-        [None, Some(0)]
-    );
-    assert_eq!(
-        wait(&[sent(p(-3_000, -1_200), east, Some(&[])), near()]),
-        [None, Some(0)]
-    );
     let by = [p(-938, -500), round[0], round[1], round[2]];
+    let near = |way| sent(p(-3_000, 1_400), west, way);
+    let straight = [west];
+    // Its way not searched yet, both set out. Along the build and past the other's place, the other waits, under way
+    // itself or not; not once the first is past, has stopped or has arrived.
+    let first = |way| sent(p(-2_000, -900), east, way);
+    assert_eq!(waits(&[first(None), near(None)]), [None, None]);
     assert_eq!(
-        wait(&[sent(p(-2_000, -900), east, Some(&by)), near()]),
-        [None, Some(0)]
-    );
-    assert_eq!(
-        wait(&[sent(p(-900, 1_900), east, Some(&round[1..])), near()]),
+        waits(&[first(Some(&[])), near(Some(&straight))]),
         [None, None]
     );
-    assert_eq!(wait(&[sent(east, east, None), near()]), [None, None]);
-    // Round the other end nobody's place is in the way: both walk at once.
-    let other = [p(-938, -2_000), p(938, -2_000), east];
     assert_eq!(
-        wait(&[sent(p(-3_000, -1_200), east, Some(&other)), near()]),
-        [None, None]
-    );
-    // As far each: one of them, never both.
-    assert_eq!(
-        wait(&[sent(p(0, 3_000), east, None), sent(p(0, 3_000), west, None)]),
+        waits(&[first(Some(&by)), near(Some(&straight))]),
         [None, Some(0)]
     );
+    assert_eq!(waits(&[first(Some(&by)), near(None)]), [None, Some(0)]);
+    let past = sent(p(-900, 1_950), east, Some(&round[1..]));
+    assert_eq!(waits(&[past, near(None)]), [None, None]);
+    assert_eq!(waits(&[sent(east, east, None), near(None)]), [None, None]);
+    // The same two on open ground: the first steps aside where the other stands, and nobody waits.
+    let all = [first(Some(&by)), near(Some(&straight))];
+    assert_eq!(
+        [0, 1].map(|i| lets_pass(&all, i, |_, _| 560_000, open)),
+        [None, None]
+    );
+    // One who stands in that way already goes on to its place.
+    let there = sent(p(-1_100, 1_300), west, Some(&straight));
+    assert_eq!(waits(&[first(Some(&by)), there]), [None, None]);
+    // Each in the other's way: the one with less to go waits, never both.
+    let on = [p(-938, 2_000), p(938, 2_000), p(938, 607), east];
+    let back = [p(938, 2_000), p(-938, 2_000), p(-938, 607), west];
+    let all = [
+        sent(p(-938, -1_800), east, Some(&on)),
+        sent(p(938, -900), west, Some(&back)),
+    ];
+    assert_eq!(waits(&all), [None, Some(0)]);
 }
 
 /// The public settling observation and the obstruction at the first
@@ -2351,8 +2390,25 @@ impl Engine {
                     .map_err(crate::assembly::Stated::from),
                 None if out => {
                     self.joined_clearances.remove(&activity);
-                    self.take_stations(&tree, c, (activity, plan), &kind, (&members, &free), now)
-                        .map_err(crate::assembly::Stated::from)
+                    let site = (activity, plan);
+                    let mut work =
+                        self.take_stations(&tree, c, site, &kind, (&members, &free), now);
+                    // One place for several who are free: the nearest goes, so nobody else stands on it.
+                    let near = match &work {
+                        Ok((_, places)) if places.len() == 1 => {
+                            let off = |m: &Member| {
+                                c.body(m.body)
+                                    .map_or(i64::MAX, |b| apart(b.pose.position, places[0].1))
+                            };
+                            (0..free.len()).min_by_key(|&k| off(free[k])).unwrap_or(0)
+                        }
+                        _ => 0,
+                    };
+                    if near != 0 {
+                        free.swap(0, near);
+                        work = self.take_stations(&tree, c, site, &kind, (&members, &free), now);
+                    }
+                    work.map_err(crate::assembly::Stated::from)
                 }
                 None => {
                     let off = self.stations_off.get(&activity);
@@ -2545,7 +2601,7 @@ impl Engine {
                     // #7794: one that is held already is given the hands its way out needs.
                     Some((crew, _)) => {
                         let hands: Vec<Member> = hands.iter().map(|m| (*m).clone()).collect();
-                        self.fill_crew(live, &mut tree, b, (crew, stock), &hands, now)
+                        self.fill_crew(&mut tree, b, (crew, stock), &hands, now)
                     }
                     None => self.start_work(
                         &mut tree,
@@ -2714,8 +2770,8 @@ impl Engine {
                         .then_some(BuildWait::CheckingRoom)
                 });
             self.build_wait(&mut tree, activity, short, now);
-            // Several sent at once: the one whose place is on another's way lets it pass first, for [`LETS_PASS`] at
-            // most, whatever becomes of the other.
+            // Several sent at once: one whose place would shut another's way lets it pass first ([`lets_pass`]), for
+            // [`LETS_PASS`] at most, whatever becomes of the other.
             let sent: Vec<(Id, Sent)> = free
                 .iter()
                 .zip(&places)
@@ -2747,7 +2803,11 @@ impl Engine {
             let waits: BTreeSet<Id> = (0..sent.len())
                 .filter(|&i| {
                     let size = |o: usize| body_class(c, bodies[o]);
-                    let before = lets_pass(&sent, i, |o| size(i).apart_mm(size(o)) * 1000);
+                    let room = |o: usize, n: usize| size(n).apart_mm(size(o)) * 1000;
+                    let ground = |o: usize, at: Vec3| {
+                        c.body(bodies[o]).is_none_or(|m| b.town.may_walk_to(m, at))
+                    };
+                    let before = lets_pass(&sent, i, room, ground);
                     if before.is_none() {
                         self.let_pass.remove(&bodies[i]);
                         return false;
@@ -5036,7 +5096,6 @@ impl Engine {
     /// they would ask it themselves; none left to join, the part is named as that crew's work.
     fn fill_crew(
         &mut self,
-        live: &Tree,
         tree: &mut Tree,
         b: &mut crate::bodies::Bodies,
         (crew, part): (Id, Id),
@@ -5059,18 +5118,46 @@ impl Engine {
             })
             .ok_or_else(|| refusal("activity-kind-unknown", show(crew)))?
             .revision;
+        let any = Name::new(replica::activity::ANY).expect("any role");
+        let ask = |m: &Member| Ask {
+            soul: m.soul,
+            intent: m.intent,
+            at: now,
+        };
+        let mut tr = tree.frozen();
+        let start = self.activities.stream.len();
+        self.activities.next = tr.next();
+        let (c, town) = (&mut b.runner.controller, &b.town);
         for m in hands {
-            let a = at_member(
-                m,
+            // As its first members joined it ([`Engine::start_work`]): by their joins of the build, never by an act of
+            // their own on it.
+            let joined = self.activities.join(
+                &mut tr,
+                &mut self.mint,
+                c,
+                ask(m),
+                m.body,
                 crew,
-                Verb::Join,
-                BTreeMap::from([(2, Value::Uint(revision))]),
+                &any,
+                revision,
             );
-            let c = &mut b.runner.controller;
-            self.act(tree, c, &mut b.slots, &b.town, &a, now)?;
+            if let Err(r) = joined {
+                self.activities.stream.truncate(start);
+                self.activities.next = tree.next();
+                return Err(r);
+            }
         }
-        *tree = self.member_tree(live)?;
-        Ok(())
+        let first = ask(&hands[0]);
+        let by = (
+            now,
+            Actor::Soul(first.soul),
+            Cause::Intent(first.intent),
+        );
+        let held = self.hold_on_part(&mut tr, (&*c, town), crew, &[], true, by);
+        // They are of the crew from here on, whether or not their hands are on the part yet.
+        *tree = tr;
+        self.collect(None);
+        held
     }
 
     /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work, but one that
