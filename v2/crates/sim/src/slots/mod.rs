@@ -1539,7 +1539,7 @@ pub struct Slots {
     stale: BTreeSet<Id>,
     /// #4932: the things put down where their courses had them, until their places have followed them there
     /// ([`Slots::puts_down`]).
-    down: BTreeSet<Id>,
+    unfollowed: BTreeSet<Id>,
     /// #8794: the places nobody can stand at to take them, not offered until somebody can ([`Slots::set_ground`]).
     /// Worked out from the ground, never stored: a world opened again works it out again.
     no_ground: BTreeSet<Key>,
@@ -1642,7 +1642,7 @@ impl Slots {
     pub fn moving(&mut self, thing: Id, course: &crate::courses::Course, home: Vec3) -> R<()> {
         self.moving.insert(thing, (course.load()?, home));
         self.driven.remove(&thing);
-        self.down.remove(&thing);
+        self.unfollowed.remove(&thing);
         Ok(())
     }
 
@@ -1690,7 +1690,7 @@ impl Slots {
     /// Whether `thing` was moved, or put down, and its places have not followed it yet ([`Slots::follow`]).
     pub fn follows(&self, thing: Id) -> bool {
         self.stale.contains(&thing)
-            || self.down.contains(&thing)
+            || self.unfollowed.contains(&thing)
             || self.calling.get(&thing).is_some_and(|c| c.to.is_some())
     }
 
@@ -1708,7 +1708,7 @@ impl Slots {
         self.moving.remove(&thing);
         self.calling.remove(&thing);
         self.driven.remove(&thing);
-        self.down.remove(&thing);
+        self.unfollowed.remove(&thing);
     }
 
     /// #4932: thing `thing` moves on no course any more and is put down where its course had it. Nobody gets on or off it
@@ -1716,24 +1716,24 @@ impl Slots {
     /// where it stood before its course.
     pub fn puts_down(&mut self, thing: Id) {
         self.stands(thing);
-        self.down.insert(thing);
+        self.unfollowed.insert(thing);
     }
 
     /// Whether `thing` was [put down](Slots::puts_down) and its places are still where it stood before.
     pub fn is_put_down(&self, thing: Id) -> bool {
-        self.down.contains(&thing)
+        self.unfollowed.contains(&thing)
     }
 
     /// Whether any thing was [put down](Slots::puts_down) whose places have not followed it.
     pub fn any_put_down(&self) -> bool {
-        !self.down.is_empty()
+        !self.unfollowed.is_empty()
     }
 
     /// Those [put down](Slots::puts_down), as is `written` by now, that have no places to follow them, or are gone, are
     /// waited for no longer. One somebody is still on their way into or out of is read again.
     pub fn followed(&mut self, written: impl Fn(Id) -> bool) {
         let stale = &self.stale;
-        self.down.retain(|t| stale.contains(t) || !written(*t));
+        self.unfollowed.retain(|t| stale.contains(t) || !written(*t));
     }
 
     /// #4932: where thing `thing` is at `now` while it is driven, in the open ground's frame.
@@ -1998,7 +1998,7 @@ impl Slots {
     /// That the moving `thing` does not stand at its home at `now` with `left` of its stop to spare, in words, and in
     /// how many whole seconds it does, when its course brings it back; `None` while it does, or does not move.
     fn off_its_stop(&self, thing: Id, now: Micros, left: Micros) -> Option<Away> {
-        if self.down.contains(&thing) {
+        if self.unfollowed.contains(&thing) {
             let words = format!(
                 "{} is just coming to a stand: nobody gets on or off it before it is put down there; next: ask again",
                 show(thing)
@@ -2624,7 +2624,7 @@ impl Slots {
         self.drop_places(thing);
         self.put_places(next);
         self.stale.remove(&thing);
-        self.down.remove(&thing);
+        self.unfollowed.remove(&thing);
         if let Some(at) = put {
             if let Some((_, home)) = self.moving.get_mut(&thing) {
                 *home = at;
