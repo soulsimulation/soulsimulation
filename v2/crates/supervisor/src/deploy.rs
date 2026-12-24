@@ -2519,7 +2519,8 @@ mod tests {
         };
         let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
         for k in 0..13 {
-            log.append(record(if k < 3 { &[1, 2] } else { &[1, 2, 5] })).unwrap();
+            log.append(record(if k < 3 { &[1, 2] } else { &[1, 2, 5] }))
+                .unwrap();
         }
         log.wait_durable(13).unwrap();
         drop(log.close());

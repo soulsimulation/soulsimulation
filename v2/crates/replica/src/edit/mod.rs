@@ -32,7 +32,7 @@ pub mod wire;
 
 use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
-use crate::encode::{Name, Value};
+use crate::encode::{Name, Value, encoded_len};
 use crate::ids::Id;
 use crate::kinds::defined;
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -324,20 +324,43 @@ pub fn changed_rows_as(now: &Value, to: &Value, write: bool) -> Option<Vec<Value
 /// The most values a link's row carries.
 pub const LINK_ROW_MOST: usize = 16;
 
-/// The most encoded bytes the fields a batch sets may hold, all together (`edit.too-large` above it). Each set and
-/// each rows operation writes its whole field, so a grown field can outgrow what one log record holds (64 MB,
-/// `sim::log::record::MAX_RECORD`); this keeps a batch's part well under it, with room for the rest of its tick.
+/// The most encoded bytes a batch may write into fields, all together (`edit.too-large` above it): a set its whole
+/// field, a rows operation what [`rows_size`] says. One log record holds 64 MB (`sim::log::record::MAX_RECORD`); this
+/// keeps a batch's part well under it, with room for the rest of its tick.
 pub const WRITTEN_MOST: usize = 16 << 20;
 
-/// `written` and the encoded size of `to` together, or `edit.too-large` over [`WRITTEN_MOST`].
+/// The most encoded bytes that `rows` put into the field `now`, making it `to`, write: those rows as they then stand
+/// ([`changed_to`]), so a small edit of a large ground is a small one. The whole field where its rows are not told apart
+/// by their first two values, or it has none: it is then set whole.
+pub(crate) fn rows_size(now: Option<&Value>, rows: &[Value], to: &Value) -> usize {
+    let (Some(Value::Array(now)), Value::Array(made)) = (now, to) else {
+        return encoded_len(to);
+    };
+    let mut keys = BTreeSet::new();
+    let mut apart = !now.is_empty();
+    for r in now {
+        apart &= row_key(r).is_some_and(|k| keys.insert(k));
+    }
+    if !apart {
+        return encoded_len(to);
+    }
+    let sent: BTreeSet<Vec<u8>> = rows
+        .iter()
+        .filter_map(|r| place_key(r).ok().map(|(k, _)| k))
+        .collect();
+    made.iter()
+        .filter(|r| row_key(r).is_some_and(|k| sent.contains(&k)))
+        .map(encoded_len)
+        .sum()
+}
+
+/// `written` and `more` bytes together, or `edit.too-large` over [`WRITTEN_MOST`].
 pub(crate) fn write_size(
     here: Option<usize>,
     written: usize,
-    to: &Value,
+    more: usize,
 ) -> Result<usize, Refused> {
-    let total = crate::encode::encode(to)
-        .map_or(usize::MAX, |b| b.len())
-        .saturating_add(written);
+    let total = more.saturating_add(written);
     if total > WRITTEN_MOST {
         return refuse(
             here,
@@ -796,7 +819,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         }
                     }
                 }
-                written = write_size(here, written, to)?;
+                written = write_size(here, written, encoded_len(to))?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
@@ -844,7 +867,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     );
                 }
                 named(*node)?;
-                let to = match rows_merged(value(*node, *field).as_ref(), rows) {
+                let now = value(*node, *field);
+                let to = match rows_merged(now.as_ref(), rows) {
                     Ok(to) => to,
                     // #8380: a cells row made on other bytes than the field holds was planned on an older field.
                     Err(cells::BASIS) => {
@@ -868,7 +892,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
-                written = write_size(here, written, &to)?;
+                written = write_size(here, written, rows_size(now.as_ref(), rows, &to))?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
