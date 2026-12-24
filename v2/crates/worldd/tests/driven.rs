@@ -185,6 +185,23 @@ const FAR_OUT: [(&str, [i64; 2], [i64; 2]); 2] = [
     ("far-north", [340_000, 215_000], [100, 100]),
 ];
 
+/// Two walls with a lane 4 m wide between them, in a world with two cars: one goes through it, two do not pass there.
+const LANE: [(&str, [i64; 2], [i64; 2]); 2] = [
+    ("lane-west", [17_500, -25_000], [500, 27_000]),
+    ("lane-east", [22_500, -25_000], [500, 27_000]),
+];
+
+/// The boxes of a world with these driven things.
+fn boxes(driven: &[Thing]) -> Vec<(&'static str, [i64; 2], [i64; 2])> {
+    let cars = driven.iter().filter(|d| d.kind == CAR.kind).count();
+    let more = match cars {
+        1 => &FAR_OUT[..],
+        2 => &LANE[..],
+        _ => &[],
+    };
+    BOXES.iter().chain(more).copied().collect()
+}
+
 /// Where the first driven thing stands at the start, mm.
 const START: [i64; 2] = [20_000, 22_000];
 
@@ -299,9 +316,7 @@ fn world(driven: &[Thing]) -> String {
                     a.push(on_ground(d.name, d.kind, d.at, d.solid));
                 }
                 a.push(on_ground(LOAD.0, "testworld-rack-upright", LOAD.1, ""));
-                let alone = driven.iter().map(|d| d.name).eq([CAR.name]);
-                let far = FAR_OUT.into_iter().filter(|_| alone);
-                for (id, at, half) in BOXES.into_iter().chain(far) {
+                for (id, at, half) in boxes(driven) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", at, &solid));
                 }
@@ -411,7 +426,9 @@ impl Place {
 
     fn ride_of(&self, k: usize) -> Ride {
         let thing = self.driven[k];
-        Ride::read(&self.dir, self.im.nodes[thing.name], thing)
+        let mut ride = Ride::read(&self.dir, self.im.nodes[thing.name], thing);
+        ride.boxes = boxes(&self.driven);
+        ride
     }
 
     /// Waits until the first driven thing stands on no course, at most `most`; the ride then.
@@ -469,6 +486,8 @@ struct Ride {
     said: Vec<(Micros, Option<Does>)>,
     /// The world time of the log's first tick with an effect, and that tick.
     clock: (u64, Micros),
+    /// What stands on the ground there.
+    boxes: Vec<(&'static str, [i64; 2], [i64; 2])>,
 }
 
 /// What moves as `of`, of its whole size and with nowhere to step off.
@@ -492,6 +511,7 @@ impl Ride {
             legs: Vec::new(),
             said: Vec::new(),
             clock: (0, 0),
+            boxes: Vec::new(),
         };
         for p in parts(dir) {
             let tick = match p.rest.get(&answers::TICK) {
@@ -592,7 +612,7 @@ impl Ride {
             );
             gone += step;
             let here = Swept::standing(&self.make, now);
-            for (name, at, half) in BOXES {
+            for &(name, at, half) in &self.boxes {
                 // Each box's edge, a point every 50 mm.
                 let [w, d] = half;
                 for k in (-w..=w).step_by(50) {
@@ -1135,9 +1155,9 @@ fn whoever_asks_all_the_while_gets_in_and_out_of_a_car_where_it_stands() {
     place.end();
 }
 
-/// Two cars, each steered to where the other stands: they meet on the way. Neither goes into the other, no wait of
-/// either is longer than it said, and both come to stand: each where it was steered to, or put down short of it with
-/// its reason said. Then each driver gets out.
+/// Two cars, each steered to where the other stands, meet in a lane too narrow for both. One waits for the other and says
+/// so, neither goes into the other, no wait of either is longer than it said, and both come to stand: each where it was
+/// steered to, or put down short of it with its reason said. Then each driver gets out.
 #[test]
 fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     let other = Thing {
@@ -1164,9 +1184,7 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
         ride.said.iter().any(|(_, d)| d.as_ref().is_some_and(on))
     };
     for (k, ride) in rides.iter().enumerate() {
-        println!("LOOK car {} said {:?}", k, ride.said);
-        let legs: Vec<_> = ride.legs.iter().map(|l| (l.0, l.1, l.3.is_some())).collect();
-        println!("LOOK car {k} legs {legs:?}, ids {ids:?}");
+        println!("car {k} said {:?}", ride.said);
     }
     assert!(rides.iter().any(waited), "SETUP: one waits for the other");
     for (k, ride) in rides.iter().enumerate() {
