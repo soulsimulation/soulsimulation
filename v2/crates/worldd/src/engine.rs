@@ -807,7 +807,9 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // #4932: nor does a crew with its load step onto ground a thing on its way has booked.
         if self.booked.any() {
             let bodies = e.activities.members(key).unwrap_or_default().iter().take(2);
-            let bodies = bodies.map(|m| m.body).chain(carry.sides.iter().map(|s| s.0));
+            let bodies = bodies
+                .map(|m| m.body)
+                .chain(carry.sides.iter().map(|s| s.0));
             let steps: Vec<_> = bodies.filter_map(path).collect();
             let reach = driven::reach_of(&carry.load);
             if self.booked.stops_crew(controller, &steps, reach).is_some() {
