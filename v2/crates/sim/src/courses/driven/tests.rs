@@ -614,3 +614,70 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
     }
     println!("driven: before and now {count:?}; {slow} us before, {quick} us now, the longest {longest} us");
 }
+
+/// What the numbers of the search do, printed: `YARDS` yards.
+#[test]
+#[ignore = "a bench"]
+#[allow(clippy::disallowed_methods)]
+fn variants() {
+    let yards = std::env::var("YARDS").map_or(24, |n| n.parse().expect("a number"));
+    let kinds = [(100, 400), (100, 1_500), (110, 400), (110, 1_500), (120, 400), (120, 1_500), (150, 1_500)];
+    let mut sums = vec![(0, 0, 0, 0u128); kinds.len() + 1];
+    for n in 0..yards {
+        for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
+            let (ground, what) = strewn(n, &make);
+            let mut d = Dice(n + 77);
+            let mut stand = || Pose {
+                at: [0, 1].map(|_| d.roll(-27_000, 27_000) * 1_000),
+                yaw: d.roll(0, 359) * 1_000,
+            };
+            let Some(from) = (0..200).map(|_| stand()).find(|p| ground.clear(&make, *p)) else {
+                continue;
+            };
+            let to = stand().at;
+            let mut line = Vec::new();
+            let mut says = |i: usize, f: &Found, tries: usize, us: u128| {
+                let k = &mut sums[i];
+                let f = match f {
+                    Found::Way(_) => {
+                        k.0 += 1;
+                        "way"
+                    }
+                    Found::None(_) => {
+                        k.1 += 1;
+                        "none"
+                    }
+                    Found::Unsure(_) => {
+                        k.2 += 1;
+                        "?"
+                    }
+                };
+                k.3 += us;
+                line.push(format!("{f} {tries} {}ms", us / 1_000));
+            };
+            for (i, (on, stuck)) in kinds.into_iter().enumerate() {
+                let begun = std::time::Instant::now();
+                let mut s = Seek::new(ground.clone(), make.clone(), from, to);
+                (s.on, s.stuck) = (on, stuck);
+                let f = (0..100_000).find_map(|_| s.go(8)).expect("it ends");
+                says(i, &f, s.poses, begun.elapsed().as_micros());
+            }
+            if std::env::var_os("JUDGE").is_some() {
+                let begun = std::time::Instant::now();
+                let mut s = judge::Seek::new(ground.clone(), make.clone(), from, to).at_most(1_500);
+                let mut n = 0;
+                let f = loop {
+                    n += 8;
+                    if let Some(f) = s.go(8) {
+                        break f;
+                    }
+                };
+                says(kinds.len(), &f, n, begun.elapsed().as_micros());
+            }
+            println!("VAR {n} {name} {what}: {}", line.join(" | "));
+        }
+    }
+    for (k, s) in kinds.iter().map(|k| format!("{k:?}")).chain(["judge".into()]).zip(&sums) {
+        println!("VAR sum {k}: {} ways, {} none, {} unsure, {} ms", s.0, s.1, s.2, s.3 / 1_000);
+    }
+}
