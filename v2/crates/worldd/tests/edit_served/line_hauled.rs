@@ -182,7 +182,7 @@ fn i10182_whichever_comes_first_stops_before_who_is_on_the_rails() {
     let on = [0, -100_000];
     goes(&l, &mut bea, [0, -108_000]);
     l.at("near");
-    let holds = |who: Id| move |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == who);
+    let holds = |who: Id| move |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(who));
     let mut stands = |to_far: bool| {
         let b = goes(&l, &mut bea, on);
         let stood = l.seat(b);

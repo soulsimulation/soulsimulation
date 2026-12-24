@@ -512,6 +512,9 @@ pub struct On<'a> {
     pub town: &'a Town,
     pub now: Micros,
     pub tick: Micros,
+    /// Whether everybody may be told of the one with this id ([`crate::closed::Closed::tells_of`]): it says for whom it
+    /// waits on its own node, which every reader of it has.
+    pub told: &'a dyn Fn(Id) -> bool,
 }
 
 /// The number a field holds, mm, in µm.
@@ -813,7 +816,10 @@ impl Kept {
             let line = Line {
                 calls: calls.collect(),
                 at: said.at,
-                waiting: said.waits.filter(|_| said.at.is_some()).map(|(who, _)| who),
+                waiting: said
+                    .waits
+                    .filter(|_| said.at.is_some())
+                    .map(|(who, _)| who.unwrap_or(thing)),
                 until: said
                     .waits
                     .filter(|_| said.at.is_some())
@@ -849,7 +855,7 @@ impl Kept {
                     .filter(|_| said.at.is_none())
                     .map(|(who, until)| Held {
                         down: until.is_none(),
-                        ..Held::by(who, on.now)
+                        ..Held::by(who.unwrap_or(thing), on.now)
                     });
                 kept.under = Some(under);
                 // One that was braking to be laid again when the world closed is.
@@ -1484,7 +1490,7 @@ impl Kept {
                 None => u.clock(on.now, FULL_RATE, 0)?,
             },
         }
-        said.waits = match (u.line.waiting, u.held, u.stood()) {
+        let waits_for = match (u.line.waiting, u.held, u.stood()) {
             (Some(who), ..) => Some((who, u.line.until)),
             (None, Some(held), Some(stood)) => {
                 let until = (between && !held.down).then(|| stood + STANDS);
@@ -1492,6 +1498,10 @@ impl Kept {
             }
             _ => None,
         };
+        // Whom not everybody may be told of is not named; nor is the thing itself, which stands for one it did not name
+        // before the world was closed.
+        let told = |who: &Id| *who != thing && (on.told)(*who);
+        said.waits = waits_for.map(|(who, until)| (Some(who).filter(told), until));
         if u.unwritten {
             u.writes(on, slots, thing, &said, (self.put, waits), &mut out)?;
         }

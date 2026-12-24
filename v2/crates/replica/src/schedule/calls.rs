@@ -5,9 +5,10 @@
 //! - **Stored** as `{1: [[station, stop], ...], 2: at, 3: next, 4: [who, until], 5: name, 6: words, 7: first}`: 1, the calls of
 //!   one lap in the order it makes them, each the station of its course and the thing it stands at there (there and back,
 //!   a stop between the ends comes twice); 2, the call it stands at, by its place in 1, absent on its way; 3, the call it
-//!   makes next; 4, the body it waits for, and until when at most (no `until`: as long as that body gets on or off, or
-//!   is in its way); 5 and 6, why it runs no line, in a refusal's name and words, both as bytes, with nothing else; 7, on
-//!   a thing that is hauled behind another, that other: its calls are the same, each at a station of its own course.
+//!   makes next; 4, the body it waits for, [`SOMEBODY`] for one that not everybody may be told of, and until when at
+//!   most (no `until`: as long as that body gets on or off, or is in its way); 5 and 6, why it runs no line, in a
+//!   refusal's name and words, both as bytes, with nothing else; 7, on a thing that is hauled behind another, that other:
+//!   its calls are the same, each at a station of its own course.
 //!   A line that stands between two stops says for whom or what (4): with an `until`, it is put down there then, if it
 //!   still stands; without one it has been, and its riders may get off.
 //! - **Ids only.** A stop's name is its own, read from its node by who may see it.
@@ -25,6 +26,13 @@ use crate::time::Micros;
 /// A line's calls (the module's notes).
 pub const F_CALLS: u64 = 114;
 
+/// The word that stands for a body not everybody may be told of, as every public note has it.
+const SOMEBODY: &str = "souls:somebody";
+
+fn somebody() -> Value {
+    Name::new(SOMEBODY).map_or(Value::Uint(0), Value::Text)
+}
+
 /// One call of a line's lap: the station of its course, and the thing it stands at there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Call {
@@ -39,8 +47,8 @@ pub struct Calls {
     /// The call it stands at, and the one it makes next, each by its place in `calls`.
     pub at: Option<usize>,
     pub next: Option<usize>,
-    /// Whom it waits for, and until when at most.
-    pub waits: Option<(Id, Option<Micros>)>,
+    /// Whom it waits for, `None` for one that not everybody may be told of, and until when at most.
+    pub waits: Option<(Option<Id>, Option<Micros>)>,
     /// Why it runs no line: a refusal's name and its words.
     pub fault: Option<(Name, String)>,
     /// The thing it is hauled behind.
@@ -69,7 +77,7 @@ impl Calls {
         m.extend(self.at.map(|k| (2, n(k))));
         m.extend(self.next.map(|k| (3, n(k))));
         if let Some((who, until)) = &self.waits {
-            let mut row = vec![who.to_value()];
+            let mut row = vec![who.map_or_else(somebody, |id| id.to_value())];
             row.extend(until.map(int));
             m.insert(4, Value::Array(row));
         }
@@ -117,7 +125,13 @@ impl Calls {
         let (at, next) = (one(2)?, one(3)?);
         let waits = match m.get(&4) {
             None => None,
-            Some(Value::Array(r)) => Some((read_id(r.first()?).ok()?, r.get(1).and_then(as_int))),
+            Some(Value::Array(r)) => {
+                let who = match r.first()? {
+                    who if *who == somebody() => None,
+                    id => Some(read_id(id).ok()?),
+                };
+                Some((who, r.get(1).and_then(as_int)))
+            }
             Some(_) => return None,
         };
         let fault = match (m.get(&5), m.get(&6)) {
@@ -159,7 +173,7 @@ mod tests {
             calls: (0..4).map(calls).collect(),
             at: Some(3),
             next: Some(0),
-            waits: Some((id(9), Some(-5))),
+            waits: Some((Some(id(9)), Some(-5))),
             fault: None,
             behind: None,
         };
@@ -169,7 +183,7 @@ mod tests {
         };
         let under_way = Calls {
             at: None,
-            waits: Some((id(9), None)),
+            waits: Some((Some(id(9)), None)),
             ..runs.clone()
         };
         let none = Calls {
@@ -178,7 +192,7 @@ mod tests {
         };
         // Between two stops, for one in its way: until it is put down there it is on its way, and then it stands.
         let held = Calls {
-            waits: Some((id(9), Some(7))),
+            waits: Some((None, Some(7))),
             ..under_way.clone()
         };
         let goes = Calls {

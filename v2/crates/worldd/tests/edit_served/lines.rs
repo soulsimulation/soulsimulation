@@ -478,7 +478,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     let waited = l
         .said()
         .iter()
-        .any(|c| c.waits.is_some_and(|(who, _)| who == b));
+        .any(|c| c.waits.is_some_and(|(who, _)| who == Some(b)));
     assert!(waited, "it says that it waits for Bea");
     l.between(0);
     println!("#10182 it left {} ms late", (l.now() - leaves) / 1000);
@@ -656,7 +656,7 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let holds = |who: Id, down: bool| {
         move |c: &Calls| {
             c.waits
-                .is_some_and(|(w, until)| w == who && c.at.is_none() && until.is_none() == down)
+                .is_some_and(|(w, until)| w == Some(who) && c.at.is_none() && until.is_none() == down)
         }
     };
     l.until("it waits for her", holds(b, false));
@@ -683,8 +683,20 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     );
     println!("#10182 {}", got.detail);
     drop(server);
-    let (_server, _) = l.serve(&[]);
+    let (server, _) = l.serve(&[]);
     assert_eq!(l.says(), said, "it goes on as it was");
+    // One that not everybody may be told of is not named to them, nor after one more start.
+    drop(server);
+    let private = replica::who_may::F_ACCESS;
+    plant(&l.w, &[b], private, Value::Uint(2));
+    let (server, _) = l.serve(&[]);
+    let untold = |c: &Calls| c.waits == Some((None, None));
+    l.until("it waits for somebody", untold);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    assert!(untold(&l.says()), "it goes on as it was");
+    let itself = |c: &Calls| c.waits.is_some_and(|(who, _)| who == Some(l.bus));
+    assert!(!l.said().iter().any(itself), "it waits for another");
     let [mut ada, mut bea] = [&ada, &bea].map(|s| {
         let mut again = Hand::new(&l.socket, &l.w, s.soul);
         again.sequence = s.sequence;
