@@ -1447,6 +1447,16 @@ impl Skill for Route {
         {
             step = surface_step(host, p, step, self.tick, &near, clearance);
         }
+        {
+            let mut d: Vec<_> = near.iter().map(|n| (dist(n) / 1000, n.id.counter(), clearance(n) / 1000)).collect();
+            d.sort_unstable();
+            d.truncate(3);
+            println!(
+                "T {},{} aim {},{} want {want:?} step {step:?} slide {:?} detour {} way {} shoulder {shoulder} giving {:?} given {} {d:?}",
+                p.x / 1000, p.z / 1000, aim.x / 1000, aim.z / 1000, self.slide, self.detour.is_some(), self.exit.is_some(),
+                self.giving.is_some(), given.len()
+            );
+        }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
         // Judged over a window of HOLD ticks: a walker that got under a quarter of its free way, while a lower id
