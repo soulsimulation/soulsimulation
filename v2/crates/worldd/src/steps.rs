@@ -5471,9 +5471,17 @@ fn i9983_the_minute_stands_still_on_a_parts_way_and_starts_again_with_one_in_its
     let too_few = [(500, false, false, 2), (501, true, false, 2)];
     assert_eq!(goes_on(&too_few), [false, true], "enough joined");
     // The part did not come down in the time for it: there was no room, and the build tries again.
-    let rests = [(61, true, false, 2), (71, true, false, 2), (72, true, false, 2)];
+    let rests = [
+        (61, true, false, 2),
+        (71, true, false, 2),
+        (72, true, false, 2),
+    ];
     assert_eq!(goes_on(&rests), [false, false, true]);
-    let taken_up_too_late = [(61, true, false, 2), (71, true, true, 2), (72, true, true, 2)];
+    let taken_up_too_late = [
+        (61, true, false, 2),
+        (71, true, true, 2),
+        (72, true, true, 2),
+    ];
     assert_eq!(goes_on(&taken_up_too_late), [false, false, true]);
 }
 
@@ -5635,7 +5643,7 @@ impl Engine {
             let of = |a: &Id| goal_of(tree, *a) == Some((plan, *place));
             crews.iter().any(of)
         };
-        let to_bring = places.iter().filter(|p| !has(*p)).map(|p| kinds.get(p));
+        let to_bring = places.iter().filter(|p| !has(p)).map(|p| kinds.get(p));
         let to_bring: Vec<_> = to_bring.collect::<Option<_>>()?;
         if !each_has_its_own(to_bring.into_iter(), &loose) {
             return None;
@@ -5645,13 +5653,7 @@ impl Engine {
 
     /// #9983: why member `a`'s leave of crew `activity`, whose part falls without it, waits: until that part is braced,
     /// when its build goes on to do so. None when it does not.
-    fn once_braced(
-        &mut self,
-        live: &Tree,
-        activity: Id,
-        a: &Act,
-        now: Micros,
-    ) -> Option<Refusal> {
+    fn once_braced(&mut self, live: &Tree, activity: Id, a: &Act, now: Micros) -> Option<Refusal> {
         let parent = member_parent(live, activity)?;
         if !self.leave_asked_before(live, activity, a) || !self.bracing.contains_key(&parent) {
             self.decide_bracing(live, parent, Some(a.body), now);
@@ -5697,7 +5699,9 @@ impl Engine {
         let told = self.leave_said.get(&a.id);
         let told = told.is_some_and(|s| s.was_told(LEAVE_BRACING));
         let parent = member_parent(live, activity);
-        let moves = parent.and_then(|p| self.bracing.get(&p)).is_some_and(|b| b.in_hand);
+        let moves = parent
+            .and_then(|p| self.bracing.get(&p))
+            .is_some_and(|b| b.in_hand);
         if !told || moves {
             self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
         }

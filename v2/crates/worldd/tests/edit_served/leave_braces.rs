@@ -333,7 +333,9 @@ fn i9983_with_one_beam_for_four_places_a_holder_lays_its_frame_down_and_leaves()
 /// comes all the way down, nobody picks up a beam meanwhile, and the holder goes.
 #[test]
 fn i9983_a_frame_on_its_way_down_comes_down_although_enough_have_joined() {
-    let mut up = Up::build("leave-braces-down", DECK, |w, stock| frames_and(4, w, stock));
+    let mut up = Up::build("leave-braces-down", DECK, |w, stock| {
+        frames_and(4, w, stock)
+    });
     let (one, free) = (up.held[0], up.free());
     up.free_ones("activity:leave", &free);
     up.asks_to_leave(one.body);
