@@ -89,9 +89,12 @@ test('the panorama\'s foot: water by bearing in a world of today\'s size, also w
   for (const small of [world(1200, land), world(3000, { ...land, sea: null })]) {
     const m = pano(small); assert.equal(openSea(small), null); assert.equal(m.geometry.attributes.water, undefined); assert.ok(!('uSea' in m.material.uniforms)); assert.doesNotMatch(m.material.fragmentShader + m.material.vertexShader, /sea|vRay|undefined/i);
   }
-  // where the drawing stops, 30 km out, the sea goes on; the shore keeps its places
-  const large = world(3000, land); assert.deepEqual(openSea(large), [[-1000, 1600], [2000, 1700], [2000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]]);
-  const m = pano(large), water = m.geometry.attributes.water, far = m.geometry.attributes.far; assert.equal(m.material.uniforms.uSea.value.length, 5); assert.match(m.material.fragmentShader, /uniform vec2 uSea\[5\]/); assert.equal(water.count, m.geometry.attributes.position.count);
+  // where the drawing stops, 30 km out, the sea and its shore go on; the shore keeps its places
+  const large = world(3000, land), open = [[-1000, 1600], [2000, 1700], [2000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]]; assert.deepEqual(openSea(large), open);
+  // its east border leaves the shore straight out to sea: no shore where the bearings say that there is water beside it; the west one runs along them and is one
+  const wider = openSea(large, { from: 100, to: 262 })!; assert.equal(wider.length, 6); assert.deepEqual([...wider.slice(0, 2), ...wider.slice(3)], open); assert.ok(wider[2][0] > 2_900_000 && Math.abs(wider[2][1] - 520_944) < 1, `${wider[2]}`);
+  assert.deepEqual(openSea(large, { from: 185, to: 262 }), open, 'no water by bearing there: a shore');
+  const m = pano(large), water = m.geometry.attributes.water, far = m.geometry.attributes.far, n = m.material.uniforms.uSea.value.length; assert.ok(n >= 5 && m.material.fragmentShader.includes(`uniform vec2 uSea[${n}]`)); assert.equal(water.count, m.geometry.attributes.position.count);
   for (let i = 0; i < far.count; i++) assert.equal(water.getX(i) >= 0, far.getX(i) < 0, 'the foot has a water colour, a range none');
   // a shore of many corners: those that change it least go
   const fine = Array.from({ length: 200 }, (_, i) => [-1000 + i * 15, 1600 + (i === 100 ? 90 : i % 2)]), many = openSea(world(3000, { ...land, sea: { ...sea, pts: [...fine, ...pts.slice(2)] } }))!;

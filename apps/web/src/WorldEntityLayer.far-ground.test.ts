@@ -25,8 +25,8 @@ async function layerOf(half: number, search = '', { palette, loaded = true }: { 
 
 // first: once loaded, the file stays for the tests after it
 test('a world that grew large while it was open: whole until the simple ground\'s file is here, then by distance', async () => {
-  const { layer, self, loadFarGround } = await layerOf(1000, '', { loaded: false }); assert.equal(self.far, null); assert.equal(self.sectors.size, 64, 'no hole meanwhile');
-  await loadFarGround(); await new Promise((r) => setTimeout(r)); assert.ok(self.far, 'the simple ground came by itself'); assert.ok(self.sectors.size < 64 && self.sectors.has('0,0'), `${self.sectors.size} real squares`); assert.ok(self.far.isHidden('0,0') && !self.far.isHidden('3,3'));
+  const { layer, self, loadFarGround } = await layerOf(1000, '', { loaded: false }), simple = (): FarGround | null => self.far; assert.equal(simple(), null); assert.equal(self.sectors.size, 64, 'no hole meanwhile');
+  await loadFarGround(); await new Promise((r) => setTimeout(r)); const far = simple(); assert.ok(far, 'the simple ground came by itself'); assert.ok(self.sectors.size < 64 && self.sectors.has('0,0'), `${self.sectors.size} real squares`); assert.ok(far.isHidden('0,0') && !far.isHidden('3,3'));
   layer.dispose(); assert.equal(self.terrainGroup.children.length, 0);
 });
 
