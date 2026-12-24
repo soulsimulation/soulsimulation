@@ -5,11 +5,14 @@
 // along the first pane stands; whatever a lit surface gets from the sun is multiplied by that. Ribs keep their shadow in
 // the page's own maps, so the picture can be coarse where it matters least: its patches end at the ribs.
 //
-// Decided, not physical: glass of these colours takes two thirds of the light, and a patch of teal light on red sand would
-// be nearly black. So a patch keeps at least a share of white light's luminance (`sunBright`), and what lies in it sends back
-// a share of that light as it came (`sunPale`), as dust does: that is what shows the pane's colour on red ground.
-// How deep the glass is for this light is set apart from how it looks: in the middle of a pane under a high and under a low
-// sun (`sunMiddle`, `lowSunMiddle`), and at its rim (`rimDepth`, `sunRimWidth`, all in ./pane-glass.ts).
+// Decided, not physical, and not the same for a high sun and a low one:
+// Under a high sun a pane changes the hue of the light and hardly its strength (`sunBright`, a share of white light's
+// luminance). Real glass of these colours takes two thirds of it, and a patch of teal light on red sand is then the dullest
+// place of the floor; it is meant to be the brightest. The glass is pale in the middle and deep at the rim (`sunMiddle`,
+// `rimDepth` in ./pane-glass.ts), so red sand stays warm inside a patch, and the patch gets a coloured edge.
+// Under a low sun a patch shows its pane's colour, and is darker by about what the pane takes (`lowSunMiddle`,
+// `lowSunBright`): long patches of blue and teal beside sand in shade. For both, what lies in a patch sends back a share of
+// that light as it came (`sunPale`, `lowSunPale`), as dust does: teal light on the sand's own red would be brown.
 //
 // No new texture unit: the ground has none left. The light volume (groups/volume.ts) shows lamps after dark, and by day its
 // unit is free, so the picture of the panes is that texture's other content: a volume of one layer.
@@ -30,6 +33,9 @@ import { registerLookFrame, registerLookPatch } from './registry.ts';
 /** Pixels a side of the picture. Over a shell of a hundred metres one is 10 to 15 cm, about the blur of the sun's own
  *  width at the height of such a roof. */
 const SIZE = 1024;
+/** Radians the sun goes before the picture is drawn anew, about every four seconds. Under a pane 50 m up its patch has then
+ *  moved by 1.5 cm, a small part of one of the picture's pixels. */
+const MOVED = 3e-4;
 /** Strength of the lamps between which the picture gives way to the mean colour, and between which the lamps are let in. */
 const PICTURE_ENDS = [0.38, 0.55] as const, LAMPS_BEGIN = [0.55, 0.75] as const;
 /** For another shader that lights something with the sun (shafts in the air): spread these into its uniforms, put PANE_SUN_GLSL
@@ -204,14 +210,16 @@ registerLookFrame({
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
-    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.sunBright, v.sunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; bright.value = v.sunBright; hue.value = v.sunHue; paneSunUniforms.uPaneSunPale.value = v.sunPale; drawnFor = version; drawnAt.setScalar(0); }
+    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value, v.lowSunBright, v.sunHue, (v.lowSunMiddle + v.rimDepth) / 2); ripple.value = v.ripple; hue.value = v.sunHue; drawnFor = version; drawnAt.setScalar(0); }
     paneSunUniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
     lamps.uVolumeLight.value.multiplyScalar(THREE.MathUtils.smoothstep(dark, ...LAMPS_BEGIN)); // one texture, one content
     if (!(picture > 0)) return;
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize();
-    if (!target || sun.distanceToSquared(drawnAt) > 1e-10) {
+    if (!target || sun.distanceToSquared(drawnAt) > MOVED ** 2) {
       deep = lookFromSun(box, sun, eye); paneSunUniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
-      depth.value.set(THREE.MathUtils.lerp(v.lowSunMiddle, v.sunMiddle, THREE.MathUtils.smoothstep(sun.y, 0.25, 0.7)), v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
+      const high = THREE.MathUtils.smoothstep(sun.y, 0.25, 0.7), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
+      bright.value = at(v.lowSunBright, v.sunBright); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
+      depth.value.set(at(v.lowSunMiddle, v.sunMiddle), v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
       toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
     }
     paneSunUniforms.uPaneSunHow.value.y = 0.15 / deep;
