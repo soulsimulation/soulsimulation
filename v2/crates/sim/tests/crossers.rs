@@ -349,6 +349,7 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
             walk(&mut c, &mut t, a, SPEED, floor, to(-side.max(400_000))).expect("the walk in");
             walk(&mut c, &mut t, b, SPEED, floor, to(side.max(400_000))).expect("the walk in");
             let (mut met, mut there) = (false, 0);
+            let mut near = (i64::MAX, 0, String::new());
             for tick in 0..600 {
                 c.tick(&mut t)
                     .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
@@ -360,12 +361,19 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
                 met |= on[0] && on[1];
                 let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
                 worst = worst.min((d as i64, side, lead, tick));
+                if (d as i64) < near.0 {
+                    let on_floor = [id(1), id(2)]
+                        .map(|w| c.controller.body(w).expect("a walker").pose.frame.node == floor);
+                    let still = [id(1), id(2)]
+                        .map(|w| c.controller.body(w).expect("a walker").linear == Vec3::ZERO);
+                    near = (d as i64, tick, format!("carried {on:?}, inside {on_floor:?}, still {still:?}, at {p:?} {q:?}"));
+                }
                 if [id(1), id(2)].iter().all(|w| c.ended.contains_key(w)) {
                     there = tick;
                     break;
                 }
             }
-            println!("#10258 side {side} lead {lead}: both there at tick {there}, both carried at once: {met}");
+            println!("#10258 side {side} lead {lead}: both there at tick {there}, both carried at once: {met}; nearest {near:?}");
             assert!(there > 0, "side {side} lead {lead}: both arrive within 30 s");
             for w in [id(1), id(2)] {
                 assert!(matches!(c.ended[&w].1, Progress::Done), "{:?}", c.ended[&w].1);
