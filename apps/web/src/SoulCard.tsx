@@ -145,7 +145,7 @@ export function SoulCardView({soul,view,body,now,place,camera,story,link=null,he
   <p className="soul-meta">
    {then?<><span className="soul-status" data-status="recorded">Recorded</span><StatusPlace text={past??''}/></>:<>{down?<span className="soul-status" data-status="unavailable"><i aria-hidden="true"/>World unavailable</span>:owner?<OwnerStatus link={link} waiting={waiting} details={details} waited={waited} toggle={()=>setDetails(v=>!v)}/>:<VisitorStatus body={body}/>}
    <StatusPlace text={down?'':doing&&(!body||body.state==='awake')?`${doing}${place?` at ${place}`:''}`:!owner?visitorPhrase(body,place,t):waiting?(link?.since&&t-link.since<WAITING_PROMPT_MS?'approved just now':'approved'):disconnected&&!body?(link?.since?`since ${clockAt(link.since,t)}`:''):bodyPhrase(body,place,t)} title={body?.since?clockTitle(body.since):undefined}/></>}
-   <VisitorFrom soulId={soul.id}/>
+   {!then&&<VisitorFrom soulId={soul.id}/>}
   </p>
   {why&&<p className="soul-dim soul-why" data-why-away={body!.state}>{why}</p>}
   {waited&&!then&&<p className="soul-dim soul-checking" role="status" data-checking-why={inbox?'agent':'mailbox'}>{checkingNote(!!inbox)}</p>}

@@ -1,5 +1,3 @@
-import { sampleOne } from '../../../mars/viewer/engine/take/replay.ts';
-import { chunkAt, type Chunk } from './WorldGeometry.ts';
 import { activityWords, doingText } from './place-names.ts';
 import { pastLoad } from './v2-engine/carry-page.ts';
 import { loadWords } from './v2-engine/doing.ts';
@@ -11,11 +9,10 @@ export function pastDoing(past: Parameters<typeof pastLoad>[0], soul: { id: stri
   return load ? doingText(loadWords(load, activity === 'walk'), activity, soul.id) : activityWords(activity, soul.id);
 }
 
-type Window = NonNullable<ReturnType<NonNullable<Parameters<typeof pastLoad>[0]>['carry']>> & { chunks: readonly { fromTick: number; toTick: number; take: unknown }[] };
-/** #10151: the same for a reader without the picture (the side card, the follow chip): the activity out of the recorded chunk the
- *  picture is drawn from. Null when the past at hand has no body of that Soul at the moment: nothing is said then. */
+type Window = NonNullable<ReturnType<NonNullable<Parameters<typeof pastLoad>[0]>['carry']>> & { activity(id: string, tick: number): string | null };
+/** #10151: the same for a reader without the picture (the side card, the follow chip). Null when the past at hand has no body of that
+ *  Soul at the moment: nothing is said then. */
 export function pastDoingAt(past: { carry(at: number): Window | null } | null, soul: { id: string; entityId: string }, tick: number, dt: number): string | null {
-  const c = chunkAt((past?.carry(Math.round(tick * dt * 1e6))?.chunks ?? []) as readonly Chunk[], tick);
-  const body = c?.exact ? sampleOne(c.chunk.take, soul.entityId, (tick - c.chunk.fromTick) * c.chunk.take.dt) : undefined;
-  return body ? pastDoing(past, soul, body.activity, tick, dt) || null : null;
+  const activity = past?.carry(Math.round(tick * dt * 1e6))?.activity(soul.entityId, tick) ?? null;
+  return activity === null ? null : pastDoing(past, soul, activity || undefined, tick, dt) || null;
 }

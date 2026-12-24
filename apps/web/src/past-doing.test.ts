@@ -13,7 +13,8 @@ import { V2History } from './v2-engine/history.ts';
 import { crewMembers } from './v2-engine/source/carry-fields.ts';
 import { nodeRec } from './v2-engine/history-nodes.ts';
 import { CarriedParts } from './v2-engine/take-parts.ts';
-import { DT, TICK_US } from './v2-engine/takes.ts';
+import { activitiesOf } from './v2-engine/past-activities.ts';
+import { DT, TICK_US, type RecordedChunk } from './v2-engine/takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, S = 1_000_000, PART = 500_000;
 type V3 = [number, number, number];
@@ -108,9 +109,13 @@ test('#10151: the side card, which has no picture in hand, says at every moment 
   // an activity that changes within a recorded second, and a second the record at hand skips
   const cy = { ...ada, entityId: [...ids].find((e) => e.startsWith('v2_b_3'))! }, one = structuredClone(chunks[0]) as unknown as { fromTick: number; toTick: number; take: Take };
   one.take.changes = [...one.take.changes.filter((c) => c[1] !== cy.entityId || c[2] !== 'activity'), [0, cy.entityId, 'activity', 'sit'], [12, cy.entityId, 'activity', 'dance']].sort((x, y) => (x[0] as number) - (y[0] as number)) as Take['changes'];
-  const later = { ...one, fromTick: one.toTick + 40, toTick: 2 * one.toTick - one.fromTick + 40 }, two = { carry: (at: number) => { const c = h.carry(at); return c && { ...c, chunks: [one, later] }; } };
+  const later = { ...one, fromTick: one.toTick + 40, toTick: 2 * one.toTick - one.fromTick + 40 }, next = (c: typeof one, take: object) => ({ fromTick: c.toTick, toTick: 2 * c.toTick - c.fromTick, take: { ...one.take, ...take } as Take });
+  const goes = next(later, { changes: [...one.take.changes, [8, cy.entityId, 'present', false]] }), none = next(goes, { tracks: {}, changes: [] }), activity = activitiesOf([none, later, one, goes] as unknown as RecordedChunk[]), two = { carry: (at: number) => { const c = h.carry(at); return c && { ...c, activity }; } };
   assert.deepEqual([2, 10, 13, 18].map((k) => pastDoingAt(two, cy, one.fromTick + k, DT)), ['Sitting', 'Sitting', 'Dancing', 'Dancing']);
   assert.deepEqual([pastDoingAt(two, cy, one.toTick + 20, DT), pastDoingAt(two, cy, later.fromTick + 2, DT)], [null, 'Sitting'], 'in the gap the last thing seen is not said again');
+  assert.deepEqual([5, 10].map((k) => pastDoingAt(two, cy, goes.fromTick + k, DT)), ['Sitting', null], 'gone within the second');
+  const other = { ...ada, entityId: [...ids].find((e) => e !== cy.entityId)! };
+  assert.ok(pastDoingAt(two, other, goes.fromTick + 10, DT)); assert.equal(pastDoingAt(two, other, none.fromTick + 3, DT), null, 'gone from the next one');
   h.stop();
 });
 
