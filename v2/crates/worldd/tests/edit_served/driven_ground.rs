@@ -10,6 +10,11 @@ use replica::schedule::{F_COURSE, F_STEER};
 use sim::courses::driven::{self as way, Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
+#[path = "undo_overlap.rs"]
+mod overlap;
+#[path = "driven_undo.rs"]
+mod undone;
+
 /// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
 /// is moved about, mm.
 const START: [i64; 2] = [20_000, 22_000];
@@ -30,7 +35,7 @@ const HELD: [i64; 2] = [28_000, -18_000];
 const HOLDS: [i64; 2] = [21_000, -18_900];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
-const CARPET: [i64; 2] = [20_000, -20_000];
+const CARPET: [i64; 2] = [20_000, -8_000];
 const MAT: [i64; 2] = [19_200, -42_000];
 /// Where the mat lies beside the bicycle as it stands, along it: nearer than half the length of whoever lies there.
 const NEAR: [i64; 2] = [START[0] + 1_000, START[1]];
@@ -45,6 +50,8 @@ struct Yard {
     load: Option<Id>,
     /// What lies there to lie on: the carpet and the mat.
     low: Option<[Id; 2]>,
+    /// What is in the slot, or stands through the box.
+    other: Option<Id>,
 }
 
 /// What else is in the yard.
@@ -59,6 +66,10 @@ enum With {
     Low,
     /// The same with the mat at [`NEAR`].
     Near,
+    /// A thing at [`TO`] in the slot of another beside it.
+    Slot,
+    /// A thing 0.3 m beside the box, through it.
+    Through,
 }
 
 impl With {
@@ -68,7 +79,7 @@ impl With {
 }
 
 /// A flat load for two, one at each end of it.
-fn load_entry() -> json::Value {
+pub(super) fn load_entry() -> json::Value {
     let text = r#"{"format": "souls-entry/1", "kind": "test:load", "owner": "thing",
       "points": {
         "left": {"role": "grip", "at_mm": [0, 150, -550]},
@@ -171,6 +182,29 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         let solid = "[0,0,250,250,0,0,500,5,0]";
         rows.push(more("load", "load", HELD, solid, 0x4932_0006));
     }
+    if with == With::Through {
+        let solid = "[0,0,300,300,0,0,1000,0,0]";
+        let at = [ASIDE[0] + 300, ASIDE[1]];
+        rows.push(more("through", "plinth", at, solid, 0x4932_0002));
+    }
+    if with == With::Slot {
+        let solid = "[0,0,300,300,0,0,1000,0,0]";
+        let beside = [TO[0] - 2_500, TO[1]];
+        let [kind, holder] = more("holder", "plinth", beside, solid, 0x4932_0002);
+        let [_, one] = more("in-slot", "plinth", [2_500, 0], solid, 0x4932_0002);
+        let but = |row: json::Value, of: &str, to: &str| {
+            let row = row.to_json().replace(of, to);
+            json::parse(&row).expect("a row")
+        };
+        let slots = r#""slots":[{"n":1,"id":"by","kind":"surface","at":[2500,0,0],"yaw":0,"capacity":1}],"solids":"#;
+        let holder = but(holder, r#""solids":"#, slots);
+        let one = but(
+            one,
+            r#""parent":null"#,
+            r#""parent":"holder","slot":{"n":1}"#,
+        );
+        rows.extend([[kind.clone(), holder], [kind, one]]);
+    }
     if with.low() {
         let mat = if with == With::Near { NEAR } else { MAT };
         let solid = "[0,0,1584,1608,0,0,50,0,0]";
@@ -207,6 +241,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         low: (nodes.get("carpet").copied())
             .zip(nodes.get("mat").copied())
             .map(|(c, m)| [c, m]),
+        other: (nodes.get("in-slot").or(nodes.get("through"))).copied(),
     }
 }
 
@@ -799,7 +834,7 @@ fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
     goes(&y, &mut cal, [MAT[0] + 2_000, MAT[1]]);
     let got = cal.act("eden:sleep", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "asleep on the mat: {got:?}");
-    goes(&y, &mut bea, [CARPET[0] + 4_000, CARPET[1]]);
+    goes(&y, &mut bea, [CARPET[0] + 3_000, CARPET[1]]);
     rides(&y, &mut ada);
     bea.send("eden:lie_down", carpet, BTreeMap::new());
     let lies = [1, 2].map(|k| body_of(&y.w, y.w.souls[k]));

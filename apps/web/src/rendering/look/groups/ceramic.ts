@@ -12,6 +12,7 @@ import type { LookTier } from '../tiered.ts';
 import { insidePicture, mirrorPlace } from './reflections.ts';
 import { lookMatches } from './subjects.ts';
 import { namesBody } from './surface.ts';
+import { drawnList } from '../drawn-list.ts';
 
 export const ceramic = {
   /** What is glazed ceramic: patterns as in `subjects`. None: nothing is drawn, read or worked out. */
@@ -169,6 +170,6 @@ registerLookFrame({
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
-    shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
+    shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });

@@ -12,7 +12,7 @@ use common::{arrived, id, walk};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::defined::{carried_kind, solids_of};
-use replica::pose::{Frame, Quat, Vec3};
+use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::host::Runner;
 use sim::mover::Body;
@@ -2090,6 +2090,144 @@ fn headroom_preflights_track_and_glide_landings_before_departure() {
     }
 }
 
+/// #8109: a load held across a walker's way, 2 m long and 0.9 m up, its two carriers at its ends, is walked round on
+/// ground that rises 0 to 100 mm a metre as on level ground, up it, down it and across, and over a paving 100 mm high on
+/// both sides; between two walls that leave no room beside the load it is not passed on any of them. Before, only
+/// ground level to the micrometre had a way round: elsewhere the walker went straight on and stood before the load.
+#[test]
+fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
+    use replica::kinds::sizes::{Build, Size};
+    let walls = || {
+        let solid = "[0,0,4000,100,0,0,2400]";
+        [-1700, 1700]
+            .map(|z| boxes("wall", [0, z], [4000, 100], 2400, solid))
+            .into()
+    };
+    let turned = || {
+        let solid = "[0,0,100,4000,0,0,2400]";
+        [-1700, 1700]
+            .map(|x| boxes("wall", [x, 0], [100, 4000], 2400, solid))
+            .into()
+    };
+    let paving = || {
+        let paving = |z| Placed {
+            name: "paving".into(),
+            entry: kit_box("paving", [3000, 100, 3000]),
+            at: [0, z],
+        };
+        vec![paving(-3000), paving(3000)]
+    };
+    let mut wrong = Vec::new();
+    let mut go = |build: Build, what: &str, things: Vec<Placed>, slope, along: bool, open: bool| {
+        // The walk's own way is along x (up and down) or along z (across).
+        let turn = |[a, b]: [i64; 2]| if along { [a, b] } else { [b, a] };
+        for back in [false, true] {
+            let (mut t, g, _) = yard_on(
+                &things,
+                [-9000, -9000, 9000, 9000],
+                slope,
+                Entries::AtImport,
+            );
+            t.prepare_classes([build.size]).unwrap();
+            let mut r = Runner::new(TICK);
+            let held = [-1200, 1200].map(|b| turn([0, b]));
+            for (k, p) in (100..).zip(held) {
+                let still = stood(&t, g, id(k), p[0], p[1]).expect("ground to stand on");
+                r.add_body(common::humanoid(), still).unwrap();
+            }
+            let um = |p: [i64; 2]| turn(p).map(|v| v * 1000);
+            let ends = (um([0, 1000]), um([0, -1000]));
+            let mut load = sim::host::Carried::new(
+                id(200),
+                g,
+                ends,
+                20_000,
+                0,
+                Vec3::ZERO,
+                vec![id(100), id(101)],
+            );
+            let ring = [[-20, -1000], [20, -1000], [20, 1000], [-20, 1000]];
+            load.outline = Some((ring.map(um), [800_000, 1_000_000]));
+            let points = load.points.clone();
+            r.carrying(vec![load]);
+            let side = if back { 4000 } else { -4000 };
+            let [from, to] = [[side, 0], [-side, 0]].map(turn);
+            let frame = Frame {
+                node: g,
+                slot: None,
+            };
+            let start = Vec3::new(from[0] * 1000, 0, from[1] * 1000);
+            let body = t.surfaces_for(build.size).unwrap()[&g]
+                .place_built(id(1), frame, start, Quat::IDENTITY, build)
+                .expect("ground to start from");
+            r.controller
+                .add_built(common::humanoid(), body, build)
+                .unwrap();
+            walk(
+                &mut r,
+                &mut t,
+                body,
+                SPEED,
+                g,
+                Vec3::new(to[0] * 1000, 0, to[1] * 1000),
+            )
+            .expect("a plan");
+            let (mut ticks, mut to_load, mut to_carrier) = (0, i64::MAX, i64::MAX);
+            while r.running(id(1)) && ticks < 500 {
+                r.tick(&mut t)
+                    .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+                let p = r.controller.body(id(1)).unwrap().pose.position;
+                let far = |x: i64, z: i64| ((p.x - x).pow(2) + (p.z - z).pow(2)).isqrt() / 1000;
+                to_load = points.iter().map(|q| far(q.x, q.z)).fold(to_load, i64::min);
+                to_carrier = held
+                    .iter()
+                    .map(|[x, z]| far(x * 1000, z * 1000))
+                    .fold(to_carrier, i64::min);
+                ticks += 1;
+            }
+            let how = r.ended.get(&id(1)).map(|(_, p)| format!("{p:?}"));
+            let done = how.as_deref() == Some("Done");
+            println!(
+                "I8109 {what}, {slope} mm a metre, back {back}, {} of {} mm: {how:?} after {ticks} ticks, nearest \
+                 {to_load} mm to a point of the load, {to_carrier} mm to a carrier",
+                build.size.name(),
+                build.height_mm
+            );
+            // A walk keeps two radii of 150 mm from each point of a held load and from whoever holds it.
+            if done != open || to_load < 300 || to_carrier < 300 {
+                wrong.push((
+                    what.to_owned(),
+                    build,
+                    slope,
+                    back,
+                    how,
+                    to_load,
+                    to_carrier,
+                ));
+            }
+        }
+    };
+    let usual = Build::STANDARD;
+    let tall = Build {
+        height_mm: 2000,
+        ..usual
+    };
+    let wide = Build {
+        size: Size::Medium,
+        ..usual
+    };
+    for b in [usual, tall, wide] {
+        for slope in [0, 1, 5, 10, 30, 100] {
+            go(b, "up and down", Vec::new(), slope, true, true);
+            go(b, "across", Vec::new(), slope, false, true);
+            go(b, "between walls, up and down", walls(), slope, true, false);
+            go(b, "between walls, across", turned(), slope, false, false);
+        }
+        go(b, "up onto a paving", paving(), 0, true, true);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     use replica::kinds::sizes::Build;
@@ -2148,4 +2286,513 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     .unwrap();
     assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
     assert_eq!(c.body(who).unwrap().pose.position, free);
+}
+
+/// A walk from `from` to `to` (mm) on `yard_on`'s ground, bodies standing at `standing` (mm) all the while, with no
+/// ladder: its places, how it ended, and the least it came to one of them, mm.
+fn past_them(
+    things: &[Placed],
+    slope: i64,
+    [from, to]: [[i64; 2]; 2],
+    standing: &[[i64; 2]],
+) -> (Vec<Vec3>, Option<String>, i64) {
+    let (mut t, g, _) = yard_on(things, [-9000, -9000, 9000, 9000], slope, Entries::AtImport);
+    let mut r = Runner::new(TICK);
+    for (k, p) in (100..).zip(standing) {
+        let still = stood(&t, g, id(k), p[0], p[1]).expect("ground to stand on");
+        r.add_body(common::humanoid(), still).unwrap();
+    }
+    let body = stood(&t, g, id(1), from[0], from[1]).expect("ground to start from");
+    let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+    walk(&mut r, &mut t, body, SPEED, g, goal).expect("a plan");
+    let (mut places, mut least) = (vec![body.pose.position], i64::MAX);
+    while r.running(id(1)) && places.len() <= 500 {
+        r.tick(&mut t)
+            .unwrap_or_else(|e| panic!("{}: {}", e.name, e.detail));
+        let p = r.controller.body(id(1)).unwrap().pose.position;
+        for s in standing {
+            let off = [p.x / 1000 - s[0], p.z / 1000 - s[1]];
+            least = least.min((off[0].pow(2) + off[1].pow(2)).isqrt());
+        }
+        places.push(p);
+    }
+    let how = r.ended.get(&id(1)).map(|(_, p)| format!("{p:?}"));
+    (places, how, least)
+}
+
+/// #9252: who may walk over a piece of ground may walk round somebody who stands on it. On ground that rises 0 to 100 mm
+/// a metre, up it, down it and across: past somebody straight ahead in the open, past somebody 100 mm outside a walker's
+/// own way round the corner of a block, and on a pavement by a wall past somebody whom only a step off its edge and back
+/// passes. It takes as long as on level ground, give or take a tenth. Before, any height between the walker and the point
+/// beside them shut that way: on a slope it paced to and fro before them, and it never stepped off the pavement.
+#[test]
+fn i9252_somebody_on_a_slope_is_walked_round_as_on_level_ground() {
+    const CORNER: i64 = -2500;
+    let solid = "[0,0,2500,2500,0,0,2400]";
+    let block = || vec![boxes("block", [0, 0], [2500, 2500], 2400, solid)];
+    let by_it = [[500, -5500], [-5500, 500]];
+    let street = || {
+        let wall = "[0,0,100,6000,0,0,2400]";
+        let pavement = kit_box("pavement", [800, 100, 12000]);
+        vec![
+            boxes("wall", [-500, 0], [100, 6000], 2400, wall),
+            Placed {
+                name: "pavement".into(),
+                entry: pavement,
+                at: [0, 0],
+            },
+        ]
+    };
+    // Off the corner: as far from it as a walker alone passes it, and 100 mm.
+    let off_it = |slope| {
+        let (places, ..) = past_them(&block(), slope, by_it, &[]);
+        let near = (places.iter())
+            .map(|p| [p.x / 1000, p.z / 1000])
+            .min_by_key(|p| (p[0] - CORNER).pow(2) + (p[1] - CORNER).pow(2))
+            .unwrap();
+        let d = [near[0] - CORNER, near[1] - CORNER];
+        let l = (d[0].pow(2) + d[1].pow(2)).isqrt().max(1);
+        [0, 1].map(|k| near[k] + d[k] * 100 / l)
+    };
+    let (mut wrong, mut level) = (Vec::new(), std::collections::BTreeMap::new());
+    let mut go = |what: &str, things: &[Placed], ends: [[i64; 2]; 2], at: [i64; 2], slope: i64| {
+        for back in [false, true] {
+            let way = if back { [ends[1], ends[0]] } else { ends };
+            let (places, how, least) = past_them(things, slope, way, &[at]);
+            let y = || places.iter().map(|p| p.y / 1000);
+            println!(
+                "I9252 {what}, {slope} mm a metre, back {back}: {how:?} after {} ticks, nearest {least} mm to {at:?}, \
+                 heights {:?} to {:?} mm",
+                places.len() - 1,
+                y().min(),
+                y().max()
+            );
+            let ticks = places.len();
+            let as_level = *level.entry((what.to_owned(), back)).or_insert(ticks);
+            if how.as_deref() != Some("Done") || least < 290 || ticks > as_level + as_level / 10 {
+                wrong.push((what.to_owned(), slope, back, how, least, ticks));
+            }
+        }
+    };
+    for slope in [0, 1, 5, 10, 30, 100] {
+        go("up and down", &[], [[-4000, 0], [4000, 0]], [0, 0], slope);
+        go("across", &[], [[0, -4000], [0, 4000]], [0, 0], slope);
+        go("a corner", &block(), by_it, off_it(slope), slope);
+    }
+    for slope in [0, 50] {
+        go(
+            "a pavement",
+            &street(),
+            [[0, -4500], [0, 4500]],
+            [0, 0],
+            slope,
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same places are open on a slope as on level ground ([`sim::ground::scene`]'s cut is the same in plan), and on
+/// level ground a place is open exactly when a step as long as the way there ends on it: past a wall, a corner, a gap
+/// too narrow and under something too low, nothing is.
+#[test]
+fn i9252_a_slope_opens_nothing_that_is_shut_on_level_ground() {
+    let things = || {
+        vec![
+            boxes(
+                "wall",
+                [1500, 0],
+                [100, 3000],
+                2400,
+                "[0,0,100,3000,0,0,2400]",
+            ),
+            boxes(
+                "post",
+                [-1500, 500],
+                [150, 150],
+                2400,
+                "[0,0,150,150,0,0,2400]",
+            ),
+            boxes(
+                "near",
+                [-1500, 1200],
+                [150, 150],
+                2400,
+                "[0,0,150,150,0,0,2400]",
+            ),
+            boxes(
+                "low",
+                [0, -2500],
+                [1200, 300],
+                1500,
+                "[0,0,1200,300,0,1000,1500]",
+            ),
+        ]
+    };
+    let area = [-9000, -9000, 9000, 9000];
+    let on = |slope| yard_on(&things(), area, slope, Entries::AtImport);
+    let (level, g, _) = on(0);
+    let slopes = [1, 10, 100].map(on);
+    // xorshift, so that every run asks the same.
+    let mut x = 0x9252_u64;
+    let mut draw = |n: i64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        i64::try_from(x % (2 * n as u64 + 1)).unwrap() - n
+    };
+    let (mut open, mut shut, mut short) = (0, 0, 0);
+    for _ in 0..40_000 {
+        let from = [draw(4_000), draw(4_000)];
+        let Some(b) = stood(&level, g, id(1), from[0], from[1]) else {
+            continue;
+        };
+        let p = b.pose.position;
+        let to = [p.x + draw(1_700_000), p.z + draw(1_700_000)];
+        let step = |t: &Town, g: Id, b: &Body| {
+            let v = Vec3::new(to[0] - p.x, 0, to[1] - p.z);
+            let input = ControllerInput {
+                velocity: v,
+                mode: Mode::Surface,
+            };
+            sim::controller::Controller::probe(&t.surfaces[&g], b, input, 1_000_000, 0)
+                .is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == to)
+        };
+        let is = level.surfaces[&g].leads_to(&b, to);
+        assert_eq!(is, step(&level, g, &b), "level, from {p:?} to {to:?}");
+        if is {
+            open += 1
+        } else {
+            shut += 1
+        }
+        for (t, g, _) in &slopes {
+            let Some(b) = stood(t, *g, id(1), from[0], from[1]) else {
+                panic!("no ground at {from:?} on a slope")
+            };
+            assert_eq!(
+                t.surfaces[g].leads_to(&b, to),
+                is,
+                "a slope, from {p:?} to {to:?}"
+            );
+            short += u64::from(is && !step(t, *g, &b));
+        }
+    }
+    println!("I9252 open {open}, shut {shut}; a step on a slope ends short of {short}");
+    assert!(open > 5_000 && shut > 2_000 && short > 5_000);
+}
+
+/// `who`, a body `c` has, lies down where it stands, along the way it faces.
+fn lies_down(c: &mut sim::controller::Controller, who: Id) {
+    use replica::bodies::{Class, SkillShape, Want};
+    use sim::controller::{Part, Stance};
+    let legs = SkillShape {
+        name: replica::encode::Name::new("test:lie").unwrap(),
+        claims: vec![Want::All(Class::Locomotion)],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    let held = c.claim(who, &legs).unwrap();
+    c.set(who, held, Part::Stance(Stance::Lie)).unwrap();
+}
+
+/// How somebody of a height walks from `from` (mm) past somebody at `at`, turned by `turned` degrees, who lies along that
+/// way, or stands.
+struct Passed {
+    there: bool,
+    ticks: u32,
+    /// The nearest it came to their middle, or to their head or feet as they lie there, um.
+    nearest: i64,
+    /// The farthest off the line x = 0, um, and whether it was ever under a rail.
+    out: i64,
+    under: bool,
+    /// The longest it stood still, ticks.
+    stood: u32,
+}
+
+struct Past<'a> {
+    things: &'a [Placed],
+    height: i64,
+    at: [i64; 2],
+    turned: i64,
+    /// Somebody else farther on, who lies or stands as they do: where (mm), and turned by how much.
+    beyond: Option<([i64; 2], i64)>,
+    lying: bool,
+}
+
+impl Past<'_> {
+    /// Along the way to the first of `goals`, and from one to the next on a route the world gives it 0.3 m before.
+    fn goes(&self, from: [i64; 2], goals: &[[i64; 2]]) -> Passed {
+        use sim::walk::World;
+        let (mut t, g, _) = yard(self.things, [-7000, -7000, 7000, 7000]);
+        let build = of_height(self.height);
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        let on = |[x, z]: [i64; 2]| Vec3::new(x * 1000, 0, z * 1000);
+        let along = Quat::from_yaw_mdeg(self.turned * 1000).unwrap();
+        let walker = t.surfaces_for(build.size).unwrap()[&g]
+            .place_built(id(2), frame, on(from), Quat::IDENTITY, build)
+            .unwrap();
+        let other = t.surfaces[&g]
+            .place(id(3), frame, on(self.at), along)
+            .unwrap();
+        let mut r = Runner::new(TICK);
+        let c = &mut r.controller;
+        c.add_built(common::humanoid(), walker, build).unwrap();
+        c.add(common::humanoid(), other).unwrap();
+        if self.lying {
+            lies_down(c, id(3));
+        }
+        if let Some((at, turned)) = self.beyond {
+            let along = Quat::from_yaw_mdeg(turned * 1000).unwrap();
+            let further = t.surfaces[&g].place(id(4), frame, on(at), along).unwrap();
+            let c = &mut r.controller;
+            c.add(common::humanoid(), further).unwrap();
+            if self.lying {
+                lies_down(c, id(4));
+            }
+        }
+        let end = along.rotate(Vec3::new(570_000, 0, 0)).unwrap();
+        let mut goals = goals.iter().map(|p| on(*p));
+        let mut to = goals.next().unwrap();
+        walk(&mut r, &mut t, walker, SPEED, g, to).expect("a plan");
+        let mut w = Passed {
+            there: false,
+            ticks: 0,
+            nearest: i64::MAX,
+            out: 0,
+            under: false,
+            stood: 0,
+        };
+        let (mut was, mut still) = (on(from), 0);
+        while !r.runs.is_empty() && w.ticks < 600 {
+            r.tick(&mut t).unwrap();
+            w.ticks += 1;
+            let body = *r.controller.body(id(2)).unwrap();
+            let p = body.pose.position;
+            still = if p == was { still + 1 } else { 0 };
+            (was, w.stood) = (p, w.stood.max(still));
+            w.under |= under_a_rail(p);
+            w.out = w.out.max(p.x.abs());
+            let q = r.controller.body(id(3)).unwrap().pose.position;
+            for k in [-1, 0, 1] {
+                let d = [p.x - q.x - k * end.x, p.z - q.z - k * end.z];
+                w.nearest = w.nearest.min((d[0].pow(2) + d[1].pow(2)).isqrt());
+            }
+            if common::dist(p, to) < 300_000
+                && let Some(next) = goals.next()
+            {
+                to = next;
+                r.route(id(2), &t.plan(&body, g, to).expect("a plan"));
+            }
+        }
+        w.there = arrived(&r, id(2)).is_some();
+        w
+    }
+}
+
+/// #10258 beside #8145: a body of 2.00 m goes through the strip between two rails too low for it, where somebody lies.
+/// Never under a rail; and wherever it comes through past one who stands there, it does past one who lies: a step that
+/// their head or feet bend at a rail is refused, and that ends no walk. One who lies along a rail it passes without
+/// stepping over them, and it goes along the edge itself where that is what is left.
+#[test]
+fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
+    let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+    // As far off the strip's middle as it can walk: up to its room from a rail.
+    const EDGE: i64 = 457_000;
+    let (mut n, mut wrong, mut edge, mut late) = (0, Vec::new(), 0, 0);
+    let (mut along, mut nearest, mut stood_still) = (0, i64::MAX, 0);
+    for lies in (-460..=460_i64).step_by(40) {
+        for turned in [0, 10, 20, 30, 45, 60, 75, 90, 105, 120, 135, 150, 160, 170] {
+            let goes = |lying| {
+                let past = Past {
+                    things: &things,
+                    height: 2000,
+                    at: [lies, 0],
+                    turned,
+                    beyond: None,
+                    lying,
+                };
+                past.goes([0, -1833], &[[0, 1740]])
+            };
+            let (w, stood) = (goes(true), goes(false));
+            n += 1;
+            let beside = (75..=105).contains(&turned) && (100..=340).contains(&lies.abs());
+            if beside {
+                along += 1;
+                nearest = nearest.min(w.nearest);
+            }
+            edge += u32::from(w.there && w.out > EDGE && w.nearest >= 300_000);
+            late += u32::from(w.ticks > stood.ticks + 40);
+            stood_still = stood_still.max(w.stood);
+            // Held at a rail it finds its way on within 5 s.
+            let held = w.stood >= 100;
+            if w.under || held || stood.there && !w.there || beside && w.nearest < 300_000 {
+                wrong.push(format!(
+                    "lying at {lies} turned {turned}: there {}, {} ticks ({} past one who stands), nearest {} um, out to {} um, under {}, stood {} ticks",
+                    w.there, w.ticks, stood.ticks, w.nearest, w.out, w.under, w.stood
+                ));
+            }
+        }
+    }
+    println!(
+        "#10258 {n} ways to lie between two rails: {} wrong, {late} over 2 s longer, {edge} along a rail's edge and clear of \
+         them; {along} along a rail, nearest {nearest} um; the longest stand {stood_still} ticks",
+        wrong.len()
+    );
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(edge >= 3 && along >= 20, "{edge} {along}");
+}
+
+/// #10258 beside #8145: between the same rails, with a second person lying farther on. Who has just come into sight pushes
+/// a walker aside for a moment, toward a rail it may be: a step only that push bent, and refused, ends no walk either.
+/// These are the 19 of 40,000 such ways chosen by chance that ended so before, within 4 s of setting off.
+#[test]
+fn headroom_along_a_rail_past_one_who_lies_and_another_farther_on() {
+    let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+    // From x, where the one lies and turned by how much, the other likewise, and to x (mm, degrees).
+    let ways = [
+        (339, [-426, 216], 91, [124, 2373], 48, 141),
+        (100, [216, 614], 18, [-185, 2477], 77, -394),
+        (337, [130, -874], 72, [30, 68], 25, -319),
+        (-71, [-100, 347], 74, [109, 2391], 147, 252),
+        (254, [183, -177], 162, [-194, 1012], 89, -260),
+        (299, [58, -898], 87, [-84, 1283], 72, -239),
+        (355, [144, 543], 72, [-142, 2407], 121, -199),
+        (-328, [-132, -874], 86, [-472, 80], 48, -133),
+        (-336, [-118, -870], 86, [-204, -110], 86, -399),
+        (380, [82, 571], 102, [205, 2550], 124, 317),
+        (72, [28, 564], 179, [-189, 2432], 88, -219),
+        (-231, [-115, -870], 86, [-334, 18], 173, -303),
+        (-308, [302, 454], 113, [-68, 2415], 107, -194),
+        (391, [-473, 427], 107, [103, 2422], 139, 13),
+        (125, [210, 379], 93, [-209, 2547], 4, -249),
+        (379, [68, -876], 92, [-379, 1308], 150, -300),
+        (-282, [-124, 598], 115, [97, 2423], 137, 141),
+        (-328, [-120, -888], 83, [466, 822], 155, -383),
+        (283, [214, 603], 84, [-45, 2410], 176, -347),
+    ];
+    let mut wrong = Vec::new();
+    for (from, at, turned, beyond, beyond_turned, to) in ways {
+        let past = Past {
+            things: &things,
+            height: 2000,
+            at,
+            turned,
+            beyond: Some((beyond, beyond_turned)),
+            lying: true,
+        };
+        let w = past.goes([from, -1833], &[[to, 3600]]);
+        if w.under || !w.there {
+            wrong.push(format!(
+                "from {from} past {at:?} and {beyond:?}: there {}, {} ticks, under {}",
+                w.there, w.ticks, w.under
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #10258: the world gives a walk another route, to a goal farther on, 0.9 m before somebody who lies half in its way. How
+/// near it came to the old goal is no measure for the new one: it goes round their head and feet as one sent there at
+/// first does.
+#[test]
+fn i10258_on_a_new_route_it_goes_round_who_lies_as_on_its_first() {
+    let mut wrong = Vec::new();
+    for x in [-300, 300] {
+        for turned in [0, 20, 160] {
+            let past = Past {
+                things: &[],
+                height: 1750,
+                at: [x, 0],
+                turned,
+                beyond: None,
+                lying: true,
+            };
+            let first = past.goes([0, -3000], &[[0, 3000]]);
+            let again = past.goes([0, -3000], &[[0, -600], [0, 3000]]);
+            let line = format!(
+                "lying at {x} turned {turned}: {} ticks, nearest {} um; on a second route {} ticks, {} um",
+                first.ticks, first.nearest, again.ticks, again.nearest
+            );
+            println!("#10258 {line}");
+            let as_first = again.nearest + 50_000 >= first.nearest;
+            if !(first.there && again.there && as_first && again.ticks <= first.ticks + 10) {
+                wrong.push(line);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #10258 beside #9252: two walk toward each other, and somebody lies between them. On a slope as on level ground both
+/// arrive, no more than 2 s after two who pass somebody standing there, and never through each other. Across the slope
+/// they keep as far from the head and the feet as on level ground. Up and down it they are both sent by one point at a seam
+/// of the terrain, whoever is there: that takes them longer than level ground does.
+#[test]
+fn i10258_two_go_round_one_who_lies_between_them_on_a_slope_too() {
+    // Ticks until both are there, how each ended, the least either came to the middle, the head or the feet, and the
+    // least they came to each other, mm.
+    let go = |slope: i64, ends: [[i64; 2]; 2], turned: i64, lying: bool| {
+        let (mut t, g, _) = yard_on(&[], [-7000, -7000, 7000, 7000], slope, Entries::AtImport);
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+        let along = Quat::from_yaw_mdeg(turned * 1000).unwrap();
+        let lies = t.surfaces[&g]
+            .place(id(100), frame, Vec3::ZERO, along)
+            .unwrap();
+        let mut r = Runner::new(TICK);
+        r.controller.add(common::humanoid(), lies).unwrap();
+        if lying {
+            lies_down(&mut r.controller, id(100));
+        }
+        for (who, [from, to]) in [(id(1), ends), (id(2), [ends[1], ends[0]])] {
+            let body = stood(&t, g, who, from[0], from[1]).expect("ground to start from");
+            let goal = Vec3::new(to[0] * 1000, 0, to[1] * 1000);
+            walk(&mut r, &mut t, body, SPEED, g, goal).expect("a plan");
+        }
+        let end = along.rotate(Vec3::new(570_000, 0, 0)).unwrap();
+        let far = |a: Vec3, b: Vec3| (a.x - b.x).pow(2) + (a.z - b.z).pow(2);
+        let (mut ticks, mut near, mut apart) = (0, i64::MAX, i64::MAX);
+        while !r.runs.is_empty() && ticks < 600 {
+            r.tick(&mut t).unwrap();
+            ticks += 1;
+            let at = [id(1), id(2)].map(|w| r.controller.body(w).unwrap().pose.position);
+            for p in at {
+                for k in [-1, 0, 1] {
+                    near = near.min(far(p, Vec3::new(k * end.x, 0, k * end.z)));
+                }
+            }
+            apart = apart.min(far(at[0], at[1]));
+        }
+        let there = [id(1), id(2)].map(|w| arrived(&r, w).is_some());
+        let mm = |d2: i64| d2.isqrt() / 1000;
+        (ticks, there == [true; 2], mm(near), mm(apart))
+    };
+    let mut wrong = Vec::new();
+    for (ends, across) in [
+        ([[-4000, 0], [4000, 0]], false),
+        ([[0, -4000], [0, 4000]], true),
+    ] {
+        for turned in [0, 45, 90, 135] {
+            let level = go(0, ends, turned, true);
+            for slope in [0, 30, 100] {
+                let stands = go(slope, ends, turned, false);
+                let (ticks, there, near, apart) = go(slope, ends, turned, true);
+                let line = format!(
+                    "from {ends:?} past one turned {turned}, {slope} mm a metre: there {there} after {ticks} ticks ({} past \
+                     one who stands), nearest {near} mm to them ({} on level ground), {apart} mm to each other",
+                    stands.0, level.2
+                );
+                println!("#10258 {line}");
+                let as_level = !across || near + 30 >= level.2 && ticks <= level.0 + 20;
+                if !there || ticks > stands.0 + 40 || !as_level || apart < 290 {
+                    wrong.push(line);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

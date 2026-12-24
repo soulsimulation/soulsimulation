@@ -580,70 +580,59 @@ fn a_made_thing_of_a_creators_kind_has_its_solids() {
     assert!(crate::forms::amounts::made_fields(w.live.tree(), &room).is_empty());
 }
 
-/// #3697 re-review: an undo or a redo that would remove a creator's definition while a thing of its kind is left (one
-/// a Soul's form made since, outside the creator's batches) is refused `kind.in-use`, as an edit's removal is: in the
-/// preview the checker plans on and at the tick. Without a thing left, the same undo goes through.
+/// #3697 re-review: an undo or a redo leaves a creator's definition where it is while a thing of its kind is left (one a
+/// Soul's form made since, outside the creator's batches), and says so: in the preview the checker plans on and at the
+/// tick. Without a thing left, the same undo takes it away.
 #[test]
-fn an_undo_or_redo_that_removes_a_kind_a_thing_still_has_is_refused() {
-    let mut w = W::new();
-    let (def, name) = w.define(1, BIRDBATH).expect("defined");
-    let removal = vec![Op::Remove {
-        node: Ref::Node(def),
-    }];
-    w.edit(removal).expect("removed, nothing uses it");
-    let creator = Actor::Creator(w.world.creator);
-    let next = |w: &mut W| {
-        w.at += 1_000;
-        w.at
-    };
-    let at = next(&mut w);
-    w.history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect("the removal undone, the definition back");
-    // A thing of the kind made outside the history, as a Soul's form makes one.
-    let history = std::mem::take(&mut w.history);
-    let room = w.room;
-    let thing = w
-        .edit(vec![place(
-            1,
-            &full(&name),
-            Ref::Node(room),
-            BTreeMap::new(),
-        )])
-        .expect("a birdbath made")[&1];
-    w.history = history;
-    let at = next(&mut w);
-    let preview = w
-        .history
-        .preview(true, &w.live, &w.world, creator, at)
-        .expect_err("refused");
-    println!("redo of the removal while {thing:?} is a birdbath: {preview:?}");
-    assert_eq!(preview.name, "kind.in-use");
-    let redo = w
-        .history
-        .redo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect_err("refused at the tick");
-    assert_eq!(redo.name, "kind.in-use");
-    // Undo, past the redo: the definition's own batch, which would remove it from under the birdbath.
-    let undo = w
-        .history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect_err("refused");
-    println!("undo of the definition while {thing:?} is a birdbath: {undo:?}");
-    assert_eq!(undo.name, "kind.in-use");
-    assert!(w.live.tree().handle(def).is_some(), "the definition stays");
-    // With the thing gone (outside the history again), the undo goes through.
-    let history = std::mem::take(&mut w.history);
-    w.edit(vec![Op::Remove {
-        node: Ref::Node(thing),
-    }])
-    .expect("the birdbath removed");
-    w.history = history;
-    let at = next(&mut w);
-    w.history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect("nothing has the kind now");
-    assert!(w.live.tree().handle(def).is_none(), "the definition undone");
+fn an_undo_or_redo_leaves_a_kind_a_thing_still_has() {
+    for gone in [false, true] {
+        let mut w = W::new();
+        let (def, name) = w.define(1, BIRDBATH).expect("defined");
+        let remove = |node: Id| {
+            vec![Op::Remove {
+                node: Ref::Node(node),
+            }]
+        };
+        w.edit(remove(def)).expect("removed, nothing uses it");
+        let creator = Actor::Creator(w.world.creator);
+        let turn = |w: &mut W, redo: bool| {
+            w.at += 1_000;
+            let (live, world, rule) = (&mut w.live, &w.world, &mut |_: &_, _: &_| Ok(()));
+            let r = match redo {
+                true => w.history.redo(live, world, creator, w.at, rule),
+                false => w.history.undo(live, world, creator, w.at, rule),
+            };
+            r.expect("undone or redone")
+        };
+        turn(&mut w, false);
+        assert!(w.live.tree().handle(def).is_some(), "the definition back");
+        // A thing of the kind made outside the history, as a Soul's form makes one.
+        let history = std::mem::take(&mut w.history);
+        let at = Ref::Node(w.room);
+        let made = w.edit(vec![place(1, &full(&name), at, BTreeMap::new())]);
+        let thing = made.expect("a birdbath made")[&1];
+        if gone {
+            w.edit(remove(thing)).expect("the birdbath removed");
+        }
+        w.history = history;
+        let preview = w
+            .history
+            .preview(true, &w.live, &w.world, creator, w.at + 1_000)
+            .expect("told");
+        assert_eq!(preview.effects.is_empty(), !gone);
+        let left = |r: &undo::Reversed| -> Vec<_> {
+            let left = r.stays.iter();
+            left.map(|s| (s.thing, s.fact, s.why)).collect()
+        };
+        let stays = [(def, undo::Fact::There, undo::Why::InUse)];
+        let stays = if gone { &stays[..0] } else { &stays[..] };
+        // The removal done again, that taken back, and the definition's own batch.
+        assert_eq!(left(&turn(&mut w, true)), stays);
+        assert_eq!(w.live.tree().handle(def).is_none(), gone);
+        assert_eq!(left(&turn(&mut w, false)), []);
+        assert_eq!(left(&turn(&mut w, false)), stays);
+        assert_eq!(w.live.tree().handle(def).is_none(), gone);
+    }
 }
 
 /// #9876: the first value of a state of a creator's kind is undone to the default of the revision the thing was placed

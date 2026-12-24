@@ -227,6 +227,7 @@
 .time-panel-tag{padding:2px 9px;border-radius:999px;background:color-mix(in srgb,#2fb36a 18%,transparent);color:#2fb36a;font-size:12px;font-weight:600}
 .time-panel-tag.recorded{background:color-mix(in srgb,#e0a434 20%,transparent);color:#e0a434}
 .time-panel-day{margin-top:-8px;min-height:17px;color:var(--dim);font-size:13px}
+.time-panel-was{margin-top:-4px;font-size:13px}
 .time-panel input[type=range]{width:100%;margin:2px 0;accent-color:var(--fg);cursor:pointer}
 .time-panel-row{display:flex;flex-wrap:wrap;gap:6px}
 .time-panel-row button{flex:1 1 auto;height:34px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--fg) 16%,transparent);background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg);font:600 13px/1 system-ui,sans-serif;white-space:nowrap;cursor:pointer}

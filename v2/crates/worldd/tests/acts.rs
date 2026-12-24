@@ -137,8 +137,9 @@ fn kinds() -> Vec<(&'static str, String)> {
         // #3915: a cart with a place on it, and a sign to tie to one.
         "test:cart",
         "test:sign",
-        // #9134: the ladle a meal's cook takes with the pot.
+        // #9134: the ladle a meal's cook takes with the pot, and the spoon a diner takes with its place.
         "eden:ladle",
+        "eden:spoon",
     ]
     .iter()
     .enumerate()
@@ -2128,6 +2129,8 @@ mod display_follows;
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/entry_limits.rs"]
+mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
@@ -2148,6 +2151,8 @@ mod hosted_stand;
 mod kept_timers;
 #[path = "acts/listed.rs"]
 mod listed;
+#[path = "acts/lying_room.rs"]
+mod lying_room;
 #[path = "acts/make_way_one.rs"]
 mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
@@ -2164,6 +2169,10 @@ mod place_on_another;
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+#[path = "acts/round_a_holder.rs"]
+mod round_a_holder;
+#[path = "acts/round_on_a_slope.rs"]
+mod round_on_a_slope;
 // Its worlds are set up through hooks that only a debug build has.
 #[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]
@@ -2522,31 +2531,26 @@ fn lockstep() -> Run {
 }
 
 /// [`lockstep`], its bodies made by `make`.
-fn lockstep_with(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
+fn lockstep_with(make: impl MakeThem) -> Run {
     lockstep_on(world(), make)
 }
 
+/// What makes a lockstep world's bodies.
+trait MakeThem: Fn() -> Result<Bodies, replica::effects::Refusal> + Send + 'static {}
+impl<F: Fn() -> Result<Bodies, replica::effects::Refusal> + Send + 'static> MakeThem for F {}
+
 /// [`lockstep_with`] on `built`, the world as built.
-fn lockstep_on(built: Replica, make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
+fn lockstep_on(built: Replica, make: impl MakeThem) -> Run {
     lockstep_from(built, make, Mem::with(Vec::new()))
 }
 
 /// [`lockstep_on`] on the log `store` holds: a world started again after a stop reads it back.
-fn lockstep_from(
-    built: Replica,
-    make: fn() -> Result<Bodies, replica::effects::Refusal>,
-    store: Mem,
-) -> Run {
+fn lockstep_from(built: Replica, make: impl MakeThem, store: Mem) -> Run {
     lockstep_kinds(built, make, store, entries())
 }
 
 /// [`lockstep_from`] with the world's entries `kinds` (#8971: the test entries and one more).
-fn lockstep_kinds(
-    built: Replica,
-    make: fn() -> Result<Bodies, replica::effects::Refusal>,
-    store: Mem,
-    kinds: Json,
-) -> Run {
+fn lockstep_kinds(built: Replica, make: impl MakeThem, store: Mem, kinds: Json) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
