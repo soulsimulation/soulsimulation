@@ -1502,6 +1502,16 @@ impl Forms {
             .collect()
     }
 
+    /// The first body on its way to a place of `thing` its run holds (#10182): its walk or its sitting down is ahead.
+    pub fn coming(&self, thing: Id) -> Option<Id> {
+        self.slot_runs
+            .range((thing, 0)..=(thing, u64::MAX))
+            .flat_map(|(_, runs)| runs)
+            .filter_map(|r| self.runs.get(r))
+            .find(|fr| on_its_way(fr))
+            .map(|fr| fr.body)
+    }
+
     /// Whether every place of the seat of `thing` in `slot` is held or reserved by someone other than `body`: a body
     /// in it, or another run on its way to it (#4575). A pick of a free seat skips such a seat.
     pub fn seat_taken(&self, slots: &Slots, thing: Id, slot: u64, body: Id) -> bool {

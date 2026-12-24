@@ -5070,8 +5070,19 @@ fn away_back(
 
 /// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it next rests at
 /// a stop long enough to board, and the wait until then as its next step (#9480); one that never does is said so, with
-/// another way.
-fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Told {
+/// another way. One that goes from stop to stop says the stop nearest to who asks, at `from`, and when it stands there
+/// (#10182).
+fn under_way_refusal(
+    slots: Option<&sim::slots::Slots>,
+    carrier: Id,
+    now: Micros,
+    from: Option<Vec3>,
+) -> Told {
+    if let (Some(s), Some(from)) = (slots.filter(|s| s.has_stops(carrier)), from)
+        && let Err(e) = s.boardable_from(carrier, now, from, crate::bodies::WALK)
+    {
+        return e;
+    }
     let rest = slots.and_then(|s| s.next_rest(carrier, now));
     let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
@@ -8029,7 +8040,8 @@ impl Acts {
                     };
                     if let Some(carrier) = away {
                         let slots = bodies.as_deref().map(|b| &b.slots);
-                        let e = under_way_refusal(slots, carrier, now);
+                        let from = body_measured(tree, body, body_at);
+                        let e = under_way_refusal(slots, carrier, now, from);
                         if first.is_none() {
                             next = e.next;
                         }
@@ -8346,7 +8358,8 @@ impl Acts {
                     .iter()
                     .find_map(|t| under_way(tree, slots, *t, now).filter(|c| !riding(*c)))
             {
-                let e = under_way_refusal(slots, carrier, now);
+                let from = body_measured(tree, body, body_at);
+                let e = under_way_refusal(slots, carrier, now, from);
                 (first, next) = (Some(e.refusal), e.next);
                 continue;
             }
@@ -8470,8 +8483,17 @@ impl Acts {
                 first.get_or_insert(e);
                 continue;
             }
-            // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it.
-            if let Some(Err(e)) = bodies.as_deref().map(|b| b.slots.boardable(*node, now)) {
+            // A thing on a course away from its stop (a punt out on the water, #3603) is refused before any walk to it, and
+            // so is one that goes from stop to stop and would have left before the asker is there (#10182).
+            let from = body_measured(tree, body, body_at);
+            let boards = bodies.as_deref().map(|b| match from {
+                Some(from) => {
+                    let walk = crate::bodies::WALK;
+                    b.slots.boardable_from(*node, now, from, walk)
+                }
+                None => b.slots.boardable(*node, now),
+            });
+            if let Some(Err(e)) = boards {
                 if first.is_none() {
                     next = e.next;
                 }

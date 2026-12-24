@@ -27,6 +27,9 @@ pub trait Ground {
 
     /// Where a straight walk from `from` to `to` (x, z) ends, when all of it lies on such ground, but for a few mm.
     fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3>;
+
+    /// Told of `n` places compared with somebody's: for whoever bounds the work of one moment, ground and people together.
+    fn compared(&self, _n: usize) {}
 }
 
 /// What its kind's entry says of it.
@@ -57,6 +60,12 @@ fn flat(p: Vec3) -> [i64; 2] {
 fn dist(a: [i64; 2], b: [i64; 2]) -> i64 {
     let d = [0, 1].map(|k| i128::from(b[k]) - i128::from(a[k]));
     (d[0] * d[0] + d[1] * d[1]).isqrt() as i64
+}
+
+/// Whether `a` and `b` are at most `most` apart, µm: as [`dist`] says, without its root.
+pub fn within(a: [i64; 2], b: [i64; 2], most: i64) -> bool {
+    let d = [0, 1].map(|k| i128::from(b[k]) - i128::from(a[k]));
+    most >= 0 && d[0] * d[0] + d[1] * d[1] < (i128::from(most) + 1).pow(2)
 }
 
 /// How far `p` is from the straight line between `a` and `c`, µm.
