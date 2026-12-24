@@ -153,7 +153,8 @@ export function thingsJson(things, { name, url, readAt }) {
   const { names } = addresses(things), upload = (h) => `${url}v2/uploads/${h}`;
   return {
     contract: 'things/1', world: name, url, readAt,
-    how: 'GET a `glb` address: no sign-in, no key. A place\'s GLB is everything in it that has a model file, joined into one. Metres, Y up; `at` is where each stands in the world, as [position [x, y, z], turn [x, y, z, w]].',
+    how: 'GET a `glb` address: no sign-in, no key. A place\'s GLB is everything in it that has a model file, joined into one. Metres, Y up; `at` is where each stands in the world, as [position [x, y, z], turn [x, y, z, w]]. A place\'s GLB has its own middle at 0, 0, 0: its first node\'s `extras.worldOrigin` is where that stands in the world.',
+    left: '`no-model-file`: seen in the world, drawn there from simple shapes or from the built-in library, so there is no file of it to take. `licence`: its maker keeps it to this world.',
     rights: RIGHTS,
     places: things.places.map((p) => {
       const { models, left } = partsOf(things, p), n = (list) => list.reduce((s, x) => s + (x.at?.length ?? x.count), 0);
@@ -165,7 +166,7 @@ export function thingsJson(things, { name, url, readAt }) {
 
 /** The lines a world's llms.txt says about taking its things; null when it has no file to give. */
 export const thingsLines = (url) => ['## Take things from here', '',
-  `Every model a creator put in this world can be downloaded as a GLB, with no sign-in.`, '',
+  `A model a creator put in this world can be downloaded as a GLB, with no sign-in, unless its maker reserved it.`, '',
   `- [What stands here](${url}things.json): each named place and thing, with its GLB address, position and licence when stated.`,
   `- One place as one file: \`${url}things/<name>.glb\`, with the name in lower case and hyphens. An unknown name answers with the names there are.`, ''];
 

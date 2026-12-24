@@ -78,7 +78,7 @@ test('names, licences and outlines', () => {
 
 test('several models join into one file, each kept once, every reference renumbered', () => {
   const upright = [0, 0, 0, 1];
-  const { bytes, left } = joinGlbs({ name: 'Hall', origin: [10, 20], models: [
+  const { bytes, left } = joinGlbs({ name: 'Hall', origin: [10, 20], without: [{ name: 'chair', count: 2, why: 'no-model-file' }], models: [
     { name: 'post', licence: 'CC0', bytes: model(0), at: [[[10, 0, 20], upright], [[11, 0, 20], upright]] },
     { name: 'awning', bytes: model(5), at: [[[10, 2, 21], [0, 1, 0, 1]]] },
     { name: 'bones', bytes: model(0, { extra: { skins: [{ joints: [0] }] } }), at: [[[0, 0, 0], upright]] },
@@ -95,6 +95,7 @@ test('several models join into one file, each kept once, every reference renumbe
   const pic = j.bufferViews[j.images[j.textures[j.materials[p.material].pbrMetallicRoughness.baseColorTexture.index].source].bufferView];
   assert.deepEqual([...bin.subarray(pic.byteOffset, pic.byteOffset + 4)], [1, 2, 3, 4]);
   assert.equal(j.asset.copyright, 'post: CC0');
+  assert.deepEqual([j.nodes[0].extras.worldOrigin, j.nodes[0].extras.leftOut.map((x) => x.name)], [[10, 0, 20], ['chair', 'bones', 'gone', 'bad', 'linked']], 'the file itself says where it stood and what it lacks');
 });
 
 test('a compressed model keeps its own fallback buffer, and its bytes are found where they were laid', () => {
@@ -116,7 +117,8 @@ export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); }
   const baseline = enc(new Map([[1, 2]])), g = `/s/eden/g/${createHash('sha256').update(baseline).digest('hex')}/`, asked = [];
   const files = new Map([['/s/eden/pointer', enc(new Map([[1, null], [3, new Uint8Array(34).fill(7)], [8, createHash('sha256').update(baseline).digest()]]))], [`/headers/${'07'.repeat(34)}`, Uint8Array.of(1)],
     [`${g}baseline`, baseline], [`${g}baseline.text`, SAID], [`/v2/uploads/${A}`, model(0)], [`/v2/uploads/${B}`, model(5)]]);
-  const world = createServer((req, res) => { asked.push(req.url); const b = files.get(req.url); if (b) res.writeHead(200).end(b); else res.writeHead(404).end(); });
+  const fails = new Map([[`${g}baseline`, 1], [`/v2/uploads/${B}`, 3]]);   // times each is refused before it answers
+  const world = createServer((req, res) => { asked.push(req.url); const n = fails.get(req.url); if (n) { fails.set(req.url, n - 1); res.writeHead(503).end(); return; } const b = files.get(req.url); if (b) res.writeHead(200).end(b); else res.writeHead(404).end(); });
   await new Promise((ok) => world.listen(0, '127.0.0.1', ok));
   t.after(() => { world.closeAllConnections(); world.close(); });
   const port = world.address().port, P = await testPort(5), base = `http://127.0.0.1:${P + 4}`, fake = new URL('./fake-world.mjs', import.meta.url).pathname, binding = join(dir, 'binding.json'), routesFile = join(dir, 'routes.json');
@@ -130,11 +132,16 @@ export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); }
 
   const url = `${base}/w/${eden}/`, about = await (await fetch(`${url}llms.txt`)).text();
   assert.ok(about.includes(`${url}things.json`), about);
-  assert.ok((await (await fetch(url)).text()).includes(`${url}things.json`), 'the page itself says where, to an agent that reads it as text');
+  const page = await (await fetch(url)).text();
+  assert.ok(page.replace(/<[^>]+>/g, ' ').includes(`${url}things.json`), 'the page\'s text says where');
+  assert.ok(page.slice(0, page.indexOf('</head>')).includes(`<link rel="alternate" type="application/json" href="${url}things.json"`), 'and so does its head, for a reader that cuts the page short');
   const many = await Promise.all(Array.from({ length: 5 }, () => fetch(`${url}things.json`)));
   assert.deepEqual(many.map((r) => [r.status, r.headers.get('access-control-allow-origin')]), Array(5).fill([200, '*']));
-  assert.equal(asked.filter((u) => u.endsWith('pointer')).length, 1, 'one read for all of them');
-  const hall = (await many[0].json()).places[0], got = await fetch(hall.glb), bytes = Buffer.from(await got.arrayBuffer());
+  assert.equal(asked.filter((u) => u.endsWith('pointer')).length, 2, 'one read for all of them, made again when it broke');
+  const hall = (await many[0].json()).places[0];
+  assert.equal((await fetch(hall.glb)).status, 502, 'a model that will not come is a failure, never a hole in the building');
+  asked.length = 0;
+  const got = await fetch(hall.glb), bytes = Buffer.from(await got.arrayBuffer());
   assert.deepEqual([got.status, got.headers.get('content-type'), got.headers.get('x-left-out')], [200, 'model/gltf-binary', '3; see things.json']);
   assert.deepEqual([readGlb(bytes).json.scenes[0].name, readGlb(bytes).json.nodes[0].children.length], ['Old Hall', hall.inGlb]);
   assert.equal((await fetch(hall.glb, { headers: { 'if-none-match': got.headers.get('etag') } })).status, 304);

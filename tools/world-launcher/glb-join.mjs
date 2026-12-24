@@ -42,9 +42,9 @@ const textured = (v, to) => (Array.isArray(v) ? v.map((x) => textured(x, to)) : 
 
 /**
  * `models`: `{bytes, name, kind?, licence?, at: [[position, turn], ...]}` (metres; a glTF turn `[x, y, z, w]`). The file's
- * origin is `origin` (`[x, z]`) on the ground. Answers `{bytes, left}`.
+ * origin is `origin` (`[x, z]`) on the ground; `without` is what the caller already left out. Answers `{bytes, left}`.
  */
-export function joinGlbs({ name, models, origin = [0, 0], extras = {} }) {
+export function joinGlbs({ name, models, origin = [0, 0], extras = {}, without = [] }) {
   const out = Object.fromEntries(LISTS.map((k) => [k, []])), chunks = [], left = [], used = new Set(), needed = new Set(), credits = new Set(), top = [];
   const nodes = [{ name, children: top, extras: { ...extras, worldOrigin: [origin[0], 0, origin[1]] } }];
   let size = 0;
@@ -93,6 +93,9 @@ export function joinGlbs({ name, models, origin = [0, 0], extras = {} }) {
     }
   }
   out.buffers[0].byteLength = size;
+  // the file says what it lacks and what it allows, wherever it is passed on
+  const lacks = [...without, ...left];
+  if (lacks.length) nodes[0].extras.leftOut = lacks;
   if (!size) out.buffers.shift();
   const json = { asset: { version: '2.0', generator: 'Souls', ...(credits.size ? { copyright: [...credits].join('; ') } : {}) }, scene: 0, scenes: [{ name, nodes: [0] }], nodes: nodes.map((n) => (n.children && !n.children.length ? (({ children: _, ...x }) => x)(n) : n)),
     ...(used.size ? { extensionsUsed: [...used] } : {}), ...(needed.size ? { extensionsRequired: [...needed] } : {}), ...Object.fromEntries(LISTS.filter((k) => out[k].length).map((k) => [k, out[k]])) };
