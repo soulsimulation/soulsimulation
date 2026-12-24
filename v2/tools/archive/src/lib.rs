@@ -903,6 +903,14 @@ struct BasedWindow {
     rows: Vec<Value>,
     base_hash: [u8; 32],
 }
+
+/// The window a record of the window `start` goes into while `open` is the open one: never one before it. A minute, once
+/// begun, is never opened again. A log may hold a record a tick older than the one before it (#10251); over a minute's
+/// border it would close the new minute and open the old one with nothing but itself in it, in that one's place.
+fn not_before(open: Option<i64>, start: i64) -> i64 {
+    open.map_or(start, |open| start.max(open))
+}
+
 #[derive(Default)]
 struct BasedHistory {
     anchor: Option<i64>,
@@ -1131,6 +1139,7 @@ impl Bundler {
                             })?,
                         None => e.envelope.at,
                     };
+                    let start = not_before(mode.open.as_ref().map(|o| o.start), start);
                     let same = mode.open.as_ref().is_some_and(|o| o.start == start);
                     let mut probe = (!same).then(|| {
                         View::new(
@@ -1268,6 +1277,7 @@ impl Bundler {
             for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
                 self.next(e.envelope.sequence);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
+                let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);
                 if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
                     done.extend(self.close()?);
                 }
@@ -1345,11 +1355,32 @@ pub fn bundle_body(stored: &[u8]) -> R<Vec<u8>> {
         .or_else(|e| refuse("history-inflate", format!("{e:?}")))
 }
 
+/// The start of a bundle stored under its content's hash, `<start>-<hash>`; none of one under its start alone.
+fn hashed_start(key: &str) -> Option<&str> {
+    let name = key.rsplit('/').next()?;
+    let at = name.len().checked_sub(65)?;
+    (name.as_bytes()[at] == b'-').then(|| &name[..at])
+}
+
 /// A stored bundle's row in its day's index: its start, its key and its hash.
 struct Shelved {
     start: i64,
     key: String,
     hash: [u8; 32],
+}
+
+/// The most older copies one call of [`Shelf::let_go`] removes. A store that refused for a day leaves thousands due at
+/// once; what is to be saved, and a stop's last window, wait for one call and not for all of them.
+pub const LET_GO_MOST: usize = 16;
+
+/// How far an older copy of an open minute is on its way out ([`Shelf::let_go`]).
+enum Older {
+    /// The stored index may name it still.
+    Named,
+    /// The stored index names a newer one.
+    Unnamed,
+    /// It has for as long as this, at least.
+    Since(std::time::Instant),
 }
 
 /// Stores bundles and a day index per day (rule 3).
@@ -1370,6 +1401,8 @@ pub struct Shelf<S: Store> {
     stale: BTreeMap<String, i64>,
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
+    /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
+    older: BTreeMap<String, Older>,
 }
 
 /// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them.
@@ -1387,6 +1420,7 @@ impl<S: Store> Shelf<S> {
             based: false,
             stale: BTreeMap::new(),
             grounds: None,
+            older: BTreeMap::new(),
         }
     }
 
@@ -1419,14 +1453,63 @@ impl<S: Store> Shelf<S> {
             .into_iter()
             .filter_map(|key| {
                 let name = key.rsplit('/').next()?;
-                let start = match name.len().checked_sub(65) {
-                    Some(at) if name.as_bytes()[at] == b'-' => &name[..at],
-                    _ => name,
-                };
+                let start = hashed_start(&key).unwrap_or(name);
                 let start = start.parse::<i64>().ok()?;
                 Some((key, start))
             })
             .collect())
+    }
+
+    /// #10267: removes the older copies of open minutes that the stored index has not named for `grace` at `now` (the
+    /// caller's clock, counted from the first call after that index), once `may` allows it, at most [`LET_GO_MOST`] of them,
+    /// and none that `named` says another index than the stored one names still; how many. A running world
+    /// publishes its open minute every few seconds, each time whole and under a new hash, and only a start removed what
+    /// it left. Never what the index names, nor a finished minute under its start alone. At the first refusal it ends:
+    /// that copy and the others due are due again after `grace` once more. What a stop leaves, the next start removes
+    /// ([`Shelf::drop_stale`]).
+    pub fn let_go(
+        &mut self,
+        now: std::time::Instant,
+        grace: std::time::Duration,
+        named: impl FnOnce(&S) -> BTreeSet<String>,
+        may: impl FnOnce(&S) -> R<()>,
+    ) -> R<usize> {
+        let mut due = Vec::new();
+        for (key, at) in &mut self.older {
+            match at {
+                Older::Unnamed => *at = Older::Since(now),
+                Older::Since(at) if now.saturating_duration_since(*at) >= grace => {
+                    due.push(key.clone());
+                }
+                Older::Named | Older::Since(_) => {}
+            }
+        }
+        if !due.is_empty() {
+            let named = named(&self.store);
+            due.retain(|key| !named.contains(key));
+        }
+        if due.is_empty() {
+            return Ok(0);
+        }
+        let mut gone = 0;
+        let done = may(&self.store).and_then(|()| {
+            for key in due.iter().take(LET_GO_MOST) {
+                match self.store.delete(key) {
+                    Err(e) if e.name != "store-cannot-delete" => return Err(e),
+                    _ => gone += 1,
+                }
+            }
+            Ok(gone)
+        });
+        for key in &due[..gone] {
+            self.older.remove(key);
+        }
+        if done.is_err() {
+            for key in &due[gone..] {
+                self.older.insert(key.clone(), Older::Since(now));
+            }
+        }
+        done
     }
 
     /// #8939: each stale bundle whose window ended by `reached`, the latest time the run has fed, and that the run did
@@ -1471,6 +1554,7 @@ impl<S: Store> Shelf<S> {
             }
         }
         for (key, _) in gone {
+            self.older.remove(&key);
             match self.store.delete(&key) {
                 Err(e) if e.name != "store-cannot-delete" => return Err(e),
                 _ => {}
@@ -1518,6 +1602,12 @@ impl<S: Store> Shelf<S> {
         self.writes.indexes += 1;
         if let Some((_, etag)) = &mut self.day {
             *etag = Some(e);
+        }
+        // Those still named are of this day: a row of another day comes after this one's index is written.
+        for at in self.older.values_mut() {
+            if matches!(at, Older::Named) {
+                *at = Older::Unnamed;
+            }
         }
         self.write_ahead(day + 1)
     }
@@ -1634,6 +1724,16 @@ impl<S: Store> Shelf<S> {
             });
         }
         let (ix, _) = self.day.as_mut().expect("day index");
+        self.older.remove(&key);
+        for (_, k, _) in ix
+            .bundles
+            .iter()
+            .filter(|(s, k, _)| *s == start && *k != key)
+        {
+            if hashed_start(k).is_some() {
+                self.older.insert(k.clone(), Older::Named);
+            }
+        }
         ix.bundles.retain(|(s, _, _)| *s != start);
         ix.bundles.push((start, key, hash));
         if self.based {
