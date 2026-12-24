@@ -1230,7 +1230,8 @@ impl Here<'_> {
                 },
             ),
         }?;
-        if self.walk && self.place_partner.is_none() && !self.carried.is_empty() {
+        let tall = me.extent() > crate::ground::BODY_HIGH * 1000;
+        if self.walk && self.place_partner.is_none() && (tall || !self.carried.is_empty()) {
             return Ok(
                 held_route::corner(self.controller, &self.town, me, self.carried, corner)
                     .unwrap_or(corner),

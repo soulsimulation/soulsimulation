@@ -525,7 +525,10 @@ fn a1_a2_a3_served_world_ends_a_set_down_thing_once_across_a_restart() {
     // The world as `worldd serve` replays it, then a Soul's set-down and the timer its commit writes (step 4's call),
     // appended as the world logs a tick's part.
     let b = built(true);
-    let mut world = Replica::start(b.header.stored()).expect("a replica");
+    // The world's own header, as the seed wrote it: it says what its log began with, which the built one does not.
+    let stored = std::fs::read(dir.join("header")).expect("the header");
+    let header = Header::read(&stored).expect("reads");
+    let mut world = Replica::start(header.stored()).expect("a replica");
     let (store_log, found) =
         Log::open(FileStore::open(&dir.join("log")).expect("the log"), 1).expect("opens");
     for r in &found.records {
@@ -541,13 +544,13 @@ fn a1_a2_a3_served_world_ends_a_set_down_thing_once_across_a_restart() {
         at,
         vec![make(thing, &b.kind, b.ground, None, 3, b.ground)],
     );
-    let (bytes, p) = part(&b.header, std::slice::from_ref(&set_down));
+    let (bytes, p) = part(&header, std::slice::from_ref(&set_down));
     world.apply(&p).expect("the set-down applies");
     let mut ends = Ends::start(world.tree(), lives_of(), b.root, world.version()).expect("ends");
     let mut timers = ends.after(world.tree(), Ends::touched(&[set_down]), at);
     assert_eq!(timers.len(), 1, "the set-down's commit writes one timer");
     timers[0].envelope.sequence = world.version();
-    let (timer_bytes, _) = part(&b.header, &timers);
+    let (timer_bytes, _) = part(&header, &timers);
     let mut store_log = store_log;
     store_log.append(bytes).expect("appended");
     let n = store_log.append(timer_bytes).expect("appended");
@@ -578,7 +581,7 @@ fn a1_a2_a3_served_world_ends_a_set_down_thing_once_across_a_restart() {
 
     // A3: the log replayed onto the world as built gives a tree without the thing and no end pending: the end is in
     // the log, not recomputed. A third start writes no second end, and starts at the last logged state.
-    let mut replay = Replica::start(b.header.stored()).expect("a replica");
+    let mut replay = Replica::start(header.stored()).expect("a replica");
     for r in &records {
         if sim::recorder::is_input(r) {
             continue;

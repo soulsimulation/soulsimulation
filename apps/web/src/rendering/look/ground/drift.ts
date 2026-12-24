@@ -24,10 +24,13 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
   // is something within two metres this way? and is this a way through: something on both sides, and nothing ahead or behind
   const near = (i: number, j: number, a: number, b: number) => { for (let k = 1; k <= Math.round(PASSAGE / step / Math.hypot(a, b)); k++) if (stands(i + a * k, j + b * k)) return true; return false; };
   const passage = (i: number, j: number) => WAYS.some(([a, b]) => near(i, j, a, b) && near(i, j, -a, -b) && !near(i, j, b, -a) && !near(i, j, -b, a));
+  // under a thing the sand rises only a square further in: were it high right behind the face, a wall that runs across the
+  // squares would meet it in a row of teeth
+  const within = (i: number, j: number) => { let all = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (stands(i + a, j + b)) all++; return smooth(0.7, 1, all / 9); };
   let any = false;
   for (let j = j0 - 1; j < j1 + 3; j++, yield) for (let i = i0 - 1; i < i1 + 3; i++) {
     const g = i < 0 || j < 0 || i >= n || j >= n ? 0 : map.mark(x(i), z(j), 1); if (g < 0.08) continue;
-    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), h = stands(i, j) ? Math.min(full, AT_WALL) : full <= LEAST || passage(i, j) ? 0 : UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT));
+    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), h = stands(i, j) ? low + (Math.min(full, AT_WALL) - low) * within(i, j) : full <= LEAST || passage(i, j) ? 0 : low;
     high[(j - j0 + 1) * wide + i - i0 + 1] = h; any ||= h >= LEAST;
   }
   if (!any) return null;
