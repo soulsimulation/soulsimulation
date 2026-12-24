@@ -818,8 +818,11 @@ fn on_named_point<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> bool {
 /// walk, a seat taken or left, a wait, or, once the body is handed into a standing place, a move made where it stands
 /// (no point, no thing: a dancer's turn on its spot, #5873), and every effect a link or unlink of the actor's own or a field of the thing
 /// set to a value (a ride's `under_way`: riders who set it off together all set it so; a balloon's `ride` holds its
-/// rider's place in the basket, never the basket). Any other step or effect (a move or a hand at the thing, a field
-/// moved by an amount, an amount, a take or put, a make or removal, a timer, an unlink of everyone's links) or a long
+/// rider's place in the basket, never the basket), or (#10388) one taken from a count of the thing's and made into the actor's
+/// own hand (a ticket with a place in a queue), with the timer that fills the count again unless one is pending. The count
+/// is asked as the act is asked, as its walk ends and in the tick the effects land ([`Forms::still_needed`]), and moved in
+/// that one entry: of two at the last one, one gets it and the other is told. Any other step or effect (a move or a hand at
+/// the thing, a field added to, an amount, a take or put, a make elsewhere or removal, a timer that starts anew, an unlink of everyone's links) or a long
 /// form's stages reserves the whole thing, as does a form that takes no seat: a carry takes it into a hand. Empty for
 /// those.
 fn slots_taken(
@@ -845,7 +848,20 @@ fn slots_taken(
         && effects.iter().all(|e| {
             matches!(
                 e,
-                E::Link { next: None, .. } | E::Unlink { all: false, to: None, .. } | E::Set { .. } | E::End { .. }
+                E::Link { next: None, .. }
+                    | E::Unlink {
+                        all: false,
+                        to: None,
+                        ..
+                    }
+                    | E::Set { .. }
+                    | E::End { .. }
+                    | E::Add { by: ..0, .. }
+                    | E::Make {
+                        into: form_runner::Place::Hand,
+                        ..
+                    }
+                    | E::Timer { keep: true, .. }
             )
         });
     let mut taken: Vec<(Id, u64)> = steps

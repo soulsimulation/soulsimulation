@@ -298,6 +298,8 @@ export function warnings(entry) {
     const walked = steps.findLastIndex(s => s.step === 'walk_to'), stands = !steps.some(s => s.step === 'sit');
     const ownStep = (s, i) => ['walk_to', 'sit', 'rise', 'wait'].includes(s.step) || (s.step === 'move' && stands && i > walked && s.at === undefined && s.on === undefined);
     const ownEffect = e => (e.change === 'reparent' && e.what === 'actor') || (e.change === 'set' && e.by === undefined)
+      // #10388: one taken from a count into the actor's own hand, the count asked again as it is taken
+      || (e.change === 'set' && e.by < 0) || (e.change === 'create' && e.into === 'actor_hand') || (e.change === 'timer' && e.keep_pending === true)
       || (e.change === 'link' && !(isObj(e.from) && 'next' in e.from)) || (e.change === 'unlink' && e.from !== 'all' && e.to === undefined);
     const step = steps.findIndex((s, i) => !ownStep(s, i)), effect = effects.findIndex(e => !ownEffect(e));
     if (step < 0 && effect < 0) continue;

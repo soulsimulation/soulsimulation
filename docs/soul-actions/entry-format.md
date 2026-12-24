@@ -1672,7 +1672,9 @@ An entry that passes may also have `warnings`, of the same shape: true of a corr
 **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and also changes the thing (an amount
 moved, a thing made or taken away, a timer, a link passed on) holds the whole thing from the walk to it until it ends,
 so of four Souls who set off for one card table together three were refused. An act that only takes the place holds that
-place alone. The way out: let the act only seat the Soul, and make the change in an act of its own, offered to whoever
+place alone. So does one that also takes from a count (`set` with `by` below 0) and makes a thing into the actor's own
+hand, with a `keep_pending` timer that fills the count again (#10388: the meal's cook and its ladle, a ticket with a place
+in a queue): its needs are asked again in the tick it takes, so of two at the last one, one gets it and the other is told. The way out: let the act only seat the Soul, and make the change in an act of its own, offered to whoever
 sits there (the card table's `sit_in`, then `draw_a_hand`).
 
 While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it

@@ -5,7 +5,8 @@
 //! only when it could make the walk end wrong: it moves, takes or removes the thing, it takes or fills that place or one
 //! the walker's act needs empty, or it writes a field or a link that act needs or writes. Two acts that both only add
 //! their actor to one link spoil each other only when the link has no room for both: its entry says how many it takes
-//! (`most`), and who is there and who is let in and still on the way count ([`super::Forms::full`]). Any other goes
+//! (`most`), and who is there and who is let in and still on the way count ([`super::Forms::full`]). Two that both only
+//! move one count by a number do not (#10388): each is asked again on the count as it is when its own lands. Any other goes
 //! ahead (a tune called while listeners walk to their seats, a card played while a guest walks up). It is read from the acts' own
 //! entries, so it is one rule for every kind. An act the forms know only by its steps (no entry was given, or a long
 //! form's stages) counts as changing everything.
@@ -51,6 +52,8 @@ pub(super) struct Touch {
     adds: BTreeMap<Name, (bool, Option<u64>)>,
     /// The links its needs read of anybody, not of its actor alone (`"end": "actor"`).
     anybodys: BTreeSet<Name>,
+    /// The fields it only moves by a number (`set ... by`), and writes in no other way.
+    counts: BTreeSet<Part>,
     /// The places it takes or fills, by thing and slot.
     places: BTreeSet<(Id, u64)>,
     /// The places of its thing, by slot, that its needs read as free and that it does not take itself: one it takes is
@@ -289,6 +292,16 @@ impl Touch {
                 t.adds.insert(ty.clone(), (*soul, *most));
             }
         }
+        let mut told = BTreeSet::new();
+        for e in effects {
+            let mut one = Touch::default();
+            one.effect(act.node, e, &field)?;
+            match e {
+                Effect::Add { .. } => t.counts.extend(one.writes),
+                _ => told.extend(one.writes),
+            }
+        }
+        t.counts.retain(|part| !told.contains(part));
         for e in effects {
             if let Effect::Unlink { ty, .. }
             | Effect::Link {
@@ -458,7 +471,7 @@ impl Touch {
                     && !walker.anybodys.contains(ty)
                     && !full.contains(ty)
             }
-            Part::Field(_) => false,
+            Part::Field(_) => self.counts.contains(part) && walker.counts.contains(part),
         };
         (self.moves && used(node))
             || self.things.iter().any(|t| used(*t))
