@@ -2736,6 +2736,18 @@ mod turning {
             turn::way_between(&load, &fixed, from, at(1_050_000), 1),
             Ok(None)
         );
+        // Held up at the frame's post, nearer to it than the search keeps a carrier: its first step leads out of there.
+        // With a carrier's own body in the post there is none.
+        let (from, to) = (at(900_000), at(1_050_000));
+        let way = turn::way_between(&load, &fixed, from, to, 100)
+            .expect("a way")
+            .expect("not straight from there");
+        assert_eq!(way[0], from);
+        assert_eq!(
+            turn::way_between(&load, &fixed, *way.last().unwrap(), to, 1),
+            Ok(None)
+        );
+        assert!(turn::way_between(&load, &fixed, at(850_000), to, 100).is_err());
         let (from, to) = (at(-972_000), at(1_050_000));
         let way = turn::way_between(&load, &fixed, from, to, 20_000)
             .expect("a way")

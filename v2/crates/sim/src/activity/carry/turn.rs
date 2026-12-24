@@ -43,6 +43,9 @@ pub const TURNS: i64 = 24;
 pub const MARGIN: i64 = 100_000;
 /// Half the side of the square a carrier's body takes up while a way is searched, µm: the body's 0.28 m and 50 mm.
 pub const BODY_HALF: i64 = 330_000;
+/// The same for the body alone, µm: what a crew that already stands nearer to something than [`BODY_HALF`] takes its
+/// first step out by.
+const BODY_ALONE: i64 = 280_000;
 /// How far beyond half the span the middle may stray from the straight way, µm.
 pub const ROOM: i64 = 2_000_000;
 /// How many poses the search tries before it gives up as unproven. It bounds how long a lift waits for its way, off
@@ -60,8 +63,8 @@ pub(super) type State = (i64, i64, i64);
 /// Where each carrier stands, `(front, back)` on the open ground's plan, µm.
 pub type Ends = (Xz, Xz);
 
-fn square(p: Xz, d: Xz) -> Quad {
-    let u = scale(d, BODY_HALF, len(d));
+fn square(p: Xz, d: Xz, half: i64) -> Quad {
+    let u = scale(d, half, len(d));
     let n = [-u[1], u[0]];
     [
         [p[0] + u[0] + n[0], p[1] + u[1] + n[1]],
@@ -75,6 +78,11 @@ fn square(p: Xz, d: Xz) -> Quad {
 /// twice [`SWEEP_STEP`] of either: a body between two of those is within half that, 50 mm, of one, and the square
 /// checked there is 50 mm wider than the body's 0.28 m.
 fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
+    bodies_clear_by(BODY_HALF, fixed, a, b)
+}
+
+/// [`bodies_clear`] with each body's square `half` a side.
+fn bodies_clear_by(half: i64, fixed: &Fixed, a: Ends, b: Ends) -> bool {
     let moved = |p: Xz, q: Xz| len([q[0] - p[0], q[1] - p[1]]);
     let n = moved(a.0, b.0)
         .max(moved(a.1, b.1))
@@ -87,7 +95,7 @@ fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
     (0..=n).all(|k| {
         let (f, r) = (between(a.0, b.0, k), between(a.1, b.1, k));
         let d = [f[0] - r[0], f[1] - r[1]];
-        fixed.hit(&square(f, d)).is_none() && fixed.hit(&square(r, d)).is_none()
+        fixed.hit(&square(f, d, half)).is_none() && fixed.hit(&square(r, d, half)).is_none()
     })
 }
 
@@ -293,7 +301,13 @@ fn search_counted(
 
     let start: State = (0, 0, 0);
     let first = (front, back);
-    if !fits(first) {
+    // #7794: a crew under way may stand nearer to something than the search keeps it: it was held up there. It takes its
+    // first step as it is, the load and the bodies at their own size, to a pose that fits.
+    let close = !fits(first);
+    let steps_out = |a: Ends, b: Ends| {
+        way(fixed, load, a, b, &[]).is_ok() && bodies_clear_by(BODY_ALONE, fixed, a, b)
+    };
+    if close && (back_to.is_none() || !steps_out(first, first)) {
         return refuse(
             "carry-load-blocked",
             "where it is lifted, the load or a carrier meets fixed geometry".to_owned(),
@@ -337,10 +351,13 @@ fn search_counted(
             }
             let there = ends(n);
             let ok = *fit.entry(n).or_insert_with(|| fits(there));
-            if !ok
-                || way(fixed, &fat, here, there, &[]).is_err()
-                || !bodies_clear(fixed, here, there)
-            {
+            let free = || {
+                if close && s == start {
+                    return steps_out(here, there);
+                }
+                way(fixed, &fat, here, there, &[]).is_ok() && bodies_clear(fixed, here, there)
+            };
+            if !ok || !free() {
                 continue;
             }
             best.insert(n, (ng, Some(s)));
