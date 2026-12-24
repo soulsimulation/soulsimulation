@@ -295,9 +295,8 @@ fn a_step_at_a_thing_asks_where_it_stands_and_not_for_the_whole_of_it() {
         };
         Places(fake, stands_in)
     };
-    let visit = || {
-        bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).expect("binds")
-    };
+    let visit =
+        || bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).expect("binds");
     // A walk to a thing, then a move at it.
     let mut h = host(&[(other(), mm(5, 0, 5))], None);
     let mut r = Runner::new(visit(), node(), Limits::default());
