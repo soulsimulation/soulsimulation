@@ -61,4 +61,4 @@ jobs:
           bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: Measure
         timeout-minutes: 70
-        run: node .local-trial/visit.mjs
+        run: node .local-trial/ground.mjs
