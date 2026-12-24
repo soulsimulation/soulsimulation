@@ -513,24 +513,51 @@ fn a_course_that_says_its_headings_turns_and_changes_its_pace() {
     let way = |yaw: i64, pace: i64| Way { yaw, pace };
     let mut c = Course {
         // 8 m along +z at 2 m/s, a bend of 90 degrees over 3 m of +x and 4 m of +z at 1 m/s, a turn on the spot.
-        stations: vec![st(0, 0), st(0, 8_000_000), st(3_000_000, 12_000_000), st(3_000_000, 12_000_000)],
+        stations: vec![
+            st(0, 0),
+            st(0, 8_000_000),
+            st(3_000_000, 12_000_000),
+            st(3_000_000, 12_000_000),
+        ],
         shape: Shape::Once,
         speed: 2_000_000,
         t0: 1_000_000,
         within: 60_000_000,
         going: Going {
-            ways: vec![way(350_000, 2_000_000), way(350_000, 1_000_000), way(80_000, 1_000_000), way(260_000, 1)],
+            ways: vec![
+                way(350_000, 2_000_000),
+                way(350_000, 1_000_000),
+                way(80_000, 1_000_000),
+                way(260_000, 1),
+            ],
             clock: None,
         },
     };
     let t = c.load().expect("it loads");
-    let at = |s: i64| (t.at(1_000_000 + s).unwrap().0, t.yaw(1_000_000 + s).unwrap().unwrap());
+    let at = |s: i64| {
+        (
+            t.at(1_000_000 + s).unwrap().0,
+            t.yaw(1_000_000 + s).unwrap().unwrap(),
+        )
+    };
     assert_eq!(at(0), (Vec3::ZERO, 350_000));
-    assert_eq!(at(2_000_000), (Vec3::new(0, 0, 4_000_000), 350_000), "2 m/s, not turned");
+    assert_eq!(
+        at(2_000_000),
+        (Vec3::new(0, 0, 4_000_000), 350_000),
+        "2 m/s, not turned"
+    );
     assert_eq!(at(4_000_000).0, Vec3::new(0, 0, 8_000_000));
-    assert_eq!(at(6_500_000), (Vec3::new(1_500_000, 0, 10_000_000), 35_000), "half of 5 m at 1 m/s, through 0");
+    assert_eq!(
+        at(6_500_000),
+        (Vec3::new(1_500_000, 0, 10_000_000), 35_000),
+        "half of 5 m at 1 m/s, through 0"
+    );
     assert_eq!(at(9_000_000), (Vec3::new(3_000_000, 0, 12_000_000), 80_000));
-    assert_eq!(at(10_000_000), (Vec3::new(3_000_000, 0, 12_000_000), 170_000), "a half turn on the spot takes 2 s");
+    assert_eq!(
+        at(10_000_000),
+        (Vec3::new(3_000_000, 0, 12_000_000), 170_000),
+        "a half turn on the spot takes 2 s"
+    );
     assert_eq!(at(11_000_000).1, 260_000);
     assert_eq!(t.stopped(12_000_000).unwrap().map(|s| s.station), Some(3));
     assert_eq!(at(DAY_US).1, 260_000, "it stands as it came");
@@ -540,7 +567,10 @@ fn a_course_that_says_its_headings_turns_and_changes_its_pace() {
     let placed = (Vec3::new(9, 9, 9), Quat::IDENTITY);
     assert_eq!(
         pose_at(&fields, placed, 10_000_000 + 1),
-        (Vec3::new(3_000_000, 0, 12_000_000), Quat::from_yaw_mdeg(at(9_000_001).1).unwrap())
+        (
+            Vec3::new(3_000_000, 0, 12_000_000),
+            Quat::from_yaw_mdeg(at(9_000_001).1).unwrap()
+        )
     );
     assert_eq!(pose_at(&fields, placed, 0), placed, "before it starts");
     // One heading a station, each with a speed.
@@ -549,7 +579,15 @@ fn a_course_that_says_its_headings_turns_and_changes_its_pace() {
     c.going.ways[1].pace = 1;
     c.going.ways.pop();
     assert_eq!(c.load().unwrap_err().name, "track-malformed");
-    assert_eq!([turn(350_000, 80_000), turn(10_000, 350_000), turn(0, 180_000), turn(180_000, 0)], [90_000, -20_000, 180_000, 180_000]);
+    assert_eq!(
+        [
+            turn(350_000, 80_000),
+            turn(10_000, 350_000),
+            turn(0, 180_000),
+            turn(180_000, 0)
+        ],
+        [90_000, -20_000, 180_000, 180_000]
+    );
 }
 
 /// #4932: a course with no headings is stored as it always was, and has none; one with headings is no course to a reader
@@ -567,11 +605,20 @@ fn a_course_without_headings_is_stored_as_before_and_one_with_them_is_refused_by
     let turned = Quat::from_yaw_mdeg(45_000).unwrap();
     assert_eq!(pose_at(&fields, (Vec3::ZERO, turned), 30_000_000).1, turned);
     for shape in [Shape::Loop, Shape::ThereAndBack, Shape::Once] {
-        let mut headed = Course { shape, ..plain.clone() };
+        let mut headed = Course {
+            shape,
+            ..plain.clone()
+        };
         let Value::Map(before) = headed.to_value() else {
             panic!("a map");
         };
-        headed.going.ways = vec![Way { yaw: 0, pace: 1_000_000 }; headed.stations.len()];
+        headed.going.ways = vec![
+            Way {
+                yaw: 0,
+                pace: 1_000_000
+            };
+            headed.stations.len()
+        ];
         let Value::Map(m) = headed.to_value() else {
             panic!("a map");
         };
@@ -605,7 +652,10 @@ fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
     let braked = run.clocked(now, 0, 2 * S).unwrap();
     let t = braked.load().unwrap();
     assert_eq!(t.at(now).unwrap(), (was, v), "no jump as it brakes");
-    assert_eq!(t.at(now + S).unwrap(), (Vec3::new(14_250_000, 0, 0), Vec3::new(1_500_000, 0, 0)));
+    assert_eq!(
+        t.at(now + S).unwrap(),
+        (Vec3::new(14_250_000, 0, 0), Vec3::new(1_500_000, 0, 0))
+    );
     let stands = Vec3::new(15_000_000, 0, 0);
     assert_eq!(t.at(now + 2 * S).unwrap(), (stands, Vec3::ZERO));
     assert_eq!(t.at(now + HOUR).unwrap(), (stands, Vec3::ZERO), "it waits");
@@ -622,8 +672,15 @@ fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
     // It goes on after a minute, and its timetable is all later by what it waited, braking and running up told in.
     let on = braked.clocked(now + 60 * S, FULL_RATE, 2 * S).unwrap();
     let t = on.load().unwrap();
-    assert_eq!(t.at(now + 60 * S).unwrap(), (stands, Vec3::ZERO), "no jump as it goes on");
-    assert_eq!(t.at(now + 62 * S).unwrap(), (Vec3::new(18_000_000, 0, 0), Vec3::new(3_000_000, 0, 0)));
+    assert_eq!(
+        t.at(now + 60 * S).unwrap(),
+        (stands, Vec3::ZERO),
+        "no jump as it goes on"
+    );
+    assert_eq!(
+        t.at(now + 62 * S).unwrap(),
+        (Vec3::new(18_000_000, 0, 0), Vec3::new(3_000_000, 0, 0))
+    );
     // 60 s of the world's, of which 1 s of its own as it braked: 59 s later, and 1 s more as it ran up.
     let (a, b) = (plain.next(now, None, 4), t.next(now + 60 * S, None, 4));
     for (a, b) in a.iter().zip(&b) {
@@ -637,12 +694,19 @@ fn a_course_with_its_own_clock_brakes_waits_and_goes_on_without_a_jump() {
     // Braked as it still runs up: from the speed it has, not from its full one.
     let half = on.clocked(now + 61 * S, 0, 2 * S).unwrap().load().unwrap();
     assert_eq!(half.at(now + 61 * S).unwrap(), t.at(now + 61 * S).unwrap());
-    assert_eq!(half.at(now + 63 * S).unwrap(), (Vec3::new(17_250_000, 0, 0), Vec3::ZERO));
+    assert_eq!(
+        half.at(now + 63 * S).unwrap(),
+        (Vec3::new(17_250_000, 0, 0), Vec3::ZERO)
+    );
     // At once, where it must; held at a stop, it stays.
     let once = run.clocked(now, 0, 0).unwrap().load().unwrap();
     assert_eq!(once.at(now).unwrap(), (was, Vec3::ZERO));
     let held = run.clocked(5 * S, 0, 0).unwrap().load().unwrap();
-    assert!(held.stopped(HOUR).unwrap().is_some_and(|s| s.station == 0 && s.left > HOUR));
+    assert!(
+        held.stopped(HOUR)
+            .unwrap()
+            .is_some_and(|s| s.station == 0 && s.left > HOUR)
+    );
     for c in [&braked, &on] {
         assert_eq!(Course::read(&c.to_value()), Some(c.clone()));
         assert!(matches!(c.to_value(), Value::Map(m) if m[&2] == Value::Uint(4)));
