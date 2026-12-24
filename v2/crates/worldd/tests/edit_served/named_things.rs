@@ -719,3 +719,104 @@ async fn lockers_hold_what_is_put_in_and_open_for_their_keeper() {
         r.holds(1, thing);
     }
 }
+
+/// Trial only: set-downs on, by and in marked things, and takes after them.
+#[tokio::test(flavor = "multi_thread")]
+async fn marked_things_probe() {
+    const DESK: &str = r#"{ "format": "souls-entry/1", "kind": "test:desk", "owner": "thing",
+      "motion": { "how": "fixed" }, "loose": { "ever": true },
+      "geometry": { "bounds_mm": [1400, 750, 700], "solids_mm": [[0, 0, 700, 350, 0, 0, 750]] } }"#;
+    let bowl = JUG.replace("test:jug", "test:bowl");
+    let kinds = [("stand", STAND), ("jug", JUG), ("bowl", bowl.as_str()), ("desk", DESK)];
+    let things = [
+        ("desk", "test:desk", At::Ground(-29, 27)),
+        ("stand", "test:stand", At::Ground(-24, 27)),
+        ("plain", "eden:coffee_mug", At::Ground(-30, 31)),
+        ("mine", "eden:coffee_mug", At::Ground(-29, 31)),
+        ("closed", "eden:coffee_mug", At::Ground(-28, 31)),
+        ("beside", "eden:coffee_mug", At::Ground(-27, 31)),
+        ("here", "eden:coffee_mug", At::Ground(-26, 31)),
+        ("in_plain", "test:jug", At::In("stand", 0)),
+        ("in_mine", "test:jug", At::In("stand", 1)),
+        ("rests", "test:jug", At::Ground(-25, 31)),
+    ];
+    let mut r = room_of("marked-things", &kinds, &things).await;
+    let souls = [r.w.souls[0].to_value(), r.w.souls[1].to_value()];
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    for t in ["desk", "stand"] {
+        r.set(t, F_OWNER, souls[1].clone()).await;
+        r.set(t, F_ACCESS, Value::Uint(2)).await;
+    }
+    for t in ["mine", "closed", "in_mine"] {
+        r.set(t, F_OWNER, souls[0].clone()).await;
+    }
+    r.set("closed", F_ACCESS, Value::Uint(2)).await;
+    let stood = |r: &Room, thing: &str| {
+        let copy = served_copy(&r.w).0;
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(r.made[thing]).unwrap()).unwrap();
+        (node.place().map(|p| p.position.y), node.parent())
+    };
+    let put = |r: &mut Room, who: usize, thing: &str, word: &str, by: Option<&str>| {
+        let place = Value::Text(Name::new(&format!("place:{word}")).unwrap());
+        let mut to = BTreeMap::from([(1, place)]);
+        to.extend(by.map(|b| (2, r.made[b].to_value())));
+        let got = r.hands[who].act("hands:set-down", r.made[thing], to);
+        println!(
+            "PROBE Soul {who} sets {thing} {word} {by:?}: {} {} {} -> {:?}",
+            got.kind, got.reason, got.detail, stood(r, thing)
+        );
+    };
+    let take = |r: &mut Room, who: usize, verb: &str, thing: &str| {
+        let got = r.act(who, verb, thing, &[]);
+        println!("PROBE Soul {who} takes {thing}: {} {} {}", got.kind, got.reason, got.detail);
+        if got.kind == 1 {
+            put(r, who, thing, "here", None);
+        }
+    };
+    println!("PROBE desk {:?} stand {:?}", r.made["desk"], r.made["stand"]);
+    for (thing, word, by) in [
+        ("plain", "on", Some("desk")),
+        ("mine", "on", Some("desk")),
+        ("closed", "on", Some("desk")),
+        ("beside", "next_to", Some("mine")),
+    ] {
+        r.walk(0, -29, 30);
+        let got = r.act(0, "eden:take", thing, &[]);
+        println!("PROBE Soul 0 picks up {thing}: {} {}", got.kind, got.reason);
+        r.walk(0, -29, 28);
+        put(&mut r, 0, thing, word, by);
+        if stood(&r, thing).1 == Some(body_of(&r.w, r.w.souls[0])) {
+            put(&mut r, 0, thing, "here", None);
+        }
+    }
+    for thing in ["plain", "mine", "beside"] {
+        take(&mut r, 0, "eden:take", thing);
+    }
+    r.walk(1, -28, 28);
+    for thing in ["closed", "plain"] {
+        take(&mut r, 1, "eden:take", thing);
+    }
+    take(&mut r, 0, "eden:take", "closed");
+    r.walk(0, -24, 28);
+    take(&mut r, 0, "test:take", "in_plain");
+    take(&mut r, 0, "test:take", "in_mine");
+    r.walk(0, -25, 30);
+    let got = r.act(0, "test:take", "rests", &[]);
+    println!("PROBE Soul 0 picks up rests: {} {}", got.kind, got.reason);
+    let got = r.act(0, "test:rest", "stand", &[]);
+    println!("PROBE Soul 0 rests a jug in the stand by its form: {} {} {}", got.kind, got.reason, got.detail);
+    put(&mut r, 0, "rests", "here", None);
+    // The ground itself somebody's alone.
+    let ground = r.w.ground;
+    r.made.insert("ground", ground);
+    r.set("ground", F_OWNER, souls[1].clone()).await;
+    r.set("ground", F_ACCESS, Value::Uint(2)).await;
+    r.set("here", F_ACCESS, Value::Uint(1)).await;
+    r.walk(0, -26, 30);
+    let got = r.act(0, "eden:take", "here", &[]);
+    println!("PROBE ground: Soul 0 picks up here: {} {}", got.kind, got.reason);
+    r.set("here", F_ACCESS, Value::Uint(0)).await;
+    put(&mut r, 0, "here", "here", None);
+    take(&mut r, 0, "eden:take", "here");
+}
