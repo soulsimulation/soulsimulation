@@ -330,10 +330,13 @@ fn judged_solid(tree: &Tree, thing: Id) -> bool {
 /// How far in from a stated top's sides it is asked whether a box covers the whole of it ([`covers`]), µm.
 const TOP_SIDE: i64 = 30_000;
 
-/// Whether box `s` covers the whole of the top about `x` (the root's frame), `half` wide and deep, but for
-/// [`TOP_SIDE`]: such a box is the thing's outer box, as high as the highest thing on it, and nothing that stands on
-/// that top.
-fn covers(s: &solid::Solid, x: &Xform, half: [i64; 2]) -> bool {
+/// Whether box `s` covers the whole of the top about `x` (the root's frame) at height `y`, `half` wide and deep, but for
+/// [`TOP_SIDE`], and starts no higher than it: such a box is the thing's outer box, as high as the highest thing on it,
+/// and nothing that stands on that top or hangs over it.
+fn covers(s: &solid::Solid, (x, y): (&Xform, i64), half: [i64; 2]) -> bool {
+    if s.y0 > y {
+        return false;
+    }
     let [u, v] = half.map(|h| (h - TOP_SIDE).max(0));
     [(-u, -v), (u, -v), (u, v), (-u, v)]
         .into_iter()
@@ -362,8 +365,9 @@ fn tops_for(
     };
     let under_a_box = |(x, half, y): &Top| {
         let Ok(x) = then(at, x) else { return false };
-        let y = x.pos.y.saturating_add(*y).saturating_add(safety::TOUCH);
-        own.iter().any(|(s, _)| s.y1 > y && covers(s, &x, *half))
+        let y = x.pos.y.saturating_add(*y);
+        own.iter()
+            .any(|(s, _)| s.y1 > y.saturating_add(safety::TOUCH) && covers(s, (&x, y), *half))
     };
     if stated.is_empty() || (judged_solid(tree, thing) && stated.iter().any(under_a_box)) {
         return (box_tops(tree, h), false);
@@ -2029,15 +2033,18 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
     let spots = rings(SURFACE_PITCH, 40)?;
     for (bx, half, top, support) in tops {
         let x = if selected { bx } else { then(&ax, &bx)? };
-        // A top too far out to count takes nothing.
-        let counted = |y: &i64| y.unsigned_abs() <= COUNTED;
+        // A top too far out to count, along any axis, takes nothing.
+        let counted = |v: &i64| v.unsigned_abs() <= COUNTED;
         let Some(y) = x.pos.y.checked_add(top).filter(counted) else {
             continue;
         };
+        if !counted(&x.pos.x) || !counted(&x.pos.z) {
+            continue;
+        }
         // On a stated top, the thing's outer box is not one of those that stand on it (#10175).
         let own_boxes: Vec<(solid::Solid, [i64; 4])> = own_boxes
             .iter()
-            .filter(|(s, _)| !(stated && covers(s, &x, half)))
+            .filter(|(s, _)| !(stated && covers(s, (&x, y), half)))
             .cloned()
             .collect();
         // Square to the top: the quarter turn nearest the facing asked.
