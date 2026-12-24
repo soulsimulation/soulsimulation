@@ -12,18 +12,18 @@ const hall = ({ frame, share, pane, glow = colour(0) }: { frame: THREE.Color; sh
   .map((c) => lit(share * frame[c], share, (1 - share) * ((pane[c] + glow[c]) * now.sky[c] + glow[c] * (now.sun ?? 0)), now.ground?.[c] ?? 0, now.lamps?.[c] ?? 0, sees)) as [number, number, number]);
 void test('the plan says where the hall is, how high it is there, and a place to stand in it', () => {
   const inside = (x: number, y: number, z: number) => (Math.hypot(x, z) < 20 && y > 0 && y < 12 - Math.hypot(x, z) / 4 ? 1 : 0);
-  const plan = hallPlan({ at: inside, outside: () => false, box: [-32, -2, -32, 32, 14, 32], grid: { nx: 32, ny: 8, nz: 32, dx: 2, dy: 2, dz: 2 } })!;
+  const plan = hallPlan({ at: inside, fits: () => false, outside: () => false, box: [-32, -2, -32, 32, 14, 32], grid: { nx: 32, ny: 8, nz: 32, dx: 2, dy: 2, dz: 2 } })!;
   const at = (x: number, z: number) => plan.data.slice((Math.floor((z + 32) / 2) * 32 + Math.floor((x + 32) / 2)) * 2).slice(0, 2);
   assert.deepEqual([...at(1, 1)], [1, 14]); assert.equal(at(15, 1)[1], 10); assert.deepEqual([...at(25, 1)], [0, 0]);
   assert.equal(inside(...(plan.middle.toArray() as [number, number, number])), 1); assert.ok(Math.abs(plan.floor - Math.PI * 400) < 60, String(plan.floor));
-  assert.equal(hallPlan({ at: () => 0, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } }), null);
+  assert.equal(hallPlan({ at: () => 0, fits: () => false, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } }), null);
 });
 
 void test('under a wall that leans out is the open, at its foot inside the hall, and at a door one fades into the other', () => {
   // a hall 40 m wide and 14 high; its wall stands at 20 m, 2 m thick, and leans out over 6 m that the mask takes for inside; a door 6 m wide at +x
   const far = (x: number, z: number) => Math.hypot(x, z), door = (x: number, z: number) => x > 0 && Math.abs(z) < 3, wall = (x: number, y: number, z: number) => far(x, z) >= 20 && far(x, z) < 22 && !(door(x, z) && y < 5);
   const at = (x: number, y: number, z: number) => (!wall(x, y, z) && (far(x, z) < 20 ? y < 14 : far(x, z) < 28 && y < 5) ? 1 : 0), outside = (x: number, y: number, z: number) => !at(x, y, z) && !wall(x, y, z);
-  const plan = hallPlan({ at, outside, box: [-40, 0, -40, 40, 16, 40], grid: { nx: 80, ny: 8, nz: 80, dx: 1, dy: 2, dz: 1 } })!, share = (x: number, z: number) => plan.data[(Math.floor(z + 40) * 80 + Math.floor(x + 40)) * 2];
+  const plan = hallPlan({ at, fits: (x, y, z) => !!at(x, y, z) && far(x, z) < 15, outside, box: [-40, 0, -40, 40, 16, 40], grid: { nx: 80, ny: 8, nz: 80, dx: 1, dy: 2, dz: 1 } })!, share = (x: number, z: number) => plan.data[(Math.floor(z + 40) * 80 + Math.floor(x + 40)) * 2];
   for (const [x, z] of [[-1, 0], [0, 1], [0, -1]]) { assert.ok(share(18.9 * x, 18.9 * z) > 0.95, 'a metre inside'); assert.ok(share(23.1 * x, 23.1 * z) < 0.05, 'a metre outside'); }
   assert.ok(share(5.5, 0.5) > 0.9 && share(35.5, 0.5) < 0.1 && Math.abs(share(21.5, 0.5) - 0.5) < 0.3, 'through the door');
   let most = 0; for (let z = -39.5; z < 39; z++) for (let x = -39.5; x < 39; x++) for (const [a, b] of [[1, 0], [0, 1]]) if (!wall(x, 1, z) && !wall(x + a, 1, z + b)) most = Math.max(most, Math.abs(share(x, z) - share(x + a, z + b)));
