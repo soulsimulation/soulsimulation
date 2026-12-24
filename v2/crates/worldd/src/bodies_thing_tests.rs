@@ -698,7 +698,10 @@ fn i9242_a_walk_that_ends_beside_a_thing_ends_beside_it_where_it_has_been_moved_
     assert_eq!(ended, (id, Ok(())));
     let stood = b.runner.controller.body(walker).unwrap().pose.position;
     let off = level(stood, beside(NOW));
-    assert!(off <= 400_000, "{off} µm from where it was to end: {stood:?}");
+    assert!(
+        off <= 400_000,
+        "{off} µm from where it was to end: {stood:?}"
+    );
 }
 
 /// #8812: the owner of a closed container that its owner sees into walks to a thing in it and is told how far it is;

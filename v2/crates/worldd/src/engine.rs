@@ -3350,7 +3350,10 @@ impl<'a> Look<'a> {
         // More than this from each of them, as squares: asked of many points and many bodies.
         let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1000 + 1);
         let apart = |t: &[i64; 2], p: Vec3| {
-            let (dx, dz) = (i128::from(t[0]) - i128::from(p.x), i128::from(t[1]) - i128::from(p.z));
+            let (dx, dz) = (
+                i128::from(t[0]) - i128::from(p.x),
+                i128::from(t[1]) - i128::from(p.z),
+            );
             dx * dx + dz * dz >= room * room
         };
         let way = self.way;

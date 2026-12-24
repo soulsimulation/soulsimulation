@@ -1120,6 +1120,20 @@ pub(super) fn loose_ways(
     found.then_some(())
 }
 
+/// A part's outline as it lies, `lay`, as the stretch along its middle and how far from that a body stands clear of the
+/// part and of who carries it: [`STEP_CLEAR_WORK`] off its long sides (#9242).
+fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
+    let middle = |a: [i64; 2], b: [i64; 2]| Vec3::new((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2);
+    let at = |p: [i64; 2]| Vec3::new(p[0], 0, p[1]);
+    let [p, q, r, s] = *lay;
+    let (pq, qr) = (apart(at(p), at(q)), apart(at(q), at(r)));
+    let (ends, wide) = match pq <= qr {
+        true => ([middle(p, q), middle(r, s)], pq),
+        false => ([middle(q, r), middle(s, p)], qr),
+    };
+    (ends, wide / 2 + STEP_CLEAR_WORK)
+}
+
 /// How far `p` is from the stretch `a` to `b`, on the ground plane, µm.
 pub(super) fn off_way(p: Vec3, way: [Vec3; 2]) -> i64 {
     let [x, z] = beside_line(p, way);
@@ -1151,7 +1165,7 @@ pub struct PutUp<'a> {
     takes: &'a BTreeMap<u64, BTreeSet<String>>,
     /// Who takes part in a build on it, or in any carry.
     workers: BTreeSet<Id>,
-    /// Its places and the loose parts they take, and the places of the other assemblies beside it.
+    /// What is kept clear of it ([`Engine::work_ways`]), and of the other assemblies beside it.
     ways: Vec<Way>,
     near: Vec<Way>,
 }
@@ -1528,6 +1542,16 @@ impl Engine {
         loose_ways((&self.rules, &self.loads), tree, plan, ground, first, ways)
     }
 
+    /// What whoever only comes to see `site` stands clear of (#9242): its places and their loose parts
+    /// ([`WorkSite::ways`]), and the ground on which a part is laid down to be raised at a place still open, where it then
+    /// turns up through the air.
+    fn work_ways(&self, tree: &Tree, site: &WorkSite) -> Option<Vec<Way>> {
+        let mut ways = site.ways((&self.rules, &self.loads), tree)?;
+        let lays = self.lays(tree, site.floor, (site.id, None));
+        ways.extend(lays.iter().map(clear_of_lay));
+        Some(ways)
+    }
+
     /// `thing` as whoever comes to see it is kept clear of it, while it is an assembly with an open place (#9242): read
     /// once for all who are sent to it in a step ([`Engine::beside_work`]). None for any other thing, and once every place
     /// is filled.
@@ -1547,7 +1571,7 @@ impl Engine {
         Some(PutUp {
             takes: &self.rules.kinds.get(node(thing)?.kind().as_str())?.slots,
             workers: workers.map(|m| m.body).collect(),
-            ways: site.ways((&self.rules, &self.loads), tree)?,
+            ways: self.work_ways(tree, &site)?,
             near: self.near_by(tree, town, &site),
             site,
         })
@@ -1581,8 +1605,8 @@ impl Engine {
         Some((up.site.floor, to))
     }
 
-    /// The places of the other assemblies being put up on the floor of `site`, near enough for one who stands beside it to
-    /// stand in them (#9242).
+    /// The places of the other assemblies being put up on the floor of `site`, and where their parts are laid down to be
+    /// raised, near enough for one who stands beside it to stand in them (#9242).
     fn near_by(&self, tree: &Tree, town: &sim::walk::town::Town, site: &WorkSite) -> Vec<Way> {
         let Some(asm) = self.asm.as_ref() else {
             return Vec::new();
@@ -1602,8 +1626,11 @@ impl Engine {
             })
             .filter_map(|n| self.unfinished(tree, town, n.id()))
             .filter(|other| other.floor == site.floor)
-            .flat_map(|other| other.places)
-            .map(|p| ([p, p], STEP_CLEAR_WORK))
+            .flat_map(|other| {
+                let lays = self.lays(tree, other.floor, (other.id, None));
+                let places = other.places.into_iter().map(|p| ([p, p], STEP_CLEAR_WORK));
+                places.chain(lays.iter().map(clear_of_lay).collect::<Vec<_>>())
+            })
             .collect()
     }
 
@@ -1624,7 +1651,7 @@ impl Engine {
     ) -> Option<(Id, Id, Vec3)> {
         let thing = tree.node(tree.handle(activity)?)?.parent()?;
         let site = self.unfinished(tree, town, thing)?;
-        let ways = site.ways((&self.rules, &self.loads), tree)?;
+        let ways = self.work_ways(tree, &site)?;
         let own = class_radius(c, body) * 1000 + STEP_CLEAR_MORE;
         let (on, [x, z]) = sim::index::place_of(c.body(body)?);
         let here = Vec3::new(x, 0, z);
@@ -1940,8 +1967,9 @@ impl Engine {
                         let key = (activity, m.body);
                         assigned.insert(m.body);
                         if walking.contains(&key)
-                            || c.body(m.body)
-                                .is_some_and(|b| apart(b.pose.position, point) > crate::bodies::ON_PLACE)
+                            || c.body(m.body).is_some_and(|b| {
+                                apart(b.pose.position, point) > crate::bodies::ON_PLACE
+                            })
                         {
                             todo.push((activity, m.body, m.soul, node, point, facing));
                             joins.insert(key, m.intent);
@@ -4642,6 +4670,20 @@ fn stations(
 mod station_tests {
     use super::*;
     use replica::rules::json::parse;
+
+    /// #9242: a part 3.6 m by 1.2 m on the ground is kept clear of along its middle, by a hold's reach and half a metre off
+    /// its long sides, whichever corner its outline starts from.
+    #[test]
+    fn i9242_a_lying_part_is_kept_clear_of_off_its_long_sides() {
+        let lay = [[-600, 0], [600, 0], [600, -3_600], [-600, -3_600]].map(|p| p.map(|v| v * 1000));
+        let turned = [lay[1], lay[2], lay[3], lay[0]];
+        for q in [lay, turned] {
+            let (mut way, by) = clear_of_lay(&q);
+            way.sort_by_key(|p| p.z);
+            assert_eq!(way, [-3_600_000, 0].map(|z| Vec3::new(0, 0, z)));
+            assert_eq!(by, 600_000 + STEP_CLEAR_WORK);
+        }
+    }
 
     /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
     /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.

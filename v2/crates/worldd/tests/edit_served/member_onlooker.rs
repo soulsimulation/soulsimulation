@@ -1,5 +1,5 @@
 //! #9242: whoever comes to see an assembly that is being put up, and is no member of its build, is sent to stand beside
-//! it: outside its places and the room its crews need, on the side they come from. Its members walk to it as before.
+//! it: outside its places, the ground its parts are raised from and the room its crews need, on the side they come from. Its members walk to it as before.
 //! Whoever a full build has no place for is told where to stand clear of it.
 use super::member_join::staged;
 use super::member_unloaded::flat;
@@ -11,6 +11,7 @@ fn i9242_who_comes_to_see_a_rack_bay_stands_clear_of_it() {
         "9242-bay",
         "construction/deck_single",
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        (3_658, 609),
     );
 }
 
@@ -20,6 +21,7 @@ fn i9242_who_comes_to_see_a_timber_shade_stands_clear_of_it() {
         "9242-shade",
         "carpentry/shade_site",
         "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        (1_900, 900),
     );
 }
 
@@ -68,7 +70,9 @@ fn i9242_who_comes_to_see_one_site_does_not_stand_in_the_next() {
 /// reach and half a metre.
 const CLEAR: i64 = 1_200_000;
 
-fn seen_from_beside_it(tag: &str, file: &str, hash: &str) {
+/// `raised` is the height and half the width, mm, of the part that stands at the plan's outermost place toward -z. It is
+/// laid down outward from there before it goes up.
+fn seen_from_beside_it(tag: &str, file: &str, hash: &str, raised: (i64, i64)) {
     let (w, _server, site, socket) = staged(tag, file, hash, 8);
     let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
     let from_work = |p: Vec3| {
@@ -113,11 +117,23 @@ fn seen_from_beside_it(tag: &str, file: &str, hash: &str) {
     walk(&mut hands[7], beside(-12_000, 1_000));
     walk(&mut hands[6], beside(-12_000, 3_000));
     walk(&mut hands[5], beside(-2_000, 12_000));
-    let [a, b, c] = [7, 6, 5].map(|k| see(&mut hands[k]));
-    for p in [a, b, c] {
+    walk(&mut hands[4], beside(0, -12_000));
+    let [a, b, c, d] = [7, 6, 5, 4].map(|k| see(&mut hands[k]));
+    for p in [a, b, c, d] {
         assert!(from_work(p) >= CLEAR, "{p:?}: {}", from_work(p));
+        // A frame was laid down again and again for one who stood where it turns through on its way up.
+        let foot = {
+            let (copy, _) = served_copy(&w);
+            let t = copy.tree();
+            let (site, ground) = (t.handle(site).unwrap(), t.handle(w.ground).unwrap());
+            let places = sim::ground::scene::slot_points(t, site, ground).unwrap();
+            places.iter().map(|(_, q)| q.z).min().unwrap()
+        };
+        let along = p.z.clamp(foot - raised.0 * 1000, foot);
+        let off = flat(p, v3(x, 0, along));
+        assert!(off >= CLEAR + raised.1 * 1000, "{p:?}: {off} from a raise");
     }
-    assert!(a.x < x && b.x < x && c.z > z, "{a:?} {b:?} {c:?}");
+    assert!(a.x < x && b.x < x && c.z > z && d.z < z, "{a:?} {b:?} {c:?} {d:?}");
     assert!(flat(a, b) >= 500_000, "{a:?} and {b:?}");
 
     // 2: a member of the build walks to the plan as before, to where the work is.

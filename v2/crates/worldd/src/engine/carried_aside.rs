@@ -354,8 +354,14 @@ impl Engine {
         read().unwrap_or_default()
     }
 
-    /// Where the parts that are raised at the other open places of `plan` are laid down for it now: their outlines.
-    fn lays(&self, tree: &Tree, ground: Id, (plan, own): (Id, u64)) -> Vec<Quad> {
+    /// Where the parts that are raised at the open places of `plan`, `but` for one of them, are laid down for it now: their
+    /// outlines.
+    pub(in crate::engine) fn lays(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        (plan, but): (Id, Option<u64>),
+    ) -> Vec<Quad> {
         let of = || {
             let ph = tree.handle(plan)?;
             let node = tree.node(ph)?;
@@ -365,7 +371,7 @@ impl Engine {
                 .collect();
             let open = slots
                 .iter()
-                .filter(|(k, _)| **k != own && !filled.contains(k));
+                .filter(|(k, _)| Some(**k) != but && !filled.contains(k));
             let lays = open.flat_map(|(k, kinds)| kinds.iter().map(move |kind| (*k, kind)));
             let lay = |(k, kind): (u64, &String)| {
                 let (spec, load) = (*self.raise_specs.get(kind)?, self.loads.get(kind)?);
@@ -430,7 +436,7 @@ impl Engine {
             // The part itself, put first, is on its way with them.
             work.remove(0);
         }
-        let lays = goal_of(tree, crew).map(|g| self.lays(tree, k.ground, g));
+        let lays = goal_of(tree, crew).map(|(p, own)| self.lays(tree, k.ground, (p, Some(own))));
         let lays = lays.unwrap_or_default();
         // 0 where the part shuts nobody's way to go on with the assembly, 1 where it only lies near one, 2 where it lies
         // on the spot of a part to come.

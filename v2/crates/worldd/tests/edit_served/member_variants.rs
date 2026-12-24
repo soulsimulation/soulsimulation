@@ -79,7 +79,8 @@ struct Variant {
     walks_in: Option<(&'static str, [(i64, i64); 2])>,
     /// The one who proposes and a Soul that never joins walk to the plan before the four join, and stay (#9242).
     onlookers: bool,
-    /// The same two walk to these points (mm from the plan), inside it, before the four join, and stay there (#9242).
+    /// The same two walk to these points (mm from the plan), inside it, before the four join, stay there for two minutes
+    /// and go (#9242).
     within: Option<[(i64, i64); 2]>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
@@ -427,18 +428,19 @@ fn variant_shade_two_come_to_see_and_stay() {
     run("onlookers, the shade", "vsh3", v);
 }
 
-/// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay: they walked to a
-/// point, so nobody sent them beside it. The build goes on to its end about them, and never moves them.
+/// #9242: two who are in no crew stand inside the plan, at its middle, before the work begins, and stay for two minutes:
+/// they walked to a point, so nobody sent them beside it. The build never moves them, keeps nobody's hands full for them
+/// for good, and goes on to its end once they have gone.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
-fn variant_12_two_stand_inside_the_plan_and_stay() {
+fn variant_12_two_stand_inside_the_plan_for_two_minutes() {
     let within = Some([(0, 0), (700, 0)]);
     run("two inside", "v12in", Variant { within, ..PLAIN });
 }
 
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
-fn variant_shade_two_stand_inside_it_and_stay() {
+fn variant_shade_two_stand_inside_it_for_two_minutes() {
     let v = Variant {
         plan: SHADE,
         within: Some([(0, 0), (700, 0)]),
@@ -900,7 +902,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         off
     };
     let beside = v.onlookers.then(|| [4, 5].map(|k| see(&mut hands[k]))[1]);
-    let stayers = v.within.map(|at| {
+    let mut stayers = v.within.map(|at| {
         for (k, (dx, dz)) in [4, 5].into_iter().zip(at) {
             let to = v3((x + dx) * 1000, 0, (z + dz) * 1000);
             go(&mut hands[k], to, "one who stands inside");
@@ -1447,6 +1449,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         if stands_by && said_since.is_some_and(|t| now - t >= 15_000_000 / TICK_US) {
             stands_by = false;
             eprintln!("{name}: told {reason:?}, the bystander moves off");
+            hands[5].walk_to(w.ground, point(-10_000, -2_000));
+        }
+        if let Some(at) = stayers.filter(|_| now - row.from >= 120_000_000 / TICK_US) {
+            stayers = None;
+            if at != [4, 5].map(|k| feet[k]) {
+                row.faults.push("one who stands inside was moved".into());
+            }
+            eprintln!(
+                "{name}: tick {} the two inside go, {} places filled, the build says {reason:?}",
+                now - row.from,
+                placed.len()
+            );
+            hands[4].walk_to(w.ground, point(-10_000, -4_000));
             hands[5].walk_to(w.ground, point(-10_000, -2_000));
         }
         pass(&w, Duration::from_millis(250));
