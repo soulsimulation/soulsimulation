@@ -66,11 +66,7 @@ fn second_bay(facts: &str) -> String {
         .unwrap()
         .clone();
     set(&mut bay, "id", json::Value::s(BESIDE));
-    set(
-        &mut bay,
-        "pose",
-        json::parse("[69000,0,-24000,0]").unwrap(),
-    );
+    set(&mut bay, "pose", json::parse("[69000,0,-24000,0]").unwrap());
     things.push(bay);
     facts.to_json()
 }
@@ -119,11 +115,7 @@ fn setup_hold(
             "yard-frame-1",
         )
     };
-    let facts = if bays == 2 {
-        second_bay(&facts)
-    } else {
-        facts
-    };
+    let facts = if bays == 2 { second_bay(&facts) } else { facts };
     // Keep the outward sweep clear of loose parts. The third member supplies
     // the obstruction and walks away under their own command.
     let facts = if only_bents {
