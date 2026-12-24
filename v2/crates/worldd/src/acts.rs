@@ -5481,9 +5481,7 @@ pub(crate) fn thing_to_use(
 ) -> Result<Option<Id>, ()> {
     let soul = soul_of(tree, body);
     let moves = sim::forms::touch::moves(f, key);
-    let theirs = |id: Id| {
-        moves && replica::who_may::kept_from(tree, id, (soul, body)).is_some()
-    };
+    let theirs = |id: Id| moves && replica::who_may::kept_from(tree, id, (soul, body)).is_some();
     let pick = |left_out: &dyn Fn(Id) -> bool| {
         select_thing_at(tree, kinds, near, select, node, body, at, now, left_out)
     };
