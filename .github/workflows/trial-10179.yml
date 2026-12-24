@@ -1,0 +1,49 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10179-sees-lying-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          node tools/arch/check.mjs 2>&1 | tail -2; k=${PIPESTATUS[0]}
+          cargo check --workspace --all-targets 2>&1 | grep -v 'Checking\|Compiling' | grep -A12 '^error' | head -80; h=${PIPESTATUS[0]}; test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          cargo test --release -p worldd --test roam -- i10179_they_go_round_who_lies_in_a_place --nocapture --exact 2>&1 | grep -v Compiling | tail -40; l=${PIPESTATUS[0]}
+          cp crates/worldd/src/roam.rs /tmp/roam.rs; git show a1e12c7fcbf8632656a41a6f4936c6eee3b762ca:v2/crates/worldd/src/roam.rs > crates/worldd/src/roam.rs
+          cargo test --release -p worldd --test roam -- i10179_they_go_round_who_lies_in_a_place --nocapture --exact 2>&1 | grep -v Compiling | tail -30; r=${PIPESTATUS[0]}
+          cp /tmp/roam.rs crates/worldd/src/roam.rs
+          cargo test --release -p worldd --no-fail-fast --test roam -- --nocapture 2>&1 | grep -v 'Compiling' | tail -150; w=${PIPESTATUS[0]}
+          cargo test --release -p sim --lib 2>&1 | grep -v 'Compiling\| ok$' | tail -40; m=${PIPESTATUS[0]}
+          cargo clippy -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -80; c=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f arch=$k lying=$l without=$r (must not be 0) worldd=$w sim=$m clippy=$c"
+          test "$f$k$l$w$m$c" = 000000 -a "$r" != 0
