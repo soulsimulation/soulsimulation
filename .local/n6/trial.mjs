@@ -1,7 +1,7 @@
 // trial.mjs <name> [--stay]: a mars-two world that people have lived in, then extended while Souls act; all counted.
 import { join } from 'node:path'; import { readFileSync, writeFileSync, appendFileSync, existsSync, rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { startWorld, stopWorld, creatorOf, health, short, env, seat, PKG, sleep, client } from './lib.mjs';
+import { stopCreators, startWorld, stopWorld, creatorOf, health, short, env, seat, PKG, sleep, client } from './lib.mjs';
 import { tilesOf, groundOf } from '../../tools/worlds/extend/extension.mjs';
 import { pinnedBy, send, exported, planOf, libraryKinds, unchanged, back, undo } from '../../tools/worlds/extend/extend.mjs';
 const [name, ...flags] = process.argv.slice(2), dir = join(import.meta.dirname, 'w', name), t0 = Date.now(), say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1), ...a);
@@ -65,4 +65,4 @@ try {
   }
   if (flags.includes('--stay')) { writeFileSync(join(dir, 'world.txt'), JSON.stringify({ base: world.base, page: world.page })); say('STAYS until', join(dir, 'end')); while (!existsSync(join(dir, 'end'))) await sleep(500); rmSync(join(dir, 'end')); }
 } catch (e) { say('ENDS', String(e.stack ?? e).slice(0, 1500)); process.exitCode = 1; }
-finally { polling = false; await poll; for (const s of seats) await s.stop().catch(() => {}); if (world) await stopWorld(world); say('stopped'); process.exit(process.exitCode ?? 0); }
+finally { polling = false; await poll; for (const s of seats) await s.stop().catch(() => {}); await stopCreators(); if (world) await stopWorld(world); say('stopped'); process.exit(process.exitCode ?? 0); }

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf } from './extension.mjs';
+import { arrived, atItsMiddle, bound, editsOf, F, OUTSIDE, changesOf, compile, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, originFor, outside, plain, textOf, tilesOf, underWay } from './extension.mjs';
+import { pathSig } from '../../../packages/generators/src/terrain-query.ts';
 import { back, planOf, send, unchanged, undo } from './extend.mjs';
 
 const N = 4, SIDE = 64_000, UP = [1073741824, 0, 0, 0];
@@ -137,6 +138,7 @@ test('sent: what was there is the same in every field, the new things stand as p
   const floors = c.log.map((r) => r.ops.filter((o) => o.kind === 'eden:floor').length); assert.deepEqual(floors.filter(Boolean), [1, 1], 'one house\'s floors an edit');
   assert.ok(c.log.every((r) => r.ops.every((o) => ![o.in, o.support?.node].some((x) => String(x).startsWith('@')))), 'no name of the plan reaches the world');
   assert.equal((await send(ext(), { call: c.call, importOf, library })).code, 'extend.there');
+  c.world.nodes.find((n) => n.parent === null).fields[75] = 2; assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ, [], 'the weather goes on');
   c.world.nodes[2].fields[4] = hex('x'); assert.deepEqual(unchanged(before, c.world, changesOf(ext(), before).changes).differ.map((d) => d.what), ['field 4']);
 });
 test('a door goes in the edit of the room or the fence it is written on, and one house\'s floors an edit', () => {
@@ -156,9 +158,42 @@ test('somebody\'s thing where a road or a house would go is listed, and nothing 
   assert.deepEqual([no.code, no.in_the_way.map((w) => w.kind), c.log.length], ['extend.in-the-way', ['eden:chair'], 0]);
   assert.equal((await send(ext(), { call: c.call, importOf, library, anyway: true })).ok, true);
 });
+test('a road or a pier of the extension\'s own kind has no box of its kind\'s bounds at the world\'s middle, and one that got it is told', async () => {
+  const c = client(small()); await send(ext(), { call: c.call, importOf, library });
+  const [r, h] = ['road', 'hut'].map((k) => c.world.nodes.find((n) => n.kind === `bigtown:${k}@1`)); assert.deepEqual(r.fields[F.SOLIDS], []); assert.deepEqual(h.fields[F.SOLIDS], hut.fields[F.SOLIDS], 'what is solid stays so');
+  assert.deepEqual([r, h].map((n) => n.fields[F.BORROWS]), ['eden:road', 'eden:hut'], 'a bus finds its road by the entry it borrows');
+  r.fields[F.SOLIDS] = [[0, 0, 10000, 2000, 0, 0, 2000]]; const names = new Map([['eden:road', 'bigtown:road'], ['eden:hut', 'bigtown:hut']]);
+  assert.match(arrived(ext(), c.world, { lift: () => 0, names }).differ.map((d) => d.what).join(), /field 12/);
+});
+test('what goes on a course in the larger world is told: whether it goes here, and why not', () => {
+  const w = large(), bus = w.nodes.find((n) => n.kind === 'eden:hut@1'); bus.fields[F.COURSE] = { map: [[1, []]] }; const x = compile({ name: 'big-town', from: small(), to: w, about: [] });
+  assert.equal(x.goes.length, 1); assert.equal(x.nodes.some((n) => n.fields[F.COURSE]), false);
+  const now = small(), node = { id: 'a-9', kind: 'bigtown:hut@1', fields: { [F.ORIGIN]: hex(x.goes[0]), [F.CALLS]: { map: [[5, hex('line-no-way')], [6, hex('no way it goes along')]] } } }; now.nodes.push(node);
+  assert.deepEqual(underWay(x, now), { to_go: 1, go: 0, stand: [{ id: 'a-9', kind: 'bigtown:hut', why: 'no way it goes along' }] });
+  node.fields[F.COURSE] = {}; assert.deepEqual(underWay(x, now), { to_go: 1, go: 1, stand: [] });
+});
+test('a road over 1 km out stands at its own middle, and every point of it lies where it lay', () => {
+  const pose = (frame) => ({ frame, at: [0, 0, 0], orientation: [1073741824, 0, 0, 0], support: { which: 1, node: frame, height: 0 } });
+  const road = (z) => [{ id: `r${z}`, kind: 'eden:road', parent: 'ground', pose: pose('ground'), fields: { [F.LINE]: [[-1500000, z], [100000, z]], [F.PARAMS]: { hex: Buffer.from(JSON.stringify({ width: 6, grade: { sig: pathSig([[-1500, z / 1000], [100, z / 1000]]), h: [0, 1] } })).toString('hex') } } },
+    { id: `f${z}`, kind: 'eden:floor', parent: `r${z}`, pose: pose(`r${z}`), fields: { [F.SURFACES]: [[40, [[-1500000, z - 3000], [100000, z - 3000], [100000, z + 3000], [-1500000, z + 3000]]]] } }];
+  const [r, f] = atItsMiddle(road(0)); assert.deepEqual(r.pose.at, [-700000000, 0, 0]); assert.deepEqual(r.fields[F.LINE], [[-800000, 0], [800000, 0]]);
+  assert.deepEqual(f.pose.at, [0, 0, 0]); assert.deepEqual(f.fields[F.SURFACES], [[40, [[-800000, -3000], [800000, -3000], [800000, 3000], [-800000, 3000]]]]);
+  const { grade } = JSON.parse(textOf(r.fields[F.PARAMS])); assert.deepEqual(grade, { sig: pathSig([[-800, 0], [800, 0]]), h: [0, 1] }, 'its heights are still for this line');
+  const near = road(5000).map((n) => ({ ...n, fields: { ...n.fields, ...(n.fields[F.LINE] ? { [F.LINE]: [[0, 0], [9000, 0]] } : { [F.SURFACES]: [[40, [[0, 0], [9000, 0], [9000, 6000]]]] }) } }));
+  assert.deepEqual(atItsMiddle(near), near, 'what an edit may write as it is stays as it is');
+  const wide = road(0); wide[1].fields[F.SURFACES][0][1][1][0] = 900000; assert.throws(() => atItsMiddle(wide), { code: 'extend.too-wide' });
+});
+test('an edit whose answer is late is looked for in the world: made, it is not sent again; not made, it is', async () => {
+  for (const landed of [true, false]) {
+    const c = client(small()); let late = 0;
+    const call = async (r) => { if (r.step !== 'things-2' || late++) return c.call(r); if (landed) await c.call(r); return { ok: false, code: 'act.timed-out' }; };
+    const said = await send(ext(), { call, importOf, library, lateMs: 0 }); assert.equal(said.ok, true, JSON.stringify(said)); assert.deepEqual(said.new, { brought: 5, as_planned: 5, to_bring: 5, differ: [] });
+    assert.deepEqual([late, c.log.filter((r) => r.step === 'things-2').length, said.edits], [landed ? 1 : 2, 1, c.log.length]);
+  }
+});
 test('a refusal in the middle stops it and says how to take back what was sent', async () => {
   const c = client(small(), { refuse: (r) => (r.step === 'things-2' ? { code: 'edit.x', detail: 'no' } : null) }), said = await send(ext(), { call: c.call, importOf, library });
-  assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo']);
+  assert.deepEqual([said.ok, said.code, said.take_back], [false, 'edit.x', 'undo']); assert.match(said.detail, /given up after 1 try, the \d+ edits before it stand/);
   assert.equal(said.edits, c.log.length);
 });
 test('back takes away what the extension brought and nothing else; somebody\'s things in it are listed first', async () => {
@@ -174,9 +209,10 @@ test('back takes away what the extension brought and nothing else; somebody\'s t
 });
 test('undo asks again while a Soul is in the way or the client still works on it, and says what stops it', async () => {
   const before = small(), full = client(small()); await send(ext(), { call: full.call, importOf, library });
-  const answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'edit.body-stale', steps: 3 }, { ok: true, steps: 2 }]; let now = full.world, asked = 0;
+  const answers = [{ ok: false, code: 'daemon-not-answering' }, { ok: false, code: 'edit.body-stale', steps: 3 }, { ok: false, code: 'act.timed-out' }, { ok: true, steps: 2 }]; let now = full.world, asked = 0;
   const call = async (r) => { if (r.op !== 'undo') return client(now).call(r); assert.equal(r.build, 'big-town'); const a = answers[asked++]; if (a.ok) now = before; return a; };
-  const said = await undo(ext(), { call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 3]);
+  const said = await undo(ext(), { call, waitMs: 0 }); assert.deepEqual([said.ok, said.edits, asked], [true, 5, 4]);
   const stuck = await undo(ext(), { call: async (r) => (r.op === 'undo' ? { ok: false, code: 'edit.would-bury', detail: 'a Soul stands there', changed: { names: ['Birch'] } } : client(full.world).call(r)), waitMs: 0 });
-  assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]);
+  assert.deepEqual([stuck.ok, stuck.code, stuck.souls], [false, 'edit.would-bury', ['Birch']]); assert.match(stuck.detail, /0 edits are taken back and 5 things of big-town still stand/);
+  let unsure = 0; const lost = await undo(ext(), { call: async (r) => (r.op === 'undo' ? (unsure++, { ok: false, code: 'edit.unanswered' }) : client(full.world).call(r)), waitMs: 0 }); assert.deepEqual([lost.code, unsure], ['edit.unanswered', 1], 'one more might reach past the extension');
 });

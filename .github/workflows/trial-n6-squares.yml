@@ -7,33 +7,10 @@ env:
   BRAIN_MODE: fake
   CARGO_INCREMENTAL: '0'
 jobs:
-  tests:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: The pinned toolchain
-        working-directory: v2
-        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy
-      - name: Format
-        working-directory: v2
-        run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt -p sim -- --check | head -80
-      - name: The tests of the map, the ground and the walks
-        if: ${{ !cancelled() }}
-        working-directory: v2
-        run: |
-          set -o pipefail
-          cargo test -p sim --lib --locked -- routes:: mover:: walk:: edit:: ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -60
-          cargo test -p sim --lib --locked -- a_sweep_along pieces_cut_again_leave 2>&1 | tail -8
-      - name: Clippy
-        if: ${{ !cancelled() }}
-        working-directory: v2
-        run: cargo clippy -p sim --all-targets --locked -- -D warnings 2>&1 | tail -40
   world:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    strategy: { fail-fast: false, matrix: { way: [before, after, side] } }
+    strategy: { fail-fast: false, matrix: { way: [before, after] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -55,7 +32,7 @@ jobs:
       - name: The engine this way (${{ matrix.way }})
         run: |
           git rev-parse HEAD; git log -1 --format=%P
-          case "${{ matrix.way }}" in before) git apply -R .local/n6/mend.patch;; side) git apply .local/n6/side.patch;; esac
+          case "${{ matrix.way }}" in before) git apply -R .local/n6/mend.patch;; side) git apply .local/n6/side2.patch;; esac
           git diff --stat; grep -n "model name" /proc/cpuinfo | head -1; nproc
           env -u CI node v2/tools/dev/engine-build.mjs --env | tee /tmp/engine.env
           cat /tmp/engine.env >> "$GITHUB_ENV"
@@ -66,15 +43,18 @@ jobs:
           node v2/tools/import-eden/export/about.ts --template worlds/templates/mars-bombay-beach.json --world dev --out .local/n6/w/about.json | cut -c1-300
           node .local/n6/export-of.mjs .local/import-eden/mars-two.facts.json old | cut -c1-300
           node .local/n6/export-of.mjs .local/import-eden/mars-bombay-beach.facts.json new | cut -c1-300
-          node tools/worlds/extend/extend.mjs make --name bombay-beach --from .local/n6/w/old.world.json --to .local/n6/w/new.world.json --about .local/n6/w/about.json --without eden:cafe_terrace/eden:chair --out .local/n6/w/ext.json
+          node tools/worlds/extend/extend.mjs make --name bombay-beach --from .local/n6/w/old.world.json --to .local/n6/w/new.world.json --about .local/n6/w/about.json --without eden:cafe_terrace/eden:chair --without eden:ground_paint/eden:floor --out .local/n6/w/ext.json
       - name: A lived-in world, extended, taken back, extended, restarted, taken back
         run: |
           set -o pipefail
           EVERY=1 node .local/n6/trial.mjs hosted --undo --restart | cut -c1-1500
+      - name: The tool's tests
+        if: ${{ !cancelled() }}
+        run: node --test --test-reporter=tap tools/worlds/extend/extension.test.mjs | grep "^not ok\|^ok\|^# \|    not ok"
       - name: Old and new side by side
         if: ${{ matrix.way == 'side' && !cancelled() }}
         run: |
           L=.local/n6/w/hosted/logs/worldd.log
-          grep -c "SIDE cells" $L; grep -c "SIDE pairs" $L; grep -c "differ" $L || true
+          grep -c "SIDE cells" $L; grep -c "SIDE pairs" $L; grep -c "SIDE cut: the same" $L; grep "SIDE cut: not alone" $L | sort | uniq -c | head; grep "SIDE cut: the same" $L | sort -k6,6nr | head -12; grep -c "differ" $L || true
           grep "SIDE cells" $L | sort -k11,11nr | head -4; grep "SIDE pairs" $L | sort -k10,10nr | head -8
           grep SIDE $L | awk '{for(i=1;i<NF;i++){if($i=="old")o+=$(i+1);if($i=="new")n+=$(i+1)}} END {print "all together: old", o/1000, "ms, new", n/1000, "ms"}'

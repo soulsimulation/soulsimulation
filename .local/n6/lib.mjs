@@ -14,6 +14,9 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const client = await seat.seatClient();
 export const daemon = await import(join(client.src, 'daemon/client.mjs'));
 export const node = (args, { env, cwd, ms = 120_000, onText } = {}) => new Promise((ok) => { const p = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', err = ''; const t = setTimeout(() => p.kill('SIGKILL'), ms); p.stdout.on('data', (d) => { out += d; onText?.(out); }); p.stderr.on('data', (d) => { err += d; }); p.on('close', (code) => { clearTimeout(t); ok({ code, out, err }); }); });
+const creators = [];
+/** Stops the clients of the creators this program paired. */
+export const stopCreators = async () => { for (const c of creators) await daemon.stopSoul(c.home, c.id).catch(() => null); };
 /** The world's creator, paired once in `dir`/god: { id, home, god(...words), call(req, ms) }. */
 export async function creatorOf(world, dir) {
   const folder = join(dir, 'god'), home = join(folder, '.souls'), kept = join(folder, 'id.txt'); mkdirSync(folder, { recursive: true });
@@ -28,7 +31,7 @@ export async function creatorOf(world, dir) {
     id = done.soul; writeFileSync(kept, id);
   }
   const god = async (...words) => { const r = await node([client.god, ...words], { cwd: folder, env: e, ms: 600_000 }); return seat.lastJson(r.out) ?? { ok: false, raw: (r.out + r.err).slice(-900) }; };
-  return { id, home, god, call: (req, ms = 300_000) => daemon.call(home, id, req, { pkg: PKG, ms }) };
+  creators.push({ home, id }); return { id, home, god, call: (req, ms = 300_000) => daemon.call(home, id, req, { pkg: PKG, ms }) };
 }
 export const health = (world) => { try { return JSON.parse(readFileSync(join(world.dir, 'world/health.json'), 'utf8')); } catch { return null; } };
 export const short = (o, k = 500) => JSON.stringify(o ?? null).slice(0, k);

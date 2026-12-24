@@ -26,11 +26,13 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, plain, thingsOf, tilesOf } from './extension.mjs';
+import { F, THINGS_MOST, arrived, bound, broughtBy, changesOf, compile, editsOf, groundOf, guard, inTheWay, kindsFor, landEdits, landOf, plain, thingsOf, tilesOf, underWay } from './extension.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
 const TRIES = 20, WAIT_MS = 3000;
 const SOUL_THERE = new Set(['edit.terrain-under-soul', 'edit.would-bury', 'edit.in-use', 'edit.would-cut-off', 'edit.body-stale', 'edit.checker-busy']);
+/** The answer was late: after `LATE_MS` the edit has been made whole, or it never will be. */
+const NO_ANSWER = new Set(['act.timed-out', 'edit.unanswered', 'daemon-not-answering']), LATE_MS = 20_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** The library's kinds: plain name -> entry, from this checkout. */
@@ -65,8 +67,16 @@ const list = (plan, ext) => ({
   ...(plan.there.length ? { already_there: plan.there.length } : {}), in_the_way: plan.inTheWay,
 });
 
+/** What an unanswered edit of new things came to, by the names the things carry: `{ number: id }` when all are there, 'none' when none is, undefined when that can't be told. */
+export function came(ops, live) {
+  const placed = ops.filter((o) => o.op === 'place'), origin = (f) => f?.[F.ORIGIN]?.hex ?? f?.[F.ORIGIN], at = new Map(live.nodes.map((n) => [JSON.stringify(origin(n.fields)), n.id]));
+  if (!placed.length || placed.some((o) => origin(o.fields) === undefined)) return undefined;
+  const ids = placed.map((o) => at.get(JSON.stringify(origin(o.fields)))).filter(Boolean);
+  return ids.length === placed.length ? Object.fromEntries(placed.map((o, i) => [o.name, ids[i]])) : ids.length ? undefined : 'none';
+}
+
 /** Sends `ext` into the world behind `call` (one request of the creator's daemon). `importOf` is its client's; `after(k, ops, answer)` sees each edit. */
-export async function send(ext, { call, importOf, library = libraryKinds(), anyway = false, after = () => {} }) {
+export async function send(ext, { call, importOf, library = libraryKinds(), anyway = false, after = () => {}, lateMs = LATE_MS, waitMs = WAIT_MS }) {
   const live = await exported(call), plan = planOf(ext, live, await pinnedBy(call), library), stop = (code, detail, more = {}) => ({ ok: false, code, detail, ...more });
   if (plan.there.length) return stop('extend.there', `${plan.there.length} things of ${ext.name} are in this world: take them back first (undo, or back)`);
   if (plan.inTheWay.length && !anyway) return stop('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
@@ -77,9 +87,16 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
     for (let tries = 1; ; tries++) {
       const a = await call({ op: 'edit', ops, build: ext.name, step });
       if (a.ok) { for (const id of Object.values(a.names ?? {})) lists.made.add(id); await after(++k, ops, a, tries); return a; }
+      // no answer in time says nothing of what became of it: the world is read, and what has arrived is not sent again
+      if (NO_ANSWER.has(a.code) && tries < TRIES) {
+        await sleep(lateMs); const names = came(ops, await exported(call));
+        if (names === 'none') continue;
+        if (names) { for (const id of Object.values(names)) lists.made.add(id); const late = { ok: true, names, late: true }; await after(++k, ops, late, tries); return late; }
+      }
       // the copy it was planned on was behind by the edit before it; a change of an old thing only while that is as it was
       const behind = a.code === 'edit.stale' && (!ops.some((o) => o.op === 'set') || changesOf(ext, await exported(call)).changes.length === ops.length);
-      if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}`), { code: a.code, edits: k });
+      // an edit is made whole or not at all: what stands after giving up are the edits before it
+      if (!(behind || SOUL_THERE.has(a.code)) || tries === TRIES) throw Object.assign(new Error(`edit ${k + 1} (${step}): ${a.detail ?? a.code}; given up after ${tries} ${tries > 1 ? 'tries' : 'try'}, the ${k} edits before it stand`), { code: a.code, edits: k });
       await sleep(WAIT_MS);
     }
   };
@@ -93,11 +110,18 @@ export async function send(ext, { call, importOf, library = libraryKinds(), anyw
       for (const [own, n] of names) { const id = a.names?.[n]; if (!id) throw Object.assign(new Error(`the world gave no id for ${own}`), { code: 'extend.unplaced' }); ids.set(own, id); }
     }
   } catch (e) { return stop(e.code ?? 'extend.failed', e.message, { edits: k, take_back: 'undo' }); }
-  return { ok: true, extension: ext.name, edits: k, things: lists.made.size, ...await result(ext, live, plan, call) };
+  return { ok: true, extension: ext.name, edits: k, things: lists.made.size, ...await result(ext, live, plan, call, waitMs) };
 }
-async function result(ext, live, plan, call) { const now = await exported(call), { differ, ...rest } = unchanged(live, now, plan.changes), a = arrived(ext, now, { lift: plan.land.lift, names: plan.names }); return { ...rest, changed_that_should_not: differ, new: a }; }
+async function result(ext, live, plan, call, waitMs) {
+  let now = await exported(call); // a course is laid a moment after what it leads by
+  for (let tries = 1; underWay(ext, now).stand.length && tries < 5; tries++) { await sleep(waitMs); now = await exported(call); }
+  const { differ, ...rest } = unchanged(live, now, plan.changes), a = arrived(ext, now, { lift: plan.land.lift, names: plan.names });
+  return { ...rest, changed_that_should_not: differ, new: a, on_the_way: underWay(ext, now) };
+}
 
-/** What was there before and what is there now: how many nodes are the same in every field, and those that are not. */
+/** The world's light, date and weather, which go on while anything else is done (`v2/crates/replica/src/sky.rs`). */
+const SKY = [70, 79];
+/** What was there before and what is there now: how many nodes are the same in every field (the sky of the whole world left out), and those that are not. */
 export function unchanged(before, after, changes = []) {
   const now = new Map(after.nodes.map((n) => [n.id, n])), differ = [], listed = new Set(changes.map((c) => c.id));
   const rows = (n) => new Map((n.fields[F.TILES] ?? []).map((r) => [`${r[0]},${r[1]}`, JSON.stringify(r)]));
@@ -108,6 +132,7 @@ export function unchanged(before, after, changes = []) {
     const what = ['kind', 'parent', 'pose', 'links'].filter((k) => JSON.stringify(n[k]) !== JSON.stringify(m[k]));
     for (const f of new Set([...Object.keys(n.fields), ...Object.keys(m.fields)])) {
       if (listed.has(n.id) && changes.some((c) => c.id === n.id && String(c.field) === f)) continue;
+      if (n.parent === null && Number(f) >= SKY[0] && Number(f) <= SKY[1]) continue;
       if (Number(f) === F.TILES) { const a = rows(n), b = rows(m); if ([...a].some(([k, v]) => b.get(k) !== v)) what.push('its old tiles'); continue; }
       if (JSON.stringify(n.fields[f]) !== JSON.stringify(m.fields[f])) what.push(`field ${f}`);
     }
@@ -121,11 +146,12 @@ export async function undo(ext, { call, after = () => {}, waitMs = WAIT_MS }) {
   const live = await exported(call); let edits = 0, a;
   for (let tries = 1; ; tries++) {
     a = await call({ op: 'undo', build: ext.name }); edits += a.steps ?? 0; if (a.steps) { tries = 1; await after(edits, null, a, tries); }
-    // the client goes on with it after its answer is late; asked meanwhile, it says stale
-    if (a.ok || a.code === 'undo.not-the-build' || !(SOUL_THERE.has(a.code) || ['edit.stale', 'daemon-not-answering'].includes(a.code)) || tries === TRIES) break;
+    // the client goes on with it after its answer is late; asked meanwhile, it says stale. `act.timed-out`: the world gave that step up and took nothing of it back.
+    // `edit.unanswered` is not asked again: the step may have been taken back uncounted, and one more would reach past the extension
+    if (a.ok || a.code === 'undo.not-the-build' || !(SOUL_THERE.has(a.code) || ['edit.stale', 'act.timed-out', 'daemon-not-answering'].includes(a.code)) || tries === TRIES) break;
     await sleep(waitMs);
   }
-  if (!a.ok && !(a.code === 'undo.not-the-build' && edits)) return { ok: false, code: a.code, detail: a.detail, edits, ...(a.changed?.names ? { souls: a.changed.names } : {}) };
+  if (!a.ok && !(a.code === 'undo.not-the-build' && edits)) return { ok: false, code: a.code, detail: `${a.detail ?? a.code}; given up, ${edits} edits are taken back and ${broughtBy(ext, await exported(call)).length} things of ${ext.name} still stand: undo again, or back`, edits, ...(a.changed?.names ? { souls: a.changed.names } : {}) };
   const now = await exported(call), left = broughtBy(ext, now).length;
   return left ? { ok: false, code: 'extend.left', detail: `${left} things of ${ext.name} are still there: back takes them away`, edits } : { ok: true, edits, was: live.nodes.length, is: now.nodes.length };
 }

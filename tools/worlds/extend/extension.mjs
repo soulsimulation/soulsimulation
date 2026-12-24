@@ -17,10 +17,11 @@
 //   the extension's list of changes, throws.
 import { createHash } from 'node:crypto';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { pathSig } from '../../../packages/generators/src/terrain-query.ts';
 
 export const FORMAT = 'souls-extension/1';
 /** The importer's fields (`v2/tools/import-eden/src/lib.rs`), and a thing's words: aliases and what it is. */
-export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, COURSE: 80, ALIASES: 101, WHAT: 106, CALLS: 114 };
+export const F = { ORIGIN: 1, DEF: 2, NAME: 4, OUTLINE: 11, SOLIDS: 12, SLOTS: 13, SURFACES: 14, LINE: 16, LINE_WIDTH: 17, WATER: 18, PARAMS: 19, PLACE_OF: 20, SCALE: 23, TILE_SIZE: 24, TILES: 25, DOORWAYS: 22, BORROWS: 27, COURSE: 80, ALIASES: 101, WHAT: 106, CALLS: 114 };
 /** The class of a cell beyond the world's extent (packages/ground `MEDIUM.outside`). */
 export const OUTSIDE = 4;
 /** The most bytes of tiles one edit carries: about 96 tiles. A creator's edit may have 8 MiB, but the world commits an edit
@@ -236,6 +237,7 @@ export function compile({ name, from, to, about = [], library = new Map(), witho
   const land = tilesOf(g1), old = tilesOf(g0);
   for (const [k, t] of old.at) { const u = land.at.get(k); if (u && !same([...t.h], [...u.h])) throw no('extend.old-differs', `the larger world shapes the old ground at tile ${k}`); }
   return { format: FORMAT, name, tile: { side: land.side, n: land.n }, extent: extentOf(land), tiles: [...land.at.values()].map((t) => [t.tx, t.tz, pack(t.h), pack(t.c)]), changed, nodes: out, left_out: Object.fromEntries(leftOut), words, kinds: needs(out), revisions: revisionsOf(nodes),
+    goes: nodes.filter((n) => n.fields[F.COURSE] !== undefined && textOf(n.fields[F.ORIGIN])).map((n) => originFor(name, textOf(n.fields[F.ORIGIN]))),
     beside: [...new Set(crossing(out.filter((n) => n.parent === 'ground'), from.nodes.filter((n) => n.parent === g0.id), library).map(([, o]) => seenAs(o)))] };
 }
 
@@ -285,10 +287,10 @@ const byOrigin = (world) => { const m = new Map(); for (const n of world.nodes) 
 /** The running world's nodes that this extension brought. */
 export const broughtBy = (ext, live) => { const o = byOrigin(live); return ext.nodes.flatMap((n) => o.get(textOf(n.fields[F.ORIGIN])) ?? []); };
 
-/** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most. */
-const BUILDINGS_MOST = 16;
+/** The most houses and roads whose rooms or doors one edit brings: the world reads each again, 64 together at most, and all within the time an edit may take. */
+const BUILDINGS_MOST = 6;
 /** The most other things (a fence, a pole, a lake) one edit stands on the ground: each changes the ground round it. */
-export const THINGS_MOST = 48;
+export const THINGS_MOST = 16;
 /**
  * The edits that place what `things` holds (the client's import of `thingsOf`'s file), each a list of operations with
  * names of its own (`@1:7`) for what it places, for `bound`. First the houses and roads as shells; then the floors, one
@@ -349,6 +351,12 @@ export function arrived(ext, live, { lift, names }) {
   return { brought, as_planned: brought - differ.filter((d) => d.id).length, to_bring: ext.nodes.length, differ };
 }
 
+/** What goes on a course of its own in the larger world (a bus, a train), and whether it does here: `{ to_go, go, stand: [{ id, kind, why }] }`. */
+export function underWay(ext, live) {
+  const at = byOrigin(live), all = (ext.goes ?? []).flatMap((o) => at.get(o) ?? []), stand = all.filter((n) => n.fields[F.COURSE] === undefined);
+  return { to_go: ext.goes?.length ?? 0, go: all.length - stand.length, stand: stand.map((n) => ({ id: n.id, kind: plain(n.kind), why: textOf(n.fields[F.CALLS]?.map?.find(([k]) => k === 6)?.[1]) ?? 'the world has laid no course for it' })) };
+}
+
 /** The old things that change: `[{ id, kind, field, from, to }]`; what somebody changed by hand is `kept`, one that is there already `done`. */
 export function changesOf(ext, live) {
   const changes = [], kept = [];
@@ -358,6 +366,40 @@ export function changesOf(ext, live) {
     else for (const x of all) if (!same(x.fields[c.field], c.to)) kept.push({ id: x.id, kind: c.kind });
   }
   return { changes, kept };
+}
+
+/** The farthest a box or a floor that an edit writes may lie from where its thing stands, mm either way (the engine's `edit::reach`). */
+export const REACH_MOST = 1_000_000;
+/** What is drawn along a line or round an outline is written at the world's middle. One whose boxes or floors lie farther from there than an edit may write
+ *  stands at its own middle here, whole metres from the world's, with everything of it as far the other way: it lies where it lay. */
+export function atItsMiddle(nodes) {
+  const kids = new Map(), by = new Map(); for (const n of nodes) kids.set(n.parent, [...(kids.get(n.parent) ?? []), n]);
+  const spread = (n) => [...(n.fields[F.SOLIDS] ?? []).flatMap(([x, z, hx, hz]) => { const r = Math.hypot(Number(hx), Number(hz)); return [[Number(x) - r, Number(z) - r], [Number(x) + r, Number(z) + r]]; }), ...(n.fields[F.SURFACES] ?? []).flatMap(([, ring]) => ring.map((p) => p.map(Number)))];
+  for (const n of nodes) {
+    if (n.parent !== 'ground' || !(n.fields[F.LINE] ?? n.fields[F.OUTLINE]) || !n.pose || n.pose.at.some((v) => Number(v) !== 0) || Number(n.pose.orientation[2]) !== 0) continue;
+    const floors = (kids.get(n.id) ?? []).filter((c) => plain(c.kind) === 'eden:floor'), all = [n, ...floors].flatMap(spread);
+    if (!all.flat().some((v) => Math.abs(v) > REACH_MOST)) continue;
+    const middle = [0, 1].map((k) => { const v = all.map((p) => p[k]); return Math.round((v.reduce((a, b) => Math.min(a, b)) + v.reduce((a, b) => Math.max(a, b))) / 2000) * 1000; });
+    if (all.some((p) => p.some((v, k) => Math.abs(v - middle[k]) > REACH_MOST))) throw no('extend.too-wide', `${n.kind} ${textOf(n.fields[F.ORIGIN]) ?? n.id} has a floor or boxes over ${2 * REACH_MOST / 1e6} km across: leave its floor out (--without), or make several things of it`);
+    const off = (row, ...at) => row.map((v, i) => { const k = at.indexOf(i); return k < 0 ? v : Number(v) - middle[k]; }), points = (l) => l.map((p) => off(p, 0, 1));
+    const moved = { [F.OUTLINE]: points, [F.LINE]: points, [F.SOLIDS]: points, [F.SLOTS]: (l) => l.map((r) => off(r, 1, 3)), [F.SURFACES]: (l) => l.map(([y, ring]) => [y, points(ring)]), [F.DOORWAYS]: (l) => l.map((r) => off(r, 2, 3)),
+      [F.PARAMS]: (v) => laidAnew(v, n.fields[F.LINE] ?? n.fields[F.OUTLINE], middle) };
+    const shift = (m) => ({ ...m, fields: Object.fromEntries(Object.entries(m.fields).map(([f, v]) => [f, moved[f] ? moved[f](v) : v])) });
+    const [mx, mz] = middle.map((v) => v * 1000), away = (m) => ({ ...m, pose: { ...m.pose, at: [Number(m.pose.at[0]) - mx, m.pose.at[1], Number(m.pose.at[2]) - mz] } });
+    by.set(n.id, { ...shift(n), pose: { ...n.pose, at: [mx, 0, mz] } });
+    for (const c of kids.get(n.id) ?? []) {
+      by.set(c.id, floors.includes(c) ? shift(c) : c.pose && c.pose.slot === undefined ? away(c) : c);
+      if (floors.includes(c)) for (const m of kids.get(c.id) ?? []) if (m.pose && m.pose.slot === undefined) by.set(m.id, away(m));
+    }
+  }
+  return nodes.map((n) => by.get(n.id) ?? n);
+}
+/** Params with what was worked out for a line (`{ sig, … }`: a road's heights, a pier's) told to be for the line as it is now: nothing in it says where. */
+function laidAnew(params, line, [mx, mz]) {
+  const said = textOf(params); let p; try { p = JSON.parse(said); } catch { return params; }
+  const sig = (dx, dz) => pathSig(line.map(([x, z]) => [(Number(x) - dx) / 1000, (Number(z) - dz) / 1000])), was = sig(0, 0); let any = false;
+  for (const v of Object.values(p ?? {})) if (v && typeof v === 'object' && v.sig === was) { v.sig = sig(mx, mz); any = true; }
+  return any ? { hex: Buffer.from(JSON.stringify(p)).toString('hex') } : params;
 }
 
 /** The new things as a file the client's import takes (`creator/genesis.mjs` importOf), for `live`; `lift` from `landOf`.
@@ -370,7 +412,10 @@ export function thingsOf(ext, live, lift, names = new Map()) {
     return by ? { ...n, pose: { ...n.pose, at: [x, y + by, z] } } : n;
   };
   const top = (id, n, parent) => ({ id, kind: n.kind, parent, fields: {} });
-  const file = { format: 'souls-world/1', nodes: [top('root', root, null), top('ground', ground, 'root'), ...ext.nodes.map(raised).map((n) => ({ ...n, kind: names.get(n.kind) ?? n.kind }))], words: ext.words };
+  // A thing of a kind of the extension's own borrows the library's entry by name, so a bus finds the road it goes along and a house its rooms. It stands as its
+  // kind's bounds unless it says itself that nothing of it is solid: a pier or a road is written at the world's middle, and would stand there as an unseen box.
+  const kinded = (n) => { const own = names.get(n.kind); return !own ? n : { ...n, kind: own, ...(own.includes('@') ? {} : { fields: { ...n.fields, [F.BORROWS]: n.fields[F.BORROWS] ?? n.kind, [F.SOLIDS]: n.fields[F.SOLIDS] ?? [] } }) }; };
+  const file = { format: 'souls-world/1', nodes: [top('root', root, null), top('ground', ground, 'root'), ...atItsMiddle(ext.nodes.map(raised)).map(kinded)], words: ext.words };
   // a target with nothing in it but the ground: so nothing of the running world can be taken for a new thing
   const target = { nodes: [{ ...top(root.id, root, null) }, { ...top(ground.id, ground, root.id) }] };
   return { file, target };
