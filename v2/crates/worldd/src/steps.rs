@@ -5693,12 +5693,7 @@ impl Engine {
 
     /// The places whose parts brace what those hold who are leaving build `parent`, when it can bring them
     /// ([`Engine::decide_bracing`]). `crews`: its crews.
-    fn brings_what_braces(
-        &self,
-        tree: &Tree,
-        parent: Id,
-        crews: &[Id],
-    ) -> Option<BTreeSet<u64>> {
+    fn brings_what_braces(&self, tree: &Tree, parent: Id, crews: &[Id]) -> Option<BTreeSet<u64>> {
         let (plan, members) = self.scope(tree, parent)?;
         let asm = self.asm.as_ref()?;
         // One that stands only while held and comes down cannot be braced any more. Another part set down short of its
@@ -5722,7 +5717,10 @@ impl Engine {
         let mut leaves: Vec<(Id, Id)> = Vec::new();
         for a in crews.iter().chain([&parent]) {
             let held = self.held.get(a).into_iter().flatten();
-            leaves.extend(held.filter(|x| x.verb == Verb::Leave).map(|x| (x.id, x.body)));
+            leaves.extend(
+                held.filter(|x| x.verb == Verb::Leave)
+                    .map(|x| (x.id, x.body)),
+            );
             leaves.extend(parked_leaves(tree, *a).ok()?.iter().map(|x| (x.id, x.body)));
         }
         // While it is still judged whether one's part can be laid down, nothing is begun.
@@ -5792,7 +5790,10 @@ impl Engine {
         now: Micros,
     ) -> Option<Refusal> {
         let parent = member_parent(live, activity)?;
-        let begun = self.bracing.entry(parent).or_insert_with(|| Bracing::new(now));
+        let begun = self
+            .bracing
+            .entry(parent)
+            .or_insert_with(|| Bracing::new(now));
         begun.refused.insert(leave);
         self.decide_bracing(live, parent, now);
         self.until_braced(live, activity, leave)
