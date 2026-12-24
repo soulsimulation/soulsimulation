@@ -359,6 +359,8 @@ pub struct Guard {
     held: BTreeMap<Id, Vec<Id>>,
     /// The Souls the change is made by: what each holds is its own to move.
     by: BTreeSet<Id>,
+    /// What the change only tells of, and all it holds: it lies there already ([`Guard::along`]).
+    along: BTreeSet<Id>,
 }
 
 /// Each node of the subtree at `id` in `tree`, added to `out`.
@@ -897,7 +899,15 @@ impl Guard {
             touched,
             held,
             by,
+            along: BTreeSet::new(),
         }
+    }
+
+    /// The change puts `thing` where it lies already, or takes it from where it lies no more, with whoever is in it on
+    /// `before` or since (a load let go, a thing driven there or on its way, #4932): it takes nothing they use and fills
+    /// no place of theirs, so only whether they still have a way out when they get up is judged of them.
+    pub fn along(&mut self, before: &Tree, thing: Id) {
+        subtree(before, thing, &mut self.along);
     }
 
     /// The things near the boxes the change newly stands (#8544, [`FREE_NEAR`]), whose free places' stand points the
@@ -939,16 +949,26 @@ impl Guard {
                 place_unknown: false,
             })
         };
-        if frame.slot.is_some() && self.touched.contains(&frame.node) {
+        // In a place of it; or held by it where it is on its way, on the ground there ([`Guard::along`]).
+        let along = match (frame.slot, w.pose.support) {
+            (Some(_), _) => self.along.contains(&frame.node),
+            (None, Support::Surface { surface, .. }) => {
+                surface != frame.node && self.along.contains(&surface)
+            }
+            (None, _) => false,
+        };
+        if frame.slot.is_some() && !along && self.touched.contains(&frame.node) {
             return fail(IN_USE, Some((frame.node, Use::In)));
         }
         if let Support::Surface { surface, .. } = w.pose.support
             && surface != frame.node
+            && !along
             && self.touched.contains(&surface)
         {
             return fail(IN_USE, Some((surface, Use::On)));
         }
         if !self.by.contains(&w.soul)
+            && !along
             && let Some(t) = self.held.get(&w.body).and_then(|t| t.first())
         {
             return fail(IN_USE, Some((*t, Use::Holds)));
@@ -989,6 +1009,10 @@ impl Guard {
                         place_unknown: false,
                     });
                 }
+            }
+            // The boxes that are new there are those of what it came with.
+            if along {
+                return None;
             }
             // Else in use when a new box fills what it sits or lies in, where it sits or lies.
             if s.filled.contains(&(frame.node, slot)) {
