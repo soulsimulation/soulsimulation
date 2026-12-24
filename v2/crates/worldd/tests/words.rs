@@ -701,21 +701,28 @@ fn a_line_with_nothing_in_it_is_refused_and_nothing_is_kept() {
             assert!(a.contains("intent.no-words"), "by name: {a}");
         }
     }
-    let line = "  \n . \n  ";
-    for (verb, target) in ways {
-        let (k, a) = ask(verb, target, &[(1, words(line))]);
-        assert_eq!(k, 1, "{verb} {target:?}: a receipt, not {a}");
+    // One dot among spaces, a line longer than a status line may be, and an emoji joined by a hidden character.
+    let long = "a long line ".repeat(20);
+    let joined = "\u{1f469}\u{200d}\u{1f680}";
+    let lines = ["  \n . \n  ", long.as_str(), joined];
+    for line in lines {
+        for (verb, target) in ways {
+            let (k, a) = ask(verb, target, &[(1, words(line))]);
+            assert_eq!(k, 1, "{verb} {target:?} {line:?}: a receipt, not {a}");
+        }
     }
     let (k, a) = ask("eden:describe", None, &[(1, words("")), (2, words(" "))]);
     assert_eq!(k, 1, "an empty name and description: a receipt, not {a}");
     r.end(|store, said| {
-        assert_eq!(said.len(), ways.len(), "a refused line wrote nothing");
-        for s in said {
+        let all = lines.len() * ways.len();
+        assert_eq!(said.len(), all, "a refused line wrote nothing");
+        for (i, s) in said.iter().enumerate() {
             let kept = store.read(s.words, &[b1, act]).unwrap();
+            let line = lines[i / ways.len()];
             assert_eq!(kept, line.as_bytes(), "kept as it was sent");
         }
         let kept = store.written_by(&[b0].into());
-        assert_eq!(kept.len(), ways.len() + 2, "and left no words behind");
+        assert_eq!(kept.len(), all + 2, "and left no words behind");
     });
 }
 

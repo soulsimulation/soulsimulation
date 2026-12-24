@@ -22,7 +22,7 @@
 //!   refused [`TO_NOT_A_BODY`] ([`to_a_body`]). A whisper names its listener as its target and a turn into an activity is its members' alone:
 //!   neither takes one.
 //! - **A line with nothing to see in it is not said**: a `say` (into an activity too), a `shout` or a `whisper` whose
-//!   words are empty, or only spaces, line breaks and hidden characters, is refused [`NO_WORDS`] before they are kept
+//!   words are empty, or only spaces, line breaks and most hidden characters, is refused [`NO_WORDS`] before they are kept
 //!   ([`something_said`]). A name or a description may be empty.
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity

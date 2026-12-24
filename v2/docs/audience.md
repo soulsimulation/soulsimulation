@@ -107,7 +107,7 @@ removal end to end (W7) and who may act (F6) are not here.
    speaker in the open or hidden, naming a Soul never tells whether it hides (#8962). A line said to what is no body there is refused `say.to-not-a-body`, whatever
    it is.
    A line with nothing in it is not said: aloud, shouted, whispered or into an activity, words that are empty or only
-   spaces, line breaks and hidden characters are refused `intent.no-words`, as a line that carries none is. Nothing is
+   spaces, line breaks and most hidden characters are refused `intent.no-words`, as a line that carries none is. Nothing is
    written and no words are kept. A line with one character that can be seen is said as it was sent, its spaces
    included; a name or a description may be empty.
    A line said from inside a closed container (a Soul hiding in a wardrobe) is heard, of those who would hear it,
