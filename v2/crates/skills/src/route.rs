@@ -1995,7 +1995,10 @@ impl Route {
         self.lost = self.lost.max(LOST_BY_ENDS);
         if !self.out {
             (self.detour, self.exit, self.retry, self.blocked) = (None, None, None, 0);
+            self.round = None;
         }
+        // One it went round by the head or the feet it may go round once more, by the middle (#9252).
+        self.rounded.clear();
     }
 
     /// Whether the walk, at `p`, came nearer to its leg's end `to` than ever before by a quarter of a tick's free walk at
