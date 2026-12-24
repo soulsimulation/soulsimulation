@@ -2903,7 +2903,8 @@ mod tests {
             .collect();
         let surface = crate::mover::Surface::new(node, pieces.clone());
         let um = |v: i32| i64::from(v) * 1000;
-        let centre = |t: &[[i32; 2]; 3]| [0, 1].map(|k| (um(t[0][k]) + um(t[1][k]) + um(t[2][k])) / 3);
+        let centre =
+            |t: &[[i32; 2]; 3]| [0, 1].map(|k| (um(t[0][k]) + um(t[1][k]) + um(t[2][k])) / 3);
         let off_theirs = thin.map(|t| centre(&t)).map(|[x, z]| {
             let at = Vec3::new(x, 0, z);
             let given = crate::ground::exits::nearest(&pieces, at).map(|(_, p)| p);
@@ -2945,6 +2946,10 @@ mod tests {
         println!("{on} kept, {off} not, {rounded} of those kept only as a rounded centre");
         assert!(on > 1000 && off > 1000, "{on} kept, {off} not");
         assert!(rounded > 0, "no rounded centre was met");
-        assert_eq!(reads.get(), centres_off, "every triangle is read for a rounded centre only");
+        assert_eq!(
+            reads.get(),
+            centres_off,
+            "every triangle is read for a rounded centre only"
+        );
     }
 }

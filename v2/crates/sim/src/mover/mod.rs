@@ -636,11 +636,12 @@ impl Surface {
     /// of its own, so only for such a centre is every triangle of the surface read: elsewhere off the ground the answer
     /// is no from the point's own cell.
     pub fn keeps(&self, at: Vec3) -> bool {
-        self.holds([at.x, at.z]) || self.centres([i128::from(at.x), i128::from(at.z)]) && {
-            #[cfg(test)]
-            WHOLE_READS.set(WHOLE_READS.get() + 1);
-            crate::ground::exits::nearest(self.pieces(), at).is_some_and(|(_, p)| p == at)
-        }
+        self.holds([at.x, at.z])
+            || self.centres([i128::from(at.x), i128::from(at.z)]) && {
+                #[cfg(test)]
+                WHOLE_READS.set(WHOLE_READS.get() + 1);
+                crate::ground::exits::nearest(self.pieces(), at).is_some_and(|(_, p)| p == at)
+            }
     }
 
     /// Whether `p` is the rounded centre of a triangle. A centre lies within its triangle's least and most along each
