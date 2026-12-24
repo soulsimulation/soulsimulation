@@ -147,7 +147,8 @@ pub struct DriveAsk {
     pub intent: Option<Id>,
     from: Pose,
     to: Xz,
-    seek: Seek,
+    /// What is searched; nothing once that is known: all it read is let go of by whoever searches, not by the clock.
+    seek: Option<Seek>,
     /// Nobody asks for it any more: the search ends where it is.
     over: Arc<AtomicBool>,
 }
@@ -158,10 +159,12 @@ const SLICE: usize = 32;
 impl DriveAsk {
     /// Searches on: what it came to, once that is known.
     pub fn go_on(&mut self) -> Option<Found> {
-        if self.over.load(Ordering::Relaxed) {
-            return Some(Found::None(None));
-        }
-        self.seek.go(SLICE)
+        let found = match &mut self.seek {
+            Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
+            _ => Found::None(None),
+        };
+        self.seek = None;
+        Some(found)
     }
 }
 
@@ -1157,7 +1160,7 @@ impl Road {
             intent,
             from,
             to,
-            seek,
+            seek: Some(seek),
             over,
         });
     }
