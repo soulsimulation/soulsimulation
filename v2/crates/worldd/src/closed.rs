@@ -32,14 +32,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+pub mod kept;
 mod named;
 
-use replica::effects::{Actor, Body, Change, Part, Refusal, TransferRec, read_id};
+use replica::effects::{Actor, Body, Change, Effect, Part, Refusal, TransferRec, read_id};
 use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Hash, Id, Purpose};
 use replica::rules::json::Value as Json;
 use replica::tree::{Handle, Tree};
-use replica::world_model::{End, plain};
+use replica::world_model::{Audience, End, plain};
+use sim::forms::amounts::{gone_now, kind_now, parent_now};
 
 /// The `souls:body-of` link that names a body's Soul.
 const BODY_OF: &str = "souls:body-of";
@@ -102,20 +104,32 @@ fn hides_from(f: &impl Facts, id: Id, body: Id) -> bool {
         .is_some_and(|up| keeps_from(f, up, f.soul_of(body)))
 }
 
-/// The rule's facts read from the tree.
-struct Seen<'a>(&'a Closed, &'a Tree);
+/// The rule's facts read from the tree, as the entries written since leave it: none, but where an act of a tick is
+/// judged by what that tick's acts wrote before it.
+struct Seen<'a>(&'a Closed, &'a Tree, &'a [Effect]);
 
 impl Facts for Seen<'_> {
     fn above(&self, id: Id) -> Option<Id> {
+        if !self.2.is_empty() {
+            return parent_now(self.1, self.2, id);
+        }
         self.1.node(self.1.handle(id)?)?.parent()
     }
 
     fn rule(&self, id: Id) -> Option<&Rule> {
+        if !self.2.is_empty() {
+            let kind = kind_now(self.1, self.2, id)?;
+            return self.0.kinds.get(plain(kind.as_str()));
+        }
         self.0.rule(self.1, id)
     }
 
     fn linked(&self, container: Id, ty: &str, soul: Id) -> bool {
         let tree = self.1;
+        if !self.2.is_empty() {
+            let ends = self.ends(container, ty);
+            return ends.into_iter().any(|other| self.soul_of(other) == soul);
+        }
         tree.links_at(container)
             .iter()
             .filter(|e| plain(tree.ty(e).as_str()) == ty)
@@ -123,7 +137,120 @@ impl Facts for Seen<'_> {
     }
 
     fn soul_of(&self, id: Id) -> Id {
-        soul_of(self.1, id)
+        if self.2.is_empty() {
+            return soul_of(self.1, id);
+        }
+        // (a Soul is no node: its own links name its bodies)
+        match kind_now(self.1, self.2, id) {
+            Some(_) => self.ends(id, BODY_OF).first().copied().unwrap_or(id),
+            None => id,
+        }
+    }
+}
+
+impl<'a> Seen<'a> {
+    /// Whether `id` is no node of the world, or no more.
+    fn gone(&self, id: Id) -> bool {
+        match self.2.is_empty() {
+            true => self.1.handle(id).is_none(),
+            false => gone_now(self.1, self.2, id),
+        }
+    }
+
+    /// Each change of the entries written since the tree.
+    fn changes(&self) -> impl Iterator<Item = &Change> {
+        let of = |e: &'a Effect| match &e.body {
+            Body::Changes(cs) => cs.as_slice(),
+            _ => &[],
+        };
+        self.2.iter().flat_map(of).map(|c| &c.change)
+    }
+
+    /// The far ends of the links of plain type `ty` at `id`, the entries written since counted: one made in them, and
+    /// none that they end, by itself or with the node at either end.
+    fn ends(&self, id: Id, ty: &str) -> Vec<Id> {
+        let tree = self.1;
+        // (a Soul is no node, and never gone)
+        let gone = |n: Id| kind_now(tree, self.2, n).is_some() && gone_now(tree, self.2, n);
+        if gone(id) {
+            return Vec::new();
+        }
+        let cut = |link: Id| {
+            self.changes()
+                .any(|c| matches!(c, Change::Unlink { link: l } if *l == link))
+        };
+        let there = (tree.links_at(id).iter())
+            .filter(|e| plain(tree.ty(e).as_str()) == ty)
+            .map(|e| (e.link, e.other));
+        let made = self.changes().filter_map(|c| match c {
+            Change::Link {
+                link, ty: t, ends, ..
+            } if plain(t.as_str()) == ty && ends.contains(&id) => {
+                Some((*link, ends[usize::from(ends[0] == id)]))
+            }
+            _ => None,
+        });
+        there
+            .chain(made)
+            .filter(|(link, other)| !cut(*link) && !gone(*other))
+            .map(|(_, other)| other)
+            .collect()
+    }
+
+    /// Whether what is shown to the audience of `id` alone is shown to `soul`: to everyone, to it or a body of its, or
+    /// to a group it or a body of its is a member of.
+    fn given(&self, id: Id, soul: Id) -> bool {
+        let made = || {
+            self.changes().find_map(|c| match c {
+                Change::Create { node, audience, .. } if *node == id => Some(*audience),
+                _ => None,
+            })
+        };
+        let node = self.1.handle(id).and_then(|h| self.1.node(h));
+        match node.map(|n| n.audience()).or_else(made) {
+            None | Some(Audience::Everyone) => true,
+            Some(Audience::Of(of)) => {
+                of == soul || self.soul_of(of) == soul || self.linked(of, MEMBER, soul)
+            }
+        }
+    }
+}
+
+/// Whether the audience of `id` itself lets `soul` see it, as the tree and the entries written since leave it: the part of
+/// [`Closed::sight`] that the world's own pick asks of what holds a thing, having its own word for closed containers.
+pub(crate) fn given((tree, out): (&Tree, &[Effect]), id: Id, soul: Id) -> bool {
+    Seen(&Closed::default(), tree, out).given(id, soul)
+}
+
+/// Whether `id` and all it is in are for everyone by their audiences. One not in `tree` is. Lookups up the tree only.
+pub(crate) fn shown_to_all(tree: &Tree, id: Id) -> bool {
+    let node = |id: Id| tree.node(tree.handle(id)?);
+    std::iter::successors(node(id), |n| node(n.parent()?))
+        .take(MOST_ABOVE)
+        .all(|n| n.audience() == Audience::Everyone)
+}
+
+/// What a Soul may see of a thing ([`Closed::sight`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum InView {
+    Shown,
+    /// It is there, and that is not told: whoever answers the Soul says what it says of one that is gone.
+    Kept,
+    /// Gone, or never there.
+    Gone,
+}
+
+/// A world's entries by kind, and the closed kinds read from them once: for what asks both, so that nothing reads the
+/// closed kinds from every entry at each question.
+#[derive(Clone, Copy, Debug)]
+pub struct Entries<'a> {
+    pub kinds: &'a Json,
+    pub closed: &'a Closed,
+}
+
+impl<'a> Entries<'a> {
+    pub fn of(kinds: &'a Json, closed: &'a Closed) -> Entries<'a> {
+        Entries { kinds, closed }
     }
 }
 
@@ -265,18 +392,29 @@ pub(crate) fn field_kept(
         return false;
     };
     let none = Closed::default();
-    kept_fields(kind, entry)
-        .get(&n)
-        .is_some_and(|rule| !soul.is_some_and(|s| in_audience(&Seen(&none, tree), id, rule, s)))
+    kept_fields(kind, entry).get(&n).is_some_and(|rule| {
+        !soul.is_some_and(|s| in_audience(&Seen(&none, tree, &[]), id, rule, s))
+    })
 }
 
 impl Closed {
     /// The closed sections of `entries` (`(kind, entry)`); an entry with none, or an audience rule outside the
     /// closed list, adds nothing.
+    ///
+    /// A kind with no entry among them goes by the rule that stands for it ([`kept`]).
     pub fn of(entries: &[(String, Json)]) -> Closed {
+        Closed::with(entries, kept::standing())
+    }
+
+    /// [`Closed::of`], with `standing` for the kinds that have no entry.
+    fn with(entries: &[(String, Json)], standing: &[(String, Json)]) -> Closed {
         let mut kinds = BTreeMap::new();
         let mut kept = BTreeMap::new();
-        for (kind, entry) in entries {
+        let none = |k: &str| !entries.iter().any(|(e, _)| plain(e) == k);
+        for (kind, entry) in entries
+            .iter()
+            .chain(standing.iter().filter(|(k, _)| none(k)))
+        {
             let fields = kept_fields(kind, entry);
             if !fields.is_empty() {
                 kept.insert(plain(kind).to_owned(), fields);
@@ -331,7 +469,7 @@ impl Closed {
         };
         let told = |rule: &Rule| match asker {
             Some(Actor::Creator(_) | Actor::World) => true,
-            Some(Actor::Soul(s)) => in_audience(&Seen(self, tree), id, rule, s),
+            Some(Actor::Soul(s)) => in_audience(&Seen(self, tree, &[]), id, rule, s),
             None => false,
         };
         let kept = kept.iter().filter(|(_, rule)| !told(rule));
@@ -350,9 +488,15 @@ impl Closed {
         std::sync::Arc::new(self.kinds.keys().cloned().collect())
     }
 
+    /// One hash of what is kept from the public: the closed kinds and the kept fields.
+    pub fn digest(&self) -> String {
+        let all = format!("{:?} {:?}", self.names(), self.kept_names());
+        replica::encode::to_hex(&replica::ids::sha256(all.as_bytes()))
+    }
+
     /// Whether `entry`'s kind is a closed container, as [`Closed::of`] reads it: what is in it is kept from the public.
     pub fn closes(entry: &Json) -> bool {
-        !Closed::of(&[(String::from("k:k"), entry.clone())]).is_empty()
+        !Closed::with(&[(String::from("k:k"), entry.clone())], &[]).is_empty()
     }
 
     fn rule(&self, tree: &Tree, id: Id) -> Option<&Rule> {
@@ -385,6 +529,12 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
+    /// Whether `id` is one that what goes to everyone does not name (#3915): in a closed container, or not shown to all
+    /// ([`shown_to_all`]).
+    pub(crate) fn hidden_from_all(&self, tree: &Tree, id: Id) -> bool {
+        self.hides(tree, id) || !shown_to_all(tree, id)
+    }
+
     /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
     pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
         !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))
@@ -394,23 +544,51 @@ impl Closed {
     /// audience leaves out `soul` (#8745). The hider and the world's creator, whom only the sync thread knows
     /// ([`Withhold`]), are left out too: closed, never open, on a doubt.
     pub(crate) fn keeps_places_from(&self, tree: &Tree, thing: Id, soul: Id) -> bool {
-        !self.kinds.is_empty() && keeps_from(&Seen(self, tree), thing, soul)
+        !self.kinds.is_empty() && keeps_from(&Seen(self, tree, &[]), thing, soul)
     }
 
-    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
-    /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
-    /// put it there is left out as in [`Closed::keeps_places_from`].
-    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
-        !self.kinds.is_empty() && hides_from(&Seen(self, tree), id, body)
+    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812). Every
+    /// closed container above it counts, whichever it is directly in; the one who put it there is left out as in
+    /// [`Closed::keeps_places_from`]. The containers' part of [`Closed::sight`] and [`Closed::tells_of`] alone.
+    fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        !self.kinds.is_empty() && hides_from(&Seen(self, tree, &[]), id, body)
     }
 
-    /// [`Closed::hides_from`] asked for a Soul by its own id: what its own body holds, and that body itself, is never
-    /// hidden from it, wherever it hides (as `acts::hidden_from` has it for a body).
-    pub(crate) fn hidden_from_soul(&self, tree: &Tree, id: Id, soul: Id) -> bool {
-        self.hides_from(tree, id, soul) && {
-            let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
-            !std::iter::successors(Some(id), up).any(|n| soul_of(tree, n) == soul)
+    /// Whether `soul` (a Soul, or a body that has none) may see `id` in the world as `tree` and the entries `out` written
+    /// since leave it. This is the one question for what a Soul names or is told of; what the world picks by itself
+    /// is not held to it (a search of a place closed to whoever searches it finds what is in it).
+    ///
+    /// - Its own body, and what that holds at any depth, always, wherever the body hides.
+    /// - Not one in a closed container, at any depth, whose rule leaves the Soul out. Who put a thing in only the sync
+    ///   thread knows ([`Withhold`]), so this keeps a thing from its hider that its hider's copy has.
+    /// - Not one shown to somebody else alone, or in such a thing: a node's audience ([`Seen::given`]).
+    ///
+    /// Not asked here: who may use it (a private mark), how far it is, and what is in the places of a closed container
+    /// that itself is in the open ([`Closed::keeps_places_from`]). Lookups up the tree only, and with entries a pass
+    /// over them for each.
+    pub(crate) fn sight(&self, (tree, out): (&Tree, &[Effect]), id: Id, soul: Id) -> InView {
+        let f = Seen(self, tree, out);
+        if f.gone(id) {
+            return InView::Gone;
         }
+        let up = || std::iter::successors(Some(id), |n| f.above(*n)).take(MOST_ABOVE);
+        let kept =
+            !self.kinds.is_empty() && hides_from(&f, id, soul) || !up().all(|n| f.given(n, soul));
+        match kept && !up().any(|n| f.soul_of(n) == soul) {
+            true => InView::Kept,
+            false => InView::Shown,
+        }
+    }
+
+    /// Whether `id` is in the world and kept from `soul` ([`Closed::sight`]).
+    pub(crate) fn hidden_from_soul(&self, tree: &Tree, id: Id, soul: Id) -> bool {
+        self.sight((tree, &[]), id, soul) == InView::Kept
+    }
+
+    /// The same of the Soul of body `body`, or of the body itself where it has none: what a walk, an order and a crew's
+    /// way ask, as an act does.
+    pub(crate) fn hidden_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+        self.hidden_from_soul(tree, id, soul_of(tree, body))
     }
 
     /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
@@ -418,7 +596,7 @@ impl Closed {
     /// and no closed container keeps it from them: what the reader's own copy of the world shows by name. Where this is
     /// false the answer says "somebody". A private mark says who may use a thing, not who may see who stands there, so
     /// one reader is told of the others in a private house; a note many read leaves out a body private to anybody, as a
-    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here, as for [`Closed::hides_from`].
+    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here.
     /// Lookups up the tree only.
     pub(crate) fn tells_of(&self, tree: &Tree, id: Id, to: Option<Id>) -> bool {
         use replica::world_model::Audience;
@@ -430,7 +608,7 @@ impl Closed {
         if to.is_some() && (to == Some(id) || soul == Some(soul_of(tree, id))) {
             return true;
         }
-        let member = |of: Id| soul.is_some_and(|s| Seen(self, tree).linked(of, MEMBER, s));
+        let member = |of: Id| soul.is_some_and(|s| Seen(self, tree, &[]).linked(of, MEMBER, s));
         let open =
             std::iter::successors(node(id), |n| node(n.parent()?)).all(|n| match n.audience() {
                 Audience::Everyone => true,
@@ -530,36 +708,44 @@ pub(crate) fn said_as(
     out
 }
 
-/// The closed containers of the world's own tree, kept as its parts apply (#9226): what is hidden now is found from
-/// them, never by walking the whole tree for each refusal.
+/// The closed containers of the world's own tree, and the nodes shown to one audience alone, kept as its parts apply
+/// (#9226): what is hidden now is found from them, never by walking the whole tree for each refusal.
 #[derive(Debug, Default)]
-pub(crate) struct Containers(Vec<Id>);
+pub(crate) struct Containers {
+    closed: Vec<Id>,
+    private: Vec<Id>,
+}
 
 impl Containers {
     /// Those of `tree`, read whole once.
     pub(crate) fn of(closed: &Closed, tree: &Tree) -> Containers {
-        let mut out = Vec::new();
-        if closed.is_empty() {
-            return Containers(out);
-        }
+        let mut out = Containers::default();
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
-            if let Some(n) = tree.node(h)
-                && closed.kinds.contains_key(plain(n.kind().as_str()))
-            {
-                out.push(n.id());
+            let Some(n) = tree.node(h) else { continue };
+            if closed.kinds.contains_key(plain(n.kind().as_str())) {
+                out.closed.push(n.id());
+            }
+            if n.audience() != Audience::Everyone {
+                out.private.push(n.id());
             }
         }
-        Containers(out)
+        out
     }
 
-    /// Follows `part`, applied to `tree`: the containers it made. One taken out is let go when the next is made, and
-    /// holds nothing until then.
+    /// Whether nothing in the world may be hidden from anybody: there is no such container and no such node.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.closed.is_empty() && self.private.is_empty()
+    }
+
+    /// Follows `part`, applied to `tree`: those it made. One taken out is let go when the next is made, and holds nothing
+    /// until then.
     pub(crate) fn applied(&mut self, closed: &Closed, tree: &Tree, part: &Part) {
-        if closed.is_empty() {
-            return;
-        }
+        let add = |to: &mut Vec<Id>, node: Id| {
+            to.retain(|c| *c != node && tree.handle(*c).is_some());
+            to.push(node);
+        };
         for e in &part.effects {
             let changes = match &e.body {
                 Body::Changes(cs) => cs,
@@ -567,22 +753,33 @@ impl Containers {
                 _ => continue,
             };
             for c in changes {
-                if let Change::Create { node, kind, .. } = &c.change
-                    && closed.kinds.contains_key(plain(kind.as_str()))
-                {
-                    self.0.retain(|c| c != node && tree.handle(*c).is_some());
-                    self.0.push(*node);
+                let Change::Create {
+                    node,
+                    kind,
+                    audience,
+                    ..
+                } = &c.change
+                else {
+                    continue;
+                };
+                if closed.kinds.contains_key(plain(kind.as_str())) {
+                    add(&mut self.closed, *node);
+                }
+                if *audience != Audience::Everyone {
+                    add(&mut self.private, *node);
                 }
             }
         }
     }
 
-    /// Every node in one now, at any depth: those [`Closed::hides`]. One that is in two of them is given twice.
+    /// Every node in a container now, at any depth, those [`Closed::hides`], and every one shown to one audience alone,
+    /// with all it holds. One that is in two of them is given twice.
     fn inside<'a>(&'a self, tree: &'a Tree) -> impl Iterator<Item = Id> + 'a {
         let mut todo: Vec<Handle> = Vec::new();
-        for c in self.0.iter().filter_map(|c| tree.handle(*c)) {
+        for c in self.closed.iter().filter_map(|c| tree.handle(*c)) {
             todo.extend(tree.children(c).unwrap_or_default());
         }
+        todo.extend(self.private.iter().filter_map(|c| tree.handle(*c)));
         std::iter::from_fn(move || {
             let h = todo.pop()?;
             todo.extend(tree.children(h).unwrap_or_default());
@@ -606,8 +803,8 @@ fn is_said(id: &Id, scope: &[u8], n: u64) -> bool {
 /// `words` with each id in them that is of a node `hidden` says is replaced by [`UNSEEN`]; none when they name none.
 /// Said by its scope's first byte an id can be more than one node's: hidden when one of them is (closed, never open, on
 /// a doubt). An id `given` by the reader itself is said back, hidden or not: that it is replaced would tell its asker
-/// that the thing is there, where an id that never was comes back as it is. Only what is in a closed container now
-/// (`containers`) is asked of, and only for words that say an id not given.
+/// that the thing is there, where an id that never was comes back as it is. Only what is in a closed container now, or
+/// shown to one audience alone (`containers`), is asked of, and only for words that say an id not given.
 pub(crate) fn unsaid(
     tree: &Tree,
     containers: &Containers,
@@ -795,7 +992,7 @@ impl Withhold {
             // The hider: of what it put in this container, itself or in what held it, not of what that stands on.
             let hider = put.and_then(|by| by.get(&container)) == Some(&soul);
             let rule = self.closed.rule(tree, container);
-            let seen = Seen(&self.closed, tree);
+            let seen = Seen(&self.closed, tree, &[]);
             if !hider && !rule.is_some_and(|r| in_audience(&seen, container, r, soul)) {
                 return true;
             }
@@ -826,6 +1023,8 @@ impl Withhold {
                         held.extend(f.keys().copied());
                     }
                 }
+                // A field in blocks: each of its records holds some of it, or names what does. Its rows name no node.
+                held.extend(replica::tree::field_of(&m));
                 (
                     m.get(&1).and_then(|v| read_id(v).ok()),
                     !m.contains_key(&1) && m.contains_key(&10),
@@ -1218,6 +1417,11 @@ fn unnamed(
             continue;
         };
         let Some(Value::Map(fields)) = r.get_mut(&6) else {
+            // A field of tiles in blocks: its rows hold numbers and bytes alone (`replica::tree::blocks`), and an id is
+            // a list, so it names no one and stays as it is.
+            if replica::tree::is_index(&r) {
+                kept.push(item);
+            }
             continue;
         };
         if !fields.values().any(|v| replica::unnamed::names(v, &hidden)) {
@@ -2612,6 +2816,216 @@ mod tests {
     }
 
     #[test]
+    /// #3915: what a Soul may see is one question with one answer, over every pair of a thing and a Soul, whatever a tick
+    /// writes: asked of the tree with that tick's entries it is what it is of the tree they leave. It is what the
+    /// closed containers above, the audience of each node above and the Soul's own body say; and what a Soul may see the
+    /// sync copy does not withhold from it.
+    fn what_a_soul_may_see_is_one_answer_before_and_after_the_ticks_entries_land() {
+        let mut b = Both::new();
+        let zone = b.h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 3_915_000 + n).unwrap();
+        let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
+        let kind = |plain: &str| {
+            let mut kinds = b.h.kinds.iter().map(Name::as_str);
+            let full = kinds.find(|k| k.split('@').next() == Some(plain));
+            full.expect("a kind of the fixture").to_owned()
+        };
+        let plain_kind = kind("souls:sofa");
+        let (crate_, key, thing, inner, group) = (id(1), id(2), id(3), id(4), id(5));
+        let (one, two, three, nobody) = (id(11), id(12), id(13), id(14));
+        let (ones, twos_body, groups, held) = (id(21), id(22), id(23), id(24));
+        let (later, in_later) = (id(31), id(32));
+        let things = [
+            crate_, key, thing, inner, group, one, two, three, nobody, ones, twos_body, groups,
+            held, later, in_later,
+        ];
+        let souls = [soul(1), soul(2), soul(3), nobody];
+        // What is shown to one audience is written by an entry of that audience.
+        let shown_to = |node: Id, of: Id| {
+            let mut c = make(node, &plain_kind, pose(zone, None));
+            if let Change::Create { audience, .. } = &mut c {
+                *audience = Audience::Of(of);
+            }
+            let mut e = changes(zone, vec![c]);
+            e.envelope.audience = Audience::Of(of);
+            e
+        };
+        let at = |node: Id, c: Change| vec![changes(node, vec![c])];
+        let opener = |n: u64, ends: [Id; 2]| link(id(n), "souls:opener", ends);
+        let everything = changes(
+            zone,
+            vec![
+                make(crate_, BOX, pose(zone, None)),
+                make(key, THING, pose(zone, None)),
+                make(thing, &plain_kind, pose(zone, None)),
+                make(inner, &plain_kind, pose(crate_, Some(1))),
+                make(group, &plain_kind, pose(zone, None)),
+                make(one, BODY, pose(zone, None)),
+                make(two, BODY, pose(zone, None)),
+                make(three, BODY, pose(zone, None)),
+                make(nobody, BODY, pose(zone, None)),
+                make(held, &plain_kind, pose(two, Some(1))),
+                link(id(41), BODY_OF, [one, soul(1)]),
+                link(id(42), BODY_OF, [two, soul(2)]),
+                link(id(43), BODY_OF, [three, soul(3)]),
+            ],
+        );
+        let private = vec![
+            shown_to(ones, soul(1)),
+            shown_to(twos_body, two),
+            shown_to(groups, group),
+        ];
+        let made_and_filled = vec![changes(
+            zone,
+            vec![
+                make(later, BOX, pose(zone, None)),
+                make(in_later, &plain_kind, pose(later, Some(1))),
+                opener(52, [later, two]),
+            ],
+        )];
+        let h = &b.h.clone();
+        let ticks = [
+            ("all made", vec![everything]),
+            ("things shown to one audience alone", private),
+            (
+                "a thing put in",
+                hand(h, id(60), thing, pose(crate_, Some(2))),
+            ),
+            ("the first looks in", at(crate_, opener(51, [crate_, one]))),
+            (
+                "a closed one put in",
+                hand(h, id(61), key, pose(crate_, Some(3))),
+            ),
+            (
+                "the thing put in that",
+                hand(h, id(62), thing, pose(key, Some(1))),
+            ),
+            (
+                "the first owns that",
+                at(key, link(id(53), OWNS, [key, soul(1)])),
+            ),
+            (
+                "the second hides in it",
+                hand(h, id(63), two, pose(key, Some(2))),
+            ),
+            (
+                "and takes the thing",
+                hand(h, id(64), thing, pose(two, Some(2))),
+            ),
+            ("one made, filled and looked into", made_and_filled),
+            (
+                "the third joins the group",
+                at(group, link(id(54), MEMBER, [group, soul(3)])),
+            ),
+            (
+                "the first looks in no more",
+                at(crate_, Change::Unlink { link: id(51) }),
+            ),
+            (
+                "the second steps out",
+                hand(h, id(65), two, pose(zone, None)),
+            ),
+            ("a thing is gone", at(inner, Change::Remove { node: inner })),
+            ("a body is gone", at(two, Change::Remove { node: two })),
+            (
+                "a container is gone with all in it",
+                at(crate_, Change::Remove { node: crate_ }),
+            ),
+        ];
+        let mut said: BTreeMap<InView, usize> = BTreeMap::new();
+        let mut changed = 0;
+        for (tick, effects) in ticks {
+            let look = |b: &Both, out: &[Effect]| -> Vec<InView> {
+                let of = |t: Id| souls.map(|s| b.closed.sight((&b.tree, out), t, s));
+                things.iter().flat_map(|t| of(*t)).collect()
+            };
+            let (before, with) = (look(&b, &[]), look(&b, &effects));
+            b.apply(effects);
+            let after = look(&b, &[]);
+            changed += before.iter().zip(&after).filter(|(a, b)| a != b).count();
+            let withhold = Withhold::new(b.closed.clone());
+            let tree = &b.tree;
+            let pairs = things.iter().flat_map(|t| souls.map(|s| (*t, s)));
+            for (i, (t, s)) in pairs.enumerate() {
+                let pair = format!("{tick}: {} for {}", show(t), show(s));
+                assert_eq!(with[i], after[i], "{pair}");
+                let node = |n: Id| tree.node(tree.handle(n)?);
+                let up = || std::iter::successors(node(t), |n| node(n.parent()?));
+                let member = |of: Id| {
+                    let mut links = tree.links_at(of).iter();
+                    links.any(|e| tree.ty(e).as_str() == MEMBER && e.other == s)
+                };
+                let own = up().any(|n| soul_of(tree, n.id()) == s);
+                let private = up().any(|n| match n.audience() {
+                    Audience::Everyone => false,
+                    Audience::Of(of) => of != s && soul_of(tree, of) != s && !member(of),
+                });
+                let want = match node(t) {
+                    None => InView::Gone,
+                    Some(_) if own => InView::Shown,
+                    Some(_) if private || b.closed.hides_from(tree, t, s) => InView::Kept,
+                    Some(_) => InView::Shown,
+                };
+                assert_eq!(after[i], want, "{pair}");
+                if want == InView::Shown {
+                    assert!(!withhold.withheld(tree, Some(Actor::Soul(s)), t), "{pair}");
+                }
+                *said.entry(want).or_default() += 1;
+            }
+            let sees = |t: Id, n: u64| b.closed.sight((tree, &[]), t, soul(n));
+            // What goes to everyone names what a Soul nobody has told of anything may see, and no more.
+            let containers = Containers::of(&b.closed, tree);
+            for t in things.into_iter().filter(|t| tree.handle(*t).is_some()) {
+                let named = !b.closed.hidden_from_all(tree, t);
+                assert_eq!(named, sees(t, 99) == InView::Shown, "{tick}: {}", show(t));
+                let words = format!("{} is near", show(t));
+                let kept = |id| b.closed.hidden_from_all(tree, id);
+                let said = unsaid(tree, &containers, &words, &[], &kept);
+                let unseen = format!("{UNSEEN} is near");
+                assert_eq!(said, (!named).then_some(unseen), "{tick}: {words}");
+            }
+            match tick {
+                "things shown to one audience alone" => {
+                    assert!(b.closed.hidden_from_all(tree, ones));
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(ones, n) == InView::Shown),
+                        [true, false, false]
+                    );
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(twos_body, n) == InView::Shown),
+                        [false, true, false]
+                    );
+                    assert_eq!([1, 2, 3].map(|n| sees(groups, n)), [InView::Kept; 3]);
+                }
+                "the first looks in" => {
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(thing, n) == InView::Shown),
+                        [true, false, false]
+                    );
+                }
+                "the thing put in that" => {
+                    assert_eq!(sees(thing, 1), InView::Kept, "both are asked")
+                }
+                "and takes the thing" => {
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(thing, n) == InView::Shown),
+                        [true, true, false]
+                    );
+                }
+                "the third joins the group" => assert_eq!(sees(groups, 3), InView::Shown),
+                _ => {}
+            }
+        }
+        println!("#3915: {said:?} pairs, {changed} changed by a tick's entries");
+        assert!(said.len() == 3 && changed > 20);
+        assert_eq!(
+            b.closed.sight((&b.tree, &[]), id(999), soul(1)),
+            InView::Gone,
+            "one that never was"
+        );
+    }
+
+    #[test]
     /// #8937: on a doubt, closed. A body two Souls are linked to as theirs is nobody's to the log's reader, so a link
     /// to it shows nobody the contents.
     fn a_body_of_two_souls_sees_into_nothing() {
@@ -2732,6 +3146,25 @@ mod tests {
             assert!(inside.contains(&hider));
         }
 
+        // One shown to a Soul alone, made later, is as unsaid to another, and said to that Soul (#3915).
+        let note = id(77);
+        let mut own = make(note, THING, pose(zone, None));
+        if let Change::Create { audience, .. } = &mut own {
+            *audience = Audience::Of(soul(1));
+        }
+        let mut own = changes(zone, vec![own]);
+        own.envelope.audience = Audience::Of(soul(1));
+        let part = b.apply(vec![own]);
+        containers.applied(&b.closed, &b.tree, &part);
+        for kept in [&containers, &Containers::of(&b.closed, &b.tree)] {
+            let read = |s: Id| {
+                let hidden = |i: Id| b.closed.hidden_from_soul(&b.tree, i, s);
+                unsaid(&b.tree, kept, &show(note), &[], &hidden)
+            };
+            assert_eq!(read(soul(2)), Some(UNSEEN.to_owned()));
+            assert_eq!(read(soul(1)), None);
+        }
+
         // The activity's node removed: the index lets go of it.
         let part = b.apply(vec![changes(ring, vec![Change::Remove { node: ring }])]);
         index.applied(&b.tree, &part);
@@ -2845,6 +3278,18 @@ mod tests {
         };
         assert!(w.withholds_record(&tree, soul(other), &record(&[30, 31])));
         assert!(w.withholds_record(&tree, None, &record(&[30, 31])));
+        // And a block of the field, or an index over its blocks (`replica::tree`), which name it in key 12.
+        for keys in [[14, 15], [10, 11]] {
+            let part = |field: u64| {
+                let mut m = BTreeMap::from([(1, thing.to_value()), (12, Value::Uint(field))]);
+                m.extend(keys.map(|k| (k, Value::Array(Vec::new()))));
+                encode(&Value::Map(m)).unwrap()
+            };
+            assert!(w.withholds_record(&tree, soul(other), &part(30)));
+            assert!(w.withholds_record(&tree, None, &part(30)));
+            assert!(!w.withholds_record(&tree, soul(player), &part(30)));
+            assert!(!w.withholds_record(&tree, soul(other), &part(31)));
+        }
         assert!(!w.withholds_record(&tree, soul(player), &record(&[30, 31])));
         assert!(!w.withholds_record(&tree, god, &record(&[30, 31, 32])));
         assert!(!w.withholds_record(&tree, soul(other), &record(&[31, 33])));
@@ -2905,6 +3350,64 @@ mod tests {
         assert!(plain_world.parent.is_empty(), "nothing followed");
         assert!(open.kept_from(&tree, None, thing).is_empty());
         assert!(!Withhold::new(open).withholds_record(&tree, None, &record(&[30])));
+    }
+
+    #[test]
+    /// A node's record rewritten for a field that names a hidden thing keeps the node's field of tiles, which is an
+    /// index of blocks and no record with fields of its own: a Soul whose ground were rewritten so had no ground.
+    fn a_record_rewritten_for_a_name_keeps_the_nodes_field_of_tiles() {
+        use replica::tree::BIG_FIELD;
+        let h = header().beginning(1).unwrap();
+        let zone = h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 10_197_000 + n).unwrap();
+        let (ground, thing) = (id(1), id(2));
+        let mut replica = replica::apply::Replica::start(h.stored()).unwrap();
+        let tree = replica.tree_for_seal();
+        let tile = |k: u64| {
+            let rows = vec![k as u8; 2_000];
+            Value::Array(vec![
+                Value::Uint(k % 8),
+                Value::Uint(k / 8),
+                Value::Bytes(rows),
+            ])
+        };
+        let names = |n: u64| Value::Array((0..n).map(|_| thing.to_value()).collect());
+        let mut made = make(ground, BOX, pose(zone, None));
+        if let Change::Create { fields, .. } = &mut made {
+            fields.insert(25, Value::Array((0..64).map(tile).collect()));
+            fields.insert(26, names(1));
+            // One of the same size that names the thing in every row: its record is rewritten.
+            fields.insert(27, names(4_000));
+        }
+        tree.apply(&h, &part(&h, tree.next(), vec![changes(zone, vec![made])]))
+            .unwrap();
+        let sealed = tree.seal().unwrap();
+        let all: BTreeMap<Vec<u8>, Vec<u8>> = sealed
+            .nodes
+            .iter()
+            .map(|(h, b)| (h.to_bytes(), b.clone()))
+            .collect();
+        let at = sealed.ids.iter().position(|i| *i == (ground, 0)).unwrap();
+        let Value::Map(mut m) = decode(&sealed.nodes[at].1).unwrap().value else {
+            panic!("a record is a map")
+        };
+        let tiles = |m: &BTreeMap<u64, Value>| replica::sync::big_field(m, 25).map(<[u8]>::to_vec);
+        let was = tiles(&m).expect("a record of its own");
+        assert!(encode(&names(4_000)).unwrap().len() >= BIG_FIELD);
+        let mut out = Redaction::default();
+        let left_out = unnamed(
+            &mut m,
+            &[thing].into(),
+            &mut |h| all.get(h).cloned(),
+            &mut out,
+        );
+        assert_eq!(left_out, Vec::<Vec<u8>>::new());
+        assert_eq!(tiles(&m), Some(was));
+        let small = |m: &BTreeMap<u64, Value>| match m.get(&6) {
+            Some(Value::Map(f)) => f.get(&26).cloned(),
+            _ => None,
+        };
+        assert!(small(&m).is_none_or(|v| !replica::unnamed::names(&v, &|i| i == thing)));
     }
 
     #[test]

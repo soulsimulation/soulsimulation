@@ -48,7 +48,7 @@ pub enum Ask {
 pub enum Answer {
     Distance(i64),
     Point(Vec3),
-    /// The bodies near, in id order.
+    /// The bodies near, in id order; somebody lying by three points, the middle first ([`Near::end`]).
     Near(Vec<Near>),
 }
 
@@ -59,6 +59,8 @@ pub struct Near {
     pub id: Id,
     pub position: Vec3,
     pub velocity: Vec3,
+    /// Not its middle: toward the head or the feet of somebody lying, whose middle is here by itself (#10258).
+    pub end: bool,
 }
 
 /// A field the world shows on a body it is carrying across a link (rule 7, `Host::cross`): the link's id.
@@ -197,6 +199,11 @@ pub trait Host {
     fn position(&self, node: Id) -> Option<Vec3> {
         self.read(node).map(|s| s.position)
     }
+    /// What a node stands in and its position there, as [`Host::read`] shows them: a world may answer without copying the
+    /// rest of the node.
+    fn placed(&self, node: Id) -> Option<(Option<Id>, Vec3)> {
+        self.read(node).map(|s| (s.parent, s.position))
+    }
     /// An answer about geometry, in integers, or none.
     fn ask(&self, q: &Ask) -> Option<Answer>;
     /// Where the body may stand within `reach` of `at` (µm, the frame of the node it stands on) to act there (C15,
@@ -235,6 +242,11 @@ pub trait Host {
     fn apart(&self, _other: Id) -> Option<i64> {
         None
     }
+    /// Whether another body rests on `at` of `node` (µm), the stand point this body's walk at step `step` went to, and
+    /// the move after it does not reach from where the walk ended. `false` when the world does not say.
+    fn kept_off(&self, _step: usize, _node: Id, _at: Vec3) -> bool {
+        false
+    }
     /// Whether a body standing at `at` (µm, the frame of the floor the body stands on) stands in the way of a link: near
     /// one of its ends there, or on its line (a doorway, a stair, a ladder; #9251); with `more`, that much farther from
     /// its ends too, µm. `false` when the world does not say.
@@ -245,6 +257,11 @@ pub trait Host {
     /// None if the world cannot preview that step.
     fn step_position(&self, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
         None
+    }
+    /// Whether the world would refuse the body's next step by `input`, which ends its walk: that very step, tried and not
+    /// taken. `false` when the world does not say.
+    fn step_refused(&self, _input: ControllerInput, _dt: Micros) -> bool {
+        false
     }
     /// Whether the body stands within a hand's reach of `node` now, as the world measures a form's reach (#4086): a
     /// hand step's contact needs it. `None` when the world cannot place the body or the node, or does not say.

@@ -125,6 +125,16 @@ void test('a patched material stays in its merged batch through the switch', asy
   } finally { off(); }
 });
 
+void test('what a feature does before the first link is linked with the scene, once dressed, and undone when the look goes off', () => {
+  const made = new THREE.MeshStandardMaterial(), thing = mesh(made), told: string[] = [];
+  const offs = [registerLookPatch({ id: 'test-early', order: 1, applies: (m) => m === made, patch: () => true }), registerLookFrame({ id: 'test-early', start() { told.push('start'); }, beforeLink({ scene }) { if (!thing.parent) scene.add(thing); told.push('before'); return () => { thing.removeFromParent(); told.push('undone'); }; } }),
+    registerLookFrame({ id: 'test-broken', beforeLink() { throw Error('not the others\' trouble'); } })];
+  try {
+    const v = view('?look=next'), was = compileUnderLook(made); assert.notEqual(made.onBeforeCompile, was, 'the look is on it before any frame'); v.look.scan(v.scene); v.look.scan(thing); assert.deepEqual(told, ['before', 'before'], 'a part of the scene does not call it');
+    v.look.set(false); assert.deepEqual([thing.parent, told.at(-1)], [null, 'undone']); v.look.dispose();
+  } finally { for (const off of offs) off(); }
+});
+
 void test('subjects match a material, the object or what it is part of; hours read the drawn clock', () => {
   const m = mesh(new THREE.MeshStandardMaterial({ name: 'clear-pane' })), entity = new THREE.Group(); entity.userData.entity = 'hall_1'; entity.name = 'entity Hall'; entity.add(m);
   const is = (...p: string[]) => lookMatches(p, m.material as THREE.Material, m);
@@ -134,4 +144,17 @@ void test('subjects match a material, the object or what it is part of; hours re
   const pool = new THREE.Object3D(); pool.name = 'instances:4f9a:1'; pool.userData.part = 'instances:kit:glass:2';
   assert.deepEqual(['*kit:glass:2', 'instances:kit:glass:*', 'kit:glass:2'].map((p) => lookMatches([p], null, pool)), [true, true, false]);
   assert.equal(hourOfDay('2026-06-21T16:30:00'), 16.5); assert.equal(hourOfDay(null), null);
+});
+
+void test('a closed view keeps nothing: its scene can be freed, whatever has looked at it', async () => {
+  const names = () => Object.keys(globalThis).filter((k) => k.startsWith('__')), before = names(); let scene: WeakRef<THREE.Scene> | null = null;
+  (() => {
+    const v = view('?look=next'); v.scene.add(mesh(new THREE.MeshStandardMaterial())); v.look.scan(v.scene);
+    v.look.frame({ night: 0, light: { setLookScale() {} } } as unknown as LookFrameContext); assert.ok(names().length > before.length, 'its probes are there while it is on');
+    v.look.set(false); v.look.dispose(); v.scene.clear(); scene = new WeakRef(v.scene);
+  })();
+  assert.deepEqual(names(), before);
+  const { setFlagsFromString } = await import('node:v8'), { runInNewContext } = await import('node:vm'); setFlagsFromString('--expose-gc'); const collect = runInNewContext('gc') as () => void;
+  for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 0)); collect(); }
+  assert.equal((scene as unknown as WeakRef<THREE.Scene>).deref()?.type, undefined);
 });

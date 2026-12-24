@@ -39,7 +39,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
-use replica::tree::{Rules, Tree};
+use replica::tree::{Place, Rules, Tree};
 use replica::world_model::show;
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::ground::scene::{slot_point, xform_to};
@@ -47,12 +47,16 @@ use sim::setdown::{self as e4, What};
 use sim::slots::hands::Entry;
 use sim::walk::town::Town;
 
+use crate::closed::Closed;
 use crate::edit_places::point_of;
 
 type R<T> = Result<T, Refusal>;
 
 /// The verb of a set-down.
 pub const VERB: &str = "hands:set-down";
+/// The name by which a receipt says, beside its words, that what was put down counts as somebody else's now
+/// (`replica::who_may::counts_as`).
+pub const COUNTS_AS: &str = "souls:counts-as";
 /// The namespace of a placement word or a facing in the intent: a text in a part is a namespaced name
 /// (`v2/docs/effects.md`), so `here` is sent as `place:here`.
 pub const NS: &str = "place:";
@@ -104,19 +108,62 @@ pub(crate) fn descent_blockers(
     rest: &[replica::kinds::solid::Solid],
     rise: i64,
 ) -> R<Vec<Id>> {
+    let standing = bodies_on(tree, (entries, now), controller, ground)?;
+    blockers_among(&standing, rest, rise)
+}
+
+/// A body as a landing meets it: the point it stands at in the ground's frame, and its measure.
+#[derive(PartialEq)]
+pub(crate) struct Standing {
+    id: Id,
+    at: Vec3,
+    radius_mm: i64,
+    height_mm: i64,
+    /// How much farther than its radius it may reach as it lies or sits, µm.
+    long: i64,
+}
+
+/// [`descent_blockers`] of the bodies `standing` ([`bodies_on`]).
+pub(crate) fn blockers_among(
+    standing: &[Standing],
+    rest: &[replica::kinds::solid::Solid],
+    rise: i64,
+) -> R<Vec<Id>> {
     use sim::ground::{BODY_HIGH, BODY_LOW, cut_round, scene};
 
-    let bad = |detail: String| refusal("setdown.body-check", detail);
     if rest.is_empty()
         || rise < 0
         || rest
             .iter()
             .any(|q| q.y1 <= q.y0 || q.y1.checked_add(rise).is_none())
     {
-        return Err(bad(
-            "a resting load needs an outline and a positive height span".into(),
-        ));
+        let why = "a resting load needs an outline and a positive height span";
+        return Err(refusal("setdown.body-check", why));
     }
+    let bars = |b: &&Standing| {
+        rest.iter().any(|q| {
+            let touches = q.y1 + rise > b.at.y
+                && q.y0 < b.at.y + b.height_mm * 1000
+                && scene::within(&q.ring, [b.at.x, b.at.z], b.radius_mm * 1000 + b.long);
+            let off_ground = q.y1 > b.at.y + BODY_LOW * 1000
+                && q.y0 < b.at.y + BODY_HIGH * 1000
+                && cut_round(&q.ring, [b.at.x, b.at.z], b.radius_mm);
+            touches || off_ground
+        })
+    };
+    let mut blocked: Vec<Id> = standing.iter().filter(bars).map(|b| b.id).collect();
+    blocked.sort();
+    Ok(blocked)
+}
+
+/// Where each body `controller` has stands on `ground` at `now`.
+pub(crate) fn bodies_on(
+    tree: &Tree,
+    (entries, now): (&Json, Micros),
+    controller: &sim::controller::Controller,
+    ground: Id,
+) -> R<Vec<Standing>> {
+    let bad = |detail: String| refusal("setdown.body-check", detail);
     let frame = tree
         .handle(ground)
         .ok_or_else(|| bad("no resting ground".into()))?;
@@ -127,7 +174,7 @@ pub(crate) fn descent_blockers(
     } else {
         replica::pose::Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
     };
-    let mut blocked = Vec::new();
+    let mut out = Vec::new();
     for id in controller.ids() {
         let body = controller
             .body(id)
@@ -164,10 +211,9 @@ pub(crate) fn descent_blockers(
             world.y - to_root.pos.y,
             world.z - to_root.pos.z,
         );
-        let p = inverse
+        let at = inverse
             .rotate(relative)
             .map_err(|e| bad(format!("{e:?}")))?;
-        let radius = build.size.radius_mm();
         let lies = controller
             .input(id)
             .ok_or_else(|| bad(format!("no input for {}", show(id))))?
@@ -178,20 +224,15 @@ pub(crate) fn descent_blockers(
         } else {
             0
         };
-        if rest.iter().any(|q| {
-            let touches = q.y1 + rise > p.y
-                && q.y0 < p.y + build.height_mm * 1000
-                && scene::within(&q.ring, [p.x, p.z], radius * 1000 + long);
-            let off_ground = q.y1 > p.y + BODY_LOW * 1000
-                && q.y0 < p.y + BODY_HIGH * 1000
-                && cut_round(&q.ring, [p.x, p.z], radius);
-            touches || off_ground
-        }) {
-            blocked.push(id);
-        }
+        out.push(Standing {
+            id,
+            at,
+            radius_mm: build.size.radius_mm(),
+            height_mm: build.height_mm,
+            long,
+        });
     }
-    blocked.sort();
-    Ok(blocked)
+    Ok(out)
 }
 
 /// A set-down as the clock thread takes it, for the checker.
@@ -251,6 +292,12 @@ pub struct Checked {
     pub open: bool,
     /// What its words named ([`Ask::named`]), asked the hiding rule again at the commit (#8921).
     pub named: [Option<Id>; 2],
+    /// What it is put on, where in `parent` it goes, and what was near that point when it was chosen ([`came`]).
+    pub surface: Id,
+    pub at: Vec3,
+    pub beside: BTreeMap<Id, Rests>,
+    /// Whether what it goes in and what it stands on were private to someone else when it was chosen ([`shut`]).
+    pub shut: [bool; 2],
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
@@ -483,12 +530,13 @@ pub(crate) fn stood(
 
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
-/// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind.
+/// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind, and
+/// `closed` the closed kinds among them: a table its Soul may not see is never named as the next step.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
     a: &Ask,
     copy: &Replica,
-    entries: &Json,
+    (entries, closed): (&Json, &Closed),
     town: Option<&mut Town>,
     rules: &Rules,
     mint: &mut Minter,
@@ -540,6 +588,7 @@ pub fn check(
     };
     let header = copy.header();
     let none = |_: &Name| None;
+    let unseen = |id| closed.hidden_from(&tree, id, a.body);
     // #8843: a body of another class out of reach is sent to a point on its own class's ground.
     let planned = town.with_grounds(reach.size, |_, ground, sized| {
         let mut w = e4::World {
@@ -548,10 +597,11 @@ pub fn check(
             ground,
             sized,
             outlines: &none,
+            unseen: &unseen,
             header,
             mint,
         };
-        e4::plan_told(&mut w, &ask, a.at)
+        e4::plan_told(&mut w, &ask, a.at, a.clock)
     });
     // #8833: a place out of reach, with where to stand for it as a fact beside the words.
     let planned = planned.map_err(|n| far_told(n, open))?;
@@ -576,11 +626,14 @@ pub fn check(
     if let Some(o) = safety::refused(&found, |_| false) {
         return Err(refusal(safety::OVERLAPS, o.text()).into());
     }
+    let (parent, surface) = (planned.chosen.parent, planned.chosen.surface);
+    let at = planned.chosen.pose.position;
+    let beside = beside(copy.tree(), [parent, surface], at, (a.thing, &souls)).collect();
     Ok(Checked {
         thing: a.thing,
         body: a.body,
         hand,
-        parent: planned.chosen.parent,
+        parent,
         entries: planned.entries,
         walk: planned.walk,
         guard,
@@ -591,6 +644,10 @@ pub fn check(
         stood: stands.then_some((frame.node, position)),
         open: frame.node == open,
         named: a.named(),
+        surface,
+        at,
+        beside,
+        shut: not_ones_own(copy.tree(), [parent, surface], a.soul),
     })
 }
 
@@ -851,6 +908,7 @@ pub fn check_makes(
                     ground: &mut *ground,
                     sized: None,
                     outlines: &outline,
+                    unseen: &|_| false,
                     header,
                     mint: &mut *mint,
                 };
@@ -962,6 +1020,68 @@ pub fn part_verdict(v: &[replica::edit::Unsafe]) -> Result<(), PartRefusal> {
         reason,
         unsafe_bodies: v.to_vec(),
     })
+}
+
+/// How far on the plan from where a thing is put down another put down since is looked at, µm: past the size of what
+/// hands carry.
+const BESIDE: u64 = 5_000_000;
+
+/// Where a thing rests: the node it is on or in, its place there when it is in one, and its pose.
+pub type Rests = (Id, Option<u64>, Place);
+
+/// What rests within [`BESIDE`] of point `at` of node `parent`, in `parent` or on `surface` (what the thing is put on),
+/// in a place that has a point or in none, but for `thing` and the bodies `souls`: what is carried goes with its body.
+/// Lookups only.
+fn beside<'a>(
+    tree: &'a Tree,
+    [parent, surface]: [Id; 2],
+    at: Vec3,
+    (thing, souls): (Id, &'a [Who]),
+) -> impl Iterator<Item = (Id, Rests)> + 'a {
+    let other = Some(surface).filter(|s| *s != parent);
+    [Some(parent), other]
+        .into_iter()
+        .flatten()
+        .filter_map(move |on| {
+            let spot = e4::across(tree, parent, at, on).ok()?;
+            Some((on, tree.handle(on)?, spot))
+        })
+        .flat_map(move |(on, h, spot)| {
+            let of = tree.children(h).unwrap_or(&[]).iter();
+            of.filter_map(move |&c| {
+                let n = tree.node(c).filter(|n| n.moved().is_none())?;
+                let place = n.place()?;
+                let point = match n.slot() {
+                    Some(slot) => slot_point(tree, h, slot)?,
+                    None => Vec3::ZERO,
+                };
+                let p = point.plus(place.position).ok()?;
+                let near = p.x.abs_diff(spot.x) <= BESIDE && p.z.abs_diff(spot.z) <= BESIDE;
+                let counts = near && n.id() != thing && souls.iter().all(|w| w.body != n.id());
+                counts.then(|| (n.id(), (on, n.slot(), place)))
+            })
+        })
+}
+
+/// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
+/// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
+/// changes nothing.
+pub fn came(tree: &Tree, rules: &Rules, c: &Checked) -> bool {
+    beside(tree, [c.parent, c.surface], c.at, (c.thing, &c.souls)).any(|(id, rests)| {
+        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, &c.outline)
+    })
+}
+
+/// Which of `on` are private to someone other than `soul`.
+fn not_ones_own(tree: &Tree, on: [Id; 2], soul: Id) -> [bool; 2] {
+    on.map(|n| replica::who_may::private_to(tree, n, soul).is_some())
+}
+
+/// Whether what `c` goes in or stands on was made private to someone other than `soul` since that was chosen: it is
+/// planned again, so the words asked for choose as on a thing that was private all along.
+pub fn shut(tree: &Tree, c: &Checked, soul: Id) -> bool {
+    let now = not_ones_own(tree, [c.parent, c.surface], soul);
+    now.iter().zip(c.shut).any(|(now, then)| *now && !then)
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.

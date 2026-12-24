@@ -106,6 +106,8 @@ struct Snap {
     round_off: i64,
     /// How each ask of a hand's reach said the body was held, in order (#8860).
     held_asked: std::cell::RefCell<Vec<replica::host::Held>>,
+    /// The thing that is out of every asker's sight, when set (#3915).
+    lost: Option<Id>,
 }
 
 impl Geometry for Snap {
@@ -180,6 +182,18 @@ impl Reach for Snap {
     }
     fn aimed(&self, _: Id, _: &Name) -> Option<Id> {
         self.aimed
+    }
+    fn out_of_sight(
+        &self,
+        _: &[Effect],
+        _: Id,
+        named: &std::collections::BTreeSet<Id>,
+    ) -> Option<replica::effects::Refusal> {
+        let lost = self.lost.filter(|t| named.contains(t))?;
+        Some(replica::effects::Refusal {
+            name: "thing-missing",
+            detail: replica::world_model::show(lost),
+        })
     }
     fn round(&self, body: Id, target: Id, point: &Name) -> Option<([i64; 2], i64)> {
         if self.unknown {
@@ -3907,7 +3921,7 @@ fn i4575_a_form_that_only_takes_a_seat_reserves_the_seat() {
         let args = Args::from([(arg, Arg::Name(place.to_owned()))]);
         let steps = bind_with(&e, form, &args).expect("binds");
         let effects = bind_effects_args(&e, form, &args).expect("binds");
-        let taken = super::slots_taken(node, &steps, &effects, false);
+        let taken = super::slots_taken(node, &steps, &effects, false, None);
         println!("#4575 {file} {form}: slots reserved {taken:?} (empty: the whole thing)");
         assert_eq!(taken.is_empty(), whole, "{file} {form}: {effects:?}");
     }
@@ -4610,7 +4624,7 @@ fn i5873_the_dance_floors_joins_hold_their_own_places() {
         let (e, _) = crate::reach::targets(&e, form, &args).expect("targets");
         let steps = bind_with(&e, form, &args).expect("binds");
         let effects = bind_effects_args(&e, form, &args).expect("binds");
-        let taken = super::slots_taken(node, &steps, &effects, false);
+        let taken = super::slots_taken(node, &steps, &effects, false, None);
         println!("#5873 {form}: {steps:?} holds {taken:?}");
         assert_eq!(taken.len(), 1, "{form}: its one place, not the whole floor");
     }
@@ -6273,4 +6287,174 @@ fn i7914_a_role_join_with_no_way_there_ends_without_joining() {
             if c.iter().any(|c| matches!(&c.change, Change::Link { ty, .. } if ty.as_str().ends_with(":member"))))
     });
     assert!(!linked, "no role link: {:?}", b.forms.out);
+}
+
+/// #3915: a sit at a chair its asker named ends `thing-missing` when the chair goes out of the asker's sight before the
+/// sit begins or while the body lowers itself: its place is given back and the body stands where it stood. Once the body
+/// is in its place the run goes on, and so does the run of an act that named nothing (one the world starts).
+#[test]
+fn i3915_a_sit_ends_when_what_was_named_goes_out_of_sight_before_the_body_is_in_its_place() {
+    use replica::pose::Support;
+    use skills::form_runner::Step;
+    for (when, named, how, seated) in [
+        ("before", true, "thing-missing", false),
+        ("lowering", true, "thing-missing", false),
+        ("in its place", true, "done", true),
+        ("before", false, "done", true),
+        ("lowering", false, "done", true),
+    ] {
+        let (mut b, body, chair, slot, _) = seat_bench();
+        let sit = Step::Sit {
+            slot,
+            lie: false,
+            stand: false,
+            on: None,
+        };
+        let steps = vec![Step::Wait(200_000), sit, Step::Wait(500_000)];
+        let intent = intent(body, 0);
+        let from = b.c.body(body).expect("a body").pose;
+        let asked = b.steps(body, chair, steps, intent, Limits::default());
+        let Ok(Asked::Started(run)) = asked else {
+            panic!("{when}: {asked:?}");
+        };
+        if named {
+            b.forms.named(run, [chair].into());
+        }
+        let there = |b: &Bench| match when {
+            "before" => true,
+            "lowering" => !b.moves.is_empty(),
+            _ => b.c.body(body).expect("a body").pose.support == Support::Slot,
+        };
+        while !there(&b) && b.now < 30_000_000 {
+            b.tick();
+        }
+        let held = b.slots.as_ref().and_then(|s| s.held_by(body));
+        assert_eq!(
+            held.is_some(),
+            when != "before",
+            "{when}: its place is kept for it"
+        );
+        b.snap.lost = Some(chair);
+        b.run(30_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{when}: {:?}", b.forms.ended)
+        };
+        let held = b.slots.as_ref().and_then(|s| s.held_by(body));
+        println!(
+            "#3915 {when}, named {named}: {:?} {:?}, on {held:?}",
+            e.how, e.why
+        );
+        assert_eq!(e.how.as_str(), how, "{when}, named {named}");
+        assert_eq!(held, seated.then_some(chair), "{when}, named {named}");
+        if !seated {
+            let now = b.c.body(body).expect("a body").pose;
+            assert_eq!(
+                (now.frame, now.support),
+                (from.frame, from.support),
+                "{when}: it stands"
+            );
+        }
+        b.clean();
+    }
+}
+
+/// #3915: an act that changes nothing is done where its Soul sees its thing: when the thing its asker named goes out of
+/// the asker's sight once the hand has touched it and the move is still played out, the act ends `thing-missing`. One
+/// that named nothing, and one whose thing stays in sight, are done.
+#[test]
+fn i3915_an_act_that_changes_nothing_ends_done_where_its_thing_is_seen() {
+    let (entry, form) = entries().remove(0);
+    for (goes, named, how) in [
+        (true, true, "thing-missing"),
+        (true, false, "done"),
+        (false, true, "done"),
+    ] {
+        let (mut b, body, _, _, stand) = seat_bench();
+        let thing = b.mint.mint().expect("id");
+        let far = Vec3::new(stand.x, 0, stand.z + 4_000_000);
+        b.snap.things.insert(thing, (far, points(&entry)));
+        // A walk up to it and a touch, its last step.
+        let mut steps = bind(&entry, &form).expect("binds");
+        steps.truncate(2);
+        let asked = b.steps(body, thing, steps, intent(body, 0), Limits::default());
+        let Ok(Asked::Started(run)) = asked else {
+            panic!("{asked:?}");
+        };
+        if named {
+            b.forms.named(run, [thing].into());
+        }
+        let touched = |b: &Bench| b.forms.runs.get(&run).is_none_or(|r| r.runner.landed());
+        while !touched(&b) && b.now < 30_000_000 {
+            b.tick();
+        }
+        assert!(b.forms.ended.is_empty(), "touched, its move not over yet");
+        if goes {
+            b.snap.lost = Some(thing);
+        }
+        b.run(30_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{:?}", b.forms.ended)
+        };
+        println!("#3915 goes {goes}, named {named}: {:?} {:?}", e.how, e.why);
+        assert_eq!(e.how.as_str(), how, "goes {goes}, named {named}");
+        b.clean();
+    }
+}
+
+/// #3915: an act that waits for its body to finish sitting down or standing up keeps what its asker named: when that
+/// goes out of the asker's sight meanwhile, the act ends `thing-missing` as it starts, and the body stays as the
+/// finished posture left it. One that named nothing goes on and is done.
+#[test]
+fn i3915_an_act_that_waits_for_its_body_ends_when_what_was_named_goes_out_of_sight() {
+    use replica::pose::Support;
+    use skills::form_runner::Step;
+    let (entry, form) = entries().remove(0);
+    for (mid, at, named) in [
+        ("sitting down", 0, true),
+        ("standing up", 1, true),
+        ("sitting down", 0, false),
+        ("standing up", 1, false),
+    ] {
+        let (mut b, body, chair, slot, stand) = seat_bench();
+        let thing = b.mint.mint().expect("id");
+        let far = Vec3::new(stand.x, 0, stand.z + 4_000_000);
+        b.snap.things.insert(thing, (far, points(&entry)));
+        let sit = Step::Sit {
+            slot,
+            lie: false,
+            stand: false,
+            on: None,
+        };
+        let steps = match at {
+            0 => vec![sit, Step::Wait(500_000)],
+            _ => vec![sit, Step::Rise],
+        };
+        b.steps(body, chair, steps, intent(body, 0), Limits::default())
+            .expect("started");
+        b.until_moving(body, at);
+        let take = bind(&entry, &form).expect("binds");
+        let asked = b.steps(body, thing, take, intent(body, 1), Limits::default());
+        let Ok(Asked::Started(new)) = asked else {
+            panic!("{mid}: {asked:?}");
+        };
+        assert_eq!(b.forms.due(new), None, "{mid}: it waits, no run yet");
+        if named {
+            b.forms.named(new, [thing].into());
+        }
+        b.snap.lost = Some(thing);
+        while !b.forms.ended.iter().any(|e| e.run == new) && b.now < 60_000_000 {
+            b.tick();
+        }
+        let [_, e] = b.forms.ended.as_slice() else {
+            panic!("{mid}: {:?}", b.forms.ended)
+        };
+        println!("#3915 {mid}, named {named}: {:?} {:?}", e.how, e.why);
+        let how = if named { "thing-missing" } else { "done" };
+        assert_eq!((e.run, e.how.as_str()), (new, how), "{mid}, named {named}");
+        if named {
+            let sits = b.c.body(body).expect("a body").pose.support == Support::Slot;
+            assert_eq!(sits, at == 0, "{mid}: as the finished posture left it");
+            b.clean();
+        }
+    }
 }

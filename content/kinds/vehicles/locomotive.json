@@ -3,8 +3,7 @@
   "kind": "eden:locomotive",
   "owner": "thing",
   "state": {
-    "fire": {"n":28,"type":"bool","default":true,"audience":{"rule":"everyone"}},
-    "under_way": {"n":29,"type":"bool","default":false,"audience":{"rule":"everyone"}}
+    "fire": {"n":28,"type":"bool","default":true,"audience":{"rule":"everyone"}}
   },
   "points": {
     "cab_left": {"role":"stand","at_mm":[-1900,0,-2400],"yaw_mdeg":90000},
@@ -29,7 +28,6 @@
       "starts": "act",
       "needs": [
         {"need":"state","field":"fire","is":true},
-        {"need":"state","field":"under_way","is":false},
         {"need":"within_reach","point":"regulator"}
       ],
       "steps": [{"step":"move","move":"press","at":"regulator"}],
@@ -43,14 +41,10 @@
       },
       "needs": [
         {"need":"state","field":"fire","is":true},
-        {"need":"state","field":"under_way","is":false},
         {"need":"slot_free","slot":{"arg":"seat"}}
       ],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
-      "effects": [
-        {"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"},
-        {"change":"set","field":"under_way","to":true,"event":"set_off"}
-      ]
+      "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
     },
     "board": {
       "who": "anyone",
@@ -58,17 +52,23 @@
       "takes": {
         "seat": {"type":"slot","select":{"of":"free_slots","in":"this","anchor":"me","order":"nearest","rank":1}}
       },
-      "needs": [{"need":"state","field":"under_way","is":false},{"need":"slot_free","slot":{"arg":"seat"}}],
+      "needs": [{"need":"slot_free","slot":{"arg":"seat"}}],
       "steps": [{"step":"walk_to","point":{"arg":"seat"}},{"step":"sit","slot":{"arg":"seat"}}],
       "effects": [{"change":"reparent","what":"actor","into":{"arg":"seat"},"event":"boarded"}]
     }
   },
   "ride": {
     "seats": ["driver","fireman"],
-    "stops": ["cab_left","cab_right"],
+    "line": {
+      "along": ["eden:railway"],
+      "calls_at": ["eden:tram_stop"],
+      "hauls": ["eden:rail_wagon"],
+      "stands_ms": 20000,
+      "waits_ms": 60000
+    },
     "returns": true,
-    "start": "drive",
-    "speed_mm_s": 2000,
+    "speed_mm_s": 6000,
+    "turn_mm": 24000,
     "ground": "level"
   },
   "motion": {"how":"fixed"},
@@ -95,23 +95,43 @@
         {"kind":"sphere","at":[0,1530,3500],"r":850,"segments":10,"tint":"iron","scale":[1000,1000,200]},
         {"kind":"cyl","at":[0,2780,2700],"r":220,"h":900,"segments":8,"r2":300,"tint":"iron","role":"fill"},
         {"kind":"sphere","at":[0,2430,800],"r":300,"segments":6,"tint":"brass"},
-        {"kind":"extrude","at":[0,610,-2400],"polygon":[[-1020,-1070],[1020,-1070],[1020,1070],[-1020,1070]],"h":2240,"tint":"paint"},
+        {"kind":"extrude","at":[0,700,-2400],"polygon":[[-1020,-1070],[1020,-1070],[1020,1070],[-1020,1070]],"h":20,"tint":"iron"},
         {"kind":"extrude","at":[0,2900,-2400],"polygon":[[-1120,-1170],[1120,-1170],[1120,1170],[-1120,1170]],"h":60,"tint":"roof"},
-        {"kind":"box","at":[0,2180,-1290],"size":[1400,600,30],"round":0,"tint":"glass"},
+        {"kind":"box","at":[0,1300,-1330],"size":[2100,1140,60],"round":0,"tint":"paint"},
+        {"kind":"box","at":[0,2370,-1330],"size":[1960,980,30],"round":0,"tint":"glass"},
+        {"kind":"box","at":[0,1100,-3470],"size":[2100,740,60],"round":0,"tint":"paint"},
+        {"kind":"box","at":[-1020,1100,-3130],"size":[60,740,660],"round":0,"tint":"paint"},
+        {"kind":"box","at":[-1020,1100,-1660],"size":[60,740,640],"round":0,"tint":"paint"},
+        {"kind":"box","at":[-1020,1490,-3130],"size":[90,50,660],"round":0,"tint":"brass"},
+        {"kind":"box","at":[-1020,1490,-1660],"size":[90,50,640],"round":0,"tint":"brass"},
+        {"kind":"box","at":[-1020,1820,-1340],"size":[70,2140,70],"round":0,"tint":"paint"},
+        {"kind":"box","at":[-1020,1820,-3460],"size":[70,2140,70],"round":0,"tint":"paint"},
+        {"kind":"box","at":[-1020,400,-2400],"size":[200,50,700],"round":0,"tint":"iron"},
+        {"kind":"box","at":[1020,1100,-3130],"size":[60,740,660],"round":0,"tint":"paint"},
+        {"kind":"box","at":[1020,1100,-1660],"size":[60,740,640],"round":0,"tint":"paint"},
+        {"kind":"box","at":[1020,1490,-3130],"size":[90,50,660],"round":0,"tint":"brass"},
+        {"kind":"box","at":[1020,1490,-1660],"size":[90,50,640],"round":0,"tint":"brass"},
+        {"kind":"box","at":[1020,1820,-1340],"size":[70,2140,70],"round":0,"tint":"paint"},
+        {"kind":"box","at":[1020,1820,-3460],"size":[70,2140,70],"round":0,"tint":"paint"},
+        {"kind":"box","at":[1020,400,-2400],"size":[200,50,700],"round":0,"tint":"iron"},
+        {"kind":"extrude","at":[-500,920,-2400],"polygon":[[-190,-180],[190,-180],[190,180],[-190,180]],"h":30,"tint":"seat"},
+        {"kind":"box","at":[-500,820,-2400],"size":[120,140,120],"round":0,"tint":"iron"},
+        {"kind":"extrude","at":[500,920,-2400],"polygon":[[-190,-180],[190,-180],[190,180],[-190,180]],"h":30,"tint":"seat"},
+        {"kind":"box","at":[500,820,-2400],"size":[120,140,120],"round":0,"tint":"iron"},
         {"kind":"extrude","at":[0,130,3850],"polygon":[[-900,0],[900,0],[0,550]],"h":250,"tint":"iron","pitch":-90000},
         {"kind":"sphere","at":[0,1530,3720],"r":160,"segments":5,"tint":"lamp","glow":800,"role":"light"}
       ],
-      "palette": {"frame":"#2a2725","iron":"#3a3c3e","paint":"#2f5a4a","brass":"#b8913f","roof":"#2a2725","glass":"#3b4b55","lamp":"#fff2c4","smoke":"#d8d6d2","stripe":"#d9a63a"},
+      "palette": {"frame":"#2a2725","iron":"#3a3c3e","paint":"#2f5a4a","brass":"#b8913f","roof":"#2a2725","glass":"#3b4b55","lamp":"#fff2c4","seat":"#8a5a3a"},
       "tags": ["vehicle","rail","train"]
     }
   },
   "text": {
-    "card": "A steam locomotive on rails: light its fire, take the driver’s seat, set off.",
+    "card": "A steam engine with an open cab; it runs from stop to stop with its wagons.",
     "getting_around": "transport",
     "train": "train",
     "engine": "engine",
     "steam_train": "steam train",
-    "howto_drive": "With the fire lit, take the driver’s seat: the train sets off along its line.",
+    "howto_drive": "With the fire lit, take a seat in the cab while it stands at a stop; it goes along its line by itself. Rise at the stop where you get off.",
     "regulator": "regulator",
     "throttle": "throttle"
   },

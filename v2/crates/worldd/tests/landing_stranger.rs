@@ -101,8 +101,13 @@ const SHORT_MM: i64 = 700;
 /// A set-down would still bury this body. Use the ordinary body catalogue.
 /// `which` are the Souls so built, the first is 0.
 fn short_walkers(w: &Seeded, which: &[usize]) {
+    built_walkers(w, which, ("standard", SHORT_MM));
+}
+
+/// The Souls `which`, the first is 0, with a body of that size class and height, mm.
+fn built_walkers(w: &Seeded, which: &[usize], (size, height): (&str, i64)) {
     let bodies = format!(
-        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"built","hash":"{}","size":"{size}","height":{height},"hover":0}}]}}"#,
         "31".repeat(32)
     );
     std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
@@ -119,7 +124,7 @@ fn short_walkers(w: &Seeded, which: &[usize]) {
             panic!("walker {k}")
         };
         assert_eq!(row.len(), 3);
-        row.push(json::Value::s("short"));
+        row.push(json::Value::s("built"));
     }
     std::fs::write(file, meta.to_json()).unwrap();
 }
@@ -170,6 +175,21 @@ impl Case {
         short: &[usize],
         options: &[&str],
     ) -> Self {
+        Self::setup_built(tag, more, souls, options, |w| {
+            if !short.is_empty() {
+                short_walkers(w, short);
+            }
+        })
+    }
+
+    /// [`Case::setup_souls`] with the Souls' bodies as `build` makes them.
+    fn setup_built(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        souls: usize,
+        options: &[&str],
+        build: impl FnOnce(&Seeded),
+    ) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -179,9 +199,7 @@ impl Case {
             .collect();
         let entries = d.join("entries");
         let w = seed_entries(&d, &text, souls as u64, (-42, 35), Some(&entries));
-        if !short.is_empty() {
-            short_walkers(&w, short);
-        }
+        build(&w);
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let process = serve_options(&w, &socket, None, &[], options);
@@ -312,6 +330,7 @@ include!("landing_stranger/sitter.rs");
 include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
+include!("landing_stranger/driven_round.rs");
 include!("landing_stranger/owed_landing.rs");
 include!("landing_stranger/left_in_air.rs");
 include!("landing_stranger/waiting_leave.rs");
@@ -319,6 +338,7 @@ include!("landing_stranger/busy_square.rs");
 include!("landing_stranger/walk_while_held.rs");
 include!("landing_stranger/elsewhere.rs");
 include!("landing_stranger/told_in_the_way.rs");
+include!("landing_stranger/on_a_slope.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -1082,6 +1102,15 @@ fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case
 
 /// The pen with Soul 2 inside, before the crew takes its crate up at the first point.
 fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Vec3) {
+    pen_walls_with(tag, more, |_| ())
+}
+
+/// [`pen_walls`], its folder made ready by `first` before the world is seeded.
+fn pen_walls_with(
+    tag: &str,
+    more: &[(&str, Vec3, [i64; 2], i64)],
+    first: impl FnOnce(&Path),
+) -> (Case, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
@@ -1103,6 +1132,7 @@ fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Ve
             .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
         boxes.extend_from_slice(more);
+        first(d);
         with_boxes(d, text, &boxes)
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);

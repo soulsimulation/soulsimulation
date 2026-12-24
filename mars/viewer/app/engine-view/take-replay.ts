@@ -44,7 +44,7 @@ import type { DepictionBeat } from './station-depiction.ts';
 import {shoreDepiction} from './recorded-shore.ts';
 import type {HoldLineTake} from './hold-line-pose.ts';
 import { recordedHeldSet, recordedConsumeMove } from './held-entry.ts';
-import { juggledHands } from './recorded-games.ts';
+import { juggledHands, pedallingFeet, steeringHands } from './recorded-games.ts';
 import {matchedStairFlights,type SupplementalStair} from './stair-frame.ts';
 import {NativeBoatViews} from './native-boat.ts';
 import type {NativeBoatLayoutV1} from '../../../../packages/engine-contract/src/boat.ts';
@@ -85,14 +85,14 @@ const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
   return out.left||out.right?out:undefined;
 };
 const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===undefined&&typeof state.seatHeight!=='number';
-const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'handAt'|'otherAt'|'takenAt'|'reaches'|'lows'>=>{
+const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'loopHand'|'handAt'|'otherAt'|'takenAt'|'reaches'|'lows'>=>{
   // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
   const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{[key]:[at[0],at[1],at[2]]}:{}) as {[k in K]?:[number,number,number]};};
   // #8653: `takenAt` is [x, y, z, world µs of the take]; the renderer gets its age. #9685: so is `reaches`, with the start of the hand's reach
   const takenAt=byHand(state.takenAt,timeUs),reaches=byHand(state.reaches,timeUs);
   // #9788: what it goes down for, [hand, m ahead, m to its right, m up, world µs of the moment, s it has for it, s of those it stands, world µs it leaves]
   const lows=Array.isArray(state.lows)?(state.lows as ['left'|'right',number,number,number,number,number,number,number?][]).map(([hand,f,lat,up,at,has,stood,off])=>({hand,f,lat,up,has,stood,t:(timeUs-at)/1e6,...(off===undefined?{}:{off:(off-at)/1e6})})):undefined;
-  const handAt={...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{}),...(lows?{lows}:{})};
+  const handAt={...(state.loopHand==='left'||state.loopHand==='right'?{loopHand:state.loopHand as 'left'|'right'}:{}),...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{}),...(lows?{lows}:{})};
   return state.gestureHand==='left'||state.gestureHand==='right'?{gestureHand:state.gestureHand,...handAt}:handAt;
 };
 /** #8127: the activity the take records this body doing on the world's beat as a member of one (v2 takes.ts `onBeat`), verbatim. */
@@ -421,7 +421,7 @@ export class TakePeople {
   }
 
   /** How long `id`'s current activity has run at `tick` and what it did before (absent when it began before the take). */
-  private activityHistory(id: string, tick: number, act: string, walk: number): Pick<SampledHuman, 'activityAge' | 'prevActivity' | 'postureChange' | 'prevBaseActivity' | 'prevActivityDuration' | 'prevInstrument' | 'restAge' | 'restAgeAtReach' | 'prevReach' | 'walkAge' | 'restAgeAtWalk' | 'prevWaveDuration' | 'waveRestAge' | 'waveSamples' | 'waveClock'> {
+  private activityHistory(id: string, tick: number, act: string, walk: number): Pick<SampledHuman, 'activityAge' | 'prevActivity' | 'postureChange' | 'prevBaseActivity' | 'prevActivityDuration' | 'prevActivityFrom' | 'prevInstrument' | 'restAge' | 'restAgeAtReach' | 'prevReach' | 'walkAge' | 'restAgeAtWalk' | 'prevWaveDuration' | 'waveRestAge' | 'waveSamples' | 'waveClock'> {
     const a = this.acts.get(id);
     const k = this.runAt(a, tick);
     const rest = { ...this.restAge(id, a, k, tick, act), ...(walk > 0.02 ? this.walkStart(id, tick) : {}),
@@ -468,12 +468,15 @@ export class TakePeople {
     if(!a||k<1)return {...rest,...wave,...posture};
     let b:string|null=null;for(let i=a.bt.length-1;i>=0;i--)if(a.bt[i]<a.t[k]){b=a.bv[i];break;}
     const age=(tick-a.t[k])*this.take.dt;
-    const history:Pick<SampledHuman,'activityAge'|'prevActivity'|'prevBaseActivity'|'prevActivityDuration'|'prevInstrument'|'restAge'|'restAgeAtReach'|'prevReach'|'walkAge'|'restAgeAtWalk'|'prevWaveDuration'|'waveRestAge'|'waveSamples'|'waveClock'|'postureChange'>={ ...wave, ...posture, activityAge: age, prevActivity: a.v[k - 1], ...this.reachesLeft(id, a, k, tick), ...(b ? { prevBaseActivity: b } : {}), ...rest };
+    const history:Pick<SampledHuman,'activityAge'|'prevActivity'|'prevBaseActivity'|'prevActivityDuration'|'prevActivityFrom'|'prevInstrument'|'restAge'|'restAgeAtReach'|'prevReach'|'walkAge'|'restAgeAtWalk'|'prevWaveDuration'|'waveRestAge'|'waveSamples'|'waveClock'|'postureChange'>={ ...wave, ...posture, activityAge: age, prevActivity: a.v[k - 1], ...this.reachesLeft(id, a, k, tick), ...(b ? { prevBaseActivity: b } : {}), ...rest };
 
     // #8653: how long a reach had run when the next activity began, so its crossfade starts from where it ended. Unknown,
     // activityFrame takes its age from the clock, and the hand was drawn out at the thing again
     // #9684: and how long it had been back from one, for speech that was only coming back to its hands (planLibrary)
-    if(history.prevActivity==='reach'||a.v[k-2]==='reach')history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;
+    // #9684: and of a clip of the whole body a reach cuts short: it fades from as far as it had come
+    if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])){
+      history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
+    }
     if(age<PIANO_FADE&&(history.prevActivity==='play-piano'||history.prevActivity==='play-music'&&a.it)){
       let instrument:string|null=null;for(let i=(a.it?.length??0)-1;i>=0;i--)if(a.it![i]<a.t[k]){instrument=a.iv![i];break;}
       if(history.prevActivity==='play-piano'||instrument==='piano'||instrument==='keyboard'){
@@ -907,7 +910,8 @@ export class TakePeople {
     const back = Math.ceil(GESTURE_FADE / dt);
     for (let k = Math.floor(tick); k >= Math.floor(tick) - back; k--) {
       if (walkWeightAt(seg, k, dt) > 0.02) continue;
-      const a = this.acts.get(id), r = this.restAge(id, a, this.runAt(a, k), k, 'idle').restAge;
+      // (#10441: the ease of a walk may begin before the first record the page has: what the body did there says whether it rested)
+      const a = this.acts.get(id), at = Math.max(k, a?.t[0] ?? k), r = this.restAge(id, a, this.runAt(a, at), at, 'idle').restAge;
       return { walkAge: (tick - k) * dt, ...(r !== undefined ? { restAgeAtWalk: r } : {}) };
     }
     return {};
@@ -1075,6 +1079,8 @@ export class TakePeople {
       if(pointAim){person.pointAim=pointAim;person.pointAimTime=(this.take.startTick+frame.tick)*this.take.dt*1e6;}
       Object.assign(person,this.handsOf(id,frame.tick,e.state),onBeatOf(e.state),gestureSpanOf(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6));
       const juggled=juggledHands(e.state,this.take.startTick+frame.tick,e.p,e.yaw);if(juggled)person.hands=juggled; // #5064: both hand targets from the juggle's record and the clock
+      else Object.assign(person,steeringHands(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw)); // #4932
+      const pedals=pedallingFeet(e.state,(this.take.startTick+frame.tick)*this.take.dt*1e6,e.p,e.yaw);if(pedals)person.pedals=pedals; // #10414
       Object.assign(person,this.heldOrigin(id,frame.tick,person));
       delete e.state.nativeCarryIdentity;
       delete e.state.nativeCarry; // sampled frames may be reused: ownership must end on release/seek.

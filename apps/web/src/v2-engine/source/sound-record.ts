@@ -4,7 +4,7 @@
 // inflated). Each entry gives its world time, and each change of a field or named event in it one row. Nothing here
 // knows which of these sound: that is `plan.ts`. The live and the replayed record give the same rows for the same
 // entries, so a sound is placed in time the same way in both.
-import { decode } from 'cborg';
+import { decode } from './profile.ts';
 
 /** One thing in the record that may be heard: world time µs, the node, and a field set (`field`, `to`) or a named
  *  event (`name`). */
@@ -67,15 +67,15 @@ export function happenedIn(entries: unknown[]): Happened[] {
 
 /** The rows of one live part's file bytes. */
 export function happenedInPart(file: Uint8Array): Happened[] {
-  const sp = decode(file, { useMaps: true }) as Map<number, unknown>;
-  const part = decode(unpack(sp.get(6) as Uint8Array), { useMaps: true }) as Map<number, unknown>;
+  const sp = decode(file) as Map<number, unknown>;
+  const part = decode(unpack(sp.get(6) as Uint8Array)) as Map<number, unknown>;
   return happenedIn((part.get(2) as unknown[]) ?? []);
 }
 
 /** The rows of one inflated history bundle (`{5: snapshot, 6: view}`, the view's records at 8), all of them, before
  *  the moment sought too: a sound that started before it is heard part-way. */
 export function happenedInBundle(body: Uint8Array): Happened[] {
-  const b = decode(body, { useMaps: true }) as Map<number, unknown>;
+  const b = decode(body) as Map<number, unknown>;
   const view = b.get(6);
   return view instanceof Map ? happenedIn((view.get(8) as unknown[]) ?? []) : [];
 }

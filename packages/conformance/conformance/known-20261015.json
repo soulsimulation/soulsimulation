@@ -230,6 +230,11 @@
       "reason": "expanded children/shared surfaces require a world gallery fixture"
     },
     {
+      "def": "core-railway@1",
+      "kind": "world-fixture",
+      "reason": "expanded children/shared surfaces require a world gallery fixture"
+    },
+    {
       "def": "core-reedbed@1",
       "kind": "world-fixture",
       "reason": "expanded children/shared surfaces require a world gallery fixture"

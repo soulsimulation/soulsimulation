@@ -81,6 +81,9 @@ export function browserQuality(): QualitySettings {
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   return pickQualityTier({ search: typeof location === 'undefined' ? '' : location.search, coarsePointer: coarse, screen: typeof screen === 'undefined' ? [0, 0] : [screen.width, screen.height], deviceMemory: (navigator as { deviceMemory?: number }).deviceMemory });
 }
+/** #9588: may still things freeze, and be merged into larger meshes? Not in a picture page (?shot), where every thing stays by
+ *  itself; `?shot&merged` lets it, so that what is timed or looked at there is what a visitor's page draws. */
+export const stillMayFreeze = (search: string): boolean => { const q = new URLSearchParams(search); return !q.has('shot') || q.has('merged'); };
 /** P1 phones: the progressive first build's radius in metres (null = everything first, as on desktop and in pictures).
  *  `?nearM=` overrides (0 or 'all' = everything first). */
 export const PHONE_NEAR_M = 35;

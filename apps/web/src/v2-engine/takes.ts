@@ -9,7 +9,7 @@
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
-import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
+import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { markOf, type Talk } from './take-speech.ts';
 import { holdLineAt, ladderClimbs, onLineAt, type HoldClimb } from './take-holds.ts';
@@ -485,10 +485,10 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   }
   const newest = samples.at(-1);
   if (newest) events.push({ at: newest.at, walking: false, seat: newest.seat });
-  // P5d D2: a recorded sit turns the drawing to its seat's facing from the sit's start, not at the hand-over
+  // P5d D2: a recorded sit, or lie, turns the drawing to its seat's facing from its start, not at the hand-over
   const sits = new Set<number>();
   for (const m of moves) {
-    if (m.kind !== 'sit') continue;
+    if (m.kind === 'rise') continue;
     const seat = sitSeat(samples, m);
     if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
     if (m.start > after) events.push({ at: m.start, sit: seat.seat.heading });
@@ -631,8 +631,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     const lows = lowsOf(b, fromTick * TICK_US, endUs, frame.drawnTo); let lowKey = 'null';
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
-    let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
-    let juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -664,7 +664,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
-      const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
+      const drawn = standing ?? (seatHere && !seatHere.ride ? seatHere.turns?.(t) ?? handoff ?? ordinary : ordinary);
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
@@ -687,6 +687,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       // #6028: a one-hand gesture is drawn on the arm its record names; a take whose records name none never names it.
       const hand = gestureHandAt(b.gestures, t);
       if (k < ticks && hand !== (gestureHand ?? null)) { changes.push([k, b.entity, 'gestureHand', hand]); gestureHand = hand; }
+      const loops = loopHandAt(b.gestures, t);
+      if (k < ticks && loops !== (loopHand ?? null)) { changes.push([k, b.entity, 'loopHand', loops]); loopHand = loops; }
       // #8127: as a member of an activity, the move is drawn on the world's beat and not the body's own phase.
       const beat = walking ? null : onBeatAt(b.gestures, t);
       if (k < ticks && beat !== (onBeat ?? null)) { changes.push([k, b.entity, 'onBeat', beat]); onBeat = beat; }
@@ -735,6 +737,14 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const posture = postureOf(seat);
       const nextBase = posture === 'sit' ? 'sit' : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
+      // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
+      // thing in a hand takes them from it, until that is over
+      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null;
+      const nextSteers = steers ? { at: steers, since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
+      if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
+      // #10414: and its feet on the pedals, whatever its hands do: from when it sits there until it begins to get up
+      const pedalled = pedalledBy(b, t), pedalsNow = JSON.stringify(pedalled);
+      if (k < ticks && pedalsNow !== (pedalsKey ?? 'null')) { changes.push([k, b.entity, 'pedals', pedalled]); pedalsKey = pedalsNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
@@ -819,6 +829,16 @@ function seatNow(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): Seat | null
   if (live && m!.kind === 'rise') return seat?.lie ? seat : null;
   if (seat || !live || m!.kind !== 'sit') return seat;
   return sitSeat(b.samples, m!)?.seat ?? null;
+}
+
+/** #10414: the pedals under a body that sits where its thing is driven from, and when its feet go to them (`since`: it has
+ *  sat down) and off them (`until`: it begins to get up, still in the seat until its rise's contact), world µs. Pure. */
+function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNullable<Seat['pedals']> & { since: number; until?: number }) | null {
+  const seat = seatAt(b.samples, t); if (!seat?.pedals || seat.ride || seat.lie) return null;
+  const m = seatMoveRec(b.seatMoves, t);
+  if (m && t < m.land && m.kind !== 'rise') return null;
+  if (m?.kind === 'rise' && m.cut === undefined && t < m.land) return { ...seat.pedals, since: 0, until: m.start };
+  return { ...seat.pedals, since: m ? m.cut ?? m.land : 0 };
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's

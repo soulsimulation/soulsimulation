@@ -89,13 +89,14 @@ fn beside(mut g: Gap, left: u32) -> (Option<Vec3>, bool) {
         id: id(2),
         position: Vec3::ZERO,
         velocity: Vec3::ZERO,
+        end: false,
     };
     let leg = Leg {
         to: GOAL,
         link: None,
     };
     let mut r = Route::new(vec![leg], 1_400_000, 50_000);
-    r.round = r.begin_round(&g, b, SPACE, (FROM, BESIDE_IT), false);
+    r.round = r.begin_round(&g, b, &[b], SPACE, (FROM, BESIDE_IT), false);
     let on = r.on_round(
         &mut g,
         (BESIDE_IT, GOAL),
@@ -127,6 +128,39 @@ fn i9252_a_way_is_kept_round_somebody_who_stands_there_only() {
         (None, false),
         "one the world gives no distance at rest for"
     );
+}
+
+/// #10258: somebody lying is three points under one id, here with the feet at the origin and the rest along x. A way
+/// round the feet goes on round them, and is that body's one way: another begins from none of its points.
+#[test]
+fn i9252_a_way_is_kept_round_the_feet_of_one_who_lies() {
+    let point = |x, end| Near {
+        id: id(2),
+        position: Vec3::new(x, 0, 0),
+        velocity: Vec3::ZERO,
+        end,
+    };
+    let feet = point(0, true);
+    let near = [point(600_000, false), feet, point(1_200_000, true)];
+    let mut g = Gap {
+        way: Vec3::new(300_000, 0, 300_000),
+        mark: None,
+        apart: Some(549_000),
+    };
+    let leg = Leg {
+        to: GOAL,
+        link: None,
+    };
+    let mut r = Route::new(vec![leg], 1_400_000, 50_000);
+    r.round = r.begin_round(&g, feet, &near, SPACE, (FROM, BESIDE_IT), false);
+    let ways = ((BESIDE_IT, GOAL), (BESIDE_IT, 10));
+    let on = r.on_round(&mut g, ways.0, ways.1, &near, |_: &Near| SPACE);
+    let (s, _) = on.expect("on round the feet");
+    assert!(r.round.is_some() && s.x < 0 && s.z > 0, "{s:?}");
+    for b in near {
+        let again = r.begin_round(&g, b, &near, SPACE, (FROM, BESIDE_IT), false);
+        assert!(again.is_none(), "once while it lies there: {b:?}");
+    }
 }
 
 /// The world still looks for the way on and answers with the walker's own place: it waits its ticks there, and then is

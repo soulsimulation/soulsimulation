@@ -16,7 +16,7 @@ use replica::world_model::Kind;
 
 const FIELD: u64 = 1;
 
-fn spot(x: i64, slot: Option<u64>) -> Spot {
+pub(super) fn spot(x: i64, slot: Option<u64>) -> Spot {
     Spot {
         slot,
         position: Vec3::new(x, 0, 0),
@@ -29,7 +29,7 @@ fn spot(x: i64, slot: Option<u64>) -> Spot {
     }
 }
 
-fn kind(header: &Header, plain: &str) -> Name {
+pub(super) fn kind(header: &Header, plain: &str) -> Name {
     header
         .kinds
         .iter()
@@ -42,24 +42,27 @@ fn ok() -> impl FnMut(&Replica, &[Effect]) -> Result<(), Refused> {
     |_, _| Ok(())
 }
 
-struct W {
-    header: Header,
+pub(super) struct W {
+    pub(super) header: Header,
     world: World,
-    root: Id,
-    live: Replica,
+    pub(super) root: Id,
+    pub(super) live: Replica,
     minter: Minter,
     intents: Minter,
     disk: Mem,
     log: Log<Mem>,
     records: u64,
-    history: History,
-    at: Micros,
+    pub(super) history: History,
+    pub(super) at: Micros,
 }
 
 impl W {
-    fn new(limit: usize) -> W {
+    pub(super) fn new(limit: usize) -> W {
         let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
-        let header = Header::read(&bytes).expect("a header");
+        W::under(Header::read(&bytes).expect("a header"), limit)
+    }
+
+    fn under(header: Header, limit: usize) -> W {
         let names = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect();
         let thing = |children: &[&str], slots: Vec<(u64, &[&str])>| Kind {
             owner: "thing".to_owned(),
@@ -91,7 +94,7 @@ impl W {
         let disk = Mem::default();
         let (log, _) = Log::open(Mem(disk.0.clone()), 1).expect("a log");
         W {
-            live: Replica::start(&bytes).expect("a replica"),
+            live: Replica::start(header.stored()).expect("a replica"),
             header,
             world: World {
                 creator: Id::new(Scope([0xc0; 16]), 1).expect("an id"),
@@ -116,7 +119,7 @@ impl W {
         self.records = self.log.append(part.stored().to_vec()).expect("appended") + 1;
     }
 
-    fn edit(&mut self, ops: Vec<Op>, step: Option<&str>) -> Committed {
+    pub(super) fn edit(&mut self, ops: Vec<Op>, step: Option<&str>) -> Committed {
         let edit = Edit {
             claim: None,
             intent: self.intents.mint().expect("an id"),
@@ -147,7 +150,7 @@ impl W {
         c
     }
 
-    fn undo(&mut self, rule: Rule<'_>) -> Result<Reversed, Refused> {
+    pub(super) fn undo(&mut self, rule: Rule<'_>) -> Result<Reversed, Refused> {
         self.at += 1_000;
         let actor = self.creator();
         let r = self
@@ -157,7 +160,7 @@ impl W {
         Ok(r)
     }
 
-    fn redo(&mut self) -> Result<Reversed, Refused> {
+    pub(super) fn redo(&mut self) -> Result<Reversed, Refused> {
         self.at += 1_000;
         let actor = self.creator();
         let r = self
@@ -168,36 +171,99 @@ impl W {
     }
 
     /// One effect from the world itself, written by `node`: what a Soul or a rule might do between edits.
-    fn foreign(&mut self, node: Id, change: Change) -> Arc<Part> {
+    pub(super) fn foreign(&mut self, node: Id, change: Change) -> Arc<Part> {
+        self.foreign_by(Actor::World, node, change)
+    }
+
+    /// The same by `actor`.
+    pub(super) fn foreign_by(&mut self, actor: Actor, node: Id, change: Change) -> Arc<Part> {
+        let rest = Rest::new();
+        self.writes(
+            actor,
+            vec![(node, Body::Changes(vec![ChangeRec { change, rest }]))],
+        )
+    }
+
+    /// `actor` takes `node` from what it is in to `pose` in another.
+    pub(super) fn crosses(&mut self, actor: Actor, node: Id, pose: Pose) {
+        use replica::effects::TransferRec;
+        let transfer = self.intents.mint().expect("an id");
+        let leave = TransferRec::Leave {
+            transfer,
+            node,
+            lineage: self.header.lineage,
+            zone: self.header.zone,
+            pose,
+        };
+        let carried = Vec::new();
+        let arrive = TransferRec::Arrive { transfer, carried };
+        let bodies = [(node, leave), (pose.frame.node, arrive)];
+        let bodies = bodies.map(|(n, t)| (n, Body::Transfer(t)));
+        self.writes(actor, bodies.into());
+    }
+
+    fn writes(&mut self, actor: Actor, bodies: Vec<(Id, Body)>) -> Arc<Part> {
         self.at += 1_000;
-        let e = Effect {
+        let cause = match actor {
+            Actor::World => Cause::World,
+            _ => Cause::Intent(self.intents.mint().expect("an id")),
+        };
+        let effect = |(k, (node, body)): (usize, (Id, Body))| Effect {
             envelope: Envelope {
-                sequence: self.live.version(),
+                sequence: self.live.version() + k as u64,
                 at: self.at,
-                cause: Cause::World,
-                actor: Actor::World,
+                cause,
+                actor,
                 audience: Audience::Everyone,
                 node,
             },
-            body: Body::Changes(vec![ChangeRec {
-                change,
-                rest: Rest::new(),
-            }]),
+            body,
             events: None,
             rest: Rest::new(),
         };
-        let part = write(&mut self.live, &[e]).expect("written");
+        let effects: Vec<Effect> = bodies.into_iter().enumerate().map(effect).collect();
+        let part = write(&mut self.live, &effects).expect("written");
+        self.history.saw(&part);
         self.append(&part);
         part
     }
 
-    fn hashes(&self, ids: &[Id]) -> Vec<Option<Hash>> {
+    /// Somebody else sets `field` of `node`.
+    pub(super) fn sets(&mut self, node: Id, field: u64, to: Value) {
+        let by = None;
+        self.foreign(
+            node,
+            Change::Set {
+                node,
+                field,
+                to,
+                by,
+            },
+        );
+    }
+
+    /// Somebody else puts a new `plain` in `parent` at `at`.
+    pub(super) fn puts(&mut self, parent: Id, plain: &str, at: Spot) -> Id {
+        let node = self.minter.mint().expect("an id");
+        let kind = kind(&self.header, plain);
+        let change = Change::Create {
+            node,
+            kind,
+            pose: at.pose(parent),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        self.foreign(parent, change);
+        node
+    }
+
+    fn hashes(&self, ids: &[Id]) -> Vec<Option<replica::ids::Hash>> {
         ids.iter()
             .map(|id| node_hash(self.live.tree(), *id))
             .collect()
     }
 
-    fn state(&self) -> Hash {
+    fn state(&self) -> replica::ids::Hash {
         state_hash(self.live.tree()).expect("a hash")
     }
 
@@ -208,7 +274,7 @@ impl W {
     }
 
     /// A room under the root with a crate in it (field 1 = 1) and a key in the crate's slot (field 1 = 0).
-    fn furnish(&mut self, step: Option<&str>) -> (Id, Id, Id, Committed) {
+    pub(super) fn furnish(&mut self, step: Option<&str>) -> (Id, Id, Id, Committed) {
         let h = self.header.clone();
         let mut ops = vec![
             place(
@@ -241,7 +307,7 @@ impl W {
     }
 }
 
-fn place(name: u64, kind: &Name, parent: Ref, at: Spot) -> Op {
+pub(super) fn place(name: u64, kind: &Name, parent: Ref, at: Spot) -> Op {
     Op::Place {
         name,
         kind: kind.clone(),
@@ -250,6 +316,18 @@ fn place(name: u64, kind: &Name, parent: Ref, at: Spot) -> Op {
         audience: Audience::Everyone,
         fields: BTreeMap::new(),
     }
+}
+
+/// The fields of `node` as they read, but for the sky's, each by its hash.
+fn reads(w: &W, node: Id) -> BTreeMap<u64, replica::ids::Hash> {
+    let unset = Unset::on(w.live.tree(), &w.history.states);
+    let sky = |k: &u64| SKY.iter().any(|facts| facts.contains(k));
+    left::fields(&unset, node, (0..200).filter(|k| !sky(k)))
+}
+
+/// What `r` left as it is.
+pub(super) fn facts(r: &Reversed) -> Vec<(Id, Fact)> {
+    r.stays.iter().map(|s| (s.thing, s.fact)).collect()
 }
 
 fn first(part: &Part) -> u64 {
@@ -396,10 +474,126 @@ fn a3_undoing_a_removal_brings_back_the_same_ids_and_redo_gives_back_the_same_id
     );
 }
 
+/// #10182, #4932: a thing that was on its way as it was removed, from stop to stop or driven, comes back where it was put
+/// down last without the course it was on, which has gone on since; and one that keeps to a course by itself with it.
+#[test]
+fn i10182_a_removed_thing_comes_back_without_the_way_it_was_on() {
+    let on_its_way = Value::Map([(5, Value::Array(vec![])), (6, Value::Uint(0))].into());
+    let course = Value::Map([(1, Value::Uint(7))].into());
+    for (says, keeps) in [
+        (
+            Some((F_CALLS, Value::Map([(3, Value::Uint(1))].into()))),
+            false,
+        ),
+        (Some((F_STEER, on_its_way)), false),
+        (None, true),
+    ] {
+        let mut w = W::new(KEPT_MOST);
+        let (room, cr, ..) = w.furnish(None);
+        let said = [(F_COURSE, course.clone())].into_iter().chain(says.clone());
+        for (field, to) in said {
+            let change = Change::Set {
+                node: cr,
+                field,
+                to,
+                by: None,
+            };
+            w.foreign(cr, change);
+        }
+        let node = Ref::Node(room);
+        w.edit(vec![Op::Remove { node }], None);
+        w.undo(&mut ok()).expect("undone");
+        assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(1)), "what it had");
+        for f in [F_COURSE, F_CALLS, F_STEER] {
+            let has = keeps && f == F_COURSE;
+            assert_eq!(
+                field(&w, cr, f),
+                has.then(|| course.clone()),
+                "{f} of {says:?}"
+            );
+        }
+    }
+}
+
+/// A thing removed takes its timers with it. Brought back it has them again, due when they were, each time it comes back;
+/// only how long it may lie begins anew, which the world counts itself. Whose it is, who may use it and what is in it
+/// come back too.
+#[test]
+fn i10401_a_removed_thing_comes_back_with_its_timers() {
+    use replica::effects::TimerRec;
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, key, _) = w.furnish(None);
+    w.sets(cr, F_OWNER, Value::Uint(7));
+    w.sets(cr, F_ACCESS, Value::Uint(1));
+    let name = |n: &str| Name::new(n).expect("a name");
+    for (node, form) in [
+        (cr, "souls:refill"),
+        (key, "souls:fade"),
+        (cr, crate::expiry::ENDS),
+    ] {
+        let set = TimerRec::Set {
+            timer: w.minter.mint().expect("an id"),
+            due: 60_000_000,
+            name: name(form),
+        };
+        w.writes(Actor::World, vec![(node, Body::Timers(vec![set]))]);
+    }
+    let pending = |w: &W| w.live.tree().timers().clone();
+    let mut had = pending(&w);
+    assert_eq!(had.len(), 3);
+    had.retain(|_, t| t.name != name(crate::expiry::ENDS));
+    let ids = [room, cr, key];
+    let was = w.hashes(&ids);
+    let node = Ref::Node(room);
+    w.edit(vec![Op::Remove { node }], None);
+    for round in 0..2 {
+        assert_eq!(pending(&w).len(), 0, "none of a thing that is gone");
+        assert_eq!(facts(&w.undo(&mut ok()).expect("undone")), []);
+        assert_eq!(pending(&w), had, "round {round}");
+        assert_eq!(w.hashes(&ids), was);
+        w.redo().expect("redone");
+    }
+}
+
+/// A thing given another entry to borrow keeps its timers, but one that comes due meanwhile finds no form of its name and
+/// is cleared: with its own entry back it has that one again.
+#[test]
+fn i10401_a_thing_that_borrows_its_own_entry_again_has_its_timers() {
+    use replica::effects::TimerRec;
+    for fired in [false, true] {
+        let mut w = W::new(KEPT_MOST);
+        let (_, cr, ..) = w.furnish(None);
+        let text = |n: &str| Value::Text(Name::new(n).expect("a name"));
+        let set = |to: &str| Op::Set {
+            node: Ref::Node(cr),
+            field: replica::tree::F_BORROWS,
+            to: text(to),
+        };
+        w.edit(vec![set("souls:crate")], None);
+        let timer = w.minter.mint().expect("an id");
+        let refill = TimerRec::Set {
+            timer,
+            due: 60_000_000,
+            name: Name::new("souls:refill").expect("a name"),
+        };
+        w.writes(Actor::World, vec![(cr, Body::Timers(vec![refill]))]);
+        let had = w.live.tree().timers().clone();
+        w.edit(vec![set("souls:key")], None);
+        assert_eq!(w.live.tree().timers(), &had);
+        if fired {
+            let clear = TimerRec::Clear { timer };
+            w.writes(Actor::World, vec![(cr, Body::Timers(vec![clear]))]);
+        }
+        assert_eq!(facts(&w.undo(&mut ok()).expect("undone")), []);
+        assert_eq!(w.live.tree().timers(), &had, "fired: {fired}");
+    }
+}
+
 // --- A4 ---------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn a4_a_refused_or_conflicting_undo_changes_nothing() {
+fn a4_a_refused_undo_changes_nothing() {
     let mut w = W::new(KEPT_MOST);
     let (_, cr, _, _) = w.furnish(None);
     w.set(cr, 2, None);
@@ -417,43 +611,7 @@ fn a4_a_refused_or_conflicting_undo_changes_nothing() {
     assert_eq!(r.name, "edit.would-bury");
     assert_eq!(unchanged(&w), was, "a refused undo changes nothing");
 
-    // The crate changed since the edit: undo.conflict.
-    w.foreign(
-        cr,
-        Change::Set {
-            node: cr,
-            field: FIELD,
-            to: Value::Uint(3),
-            by: None,
-        },
-    );
-    let was = unchanged(&w);
-    let r = w.undo(&mut ok()).expect_err("refused");
-    assert_eq!(r.name, "undo.conflict");
-    assert_eq!(unchanged(&w), was, "a conflicting undo changes nothing");
-
-    // Something put in the room since it was placed: undoing the place would take it, so undo.conflict.
-    let mut w = W::new(KEPT_MOST);
-    let (room, _, _, _) = w.furnish(None);
-    let h = w.header.clone();
-    let other = w.minter.mint().expect("an id");
-    w.foreign(
-        room,
-        Change::Create {
-            node: other,
-            kind: kind(&h, "souls:key"),
-            pose: spot(7, None).pose(room),
-            audience: Audience::Everyone,
-            fields: BTreeMap::new(),
-        },
-    );
-    let was = unchanged(&w);
-    let r = w.undo(&mut ok()).expect_err("refused");
-    assert_eq!(r.name, "undo.conflict");
-    assert_eq!(unchanged(&w), was);
-    println!(
-        "G2 stand-in refusal, a changed node and a thing put inside: each refused, nothing changed"
-    );
+    println!("G2 stand-in refusal: refused, nothing changed");
 }
 
 #[test]
@@ -555,7 +713,7 @@ fn i9804_every_field_of_the_world_is_undone_after_it_is_set_for_the_first_time()
         let mut w = W::new(KEPT_MOST);
         w.furnish(None);
         let root = w.root;
-        let now = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), root);
+        let now = |w: &W| reads(w, root);
         let blank = now(&w);
         // Kept as an edit is, past the checks of each field's value: what is asked here is what undo does with it.
         let before = Before::of(w.live.tree(), [root]);
@@ -607,7 +765,7 @@ const CRATE: &str = r#"{ "kind": "eden:crate", "state": {
     "motto": { "n": 35, "type": "text", "default": "words of its own" },
     "opens": { "n": 36, "type": "schedule", "default": [] } } }"#;
 
-fn field(w: &W, node: Id, k: u64) -> Option<Value> {
+pub(super) fn field(w: &W, node: Id, k: u64) -> Option<Value> {
     let t = w.live.tree();
     let n = t.node(t.handle(node)?)?;
     n.fields().get(&k).cloned()
@@ -662,7 +820,7 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
             node = c.names[&0];
             parts.push(c.part);
         }
-        let reads = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), node);
+        let reads = |w: &W| reads(w, node);
         let edits = parts.len();
         assert_eq!(field(&w, node, k), None, "a place writes no state");
         let blank = reads(&w);
@@ -706,36 +864,42 @@ fn i9876_the_first_value_of_a_state_is_undone_to_its_kinds_default() {
     refused(&J::Obj(Vec::new()), 28);
 }
 
-/// #9876: a state somebody else changed after a creator's first set of it is a conflict still, and so is one changed on
-/// a thing a creator edited; one that was set to its default since is not, for the thing reads the same.
+/// #9876: a state somebody else changed after a creator's first set of it stays as they left it, and so does nothing else
+/// of the thing: another state, or one that was set to its default since, is no matter of the undo's.
 #[test]
-fn i9876_a_state_another_writer_changed_since_is_still_a_conflict() {
+fn i9876_a_state_another_writer_changed_since_stays() {
     let entries = format!(r#"{{ "souls:crate": {CRATE} }}"#);
     let entries = replica::rules::json::parse(&entries).expect("JSON");
-    let sets = |node: Id, field: u64, to: u64| Change::Set {
-        node,
-        field,
-        to: Value::Uint(to),
-        by: None,
-    };
     let mut w = W::new(KEPT_MOST);
     w.history = History::of(&entries);
     let (_, cr, _, _) = w.furnish(None);
     w.edit(first_set(cr, 28, Value::Uint(0)), None);
-    w.foreign(cr, sets(cr, 28, 1));
+    w.sets(cr, 28, Value::Uint(5));
     let before = w.state();
-    let e = w.undo(&mut ok()).expect_err("changed since");
-    assert_eq!(e.name, "undo.conflict");
-    assert_eq!(w.state(), before, "a refusal changes nothing");
-    w.foreign(cr, sets(cr, 28, 0));
-    w.undo(&mut ok()).expect("as the edit left it again");
-    // Another state of the thing, by a Soul: the undo's own value is no change, and the Soul's is.
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!(facts(&r), [(cr, Fact::Field(28))]);
+    assert_eq!(w.state(), before, "what somebody left stays");
+    // As the edit left it again.
+    let mut w = W::new(KEPT_MOST);
+    w.history = History::of(&entries);
+    let (_, cr, _, _) = w.furnish(None);
+    w.edit(first_set(cr, 28, Value::Uint(0)), None);
+    for to in [1, 0] {
+        w.sets(cr, 28, Value::Uint(to));
+    }
+    let r = w.undo(&mut ok()).expect("as the edit left it again");
+    assert_eq!(facts(&r), []);
+    // Another state of the thing, by a Soul.
     w.redo().expect("redone");
-    w.foreign(cr, sets(cr, 33, 500));
-    w.undo(&mut ok())
-        .expect("a state at its default reads as none");
-    w.foreign(cr, sets(cr, 33, 1));
-    assert_eq!(w.redo().expect_err("changed since").name, "undo.conflict");
+    w.sets(cr, 33, Value::Uint(1));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!(facts(&r), []);
+    assert_eq!(field(&w, cr, 33), Some(Value::Uint(1)));
+    let r = w.redo().expect("and redone");
+    assert_eq!(
+        (facts(&r), field(&w, cr, 28)),
+        (vec![], Some(Value::Uint(0)))
+    );
 }
 
 /// #9876: of every state in `content/kinds`, only a schedule has no value an undo can give back.
@@ -786,7 +950,7 @@ fn a4_an_unset_value_an_undo_left_does_not_block_the_next_undo_or_the_redos() {
     let mut w = W::new(KEPT_MOST);
     w.furnish(None);
     let root = w.root;
-    let root_now = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), root);
+    let root_now = |w: &W| reads(w, root);
     let blank = root_now(&w);
     w.edit(vec![root_claim(root)], None);
     let claimed = root_now(&w);
@@ -830,19 +994,18 @@ fn a4_an_unset_value_an_undo_left_does_not_block_the_next_undo_or_the_redos() {
     );
 }
 
-/// A real change since the batch is still a conflict by name, an unset value included: another writer's strike on
-/// the field the first undo left unset, its palette, or its clearing of the claim (a real value to unset). The weather
-/// itself is the timer's to change (#9771).
+/// What another writer did since stays, an unset value included: their clearing of the claim. Their strike on the field the
+/// first undo left unset and their palette are no matter of the claim's undo, which takes the claim back.
 #[test]
-fn a4_another_writers_change_after_an_unset_is_still_a_conflict() {
+fn a4_another_writers_change_after_an_unset_stays_and_shuts_nothing() {
     use replica::edit::claims::F_CLAIMS;
     use replica::sky::{F_PALETTE, F_STRIKE};
+    let none = || Value::Array(Vec::new());
+    let theirs = Value::Array(vec![Value::Uint(9)]);
+    let strike = Value::Array(vec![Value::Uint(5), Value::Uint(5), Value::Uint(0)]);
     for (field, to) in [
-        (F_CLAIMS, Value::Array(Vec::new())),
-        (
-            F_STRIKE,
-            Value::Array(vec![Value::Uint(5), Value::Uint(5), Value::Uint(0)]),
-        ),
+        (F_CLAIMS, theirs),
+        (F_STRIKE, strike),
         (F_PALETTE, Value::Uint(7)),
     ] {
         let mut w = W::new(KEPT_MOST);
@@ -851,49 +1014,27 @@ fn a4_another_writers_change_after_an_unset_is_still_a_conflict() {
         w.edit(vec![root_claim(root)], None);
         w.edit(lightning(root), None);
         w.undo(&mut ok()).expect("the weather is undone");
-        w.foreign(
-            root,
-            Change::Set {
-                node: root,
-                field,
-                to: to.clone(),
-                by: None,
-            },
-        );
-        let unchanged = |w: &W| (w.state(), w.disk(), w.live.version(), w.history.depth());
-        let was = unchanged(&w);
-        let r = w.undo(&mut ok()).expect_err("refused");
-        assert_eq!(r.name, "undo.conflict", "field {field}");
-        assert_eq!(unchanged(&w), was, "a conflicting undo changes nothing");
+        w.sets(root, field, to.clone());
+        let r = w.undo(&mut ok()).expect("and the claim");
+        assert_eq!(w.on_root(field), Some(to), "field {field}");
+        if field == F_CLAIMS {
+            assert_eq!(facts(&r), [(root, Fact::Field(field))]);
+        } else {
+            assert_eq!((facts(&r), w.on_root(F_CLAIMS)), (vec![], Some(none())));
+        }
+        w.undo(&mut ok()).expect("and what was before them");
     }
 }
 
-/// #5453: a part laid back where it lay has its origin `[]`, which reads as none: the undo of its placing is not
-/// refused for it. An origin that names a place (the part taken up and not laid back) is still a change.
+/// #5453: a part laid back where it lay has its origin `[]`: the undo of its placing takes it away.
 #[test]
 fn a4_a_part_laid_back_at_its_origin_does_not_block_an_undo() {
     use crate::activity::carry::F_ORIGIN;
-    for (to, conflict) in [
-        (Value::Array(Vec::new()), false),
-        (Value::Array(vec![Value::Uint(1)]), true),
-    ] {
-        let mut w = W::new(KEPT_MOST);
-        let (_, cr, _, _) = w.furnish(None);
-        w.foreign(
-            cr,
-            Change::Set {
-                node: cr,
-                field: F_ORIGIN,
-                to: to.clone(),
-                by: None,
-            },
-        );
-        let r = w.undo(&mut ok());
-        match conflict {
-            false => assert_eq!(r.err().map(|e| e.name), None, "origin {to:?}"),
-            true => assert_eq!(r.expect_err("refused").name, "undo.conflict"),
-        }
-    }
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    w.sets(cr, F_ORIGIN, Value::Array(Vec::new()));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!((facts(&r), w.hashes(&[cr])), (vec![], vec![None]));
 }
 
 /// What the world alone writes of a load left up, held (#9464) or in the air (#9493), is no change to what a creator did:
@@ -1174,19 +1315,18 @@ fn i9771_a_creators_weather_that_comes_back_comes_back_whole() {
     w.redo().expect("and redone");
     assert!(w.holds(clear.clone()), "the weather it held");
     w.fires(rain.clone());
-    let r = w
-        .undo(&mut ok())
-        .expect_err("the weather, while it is held");
-    assert_eq!(r.name, "undo.conflict");
+    let r = w.undo(&mut ok()).expect("undone");
+    assert!(!r.stays.is_empty(), "the weather, while it is held");
+    assert!(w.holds(rain.clone()), "stays as somebody else set it");
 }
 
-/// #9771: a weather somebody else set since is no timer's: the undo is refused as before and changes nothing, whether
-/// that weather holds or has ended, and whether or not the creator's own has.
+/// #9771: a weather somebody else set since is no timer's: it stays, whether it holds or has ended, and whether or not the
+/// creator's own has, and the undo says so.
 #[test]
-fn i9771_a_weather_somebody_else_set_since_is_still_a_conflict() {
+fn i9771_a_weather_somebody_else_set_since_stays() {
     use replica::sky::F_WEATHER_UNTIL;
     let ends = |until| vec![(F_WEATHER_UNTIL, Value::Uint(until))];
-    for (what, facts, now) in [
+    for (what, theirs, now) in [
         (
             "another's, which holds",
             [weather_facts(7, 800_000), ends(800_000)].concat(),
@@ -1207,14 +1347,18 @@ fn i9771_a_weather_somebody_else_set_since_is_still_a_conflict() {
         w.furnish(None);
         let root = w.root;
         w.fires(weather_facts(1, 900_000));
+        w.edit(vec![root_claim(root)], None);
         w.edit(weather(root, 9, 100_000), None);
         w.at = now;
-        w.fires(facts);
-        let unchanged = |w: &W| (w.state(), w.disk(), w.live.version(), w.history.depth());
-        let was = unchanged(&w);
-        let r = w.undo(&mut ok()).expect_err(what);
-        assert_eq!(r.name, "undo.conflict", "{what}");
-        assert_eq!(unchanged(&w), was, "{what}: a refused undo changes nothing");
+        w.fires(theirs.clone());
+        let r = w.undo(&mut ok()).expect(what);
+        let of_the_world = r.stays.iter().all(|s| s.thing == root);
+        assert!(of_the_world && !r.stays.is_empty(), "{what}: {:?}", r.stays);
+        assert!(!r.weather_stays && w.holds(theirs), "{what}: it stays");
+        let r = w.undo(&mut ok()).expect("and the claim before it");
+        assert_eq!(facts(&r), []);
+        let none = Value::Array(Vec::new());
+        assert_eq!(w.on_root(replica::edit::claims::F_CLAIMS), Some(none));
     }
 }
 
@@ -1329,44 +1473,45 @@ fn a5_rewinding_to_a_step_undoes_later_batches_newest_first_and_stops_at_the_fir
     assert_eq!(w.hashes(&ids), at_frame);
     assert_eq!(w.history.depth(), (1, 3));
 
-    // A conflict on the second batch back stops the rewind there.
+    // One that is refused stops the rewind there; what somebody changed since stays, and stops nothing.
     let mut w = W::new(KEPT_MOST);
     let (room, cr, key, _) = w.furnish(Some("frame"));
     w.set(cr, 2, Some("walls"));
-    w.foreign(
-        cr,
-        Change::Set {
-            node: cr,
-            field: FIELD,
-            to: Value::Uint(7),
-            by: None,
-        },
-    );
+    w.sets(cr, FIELD, Value::Uint(7));
     let h = w.header.clone();
-    let roof = w.edit(
-        vec![place(
-            0,
-            &kind(&h, "souls:crate"),
-            Ref::Node(room),
-            spot(-4, None),
-        )],
-        Some("roof"),
-    );
+    let crate_ = place(0, &kind(&h, "souls:crate"), Ref::Node(room), spot(-4, None));
+    let roof = w.edit(vec![crate_], Some("roof"));
     let paint = w.set(key, 9, Some("paint"));
     let actor = w.creator();
-    let r = w
-        .history
-        .rewind(&mut w.live, &w.world, actor, &step, 60_000, &mut ok())
-        .expect("rewound");
+    let mut left = 2;
+    let mut rule = |_: &Replica, _: &[Effect]| {
+        left -= 1;
+        match left {
+            0.. => Ok(()),
+            _ => Err(Refused {
+                op: None,
+                name: "edit.would-bury",
+                detail: "a stand-in for G2".to_owned(),
+            }),
+        }
+    };
+    let rewind = |w: &mut W, rule: Rule<'_>| {
+        w.history
+            .rewind(&mut w.live, &w.world, actor, &step, 60_000, rule)
+            .expect("rewound")
+    };
+    let r = rewind(&mut w, &mut rule);
     assert_eq!(
         r.parts.iter().map(|p| p.reverses).collect::<Vec<_>>(),
         vec![first(&paint.part), first(&roof.part)]
     );
-    assert_eq!(r.stopped.as_ref().map(|s| s.name), Some("undo.conflict"));
+    assert_eq!(r.stopped.as_ref().map(|s| s.name), Some("edit.would-bury"));
     assert_eq!(w.history.depth(), (2, 2));
+    let r = rewind(&mut w, &mut ok());
+    assert_eq!((r.parts.len(), r.stopped), (1, None));
+    assert_eq!(facts(&r.parts[0]), [(cr, Fact::Field(FIELD))]);
     println!(
-        "rewind to frame: 3 undone newest first; with walls changed since: 2 undone, stopped at {:?}",
-        r.stopped.map(|s| s.detail)
+        "rewind to frame: 3 undone newest first; stopped by a refusal; past what was changed since"
     );
 }
 
@@ -1708,7 +1853,10 @@ fn a_place_at_day_30_has_its_kinds_timed_fields_set_at_the_commit() {
 #[test]
 fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
     const ROWS: u64 = 90;
-    let mut w = W::new(KEPT_MOST);
+    // A world made now, which keeps a field of tiles in blocks.
+    let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+    let header = Header::read(&bytes).and_then(|h| h.beginning(1));
+    let mut w = W::under(header.expect("a header"), KEPT_MOST);
     let (_, cr, _, _) = w.furnish(None);
     let row = |k: u64, b: u8| {
         Value::Array(vec![
@@ -1731,7 +1879,9 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
             .iter()
             .flat_map(|e| e.changes())
             .filter_map(|c| match &c.change {
-                Change::Rows { node, field, rows } => Some((*node, *field, rows.clone())),
+                Change::Rows {
+                    node, field, rows, ..
+                } => Some((*node, *field, rows.clone())),
                 _ => None,
             })
             .collect()
@@ -1802,7 +1952,8 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         vec![(cr, ROWS, carried(old.clone(), new.clone()))]
     );
     assert_eq!(held(&w), Some(whole(&after)));
-    // A row the field does not hold is added: the field is set whole, as before.
+    // A row the field does not hold is added after the last, and its part carries that row alone; its undo takes it off
+    // again and carries none (a ground laid on: `Change::Rows`' `len`).
     let c = w.edit(
         vec![Op::Rows {
             node: Ref::Node(cr),
@@ -1811,13 +1962,264 @@ fn a_rows_edit_and_its_undo_and_redo_carry_only_the_rows_they_change() {
         }],
         None,
     );
-    assert!(rows_of(&c.part).is_empty(), "a row added is a set");
-    assert_eq!(
-        held(&w).map(|v| match v {
-            Value::Array(r) => r.len(),
-            _ => 0,
-        }),
-        Some(65)
+    let len_of = |part: &Part| {
+        let mut all = part.effects.iter().flat_map(|e| e.changes());
+        all.find_map(|c| match &c.change {
+            Change::Rows { len, .. } => *len,
+            _ => None,
+        })
+    };
+    let Value::Array(mut longer) = whole(&after) else {
+        unreachable!()
+    };
+    longer.push(row(64, 9));
+    let longer = Value::Array(longer);
+    assert_eq!(rows_of(&c.part), vec![(cr, ROWS, vec![row(64, 9)])]);
+    assert_eq!(len_of(&c.part), Some(65));
+    assert_eq!(held(&w), Some(longer.clone()));
+    let r = w.undo(&mut ok()).expect("undone");
+    assert_eq!(rows_of(&r.part), vec![(cr, ROWS, Vec::new())]);
+    assert_eq!(len_of(&r.part), Some(64));
+    assert!(r.part.stored().len() < 4 << 10, "no row in it");
+    assert_eq!(held(&w), Some(whole(&after)), "as it was before the row");
+    let r = w.redo().expect("redone");
+    assert_eq!(rows_of(&r.part), vec![(cr, ROWS, vec![row(64, 9)])]);
+    assert_eq!(held(&w), Some(longer));
+}
+
+/// #10197: a world made before a field of tiles was kept in blocks writes nothing a build from then does not read: a row
+/// that the field did not hold is added, taken off and put back as a set of the whole field, as it always was.
+#[test]
+fn a_row_added_in_a_world_from_before_blocks_is_a_set_of_the_field() {
+    const ROWS: u64 = 90;
+    let mut w = W::new(KEPT_MOST);
+    let (_, cr, _, _) = w.furnish(None);
+    assert!(!w.live.header().tiles_in_blocks());
+    let row = |k: u64| {
+        let bytes = Value::Bytes(vec![1; 4096]);
+        Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+    };
+    let whole = |n: u64| Value::Array((0..n).map(row).collect());
+    let on = Ref::Node(cr);
+    let set = Op::Set {
+        node: on,
+        field: ROWS,
+        to: whole(64),
+    };
+    w.edit(vec![set], None);
+    let add = Op::Rows {
+        node: on,
+        field: ROWS,
+        rows: vec![row(64)],
+    };
+    let added = w.edit(vec![add], None).part;
+    let undone = w.undo(&mut ok()).expect("undone").part;
+    let redone = w.redo().expect("redone").part;
+    for (part, n) in [(added, 65), (undone, 64), (redone, 65)] {
+        let changes: Vec<&Change> = part
+            .effects
+            .iter()
+            .flat_map(|e| e.changes())
+            .map(|c| &c.change)
+            .collect();
+        assert!(
+            matches!(changes[..], [Change::Set { node, field: ROWS, to, .. }]
+                if *node == cr && *to == whole(n)),
+            "{n} rows"
+        );
+    }
+}
+
+/// A row at (`k`, 0) of `bytes` bytes, each `b`.
+fn tile(k: u64, b: u8, bytes: usize) -> Value {
+    Value::Array(vec![
+        Value::Uint(k),
+        Value::Uint(0),
+        Value::Bytes(vec![b; bytes]),
+    ])
+}
+
+/// A world made now, which keeps a field of tiles in blocks, or one from before.
+fn world_of(in_blocks: bool) -> (W, Id) {
+    let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+    let mut header = Header::read(&bytes).expect("a header");
+    if in_blocks {
+        header = header.beginning(1).expect("a header");
+    }
+    let mut w = W::under(header, KEPT_MOST);
+    assert_eq!(w.live.header().tiles_in_blocks(), in_blocks);
+    let (_, cr, _, _) = w.furnish(None);
+    (w, cr)
+}
+
+/// #10197: what an undo compares it reads of a field in blocks as it is now, never as a save last had it. Another writer's
+/// change to a tile, to one far from the edit's or to the edit's own, refuses the undo with no save in between and with
+/// one; that change taken back lets it through.
+#[test]
+fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
+    const ROWS: u64 = 90;
+    for (saved_after_edit, saved_after_other) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        for other in [5, 60] {
+            let what = format!("{saved_after_edit} {saved_after_other} {other}");
+            let (mut w, cr) = world_of(true);
+            let save = |w: &mut W| {
+                let tree = w.live.tree_for_seal();
+                tree.state_hashes().expect("the state's hashes");
+            };
+            let to = Value::Array((0..64).map(|k| tile(k, 1, 4096)).collect());
+            w.edit(first_set(cr, ROWS, to), None);
+            save(&mut w);
+            let one = Op::Rows {
+                node: Ref::Node(cr),
+                field: ROWS,
+                rows: vec![tile(5, 2, 4096)],
+            };
+            w.edit(vec![one], None);
+            if saved_after_edit {
+                save(&mut w);
+            }
+            let put = |w: &mut W, b: u8| {
+                let rows = vec![tile(other, b, 4096)];
+                let (node, field, len) = (cr, ROWS, None);
+                w.foreign(
+                    cr,
+                    Change::Rows {
+                        node,
+                        field,
+                        rows,
+                        len,
+                    },
+                );
+            };
+            put(&mut w, 7);
+            if saved_after_other {
+                save(&mut w);
+            }
+            // The row it wrote stays when somebody wrote that one since; any other of theirs stays beside it.
+            let r = w.undo(&mut ok()).expect("undone");
+            let stays = (other == 5).then_some((cr, Fact::Field(ROWS)));
+            assert_eq!(facts(&r), Vec::from_iter(stays), "{what}");
+            let theirs = |k: u64| if k == other { 7 } else { 1 };
+            let now = Value::Array((0..64).map(|k| tile(k, theirs(k), 4096)).collect());
+            assert_eq!(field(&w, cr, ROWS), Some(now), "{what}");
+        }
+    }
+}
+
+/// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
+/// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
+/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. An edit writes rows the field
+/// holds, adds some, takes the last ones off, or sets the field and writes rows of it or another field at once; so the
+/// field is now in blocks and now one record, on either side of 64 KiB. The last world's is always one record.
+#[test]
+fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
+    const ROWS: u64 = 90;
+    let (mut taken, mut crossed) = (0, 0);
+    let mut left = 0;
+    for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 4096), (5, 64)] {
+        let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut draw = |n: u64| {
+            at ^= at << 13;
+            at ^= at >> 7;
+            at ^= at << 17;
+            at % n
+        };
+        let mut worlds = [world_of(true), world_of(false)];
+        let held = |w: &W, cr: Id| {
+            let tree = w.live.tree();
+            let n = tree.node(tree.handle(cr).expect("the crate"));
+            let v = n.expect("the crate").fields().get(&ROWS).cloned();
+            let cut = v.as_ref().is_some_and(|v| tree.keeps_in_blocks(ROWS, v));
+            (v, cut)
+        };
+        let whole = |n: u64, b: u8| Value::Array((0..n).map(|k| tile(k, b, bytes)).collect());
+        for step in 0..400 {
+            let what = if step == 0 { 11 } else { draw(17) };
+            let (now, cut) = held(&worlds[0].0, worlds[0].1);
+            let len = match &now {
+                Some(Value::Array(rows)) => rows.len() as u64,
+                _ => 0,
+            };
+            // The field's length after a set: 16 rows and more are 64 KiB.
+            let to = [3, 14, 17, 40, 64][draw(5) as usize];
+            let mut some = |n: u64| -> Vec<Value> {
+                let picked: BTreeSet<u64> = (0..=draw(3)).map(|_| draw(n.max(1))).collect();
+                let rows = picked.iter();
+                rows.map(|k| tile(*k, draw(3) as u8, bytes)).collect()
+            };
+            let mut rows = some(if what == 14 { to } else { len });
+            if what == 12 {
+                rows.extend((0..=draw(3)).map(|k| tile(len + k, 5, bytes)));
+            }
+            let mut said = Vec::new();
+            for (w, cr) in &mut worlds {
+                let (node, field) = (Ref::Node(*cr), ROWS);
+                let written = |rows: &[Value]| Op::Rows {
+                    node,
+                    field,
+                    rows: rows.to_vec(),
+                };
+                let set = |field: u64, to: Value| Op::Set { node, field, to };
+                let ops = match what {
+                    0..=3 | 12 => vec![written(&rows)],
+                    11 => vec![set(ROWS, whole(64, 1))],
+                    // the last rows taken off, the others as they are
+                    13 => match &now {
+                        Some(Value::Array(all)) if to < len => {
+                            vec![set(ROWS, Value::Array(all[..to as usize].to_vec()))]
+                        }
+                        _ => vec![set(ROWS, whole(to, 2))],
+                    },
+                    14 => vec![set(ROWS, whole(to, 1)), written(&rows)],
+                    15 => vec![written(&rows), set(91, Value::Uint(step))],
+                    _ => Vec::new(),
+                };
+                let got = match what {
+                    4..=6 => w.undo(&mut ok()).map(|r| r.stays),
+                    7 => w.redo().map(|r| r.stays),
+                    8 | 9 => {
+                        let node = *cr;
+                        let rows = rows.clone();
+                        let change = Change::Rows {
+                            node,
+                            field,
+                            rows,
+                            len: None,
+                        };
+                        w.foreign(node, change);
+                        Ok(Vec::new())
+                    }
+                    10 | 16 => {
+                        let tree = w.live.tree_for_seal();
+                        tree.state_hashes().expect("the state's hashes");
+                        Ok(Vec::new())
+                    }
+                    _ => {
+                        w.edit(ops, None);
+                        Ok(Vec::new())
+                    }
+                };
+                said.push((got.map_err(|e| e.name), w.history.depth(), held(w, *cr).0));
+            }
+            assert_eq!(said[0].0, said[1].0, "seed {seed}, step {step}");
+            assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
+            crossed += u32::from(cut != held(&worlds[0].0, worlds[0].1).1);
+            match &said[0].0 {
+                Err(name) => assert!(!name.contains("conflict"), "{name}"),
+                Ok(stays) if !stays.is_empty() => left += 1,
+                Ok(_) if (4..=7).contains(&what) => taken += 1,
+                Ok(_) => {}
+            }
+        }
+    }
+    println!(
+        "{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB"
+    );
+    assert!(
+        taken > 100 && left > 20 && crossed > 100,
+        "every answer was met often: {taken} whole, {left} left one, {crossed} across"
     );
 }
 

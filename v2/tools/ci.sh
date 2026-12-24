@@ -254,6 +254,18 @@ nightly_tests() {
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
 }
+# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197): its download and one
+# test, about a minute once this leg's tests are built.
+older_worldd() { step older-worldd older_run; }
+# Its failure is kept (`older_failed`) and ends the leg after the other nightly tests ran: the older build is fetched
+# from another machine, and a fetch that fails says nothing of this commit's other tests.
+older_run() {
+  bash -c 'set -euo pipefail
+    OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)")
+    export OLDER_WORLDD
+    cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
+      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it' || older_failed=1
+}
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
     /#\[ignore = "gap: #/ { if (n != "") exit 1; n = $0; sub(/.*gap: /, "", n); sub(/".*/, "", n) }
@@ -383,7 +395,7 @@ small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
@@ -468,6 +480,9 @@ native=$(cargo run -p wasm-load --locked --quiet -- "$input")
 echo "native: load_probe($input) = $native"
 step load-node node tools/wasm-load/node.mjs target/wasm-load/pkg "$input" "$native"
 step load-browser node tools/wasm-load/browser.mjs target/wasm-load/pkg "$input" "$native"
+# Where a thing the world itself moves is, read by both builds from the same fields (#10179).
+step roam-reads bash -c 'cargo run -p wasm-load --locked --quiet -- roam 400 > target/wasm-load/roam.jsonl &&
+  node tools/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl'
 
 # The encoding vectors (T0, #2639) through the same WASM build and the cborg library, in Node. The native build runs
 # them in `cargo test` (crates/replica/tests/encoding.rs).
@@ -807,8 +822,10 @@ if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
 for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
 if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
+if on worldd-nightly && [[ -n $full ]]; then older_worldd; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
+[[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done

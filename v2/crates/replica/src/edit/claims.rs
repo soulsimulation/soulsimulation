@@ -386,12 +386,13 @@ fn reshapes(field: u64) -> bool {
     field == crate::select::F_OUTLINE || field == crate::select::F_LINE
 }
 
-/// A node's own fields on the copy (none for a node it does not hold).
-fn fields_of(tree: &Tree, id: Id) -> BTreeMap<u64, Value> {
+/// A node's own fields on the copy (none for a node it does not hold), read where they are: a large ground's are the
+/// whole world's tiles, and this runs at the tick too.
+fn fields_of(tree: &Tree, id: Id) -> &BTreeMap<u64, Value> {
+    static NONE: BTreeMap<u64, Value> = BTreeMap::new();
     tree.handle(id)
         .and_then(|h| tree.node(h))
-        .map(|n| n.fields().clone())
-        .unwrap_or_default()
+        .map_or(&NONE, |n| n.fields())
 }
 
 /// Where a node on the copy is ([`locals`]) in the root's frame, as `moved` would put it.
@@ -434,7 +435,7 @@ pub fn judge_effects(copy: &Replica, effects: &[crate::effects::Effect]) -> Resu
     }
     let tree = copy.tree();
     let root = tree.node(tree.root()).map(|n| n.id());
-    let at = |id: Id| node_points(tree, id, &fields_of(tree, id), None);
+    let at = |id: Id| node_points(tree, id, fields_of(tree, id), None);
     let below = |id: Id| {
         let mut out = Vec::new();
         let mut stack = vec![id];
@@ -464,16 +465,16 @@ pub fn judge_effects(copy: &Replica, effects: &[crate::effects::Effect]) -> Resu
                         == Some(pose.frame.node);
                     for d in below(*node) {
                         let f = fields_of(tree, d);
-                        points.extend(node_points(tree, d, &f, None));
+                        points.extend(node_points(tree, d, f, None));
                         if same {
                             points.extend(node_points(
                                 tree,
                                 d,
-                                &f,
+                                f,
                                 Some((*node, pose.frame.slot, pose.position, pose.orientation)),
                             ));
                         } else if d == *node {
-                            points.extend(set_points(&f, pose.position, pose.orientation, |p| {
+                            points.extend(set_points(f, pose.position, pose.orientation, |p| {
                                 crate::select::to_root_point(tree, pose.frame.node, p)
                             }));
                         }
@@ -482,20 +483,27 @@ pub fn judge_effects(copy: &Replica, effects: &[crate::effects::Effect]) -> Resu
                 Change::Set {
                     node, field, to, ..
                 } if Some(*node) != root => {
-                    let mut f = fields_of(tree, *node);
-                    points.extend(node_points(tree, *node, &f, None));
+                    let f = fields_of(tree, *node);
+                    points.extend(node_points(tree, *node, f, None));
                     if reshapes(*field) {
+                        let mut f = f.clone();
                         f.insert(*field, to.clone());
                         points.extend(node_points(tree, *node, &f, None));
                     }
                 }
                 // #8380: a rows write is judged as a set of its field: at the node, and at its new shape too.
-                Change::Rows { node, field, rows } if Some(*node) != root => {
-                    let mut f = fields_of(tree, *node);
-                    points.extend(node_points(tree, *node, &f, None));
+                Change::Rows {
+                    node,
+                    field,
+                    rows,
+                    len,
+                } if Some(*node) != root => {
+                    let f = fields_of(tree, *node);
+                    points.extend(node_points(tree, *node, f, None));
                     if reshapes(*field)
-                        && let Some(to) = super::replaced_rows(f.get(field), rows)
+                        && let Ok(to) = super::rows_applied(f.get(field), rows, *len)
                     {
+                        let mut f = f.clone();
                         f.insert(*field, to);
                         points.extend(node_points(tree, *node, &f, None));
                     }
@@ -577,7 +585,7 @@ fn origin(tree: &Tree, placed: &BTreeMap<u64, Placed>, r: Ref) -> Option<Vec3> {
 /// Where a node is ([`locals`]) in the root's frame.
 fn points_of(tree: &Tree, placed: &BTreeMap<u64, Placed>, r: Ref) -> Vec<Option<Vec3>> {
     match r {
-        Ref::Node(id) => node_points(tree, id, &fields_of(tree, id), None),
+        Ref::Node(id) => node_points(tree, id, fields_of(tree, id), None),
         Ref::New(n) => match placed.get(&n) {
             None => vec![None],
             Some(x) => set_points(&x.fields, x.position, x.orientation, |p| {
@@ -737,10 +745,9 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                         let m = (*id, spot.slot, spot.position, spot.orientation);
                         for r in &below {
                             match r {
-                                Ref::Node(d) => add(
-                                    &mut t,
-                                    node_points(tree, *d, &fields_of(tree, *d), Some(m)),
-                                ),
+                                Ref::Node(d) => {
+                                    add(&mut t, node_points(tree, *d, fields_of(tree, *d), Some(m)))
+                                }
                                 // A node placed in this batch on one that moves is carried as its spot is.
                                 Ref::New(n) => {
                                     if let Some(x) = placed.get_mut(n)
@@ -779,7 +786,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                     if reshapes(*field) {
                         match node {
                             Ref::Node(id) => {
-                                let mut f = fields_of(tree, *id);
+                                let mut f = fields_of(tree, *id).clone();
                                 f.insert(*field, to.clone());
                                 add(&mut t, node_points(tree, *id, &f, None));
                             }
