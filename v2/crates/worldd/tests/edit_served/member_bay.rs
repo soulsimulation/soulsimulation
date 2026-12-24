@@ -312,6 +312,30 @@ pub(super) fn try_edit_from(
     panic!("stale setup")
 }
 
+/// The creator takes back what they did last, asked from intent `first` on.
+pub(super) fn undo_from(w: &Seeded, socket: &Path, author: (Id, Actor), first: u64) -> Got {
+    let mut maker = connect_socket(socket);
+    maker
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut basis = 0;
+    for seq in first..first + 20 {
+        let bytes = asked_intent(w, author.1, seq, basis, &Asked::Undo);
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason == "edit.stale" || got.reason == "edit.body-stale" {
+            basis = got.version;
+            continue;
+        }
+        return got;
+    }
+    panic!("the world went on at each")
+}
+
 // A proposal names its place. Its Create change names the activity that must start.
 pub(super) fn proposal(
     e: &Effect,
