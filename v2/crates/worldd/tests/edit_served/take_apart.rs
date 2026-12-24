@@ -682,6 +682,92 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
     }
 }
 
+/// One who holds what still has parts hanging in it asks to leave, with a part in two others' hands (`in_hand`) or
+/// between two parts: the others go on taking them out, it is told that and nothing of bringing any, and goes once the
+/// last is out and what it holds is laid down. Nobody is left with a part in hand.
+fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
+    use sim::activity::carry::grips;
+    let all = |y: &Yard, phase: &str| -> Vec<(Id, grips::Holds)> {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        (nodes(t, y.w.ground).into_iter())
+            .filter_map(|a| Some((a, worldd::engine::holds_on(t, a)?)))
+            .filter(|(_, h)| h.phase == phase)
+            .collect()
+    };
+    let from = world_tick(&y.w);
+    let ks = match in_hand {
+        true => y.in_hands(down).2,
+        false => {
+            while y.down().len() < down {
+                assert!(
+                    world_since(&y.w, from) < Duration::from_secs(120),
+                    "{down} down:{}",
+                    y.seen()
+                );
+                pass(&y.w, Duration::from_millis(100));
+            }
+            Vec::new()
+        }
+    };
+    let (crew, held) = all(&y, grips::HELD).remove(0);
+    let k = y.bodies.iter().position(|b| *b == held.holds[0].body);
+    let k = k.unwrap();
+    assert!(!ks.contains(&k));
+    let since = logged_all(&y.w).len();
+    println!("Soul {} asks to leave:{}", k + 1, y.seen());
+    y.hands[k].send("activity:leave", y.apart, BTreeMap::new());
+    let asked = world_tick(&y.w);
+    let stands = |k: &str| ["frame", "bent"].iter().any(|s| k.starts_with(s));
+    let hang: Vec<_> = (y.beams.iter())
+        .filter(|b| !stands(&b.0))
+        .map(|b| b.0.clone())
+        .collect();
+    while who(&y.w, y.apart).contains(&y.bodies[k]) {
+        assert!(
+            world_since(&y.w, asked) < Duration::from_secs(240),
+            "Soul {} out of the take-down, down {:?}:{}",
+            k + 1,
+            y.down(),
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    println!(
+        "Soul {} out after {:?}:{}",
+        k + 1,
+        world_since(&y.w, asked),
+        y.seen()
+    );
+    let down = y.down();
+    assert!(hang.iter().all(|b| down.contains(b)), "{hang:?}: {down:?}");
+    let got = socket_end(&mut y.hands[k].s);
+    assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+    let hands = all(&y, grips::CARRY);
+    assert!(hands.iter().all(|(_, h)| h.holds.len() < 2), "{hands:?}");
+    let told = super::member_wait::reasons_since(&y.w, since, crew);
+    println!("told {told:?}");
+    assert!(told.iter().any(|n| n == "member.leave-unloading"));
+    assert!(!told.iter().any(|n| n == "member.leave-bracing"));
+}
+
+#[test]
+fn i7793_a_frames_holder_leaves_with_a_beam_in_hand_and_the_rest_come_out() {
+    a_holder_leaves(Yard::built("take-apart-holder"), 1, true);
+}
+
+#[test]
+fn i7793_a_frames_holder_leaves_between_two_beams_and_the_rest_come_out() {
+    a_holder_leaves(Yard::built("take-apart-between"), 1, false);
+}
+
+/// The same on what is no rack: a shade's bent, with one rail down and the other in hand.
+#[test]
+fn i7793_a_bents_holder_leaves_with_a_rail_in_hand_and_it_comes_out() {
+    let y = Yard::prepare("take-apart-bent", BeforeJoining::Shade);
+    a_holder_leaves(y, 1, true);
+}
+
 /// A block lies where a beam lay: its crew tries beside it, says that it cannot lay the beam down, and holds it. The
 /// block gone, the beam comes down there with nobody asking.
 #[test]

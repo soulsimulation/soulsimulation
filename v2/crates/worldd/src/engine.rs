@@ -944,6 +944,8 @@ pub(crate) struct LayTries {
     /// Why it could not be set down where the crew stands either, a minute after all were given up: since then places
     /// farther off are tried.
     pub(crate) kept_down: Option<Refusal>,
+    /// Before the part is in hand: when its way out was refused last, where the crew stood then, and why.
+    pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
 }
 
 /// The engine's systems, with their own due list, moves and minter.
