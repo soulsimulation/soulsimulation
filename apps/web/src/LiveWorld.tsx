@@ -55,7 +55,7 @@ import {recordedCarriers,carrierPoses} from './ride-carriers.ts';
 import {WorldShadowDetail} from './WorldShadowDetail.ts';
 import {WorldPlaceActivity} from './WorldPlaceActivity.ts';
 import {installLookToneCurve,installMaterialDetail,setMaterialDetail,lookSettings,lookExposure,WorldPost} from './rendering/WorldLook.ts';
-import {LookSwitch,hourOfDay} from './rendering/look/first-load.ts';
+import {LookSwitch,hourOfDay,mostPixels} from './rendering/look/first-load.ts';
 import {installNightLighting,setNightLightStrength,nightLightStrength} from './WorldNightLights.ts';
 import type {createEdenHouseWindows} from '../../../mars/viewer/app/engine-view/content/assets/eden-expansion-assets/eden-house-windows.ts';
 // P1 phones: the old Eden expansion is its own chunk (old-eden.ts), fetched only by a world that shows it
@@ -395,7 +395,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     let peopleLater=peopleRule&&(newWorld||peopleAsk!=='wait');const peopleByView=peopleLater&&!newWorld&&peopleAsk!=='later';
     // no GPU (SwiftShader, llvmpipe): a lower pixel ratio and no shadows, or the page draws at about 2 fps; never in shot mode
     const softGl=!shotMode&&softwareRenderer(rendererName(renderer));
-    const adaptive=worldResolution(renderer,Math.min(devicePixelRatio,quality.maxPixelRatio),newWorld,shotMode,softGl);if(adaptive)(window as unknown as {__soulsAdaptive?:unknown}).__soulsAdaptive=adaptive;  // W2b: shot mode stays at pixel ratio 1; phones cap the ratio (quality tier); ordinary worlds retain adaptive resolution
+    const adaptive=worldResolution(renderer,Math.min(devicePixelRatio,quality.maxPixelRatio,quality.tier==='full'?mostPixels(location.search,owner.worldId):Infinity),newWorld,shotMode,softGl);if(adaptive)(window as unknown as {__soulsAdaptive?:unknown}).__soulsAdaptive=adaptive;  // W2b: shot mode stays at pixel ratio 1; phones cap the ratio (quality tier); ordinary worlds retain adaptive resolution
     (window as unknown as {__soulsSoftwareGl?:boolean}).__soulsSoftwareGl=softGl;
     renderer.shadowMap.enabled = !softGl;
     // look pass for entity worlds: occlusion, highlight roll-off + night exposure, material detail (rendering/WorldLook.ts)

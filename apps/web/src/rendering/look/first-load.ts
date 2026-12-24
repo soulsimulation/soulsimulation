@@ -15,6 +15,19 @@ export function lookNextWanted(search: string, worldDefault: boolean): boolean {
   return ask === 'next' ? true : ask === 'off' || ask === 'flat' ? false : worldDefault;
 }
 
+/** How much of the look a computer gets: `light` is the same picture for a weak graphics card (light-level.ts, #10507). Off by
+ *  default: only `?level=light` asks for it. Phones have a tier of their own. */
+export type LookLevel = 'full' | 'light';
+export function lookLevel(search: string): LookLevel {
+  return new URLSearchParams(search).get('level') === 'light' ? 'light' : 'full';
+}
+/** Drawing-buffer pixels for each CSS pixel at `light`, at the most. */
+export const LIGHT_PIXELS = 0.8;
+/** The most a page with the look at that level draws; no limit without the look. */
+export function mostPixels(search: string, worldId: string): number {
+  return lookLevel(search) === 'light' && lookNextWanted(search, LOOK_ON.has(worldId)) ? LIGHT_PIXELS : Infinity;
+}
+
 /** One live view's look, there or not. `look` is null while nobody wants it, until its code is here, and if that fails. */
 export class LookSwitch {
   look: LookNext | null = null;
@@ -49,6 +62,7 @@ export class LookSwitch {
     return {
       get on() { return at()?.on === true; }, get record(): LookRecord | null { return at()?.record ?? null; },
       set: async (on: boolean) => { (this.look ?? (on || this.coming ? await this.fetch() : null))?.set(on); },
+      level: async (level: LookLevel) => { (this.look ?? await this.fetch())?.setLevel(level); },
       values: async (patch: LookValues | null) => (this.look ?? await this.fetch())?.values(patch) ?? null,
     };
   }

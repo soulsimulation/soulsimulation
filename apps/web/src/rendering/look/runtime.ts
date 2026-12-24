@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import { sceneFinish } from '../WorldLook.ts';
-import { lookNextWanted } from './first-load.ts';
+import { lookLevel, lookNextWanted, type LookLevel } from './first-load.ts';
+import { lighter } from './light-level.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
 import { lookHookCurrent, lookWarn, releaseMaterial, setMaterialPatches } from './material-hooks.ts';
 import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } from './record.ts';
@@ -22,6 +23,8 @@ export class LookNext {
   private readonly options: LookNextOptions;
   private readonly world: WorldLookEntry;
   private overrides: LookValues[] = [];
+  /** How much of it this computer gets. */
+  level: LookLevel;
   private patches: readonly LookPatch[] = [];
   private features: readonly LookFrame[] = [];
   private registry = -1;
@@ -40,7 +43,8 @@ export class LookNext {
   constructor(options: LookNextOptions) {
     this.options = options;
     this.world = (options.worlds ?? WORLD_LOOKS)[options.worldId] ?? {};
-    this.record = resolveLook(options.tier, this.world);
+    this.level = options.tier === 'full' ? lookLevel(options.search) : 'full';
+    this.record = this.resolve([]);
     this.set(lookNextWanted(options.search, this.world.on === true));
   }
 
@@ -55,10 +59,20 @@ export class LookNext {
   }
   /** Lay values over the record (they add up; `null` drops them all) and apply them at once. */
   values(patch: LookValues | null): LookRecord {
-    const overrides = patch ? [...this.overrides, patch] : [], record = resolveLook(this.options.tier, this.world, ...overrides);
+    const overrides = patch ? [...this.overrides, patch] : [], record = this.resolve(overrides);
     this.overrides = overrides; this.record = record; this.recordChanged = true;
     this.reevaluate();
     return record;
+  }
+
+  /** Another level in the running page; a phone keeps its own tier. */
+  setLevel(level: LookLevel) {
+    if (this.options.tier !== 'full' || level === this.level) return;
+    this.level = level; this.record = this.resolve(this.overrides); this.recordChanged = true; this.reevaluate();
+  }
+  private resolve(overrides: readonly LookValues[]): LookRecord {
+    const record = resolveLook(this.options.tier, this.world, ...overrides);
+    return this.level === 'light' ? lighter(record) : record;
   }
 
   /** Every material under `root`, now: before its programs are linked, so they are linked once, patched. In the whole scene the

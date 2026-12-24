@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { insertShaderText, LookNext, lookMatches, lookNextWanted, registerLookFrame, registerLookPatch, tiered, hourOfDay, type LookFrameContext } from './index.ts';
-import { compileUnderLook, keyValueUnderLook, LOOK_ON, versionUnderLook } from './first-load.ts';
+import { compileUnderLook, keyValueUnderLook, lookLevel, LOOK_ON, LIGHT_PIXELS, mostPixels, versionUnderLook } from './first-load.ts';
+import { lighter } from './light-level.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
@@ -25,6 +26,21 @@ void test('the switch: next is on, off and flat beat a world whose default is on
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
   for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.equal(LOOK_ON.has(id), world.on === true, `${id}: \`on\` in worlds.ts and LOOK_ON in first-load.ts say the same`); resolveLook('phone', world); }
+});
+
+void test('the light level is asked for, only ever lowers what a world has, and leaves phones alone', () => {
+  assert.deepEqual([lookLevel(''), lookLevel('?level=light'), lookLevel('?level=none')], ['full', 'light', 'full']);
+  assert.deepEqual([mostPixels('?look=next&level=light', 'w'), mostPixels('?level=light', 'w'), mostPixels('?look=next', 'w')], [LIGHT_PIXELS, Infinity, Infinity], 'fewer pixels only with the look');
+  const cost = (r: ReturnType<typeof resolveLook>) => [r.air.steps, r.air.rows, r.glints.lamps, -r.ground.coarse, -r.plants.strayPx], NAMES = ['air', 'occlusion', 'glints', 'ground', 'plants'];
+  for (const [id, world] of [['nothing asked for', {}], ...Object.entries(WORLD_LOOKS)] as const) {
+    const full = resolveLook('full', world), light = lighter(full); assert.ok(cost(light).every((v, i) => v <= cost(full)[i]), id); assert.equal(light.occlusion.quality, 'lean');
+    for (const g of ['strength', 'beams', 'glow'] as const) for (const n of ['air', 'occlusion'] as const) assert.equal((light[n] as Record<string, unknown>)[g], (full[n] as Record<string, unknown>)[g], `${id}: no effect goes or gets weaker`);
+    for (const [g, fields] of Object.entries(full)) if (!NAMES.includes(g)) assert.equal(light[g as keyof typeof light], fields, `${id}, ${g}: as it was`);
+  }
+  const { look } = view('?look=next&level=light', { w: { glints: { lamps: 6 } } }); assert.deepEqual([look.record.glints.lamps, look.values({ glints: { lamps: 5 } }).glints.lamps], [3, 3], 'under values too');
+  look.setLevel('full'); assert.equal(look.record.glints.lamps, 5); look.setLevel('light'); assert.equal(look.record.glints.lamps, 3); look.dispose();
+  const phone = new LookNext({ worldId: 'w', tier: 'phone', search: '?look=next&level=light', renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), available: false, worlds: {} }), was = phone.record;
+  phone.setLevel('light'); assert.equal(phone.level, 'full'); assert.equal(phone.record, was);
 });
 
 void test('a patch runs once per material, in order, over the material\'s own hook, and the key changes with the switch', () => {
