@@ -42,7 +42,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -634,6 +634,7 @@ export class CreatorKinds {
     const live = new Set<string>();
     const look = (id: string, n: NodeLike): void => {
       if (n.gone) return; // #8850: out of the world for now (take-parts.ts)
+      if (n.roam) return; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
       let self = this.selfDrawn(n.kind);
       if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;

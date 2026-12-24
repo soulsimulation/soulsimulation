@@ -6,6 +6,8 @@
  *  Farther off, where a pixel is nearly as wide as a texel, four over 4 x 4 are enough; between the two one fades into the
  *  other, so that no line shows. With `light.placedReads` off it is the page's sixteen near by and four at the corners of
  *  a turned square farther off.
+ *  What moves lies in a map of its own, with texels small enough that four do at any distance: nine there would blur a body
+ *  no wider than a hand into a spot.
  *  What moves is not asked for where still things already take all the light. The page's own square, with what moves and
  *  what stands outside that space, ends a few metres from whoever looks: its shadows fade out towards its rim, so that none
  *  comes or goes in one step. */
@@ -70,7 +72,7 @@ float lookSunStill() { return sunRead( directionalShadowMap[ 1 ], directionalLig
 float lookSunShade() {
 	float lit = lookSunStill();
 	vec2 at = min( vDirectionalShadowCoord[ 0 ].xy, 1.0 - vDirectionalShadowCoord[ 0 ].xy ); float held = smoothstep( 0.0, max( uSunRim, 1e-4 ), min( at.x, at.y ) );
-	return lit > 0.0 && held > 0.0 ? min( lit, mix( 1.0, sunRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], sunFar() ), held ) ) : lit;
+	return lit > 0.0 && held > 0.0 ? min( lit, mix( 1.0, sunRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], ${placed ? '1.0' : 'sunFar()'} ), held ) ) : lit;
 }
 #endif`;
 
