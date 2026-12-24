@@ -1821,6 +1821,19 @@ impl Town {
         Some((l.node, *l.points.get(l.next)?, to))
     }
 
+    /// Every corner `body`'s line still goes by, in order, and its leg's end last, x and z µm in that node's frame (read
+    /// only).
+    pub fn corners_left(&self, body: Id) -> Option<(Id, Vec<[i64; 2]>)> {
+        let i = self.lines.binary_search_by_key(&body, |e| e.0).ok()?;
+        let l = &self.lines[i].1;
+        let mut left = l.points.get(l.next..)?.to_vec();
+        let (last, to) = (left.last()?, [l.to.x, l.to.z]);
+        if l.to.x != i64::MIN && *last != to {
+            left.push(to);
+        }
+        Some((l.node, left))
+    }
+
     /// Off the clock thread: the ground as `part` leaves the tree `base` (a copy of this town's, as it stands when
     /// the part is checked; `header` is the zone's), with the versions of the nodes it touches bumped from `versions`.
     /// When the open ground is not touched, only the buildings whose floors are touched are read again, on the open

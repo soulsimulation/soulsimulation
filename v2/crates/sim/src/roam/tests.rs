@@ -206,6 +206,20 @@ impl Walker {
     }
 }
 
+/// Near by the squares is near by the distance, to the µm and at nothing.
+#[test]
+fn within_says_what_the_distance_says() {
+    for n in 0..4_000 {
+        let c = |k| between(mix(n, k, 0, 7), -3 * M, 3 * M);
+        let (a, b) = ([c(0), c(1)], [c(2), c(3)]);
+        let d = dist(a, b);
+        for most in [d - 1, d, d + 1, 0, -1, c(4)] {
+            assert_eq!(within(a, b, most), d <= most, "{a:?} {b:?} {most}");
+        }
+    }
+    assert!(within([5, 5], [5, 5], 0) && !within([5, 5], [5, 5], -1));
+}
+
 #[test]
 fn no_way_goes_through_a_wall() {
     let yard = Yard::new();

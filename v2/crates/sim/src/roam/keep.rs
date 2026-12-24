@@ -9,11 +9,13 @@
 use std::cell::Cell;
 
 use replica::pose::Vec3;
-use replica::roam::{self, Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
+use replica::roam::{
+    self, APART_MOST, Change, GLIDE, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit,
+};
 use replica::time::Micros;
 
 use super::choose::BOW;
-use super::{Ground, Wants, dist, flat, off_line};
+use super::{Ground, Wants, dist, flat, off_line, within};
 
 /// How far ahead of itself it looks, world time µs.
 pub const AHEAD: Micros = 4_000_000;
@@ -94,6 +96,18 @@ impl Mover {
         self.ahead.last().copied().unwrap_or(self.at)
     }
 
+    /// Whether it can come to where a thing at `p` that goes at `speed` may be, `for_us` µs from now at the latest.
+    fn can_meet(&self, p: [i64; 2], half: i64, speed: i64, for_us: Micros) -> bool {
+        let both = i128::from(self.speed) + i128::from(speed);
+        let far = (both * i128::from(for_us) / i128::from(ONE)) as i64;
+        within(self.at, p, far + self.room + half)
+    }
+
+    /// Whether it can be here while a thing at `p` that goes at `speed` looks ahead, or is near and may come to it.
+    fn matters(&self, p: [i64; 2], half: i64, speed: i64) -> bool {
+        self.can_meet(p, half, speed, AHEAD) || (self.moves() && within(self.at, p, VISIT_FROM))
+    }
+
     /// The room between it and a thing at `p` `half` µm to each side, `dt` µs from now.
     fn gap(&self, dt: Micros, p: [i64; 2], half: i64) -> i64 {
         dist(self.after(dt), p) - self.room - half
@@ -133,8 +147,15 @@ impl Room {
 
 /// How a thing that is where `at` says does over `until` µs from now. Somebody already on it at the start is counted in
 /// the least room only while the two come nearer still, and in how it ends as everybody is.
-fn room(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Micros) -> Room {
+fn room(
+    at: impl Fn(Micros) -> [i64; 2],
+    movers: &[&Mover],
+    half: i64,
+    until: Micros,
+    ground: &impl Ground,
+) -> Room {
     let here = at(0);
+    ground.compared(movers.len() * (until / MOMENT) as usize);
     let first: Vec<i64> = movers.iter().map(|m| m.gap(0, here, half)).collect();
     let mut room = Room {
         ends: 0,
@@ -158,6 +179,19 @@ fn room(at: impl Fn(Micros) -> [i64; 2], movers: &[Mover], half: i64, until: Mic
     room
 }
 
+/// Whether a thing at `here` that goes at `speed` has anybody of `movers` to look at more closely: without one [`look`]
+/// says [`Look::On`].
+pub fn heeds<'a>(
+    here: [i64; 2],
+    speed: i64,
+    wants: &Wants,
+    movers: impl IntoIterator<Item = &'a Mover>,
+) -> bool {
+    let fast = wants.hurry.max(speed);
+    let mut all = movers.into_iter();
+    all.any(|m| m.matters(here, wants.half, fast))
+}
+
 /// Whether, and how, the thing on `moved` at world time `t` makes way for `movers`.
 pub fn look(
     moved: &Moved,
@@ -169,27 +203,29 @@ pub fn look(
     let now = moved.at(t);
     let here = flat(now.at);
     let half = wants.half;
-    // Nobody can be here in the time it looks ahead, and nobody near comes to it.
-    let matters = |m: &Mover| {
-        let speed = i128::from(m.speed) + i128::from(wants.hurry.max(now.speed));
-        let far = (speed * i128::from(AHEAD) / i128::from(ONE)) as i64;
-        m.gap(0, here, half) <= far || (m.moves() && dist(m.at, here) <= VISIT_FROM)
-    };
-    if !movers.iter().any(matters) {
+    if !heeds(here, now.speed, wants, movers) {
         return Look::On;
     }
-    let as_it_goes = room(|dt| flat(moved.at(t + dt).at), movers, half, AHEAD);
+    let fast = wants.hurry.max(now.speed);
+    // Whoever cannot come to it while a plan is followed is no part of any.
+    let near = |for_us| -> Vec<&Mover> {
+        let meets = |m: &&Mover| m.can_meet(here, half, fast, for_us);
+        movers.iter().filter(meets).collect()
+    };
+    let goes = |dt| flat(moved.at(t + dt).at);
+    let as_it_goes = room(goes, &near(AHEAD), half, AHEAD, ground);
     // One it waits for already, or is about to, is waited for.
     let waits = moved.change.as_ref().and_then(Change::waits).unwrap_or(t);
     let visitor = movers.iter().find(|m| {
         m.moves()
-            && dist(m.ends(), here) <= VISIT
-            && dist(m.at, here) <= VISIT_FROM
+            && within(m.ends(), here, VISIT)
+            && within(m.at, here, VISIT_FROM)
             && waits < t + comes_in(m) + ONE
     });
     if as_it_goes.clear() && visitor.is_none() {
         return Look::On;
     }
+    let near = near(WEIGHED);
     let begins = beginning(&now, t, ground);
     let stands = begins.stands();
     let mut best: Option<(Room, Change)> = None;
@@ -211,8 +247,16 @@ pub fn look(
             hurries: true,
             sees: None,
         });
+        // It sets out before it has glided out: straight across that corner is open ground too.
+        let across = || {
+            let on = c.read(t + GLIDE).map_or(to, |r| r.at);
+            ground.way(now.at, flat(on)).is_some()
+        };
+        if c.glide > 0 && to != stands && !across() {
+            continue;
+        }
         let at = |dt| flat(c.read(t + dt).map_or(to, |r| r.at));
-        let room = room(at, movers, half, WEIGHED);
+        let room = room(at, &near, half, WEIGHED, ground);
         if best.as_ref().is_none_or(|(b, _)| room > *b) {
             best = Some((room, c));
         }
@@ -295,7 +339,7 @@ fn beginning(now: &Reading, t: Micros, ground: &impl Ground) -> Change {
         facing: now.facing,
         heads: now.heads,
         glide: now.speed,
-        went: now.went,
+        went: now.went.min(APART_MOST),
         runs: Vec::new(),
         last: now.facing,
     };
@@ -457,12 +501,19 @@ pub fn stands(
 
 /// When it looks again, µs from now, at `here` among `movers`, none of whom goes faster than `fastest`: somebody far away
 /// costs nothing.
-pub fn next_look(here: [i64; 2], movers: &[Mover], wants: &Wants, fastest: i64) -> Micros {
-    let near = movers
-        .iter()
-        .map(|m| m.gap(0, here, wants.half))
-        .min()
-        .unwrap_or(i64::MAX / 4);
+pub fn next_look<'a>(
+    here: [i64; 2],
+    movers: impl IntoIterator<Item = &'a Mover>,
+    wants: &Wants,
+    fastest: i64,
+) -> Micros {
+    let mut near = i64::MAX / 4;
+    for m in movers {
+        // Most are farther than the nearest so far.
+        if within(m.at, here, near + m.room + wants.half) {
+            near = near.min(m.gap(0, here, wants.half));
+        }
+    }
     let speed = i128::from(fastest.max(1)) + i128::from(wants.hurry);
     let free = i128::from(near) * i128::from(ONE) / speed - i128::from(AHEAD);
     (free as i64).clamp(OFTEN, SELDOM)

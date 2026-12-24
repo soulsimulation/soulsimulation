@@ -12,15 +12,16 @@
 //! - **Ways bow.** A way is the straight line between two places plus two smooth sideways terms drawn for that step,
 //!   never farther off the line than [`envelope`] says, which is what the world checks: the same two places are joined a
 //!   little differently each time.
-//! - **A change** ([`Change`]): what the world writes when somebody is in the way: glide to a stand, a few runs with a
-//!   stay after each, the last to a place where the walk rests by then. When it is over, the walk holds again by itself.
+//! - **A change** ([`Change`]): what the world writes when somebody is in the way: a few runs with a stay after each, the
+//!   last to a place where the walk rests by then. What is left of the speed it had glides out on top of the first. When it
+//!   is over, the walk holds again by itself.
 //! - **Stored** as two fields of the thing's node, both written by the world alone: [`F_ROAM`], the walk, `{1: [[x, y, z],
-//!   ...], 2: speed, 3: [shortest, longest rest], 4: bow, 5: seed, 6: the
-//!   formula}`, and [`F_ROAM_NOW`], the last change, `{1: since, 2:
-//!   [x, y, z], 3: facing, 4: glide, 5: went, 6: [[[x, y, z], speed, stay, 1 when it hurries, facing it sees], ...], 7:
-//!   last facing, 9: the way it glides}` (the last item of a run only when it stays for somebody, 9 only when it is not 3). µm, µs and µm a second. A thing that has no
-//!   walk holds an empty map, or none, in the first, and may say in the second why ([`WHY`]). A walk of another formula
-//!   than this one's ([`FORMULA`]) is not read: the thing is at its home until the world has chosen it another.
+//!   ...], 2: speed, 3: [shortest, longest rest], 4: bow, 5: seed, 6: the formula}`, and [`F_ROAM_NOW`], the last change,
+//!   `{1: since, 2: [x, y, z], 3: facing, 4: glide, 5: went, 6: [[[x, y, z], speed, stay, 1 when it hurries, facing it
+//!   sees], ...], 7: last facing, 9: the way it glides}` (the last item of a run only when it stays for somebody, 9 only
+//!   when it is not 3). µm, µs and µm a second. A thing that has no walk holds an empty map, or none, in the first, and
+//!   may say in the second why ([`WHY`]). A walk of another formula than this one's ([`FORMULA`]) is not read: the thing
+//!   is at its home until the world has chosen it another.
 //!
 //! Whole numbers only (T4 rule 3), no platform `sin` or `cos`: every copy agrees to the micrometre. Choices come from
 //! the seed and counters, never from the world's random source. A facing is a unit vector on the ground, `[x, z]` in
@@ -42,7 +43,7 @@ pub const F_ROAM_NOW: u64 = 113;
 
 /// Which formula a walk is read by, said with it: another number when the same fields would put the thing elsewhere. Every
 /// copy reads the world's own number or none, so no two ever have one thing at two places.
-pub const FORMULA: u64 = 1;
+pub const FORMULA: u64 = 2;
 
 /// Whether the node of `fields` holds a walk: one that ceased to have any holds an empty one.
 pub fn has_walk(fields: &BTreeMap<u64, Value>) -> bool {
@@ -66,7 +67,7 @@ pub const TURN: Micros = 2_000_000;
 pub const HASTE: Micros = 800_000;
 /// How long it takes to come to its speed, and to stop from it, µs.
 pub const EASE: Micros = 600_000;
-/// How long it glides to a stand when a change begins on the way, µs.
+/// How long the speed it had takes to glide out when a change begins on the way, µs.
 pub const GLIDE: Micros = 400_000;
 /// The most places a walk has.
 pub const PLACES_MOST: usize = 8;
@@ -753,8 +754,9 @@ impl Leg {
     }
 }
 
-/// What the world writes when somebody is in the way: from `since` on the thing glides to a stand (when it was moving),
-/// makes its runs, and turns to `last`; then its walk holds again. The last run ends where the walk rests by then.
+/// What the world writes when somebody is in the way: from `since` on the thing makes its runs, from where it would glide to
+/// a stand, and turns to `last`; then its walk holds again. The glide itself (when it was moving) lies on top of them: it
+/// is on its way aside before it has lost the speed it had. The last run ends where the walk rests by then.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub since: Micros,
@@ -844,13 +846,14 @@ impl Change {
         }
     }
 
-    /// Where it still goes at world time `t`, in order: where its glide ends, while it glides, and the ends of its runs
+    /// Where it still goes at world time `t`, in order: where its glide ends, while it glides (it goes between there and the
+    /// end of its first run, never outside the corner the two make with where it was), and the ends of its runs
     /// that are not over. None once the change is over.
     pub fn ahead(&self, t: Micros) -> Vec<Vec3> {
         let (mut at, mut facing) = (self.stands(), self.facing);
-        let mut over = self.since + self.gliding();
+        let mut over = self.since;
         let mut out = Vec::new();
-        if t < over {
+        if t < over + self.gliding() {
             out.push(at);
         }
         for run in &self.runs {
@@ -878,7 +881,7 @@ impl Change {
     /// World time the first `n` of its runs are over, µs.
     fn ends(&self, n: usize) -> Micros {
         let (mut at, mut facing) = (self.stands(), self.facing);
-        let mut t = self.since + self.gliding();
+        let mut t = self.since;
         for run in &self.runs[..n] {
             let leg = Change::leg(at, facing, run);
             t += leg.long() + run.stay;
@@ -890,35 +893,34 @@ impl Change {
     /// Where it is at world time `t`, until the change is over. Before the change began it stands where it began: a
     /// copy that never had the older fields has nothing better.
     pub fn read(&self, t: Micros) -> Option<Reading> {
-        let mut into = t - self.since;
+        let into = t - self.since;
         if into < 0 {
             return Some(still(self.from, self.facing, Doing::Stands, None));
         }
-        let glide = self.gliding();
-        if into < glide {
-            let left = i128::from(GLIDE - into) * i128::from(self.glide);
-            return Some(Reading {
-                at: self.glided(into),
-                facing: self.facing,
-                heads: self.heads,
-                speed: div_round(left, i128::from(GLIDE)),
-                went: self.went + div_round(self.slid(into), i128::from(ONE)),
-                doing: Doing::Walks,
-                sees: None,
-            });
+        let (mut now, on) = self.runs_at(into)?;
+        let glides = into < self.gliding();
+        // It walks on from one into the other: what it has gone is one sum.
+        if glides || on {
+            now.went += self.went + div_round(self.slid(into), i128::from(ONE));
         }
-        into -= glide;
+        Some(if glides { self.over(now, into) } else { now })
+    }
+
+    /// Where its runs alone have it `into` µs into the change, and whether that is on the way of the first, set out on
+    /// at once.
+    fn runs_at(&self, mut into: Micros) -> Option<(Reading, bool)> {
         let (mut at, mut facing) = (self.stands(), self.facing);
-        for run in &self.runs {
+        for (k, run) in self.runs.iter().enumerate() {
             let leg = Change::leg(at, facing, run);
             if into < leg.long() {
-                return Some(leg.read(at, facing, run, into));
+                let on = k == 0 && run.hurries && into < leg.way.dur();
+                return Some((leg.read(at, facing, run, into), on));
             }
             into -= leg.long();
             (at, facing) = (run.to, leg.to);
             if into < run.stay {
                 let doing = run.sees.map_or(Doing::Stands, |_| Doing::Waits);
-                return Some(still(at, facing, doing, run.sees));
+                return Some((still(at, facing, doing, run.sees), false));
             }
             into -= run.stay;
         }
@@ -929,8 +931,38 @@ impl Change {
         };
         (into < TURN).then(|| {
             let now = turned(facing, self.last, smooth(into, TURN));
-            still(at, now, doing, None)
+            (still(at, now, doing, None), false)
         })
+    }
+
+    /// `now`, as its runs alone have it `into` µs into the change, with what is left of the glide on top.
+    fn over(&self, now: Reading, into: Micros) -> Reading {
+        let (at, stands) = (self.glided(into), self.stands());
+        let left = div_round(
+            i128::from(GLIDE - into) * i128::from(self.glide),
+            i128::from(GLIDE),
+        );
+        let v = [0, 1].map(|k| {
+            i128::from(now.speed) * i128::from(now.heads[k])
+                + i128::from(left) * i128::from(self.heads[k])
+        });
+        let speed = ((v[0] * v[0] + v[1] * v[1]).isqrt() / i128::from(ONE)) as i64;
+        Reading {
+            at: Vec3::new(
+                now.at.x + at.x - stands.x,
+                now.at.y,
+                now.at.z + at.z - stands.z,
+            ),
+            heads: if speed > 0 { unit(v) } else { now.heads },
+            speed,
+            doing: if now.speed > 0 {
+                now.doing
+            } else {
+                Doing::Walks
+            },
+            sees: None,
+            ..now
+        }
     }
 }
 
