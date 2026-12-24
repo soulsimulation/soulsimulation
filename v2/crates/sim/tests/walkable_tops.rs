@@ -1619,6 +1619,11 @@ fn headroom_preflights_track_and_glide_landings_before_departure() {
                 .unwrap();
             assert_eq!(t.stands(&body, g, Vec3::ZERO), fits);
             assert!(t.stands(&body, g, from));
+            // #8145: nor is it a place its walk could end at.
+            for (at, fits) in [(Vec3::ZERO, fits), (from, true)] {
+                assert_eq!(t.may_walk_to(&body, at), fits, "{at:?}");
+                assert_eq!(t.walk_spot(&body, g, at).is_some(), fits, "{at:?}");
+            }
             let launch = || {
                 let mut r = Runner::new(TICK);
                 let c = &mut r.controller;

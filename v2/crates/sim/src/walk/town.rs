@@ -1459,7 +1459,8 @@ impl Town {
     /// a walk joins them. Ground a fence or a wall shuts off from where it stands is another part: false. Not a
     /// straight line: a body in a doorway may be stepped to a spot past the door's jamb, which a walk reaches round
     /// it. The world's step aside moves a still body only where this holds. Off the map (no dry ground within the
-    /// edge's rounding at either point): false.
+    /// edge's rounding at either point): false. So is a point with something too low over it for this body's head
+    /// (#8145): the map is cut for a usual one.
     pub fn may_walk_to(&self, body: &Body, to: Vec3) -> bool {
         let node = node_of(body);
         let Ok((map, ..)) = self.geometry(self.size_of(body.id)) else {
@@ -1471,7 +1472,14 @@ impl Town {
         ) else {
             return false;
         };
-        map.may_reach(a.piece, b.piece)
+        map.may_reach(a.piece, b.piece) && self.head_fits(body, node, to)
+    }
+
+    /// Whether nothing hangs too low for `body`'s head over the point `to` of `node`'s dry ground (#8145).
+    fn head_fits(&self, body: &Body, node: Id, to: Vec3) -> bool {
+        let on = self.surfaces_for(self.size_of(body.id));
+        on.and_then(|s| s.get(&node))
+            .is_none_or(|s| s.check_headroom_at(body, to).is_ok())
     }
 
     /// Where a walk of `body` to the point `to` of floor `node` (µm, its frame) ends (#9184): dry ground there for its
@@ -1489,7 +1497,8 @@ impl Town {
         let end = map.spot(node, to)?;
         let p = Vec3::new(end.at[0] * 1000, end.at[1] * 1000, end.at[2] * 1000);
         (start.is_none_or(|s| map.may_reach(s.piece, end.piece))
-            && !in_passage_indexed(buildings, passages, self.ground, node, p, None))
+            && !in_passage_indexed(buildings, passages, self.ground, node, p, None)
+            && self.head_fits(body, node, p))
         .then_some(p)
     }
 

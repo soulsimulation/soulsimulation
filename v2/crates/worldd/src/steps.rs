@@ -3549,6 +3549,17 @@ impl Engine {
                 .and_then(|k| k.slots.get(&slot))
                 .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
             let mut absent = refusal("member.part-missing", format!("place {slot}"));
+            // #8145: what hangs in this place takes from those whose heads it is too low for the room to lift what
+            // lies beside the build: they take what lies nearest the place, while they can.
+            let hangs = || {
+                let ph = tree.handle(plan)?;
+                let at = sim::ground::scene::slot_point(tree, ph, slot)?;
+                sim::ground::scene::xform_to(tree, ph, gh).ok()?.point(at).ok()
+            };
+            let hangs = hangs().filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
+            let under = |m: &&Member| {
+                hangs.is_some_and(|at| at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000)
+            };
             let mut stock: Vec<_> = tree
                 .children(gh)
                 .unwrap_or(&[])
@@ -3578,11 +3589,13 @@ impl Engine {
                         return None;
                     }
                     let pos = n.place()?.position;
-                    let distance = (i128::from(origin.x) - i128::from(pos.x))
+                    let low = free.iter().take(takes as usize).any(under);
+                    let from = hangs.filter(|_| low).unwrap_or(origin);
+                    let distance = (i128::from(from.x) - i128::from(pos.x))
                         .unsigned_abs()
                         .pow(2)
                         .saturating_add(
-                            (i128::from(origin.z) - i128::from(pos.z))
+                            (i128::from(from.z) - i128::from(pos.z))
                                 .unsigned_abs()
                                 .pow(2),
                         );
