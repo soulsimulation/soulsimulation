@@ -3022,11 +3022,12 @@ pub fn turned_as_seated(held: Quat, seated: Quat) -> R<bool> {
 }
 
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
-/// height, then slid level; else, handed to members apart, up in steps ([`over`]). A blocked load sweep may instead align position and turn to the target's lengthwise
-/// line during the first leg. An admitted original feed retains its complete plan. Each leg is swept by
-/// `feed.clear`; every carrier reaches its hold through the timed first leg (each hand of an authored pair); on the
-/// slide each stands within reach, or walks beside the part (`feed.walk`), or lets go where its reach ends, the part
-/// borne from then on (`feed.bears`) and another carrier holding it to the end. Else refused by name, saying why.
+/// height, then slid level; else, handed to members apart, up in steps ([`over`]). A blocked load sweep may instead
+/// align position and turn to the target's lengthwise line during the first leg. An admitted original feed retains its
+/// complete plan. Each leg is swept by `feed.clear`; every carrier reaches its hold through the timed first leg (each
+/// hand of an authored pair); on the slide each stands within reach, or walks beside the part (`feed.walk`), or lets go
+/// where its reach ends, the part borne from then on (`feed.bears`) and another carrier holding it to the end. Else
+/// refused by name, saying why.
 pub fn fed<T>(
     t: &T,
     carriers: &[Carrier],
