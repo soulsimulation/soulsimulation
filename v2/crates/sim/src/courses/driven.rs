@@ -567,8 +567,8 @@ pub fn pose_of(table: &Table, placed: i64, phase: Micros) -> Pose {
 pub enum Found {
     /// A way to the point asked for: the poses it goes through, the first where the thing stands.
     Way(Vec<Pose>),
-    /// None; and about the nearest place to it that the thing can come to: one it was found a way to, within its own
-    /// length of the nearest square of ground that is joined to where it stands. That may be where it stands.
+    /// None; and a place the thing can come to, the nearest to the point that a way was found to: within its own length
+    /// of the nearest ground read that is joined to where it stands. That may be where it stands.
     None(Option<Xz>),
     /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
     /// that the thing can come to, the nearest it was found a way to.

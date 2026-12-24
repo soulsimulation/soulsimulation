@@ -2029,6 +2029,11 @@ impl Controller {
         self.bodies.values().map(|s| &s.moved)
     }
 
+    /// The bodies that rest in a slot, each as it sits there, in id order: none of them is among [`Controller::bodies`].
+    pub fn resting(&self) -> impl Iterator<Item = &Moved> {
+        self.rested.values().map(|s| &s.moved)
+    }
+
     /// Every body the controller holds, each once: those it steps and those resting in a slot (seated, lying, rising).
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
         self.bodies.keys().chain(self.rested.keys()).copied()

@@ -591,10 +591,10 @@ fn where_the_ground_ends_says_what_each_point_says() {
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn it_says_no_way_only_where_the_slow_search_finds_none() {
-    let yards = std::env::var("YARDS").map_or(12, |n| n.parse().expect("a number"));
+    let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let mut count: std::collections::BTreeMap<(&str, &str), usize> = Default::default();
     let (mut quick, mut slow, mut longest) = (0, 0, 0);
-    for n in 0..yards {
+    for n in of("FROM", 0)..of("YARDS", 12) {
         for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
             let (ground, what) = strewn(n, &make);
             let mut d = Dice(n + 77);
