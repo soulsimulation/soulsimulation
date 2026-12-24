@@ -1983,6 +1983,49 @@ fn r4_a_recolour_is_the_creators_alone_logged_streamed_and_kept_across_a_restart
     assert_eq!(tint_of(&reread, cr), Some(seat), "kept across a restart");
 }
 
+/// #10471: a creator writes boxes and surfaces of up to 1 km each way on a thing; larger ones are refused by name, set
+/// whole, in rows or on a new thing, with nothing written.
+#[test]
+fn i10471_a_box_or_a_surface_larger_than_a_kind_s_is_refused() {
+    use replica::edit::reach::TOO_LARGE;
+    use replica::select::{F_SOLIDS, F_SURFACES};
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let list = |v: &[i64]| Value::Array(v.iter().map(|n| mm(*n)).collect());
+    let solids = |half: i64| Value::Array(vec![list(&[0, 0, half, half, 0, 0, 100, 5, 0])]);
+    let ring = |far: i64| Value::Array(vec![list(&[0, 0]), list(&[far, 0]), list(&[0, far])]);
+    let flat = |far: i64| Value::Array(vec![Value::Array(vec![mm(0), ring(far)])]);
+    let set = |field: u64, to: Value| Op::Set {
+        node: Ref::Node(cr),
+        field,
+        to,
+    };
+    for (field, to) in [(F_SOLIDS, solids(1_000_000)), (F_SURFACES, flat(1_000_000))] {
+        let v = w.live.version();
+        w.edit(w.creator(), v, vec![set(field, to)])
+            .expect("a kilometre each way");
+    }
+    let (log, v) = (w.log_hash(), w.live.version());
+    let Value::Array(rows) = solids(1_000_001) else {
+        unreachable!()
+    };
+    let rows = Op::Rows {
+        node: Ref::Node(cr),
+        field: F_SOLIDS,
+        rows,
+    };
+    for op in [
+        set(F_SOLIDS, solids(1_000_001)),
+        set(F_SURFACES, flat(-1_000_001)),
+        rows,
+    ] {
+        let r = w.edit(w.creator(), v, vec![op]).expect_err("too large");
+        assert_eq!((r.op, r.name), (Some(0), TOO_LARGE), "{r:?}");
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
+    w.close();
+}
+
 #[test]
 fn a2_zones_are_named_land_uses_with_an_outline() {
     use replica::edit::claims::F_ZONES;
