@@ -66,6 +66,46 @@ impl Ladder {
     }
 }
 
+/// A top things are set down on (#10175, `geometry.tops`): a rectangle `size` about `at` at height `top`, mm, in the
+/// thing's own frame, as it is drawn. It is no floor: nobody walks on it, and it is no box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Top {
+    pub top: i64,
+    pub size: [i64; 2],
+    pub at: [i64; 2],
+}
+
+impl Top {
+    /// The tops `entry` states, or why one cannot be read, in a floor's words (`geometry.tops row 0: ...`). None stated:
+    /// the thing's boxes are what is known of its tops.
+    pub fn all(entry: &Value) -> Result<Vec<Top>, String> {
+        let Some(g) = entry.get("geometry") else {
+            return Ok(Vec::new());
+        };
+        let mut tops = Vec::new();
+        for (k, t) in rows(g, "tops").iter().enumerate() {
+            let what = |p: &str| format!("geometry.tops row {k}: {p}");
+            let size = pair(t.get("size_mm"), &what("size_mm"))?;
+            if size[0] <= 0 || size[1] <= 0 {
+                return Err(what("size_mm is above 0 each way"));
+            }
+            let top = whole(t.get("top_mm"), &what("top_mm"))?;
+            if top <= 0 {
+                return Err(what("top_mm is above 0"));
+            }
+            tops.push(Top {
+                top,
+                size,
+                at: match t.get("at_mm") {
+                    None => [0, 0],
+                    v => pair(v, &what("at_mm"))?,
+                },
+            });
+        }
+        Ok(tops)
+    }
+}
+
 /// Everything an entry declares a thing is walked on and up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ways {
@@ -325,6 +365,62 @@ mod tests {
         .unwrap();
         let why = Ways::read(&e).unwrap_err();
         assert!(why.contains("1800 mm or more up"), "{why}");
+    }
+
+    /// #10175: a top is read as a floor is, its middle the thing's when it names none; one that cannot be read is refused
+    /// by its row. It is no way: a thing with tops is walked on no more than one without.
+    #[test]
+    fn a_things_tops_read_and_a_bad_one_is_refused_by_its_row() {
+        let tops = |rows: &str| {
+            let e = parse(&format!(r#"{{"geometry": {{"tops": {rows}}}}}"#)).unwrap();
+            assert!(Ways::read(&e).unwrap().is_empty());
+            Top::all(&e)
+        };
+        let desk = Top {
+            top: 760,
+            size: [1300, 600],
+            at: [0, 0],
+        };
+        assert_eq!(
+            tops(
+                r#"[{"top_mm": 760, "size_mm": [1300, 600]},
+                {"top_mm": 1000, "size_mm": [300, 200], "at_mm": [-400, 90]}]"#
+            ),
+            Ok(vec![
+                desk,
+                Top {
+                    top: 1000,
+                    size: [300, 200],
+                    at: [-400, 90],
+                }
+            ])
+        );
+        assert_eq!(Top::all(&parse("{}").unwrap()), Ok(Vec::new()));
+        for (bad, why) in [
+            (
+                r#"[{"size_mm": [10, 10]}]"#,
+                "top_mm is a whole number of mm",
+            ),
+            (
+                r#"[{"top_mm": 0, "size_mm": [10, 10]}]"#,
+                "top_mm is above 0",
+            ),
+            (r#"[{"top_mm": 5}]"#, "size_mm is [x, z] in whole mm"),
+            (
+                r#"[{"top_mm": 5, "size_mm": [10, 0]}]"#,
+                "size_mm is above 0 each way",
+            ),
+            (
+                r#"[{"top_mm": 5, "size_mm": [10, 10], "at_mm": [1]}]"#,
+                "at_mm is [x, z] in whole mm",
+            ),
+        ] {
+            assert_eq!(
+                tops(bad),
+                Err(format!("geometry.tops row 0: {why}")),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

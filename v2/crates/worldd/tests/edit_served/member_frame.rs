@@ -433,7 +433,8 @@ fn leaving_a_build_ends_the_walk_and_its_authority() {
         logged(w)
             .iter()
             .flat_map(|p| &p.effects)
-            .filter(|e| e.envelope.node == b.activity)
+            // #10180: while the first of them was alone, it said so too.
+            .filter(|e| e.envelope.node == b.activity && e.envelope.sequence > end)
             .flat_map(|e| e.events.iter().flatten())
             .filter(|v| v.name.as_str() == "souls:member-waiting")
             .map(|v| v.fields[&2].clone())

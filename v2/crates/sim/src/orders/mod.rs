@@ -11,10 +11,10 @@
 //!   (#9076).
 //! - **Ends, each a named effect** (K13b's [`ORDER_ENDED`]): [`EXPIRED`] at its expiry, [`CANCELLED`] by a
 //!   `souls:cancel` naming its sequence, [`REPLACED`] by an intent whose field 10 names it, [`TARGET_GONE`] when the
-//!   leader or the slot is gone (a queue's thing carried into a closed container its Soul does not see into is gone
-//!   for it, #9076), [`OUT_OF_SIGHT`] when a queue is to sit or lie where a sit asked directly is refused by that name
-//!   ([`Where::rests_on`]), and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
-//!   that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
+//!   leader or the slot is gone (a queue's thing or a follow's leader in a closed container its Soul does not see into
+//!   is gone for it, #9076, #3915), [`OUT_OF_SIGHT`] when a queue is to sit or lie where a sit asked directly is
+//!   refused by that name ([`Where::rests_on`]), and [`DISPLACED`] when another claim took what it held (B2's cancel
+//!   rules: a body that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
 //! - **Every input it produces is logged** as an entry on the body whose cause is the order's intent and whose actor
 //!   is the order's Soul: each controller input of its skill when it changes ([`INPUT`]), the stance a hold sets, and
 //!   the act a queue's head takes ([`TAKE`]).
@@ -1207,8 +1207,8 @@ impl Orders {
 
     /// How the queue of `body` ends this tick by the rule of sitting there directly (#3915), if it does: [`TARGET_GONE`]
     /// for a thing kept from its Soul (#9076), as for one taken away, else [`OUT_OF_SIGHT`] where it waits to sit or lie
-    /// on what not everyone may see. A follow along a trail ends by the rule it is accepted by; one that keeps a place
-    /// beside its leader or at an offset is not asked here.
+    /// on what not everyone may see. A follow, along a trail, beside its leader or at an offset, ends by the rule it is
+    /// accepted by.
     pub fn unseen(&self, w: &dyn Where, body: Id) -> Option<&'static str> {
         let gone = |to: Id| !w.thing_named(to) && w.kept_from(to, body);
         match &self.open.get(&body)?.order.what {
@@ -1216,13 +1216,8 @@ impl Orders {
             What::Queue { slot, act, .. } => {
                 (act.as_ref().is_some_and(commits) && !w.rests_on(*slot)).then_some(OUT_OF_SIGHT)
             }
-            What::Follow {
-                leader,
-                beside: None,
-                at: None,
-                ..
-            } => gone(*leader).then_some(TARGET_GONE),
-            What::Follow { .. } | What::Hold { .. } => None,
+            What::Follow { leader, .. } => gone(*leader).then_some(TARGET_GONE),
+            What::Hold { .. } => None,
         }
     }
 
