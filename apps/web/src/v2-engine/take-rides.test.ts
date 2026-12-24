@@ -227,3 +227,39 @@ test('a body in a thing\'s slot names the thing; a high seat is sat on at its po
     assert.ok(Math.abs(f.p[1] - feet) < 1e-6 && Math.abs(f.p[1] + seatTop - (slot === 1 ? 0.45 : 1.5)) < 1e-6, `slot ${slot}: ground point ${f.p[1]}`);
   }
 });
+
+// #4932: a thing driven over the ground (a bicycle) at (0, 0, 0) m with a Soul in its saddle, 0.8 m up. From T0 + 1 s its
+// course (a stand-in for the replica's, a seventh number its yaw) goes +z 2 m a second and turns from ahead (+z) to its
+// left hand's side (+x) in 2 s; at T0 + 4 s it is put down at (0, 0, 6) m, turned so.
+test('#4932: a Soul in the saddle of a thing that is driven off stays seated, goes and turns with it, and both stay where it is put down', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const start = T0 + 1_000_000, end = T0 + 4_000_000;
+  const goes: CourseAt = (_f, t) => {
+    if (Number(t) < start) throw new Error('before-track-start');
+    const s = Math.min(3, (Number(t) - start) / 1e6);
+    return [0n, 0n, BigInt(Math.round(s * 2e6)), 0n, 0n, 2_000_000n, BigInt(Math.round(Math.min(1, s / 2) * 90_000))];
+  };
+  const bicycle = { id: 'w.5', kind: 'eden:bicycle@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot, at: null,
+    origin: 'e_bicycle', slots: [[1, 0, 800, 0, 0, 1]] };
+  const h = Math.round(Math.SQRT1_2 * Q), driven = { ...bicycle, course: new Uint8Array([3]), turns: true as const };
+  const put = { ...bicycle, pos: [0, 0, 6_000_000] as [number, number, number], rot: [h, 0, h, 0] as [number, number, number, number], at: end };
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, bicycle, { ...body, parent: 'w.5', slot: 1 }], removed: [] } });
+  for (let n = 0; n < 16; n++) {
+    const p = part(n).p, on = p.to > start && p.from < end;
+    b.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : n === 7 ? [put] : [], ...(on ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
+  }
+  const at = (s: number) => {
+    const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+    return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+  };
+  for (const [s, z, turned] of [[0.5, 0, 0], [2, 2, 45], [3, 4, 90], [3.9, 5.8, 90], [5, 6, 90]] as const) {
+    const e = at(s), who = e[E], thing = e.e_bicycle;
+    assert.deepEqual([who.p[0], who.p[2]].map((x) => +x.toFixed(2)), [0, z], `the rider at ${s} s`);
+    assert.equal((who.state as { seatHeight?: number }).seatHeight?.toFixed(2), '0.80', `seated at ${s} s`);
+    // a body's heading is that of its front from +x toward +z: ahead (+z) is a quarter turn, +x none
+    const off = Math.atan2(Math.sin(who.yaw - (90 - turned) * Math.PI / 180), Math.cos(who.yaw - (90 - turned) * Math.PI / 180));
+    assert.ok(Math.abs(off) < 0.05, `faces ${turned} degrees round at ${s} s: ${who.yaw}`);
+    if (s >= 1 && s < 4) assert.deepEqual([thing.p[0], thing.p[2]].map((x) => +x.toFixed(2)), [0, z], `the thing at ${s} s`);
+  }
+});
