@@ -1379,7 +1379,11 @@ fn log_waits() -> Option<String> {
     let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
     let (mark, waits) = held.as_mut()?;
     let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
-    Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
+    Some(format!(
+        "\"waiting\":{n},\"behind_s\":{},{}",
+        age.as_secs(),
+        SHIP_QUEUE.fields()
+    ))
 }
 
 /// #9769: since when the health writer has seen a helper behind its store.
@@ -1542,6 +1546,11 @@ impl Faults {
         }
     }
 }
+
+/// The log's shipper's backlog (#10474; `queued`, `queued_bytes` and `in_log` of `shipping` in `health.json`): the
+/// records waiting in its channel and their bytes (at most its window), and the records past them left in the log for
+/// it to read.
+pub static SHIP_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
 
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
