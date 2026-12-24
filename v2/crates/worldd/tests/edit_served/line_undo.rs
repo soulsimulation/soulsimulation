@@ -254,8 +254,8 @@ fn i10401_what_was_hauled_is_back_and_named_when_its_removal_is_undone() {
     assert!(got.detail.contains("stops before it"), "{got:?}");
 }
 
-/// All three are moved back along their rails in one edit, clear of where they stand, and that is undone once they are at
-/// the other end: each stands where it stood, none is named, and they run a whole lap together.
+/// All three are moved on along their rails in one edit, well clear of where they stand, and that is undone once they have
+/// been at the other end: each stands where it stood, none is named, and they run a whole lap together.
 #[test]
 fn i10401_three_that_were_moved_together_go_on_together_when_it_is_undone() {
     let l = hauled::seeded("i10401-hauls-all");
@@ -265,7 +265,7 @@ fn i10401_three_that_were_moved_together_go_on_together_when_it_is_undone() {
     let stood = all.map(|id| at(&l, id));
     let ops = [0, 1, 2].map(|k| {
         let [x, z] = [stood[k].x, stood[k].z].map(|p| p / 1000);
-        let (node, at) = (Ref::Node(all[k]), spot(&l, [x - 22_000, z], 90_000));
+        let (node, at) = (Ref::Node(all[k]), spot(&l, [x + 51_000, z], 90_000));
         Op::Move { node, at }
     });
     member_bay::edit_from(&l.w, &l.socket, l.author, 1, &ops, true);
