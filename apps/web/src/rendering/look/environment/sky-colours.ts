@@ -17,7 +17,7 @@ export type SkyNow = {
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const cloud = new THREE.Color(), albedo = new THREE.Color(), toSun = new THREE.Vector3();
-const hue = (c: THREE.Color, keep: number) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; return c.setRGB(l + (c.r - l) * keep, l + (c.g - l) * keep, l + (c.b - l) * keep); };
+const hue = (c: THREE.Color, keep: number) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; return c.setRGB(Math.max(0, l + (c.r - l) * keep), Math.max(0, l + (c.g - l) * keep), Math.max(0, l + (c.b - l) * keep)); };
 
 /** What the page's sky and sun send into the scene now. The sky keeps the drawn colours (clouds and fog in it by their
  *  mean share); the ground is its own colour lit by that sun and that sky. */

@@ -59,6 +59,11 @@ export const paneGlass = {
   /** How much more a pane shows of the lamps' faint far light (`volume.faint`) than a wall does: melt gathers light. What a lamp
    *  close by gives is not raised. */
   lamps: 1,
+  /** Cast glass is thin in the middle and gathers at the rim: its depth there, as shares of `thickness` (1: even), and how many
+   *  metres in from the rim it is deep. */
+  middle: 1,
+  rimDepth: 1,
+  rimWidth: 0.7,
   /** How much of the panes' colour sunlight takes with it on its way in (./pane-sun.ts); 1 is physical. */
   sunlight: 0,
   /** The uneven glass gathers that light into a soft net of brighter light: by how much, as a share. */
@@ -84,18 +89,19 @@ export const paneUniforms = {
   uPaneMore: { value: new THREE.Vector4(1, 0, 1, 0) },
   /** The boxes of the bodies that have panes, least corner and most corner in turn, the smallest body first. */
   uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
-  uPaneCovered: { value: 0 }, uPaneLamps: { value: 1 },
+  uPaneCovered: { value: 0 }, uPaneDepth: { value: new THREE.Vector3(1, 1, 1) }, uPaneLamps: { value: 1 },
 };
 /** The picture of the inside, its strength, and its last level, where all of a half space is one colour. */
 const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector2() }, ...mirrorPlace };
 export const PARS = /* glsl */`
-uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform float uPaneLamps;
+uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform vec3 uPaneDepth; uniform float uPaneLamps;
 `;
 /** What both draws work out the same way. `p`: place in the world, `n`: the surface there, towards the eye. */
 export const SHARED = /* glsl */`
 // what is left of white light on its way through; px: metres of the pane in one pixel
 vec3 paneThrough( vec3 colour, vec3 pane, float cosine, float px ) {
 	float way = ( pane.x > 0.0 ? pane.x : uPane.x ) / uPane.x / sqrt( 1.0 - ( 1.0 - cosine * cosine ) / 2.31 ); // bent on entering, glass is 1.52
+	way *= mix( uPaneDepth.y, uPaneDepth.x, smoothstep( 0.0, uPaneDepth.z, pane.z ) );
 	float wide = max( uPane.z, px ), rim = uPane.y * exp( - max( pane.z, 0.0 ) / wide ) * uPane.z / wide;
 	return pow( max( colour, vec3( 0.002 ) ), vec3( way ) ) * pow( vec3( 0.36, 0.68, 0.56 ), vec3( rim ) );
 }
@@ -369,7 +375,7 @@ registerLookFrame({
       const c = new THREE.Color(v.dustColour);
       paneUniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
       paneUniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
-      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneLamps.value = v.lamps;
+      paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneDepth.value.set(v.middle, v.rimDepth, Math.max(v.rimWidth, 1e-3)); paneUniforms.uPaneLamps.value = v.lamps;
     }
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1);
