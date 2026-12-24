@@ -45,18 +45,27 @@ const area = (def, name, poly, params, about, box) => { const p = cut(poly, box)
 const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).reverse()];
 
 // --- the land -----------------------------------------------------------------------------------------------------------
+const BANK_EDGE = 4;
 const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass: 4 };
-const TONE = { dark: '#949079', flat: '#cbc6bc', salt: '#e6e4de' };
-const paint = (name, poly, tone, about, edge = 0) => area('core/ground-paint@1', name, poly, { material: tone === 'dark' ? 'dirt' : 'sand', color: TONE[tone], edge }, about, wide(110));
+/** The open ground is the page's `clay`, the camp's with it, so no edge shows between them. Pale land lies only below the old shore:
+ *  grey flats, white salt, damp earth. */
+const TONE = { dark: '#6f6a58', flat: '#a5a097', salt: '#c6c8c8', mud: '#8d8172' };
+/** The sea: a green so dark that it looks black from above. */
+const SEA = '#26382c';
+const paint = (name, poly, tone, about, edge = 0) => area('core/ground-paint@1', name, poly, { material: tone === 'dark' || tone === 'mud' ? 'dirt' : 'sand', color: TONE[tone], edge }, about, wide(110));
 const land = [
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
-  ...area('core/lake@1', 'salton-sea', [...L.SHORE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 3, edge: 30 },
+  ...area('core/lake@1', 'salton-sea', [...L.SHORE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 3, edge: 60 },
     { title: 'Salton Sea', what: 'The wide shallow salt lake south of the town and the camp.', aliases: ['the sea', 'the lake', 'sea'], kind: 'lake', role: 'landmark', salience: 3 },
     // past the bounds by a ground tile (64 m) and its soft edge, so that no bank stands between it and the far water
     wide(100)),
   ...paint('salt-flats', L.FLATS, 'flat', { title: 'Salt Flats', what: 'Pale open ground between the old shore and the Salton Sea.', aliases: ['flats', 'mud flats'], kind: 'flats', role: 'district', salience: 1 }),
-  ...L.FLATS_RIMS.flatMap((rim, i) => paint(['upper-flats', 'beach-sand', 'flats-below-town'][i], rim, 'flat')),
-  ...paint('salt-crust', L.SALT_CRUST, 'salt', { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 }),
+  ...L.FLATS_RIMS.flatMap((rim, i) => paint(['upper-flats', 'flats-below-town'][i], rim, 'flat')),
+  // in bands along the water as well: the white crust at its edge, then streaks of salt and damp earth
+  ...L.SHORE_BANDS.flatMap((b, i) => paint(i ? `shore-streak-${i}` : 'salt-crust', L.shoreBand(b), b[2],
+    i ? undefined : { title: 'The Salt Crust', what: 'The white rim of dried salt along the water of the Salton Sea.', aliases: ['crust', 'water’s edge'], kind: 'shore', role: 'minor', salience: 1 })),
+  ...L.BANK.lines.flatMap((line, i) => area('core/plateau@1', i ? `bank-${i + 1}` : 'the-bank', band(line, L.BANK.width - 2 * BANK_EDGE), { height: L.BANK.height, edge: BANK_EDGE },
+    i ? undefined : { title: 'The Bank', what: 'A long low bank of earth between Bombay Beach and its shore. From its top the whole Salton Sea lies open.', aliases: ['bank', 'dike', 'levee'], kind: 'bank', role: 'landmark', salience: 2 })),
   // the old shore's dark ground carries the line of its bushes where they are too small to see; the salt lines lie below it
   ...L.BANDS.flatMap((b, i) => paint(b[2] === 'dark' ? 'old-shore-ground' : `${b[2] === 'salt' ? 'old-salt-line' : 'flats-strip'}-${i}`, L.band(b), b[2])),
   { ...was('creosote-scrub'), shape: { area: cut([[BOX[0], BOX[1]], [BOX[2], BOX[1]], [BOX[2], 800], [BOX[0], 800]]) }, params: { density: 0.0006, toward: 'e', gradient: 0.5, clear: [[24, -53, 120], [-170, -104, 45]] } },
@@ -75,23 +84,27 @@ const land = [
 // A later batch of mars-two speaks of this scrub by its name: where no wash is inside the box, its old patch stays.
 if (!land.some((o) => o.name === 'scrub-toward-the-wash')) land.push({ ...was('scrub-toward-the-wash'), shape: { area: cut([[300, -600], [600, -600], [600, 500], [300, 500]]) } });
 
+/** Highway 111: dark asphalt, a yellow line in the middle and white ones at the edges. */
+const HIGHWAY = { color: '#474c53', middle: '#c79a1e' };
 // What is seen past the bounds: mars-two's own far land, with this file's highway, flats, wash and shore.
 const far = was('core/far-land@1'), rel = (l) => l.map(([x, z]) => [r3(x - far.p[0]), r3(z - far.p[1])]);
 far.params = {
   radius: 2400,
-  areas: [{ pts: rel(L.FAR_FLATS), m: 'beach', c: TONE.flat, edge: 4 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
+  areas: [{ pts: rel(L.FAR_FLATS), m: 'mud', c: TONE.flat, edge: 4 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), { pts: rel(L.OLD_SHORE), w: 20, edge: 4, m: 'delta', c: TONE.dark, shrubs: 60 }],
-  roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12, lines: 'dashed' }],
-  sea: { ...far.params.sea, beach: L.CRUST, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1640]]) },
+  roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12, lines: 'dashed', c: HIGHWAY.color, middle: HIGHWAY.middle }],
+  sea: { ...far.params.sea, c: SEA, beach: L.CRUST, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1390]]) },
 };
 
+const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.params.water, c: SEA, far: '#71857f' };
+
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
-/** Old asphalt, bleached by the sun, its edges eaten and sand drifted over it. */
-const PAVED = { material: 'asphalt', color: '#7d7871', wear: 0.9, kerb: false, shoulder: 0, lines: false };
+/** Old asphalt: grey, cracked and patched, its edge still clear, sand only over the edges. */
+const PAVED = { material: 'asphalt', color: '#6b7078', wear: 0.4, kerb: false, shoulder: 0, lines: false };
 const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
 const [[west, north], [east, south]] = L.TOWN_BOX;
 const roads = [
-  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true },
+  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
   ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
@@ -194,9 +207,9 @@ const driveIn = [
     about: { title: 'The Drive-In', what: 'An open sandy lot on Avenue E where rows of old wrecked cars stand before a white wall.', aliases: ['drive-in', 'drive in', 'drive-in cinema', 'the old cars'], kind: 'cinema', role: 'landmark', salience: 3 } },
   { op: 'place', def: 'core/wall@1', name: 'drive-in-screen', p: L.DRIVE_IN.wall, r: r3(Math.PI / 2), params: { w: 18, h: 8, d: 0.4, color: '#ffffff' } },
   { op: 'place', def: 'core/cottage@1', name: 'drive-in-house', p: L.DRIVE_IN.house, r: 0, params: { w: 18, d: 6, porch: 2.2, roofPitch: 12, floorHeight: 2.6, wall: '#b3ccd8', trim: '#e9e4d8', roofColor: '#8d8a82' } },
-  ...L.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
-    : k === 0 ? { op: 'place', def: 'core/family-car@1', p: p.map(r3), r: r3(Math.PI / 2 + 0.7), params: { condition: 'damaged', paint: '#2d2927', trim: '#3a2f28', glass: '#1c1b1a', lamp: '#2a2624', rear: '#2a2624' } }   // burnt out
-      : wreck(p.map(r3), Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05, k))),
+  ...L.DRIVE_IN.rows.map((p, k) => (k % 8 === 5 ? { op: 'place', def: 'core/caravan@1', p: p.map(r3), r: r3(-Math.PI / 2), params: { condition: 'damaged', paint: '#cdbb9c', stripe: '#8f6248' } }
+    : k === 0 ? { op: 'place', def: 'core/family-car@1', p: p.map(r3), r: r3(-Math.PI / 2 + 0.7), params: { condition: 'damaged', paint: '#2d2927', trim: '#3a2f28', glass: '#1c1b1a', lamp: '#2a2624', rear: '#2a2624' } }   // burnt out
+      : wreck(p.map(r3), -Math.PI / 2 + ((k * 5) % 7 - 3) * 0.05, k))),
 ];
 const places = [
   { op: 'place', def: 'core/bar@1', name: 'the-inn', p: L.INN.at, r: r3(yawOf[L.INN.front]), params: { roofPitch: 14, wall: '#b4674c', trim: '#7a4634', roofColor: '#7d6a5c', material: 'plaster' },
@@ -218,10 +231,10 @@ const template = {
   hidden: true, schema: mars.schema, name: 'Bombay Beach',
   description: 'The Mars College camp in its land by the Salton Sea: the tyre ring, the dirt road to the small town of Bombay Beach with its streets, inn, café and pier, Highway 111 with the railway and the power line beside it, and the bushy wash in the east. The houses are invented. Contains information from OpenStreetMap, which is made available under the Open Database License (ODbL). https://www.openstreetmap.org/copyright',
   constants: { ...mars.constants, extent: centred ? BOX[2] - BOX[0] : mars.constants.extent },
-  state: { ...mars.state, constitution: '# Bombay Beach\nA small desert town on the Salton Sea and the Mars College camp north-east of it, below Highway 111.' },
+  state: { ...mars.state, ground: { palette: 'clay' }, constitution: '# Bombay Beach\nA small desert town on the Salton Sea and the Mars College camp north-east of it, below Highway 111.' },
   batches: [
     ...(centred ? [] : [{ note: 'the world’s bounds', group: 'land', ops: [{ op: 'expand', bounds: BOX }] }]),
-    ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
+    ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, panorama] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
     { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [{ op: 'define', def: RUIN }, ...Object.values(signs).map((def) => ({ op: 'define', def })), ...places, ...inn, ...driveIn, ...stops, ...bus, ...town] },

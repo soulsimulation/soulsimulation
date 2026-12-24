@@ -17,8 +17,8 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #8444 (#8457) gave core-see-saw its moving plank (role `boom`) and its kind entry's looks table: an intended change.
   // #10182 added core-open-bus, the bus that drives, and core-railway; core-locomotive and core-rail-wagon have a second version that runs.
   // #4932 gave core-bicycle the wheels, cranks and pedals of its kind entry, read from that one list.
-  // #10526 gave core-road, core-street and core-track three params: color, wear and surface.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '0ae65a9bae4923d19e621c9580af88c28238e991c68053f64bdaeacdd9c6de62');
+  // #10526 gave core-road, core-street and core-track four params: color, wear, middle and surface.
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'fb6137dbf57f20307755e185b2b3d504d1002b7a5bff23cc1fe4aa29751969a1');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
