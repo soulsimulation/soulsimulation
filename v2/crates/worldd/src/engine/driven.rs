@@ -4,7 +4,7 @@
 //!
 //! - **`carrier:steer`** from the drive seat, parameter 1 a point on the ground as for a boat. Its way is searched off
 //!   the clock ([`DriveAsk`], [`sim::courses::driven::Seek`]) and is one it has room for and that is level enough, all
-//!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place it can come to. Asked under way, it brakes
+//!   along. None: `no-way-for-its-size`, nothing moved, and about the nearest place it can come to. Asked under way, it brakes
 //!   first and goes on from where it stands.
 //! - **On its way** it is on a course ([`F_COURSE`]) with its headings, its paces and a clock of its own; its riders'
 //!   frames are its slots, so they go with it, and nothing is written per tick.
@@ -17,10 +17,12 @@
 //!   way's end, and when nobody drives it any more. A steer whose way is still searched is overtaken by a stop, and by a
 //!   later steer, whether it stands or goes ([`Road::overtaken`]).
 //! - **Put down** ([`crate::carrier::put_down`]) it is an ordinary standing thing again: its places are where it stands,
-//!   and there is room beside it for each of its riders to step off, since its way had that all along.
+//!   and there is room beside it for each of its riders to step off, since its way had that all along: but for the
+//!   metre or so about where it set off, where they got on.
 //! - **What it says.** [`F_STEER`] on the thing: who drives it, where to, and, while it waits, since when, until when at
 //!   most before it does something about it, and for whom ([`Order`]); once put down short of there, that, and who was in
-//!   the way (`{5: [x, z], 6: 3, 9: whom}`).
+//!   the way (`{5: [x, z], 6: 3, 9: whom}`). Nobody is named there who is kept from anybody ([`Engine::noted`]).
+//! - **Nothing is put down where it stands or is about to go** (`ground-in-use`, [`Engine::clear_of_driven`]).
 //! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there; the ticks
 //!   the world owes are stepped one by one, each with its booking.
 
@@ -82,8 +84,8 @@ pub enum Does {
 }
 
 /// Who drives a thing and where to: `{1: the body, 5: [x, z] µm, 6: 0 goes, 1 waits, 2 stops, 7: since µs, 8: until µs,
-/// 9: whom it waits for}`, the last three only while it waits. A boat's steer has a wake (4) and this has none, so
-/// neither is read as the other.
+/// 9: whom it waits for}`, the last three only while it waits, and 9 only where everybody may be told of that one. A
+/// boat's steer has a wake (4) and this has none, so neither is read as the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Order {
     pub by: Id,
@@ -147,21 +149,25 @@ pub struct DriveAsk {
     pub intent: Option<Id>,
     from: Pose,
     to: Xz,
-    seek: Seek,
+    /// What is searched; nothing once that is known: all it read is let go of by whoever searches, not by the clock.
+    seek: Option<Seek>,
     /// Nobody asks for it any more: the search ends where it is.
     over: Arc<AtomicBool>,
 }
 
-/// How many poses the way thread tries before it turns to what else is asked of it.
-const SLICE: usize = 32;
+/// How many poses the way thread tries, each with its share of the ground read, before it turns to what else is asked
+/// of it.
+const SLICE: usize = 8;
 
 impl DriveAsk {
     /// Searches on: what it came to, once that is known.
     pub fn go_on(&mut self) -> Option<Found> {
-        if self.over.load(Ordering::Relaxed) {
-            return Some(Found::None(None));
-        }
-        self.seek.go(SLICE)
+        let found = match &mut self.seek {
+            Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
+            _ => Found::Unsure(None),
+        };
+        self.seek = None;
+        Some(found)
     }
 }
 
@@ -251,7 +257,7 @@ fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
 pub fn late() -> Refusal {
     refusal(
         "no-way-in-time",
-        "no way there was found within the act's time, and none is searched for any more; next: steer to a place on the way first",
+        "no way there was found in time, and none is searched for any more; there may be one all the same; next: steer to a nearer place on the way first",
     )
 }
 
@@ -511,7 +517,7 @@ impl Engine {
         for (&id, s) in &self.road.parked {
             other(id, s);
         }
-        for (id, s) in self.lines.booked(at, Some(way)) {
+        for (id, s) in self.lines.booked(at, Some(way.bounds)) {
             other(id, &s);
         }
         met
@@ -671,6 +677,20 @@ impl Engine {
         });
     }
 
+    /// Whether a note everybody reads may name `by` ([`crate::closed::Closed::tells_of`]).
+    fn told_to_all(&self, live: &Tree, by: Id) -> bool {
+        let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
+        closed.tells_of(live, by, None)
+    }
+
+    /// What everybody reads of `order`: it waits for somebody who is not named where that one is kept from anybody.
+    fn noted(&self, live: &Tree, mut order: Order) -> Value {
+        if let Does::Waits { on, .. } = &mut order.does {
+            *on = on.filter(|&on| self.told_to_all(live, on));
+        }
+        order.to_value()
+    }
+
     /// It stands at `phase` of its course and waits.
     fn drive_waits(&self, c: &Controller, id: Id, d: &mut Drive, phase: Micros, at: Micros) {
         if d.looks != Looks::No {
@@ -731,6 +751,71 @@ impl Engine {
         }
     }
 
+    /// Whether anything is driven or was just put down, or goes from stop to stop: what is written then is asked of
+    /// [`Engine::clear_of_driven`].
+    pub(crate) fn any_booked(&self) -> bool {
+        !self.road.on.is_empty() || !self.road.parked.is_empty() || !self.lines.is_empty()
+    }
+
+    /// Whether what stands anew on the ground in `preview`, of the things `changed` in it, leaves each driven thing its
+    /// room at `now`: where it stands, where it is about to go, and beside it for each of its riders to step off.
+    pub(crate) fn clear_of_driven(
+        &self,
+        live: &Tree,
+        preview: &Tree,
+        changed: &[Id],
+        now: Micros,
+    ) -> R<()> {
+        let booked = self.booked(now);
+        let Some((ground, _, _, tops)) = &self.road.ground else {
+            return Ok(());
+        };
+        let boxes = |t: &Tree, id: Id| {
+            let on = t.handle(*ground).zip(t.handle(id));
+            on.filter(|&(g, h)| sim::ground::scene::fixed(t, g, h))
+                .and_then(|(g, h)| solids_under(t, h, g).ok())
+                .unwrap_or_default()
+        };
+        let own = |t: &Tree| {
+            let n = t.handle(*ground).and_then(|h| t.node(h));
+            n.and_then(|n| n.fields().get(&sim::ground::scene::F_SOLIDS).cloned())
+        };
+        for &id in changed {
+            // The whole ground is read only where its own boxes change, not for its tiles.
+            if id == *ground && own(live) == own(preview) {
+                continue;
+            }
+            // One just put down stands on ground it has booked itself, and so does what is put on it.
+            let up = |n: &Id| preview.node(preview.handle(*n)?)?.parent();
+            let its: BTreeSet<Id> = std::iter::successors(Some(id), up).take(64).collect();
+            let others: Vec<&Swept> = (booked.by.iter())
+                .filter(|(k, _)| !its.contains(k))
+                .map(|(_, s)| s)
+                .collect();
+            let key = |b: &sim::ground::scene::Solid| (b.ring, b.y0, b.y1);
+            let was: BTreeSet<_> = boxes(live, id).iter().map(key).collect();
+            for b in boxes(preview, id) {
+                let [x, z] = [0, 1].map(|k| b.ring.iter().map(|p| p[k] / 4).sum::<i64>());
+                let floor = tops.as_ref().and_then(|t| t.height_at(x, z)).unwrap_or(0);
+                if was.contains(&key(&b)) || !sim::ground::blocks(b.y0, b.y1, true, floor) {
+                    continue;
+                }
+                // Of what goes from stop to stop also those with nobody near.
+                let about = [i64::min as fn(i64, i64) -> i64, i64::max]
+                    .map(|f| [0, 1].map(|k| b.ring.iter().skip(1).fold(b.ring[0][k], |a, p| f(a, p[k]))));
+                let lines = self.lines.booked(now, Some(about));
+                let mut lines = lines.iter().filter(|(k, _)| !its.contains(k));
+                if others.iter().any(|s| s.needs(&b.ring)) || lines.any(|(_, s)| s.needs(&b.ring)) {
+                    return Err(refusal(
+                        "ground-in-use",
+                        "something that is driven stands there or is about to go there; next: put it elsewhere, or ask again once that has gone on",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The driven things' part of the engine's tick: the ways come back are taken, those that have to be are asked for,
     /// those at their end are put down, and what changed is written.
     pub(super) fn drives_tick(
@@ -754,7 +839,8 @@ impl Engine {
         }
         let place = |t: &Tree, id: Id| {
             let n = t.node(t.handle(id)?)?;
-            Some((n.parent(), n.slot(), n.place()))
+            let gone = sim::ground::scene::under_way(n.fields());
+            Some((n.parent(), n.slot(), n.place(), gone))
         };
         self.road
             .parked
@@ -804,7 +890,7 @@ impl Engine {
             } else if std::mem::take(&mut d.unwritten) {
                 let what = vec![
                     set(id, F_COURSE, d.course.to_value()),
-                    set(id, F_STEER, d.order.to_value()),
+                    set(id, F_STEER, self.noted(live, d.order)),
                 ];
                 let written = entry(live, id, what, now, Cause::World, Actor::World)
                     .and_then(|e| slots.drives(id, &d.course).map(|()| e));
@@ -842,7 +928,8 @@ impl Engine {
             (5, Value::Array(d.order.to.map(int).to_vec())),
             (6, Value::Uint(3)),
         ]);
-        why.extend(d.short.map(|on| (9, on.to_value())));
+        let on = d.short.filter(|&on| self.told_to_all(live, on));
+        why.extend(on.map(|on| (9, on.to_value())));
         let what = vec![
             set(id, F_COURSE, Value::Map(BTreeMap::new())),
             set(
@@ -955,7 +1042,7 @@ impl Engine {
         d.unwritten = false;
         let what = vec![
             set(id, F_COURSE, d.course.to_value()),
-            set(id, F_STEER, d.order.to_value()),
+            set(id, F_STEER, self.noted(live, d.order)),
         ];
         let e = entry(live, id, what, now, cause, actor)?;
         slots.drives(id, &d.course)?;
@@ -1044,11 +1131,15 @@ impl Engine {
             ));
         }
         if let Some(who) = slots.unsettled(id) {
+            let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
+            let who = match closed.tells_of(live, who, Some(a.body)) {
+                true => show(who),
+                false => "somebody".to_owned(),
+            };
             return Err(refusal(
                 "somebody-getting-on",
                 format!(
-                    "{} is getting on or off {}; next: wait 2 s, then ask again",
-                    show(who),
+                    "{who} is getting on or off {}; next: wait 2 s, then ask again",
                     show(id)
                 ),
             ));
@@ -1089,13 +1180,38 @@ impl Engine {
                     Err(r) => r,
                 }
             }
+            Found::Unsure(near) => {
+                let next = near.filter(|p| *p != asked.at).map_or_else(
+                    || "steer to a nearer place on the way first".to_owned(),
+                    |p| {
+                        format!(
+                            "steer to a nearer place on the way first; it can come to ({:.1}, {:.1}) m",
+                            m(p[0]),
+                            m(p[1])
+                        )
+                    },
+                );
+                refusal(
+                    "no-way-in-time",
+                    format!(
+                        "no way from ({:.1}, {:.1}) m to ({:.1}, {:.1}) m was found in time; there may be one all the same; next: {next}",
+                        m(asked.at[0]),
+                        m(asked.at[1]),
+                        m(to[0]),
+                        m(to[1]),
+                    ),
+                )
+            }
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);
                 let next = near.map_or_else(
                     || "it has no room to move off from where it stands; next: rise, and wheel it to open ground".to_owned(),
                     |p| {
+                        if p == asked.at {
+                            return "it stands about as near as it can come; next: rise, and go on on foot".to_owned();
+                        }
                         format!(
-                            "the nearest it can come to is ({:.1}, {:.1}) m; next: carrier:steer there",
+                            "it can come to ({:.1}, {:.1}) m, about as near as there is room for it; next: carrier:steer there",
                             m(p[0]),
                             m(p[1])
                         )
@@ -1229,7 +1345,7 @@ impl Road {
             intent,
             from,
             to,
-            seek,
+            seek: Some(seek),
             over,
         });
     }

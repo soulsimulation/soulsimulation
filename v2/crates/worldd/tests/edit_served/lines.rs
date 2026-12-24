@@ -1021,3 +1021,48 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
     pass(&l.w, Duration::from_secs(5));
     assert_eq!(where_is(&l.w, l.bus), stood, "it stands");
 }
+
+/// While it is between two stops, and nobody is on foot near it, nothing is put where it is or is about to go, nor where
+/// it stands at a stop; where it was is free. A stop that not everybody may be told of is none of its stops.
+#[test]
+fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
+    let l = seeded("line-put", &ALL);
+    plant(&l.w, &[l.ids["stop_3"]], replica::who_may::F_ACCESS, Value::Uint(2));
+    plant(&l.w, &[l.ids["stop_3"]], replica::who_may::F_OWNER, l.w.souls[1].to_value());
+    let (_server, _) = l.serve(&[]);
+    let said = l.until("it is laid", |c| !c.calls.is_empty());
+    let named: Vec<Id> = said.calls.iter().map(|c| c.stop).collect();
+    let public = ["stop_1", "stop_2", "stop_4"];
+    assert_eq!(named, public.map(|s| l.ids[s]), "{said:?}");
+    let put = |seq: u64, what: &str, [x, z]: [i64; 2]| {
+        let at = Spot {
+            slot: None,
+            position: v3(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: l.w.ground,
+                height: 0,
+            },
+        };
+        let op = Op::Move {
+            node: Ref::Node(l.ids["box"]),
+            at,
+        };
+        let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, &[op], true);
+        println!("#10182 {what}: {} {} {}", got.kind, got.reason, got.detail);
+        got
+    };
+    let refused = |got: Got| assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+    l.until("it stands", |c| c.at == Some(0));
+    let (stood, _) = l.table().at(l.now()).expect("where it is");
+    refused(put(1, "on it at a stop", [stood.x, stood.z]));
+    l.between(4_000);
+    let (at, v) = l.table().at(l.now()).expect("where it is");
+    assert!(v.z < -2 * M, "it goes along its first side: {v:?}");
+    refused(put(30, "on it as it goes", [at.x, at.z]));
+    let (at, _) = l.table().at(l.now()).expect("where it is");
+    refused(put(60, "3 m before it", [at.x, at.z - HALF[1] - 3 * M]));
+    let got = put(90, "where it stood", [stood.x, stood.z]);
+    assert_eq!(got.kind, 1, "{got:?}");
+    l.at("stop_2");
+}

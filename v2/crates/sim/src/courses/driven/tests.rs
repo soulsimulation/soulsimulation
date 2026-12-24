@@ -252,6 +252,57 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     assert!(len([near[0] - 10 * M, near[1] - 5 * M]) < 3 * M, "{near:?}");
 }
 
+/// Shut in on wide ground, all of which is read before that is known; and a way round a wall. No slice reads more of
+/// the ground than its share, so what else is asked has its turn, and where slices end changes nothing of what is found.
+#[test]
+fn a_slice_reads_its_share_of_the_ground_and_changes_nothing() {
+    let shut = yard(120, &[solid(10 * M, 0, 200_000, 21 * M)]);
+    let round = yard(60, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
+    for (ground, to, wide) in [(&shut, [100 * M, 0], true), (&round, [40 * M, 0], false)] {
+        let found = [1, 5, 100_000].map(|slice| {
+            let mut s = Seek::new(ground.clone(), bicycle(), at(0, 0, 0), to);
+            let read = |s: &Seek| {
+                let out = s.out.as_ref().map_or(0, |o| o.0.done.len());
+                s.guide.done.len() + out
+            };
+            let (mut most, mut all) = (0, 0);
+            let found = loop {
+                let was = read(&s);
+                let found = s.go(slice);
+                let now = read(&s).saturating_sub(was);
+                (most, all) = (most.max(now), all + now);
+                if let Some(found) = found {
+                    break found;
+                }
+            };
+            println!("driven: {slice} poses a slice: {most} squares in one, {all} in all");
+            assert!(most <= slice * SQUARES_A_POSE, "{most} squares in a slice");
+            assert!(all > 10_000 || !wide, "all of the ground: {all}");
+            found
+        });
+        assert!(matches!(found[0], Found::None(Some(_))) == wide);
+        assert!(found.iter().all(|f| *f == found[0]), "{found:?}");
+    }
+}
+
+/// A search that ends because it may read or try no more never says that there is no way.
+#[test]
+fn a_search_cut_short_does_not_say_that_there_is_no_way() {
+    let ground = yard(30, &[solid(10 * M, -2 * M, 200_000, 18 * M)]);
+    let whole = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+    let cut = [(5, usize::MAX), (usize::MAX, 50)].map(|(tries, left)| {
+        let mut s = Seek::new(ground.clone(), car(), at(0, 0, 0), [20 * M, 0]);
+        s.tries = s.tries.min(tries);
+        s.may.left = s.may.left.min(left);
+        s
+    });
+    let ends = |mut s: Seek| (0..10_000).find_map(|_| s.go(16)).expect("it ends");
+    assert!(matches!(ends(whole), Found::Way(_)));
+    for found in cut.map(ends) {
+        assert!(matches!(found, Found::Unsure(Some(_))), "{found:?}");
+    }
+}
+
 #[test]
 fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     let make = bicycle();
