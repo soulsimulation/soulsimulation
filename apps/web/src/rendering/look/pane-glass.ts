@@ -56,7 +56,7 @@ export const paneGlass = {
   /** Strength of what the inner faces mirror, and are lit by, of the inside (#9596: its picture); 1 is physical. 0, or no
    *  picture: they mirror the sky. */
   inside: 1,
-  /** Streaks in the melt, along the way each pane was poured: by how much the colour is deeper in them, and thinner between. */
+  /** Smears in the melt, along the way each pane was poured: by how much the colour is deeper in them, and thinner between. */
   streaks: 0,
 };
 
@@ -82,15 +82,22 @@ uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform float uPaneStreaks;
 `;
 /** What both draws work out the same way. `p`: place in the world, `n`: the surface there, towards the eye. */
 const SHARED = /* glsl */`
-// how much more or less colour there is at a place of this pane: bands drawn out along one way and folded by another flow;
-// foot: metres in one pixel, for what is finer than that is not drawn
+float paneHash( vec3 p ) { p = fract( p * vec3( 0.1031, 0.1030, 0.0973 ) ); p += dot( p, p.yxz + 33.33 ); return fract( ( p.x + p.y ) * p.z ); }
+float paneNoise( vec3 p ) {
+	vec3 i = floor( p ), f = p - i; f *= f * ( 3.0 - 2.0 * f );
+	return mix( mix( mix( paneHash( i ), paneHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( paneHash( i + vec3( 0, 1, 0 ) ), paneHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
+		mix( mix( paneHash( i + vec3( 0, 0, 1 ) ), paneHash( i + vec3( 1, 0, 1 ) ), f.x ), mix( paneHash( i + vec3( 0, 1, 1 ) ), paneHash( i + 1.0 ), f.x ), f.y ), f.z );
+}
+// how much more or less colour there is at a place of this pane: smears drawn out along the way the melt ran, few of them
+// deep; foot: metres in one pixel, for what is finer than that is not drawn
 float paneStreak( vec3 p, float number, float foot ) {
 	if ( uPaneStreaks <= 0.0 ) return 1.0;
-	float own = 6.2832 * fract( sin( floor( number + 0.5 ) * 0.129898 ) * 4375.85453 ), clear = smoothstep( 3.0, 0.8, foot * 2.4 );
-	float fold = 1.5 * sin( dot( p, vec3( 0.53, 0.41, -0.37 ) ) + own ) + 0.7 * sin( dot( p, vec3( -0.9, 1.3, 0.7 ) ) + 2.0 * own );
-	float across = dot( p, vec3( cos( own ), 0.5 * sin( 1.7 * own ), sin( own ) ) );
-	float wide = 0.5 + 0.5 * sin( 1.3 * across + 1.4 * fold ), thin = 0.5 + 0.5 * sin( 4.3 * across + 3.7 * fold + own );
-	return 1.0 + uPaneStreaks * clear * ( 1.3 * wide * wide * wide - 0.4 + smoothstep( 1.0, 0.3, foot * 5.0 ) * ( 0.9 * thin * thin * thin * thin - 0.25 ) );
+	float own = 6.2832 * fract( sin( floor( number + 0.5 ) * 0.129898 ) * 4375.85453 );
+	vec3 way = vec3( cos( own ), 0.0, sin( own ) );
+	p += way * dot( p, way ) * -0.8 + 7.0 * own + 100.0; // five times as long as wide
+	float broad = paneNoise( 0.22 * p + 3.0 ); p += 2.6 * ( broad - 0.5 ) * vec3( 1.0, -1.0, 1.3 );
+	float v = 0.62 * paneNoise( 0.5 * p ) + 0.38 * broad;
+	return 1.0 + uPaneStreaks * smoothstep( 1.4, 0.5, foot ) * ( 2.2 * smoothstep( 0.42, 0.95, v ) + 1.1 * ( v - 0.5 ) - 0.12 );
 }
 // what is left of white light on its way through; px: metres of the pane in one pixel
 vec3 paneThrough( vec3 colour, vec3 pane, float cosine, float px, float streak ) {
