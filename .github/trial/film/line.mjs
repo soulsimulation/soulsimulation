@@ -37,10 +37,10 @@ const must = (what, so) => { if (!so) { bad = 1; } say(`${so ? 'yes' : 'NO'}: ${
 const place = (def, name, p, r = 0, more = {}) => ({ op: 'place', def, name, p, r: +r.toFixed(4), ...more });
 const SCENES = {
   bus: {
-    first: { def: 'core/bus@2', entry: 'eden:bus', name: 'camp-bus' }, ride: 'camp-bus',
+    first: { def: 'core/open-bus@1', entry: 'eden:open_bus', name: 'camp-bus' }, ride: 'camp-bus',
     add: [
       { op: 'place', def: 'core/road@1', name: 'camp-round', shape: { path: round() }, params: { width: 7 } },
-      place('core/bus@2', 'camp-bus', [24, 42], -Q),
+      place('core/open-bus@1', 'camp-bus', [24, 42], -Q),
       place('core/tram-stop@1', 'camp-stop', [6, 38], Q), place('core/tram-stop@1', 'west-stop', [-54, 66], 2 * Q),
       place('core/tram-stop@1', 'south-stop', [-5, 90], -Q), place('core/tram-stop@1', 'east-stop', [44, 64], 0),
     ],
@@ -70,7 +70,7 @@ function template() {
   const f = join(dir, 'template.json'); writeFileSync(f, JSON.stringify(t)); return f;
 }
 const row = (def, entry) => ({ def, entry, forms: 'own' });
-const rows = [row('core/bus@2', 'eden:bus'), row('core/tram-stop@1', 'eden:tram_stop'), row('core/locomotive@2', 'eden:locomotive'), row('core/rail-wagon@2', 'eden:rail_wagon')]
+const rows = [row('core/open-bus@1', 'eden:open_bus'), row('core/tram-stop@1', 'eden:tram_stop'), row('core/locomotive@2', 'eden:locomotive'), row('core/rail-wagon@2', 'eden:rail_wagon')]
   .filter((r) => scene.add.some((o) => o.def === r.def));
 const world = { template: template(), map: 'content/worlds/mars/map.json', rows, add: scene.add };
 if (process.argv.includes('--facts')) {
@@ -85,7 +85,14 @@ try {
   say('the world and its page run');
   const [ada, bo] = [await pairSeat({ world: page.world, dir: join(dir, 'seats'), label: 'ada', name: 'Ada' }), await pairSeat({ world: page.world, dir: join(dir, 'seats'), label: 'bo', name: 'Bo' })];
   seats.push(ada, bo);
-  const body = {}; for (const s of seats) body[s.label] = (await s.join()).body;
+  // Named as an owner's agent names its Soul: without one it does not come into the world.
+  const body = {};
+  for (const s of seats) {
+    const named = await s.cli('profile', 'name', s.label === 'ada' ? 'Ada' : 'Bo');
+    const joined = await s.join();
+    body[s.label] = joined.body;
+    if (!joined.body) throw new Error(`${s.label} has no body: ${JSON.stringify([named, joined.answer]).slice(0, 900)}`);
+  }
   say('two Souls joined', { ada: !!body.ada, bo: !!body.bo });
   const walked = await Promise.all(seats.map((s, k) => s.cli('walk', scene.wait[k].join(','), '--wait')));
   say('both wait at the stop', { answers: walked.map(code) });
@@ -103,6 +110,9 @@ try {
   const until = async (what, so, ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (so()) return true; bad = 1; say(`never: ${what}`, now()); return false; };
   say('it is', now());
   if (by(scene.stop)) await until('it leaves the stop', () => !by(scene.stop), 60_000);
+  // In the Soul's own lines, word for word: waiting, getting on, on the way, asking for the stop, getting off.
+  const words = (what, a) => say(`WORDS ${what}`, { words: JSON.stringify(a).slice(0, 1500) });
+  words('ada waits at the stop and asks to get on', await ada.cli('act', `board:${ride}`, '--wait'));
   await until('it stands at the stop', () => by(scene.stop), 400_000);
   say('it stands at the stop', now());
   await sleep(what === 'bus' ? 6000 : 4000);
@@ -112,14 +122,17 @@ try {
   say('both get on', { answers: on.map(code) }); bad ||= on.some((a) => a?.ok !== true) ? 1 : 0;
   await until('it leaves the stop', () => !now().still, 60_000);
   const left = Date.now(); say('it leaves', now());
+  words('ada got on', on[0]);
   const way = await told(ada, 'under way'), told_s = Number(way.join(' ').match(/next stop [^;]*? in (\d+) s/)?.[1] ?? NaN), asked = Date.now();
   must('under way the next stop is named with its time', Number.isFinite(told_s));
+  const early = await ada.cli('act', 'rise', '--wait'); words('ada asks to get off on the way', early);
+  must('between two stops nobody gets off, and it says at which stop and when', early?.ok !== true && /\d+ ?s/.test(JSON.stringify(early)));
   await until('it stands at the next stop', () => by(scene.next), 90_000);
   say('it stands at the next stop', { afterItLeft: (Date.now() - left) / 1000, asTold: told_s, afterItSaid: (Date.now() - asked) / 1000 });
   must('it comes when it said, to 3 s', Math.abs((Date.now() - asked) / 1000 - told_s) < 3);
   await sleep(700);
   must('at the stop it says that she can get off', (await told(ada, 'at the next stop')).some((w) => /rise to get off|it leaves in/.test(w)));
-  const off = await ada.cli('act', 'rise', '--wait'); say('ada gets off', { answer: code(off), at: now() }); bad ||= off?.ok !== true ? 1 : 0;
+  const off = await ada.cli('act', 'rise', '--wait'); words('ada gets off at the stop', off); say('ada gets off', { answer: code(off), at: now() }); bad ||= off?.ok !== true ? 1 : 0;
   await sleep(3000);
   must('bo is still aboard', (await told(bo, 'after ada got off')).length > 0);
   const to = Date.now(), fromUs = from * 1000, toUs = to * 1000;
