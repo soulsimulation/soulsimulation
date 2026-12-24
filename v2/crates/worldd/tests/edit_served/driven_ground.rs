@@ -446,6 +446,46 @@ fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
     assert_eq!(got.kind, 1, "taken back: {got:?}");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+    // #10360: and is used again at once.
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
+}
+
+/// #10360: its driver leaves the world, and it is taken away while it still brakes. Brought back it stands where it was
+/// put down last, and somebody else rides it at once.
+#[test]
+fn i10360_taken_away_while_it_brakes_it_is_ridden_after_an_undo() {
+    let y = seeded("driven-brakes");
+    let _server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    ada.send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut ada.s).kind, 1, "gone");
+    let node = Ref::Node(y.bicycle);
+    let ops = [Op::Remove { node }];
+    let got = member_bay::try_edit_from(&y.w, &y.socket, y.author, 1, &ops, true);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    // It was still on its way: it wrote no end of it.
+    let put_down = logged_all(&y.w).iter().any(|p| {
+        p.effects.iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().any(|c| {
+                matches!(&c.change, Change::Set { node, field: F_COURSE, to: Value::Map(m), .. }
+                    if *node == y.bicycle && m.is_empty())
+            }),
+            _ => false,
+        })
+    });
+    assert!(!put_down, "it had come to a stand");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    goes(&y, &mut bea, [START[0] - 1_500, START[1]]);
+    rides(&y, &mut bea);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
 }
 
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
@@ -492,6 +532,21 @@ fn told(w: &Seeded, thing: Id, after: i64) -> Vec<String> {
         .collect()
 }
 
+/// `from` and all that is in it, copied to `to`.
+fn copied(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let (of, to) = (e.file_type()?, to.join(e.file_name()));
+        if of.is_dir() {
+            copied(&e.path(), &to)?;
+        } else if of.is_file() {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
 /// A world started again from its own files while the bicycle brakes, waits or looks for a way round writes from there
 /// on what the one that went on writes.
 #[test]
@@ -505,18 +560,12 @@ fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have
     let mut copies = Vec::new();
     let mut copy = |what: &'static str| {
         let dir = scratch(&format!("driven-again-{what}")).join("world");
-        let mut stack = vec![(y.w.dir.clone(), dir.clone())];
-        while let Some((from, to)) = stack.pop() {
-            std::fs::create_dir_all(&to).unwrap();
-            for e in std::fs::read_dir(&from).unwrap().map(Result::unwrap) {
-                let to = to.join(e.file_name());
-                match e.file_type().unwrap() {
-                    t if t.is_dir() => stack.push((e.path(), to)),
-                    t if t.is_file() => drop(std::fs::copy(e.path(), to).unwrap()),
-                    _ => {}
-                }
-            }
-        }
+        // The world writes its files meanwhile: when one is gone before it is copied, all of them are copied again.
+        let done = (0..20).any(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+            copied(&y.w.dir, &dir).is_ok()
+        });
+        assert!(done, "{what}: its files are copied");
         copies.push((what, dir, world_tick(&y.w)));
     };
     let note = || match y.field(F_STEER) {

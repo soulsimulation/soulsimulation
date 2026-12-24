@@ -1258,7 +1258,8 @@ impl Lines {
         let wide = u.goings().map(|(g, _)| g.make.half[0]).max().unwrap_or(0);
         let gone = |(going, _): (&Moving, i64)| {
             let ways = laps(going, [phase, phase + STANDS + STANDS]);
-            let poses = (ways.iter()).flat_map(|(from, w)| w.poses().map(move |(t, p)| (from + t, p)));
+            let poses =
+                (ways.iter()).flat_map(|(from, w)| w.poses().map(move |(t, p)| (from + t, p)));
             while_near(&going.make, poses, q, room + wide - going.make.half[0])
         };
         let near = u.goings().filter_map(gone).max();
@@ -1339,8 +1340,11 @@ impl Lines {
             let kept = Kept::restored(on, slots, thing, Some(f));
             self.kept.insert(thing, kept);
         }
-        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone.
-        for (thing, said) in said_of(on.live, on.town.ground) {
+        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone. Those
+        // that go behind another after all that do not: what one of these hauls is its own again.
+        let mut said = said_of(on.live, on.town.ground);
+        said.sort_by_key(|(_, c)| c.behind.is_some());
+        for (thing, said) in said {
             let goes = |(id, k): (&Id, &Kept)| {
                 let hauls = k.under.iter().flat_map(|u| &u.behind);
                 *id == thing || hauls.into_iter().any(|b| b.thing == thing)
