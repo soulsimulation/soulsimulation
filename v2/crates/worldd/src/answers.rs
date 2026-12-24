@@ -6566,7 +6566,8 @@ impl Clock {
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
                     self.places_again(touched);
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
-                    // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
+                    // them: its receipt lists its own (#8862). Of a large removal they are more than the 4096 nodes an
+                    // edit may change, since each link that comes back is one too.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
                     // The timers of a thing it brought back fire again.
                     self.forms.effect_timers(&c.part.effects);
