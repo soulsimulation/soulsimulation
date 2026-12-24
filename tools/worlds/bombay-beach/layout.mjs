@@ -200,7 +200,8 @@ const townSide = dense([[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1800, 148
 export const FLATS_RIMS = [[...below(LAST), ...inner.slice().reverse()], [...townSide, ...BANDS.map(([d]) => below(d)[0]), below(LAST)[0], inner[0], ...TOP.slice(0, past + 1).reverse()]];
 /** All of them in one outline, for the land past the bounds. */
 export const FAR_FLATS = [[-2900, 1180], [-2300, 1290], [-1960, 1440], [-1075, 1490], ...OLD_SHORE, [1450, 965], [1700, 965], [1930, 915], [3200, 880], [3200, 2400], [-2900, 2400]];
-export const PIER = { from: [avenueX('e') + 30, 1780], to: [avenueX('e') + 45, 1900] };
+/** Between Avenue G and H, from the dry shore out over the water. */
+export const PIER = { from: [avenueX('g') + 30, 1805], to: [avenueX('g') + 42, 1925] };
 export const BEACH = [avenueX('e') - 60, 1765];
 /** The bushy wash: dark strands side by side from the highway down, [line, width]; the first is mars-two's own line. */
 export const WASHES = [

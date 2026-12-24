@@ -44,6 +44,15 @@ const path = (def, name, line, params, about, box = INNER) => { const p = L.clip
 /** To where the page's whole tiles of ground end and the far land's own roads begin. */
 const TILES = [...BOX.slice(0, 2).map((v) => Math.floor(v / 64) * 64), ...BOX.slice(2).map((v) => Math.ceil(v / 64) * 64)];
 const area = (def, name, poly, params, about, box) => { const p = cut(poly, box); return p.length < 3 ? [] : [place(def, name, { area: p }, params, about)]; };
+/** A floor that an edit puts into a running world lies at most 1 km from its thing (#10471): what would be over 2 km across is two halves, one a
+ *  metre over the other so that no gap shows. The sea and the scrub have no floor and stay whole. */
+const HALVED = 1950;
+const halves = (def, name, poly, params, about, box) => {
+  const p = cut(poly, box), xs = p.map(([x]) => x), x0 = Math.min(...xs), x1 = Math.max(...xs);
+  if (x1 - x0 <= HALVED) return area(def, name, poly, params, about, box);
+  const mid = Math.round((x0 + x1) / 2), [w, n, e, s] = box;
+  return [...area(def, name, poly, params, about, [w, n, mid + 1, s]), ...area(def, `${name}-east`, poly, params, undefined, [mid, n, e, s])];
+};
 /** A line as a band `w` wide: its one side there, its other side back. */
 const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).reverse()];
 
@@ -55,7 +64,7 @@ const thick = { cluster: 0.6, veins: 0.1, minHeight: 0.8, maxHeight: 2.6, grass:
 const TONE = { dark: '#6f6a58', flat: '#a5a097', salt: '#c6c8c8', mud: '#8d8172' };
 /** The sea: a green so dark that it looks black from above. */
 const SEA = '#26382c';
-const paint = (name, poly, tone, about, edge = 0) => area('core/ground-paint@1', name, poly, { material: tone === 'dark' || tone === 'mud' ? 'dirt' : 'sand', color: TONE[tone], edge }, about, wide(110));
+const paint = (name, poly, tone, about, edge = 0) => halves('core/ground-paint@1', name, poly, { material: tone === 'dark' || tone === 'mud' ? 'dirt' : 'sand', color: TONE[tone], edge }, about, wide(110));
 const land = [
   was('tire-ring'), was('race-track-tracks'), was('camp-tracks'),
   ...area('core/lake@1', 'salton-sea', [...L.SHORE, [2600, 2600], [-2800, 2600]], { level: L.SEA_LEVEL, depth: 3, edge: 60 },
