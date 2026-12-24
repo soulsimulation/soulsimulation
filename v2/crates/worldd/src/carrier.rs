@@ -34,10 +34,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::effects::Change;
-use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Refusal, Rest};
+use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Header, Refusal, Rest};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::pose::Vec3;
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::schedule::course::{Course, place_at};
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky::as_int;
@@ -107,6 +107,62 @@ pub(crate) fn entry(
     })
 }
 
+/// Thing `thing` on a course is put down where it is: at `at` and turned to `yaw` in its parent's frame, on that ground,
+/// whoever sits in it with it. Its entries, the leave under the new id `transfer`; its course is the caller's to end.
+#[allow(clippy::too_many_arguments)]
+pub fn put_down(
+    live: &Tree,
+    header: &Header,
+    transfer: Id,
+    thing: Id,
+    at: Vec3,
+    yaw: i64,
+    now: Micros,
+    (cause, actor): (Cause, Actor),
+) -> R<Vec<Effect>> {
+    let node = live.handle(thing).and_then(|h| live.node(h));
+    let node = node.ok_or_else(|| refusal("not-a-carrier", show(thing)))?;
+    let ground = node
+        .parent()
+        .filter(|_| node.slot().is_none())
+        .ok_or_else(|| {
+            refusal(
+                "not-a-carrier",
+                format!("{} stands on no ground", show(thing)),
+            )
+        })?;
+    let pose = Pose {
+        frame: Frame {
+            node: ground,
+            slot: None,
+        },
+        position: at,
+        orientation: Quat::from_yaw_mdeg(yaw)
+            .map_err(|e| refusal("not-a-carrier", format!("its turn: {e:?}")))?,
+        support: Support::Surface {
+            surface: ground,
+            height: 0,
+        },
+    };
+    let entries = sim::slots::hands::transfer_at(header, thing, node.audience(), pose, transfer);
+    Ok(entries
+        .into_iter()
+        .map(|(node, audience, body)| Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: now,
+                cause,
+                actor,
+                audience,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect())
+}
+
 pub(crate) fn set(node: Id, field: u64, to: Value) -> Change {
     Change::Set {
         node,
@@ -117,7 +173,7 @@ pub(crate) fn set(node: Id, field: u64, to: Value) -> Change {
 }
 
 /// A steer's point, parameter 1: `[x, z]` or `[x, y, z]` µm.
-fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
+pub(crate) fn point(params: &BTreeMap<u64, Value>) -> R<[i64; 2]> {
     let bad = || {
         refusal(
             "steer-needs-a-point",
@@ -432,6 +488,11 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
         let Some(course) = n.fields().get(&F_COURSE).and_then(Course::read) else {
             continue;
         };
+        // One somebody drives over the ground is the engine's to go on with ([`crate::engine::driven`]).
+        if crate::engine::driven::order_of(n.fields()).is_some() {
+            slots.drives(n.id(), &course)?;
+            continue;
+        }
         let home = match n.fields().get(&F_STEER).and_then(Steer::read) {
             Some(s) => {
                 steered.insert(n.id());

@@ -4356,6 +4356,8 @@ mod carry_blocked;
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/driven_ground.rs"]
+mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
@@ -4398,6 +4400,8 @@ mod put_off_surface;
 mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
+#[path = "edit_served/roams.rs"]
+mod roams;
 #[path = "edit_served/state_values.rs"]
 mod state_values;
 #[path = "edit_served/step_out.rs"]

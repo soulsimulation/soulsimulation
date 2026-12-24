@@ -442,6 +442,8 @@ pub enum Event {
     Way(Box<(engine::WayAsk, engine::Way)>),
     /// A crew's way with its part, searched there too (#6034), or its refusal.
     CrewWay(Box<(engine::CrewAsk, engine::CrewWay)>),
+    /// A driven thing's way searched, or that there is none (#4932).
+    DriveWay(Box<(engine::driven::DriveAsk, sim::courses::driven::Found)>),
     /// The way thread ended, however it ended: the ways it held never come back (0.135 R2).
     WaysGone,
     /// The edit checker's thread ended, however it ended: the jobs it held never come back (#8788).
@@ -1220,6 +1222,11 @@ pub struct Config {
     /// [`Config::test_places_judged`]).
     #[cfg(any(test, debug_assertions))]
     places_judged: Option<PlacesJudgedHook>,
+    /// Called as a debug build plans a set-down ([`Config::test_set_down_planned`]).
+    #[cfg(any(test, debug_assertions))]
+    set_down_planned: Option<SetDownPlannedHook>,
+    /// How often a set-down is planned again ([`SET_DOWN_AGAIN`]).
+    set_down_again: u32,
     pub lineage: Scope,
     pub epoch: u64,
     /// The tick's length (K7: the loop runs at this rate).
@@ -1246,6 +1253,10 @@ pub struct Config {
     /// an act, as a thread held back by a busy machine would. Zero, none.
     #[cfg(test)]
     pub hold_check: Duration,
+    /// #3915, a test's planted word: the standing front of every crew is taken to stand at its approach, where its
+    /// carriers are asked to stand exactly ([`Engine::member_follow_arrival`]).
+    #[cfg(test)]
+    pub at_approach: bool,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
     /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
@@ -1601,6 +1612,19 @@ impl Config {
         self.places_judged = Some(Box::new(hook));
     }
 
+    /// A debug build's test of a plan that fails: `hook` is called on the edit checker's thread as each set-down is
+    /// planned. Release builds have neither this setter nor the call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_set_down_planned(&mut self, hook: impl Fn() + Send + 'static) {
+        self.set_down_planned = Some(Box::new(hook));
+    }
+
+    /// A debug build's test of a crowded spot: a set-down is planned again at most `times` times.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_set_down_again(&mut self, times: u32) {
+        self.set_down_again = times;
+    }
+
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
             #[cfg(any(test, debug_assertions))]
@@ -1609,6 +1633,9 @@ impl Config {
             part_checked: None,
             #[cfg(any(test, debug_assertions))]
             places_judged: None,
+            #[cfg(any(test, debug_assertions))]
+            set_down_planned: None,
+            set_down_again: SET_DOWN_AGAIN,
             lineage,
             epoch,
             tick: Duration::from_millis(50),
@@ -1623,6 +1650,8 @@ impl Config {
             hold_publish: None,
             #[cfg(test)]
             hold_check: Duration::ZERO,
+            #[cfg(test)]
+            at_approach: false,
             checkpoints: None,
             restoring: None,
             views: false,
@@ -1798,8 +1827,8 @@ fn test_step() -> Micros {
 /// turn, at the turn's end).
 type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
-/// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
-/// crew's front (`front`) standing: it stands and holds.
+/// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn) or by
+/// the rule it starts by (`souls:order-target-gone`, #3915), its crew's front (`front`) standing: it stands and holds.
 /// `place`: the place that follow led to, from the front on the plan. `held`: a body has stood in its way there, or in
 /// the load's, since.
 /// Once none does it is given that place again, once; it waits again if that follow ends the same way.
@@ -2138,6 +2167,9 @@ struct Clock {
     /// #8776: each carrier, by (carry, carrier), that waits for its place. The front's next walk gives it its place as
     /// any carrier's.
     carry_waits: BTreeMap<(Id, Id), CarryWait>,
+    /// #3915, a test's planted word ([`Config::at_approach`]).
+    #[cfg(test)]
+    at_approach: bool,
     /// Each follower the world walks after a leader on another node (#7183).
     follow_walks: crate::follow_walks::Walks,
     /// Each walk taken since the last tick that names a carry's heading at its goal (its parameter 3, moving-group
@@ -2169,9 +2201,12 @@ struct Clock {
     /// tree is first read for them (a restart finds those still riding). The third: no place fitted at a stop, and it
     /// is not tried again before then (a try reads every footprint in the world).
     aboard: Option<BTreeMap<Id, (Id, u64, Micros)>>,
-    /// #8920: each set-down out at the checker, by intent: its body and the things its words named at the intake
-    /// ([`crate::setdown::Ask::named`]), for the hiding rule asked at its commit whatever the checker answers.
-    set_down_named: BTreeMap<Id, (Id, [Option<Id>; 2])>,
+    /// Each set-down out at the checker, by intent, and how often it was planned again: its body and the things its
+    /// words named at the intake (#8920, [`crate::setdown::Ask::named`]) are asked the hiding rule at its commit,
+    /// whatever the checker answers.
+    set_down_out: BTreeMap<Id, (crate::setdown::Ask, u32)>,
+    /// [`SET_DOWN_AGAIN`], or what a test sets ([`Config::test_set_down_again`]).
+    set_down_again: u32,
     /// Forms' things made where the body stands, placed since the last tick, handed to the forms at the next (#6520).
     made: Vec<(acts::MakeKey, R<crate::setdown::CheckedMakes>)>,
     /// #7820: form runs' entries that move a thing walkers go round, by intent, held until the walkers' maps are
@@ -2198,6 +2233,8 @@ struct Clock {
     ways: Option<Sender<engine::Search>>,
     /// Ways back since the last tick, in the order they were asked: their lifts run again at the next (0.135 R2).
     ways_back: Vec<(engine::WayAsk, engine::Way)>,
+    /// The driven things' ways come back and not yet taken (#4932).
+    drives_back: Vec<(engine::driven::DriveAsk, sim::courses::driven::Found)>,
     /// Ways sent to the way thread and not yet back: each is outstanding.
     ways_out: usize,
     /// The way thread ended (`Event::WaysGone`): the lifts still waiting are refused `carry-way-off` at the next tick.
@@ -2361,6 +2398,8 @@ struct Clock {
     states: BTreeMap<Id, &'static str>,
     /// Loose things' ends (F10b, #3476), and the ends of owner's links the tick's acts ended.
     loose: Ends,
+    /// The things the world itself moves (#10179).
+    roaming: crate::roam::Roaming,
     unlinked: Vec<Id>,
     /// #5378: whose clients are away, and the gateway's words of it taken at the next tick.
     away: crate::away::Away,
@@ -2961,11 +3000,15 @@ fn said(name: &str, detail: &str) -> Option<String> {
 /// create a solid through the last pose the crew still occupies.
 /// Inspect only changed subtrees on a private preview. Skip the crew
 /// being transferred by its own landing and every unrelated clock tick.
+///
+/// Nor does it stand anything where a driven thing stands at `now` or is about to go (#4932,
+/// [`engine::Engine::clear_of_driven`]): that thing is on no map while it is under way.
 fn outside_lowering(
     engine: Option<&engine::Engine>,
     live: &Replica,
     effects: &[Effect],
     landing: Option<Id>,
+    now: Micros,
 ) -> R<()> {
     let Some(e) = engine else {
         return Ok(());
@@ -2974,15 +3017,21 @@ fn outside_lowering(
         .lowering_poses()
         .filter(|c| Some(c.activity) != landing)
         .peekable();
-    if active.peek().is_none() {
+    if active.peek().is_none() && !e.any_booked() {
         return Ok(());
     }
     let mut preview = live.frozen();
-    let part = applied(&mut preview, effects.to_vec()).map_err(|_| engine::lowering_occupied())?;
+    let part = match applied(&mut preview, effects.to_vec()) {
+        Ok(part) => part,
+        // With nothing lowered its own commit refuses it, by its own name.
+        Err(_) if active.peek().is_none() => return Ok(()),
+        Err(_) => return Err(engine::lowering_occupied()),
+    };
     let changed = sim::ground::changed_itself(live.tree(), &part);
     if changed.is_empty() {
         return Ok(());
     }
+    e.clear_of_driven(live.tree(), preview.tree(), &changed, now)?;
     for carry in active {
         engine::clear_of_lowering(carry, preview.tree(), &changed)?;
     }
@@ -3058,12 +3107,21 @@ fn prepared_again(name: &str) -> bool {
 
 /// Whether a crew's landing refused `refused` at its commit, past any retries, is set down on the clock with no body
 /// judged (`Engine::landing_unmapped`: no ground, no checker). Never for bodies in its way (it waits for them, #7128),
-/// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries: its
-/// carriers keep holding the load at its last sample and it is prepared again, so nothing lands unjudged.
+/// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries, nor for
+/// what is on no map ([`held_off`]): its carriers keep holding the load at its last sample and it is prepared again, so
+/// nothing lands unjudged.
 fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
-    refused.unsafe_bodies.is_empty()
-        && !prepared_again(refused.name)
-        && refused.name != "carry.lowering-occupied"
+    refused.unsafe_bodies.is_empty() && !prepared_again(refused.name) && !held_off(refused.name)
+}
+
+/// Whether a crew's landing refused `name` at its commit found its place in use by what is on no map: another crew's
+/// lowering (#9351), or a thing that is driven (#4932). Its carriers keep holding, and the clock lands it once that has
+/// gone on ([`Engine::direct_landing_clear`]).
+fn held_off(name: &str) -> bool {
+    matches!(
+        name,
+        "carry.lowering-occupied" | engine::driven::GROUND_IN_USE
+    )
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -3694,6 +3752,9 @@ fn bind_spot(s: Box<SpotAct>, body: Id, actor: Actor) -> Result<Asked, String> {
         fallbacks: Vec::new(),
     })
 }
+
+/// How often a set-down is planned again because something came to rest on its spot meanwhile.
+const SET_DOWN_AGAIN: u32 = 32;
 
 /// #8926: whether a planned put-down of a thing left on a ride waits half a minute before it is tried again: no place
 /// fits, or the thing is one walkers go round (its put needs their maps made again, off the clock, and the clock does
@@ -5234,17 +5295,25 @@ impl Clock {
                     Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
                 }
             }
-            Taken::SetDown(a) => {
-                let named = (a.body, a.named());
-                if let Some(tx) = &self.edits
-                    && tx.send(CheckJob::SetDown(a)).is_ok()
-                {
-                    self.set_down_named.insert(id, named);
-                    self.edit_job_out();
-                } else {
-                    self.end(id, |c| c.refusal(actor, sequence, EDIT_NO_CHECKER));
-                }
-            }
+            Taken::SetDown(a) => self.plan_set_down(a, 0, (actor, sequence)),
+        }
+    }
+
+    /// Sends set-down `a` to the checker, planned again `again` times so far; answered at once when there is none.
+    fn plan_set_down(
+        &mut self,
+        a: crate::setdown::Ask,
+        again: u32,
+        (actor, sequence): (Actor, u64),
+    ) {
+        let id = a.id;
+        if let Some(tx) = &self.edits
+            && tx.send(CheckJob::SetDown(a.clone())).is_ok()
+        {
+            self.set_down_out.insert(id, (a, again));
+            self.edit_job_out();
+        } else {
+            self.end(id, |c| c.refusal(actor, sequence, EDIT_NO_CHECKER));
         }
     }
 
@@ -5254,11 +5323,16 @@ impl Clock {
     /// that puts down a thing walkers go round commits through the walkers' prepared maps as an edit does
     /// (`Bodies::commit_map`): the town they route on and the planner's copy take the same part, or nothing is written
     /// (`edit.map-unchecked` when no maps were prepared).
+    ///
+    /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
+    /// is written ([`crate::setdown::came`]); one whose maps went stale is refused before that. Of those that chose one
+    /// spot in one tick the first is written, so each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is
+    /// refused by name, the thing still in the hand, and never written into another.
     fn set_downs(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
-            let asked = self.set_down_named.remove(&id);
+            let asked = self.set_down_out.remove(&id);
             let mut keep = |c: &mut Result<SetDownChecked, Told>| {
                 if let Ok((_, Some(maps))) = c {
                     kept.push(std::mem::take(&mut maps.surfaces));
@@ -5297,6 +5371,8 @@ impl Clock {
             // its refusal (out of reach, no room, an overlap) can be about a thing shut away since: the body and the
             // things named are those kept at the intake, and a refusal's words about a hidden thing are never sent.
             let hidden = asked
+                .as_ref()
+                .map(|(a, _)| (a.body, a.named()))
                 .or_else(|| checked.as_ref().ok().map(|(c, _)| (c.body, c.named)))
                 .and_then(|(body, named)| {
                     self.first_hidden(self.replica.tree(), body, named.into_iter().flatten(), None)
@@ -5313,6 +5389,23 @@ impl Clock {
             // #8906: where a rider's seat is, as the check had it: by the clock, not at a tick the world owes. Read only
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
+            if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
+                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+            {
+                keep(&mut checked);
+                if again < self.set_down_again {
+                    (a.planned, a.at, a.clock) = (self.replica.version(), now, clock);
+                    self.plan_set_down(a, again + 1, (actor, sequence));
+                } else {
+                    // Its answer ends with the next step this name has: ask again (#8744).
+                    let r = Refusal {
+                        name: "edit.body-stale",
+                        detail: "others keep putting things down where it would go".into(),
+                    };
+                    self.end(id, |c| c.refused(actor, sequence, &r));
+                }
+                continue;
+            }
             let done = checked.and_then(|(c, maps)| {
                 crate::setdown::still_held(self.replica.tree(), &c)?;
                 crate::setdown::still_near(
@@ -5329,7 +5422,7 @@ impl Clock {
                 crate::setdown::verdict(&c.guard.judge(&bodies))?;
                 let header = self.replica.header().clone();
                 let p = sim::setdown::part(&header, 0, now, soul, Cause::Intent(id), c.entries)?;
-                outside_lowering(self.engine.as_ref(), &self.replica, &p.effects, None)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &p.effects, None, now)?;
                 let replica = &mut self.replica;
                 let write = || {
                     applied(replica, p.effects)
@@ -5884,7 +5977,7 @@ impl Clock {
                     .and_then(|m| m.checker.take())
                     .filter(|_| none_owed);
                 let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
-                outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner, now)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
                 let mut effects =
@@ -5960,13 +6053,12 @@ impl Clock {
             if let Some(id) = r.answer_intent() {
                 self.begins.remove(&id);
             }
-            // Another crew's occupied lowering can change between
-            // preparation and commit. Keep the request pending while
-            // the clock checks the last step and reports the hold.
+            // Another crew's occupied lowering, or what a driven thing
+            // needs, can change between preparation and commit. Keep the
+            // request pending while the clock checks the last step and
+            // reports the hold.
             if r.step == crate::assembly::Step::GenericLanding
-                && done
-                    .as_ref()
-                    .is_err_and(|e| e.name == "carry.lowering-occupied")
+                && done.as_ref().is_err_and(|e| held_off(e.name))
                 && let Some(e) = self.engine.as_mut()
             {
                 e.resume_landing(&r);
@@ -6246,7 +6338,7 @@ impl Clock {
                     Change::Remove { node } => Some((None, *node)),
                     _ => None,
                 }))?;
-                outside_lowering(self.engine.as_ref(), &self.replica, &effects, None)
+                outside_lowering(self.engine.as_ref(), &self.replica, &effects, None, now)
                     .map_err(edit_lowering)?;
                 let sizes = self
                     .bodies
@@ -6474,6 +6566,7 @@ impl Clock {
                         &self.replica,
                         &maps.part.effects,
                         None,
+                        now,
                     )
                     .map_err(edit_lowering)?;
                 }
@@ -8928,6 +9021,24 @@ impl Clock {
         }
     }
 
+    /// After the tick's acts: where each thing the world itself moves goes on, written when that changes (#10179).
+    fn roams(&mut self, now: Micros) {
+        let (Some(b), Some(e)) = (self.bodies.as_mut(), self.engine.as_ref()) else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let loads = |b: &Bodies| e.carried_loads(tree, &b.runner.controller);
+        let entries = e.place_entries();
+        let out = self
+            .roaming
+            .tick(tree, b, &entries, loads, &self.effects, now);
+        if !out.is_empty() {
+            let mut roaming = std::mem::take(&mut self.roaming);
+            roaming.write(out, |effects| self.try_own(effects));
+            self.roaming = roaming;
+        }
+    }
+
     /// Steps 1 to 3 for the bodies (I4b): their due timers, skills and controller, to world time `now`; each move that
     /// ended is answered: a receipt naming its entries when done, else its reason by name. Each utterance a step
     /// started is written with its hearers (B11, #3369): the speaker's entry, as `sim::speech::entry` makes it.
@@ -8977,6 +9088,7 @@ impl Clock {
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
+                e.road_ground(&b.town);
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
                 // #8513: beside the world, so a walk to a thing ends where the thing is now.
                 b.step_jointly_in(self.replica.tree(), now, &mut joint)
@@ -9627,6 +9739,14 @@ impl Clock {
                 }
                 acts.extend(e.way_back(ask, way));
             }
+            // #4932: and the steers whose ways came back; the world's own go to the engine's tick.
+            for (ask, found) in std::mem::take(&mut self.drives_back) {
+                if let Some(id) = ask.intent.filter(|id| !self.open.contains_key(id)) {
+                    e.way_late(id);
+                    continue;
+                }
+                acts.extend(e.drive_back(ask, found));
+            }
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
             self.engine_done.extend(e.answered());
@@ -9641,6 +9761,7 @@ impl Clock {
         if std::mem::take(&mut self.ways_gone) {
             if let Some(e) = self.engine.as_mut() {
                 e.routes_off();
+                e.drives_off();
             }
             let waiting = self
                 .engine
@@ -9648,12 +9769,18 @@ impl Clock {
                 .map(Engine::waiting_ids)
                 .unwrap_or_default();
             for id in waiting {
+                let steer = self.engine.as_ref().is_some_and(|e| e.steer_waits(id));
+                let why = if steer {
+                    "way-search-off"
+                } else {
+                    "carry-way-off"
+                };
                 if let Some(e) = self.engine.as_mut() {
                     e.way_late(id);
                 }
                 if let Some(o) = self.open.get(&id) {
                     let (actor, sequence) = (o.actor, o.sequence);
-                    self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
+                    self.end(id, |c| c.refusal(actor, sequence, why));
                 }
             }
         }
@@ -9794,6 +9921,34 @@ impl Clock {
             if let Some(o) = self.open.get(&id) {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-off"));
+            }
+        }
+        // #4932: and the driven things' ways.
+        let asked = self
+            .engine
+            .as_mut()
+            .map(Engine::drives_asked)
+            .unwrap_or_default();
+        for ask in asked {
+            let intent = ask.intent;
+            if self
+                .ways
+                .as_ref()
+                .is_some_and(|tx| tx.send(engine::Search::Drive(Box::new(ask))).is_ok())
+            {
+                self.outstanding += 1;
+                self.ways_out += 1;
+                continue;
+            }
+            if let Some(e) = self.engine.as_mut() {
+                e.drives_off();
+                if let Some(id) = intent {
+                    e.way_late(id);
+                }
+            }
+            if let Some((id, o)) = intent.and_then(|id| Some((id, self.open.get(&id)?))) {
+                let (actor, sequence) = (o.actor, o.sequence);
+                self.end(id, |c| c.refusal(actor, sequence, "way-search-off"));
             }
         }
         // #6034: the crews' ways go the same way. With no thread to search them the crews go as before.
@@ -10034,7 +10189,7 @@ impl Clock {
             }
             let first = std::mem::take(&mut h.first);
             let done = checked.and_then(|maps| {
-                outside_lowering(self.engine.as_ref(), &self.replica, &first, None)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &first, None, now)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 let mut effects = first.clone();
                 for (k, e) in effects.iter_mut().enumerate() {
@@ -10166,7 +10321,14 @@ impl Clock {
     fn still_free(&self, effects: &[Effect], by: &[Id]) -> R<()> {
         self.bodies.as_ref().map_or(Ok(()), |b| {
             let (c, tree) = (&b.runner.controller, self.replica.tree());
-            b.slots.still_free(c, tree, effects, by)?;
+            // #4932: a driven thing is put down with its riders in it, by the world: they stay where they are.
+            let e = self.engine.as_ref();
+            let down = |n: Id| e.is_some_and(|e| e.puts_down(n));
+            let taken: Vec<Effect> = (effects.iter())
+                .filter(|e| !matches!(&e.body, Body::Transfer(TransferRec::Leave { node, .. }) if down(*node)))
+                .cloned()
+                .collect();
+            b.slots.still_free(c, tree, &taken, by)?;
             // #8800: nor is anything put into a hand that a crew's load has taken since.
             self.engine
                 .as_ref()
@@ -10903,13 +11065,18 @@ impl Clock {
             }
         }
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
-        // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on.
+        // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on,
+        // and so is one that ended by the rule it starts by (#3915).
         let waits = &mut self.carry_waits;
         self.carry_follows
             .retain(|&(a, f), (order, led, .., place)| {
                 let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
                 // Stopped early in a turn, its place has swung further from it than a follower keeps up with.
-                let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
+                let unreached = [
+                    skills::close::NO_WAY,
+                    skills::close::LOST_PLACE,
+                    sim::orders::TARGET_GONE,
+                ];
                 if !open
                     && unreached
                         .iter()
@@ -10948,6 +11115,8 @@ impl Clock {
                     &k,
                     now,
                 );
+            #[cfg(test)]
+            let exact = exact || (!going && self.at_approach);
             let was_exact = matches!(
                 b.orders.follow_arrival(walker),
                 skills::close::FollowArrival::Exact { .. }
@@ -11750,9 +11919,14 @@ impl Clock {
             {
                 continue;
             }
-            // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
+            // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped. So is a
+            // steer (#4932), which names a next step.
+            let steer = self.engine.as_ref().is_some_and(|e| e.steer_waits(id));
             if self.engine.as_mut().is_some_and(|e| e.way_late(id)) {
-                self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
+                self.end(id, |c| match steer {
+                    true => c.refused(actor, sequence, &engine::driven::late()),
+                    false => c.refusal(actor, sequence, "carry-way-late"),
+                });
                 continue;
             }
             // #9477: an act's answer and what the world does are one decision. One done in the tick before is answered
@@ -11960,6 +12134,8 @@ impl Clock {
         // thing, leaves that form's links too, in this tick (a listener who rises is no longer in the lecture's
         // audience; a dancer who steps off the floor is no longer a dancer).
         self.untie(now);
+        // The things the world itself moves (#10179), on the ground and among the bodies as the tick leaves them.
+        self.roams(now);
         // The bodies as they stand after the tick's steps and starts, for the edit checker (G1d): before the tick's
         // frozen copy (6).
         if let (Some(w), Some(b)) = (&self.walkers, &self.bodies) {
@@ -12268,6 +12444,8 @@ impl Clock {
             && self.away.next_due().is_none()
             // #7320: a withdrawn kind's live activity is let go before the world sleeps.
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
+            // #4932: nor while anything is driven: it looks where it goes at every tick.
+            && self.engine.as_ref().is_none_or(|e| !e.driving())
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
@@ -12952,6 +13130,10 @@ type PartCheckHook = Box<dyn Fn(&crate::assembly::Ready, bool) + Send>;
 /// Called before the place classes judged again are answered ([`Config::test_places_judged`]).
 #[cfg(any(test, debug_assertions))]
 type PlacesJudgedHook = Box<dyn Fn() + Send>;
+
+/// Called as a set-down is planned ([`Config::test_set_down_planned`]).
+#[cfg(any(test, debug_assertions))]
+type SetDownPlannedHook = Box<dyn Fn() + Send>;
 
 #[cfg(any(test, debug_assertions))]
 fn part_maps_prepared(checked: &Result<Option<PartMaps>, crate::setdown::PartRefusal>) -> bool {
@@ -13764,6 +13946,8 @@ pub fn start<S: Storage + 'static>(
                 cfg.part_checked.take(),
                 #[cfg(any(test, debug_assertions))]
                 cfg.places_judged.take(),
+                #[cfg(any(test, debug_assertions))]
+                cfg.set_down_planned.take(),
             )
             .map(|tx| EditQueue {
                 tx,
@@ -13930,6 +14114,8 @@ pub fn start<S: Storage + 'static>(
         follows: BTreeMap::new(),
         carry_follows: BTreeMap::new(),
         carry_waits: BTreeMap::new(),
+        #[cfg(test)]
+        at_approach: cfg.at_approach,
         follow_walks: crate::follow_walks::Walks::default(),
         headings: BTreeMap::new(),
         besides_checked: false,
@@ -13943,7 +14129,8 @@ pub fn start<S: Storage + 'static>(
         editing,
         set_down: Vec::new(),
         aboard: None,
-        set_down_named: BTreeMap::new(),
+        set_down_out: BTreeMap::new(),
+        set_down_again: cfg.set_down_again,
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
@@ -13957,6 +14144,7 @@ pub fn start<S: Storage + 'static>(
         alone: BTreeSet::new(),
         ways,
         ways_back: Vec::new(),
+        drives_back: Vec::new(),
         ways_out: 0,
         ways_gone: false,
         edited: Vec::new(),
@@ -14056,6 +14244,7 @@ pub fn start<S: Storage + 'static>(
         states_to: Vec::new(),
         states: BTreeMap::new(),
         loose,
+        roaming: Default::default(),
         unlinked: Vec::new(),
         away: away_state,
         presence: Vec::new(),
@@ -14186,6 +14375,10 @@ pub fn start<S: Storage + 'static>(
                         {
                             eprintln!("worldd: the activities were not restored: {r}");
                         }
+                        // #4932: and what somebody was driving goes on from where the log has it.
+                        if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut()) {
+                            e.drives_restored(c.replica.tree(), &mut b.slots, &b.town);
+                        }
                     }
                     Err(e) => eprintln!("worldd: the bodies did not start, moves are refused: {e}"),
                 }
@@ -14267,6 +14460,11 @@ pub fn start<S: Storage + 'static>(
                         c.ways_out = c.ways_out.saturating_sub(1);
                         c.outstanding = c.outstanding.saturating_sub(1);
                         c.ways_back.push(*k);
+                    }
+                    Event::DriveWay(k) => {
+                        c.ways_out = c.ways_out.saturating_sub(1);
+                        c.outstanding = c.outstanding.saturating_sub(1);
+                        c.drives_back.push(*k);
                     }
                     Event::CrewWay(k) => {
                         c.ways_out = c.ways_out.saturating_sub(1);
@@ -14661,6 +14859,15 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                         };
                         Event::CrewWay(Box::new((*ask, way)))
                     }
+                    engine::Search::Drive(mut ask) => {
+                        let none = sim::courses::driven::Found::Unsure(None);
+                        let found = caught(|| Ok(ask.go_on())).unwrap_or(Some(none));
+                        let Some(found) = found else {
+                            waiting.push_back(engine::Search::Drive(ask));
+                            continue;
+                        };
+                        Event::DriveWay(Box::new((*ask, found)))
+                    }
                 };
                 if events.send(back).is_err() {
                     break;
@@ -14706,6 +14913,7 @@ fn edit_checker(
     mut kept_ways: Option<crate::kept_ways::List>,
     #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
     #[cfg(any(test, debug_assertions))] places_judged: Option<PlacesJudgedHook>,
+    #[cfg(any(test, debug_assertions))] set_down_planned: Option<SetDownPlannedHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -14947,56 +15155,72 @@ fn edit_checker(
                             .max(a.planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
-                        let checked = match &mut set_downs {
-                            _ if late || copy.version() < needed => Err(Told::from(Refusal {
-                                name: "edit.stale",
-                                detail: if late {
-                                    "the bodies at the job's tick were not built in time".into()
-                                } else {
-                                    "the published copy has not reached the map basis".into()
-                                },
-                            })),
-                            Some((rules, mint)) => {
-                                let souls = buildsafe::souls(&copy, &kinds);
-                                let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
-                                let t = town.on(&copy, ground, false);
-                                let classes = &snapshot.classes;
-                                let said = (&*entries, &*closed);
-                                crate::setdown::check(
-                                    &a, &copy, said, t, rules, mint, &bodies, classes, souls,
-                                )
+                        // A plan that fails answers its own set-down by name, and the thread goes on.
+                        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            #[cfg(any(test, debug_assertions))]
+                            if let Some(hook) = &set_down_planned {
+                                hook();
                             }
-                            None => Err(Told::from(Refusal {
-                                name: "setdown-off",
-                                detail: String::new(),
-                            })),
-                        };
-                        let checked = checked.and_then(|c| {
-                            let maps = match (&snapshot.map, c.walk) {
-                                (Some(source), true) => {
-                                    let p = sim::setdown::part(
-                                        copy.header(),
-                                        copy.version(),
-                                        a.at,
-                                        a.soul,
-                                        Cause::Intent(a.id),
-                                        c.entries.clone(),
-                                    )?;
-                                    let maps = buildsafe::PreparedMaps::prepare_part(
-                                        &copy,
-                                        Arc::new(p),
-                                        source,
-                                        &snapshot.movers,
+                            let checked = match &mut set_downs {
+                                _ if late || copy.version() < needed => Err(Told::from(Refusal {
+                                    name: "edit.stale",
+                                    detail: if late {
+                                        "the bodies at the job's tick were not built in time".into()
+                                    } else {
+                                        "the published copy has not reached the map basis".into()
+                                    },
+                                })),
+                                Some((rules, mint)) => {
+                                    let souls = buildsafe::souls(&copy, &kinds);
+                                    let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+                                    let t = town.on(&copy, ground, false);
+                                    let classes = &snapshot.classes;
+                                    let said = (&*entries, &*closed);
+                                    crate::setdown::check(
+                                        &a, &copy, said, t, rules, mint, &bodies, classes, souls,
                                     )
-                                    .map_err(|r| Refusal {
-                                        name: r.name,
-                                        detail: r.detail,
-                                    })?;
-                                    Some(maps)
                                 }
-                                _ => None,
+                                None => Err(Told::from(Refusal {
+                                    name: "setdown-off",
+                                    detail: String::new(),
+                                })),
                             };
-                            Ok((c, maps))
+                            checked.and_then(|c| {
+                                let maps = match (&snapshot.map, c.walk) {
+                                    (Some(source), true) => {
+                                        let p = sim::setdown::part(
+                                            copy.header(),
+                                            copy.version(),
+                                            a.at,
+                                            a.soul,
+                                            Cause::Intent(a.id),
+                                            c.entries.clone(),
+                                        )?;
+                                        let maps = buildsafe::PreparedMaps::prepare_part(
+                                            &copy,
+                                            Arc::new(p),
+                                            source,
+                                            &snapshot.movers,
+                                        )
+                                        .map_err(|r| Refusal {
+                                            name: r.name,
+                                            detail: r.detail,
+                                        })?;
+                                        Some(maps)
+                                    }
+                                    _ => None,
+                                };
+                                Ok((c, maps))
+                            })
+                        }))
+                        .unwrap_or_else(|_| {
+                            // Built whole again for the next, its classes prepared (#6285).
+                            town.reset();
+                            Err(Told::from(Refusal {
+                                name: EDIT_FAILED,
+                                detail: "its place could not be worked out; next: ask for another place"
+                                    .into(),
+                            }))
                         });
                         if events
                             .send(Event::SetDown(Box::new((a.id, checked))))
@@ -20887,7 +21111,12 @@ mod commit_verdict_tests {
             !set_down_on_the_clock(&unchecked),
             "an unchecked class: held"
         );
-        for name in ["edit.stale", "edit.body-stale"] {
+        for name in [
+            "edit.stale",
+            "edit.body-stale",
+            "carry.lowering-occupied",
+            engine::driven::GROUND_IN_USE,
+        ] {
             assert!(!set_down_on_the_clock(&refused(name)), "{name}: held");
         }
         let mut in_the_way = refused("edit.would-bury");

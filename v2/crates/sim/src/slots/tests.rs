@@ -2573,6 +2573,7 @@ fn cabin(w: &mut World) -> crate::courses::Table {
         speed: 1_000_000,
         t0: 0,
         within: 30_000_000,
+        going: Default::default(),
     };
     let _ = Shape::Loop;
     let there = PlaceAt {

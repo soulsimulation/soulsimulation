@@ -263,24 +263,39 @@ fn a_top_beside_the_middle_turns_with_its_thing() {
     }
 }
 
-/// A thing placed at a scale past counting has no top that takes a thing, and the next set-down goes as ever; a length too
-/// large to count in µm is none.
+/// A thing placed at a scale past counting, in height or to a side, has no top that takes a thing, and the next set-down
+/// goes as ever; a length too large to count in µm is none.
 #[test]
 fn a_top_too_large_to_count_takes_nothing() {
     let vast = r#"[{"top_mm": 1000, "size_mm": [1000, 700]}]"#;
-    for scale in [i64::MAX as u64, 2_000_000_000_000_000_000] {
+    let most = i64::MAX as u64;
+    let mut all = vec![
+        (vast.to_owned(), most),
+        (vast.to_owned(), 2_000_000_000_000_000_000),
+    ];
+    // One 4 m to the side of its thing's middle, low enough to be counted in height, scaled until the last place along
+    // that axis a number holds is its middle.
+    for (at, from) in [([1, 0], spot().x + 3_000_000), ([0, 1], spot().z)] {
+        let at = at.map(|k| k * 4000 * if from < 0 { -1 } else { 1 });
+        let [x, z] = at;
+        all.push((
+            format!(r#"[{{"top_mm": 1, "size_mm": [1000, 700], "at_mm": [{x}, {z}]}}]"#),
+            ((i64::MAX - from.abs()) / 1000 * 250) as u64,
+        ));
+    }
+    for (vast, scale) in &all {
         let mut e = world();
         let up = (Quat::IDENTITY, 1_000);
         let entry = with_tops(vast);
-        let (holder, table) = stands(&mut e, &entry, solids(&LEGS), up, scale);
+        let (holder, table) = stands(&mut e, &entry, solids(&LEGS), up, *scale);
         assert!(
             puts(&mut e, holder, "mug", Word::On, Some(table)).is_err(),
-            "{scale}"
+            "{scale}: {vast}"
         );
         let mug = lying(&mut e, "mug", spot());
         e.take(holder, mug);
         e.set_down(holder, What::Held(mug), Word::Here, None, Facing::AsItWas)
-            .unwrap_or_else(|r| panic!("{scale}: {}: {}", r.name, r.detail));
+            .unwrap_or_else(|r| panic!("{scale}: {vast}: {}: {}", r.name, r.detail));
     }
     assert_eq!(um(&Value::Uint(5)), Some(5_000));
     assert_eq!(um(&Value::Nint(4)), Some(-5_000));
@@ -320,8 +335,7 @@ fn every_library_top_takes_two_mugs() {
     assert!(all.len() >= 16, "{} entries state tops", all.len());
     let level = (Quat::IDENTITY, 0);
     for (name, entry) in all {
-        let own = crate::ground::scene::solids_for_entry(&entry).expect("its boxes");
-        let own = own.unwrap_or_else(|| solids(&[]));
+        let own = replica::kinds::defined::solids_of(&entry).unwrap_or_else(|| solids(&[]));
         let stated = Sizes::of(&entry).tops;
         let mut e = world();
         let (holder, thing) = stands(&mut e, &entry, own.clone(), level, 1_000_000);
@@ -337,4 +351,22 @@ fn every_library_top_takes_two_mugs() {
             assert_eq!(r.name, "setdown.no-room", "{name}: {}", r.detail);
         }
     }
+}
+
+/// Two footprints meet on the plan when they overlap by more than nothing: side by side they do not, nor does a turned
+/// one whose bounds alone reach the other; a thing of no size meets the one it lies inside.
+#[test]
+fn footprints_meet_where_they_overlap() {
+    let square = |x: i64, z: i64, r: i64| {
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(|[u, v]| [x + u * r, z + v * r])
+    };
+    let turned = |x: i64, z: i64, r: i64| [[x, z - r], [x + r, z], [x, z + r], [x - r, z]];
+    let (one, meets) = (square(0, 0, 50), crate::setdown::overlap);
+    assert!(meets(&one, &one));
+    assert!(meets(&one, &square(99, 0, 50)));
+    assert!(!meets(&one, &square(100, 0, 50)), "side by side");
+    assert!(meets(&one, &turned(90, 90, 100)));
+    assert!(!meets(&one, &turned(110, 110, 100)), "its bounds alone");
+    assert!(meets(&square(0, 0, 0), &one), "a point inside");
+    assert!(!meets(&square(50, 0, 0), &one), "a point on its side");
 }
