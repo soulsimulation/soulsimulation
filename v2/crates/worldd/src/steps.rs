@@ -2222,6 +2222,9 @@ impl Engine {
                     ),
                 );
             }
+            for (key, l) in &self.led {
+                look("corners", format!("{} {:?}", show(*key), b.town.corners_left(l.front).map(|(n, v)| (show(n), v.iter().map(|p| (p[0] / 1000, p[1] / 1000)).collect::<Vec<_>>()))));
+            }
             free.sort_by_key(|m| up(m));
             if let Some(p) = self.hand_ups.get(&activity)
                 && !p.first(&mut free)

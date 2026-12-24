@@ -883,6 +883,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             };
         }
         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
+        steps::look("led", format!("{} front {:?} back {:?} dm, goal {:?}", show(key), (f.x / 100_000, f.z / 100_000), (k.x / 100_000, k.z / 100_000), e.led.get(&key).and_then(|l| l.goal).map(|g| (g.x / 1000, g.z / 1000))));
         // A temporary body obstruction holds the entire step, without staging a sample or
         // breaking the grip. The load stands through a break-off, but the bodies still need room.
         let sample = (!apart).then(|| {
@@ -921,6 +922,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 true
             }
             Some(held) => {
+                steps::look("held", held.said.clone());
                 steps::look("step", format!("{} held by the fixed, at {:?} {:?}", show(key), (f.x / 1000, f.z / 1000), (k.x / 1000, k.z / 1000)));
                 e.joint_held.insert(key, held);
                 false
