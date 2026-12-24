@@ -621,10 +621,12 @@ fn i10423_a_restart_while_one_is_kept_leaves_nothing_kept() {
         let host = dancer(all.len() - 1);
         intent_bytes(host, sequence, "test:fold", Some(reel()), BTreeMap::new())
     };
+    // (the same bytes: a join sent again is the same order)
+    let asks = join_bytes(&dance(), 0, 1, 2);
     for again in [false, true] {
         let store = Mem::with(Vec::new());
         let run = begun(&dance(), &all, store.clone());
-        let join = arrive(&run, 1, join_bytes(&dance(), 0, 1, 2));
+        let join = arrive(&run, 1, asks.clone());
         let refused = arrive(&run, 300, fold(1));
         run_to(&run, 340);
         let (_, how, words) = ended(&refused);
@@ -637,7 +639,7 @@ fn i10423_a_restart_while_one_is_kept_leaves_nothing_kept() {
         let run = begun(&dance(), &all, store);
         let mut tick = 345;
         if again {
-            let join = arrive(&run, tick, join_bytes(&dance(), 0, 1, 2));
+            let join = arrive(&run, tick, asks.clone());
             tick += 2_400;
             run_to(&run, tick);
             let (_, how, words) = ended(&join);
