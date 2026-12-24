@@ -2820,8 +2820,8 @@ impl CheckJob {
 
 enum CheckJob {
     Edit(Id, Arc<Edit>, Minter, u64),
-    /// A creator's undo or redo (#3694): the asker, whether a redo, and the effects the clock's history previewed.
-    Undo(Box<(Id, Actor, bool, Vec<Effect>)>),
+    /// A creator's undo or redo (#3694): the asker, whether a redo, and what the clock's history previewed.
+    Undo(Box<(Id, Actor, bool, sim::edit::undo::Preview)>),
     /// A Soul's set-down (#3604).
     SetDown(crate::setdown::Ask),
     /// A form's things made where its body stands (#6520), by its run's cursor.
@@ -2887,7 +2887,7 @@ impl WearRequest {
     fn check(&self, copy: &Replica) -> R<sim::mover::Body> {
         let error = |name| Refusal {
             name,
-            detail: "body change basis".into(),
+            detail: String::new(),
         };
         if copy.version() < self.version
             || wear_record(copy, self.basis.moved.id).map_err(error)? != self.record
@@ -3250,21 +3250,23 @@ fn crew_words(marked: Id, words: &str, souls: bool, holds: bool) -> String {
 
 /// Why an act prepared while the world changed under it is refused, when nothing more is known (#8744).
 const STALE: &str = "the world changed where the act was checked while it was prepared";
-/// The next step of an act refused because the bodies it was prepared on moved (`edit.body-stale`): it is prepared
-/// again from the world as it is, so asking again is enough (#8744).
+/// The next step of an act refused because the bodies it was prepared on moved (`edit.body-stale`), and of a change of
+/// body prepared while the world changed (`body-change-stale`): it is prepared again from the world as it is, so asking
+/// again is enough (#8744).
 const ASK_AGAIN: &str = "; next: ask again";
 /// The next step of an act refused because what it was planned on changed (`edit.stale`): the same intent, sent again
 /// with the same row hash or basis, is refused the same way, so it is looked at again first (#8744).
 const LOOK_AGAIN: &str = "; next: look again (describe), then ask again";
 
 /// The words refusal `name` is answered with, from `detail` ([`replica::intents::answer_detail`]): one refused because
-/// the world changed while it was prepared always ends with its next step ([`ASK_AGAIN`] for `edit.body-stale`,
-/// [`LOOK_AGAIN`] for `edit.stale`), within the answer's [`replica::intents::DETAIL_MOST`] bytes, its why cut short to
-/// fit (at a character's edge) and the step kept (#8744). With no words of its own its why is [`STALE`].
+/// the world changed while it was prepared always ends with its next step ([`ASK_AGAIN`] for `edit.body-stale` and
+/// `body-change-stale`, [`LOOK_AGAIN`] for `edit.stale`), within the answer's [`replica::intents::DETAIL_MOST`] bytes,
+/// its why cut short to fit (at a character's edge) and the step kept (#8744). With no words of its own its why is
+/// [`STALE`].
 fn said(name: &str, detail: &str) -> Option<String> {
     let words = replica::intents::answer_detail(detail);
     let step = match name {
-        "edit.body-stale" => ASK_AGAIN,
+        "edit.body-stale" | "body-change-stale" => ASK_AGAIN,
         "edit.stale" => LOOK_AGAIN,
         _ => return words,
     };
@@ -5601,8 +5603,8 @@ impl Clock {
                     .history
                     .preview(redo, &self.replica, &world, actor, now)
                 {
-                    Ok(effects) => {
-                        let job = CheckJob::Undo(Box::new((id, actor, redo, effects)));
+                    Ok(would) => {
+                        let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
                         self.ask_edit(job, id, None, (actor, sequence));
                     }
                     Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
@@ -7034,10 +7036,21 @@ impl Clock {
                     checked
                 }
                 Err(r) if map_changed(&r) && self.looks_again(id) => {
-                    let Ok(mut k) = checked else { unreachable!() };
-                    let effects = std::mem::take(&mut k.effects);
-                    let job = CheckJob::Undo(Box::new((id, actor, k.redo, effects)));
-                    spent.push(Box::new(k));
+                    let Ok(k) = checked else { unreachable!() };
+                    let crate::undo::Checked {
+                        redo,
+                        effects,
+                        guard,
+                        classes,
+                        souls,
+                        maps,
+                        places,
+                        found,
+                        would,
+                    } = k;
+                    let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
+                    let rest = (effects, guard, classes, souls, maps, places, found);
+                    spent.push(Box::new(rest));
                     if self.asks_in_turn(job, true) {
                         continue;
                     }
@@ -7059,9 +7072,11 @@ impl Clock {
                     souls,
                     maps,
                     places,
+                    found,
+                    would,
                 } = k;
-                let (guard, classes, maps, places) =
-                    held.insert((guard, classes, maps, Some(places)));
+                let (guard, classes, maps, places, _) =
+                    held.insert((guard, classes, maps, Some(places), would));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -7135,11 +7150,7 @@ impl Clock {
                         }
                         Ok(())
                     };
-                    let r = if redo {
-                        history.redo(replica, &world, actor, now, &mut rule)
-                    } else {
-                        history.undo(replica, &world, actor, now, &mut rule)
-                    };
+                    let r = history.turn(redo, replica, &world, actor, now, &found, &mut rule);
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
@@ -7445,7 +7456,8 @@ impl Clock {
                 )
                 .closing(self.replica.tree(), &|t, parent| {
                     self.closed.holds(t, parent)
-                });
+                })
+                .through(c.stood.clone());
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
@@ -7737,7 +7749,7 @@ impl Clock {
             let result = checked.and_then(|moved| {
                 let error = |name| Refusal {
                     name,
-                    detail: "body change basis".into(),
+                    detail: String::new(),
                 };
                 if expired(open.expiry, now) {
                     return Err(error("intent.expired"));
@@ -16143,7 +16155,7 @@ fn edit_checker(
                     CheckJob::Edit(id, e, reserved, end) => (id, Edit::clone(&e), reserved, end),
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
-                        let (id, actor, redo, effects) = *job;
+                        let (id, actor, redo, would) = *job;
                         // Its time by stage, as an edit's (#5216, #8714).
                         let stages = measures::EditStages::start();
                         let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
@@ -16182,7 +16194,7 @@ fn edit_checker(
                                     actor,
                                     creator: who,
                                     redo,
-                                    effects,
+                                    would,
                                     copy: &copy,
                                     kinds: &kinds,
                                     entries: &entries,
@@ -20552,10 +20564,7 @@ mod tests {
     fn an_edit_in_the_line_is_passed_by_so_many_and_no_more() {
         let id = |k| Id::new(Scope([0x18; 16]), k).unwrap();
         let other = |k| CheckJob::Held(Box::new((id(k), Vec::new(), 0)));
-        let edit = |k| {
-            let by = Actor::Creator(id(0));
-            CheckJob::Undo(Box::new((id(k), by, false, Vec::new())))
-        };
+        let edit = |k| an_edit(id(k));
         let mut turns = Turns::default();
         turns
             .line
@@ -20567,7 +20576,7 @@ mod tests {
         let mut went = Vec::new();
         while let Some(job) = turns.pick(&[]) {
             went.push(match job.turn() {
-                Some(Turn::Held(id) | Turn::Undo(id)) => id.counter(),
+                Some(Turn::Held(id) | Turn::Edit(id)) => id.counter(),
                 _ => unreachable!(),
             });
         }
@@ -20578,6 +20587,17 @@ mod tests {
             went, want,
             "an edit after {PASS_MOST} others, and the next after as many"
         );
+    }
+
+    fn an_edit(id: Id) -> CheckJob {
+        let e = Edit {
+            claim: None,
+            intent: id,
+            actor: Actor::Creator(id),
+            planned: 0,
+            ops: Vec::new(),
+        };
+        CheckJob::Edit(id, Arc::new(e), Minter::new(id.scope()), 0)
     }
 
     fn in_line(job: CheckJob, ends: bool) -> InLine {
@@ -20594,8 +20614,7 @@ mod tests {
     fn what_ends_something_goes_first_in_the_line_but_nobody_waits_for_ever() {
         let id = |k| Id::new(Scope([0x18; 16]), k).unwrap();
         let job = |k| CheckJob::Held(Box::new((id(k), Vec::new(), 0)));
-        let by = Actor::Creator(id(0));
-        let edit = CheckJob::Undo(Box::new((id(200), by, false, Vec::new())));
+        let edit = an_edit(id(200));
         let mut turns = Turns::default();
         turns.line.extend((1..=3).map(|k| in_line(job(k), false)));
         turns.line.push_back(in_line(edit, false));
@@ -22741,6 +22760,15 @@ mod commit_verdict_tests {
         assert_eq!(
             said("edit.stale", "the prepared map changed").as_deref(),
             Some("the prepared map changed; next: look again (describe), then ask again")
+        );
+        // A change of body, with words of its own or none.
+        assert_eq!(
+            said("body-change-stale", "").as_deref(),
+            Some(format!("{STALE}{ASK_AGAIN}").as_str())
+        );
+        assert_eq!(
+            said("body-change-stale", "the body changed").as_deref(),
+            Some("the body changed; next: ask again")
         );
         // Words that only mention a step part way are not taken for ending with it.
         assert_eq!(

@@ -3,6 +3,7 @@
 //! client that knows neither still reads that the rest is taken back. What is in a closed container, or is not for
 //! everyone, is counted and not named, nor is who was at it: a creator hears of it no more than anybody else.
 
+use super::aside::metres;
 use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
 use replica::effects::Actor;
 use replica::encode::{Name, Value};
@@ -14,7 +15,7 @@ use replica::sky;
 use replica::tree::{F_BORROWS, Tree};
 use replica::who_may::{F_ACCESS, F_OWNER};
 use replica::world_model::{Audience, named, plain, show};
-use sim::edit::undo::{Fact, Reversed, Stays, Why};
+use sim::edit::undo::{Aside, Fact, Reversed, Stays, Why};
 use sim::slots::hands::kind_words;
 use std::collections::BTreeSet;
 
@@ -27,6 +28,8 @@ pub const WEATHER: &str = "souls:weather";
 pub const WEATHER_WORDS: &str =
     "the weather this edit set has ended since, so the weather of now stays";
 pub const CHANGED: &str = "souls:changed-since";
+/// And what stands beside its place, for something else stands there by now.
+pub const BESIDE: &str = "souls:put-beside";
 /// What went behind another on its line, and does no more: that has gone on.
 pub const GONE_ON: &str = "souls:gone-on";
 
@@ -74,7 +77,7 @@ pub fn and(said: Option<Said>, more: Option<(&'static str, String)>) -> Option<S
 }
 
 /// Whether a node is one that what goes to everyone does not name.
-type Hidden<'a> = &'a dyn Fn(&Tree, Id) -> bool;
+pub type Hidden<'a> = &'a dyn Fn(&Tree, Id) -> bool;
 
 /// What `r` left as it is, on the `tree` after it, whose kinds' entries are `entries`; none when it left nothing.
 /// `redo` when it did again what an undo took back.
@@ -96,6 +99,22 @@ pub fn said(
     }
     // One that is gone is told of as it was when the edit was made.
     let hidden: Hidden<'_> = &|tree, id| r.unshown.contains(&id) || hidden(tree, id);
+    if !r.beside.is_empty() {
+        out.left.push(name(BESIDE));
+        let shown = r.beside.iter().filter(|(thing, _)| !hidden(tree, **thing));
+        let shown: Vec<(&Id, &Aside)> = shown.collect();
+        let more = r.beside.len() - shown.len().min(1);
+        out.adds(&beside(tree, hidden, shown.first().copied(), more));
+        let facts = shown.into_iter().take(STAYED_MOST);
+        let facts = facts.map(|(thing, a)| Stayed {
+            thing: *thing,
+            fact: name("place"),
+            field: None,
+            why: name("beside"),
+            other: Some(a.by).filter(|by| !hidden(tree, *by)),
+        });
+        out.stays = facts.collect();
+    }
     if !r.stopped.is_empty() {
         out.left.push(name(AT_REST));
         let shown = r.stopped.iter().filter(|thing| !hidden(tree, **thing));
@@ -109,7 +128,7 @@ pub fn said(
         out.adds(&format!(
             "{first} was in motion and is back at rest, where it was{more}"
         ));
-        let facts = shown.into_iter().take(STAYED_MOST);
+        let facts = shown.into_iter().take(STAYED_MOST - out.stays.len());
         let facts = facts.map(|thing| Stayed {
             thing: *thing,
             fact: name("place"),
@@ -117,7 +136,7 @@ pub fn said(
             why: name("stopped"),
             other: None,
         });
-        out.stays = facts.collect();
+        out.stays.extend(facts);
     }
     if r.stays.is_empty() {
         return (!out.left.is_empty()).then_some(out);
@@ -191,6 +210,43 @@ pub fn said(
     Some(out)
 }
 
+/// Which `thing` stands beside its place, how far, where in what it is in and for what, and how many `more` do; none that
+/// may be named: how many.
+fn beside(tree: &Tree, hidden: Hidden<'_>, thing: Option<(&Id, &Aside)>, more: usize) -> String {
+    let Some((thing, a)) = thing else {
+        return match more {
+            1 => "one that is not for everyone stands beside its place".to_owned(),
+            n => format!("{n} that are not for everyone stand beside their places"),
+        };
+    };
+    let by = match hidden(tree, a.by) {
+        true => "something".to_owned(),
+        false => the(tree, a.by, None),
+    };
+    let more = match more {
+        0 => String::new(),
+        n => format!(" (and {n} more beside theirs)"),
+    };
+    let [x, up, z] = [a.at.x, a.at.y - a.from.y, a.at.z].map(|v| v as f64 / 1e6);
+    let height = match up {
+        up if up.abs() < 0.01 => String::new(),
+        up if up < 0.0 => format!(" and {:.2} m lower", -up),
+        up => format!(" and {up:.2} m higher"),
+    };
+    // What its place is counted from, as an edit that puts it somewhere names it.
+    let on = tree.handle(*thing).and_then(|h| tree.node(h)?.parent());
+    let on = match on {
+        Some(on) if !hidden(tree, on) => the(tree, on, None),
+        _ => "what it is in".to_owned(),
+    };
+    format!(
+        "{} is {:.1} m beside its place{height}, at ({x:.2}, {z:.2}) in the frame of {on}: {by} stands there by \
+         now{more}",
+        the(tree, *thing, None),
+        metres(a.from, a.at)
+    )
+}
+
 /// Whether `s` is a thing that is back, but by itself.
 fn back_alone(s: &Stays) -> bool {
     s.fact == Fact::There && matches!(s.why, Why::GoneOn(_))
@@ -250,6 +306,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
         Why::With(what) => ("with", Some(what).filter(|what| !hidden(tree, *what))),
         Why::GoneOn(first) => ("gone-on", Some(first).filter(|id| !hidden(tree, *id))),
         Why::Behind(first) => ("behind", Some(first).filter(|id| !hidden(tree, *id))),
+        Why::Taken(by) => ("taken", by.filter(|by| !hidden(tree, *by))),
         Why::Never => ("no-undo", None),
     };
     Stayed {
@@ -262,7 +319,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
 }
 
 /// `thing` as a person reads it: its kind and its short id.
-fn the(tree: &Tree, thing: Id, kind: Option<&Name>) -> String {
+pub(super) fn the(tree: &Tree, thing: Id, kind: Option<&Name>) -> String {
     let node = tree.handle(thing).and_then(|h| tree.node(h));
     if node.as_ref().is_some_and(|n| n.parent().is_none()) {
         return "the world".to_owned();
@@ -303,6 +360,19 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
         Why::With(other) => format!("it goes with {}", the(tree, other, None)),
         Why::Behind(other) if hidden(tree, other) => "it goes behind another again".to_owned(),
         Why::Behind(other) => format!("it goes behind {} again", the(tree, other, None)),
+        Why::Taken(by) => {
+            let by = match by {
+                Some(by) if !hidden(tree, by) => {
+                    format!("{} stands there by now", the(tree, by, None))
+                }
+                Some(_) => "something stands there by now".to_owned(),
+                None => "too much stands there by now".to_owned(),
+            };
+            match s.fact {
+                Fact::There => format!("not back: {by}"),
+                _ => by,
+            }
+        }
         Why::GoneOn(_) => return gone_on(tree, hidden, s),
     };
     format!("{what} ({why})")
@@ -334,6 +404,7 @@ fn field_words(tree: &Tree, entries: &Json, s: &Stays, field: u64) -> String {
         replica::tint::F_TINT => "colour".to_owned(),
         F_OWNER | F_ACCESS => "owner and who may use it".to_owned(),
         F_CLAIMS | F_DISTRICTS => "claims".to_owned(),
+        f if sim::ground::shapes(f) => "shape".to_owned(),
         sky::F_WEATHER_UNTIL => "weather".to_owned(),
         f if (sky::F_WEATHER..=sky::F_WEATHER_NEXT).contains(&f) => "weather".to_owned(),
         f => format!("field {f}"),

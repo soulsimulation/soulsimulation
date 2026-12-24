@@ -1407,6 +1407,11 @@ const SHAPE: [u64; 12] = [
     scene::F_TILES,
 ];
 
+/// Whether a scene is read from the field `field` of a node ([`SHAPE`]).
+pub fn shapes(field: u64) -> bool {
+    SHAPE.contains(&field)
+}
+
 /// The nodes whose ground a change at node `id` of `tree` changes (see the module's notes), added to `out`.
 fn grounds_of(tree: &Tree, id: Id, out: &mut BTreeSet<Id>) {
     let kind = |h| tree.node(h).map(|n| plain(n.kind().as_str()).to_owned());
