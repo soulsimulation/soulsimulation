@@ -25,7 +25,7 @@
 //!   of that record. The zone's root (the calendar's offsets, about 5 KB on Eden) is the one every follow re-sent.
 //!   The rule reads the field alone, never the node's children: whether a field is apart never tells a reader of
 //!   one audience, or one outside a closed container, that a child it may not see is there.
-//! - **A field of tiles is cut into blocks** (`blocks`, while [`CUT`] or [`Tree::cut_fields`] says so): the open
+//! - **A field of tiles is cut into blocks** (`blocks`), in a world whose header says so ([`Tree::cut_fields`]): the open
 //!   ground's terrain, a big field, is many records of a bounded size under an index, which key 0 names in the place of
 //!   the one record. An edited tile changes its block and the indexes over it.
 //! - **Public and private are hashed apart** (T3 rule 11): no hash covers a node, a link or a timer of another
@@ -97,11 +97,6 @@ pub const FIELD_APART: usize = 1024;
 /// is read back so ([`Tree::unseal`]). On since #7165: every client a world accepts (the pin's `minVersion`) reads a
 /// node's fields through key 0. [`Tree::hold_fields_apart`] sets it for one tree (tests, measurements).
 pub const FIELDS_APART: bool = true;
-
-/// Whether a new tree cuts a field of tiles into blocks (`blocks`). A checkpoint that holds one whole, as every build
-/// wrote it before, is read back so ([`Tree::unseal`]) and stays so: its world's state hashes are the ones it logged.
-/// [`Tree::cut_fields`] sets it for one tree (tests, measurements).
-pub const CUT: bool = true;
 
 /// The key a chunk record is kept under beside its node's (`(id, CHUNK_KEY + level << 32 + index)`, [`Sealed`]'s
 /// `ids`): above every field number.
@@ -609,39 +604,37 @@ impl Tree {
         self.kept = None;
     }
 
-    /// Cuts a field of tiles into blocks or not ([`CUT`] at the start): every node is hashed again at the next seal and
-    /// state hash.
+    /// Cuts a field of tiles into blocks or not. Every part applied sets it as its world's header says
+    /// ([`Header::tiles_in_blocks`]), so every copy of a world has the form the world was made in, whatever the copy
+    /// began from. A tree read back from a checkpoint that holds such a field knows it already, and one that holds none
+    /// has the same hashes in either form, so a world changes nothing here. Where a field does change its form, every
+    /// node is hashed again.
     pub fn cut_fields(&mut self, on: bool) {
         if self.cut == on {
             return;
         }
         self.cut = on;
+        self.cuts.clear();
+        let mut fields = self.nodes.iter().flat_map(|rec| rec.fields.iter());
+        if !fields.any(|(n, v)| blocks::in_blocks(*n, v)) {
+            return;
+        }
         for rec in &mut self.nodes {
             (rec.hash, rec.state) = (None, None);
         }
         self.heads.clear();
         self.bigs.clear();
-        self.cuts.clear();
         self.kept = None;
     }
 
-    /// Whether this tree keeps the field `n`, being `v`, in blocks: its world was made since there are any
-    /// ([`Tree::cut_fields`]), and the field is one of tiles.
-    pub fn keeps_in_blocks(&self, n: u64, v: &Value) -> bool {
-        self.cut && blocks::in_blocks(n, v)
+    /// Whether a field of tiles is cut into blocks here ([`Tree::cut_fields`]).
+    pub fn cuts_fields(&self) -> bool {
+        self.cut
     }
 
-    /// The form this tree's world is in, for a build from before blocks that is to go on from it: `Some(true)` when a
-    /// field stands in blocks, which that build cannot read, `Some(false)` when the world keeps its fields of tiles as one
-    /// record each, as that build does, and none when it holds no such field yet.
-    pub fn in_blocks_now(&self) -> Option<bool> {
-        if !self.cut {
-            return Some(false);
-        }
-        let mut fields = self.nodes.iter().flat_map(|n| n.fields.iter());
-        fields
-            .any(|(n, v)| blocks::in_blocks(*n, v))
-            .then_some(true)
+    /// Whether this tree keeps the field `n`, being `v`, in blocks: it cuts them, and the field is one of tiles.
+    pub fn keeps_in_blocks(&self, n: u64, v: &Value) -> bool {
+        self.cut && blocks::in_blocks(n, v)
     }
 
     /// The rows, and the length when it changes, that make `to` of the field `n`, now `now`
@@ -994,8 +987,8 @@ impl Tree {
         // field held apart below [`BIG_FIELD`] is read back with its fields apart (#6687), for the same reason.
         let mut chunked = false;
         let mut apart = false;
-        // One that holds a field of tiles whole, from before they were cut into blocks, is read back so.
-        let mut whole = false;
+        // One that holds a field in blocks is read back so, as its world's header says too ([`Tree::cut_fields`]).
+        let mut cut = false;
         for (a, h) in audiences {
             let mut m = map(read(*a, h)?.0)?;
             if read_audience(&take(&mut m, 1)?)? != *a {
@@ -1014,7 +1007,8 @@ impl Tree {
                     continue;
                 }
                 let mut fetch = |h: &[u8]| read(*a, h).map(|(v, _, bytes)| (v, bytes));
-                let (v, cuts) = with_bigs(v, (&mut apart, &mut whole), &mut fetch)?;
+                let (v, cuts) = with_bigs(v, &mut apart, &mut fetch)?;
+                cut |= !cuts.is_empty();
                 let mut n = node_in(v, &mut links)?;
                 n.cuts = cuts;
                 if n.audience != *a {
@@ -1073,7 +1067,7 @@ impl Tree {
         let mut t = Tree::start(root.id, root.kind.clone());
         t.chunked |= chunked;
         t.apart |= apart;
-        t.cut &= !whole;
+        t.cut = cut;
         let mut hashes = Vec::new();
         t.place_all(nodes, Life::Live, &mut hashes)?;
         // #8942: flights parents first. A flight's root names the node it left, which may itself be in a flight (a cup
@@ -1499,11 +1493,11 @@ fn link_in(v: Value) -> R<(Id, LinkIn)> {
 /// A node's record; the links it owns go into `links`.
 /// A node's record with its big fields (key 0, [`BIG_FIELD`]) read from their own records into field 6; each must be
 /// its node's (`checkpoint-record`).
-/// `apart` is set when one of them is smaller than [`BIG_FIELD`]: held apart by [`FIELD_APART`] (#6687); `whole` when
-/// one is a field of tiles in one record, not in blocks. Gives the fields read from blocks too, as a tree keeps them.
+/// `apart` is set when one of them is smaller than [`BIG_FIELD`]: held apart by [`FIELD_APART`] (#6687). Gives the
+/// fields read from blocks too, as a tree keeps them.
 fn with_bigs(
     v: Value,
-    (apart, whole): (&mut bool, &mut bool),
+    apart: &mut bool,
     read: &mut blocks::Fetch<'_>,
 ) -> R<(Value, BTreeMap<u64, Kept>)> {
     let mut m = map(v)?;
@@ -1557,7 +1551,6 @@ fn with_bigs(
         closed(&held, "a big field's record, among its fields,")?;
         closed(&r, "a big field's record")?;
         *apart |= encoded_len(&v) < BIG_FIELD;
-        *whole |= blocks::squares(n, &v).is_some();
         fields.insert(n, v);
     }
     m.insert(6, Value::Map(fields));

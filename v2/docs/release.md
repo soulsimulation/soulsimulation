@@ -328,6 +328,11 @@ build that reads its stream ([world-restarting.md](runbook/world-restarting.md))
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
 
+**A run that ends with status 3 is not a failed rollback of every world.** Each world goes back on its own: the ones
+named after `rollback refused:` or `refused:` stay on the new build and keep running, and the others have gone back. A
+world made by a build of checkpoint format 2 (`worldd schemas`) is refused so for any build from before that format
+(`rollback.kept-unread`): its owner sees no change, the world goes on under the new build. A world from before goes back.
+
 The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
 library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
 rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).

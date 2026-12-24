@@ -36,6 +36,8 @@ pub const SIDE: i64 = 4;
 pub const UP: i64 = 8;
 /// The most records an index names.
 pub const INDEX_MOST: usize = 64;
+/// No index is of a level above this: six steps up, all the blocks there is room for ([`PLACES`]) lie in 16 squares.
+const LEVEL_MOST: u64 = 6;
 /// A field is cut only when its rows take this many bytes each or more, over the whole field: small rows would make
 /// more records than they save bytes.
 pub const ROW_LEAST: usize = 1024;
@@ -486,6 +488,14 @@ pub fn is_index(record: &BTreeMap<u64, Value>) -> bool {
     record.contains_key(&FIELD) && record.contains_key(&LIST) && !record.contains_key(&6)
 }
 
+/// The field that `record`, a block or an index, holds rows of or names them for; none for any other record.
+pub fn field_of(record: &BTreeMap<u64, Value>) -> Option<u64> {
+    match record.get(&FIELD) {
+        Some(Value::Uint(n)) => Some(*n),
+        _ => None,
+    }
+}
+
 /// The bytes of the rows in an index's own blocks as the field holds them: over a field's indexes, what the field is
 /// whole. 0 for an index of indexes, and for any other record.
 pub fn whole(record: &BTreeMap<u64, Value>) -> u64 {
@@ -568,11 +578,20 @@ impl Reading {
         }
     }
 
-    /// The index `m` and everything under it; gives its level, and the bytes of the rows under it.
-    fn index(&mut self, mut m: BTreeMap<u64, Value>, fetch: &mut Fetch<'_>) -> R<(u64, u64)> {
+    /// The index `m` and everything under it, which must be of level `want` (the top's: any there is), asked before
+    /// anything under it is read; gives the bytes of the rows under it.
+    fn index(
+        &mut self,
+        mut m: BTreeMap<u64, Value>,
+        want: Option<u64>,
+        fetch: &mut Fetch<'_>,
+    ) -> R<u64> {
         let Some(Value::Uint(level)) = m.remove(&LEVEL) else {
             return bad("an index without its level");
         };
+        if level > LEVEL_MOST || want.is_some_and(|w| w != level) {
+            return bad("an index of another level");
+        }
         let (hashes, named) = (list(&mut m, LIST)?, list(&mut m, NAMED)?);
         Self::end(&m)?;
         if hashes.len() != named.len() || hashes.is_empty() {
@@ -606,10 +625,7 @@ impl Reading {
                 self.kept.blocks.insert((x, z), (places, record));
                 under
             } else {
-                let (below, under) = self.index(m, fetch)?;
-                if below != level - 1 {
-                    return bad("an index of another level");
-                }
+                let under = self.index(m, Some(level - 1), fetch)?;
                 self.kept.indexes.insert((level, (x, z)), record);
                 under
             };
@@ -617,7 +633,7 @@ impl Reading {
                 return bad("an index's rows have another size");
             }
         }
-        Ok((level, all))
+        Ok(all)
     }
 
     /// Takes a block's rows; gives where they stand, and their bytes as the field holds them.
@@ -655,7 +671,7 @@ pub fn read(of: Of, top: (Value, Vec<u8>), hash: &[u8], fetch: &mut Fetch<'_>) -
         kept: Kept::default(),
     };
     let m = r.own(top.0)?;
-    let (_, whole) = r.index(m, fetch)?;
+    let whole = r.index(m, None, fetch)?;
     // In order of place: the last is the number of rows less one only when none is missing.
     if r.rows.last_key_value().map(|(p, _)| *p + 1) != Some(r.rows.len() as u64) {
         return bad("a field's blocks leave out a row");
@@ -741,4 +757,54 @@ pub fn records(of: Of, v: &Value) -> R<Option<Vec<Keyed>>> {
             .map(|((_, k), (h, b))| (k, h, b))
             .collect(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids::Scope;
+
+    /// An index that names one of its own level, or is of a level no field reaches, is refused before what that one
+    /// names is read, however deep it would lead.
+    #[test]
+    fn an_index_of_another_level_is_refused_before_what_it_names() {
+        let of = Of {
+            id: Id::new(Scope([1; 16]), 1).unwrap(),
+            audience: Audience::Everyone,
+            field: 25,
+        };
+        // 40 by 40 places are 100 blocks: an index over indexes.
+        let rows = (0..40 * 40).map(|k| {
+            let bytes = Value::Bytes(vec![1; 1100]);
+            Value::Array(vec![int(k % 40), int(k / 40), bytes])
+        });
+        let v = Value::Array(rows.collect());
+        let records = records(of, &v).unwrap().unwrap();
+        let (_, top, _) = records.iter().find(|(k, ..)| *k == 25).unwrap();
+        let top = top.to_bytes();
+        let all: BTreeMap<Vec<u8>, Vec<u8>> =
+            records.into_iter().map(|(_, h, b)| (h.to_bytes(), b)).collect();
+        let value = |b: &[u8]| decode(b).unwrap().value;
+        let read_as = |level: Option<u64>| {
+            let Value::Map(mut m) = value(&all[&top]) else {
+                panic!("a record is a map")
+            };
+            assert_eq!(m[&LEVEL], Value::Uint(1));
+            if let Some(level) = level {
+                m.insert(LEVEL, Value::Uint(level));
+            }
+            let mut records = 0;
+            let r = read(of, (Value::Map(m), all[&top].clone()), &top, &mut |h| {
+                records += 1;
+                Ok((value(&all[h]), all[h].clone()))
+            });
+            (r.map(|(v, _)| v).map_err(|e| e.name), records)
+        };
+        assert_eq!(read_as(None), (Ok(v), 104), "4 indexes and 100 blocks");
+        for (level, most) in [(0, 1), (2, 1), (LEVEL_MOST + 1, 0), (u64::MAX, 0)] {
+            let (r, records) = read_as(Some(level));
+            assert_eq!(r, Err("checkpoint-record"), "level {level}");
+            assert!(records <= most, "level {level}: {records} records read");
+        }
+    }
 }

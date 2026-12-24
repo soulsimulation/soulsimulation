@@ -1051,6 +1051,10 @@ pub struct Header {
     hash: Hash,
 }
 
+/// The key of a header that says how many records its world's log began with ([`Header::begins_with`]). A build from
+/// before it keeps the key and reads nothing from it, as any key it does not know.
+const BEGINS_WITH: u64 = 8;
+
 impl Header {
     /// The header these stored bytes hold. The bytes are kept: the header's hash is over them.
     pub fn read(bytes: &[u8]) -> R<Header> {
@@ -1107,6 +1111,31 @@ impl Header {
 
     pub fn stored(&self) -> &[u8] {
         &self.stored
+    }
+
+    /// How many records the world's log began with ([`Header::beginning`]); none for a world made before a header said.
+    pub fn begins_with(&self) -> Option<u64> {
+        match self.rest.get(&BEGINS_WITH) {
+            Some(Value::Uint(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// Whether the world keeps a field of tiles in blocks ([`crate::tree::Tree::cut_fields`]): it was made since there
+    /// are any. Every copy of a world, whatever it starts from (a checkpoint, the log, a stream), asks this and nothing
+    /// else. A header without the word is one from before, and its world stays in the form it was made in: a build from
+    /// then goes on with it.
+    pub fn tiles_in_blocks(&self) -> bool {
+        self.begins_with().is_some()
+    }
+
+    /// This header for a world made now, whose log begins with `records` records.
+    pub fn beginning(&self, records: u64) -> R<Header> {
+        let mut with = self.clone();
+        with.rest.insert(BEGINS_WITH, Value::Uint(records));
+        let bytes =
+            encode(&with.to_value()).or_else(|e| refuse("encoding", e.to_string()))?;
+        Header::read(&bytes)
     }
 
     /// The `souls/header/1` hash of the stored bytes, which every part of the bundle names.

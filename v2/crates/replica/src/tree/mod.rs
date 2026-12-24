@@ -29,9 +29,9 @@ mod check;
 mod orphan_tests;
 mod seal;
 
-pub use blocks::{in_blocks, is_index};
+pub use blocks::{field_of, in_blocks, is_index};
 pub use check::{F_BORROWS, Rules, Sizes, lent_by, lent_takes};
-pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, CUT, FIELD_APART, FIELDS_APART, Sealed};
+pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{
     Body, Change, Effect, Flight, Header, LinkState, NodeState, Part, Refusal, State, TimerRec,
@@ -340,7 +340,7 @@ pub struct Tree {
     cuts: HashMap<u32, BTreeMap<u64, blocks::Kept>>,
     /// The places of blocks that hold none any more, for the next seal ([`Sealed`]'s `gone`).
     gone: Vec<(Id, u64)>,
-    /// Whether a field of tiles is cut into blocks (`blocks`): [`CUT`] at the start.
+    /// Whether a field of tiles is cut into blocks (`blocks`): as the world's header says ([`Tree::cut_fields`]).
     cut: bool,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
@@ -405,7 +405,7 @@ impl Tree {
             bigs: HashMap::new(),
             cuts: HashMap::new(),
             gone: Vec::new(),
-            cut: CUT,
+            cut: false,
             chunked: CHUNKED,
             apart: FIELDS_APART,
             held_fields: [0; 4],
@@ -1192,6 +1192,7 @@ impl Tree {
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
+        self.cut_fields(header.tiles_in_blocks());
         self.changes += 1;
         let mut result = Ok(());
         for (k, e) in effects.iter().enumerate() {

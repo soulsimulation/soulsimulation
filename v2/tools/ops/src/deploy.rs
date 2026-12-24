@@ -59,8 +59,8 @@ use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
 use supervisor::deploy::{
-    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, as_kept, log_path, rollback_check, schemas,
-    state_path,
+    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, as_kept, log_path, rollback_check,
+    schemas, state_path,
 };
 use supervisor::folder::Folder;
 use supervisor::{World, build_path};

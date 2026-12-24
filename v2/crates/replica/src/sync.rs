@@ -212,21 +212,16 @@ impl Records {
     }
 
     /// Drops a replaced record, unless it was replaced again since (the later entry lets it go) or is its node's
-    /// record again: for a chunk, any of its node's chunks (#6689: a chunk moved one place over is still listed).
+    /// record again, under any of its places: a chunk moved one place over is still listed (#6689), and a field's index
+    /// is the same record at its top and under it (`tree::blocks`), when a field that lay in one square grows past it.
     fn let_go(&mut self, r: Replaced) {
         if self.replaced_at.get(&r.hash) != Some(&r.seal) {
             return;
         }
         self.replaced_at.remove(&r.hash);
-        let (id, k) = r.node;
-        let current = if k >= CHUNK_KEY {
-            self.current
-                .range((id, CHUNK_KEY)..=(id, u64::MAX))
-                .any(|(_, h)| *h == r.hash)
-        } else {
-            self.current.get(&r.node) == Some(&r.hash)
-        };
-        if !current {
+        let (id, _) = r.node;
+        let mut places = self.current.range((id, 0)..=(id, u64::MAX));
+        if !places.any(|(_, h)| *h == r.hash) {
             self.by_hash.remove(&r.hash);
         }
     }
