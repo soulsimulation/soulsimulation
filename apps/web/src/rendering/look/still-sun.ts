@@ -14,6 +14,7 @@ import type { StillShadow } from '../SunShadowCache.ts';
 import { dress, passOver, StillSides, type Box, type Sides } from './still-sides.ts';
 import { holdsAll, standOf, StillThings, type Stand } from './still-things.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
+import { tellSunRim } from './sun-shade.ts';
 
 /** The map's size in texels, and texels left free at its sides for the filter. */
 const WIDE = 3840, HIGH = 2880, FREE = 8;
@@ -246,7 +247,7 @@ export function stillSun(): LookFrame {
     id: 'still-sun', order: -95, // after the sun's own strength, before whoever reads its maps
     start() { const unask = lookProbe('__stillSun', () => still?.stats); return () => { unask(); stop(); sunAtUniforms.tSunStill.value = null; }; },
     frame({ renderer, light, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
-      tellSunAt(light);
+      tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < WIDE) { if (still) stop(); return; }
       (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot);
     },
