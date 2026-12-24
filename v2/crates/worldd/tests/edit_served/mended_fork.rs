@@ -73,34 +73,45 @@ fn state_after(dir: &Path, checkpoints: &Path, end: usize) -> String {
 }
 
 /// The public state at world time `at`, read from the world's kept history in the store alone, as a page that looks back
-/// reads it; none where the history has no such moment (yet).
-fn looked_back(bucket: &Path, dir: &Path, at: i64) -> Option<replica::effects::State> {
+/// reads it; else why the history has no such moment.
+fn looked_back(bucket: &Path, dir: &Path, at: i64) -> Result<replica::effects::State, String> {
     let store = directoryd::directory::folder::Folder::new(bucket.to_owned());
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     let keys = store.list("h/").unwrap();
-    let key = keys.iter().find(|k| k.contains("/bundles/"))?;
+    let key = keys.iter().find(|k| k.contains("/bundles/"));
+    let key = key.ok_or_else(|| format!("no history kept: {keys:?}"))?;
     let prefix = &key[..key.find("bundles/").unwrap()];
-    let seeked = archive::seek(&store, prefix, &header, at).ok()?;
-    Some(seeked.state)
+    let seeked = archive::seek(&store, prefix, &header, at);
+    Ok(seeked.map_err(|e| format!("{}: {}", e.name, e.detail))?.state)
 }
 
-/// The first of the log's moments at which the kept history shows `thing`, and the moments before it, once it does.
+/// The first of the log's moments at which the kept history shows `thing`, and the moments before it that it has.
 fn first_shown(bucket: &Path, dir: &Path, thing: Id) -> (Vec<i64>, i64) {
-    let end = Instant::now() + Duration::from_secs(60);
-    loop {
-        let all = times(dir);
-        let has =
-            |t: &i64| looked_back(bucket, dir, *t).is_some_and(|s| s.nodes.contains_key(&thing));
-        if let Some(n) = all.iter().position(has) {
-            let mut before = all[..n].to_vec();
-            before.dedup();
-            before.retain(|t| *t < all[n] && looked_back(bucket, dir, *t).is_some());
-            return (before, all[n]);
+    let mut before = Vec::new();
+    for at in times(dir) {
+        match looked_back(bucket, dir, at) {
+            Ok(s) if s.nodes.contains_key(&thing) => {
+                before.retain(|t| *t < at);
+                before.dedup();
+                return (before, at);
+            }
+            Ok(s) => {
+                println!("at {at} µs: {} things, not yet it", s.nodes.len());
+                before.push(at);
+            }
+            Err(why) => println!("at {at} µs: {why}"),
         }
-        assert!(Instant::now() < end, "the history never shows {thing:?}");
-        std::thread::sleep(Duration::from_millis(500));
     }
+    panic!("the history never shows {thing:?}");
+}
+
+/// The world told to stop, as its unit tells it: its history is written up to there.
+fn stops(mut s: Served) {
+    let pid = s.child.id().to_string();
+    let told = Command::new("kill").args(["-TERM", &pid]).status();
+    assert!(told.unwrap().success());
+    s.child.wait().unwrap();
 }
 
 /// The world times of the log's changes, in order.
@@ -230,8 +241,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(cup.kind, 1, "{cup:?}");
     let cup = cup.names[&1];
     checkpoint_holds(&dir, &[rack_id, cup]);
+    archives(&dir);
+    drop(world);
+    stops(s);
     let (moments, cup_came) = first_shown(&bucket, &dir, cup);
-    drop((world, s));
     let past = log_records(&w);
     let kept = d.join("before");
     let cp = |from: &Path, to: &Path| {
@@ -302,8 +315,9 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(got.kind, 1, "{got:?}");
     let crate_id = got.names[&1];
     checkpoint_holds(&dir, &[rack_id, cup, crate_id]);
+    drop(world);
+    stops(s);
     let (_, crate_came) = first_shown(&bucket, &dir, crate_id);
-    drop((world, s));
     for f in ["boot", "header"] {
         let now = std::fs::read(dir.join(f)).unwrap();
         assert_eq!(now, std::fs::read(kept.join(f)).unwrap(), "{f}");
