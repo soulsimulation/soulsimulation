@@ -623,8 +623,9 @@ const SHEET_WEST: Stands<5> = [
     (2, (-572, -1_350)),
     (2, (-572, -1_700)),
 ];
-/// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle: 30 mm farther out those
-/// at the deck's edge do not reach its end. Slid across to its line: so each of them is before its own hold.
+/// The inner of a sheet's two carriers as near the row as one stands, 1,200 mm from its middle (938 mm + 1,200 mm).
+/// From 2,165 mm out those at the deck's edge do not reach its end: 26 mm in all, so this place is found by hand. Slid
+/// across to its line, so that each of them is before its own hold.
 const SHEET_FROM: (i64, i64) = (-2_145, -2_005);
 
 #[test]
@@ -775,20 +776,4 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
     let lies = ends(1_200, (-4_500, -2_060));
     k.hand_up(2, "sheet_1_1_upper", lies, SHEET_FROM, &SHEET_WEST);
     k.nobody_jumped();
-}
-
-#[test]
-fn i9142_trial_a_sheet_alone() {
-    let lies = (-4_500, -2_060);
-    let mut k = Deck::serve("9142-up-sheet", &[("mars:plywood_sheet", lies.0, lies.1)]);
-    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
-    k.fill(&["joist_1_1_upper", "joist_1_2_upper", "joist_1_3_upper"]);
-    k.walk(&WAIT, "outside the end frame");
-    k.hand_up(
-        0,
-        "sheet_1_1_upper",
-        ends(1_200, lies),
-        SHEET_FROM,
-        &SHEET_WEST,
-    );
 }
