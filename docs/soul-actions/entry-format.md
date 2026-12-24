@@ -1106,7 +1106,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   a private thing the Soul may not see is `thing-missing`, never `object.private`; a join, a start and an accept of an
   activity or offer in such a container, a crew's put, raise, lower and unseat naming such a part or place, a prepared
   lift or take whose load was shut away before it was written, and a set-down whose check refused it, get that answer
-  too. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
+  too. A crew's step at a private thing gets the same answer as one Soul's: a lift, a take, a put, a raise and a goal
+  that name a thing, a site or a part private to somebody who is not in the crew are refused `object.private` as they
+  are taken in, before anything moves, with what is private and a next step. An owner who is in the crew at that moment
+  has said yes to it, for this crew alone: each crew at a private site needs its owner in it. What a crew itself holds
+  its members may always set down, lower, turn or unseat where they stand, whoever's the place is; a part whose owner
+  has left the crew they set down, and put in nowhere. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that

@@ -122,8 +122,8 @@ Its agents' paths are answered as the front door answers a moved world's (26 Nov
 `/w/<world>/v1/bootstrap` (and `views/world.json`) from its route, as the v2 origin builds it, and its gateway's
 `/w/<world>/v2/(ws|creator-token|creator-upload|creator-edit|creator-helper|entries|kinds|uploads/<hash>)` passed to
 the gatewayd its route names, at `/v2/<path>`.
-`/__sim/worlds.json` lists it under its directory label (`GET /v1/worlds`, asked at most every 10 s; its name until the
-directory answers), not when the directory marks it unlisted. `/__sim/op/cutover` names these worlds in `routeOnly`; read
+`/__sim/worlds.json` lists it under its directory label (`GET /v1/worlds`, asked at most every 10 s), not when the
+directory marks it unlisted, and not until the directory has answered once. `/__sim/op/cutover` names these worlds in `routeOnly`; read
 it before a release, since a routed test world would be listed.
 
 The Souls on a new-engine world's card (26 Nov): `/__sim/worlds.json` gives every world the new engine runs, moved or
