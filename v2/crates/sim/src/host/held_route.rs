@@ -962,4 +962,44 @@ mod tests {
             assert_ne!(now, alone, "the plank changes nothing");
         }
     }
+
+    /// Trial only: how long both searches take where the ground costs nothing to ask.
+    #[test]
+    #[ignore]
+    #[allow(clippy::disallowed_methods)]
+    fn trial_times() {
+        let mut x = Drawn(5);
+        for loads in [1, 2, 5, 10, 20, 50, 100, 200] {
+            for kind in 0..4 {
+                let rounds = if loads > 50 { 3 } else { 20 };
+                let (mut t, mut most, mut done, mut asked) = ([0.0, 0.0], [0.0f64, 0.0], 0, [0, 0]);
+                while done < rounds {
+                    let (from, aim, obstacles) = yard(&mut x, loads);
+                    let clear = |a, b| obstacles.iter().all(|o| o.clear(a, b));
+                    if from == aim || length(from, aim) > 12_000_000 || clear(from, aim) || !clear(aim, aim) {
+                        continue;
+                    }
+                    done += 1;
+                    let seed = x.next(u64::MAX);
+                    let patch = |p: Point| length(p, from) < 2_500_000;
+                    let ground = |a: Point, b: Point| match kind {
+                        0 => true,
+                        1 => false,
+                        2 => patch(a) && patch(b),
+                        _ => !some(seed, a, b, 4),
+                    };
+                    let n = [std::cell::Cell::new(0), std::cell::Cell::new(0)];
+                    let ask = |k: usize, a: Point, b: Point| { n[k].set(n[k].get() + 1); ground(a, b) };
+                    let t0 = std::time::Instant::now();
+                    let was = nearest_first(&places(from, aim, &obstacles), clear, |a, b| ask(1, a, b));
+                    let t1 = std::time::Instant::now();
+                    let now = way(from, aim, &obstacles, |a, b| ask(0, a, b));
+                    let d = [t1.elapsed().as_secs_f64() * 1e3, (t1 - t0).as_secs_f64() * 1e3];
+                    assert_eq!(was, now);
+                    for k in 0..2 { t[k] += d[k] / rounds as f64; most[k] = most[k].max(d[k]); asked[k] += n[k].get(); }
+                }
+                println!("time {loads} loads, ground {kind}: now {:.3} (most {:.3}) ms, before {:.3} (most {:.3}) ms; legs asked a way {:.1}, before {:.1}", t[0], most[0], t[1], most[1], asked[0] as f64 / rounds as f64, asked[1] as f64 / rounds as f64);
+            }
+        }
+    }
 }
