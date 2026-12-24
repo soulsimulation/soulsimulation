@@ -31,6 +31,8 @@ export class LookNext {
   private refs: WeakRef<THREE.Material>[] = [];
   private pruneAt = 1024;
   private running = new Map<string, Running>();
+  /** The undo of what was done before the first link, by feature. */
+  private readonly early = new Map<string, () => void>();
   private recordChanged = false;
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
@@ -59,10 +61,16 @@ export class LookNext {
     return record;
   }
 
-  /** Every material under `root`, now: before its programs are linked, so they are linked once, patched. */
+  /** Every material under `root`, now: before its programs are linked, so they are linked once, patched. In the whole scene the
+   *  features go first: what they put there is among them. */
   scan(root: THREE.Object3D) {
     if (!this.on) return;
+    if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.visit(one, o); else if (m) this.visit(m, o); });
+  }
+  private beforeLink() {
+    const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
+    for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
   /** After a draw: the renderer's own list of what it just drew names every material in use, whether it was loaded,
    *  cloned, instanced or merged into a batch. New ones are patched for the next frame. */
@@ -95,7 +103,7 @@ export class LookNext {
     this.refs = []; this.passes.dispose();
   }
 
-  private stopFeatures() { for (const r of [...this.running.values()].reverse()) undoAll([r.undo]); this.running.clear(); }
+  private stopFeatures() { for (const r of [...this.running.values()].reverse()) undoAll([r.undo]); this.running.clear(); undoAll([...this.early.values()].reverse()); this.early.clear(); }
   private reevaluate() {
     this.registry = lookRegistryVersion(); this.patches = lookPatches(); this.features = lookFrames(); this.generation++;
     this.choosePasses();

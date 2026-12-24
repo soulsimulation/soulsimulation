@@ -241,18 +241,28 @@ void test('a worker works the far land out as the page would; where none starts 
   const real = globalThis.Worker; class Told { onmessage: ((ev: unknown) => void) | null = null; onerror: (() => void) | null = null; terminate() { ended++; } postMessage(m: { id: number; ask: FarAsk }) { asked++; queue.push(() => this.reply(m)); } reply(m: { id: number; ask: FarAsk }) { this.onmessage?.({ data: { id: m.id, out: whole(farShape(m.ask)) } }); } }
   class Broken extends Told { override reply() { this.onerror?.(); } } const queue: (() => void)[] = []; globalThis.Worker = Told as unknown as typeof Worker;
   try {
-    const run = (desk: FarDesk) => { const work = desk.ask(ask); let waits = 0, r = work.next(); while (!r.done) { if (r.value) waits++; queue.shift()?.(); r = work.next(); } return { out: r.value, waits }; };
+    const run = (desk: FarDesk) => { const work = desk.ask(ask).get(); let waits = 0, r = work.next(); while (!r.done) { if (r.value) waits++; queue.shift()?.(); r = work.next(); } return { out: r.value, waits }; };
     farBy.value = ''; const told = run(new FarDesk(() => new Told() as unknown as Worker)); assert.equal(told.waits, 1); assert.equal(farBy.value, 'worker'); assert.deepEqual(told.out, own); assert.equal(asked, 1);
     const broken = run(new FarDesk(() => new Broken() as unknown as Worker)); assert.deepEqual(broken.out, own); assert.equal(farBy.value, 'page', 'the probe says who did it'); assert.equal(ended, 1, 'a worker that fails is ended');
     assert.deepEqual(run(new FarDesk(() => { throw Error('no'); })).out, own); const now = new FarDesk(() => { throw Error('asked for one'); }); now.hurry = true; assert.deepEqual(run(now), { out: own, waits: 0 });
   } finally { globalThis.Worker = real; }
 });
+void test('asked for behind the cover, the far land stands in the first frame: the fine ranges where they are ready, the rough ones where not', () => {
+  const picture = farPicture(), ranges = rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(), real = globalThis.Worker, asked: { id: number; ask: FarAsk }[] = []; let hand!: Quiet;
+  class Quiet { onmessage: ((ev: unknown) => void) | null = null; onerror: (() => void) | null = null; constructor() { hand = this; } terminate() {} postMessage(m: { id: number; ask: FarAsk }) { asked.push(m); } } const answer = (n: number) => { for (const m of asked.splice(0, n)) hand.onmessage?.({ data: { id: m.id, out: whole(farShape(m.ask)) } }); };
+  globalThis.Worker = Quiet as unknown as typeof Worker; try {
+    const s = new Skyline(picture, ranges, new THREE.MeshStandardMaterial(), null, new FarDesk(() => new Quiet() as unknown as Worker)); s.linked(); s.ask(sun); assert.equal(asked.length, 5, 'the plain, two rough ranges, two fine ones: all at once');
+    const wide = () => s.rocks.map((m) => m.userData.rock.uRockSide.value?.image.width ?? 0), frame = () => s.step(sun, performance.now() + 1e4, false), full = asked.slice(3).map((m) => 'side' in m.ask ? m.ask.side.heights.length : 0);
+    answer(4); frame(); frame(); assert.ok(s.ready && !s.done && s.plainReady); assert.deepEqual([wide()[0], wide()[1] < full[1] / 2], [full[0], true]);
+    answer(1); frame(); assert.ok(s.done); assert.deepEqual(wide(), full); s.dispose();
+  } finally { globalThis.Worker = real; }
+});
 void test('the land itself takes the place of the page\'s picture only once all of it is there, and gives it back', () => {
-  const scene = new THREE.Scene(), picture = farPicture(), plain = new THREE.MeshStandardMaterial(), s = new Skyline(picture, rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), plain, null, false), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(); scene.add(s.group);
+  const scene = new THREE.Scene(), picture = farPicture(), plain = new THREE.MeshStandardMaterial(), s = new Skyline(picture, rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), plain, null), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(); scene.add(s.group);
   // without a frame drawn it is never shown: it would come bare
-  for (let i = 0; i < 1e5 && !s.group.children.length; i++) s.step(sun, performance.now() + 0.2); for (let i = 0; i < 9; i++) s.step(sun, 0); assert.ok(!s.ready && !s.plainReady && s.group.children.every((m) => !((m as THREE.Mesh).material as THREE.Material).colorWrite)); const draw = () => { for (const m of s.group.children) (m.onBeforeRender as () => void)(); };
+  assert.equal(s.group.children.length, 3, 'all of it stands there from the start, so that its programs are linked with the scene\'s'); for (let i = 0; i < 9; i++) s.step(sun, 0); assert.ok(!s.ready && !s.plainReady && s.group.children.every((m) => !((m as THREE.Mesh).material as THREE.Material).colorWrite)); const draw = () => { for (const m of s.group.children) (m.onBeforeRender as () => void)(); };
   let plainFirst = 0, bare = 0; for (let i = 0; i < 1e5 && !s.ready; i++) { const were = new Set(s.group.children); if (i % 3) draw(); s.step(sun, performance.now() + 1); if (s.plainReady && !s.ready) plainFirst++; for (const m of s.group.children) if (!were.has(m) && ((m as THREE.Mesh).material as THREE.Material).colorWrite) bare++; } assert.ok(s.ready); assert.equal(s.rocks.length, 2);
-  assert.ok(plainFirst > 0, 'the plain is there before the ranges'); assert.equal(bare, 0, 'nothing new is seen before it wears the look'); for (const m of [plain, ...s.rocks]) assert.ok(m.colorWrite && m.depthWrite);
+  assert.ok(plainFirst > 0, 'the plain is there before the ranges'); assert.equal(bare, 0, 'nothing new is seen before it wears the look'); assert.ok(plain.colorWrite && s.rocks.every((m) => !m.colorWrite), 'the ranges come in over the picture, together'); for (let i = 0; i < 1e5 && !s.done; i++) { draw(); s.step(sun, performance.now() + 5); } assert.ok(s.done);
   for (const m of s.group.children) assert.ok(m.userData.cameraTransparent && !m.frustumCulled);
   assert.ok(!findGround(scene, [''], []).ground.length && !findGround(scene, [], []).standing.length, 'the far land is neither ground to be dressed nor a thing sand gathers at');
   s.dispose(); assert.equal(picture.visible, true); assert.equal(s.group.parent, null);

@@ -125,6 +125,16 @@ void test('a patched material stays in its merged batch through the switch', asy
   } finally { off(); }
 });
 
+void test('what a feature does before the first link is linked with the scene, once dressed, and undone when the look goes off', () => {
+  const made = new THREE.MeshStandardMaterial(), thing = mesh(made), told: string[] = [];
+  const offs = [registerLookPatch({ id: 'test-early', order: 1, applies: (m) => m === made, patch: () => true }), registerLookFrame({ id: 'test-early', start() { told.push('start'); }, beforeLink({ scene }) { if (!thing.parent) scene.add(thing); told.push('before'); return () => { thing.removeFromParent(); told.push('undone'); }; } }),
+    registerLookFrame({ id: 'test-broken', beforeLink() { throw Error('not the others\' trouble'); } })];
+  try {
+    const v = view('?look=next'), was = compileUnderLook(made); assert.notEqual(made.onBeforeCompile, was, 'the look is on it before any frame'); v.look.scan(v.scene); v.look.scan(thing); assert.deepEqual(told, ['before', 'before'], 'a part of the scene does not call it');
+    v.look.set(false); assert.deepEqual([thing.parent, told.at(-1)], [null, 'undone']); v.look.dispose();
+  } finally { for (const off of offs) off(); }
+});
+
 void test('subjects match a material, the object or what it is part of; hours read the drawn clock', () => {
   const m = mesh(new THREE.MeshStandardMaterial({ name: 'clear-pane' })), entity = new THREE.Group(); entity.userData.entity = 'hall_1'; entity.name = 'entity Hall'; entity.add(m);
   const is = (...p: string[]) => lookMatches(p, m.material as THREE.Material, m);
