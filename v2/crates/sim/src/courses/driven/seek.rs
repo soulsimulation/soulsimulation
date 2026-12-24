@@ -23,9 +23,11 @@ const STUCK: usize = 400;
 pub(super) const BLOCKS_A_POSE: usize = 128;
 /// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
 /// rather than about, and a way may be a few hundredths longer than the shortest.
-const ON: i64 = 150;
+const ON: i64 = 200;
 /// How often a block is quartered at most where the nearest place is looked for: to half a metre.
 const NAMED: u8 = 4;
+/// How far off a place is at most that a way is laid straight to in one step, µm.
+const AIM: i64 = 64_000_000;
 /// The squares the ground is asked in whether a thing has room all over them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -214,6 +216,16 @@ impl Seek {
             }
             Stage::Near(n) => {
                 let near = n.on(blocks, ground, self.from.at, self.to)?;
+                if std::env::var_os("SEEK_SAYS").is_some() {
+                    eprintln!(
+                        "NEAR read {} here {} seen {} shut {} out {}",
+                        blocks.read,
+                        n.here.done.len(),
+                        n.seen.len(),
+                        n.shut.len(),
+                        n.out.len()
+                    );
+                }
                 let Some(b) = near else {
                     return Some(self.none(None));
                 };
@@ -413,15 +425,16 @@ impl Seek {
             (t.pose, t.gone, t.back, t.next)
         };
         // Straight to the point, turning toward it first; then to places down the line, the farthest first: one that is
-        // reached makes the nearer ones needless.
+        // reached makes the nearer ones needless. None is farther than [`AIM`]: a straight line is read pose by pose.
+        let mid = self.make.mid(pose);
         let mut aims = vec![self.to];
         if let Stage::Way(line) = &self.stage {
-            let far = [64, 32, 16, 8, 4].map(|m| m * 1_000_000);
-            aims.extend(ahead(line, self.make.mid(pose), next, far.into_iter()));
+            let far = [AIM, AIM / 2, AIM / 4, AIM / 8, AIM / 16];
+            aims.extend(ahead(line, mid, next, far.into_iter()));
         }
-        let mid = self.make.mid(pose);
         for (n, aim) in aims.into_iter().enumerate() {
-            if !self.blocks.sees(&self.ground, mid, aim) {
+            let far = len([aim[0] - mid[0], aim[1] - mid[1]]) > AIM + SQUARE;
+            if far || !self.blocks.sees(&self.ground, mid, aim) {
                 continue;
             }
             let Some(line) = self.toward(pose, aim) else {
@@ -492,6 +505,11 @@ impl Seek {
         let b = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
         let level = (self.ground.tops.as_ref())
             .is_none_or(|t| t.level_to(b, most) || t.gentle(b, SLOPE.max(200_000 / EDGE)));
+        if std::env::var_os("SEEK_SAYS").is_some() {
+            let t = self.ground.tops.as_ref();
+            let of = t.map(|t| (t.level_to(b, most), t.gentle(b, SLOPE), t.topped(b)));
+            eprintln!("EASE {at:?} open {open} level {level} {of:?}");
+        }
         (open, level)
     }
 

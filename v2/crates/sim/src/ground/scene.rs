@@ -1059,7 +1059,7 @@ impl Terrain {
     }
 
     /// Whether ground cover with a top of its own comes into a rectangle (µm).
-    fn topped(&self, b: [i64; 4]) -> bool {
+    pub fn topped(&self, b: [i64; 4]) -> bool {
         let on = |v: i64| v.div_euclid(TOP_CELL);
         (on(b[0])..=on(b[2])).any(|x| {
             (on(b[1])..=on(b[3])).any(|z| {
