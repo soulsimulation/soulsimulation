@@ -247,6 +247,14 @@ fn nearest(met: &mut Met, by: Option<Micros>, who: Option<Id>) {
     }
 }
 
+/// What a steer is told whose way was not found by its act's deadline.
+pub fn late() -> Refusal {
+    refusal(
+        "no-way-in-time",
+        "no way there was found within the act's time, and none is searched for any more; next: steer to a place on the way first",
+    )
+}
+
 /// Whether the walkers' ground was read with `thing` on its way, so without it.
 fn away(town: &Town, thing: Id) -> bool {
     let n = town.tree.handle(thing).and_then(|h| town.tree.node(h));
@@ -318,6 +326,13 @@ impl Engine {
         self.road.on.contains_key(&thing)
             || crate::edit_places::entry_and_slots(live, &self.entries, thing)
                 .is_some_and(|(entry, _)| says(&entry).is_some())
+    }
+
+    /// Whether act `id` is a steer that waits for its way.
+    pub(crate) fn steer_waits(&self, id: Id) -> bool {
+        self.waiting
+            .get(&id)
+            .is_some_and(|a| a.verb == super::Verb::Steer)
     }
 
     /// Whether any thing is on its way: the world stays awake.
