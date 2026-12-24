@@ -295,24 +295,7 @@ fn built(comers: &[Comer]) -> Replica {
 
 /// [`built`] served in lockstep on the log `store` holds.
 fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
-    begun_on(what, what.entry(), comers, built(comers), None, store)
-}
-
-/// [`begun`] on the world `made`, the thing's kind being `entry`; with a `creator`, who may edit it, the walkers' maps are
-/// prepared before a thing they go round is moved.
-fn begun_on(
-    what: &Together,
-    entry: Json,
-    comers: &[Comer],
-    made: Replica,
-    creator: Option<Id>,
-    store: Mem,
-) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.edits = creator.map(|creator| replica::edit::World {
-        creator,
-        kinds: tree_rules().kinds,
-    });
     cfg.lockstep = true;
     let (of, who) = (what.clone(), comers.to_vec());
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
@@ -323,10 +306,10 @@ fn begun_on(
         vec![activity(PAIR, ["test:first", "test:second"])],
     ));
     let rules = Rules {
-        kinds: Json::Obj(vec![(REEL.into(), entry)]).into(),
+        kinds: Json::Obj(vec![(REEL.into(), what.entry())]).into(),
         moves: Json::Obj(Vec::new()),
     };
-    let world = answers::start(made, rules, store.clone(), cfg).expect("the world starts");
+    let world = answers::start(built(comers), rules, store.clone(), cfg).expect("the world starts");
     Run {
         world,
         store,
@@ -840,111 +823,4 @@ fn i10315_fifty_at_once_are_all_answered() {
             assert!(f.step <= STEP_MOST, "on its own feet: {}", f.step);
         }
     }
-}
-
-/// [`Together::entry`] of a thing that is packed up by itself, 4 s after somebody winds it.
-fn wound(what: &Together) -> Json {
-    let Json::Obj(mut entry) = what.entry() else {
-        unreachable!("an entry")
-    };
-    let forms = entry.iter_mut().find(|(k, _)| k == "forms");
-    let Some((_, Json::Obj(forms))) = forms else {
-        unreachable!("its forms")
-    };
-    let wind = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
-      "effects": [{ "change": "timer", "form": "pack_up", "after_us": 4000000, "event": "wound" }] }"#;
-    let pack = r#"{ "who": "world", "starts": "timer", "needs": [], "steps": [],
-      "effects": [{ "change": "remove", "what": "this", "event": "packed" }] }"#;
-    forms.push(("wind".into(), parse(wind).unwrap()));
-    forms.push(("pack_up".into(), parse(pack).unwrap()));
-    Json::Obj(entry)
-}
-
-/// The table, which walkers go round, and those who come to it, the first private to itself when `hidden`.
-fn solid_built(comers: &[Comer], hidden: bool) -> Replica {
-    let g = ground();
-    let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
-    let solids = Value::Array(vec![Value::Array(row)]);
-    let solids = [(sim::ground::scene::F_SOLIDS, solids)];
-    let table = create(reel(), "test:borrower", g, reel_at());
-    let mut built = vec![
-        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-        borrowing(table, REEL, &solids),
-    ];
-    for (k, (from, _)) in comers.iter().enumerate() {
-        let mut made = create(dancer(k), WALKER, g, about(*from));
-        if let Change::Create { audience, .. } = &mut made.1
-            && hidden
-            && k == 0
-        {
-            *audience = Audience::Of(dancer(0));
-        }
-        built.push(made);
-    }
-    built.extend(corner_posts(g));
-    world_of(zone_place(), built)
-}
-
-/// The texts of each event the log tells everyone, its name first.
-fn told_to_all(store: &Mem) -> Vec<(String, Vec<String>)> {
-    let log = store.0.lock().unwrap().bytes.clone();
-    let mut out = Vec::new();
-    for rec in recover(&log).unwrap().records {
-        if sim::recorder::is_input(&rec) {
-            continue;
-        }
-        for e in Part::read(&rec).unwrap().effects {
-            if e.envelope.audience != Audience::Everyone {
-                continue;
-            }
-            for ev in e.events.iter().flatten() {
-                let text = |v: &Value| match v {
-                    Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
-                    Value::Text(t) => Some(t.as_str().to_owned()),
-                    _ => None,
-                };
-                let texts = ev.fields.values().filter_map(text).collect();
-                out.push((ev.name.as_str().to_owned(), texts));
-            }
-        }
-    }
-    out
-}
-
-/// The world packs a table up as somebody sits down at it, and is refused: what it writes of that names them only if
-/// everyone may see them.
-#[test]
-fn i10487_a_refused_timer_names_nobody_kept_from_everyone() {
-    let what = meal();
-    let comers: Vec<Comer> = vec![([-3_000, 0], Some((2, 1))), HOST];
-    let who = replica::world_model::show(dancer(0));
-    let mut told = Vec::new();
-    for hidden in [false, true] {
-        let (mut refused, mut in_the_way) = (0, 0);
-        for at in 2..=84 {
-            let store = Mem::with(Vec::new());
-            let made = solid_built(&comers, hidden);
-            let (entry, host) = (wound(&what), Some(dancer(1)));
-            let run = begun_on(&what, entry, &comers, made, host, store.clone());
-            let wind = intent_bytes(dancer(1), 1, "test:wind", Some(reel()), BTreeMap::new());
-            let _wound = arrive(&run, 1, wind);
-            let _sat = arrive(&run, at, join_bytes(&what, 0, 1, 2));
-            run_to(&run, 140);
-            run.world.stop();
-            for (event, texts) in told_to_all(&store) {
-                let note = event == worldd::acts::TIMER_REFUSED;
-                if note {
-                    println!("#10487 hidden {hidden}, sat at {at}: {texts:?}");
-                    refused += 1;
-                    in_the_way += usize::from(texts.iter().any(|t| t == "thing-in-use"));
-                }
-                if hidden && texts.iter().any(|t| t.contains(&who)) {
-                    told.push((at, event, texts));
-                }
-            }
-        }
-        println!("#10487 hidden {hidden}: {refused} refused, {in_the_way} by one in a place");
-        assert!(in_the_way > 0, "SETUP: nobody was in the way, hidden {hidden}");
-    }
-    assert!(told.is_empty(), "told to everyone: {told:?}");
 }

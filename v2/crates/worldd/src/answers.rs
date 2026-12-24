@@ -3976,38 +3976,6 @@ impl Clock {
         })
     }
 
-    /// #10487: `effects`, about to be written, with the words of the world's own notes among them (a timer it refused, a
-    /// member it did not let out) as those each is for may read them: everyone, or one Soul. A refusal's maker says who
-    /// is in the way whoever reads it, and an answer is worded for its asker as it is sent ([`Clock::unsaid`]).
-    fn notes_worded(&self, effects: &mut [Effect]) {
-        for e in effects {
-            let audience = e.envelope.audience;
-            for ev in e.events.iter_mut().flatten() {
-                let words = match ev.name.as_str() {
-                    acts::TIMER_REFUSED => 4,
-                    crate::entry_ends::NOT_RELEASED => 3,
-                    _ => continue,
-                };
-                let Some(Value::Bytes(words)) = ev.fields.get_mut(&words) else {
-                    continue;
-                };
-                let said = String::from_utf8_lossy(words);
-                let worded = match audience {
-                    Audience::Everyone => self.unsaid_to_all(&said),
-                    Audience::Of(one) => {
-                        let tree = self.replica.tree();
-                        crate::closed::unsaid(tree, &self.containers, &said, &[], &|id| {
-                            self.closed.hidden_from_soul(tree, id, one)
-                        })
-                    }
-                };
-                if let Some(worded) = worded {
-                    *words = worded.into_bytes();
-                }
-            }
-        }
-    }
-
     /// The ids the asker of request `sequence` under `key` gave in it (#9226): those of `intent`, the request as it is
     /// kept, or of the one arriving now where it is answered without it.
     fn given(&self, key: &[u8], sequence: u64, intent: Option<&Value>) -> Vec<Id> {
@@ -8579,7 +8547,6 @@ impl Clock {
     /// step it began in, a tick before what the tick's acts already wrote (#10251): [`Clock::never_back`].
     fn try_own(&mut self, mut effects: Vec<Effect>) -> R<()> {
         self.never_back(&mut effects);
-        self.notes_worded(&mut effects);
         let first = self.replica.version();
         let effects: Vec<Value> = effects
             .into_iter()
@@ -10692,7 +10659,6 @@ impl Clock {
             })
         })?;
         self.never_back(&mut effects);
-        self.notes_worded(&mut effects);
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = self.replica.version() + k as u64;
         }
@@ -11077,9 +11043,11 @@ impl Clock {
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
             if let Err(r) = started.map_err(Told::words_only) {
+                // #10487: as everybody may read it, for the note is for everybody.
+                let words = self.unsaid_to_all(&r.detail).unwrap_or(r.detail);
                 // Told once for each reason, at its second refusal running.
-                if kept.refuse(key, r.name, &r.detail) {
-                    refusals.push((timed, h, (r.name, r.detail)));
+                if self.entry_ends.1.refuse(key, r.name, &words) {
+                    refusals.push((timed, h, (r.name, words)));
                 }
             }
         }
