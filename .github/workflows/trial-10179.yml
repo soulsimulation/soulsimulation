@@ -1,0 +1,136 @@
+name: trial-9192
+on:
+  push:
+    branches: [trial/9192-rule-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cat > ../count0.py <<'PY'
+          import sys
+          p='crates/worldd/tests/acts/crowd_gate.rs'; s=open(p).read()
+          a='''                if moving[a] || moving[b] {
+                              if d < WALK_APART_UM {
+          '''
+          assert s.count(a)==1
+          s=s.replace(a,'''                if (moving[a] || moving[b]) && d < 314_000 && (pos[a].y - pos[b].y).abs() <= LEVEL_APART_UM {
+                              let say = |k: usize| format!("{k} {:?} {} {:?} ({} {} {}) {}", s.sizes[k], moving[k], doing(k, t).map(|v| format!("{v:?}")), pos[k].x / 1000, pos[k].y / 1000, pos[k].z / 1000, t - moved_at[k]);
+                              println!("CLOSER {seed} {t} {} {} | {} | {}", d / 1000, frame[a] == frame[b], say(a), say(b));
+                              if d < 160_000 && rest_seen.insert((b, a)) {
+                                  for k in [a, b] {
+                                      for r in tr[k].iter().filter(|r| r.tick >= t - 30 && r.tick <= t + 20) {
+                                          println!("DEEP {seed} {t} {k} {} ({} {} {}) {:?} {}", r.tick, r.at.x / 1000, r.at.y / 1000, r.at.z / 1000, r.frame, r.seated);
+                                      }
+                                      for (at, name, fields) in events_on(s, k, t - 300, t + 20) {
+                                          println!("DEEP {seed} {t} {k} event {at} {name} {}", format!("{fields}").chars().take(160).collect::<String>());
+                                      }
+                                  }
+                              }
+                          }
+                          if moving[a] || moving[b] {
+                              if d < WALK_APART_UM {
+          ''')
+          open(p,'w').write(s)
+          PY
+          cat > ../read.py <<'PY'
+          import re,sys,collections
+          f=sys.argv[1]; name=sys.argv[2]
+          rows=re.compile(r'CLOSER (\d+) (\d+) (\d+) (true|false) \| (\d+) (\w+) (true|false) (.*?) \((-?\d+) (-?\d+) (-?\d+)\) (\d+) \| (\d+) (\w+) (true|false) (.*?) \((-?\d+) (-?\d+) (-?\d+)\) (\d+)')
+          meets={}; done=[]
+          for l in open(f,errors='replace'):
+              m=rows.match(l)
+              if not m: continue
+              seed,t,d,same=int(m[1]),int(m[2]),int(m[3]),m[4]=='true'
+              a=(int(m[5]),m[6],m[7]=='true',m[8],(int(m[9]),int(m[11])),int(m[12])); b=(int(m[13]),m[14],m[15]=='true',m[16],(int(m[17]),int(m[19])),int(m[20]))
+              k=(seed,a[0],b[0]); w=meets.get(k)
+              if not w or t-w['last']>20: w=dict(k=k,first=t,last=t,ticks=0,d=9999); done.append(w); meets[k]=w
+              w['last']=t; w['ticks']+=1
+              if d<w['d']:
+                  sit='Sit' in a[3] or 'Rise' in a[3] or 'Sit' in b[3] or 'Rise' in b[3]
+                  kind='sits down or gets up' if sit else 'both walk' if a[2] and b[2] else 'one stands'
+                  w.update(d=d,at=t,kind=kind+('' if same else ', two frames'),a=a,b=b)
+          by=collections.defaultdict(list)
+          for w in done: by[w['kind']].append(w)
+          print('COUNT',name,'meetings nearer than 314 mm:',len(done))
+          for k,v in sorted(by.items()):
+              ds=sorted(w['d'] for w in v)
+              print(f"  {k}: {len(v)}; under 300 {sum(d<300 for d in ds)}, under 250 {sum(d<250 for d in ds)}, under 165 {sum(d<165 for d in ds)}, under 100 {sum(d<100 for d in ds)}; nearest {ds[:8]}; ticks in all {sum(w['ticks'] for w in v)}")
+          for w in sorted(done,key=lambda w:w['d'])[:14]:
+              print('  ',w['d'],w['kind'],'seed',w['k'][0],'bodies',w['k'][1:],'tick',w['at'],'for',w['ticks'],w['a'][1:],w['b'][1:])
+          PY
+          python3 ../count0.py || exit 1
+          cat > ../rule.py <<'PY'
+          p='crates/skills/src/route.rs'; t=open(p).read()
+          a='''            } else if host.step_position(walking(step), self.tick).is_some() {
+          '''
+          b='''            } else if rule() != 0 && host.step_position(walking(step), self.tick).is_some() {
+          '''
+          assert t.count(a)==1; t=t.replace(a,b)
+          a='''&near, |_| squeeze + SLACK);
+          '''
+          b='''&near, |n| {
+                              let stands = self.resting.iter().any(|(i, k)| *i == n.id && *k >= STANDING);
+                              if rule() == 2 || rule() == 3 && stands { clearance(n) + SLACK } else { squeeze + SLACK }
+                          });
+          '''
+          assert t.count(a)==1; t=t.replace(a,b)
+          t+='''
+          /// 0 as on main, 1 the least room, 2 the whole room, 3 the whole room off one who stands, else the least.
+          fn rule() -> u8 {
+              static R: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+              *R.get_or_init(|| std::env::var("STEP_RULE").ok().and_then(|v| v.parse().ok()).unwrap_or(1))
+          }
+          '''
+          open(p,'w').write(t)
+          PY
+          python3 ../rule.py || exit 1
+          cat > ../meet.py <<'PY'
+          import re,sys
+          rows=re.findall(r"nearest=(\d+) .*?inside=(\d+) both=.(true|false), (true|false). in (\d+) s", open(sys.argv[1],errors='replace').read())
+          near=sorted(int(r[0]) for r in rows)
+          print('MEETINGS',len(rows),'under 165:',sum(n<165 for n in near),'under 314:',sum(n<314 for n in near),'not both there:',sum('false' in r for r in rows),'nearest',near[:5],'seconds in all',sum(int(r[4]) for r in rows))
+          PY
+          export STEP_RULE=1
+          cargo build -p worldd --release --tests 2>&1 | grep -E '^error|Finished' -A8 | tail -20
+          F=$(cd ../.local/import-eden && pwd)/eden-2026.facts.json
+          for sc in event-60 mingle-24 gather-50 indoors-12; do
+            from=0; [ $sc = event-60 ] && from=10
+            mkdir -p ../.local/crowd-$sc; O=$(cd ../.local/crowd-$sc && pwd)
+            EDEN_FACTS=$F CROWD_GATE_SCENES=$sc CROWD_GATE_SEEDS=4 CROWD_GATE_SEED_FROM=$from CROWD_GATE_OUT=$O timeout 1200 cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > $O/log.txt 2>&1
+            echo "== $sc, rule $STEP_RULE"; date; python3 ../read.py $O/log.txt $sc
+            grep -aE '^(crowd-gate|  )|panicked' $O/log.txt | grep -av 'Eden built' | cut -c1-260 | tail -60
+          done
+          cargo test -q -p sim --release --test stair_meeting -- --ignored --nocapture > meet.txt 2>&1
+          grep -aE 'test result' meet.txt; python3 ../meet.py meet.txt
+          cargo test -q -p sim --release --test spiral_landing -- --ignored --nocapture > spiral.txt 2>&1
+          grep -aE 'test result|inside|CLOSE|nearest|panicked' spiral.txt | cut -c1-260 | tail -12
+          echo "EXITS done"
