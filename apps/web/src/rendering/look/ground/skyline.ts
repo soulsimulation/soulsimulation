@@ -101,7 +101,7 @@ export function plainGeometry(cx: number, cz: number, level: number, inner: numb
     }
   }
   let i = 0; for (let k = 0; k < n - 1; k++) for (let s = 0; s < sectors; s++) { const a = s * n + k, b = ((s + 1) % sectors) * n + k; index.set([a, b, a + 1, b, b + 1, a + 1], i); i += 6; }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3)); g.setIndex(new THREE.BufferAttribute(index, 1));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3)); g.setAttribute('sunlit', new THREE.BufferAttribute(new Uint8Array(sectors * n).fill(255), 1, true)); g.setIndex(new THREE.BufferAttribute(index, 1));
   return g;
 }
 
@@ -171,6 +171,20 @@ export function airBefore(range: Range, ranges: readonly Range[]): (degrees: num
   return (b) => { const u = (b - range.from) / span; return range.away + left * (1 - ease(0, 0.5, u)) + right * ease(0.5, 1, u); };
 }
 
+/** Metres over the level up to which a place lies in the shadow of a range: their blocks stand many kilometres high, and at low sun
+ *  that shade goes far over the plain and up the next one. `sun` towards it; the place seen from the middle. */
+export function shadowOver(x: number, z: number, ranges: readonly Range[], sun: THREE.Vector3, not?: Range): number {
+  const flat = Math.hypot(sun.x, sun.z); if (sun.y <= 0 || flat < 1e-4) return -Infinity;
+  const sx = sun.x / flat, sz = sun.z / flat, climb = sun.y / flat, on = x * sx + z * sz; let high = -Infinity;
+  for (const r of ranges) {
+    const under = on * on - x * x - z * z + r.away * r.away; if (r === not || under < 0) continue;
+    const root = Math.sqrt(under); for (const t of [-on - root, -on + root]) if (t > 1) { const crest = crestAt(r, Math.atan2(x + sx * t, -(z + sz * t)) / DEG); if (crest > 0) high = Math.max(high, crest - t * climb); }
+  }
+  return high;
+}
+/** How much of the sun is left at a height near the edge of such a shadow, which is never sharp from so far. */
+const past = (shadow: number, y: number) => 1 - ease(-250, 250, shadow - y);
+
 /** The far land of one page's picture. Worked out a little a frame: `ready` once there is something of all of it, then finer. */
 export class Skyline {
   readonly group = new THREE.Group();
@@ -185,6 +199,8 @@ export class Skyline {
   private readonly plain: THREE.MeshStandardMaterial;
   private readonly level: number;
   private readonly ranges: readonly Range[];
+  private floor: THREE.Mesh | null = null;
+  private readonly middle = new THREE.Vector2();
   /** The page's flat picture; what the plain is drawn with; the ring of land between, if there is one; all at once, or rough first. */
   constructor(picture: THREE.Mesh, ranges: Range[], plain: THREE.MeshStandardMaterial, ring: THREE.Mesh | null, atOnce: boolean) {
     const { uBase, uVis } = (picture.material as THREE.ShaderMaterial).uniforms; this.level = uBase.value as number; this.air = uVis.value as number;
@@ -201,7 +217,7 @@ export class Skyline {
     }
     // at a range's foot what has come down from it lies as a long slope, here more and there less
     const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, crestAt(r, b / DEG) * (0.012 + 0.022 * noise(b / DEG * 0.6, r.layer, 81) + 0.006 * noise(b / DEG * 2.6, r.layer, 82)) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
-    this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot), this.plain), 1e6 - 2).name = 'look far plain'; yield;
+    this.floor = this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot), this.plain), 1e6 - 2); this.floor.name = 'look far plain'; this.middle.set(cx, cz); yield; yield* this.shadePlain();
     for (const scale of atOnce ? [1] : [ROUGH, 1]) {
       for (const range of ranges) { yield* this.side(range, scale); yield* this.shade(this.sun, this.shown.get(range)!); }
       this.ready = true;
@@ -239,10 +255,24 @@ export class Skyline {
   private *shade(sun: THREE.Vector3, { range, side, lit, light }: Shown): Generator<void, void, void> {
     const span = range.to - range.from, one: [number, number, number] = [0, 0, 0];
     yield* sunlit(side, (x) => { const b = (range.from + (x + 0.5) / side.width * span) * DEG, s = Math.sin(b), c = Math.cos(b); one[0] = sun.x * c + sun.z * s; one[1] = sun.y; one[2] = sun.x * s - sun.z * c; return one; }, lit);
-    const data = light.image.data as Uint8Array; for (let i = 0; i < lit.length; i++) data[i * 4] = lit[i];
+    const data = light.image.data as Uint8Array;
+    for (let x = 0; x < side.width; x++) { // and what another range takes of it
+      const b = (range.from + (x + 0.5) / side.width * span) * DEG, shadow = shadowOver(Math.sin(b) * range.away, -Math.cos(b) * range.away, this.ranges, sun, range);
+      for (let k = 0; k < side.rows; k++) { const i = k * side.width + x; data[i * 4] = shadow > -250 ? lit[i] * past(shadow, (k + 0.5) / side.rows * side.crest[x]) : lit[i]; }
+      if (x % 200 === 199) yield;
+    }
     light.needsUpdate = true; yield;
   }
-  private *shadeAll(): Generator<void, void, void> { for (const s of this.shown.values()) yield* this.shade(this.sun, s); }
+  /** The shadows of the ranges on the plain. They end before the land one walks on: that is lit by the page, which knows no ranges. */
+  private *shadePlain(): Generator<void, void, void> {
+    const p = this.floor!.geometry.attributes.position, lit = this.floor!.geometry.attributes.sunlit as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i) - this.middle.x, z = p.getZ(i) - this.middle.y, away = Math.hypot(x, z);
+      lit.setX(i, away < 3000 ? 1 : 1 - (1 - past(shadowOver(x, z, this.ranges, this.sun), p.getY(i) - this.level)) * ease(3000, 11000, away)); if (i % 1500 === 1499) yield;
+    }
+    lit.needsUpdate = true; yield;
+  }
+  private *shadeAll(): Generator<void, void, void> { yield* this.shadePlain(); for (const s of this.shown.values()) yield* this.shade(this.sun, s); }
   /** `sun`: towards it. `until`: work until then; Infinity: all of it now. */
   step(sun: THREE.Vector3, until: number) {
     if (!this.work && this.sun.angleTo(sun) > 1.2 * DEG && sun.lengthSq() > 0) { this.sun.copy(sun); this.work = this.shadeAll(); }
@@ -253,7 +283,10 @@ export class Skyline {
 }
 /** The hook that makes a ground material stand beyond the view. */
 export function farGround(material: THREE.MeshStandardMaterial) {
-  material.onBeforeCompile = (shader) => { if (!farVertex(shader)) throw Error('far land: the shader text it edits is not there'); }; material.customProgramCacheKey = () => 'look far ground';
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = `attribute float sunlit; varying float vSunlit;\n${shader.vertexShader}`; shader.fragmentShader = `varying float vSunlit;\n${shader.fragmentShader}`;
+    if (!farVertex(shader, 'vSunlit = sunlit;') || !insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'reflectedLight.directDiffuse *= vSunlit; reflectedLight.directSpecular *= vSunlit;')) throw Error('far land: the shader text it edits is not there');
+  }; material.customProgramCacheKey = () => 'look far ground';
 }
 /** Upright, where the range stands, its upper edge along the crest that the relief has. */
 function sideGeometry(range: Range, side: Relief, level: number, air: (degrees: number) => number): THREE.BufferGeometry {

@@ -8,7 +8,7 @@ import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
-import { airBefore, plainGeometry, rangesOf, risesAt, Skyline } from './ground/skyline.ts';
+import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline } from './ground/skyline.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
@@ -182,4 +182,10 @@ test('the air before a range changes along it, towards the range that goes on fr
   const a = airBefore(near, both), b = airBefore(far, both);
   assert.equal(Math.round(a(105)), 42600); assert.ok(a(88) > a(105) + 5000 && a(122) > a(105) + 5000); // alone at an end: it draws back
   assert.ok(b(92) < b(75) && b(58) > b(75)); assert.ok(b(92) > a(88), 'the farther one stays the paler one'); assert.ok(b(92) - a(88) < 0.4 * (far.away - near.away), 'and the step between them is small');
+});
+test('a range throws its shadow away from the sun, the farther the lower the sun stands', () => {
+  const range = { from: 80, to: 100, away: 40000, layer: 1, crest: new Float32Array(68).fill(8000) }, east = (degrees: number) => new THREE.Vector3(Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180), 0);
+  assert.ok(Math.abs(shadowOver(0, 0, [range], east(11.31)) - 0) < 20); // 8 km high, 40 km away: its shadow ends just here
+  assert.ok(shadowOver(20000, 0, [range], east(11.31)) > 3900 && shadowOver(-20000, 0, [range], east(11.31)) < 0); assert.ok(shadowOver(0, 0, [range], east(5)) > 4000);
+  assert.equal(shadowOver(0, 0, [range], east(-3)), -Infinity); assert.ok(shadowOver(20000, 0, [range], new THREE.Vector3(-1, 0.2, 0)) === -Infinity, 'none towards the sun'); assert.equal(shadowOver(20000, 0, [range], east(5), range), -Infinity);
 });
