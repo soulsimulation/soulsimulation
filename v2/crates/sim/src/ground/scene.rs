@@ -1325,7 +1325,8 @@ pub fn slot_spot(slots: &Value, n: u64, taken: &[Vec3]) -> Option<(Vec3, Quat)> 
 }
 
 /// How many things slot `n` of a thing whose slots field (`F_SLOTS`) is `slots` holds: its row's sixth value (the
-/// entry's `most`, else 1); `None` when the slot is not in the field.
+/// entry's `most`, else 1); `None` when the slot is not in the field. 0 is a point that is no place for things, kept
+/// under the number of one for what stands at it (`worldd`'s added places).
 pub fn slot_most(slots: &Value, n: u64) -> Option<u64> {
     let r = row(slots)
         .iter()
@@ -1508,7 +1509,7 @@ fn row(v: &Value) -> &[Value] {
     }
 }
 
-fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
+pub(crate) fn ring_mm(v: &Value) -> Result<Vec<Xz>, String> {
     row(v)
         .iter()
         .map(|p| match row(p) {
@@ -2027,7 +2028,7 @@ pub(crate) fn meets(a: [i64; 4], b: [i64; 4]) -> bool {
 }
 
 /// Whether (x, z) lies in one of `waters`: inside its outline, or within half its width of a river's line.
-fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
+pub(crate) fn wet<'a>(waters: impl IntoIterator<Item = &'a Water>, q: Xz) -> bool {
     waters.into_iter().any(|w| {
         (w.ring.len() >= 3 && inside(&w.ring, q))
             || w.line.windows(2).any(|s| {
