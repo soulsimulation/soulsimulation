@@ -1,0 +1,46 @@
+name: trial-n23-round-7
+on:
+  push:
+    branches: [trial/n23-round-7]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BASE: ba5997558ef47d57c3cc19d7da9231e76006de17
+jobs:
+  words:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 100 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          W="cargo test --locked -p worldd --test acts -- --nocapture i10423_a_walk_closed_off"; R="cargo test --locked -p sim --test walkable_tops -- --nocapture headroom_along_a_rail"
+          echo "ARM mine"; $W 2>&1 | grep -v 'Compiling\|^$' | tail -40; w=${PIPESTATUS[0]}
+          $R 2>&1 | grep -v 'Compiling\|^$' | tail -60; r=${PIPESTATUS[0]}
+          cargo clippy --locked -p skills -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          echo "ARM without S's two mends: both new tests are to fail"
+          F=crates/skills/src/route.rs; test "$(grep -cF '(step != want || turn != 0 || !pushers.is_empty() || self.detour.is_some())' $F)" = 1 || exit 1
+          sed -i 's/(step != want || turn != 0 || !pushers.is_empty() || self.detour.is_some())/(step != want || self.detour.is_some())/' $F
+          $R 2>&1 | grep -v 'Compiling\|^$' | tail -60
+          git checkout -q "$BASE" -- crates/worldd/src/acts.rs crates/worldd/src/bodies.rs crates/sim/src/unstick/mod.rs crates/sim/src/walk/stall.rs
+          $W 2>&1 | grep -v 'Compiling\|^$' | tail -30
+          echo "EXITS fmt=$f words=$w rail=$r clippy=$c"; test "$f$w$r$c" = 0000
