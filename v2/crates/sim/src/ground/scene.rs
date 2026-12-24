@@ -548,8 +548,8 @@ impl Terrain {
             }
         }
         // Only what this part of the chord can meet is asked: the tiles its box meets, in each of their rows the cells
-        // between where it enters the row and where it leaves, and the tops over that box. Whole µm outwards, so a
-        // cell or a tile it only touches is among them.
+        // between where it enters the row and where it leaves, and the tops that meet those cells. Whole µm outwards, so
+        // a cell, a tile or a top it only touches is among them.
         let reach = |span: &[ChordAt; 2], k: usize| -> Result<[i128; 2], ()> {
             let mut out = [i128::MAX, i128::MIN];
             for at in span {
@@ -570,14 +570,6 @@ impl Terrain {
                 last.try_into().map_err(|_| ())?,
             ))
         };
-        let near: Vec<_> = (self.tops.list.iter())
-            .filter(|(_, _, b)| {
-                i128::from(b[0]) <= across[1]
-                    && i128::from(b[2]) >= across[0]
-                    && i128::from(b[1]) <= along[1]
-                    && i128::from(b[3]) >= along[0]
-            })
-            .collect();
         let ((x0, x1), (z0, z1)) = (met(across, side)?, met(along, side)?);
         let mut covered = Vec::new();
         for (tx, tz) in (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| (x, z))) {
@@ -616,7 +608,18 @@ impl Terrain {
                     && chord_clip(&mut span, past(hi, from[k])?, past(hi, to[k])?)?;
                 Ok::<_, ()>(met.then_some(span))
             };
-            for j in cells(1, along) {
+            // A top away from these cells changes nothing under the chord; the lines of its edges, prolonged to the
+            // chord, would only make the exact fractions longer.
+            let (rows, columns) = (cells(1, along), cells(0, across));
+            let x = [edges(0, *columns.start())[0], edges(0, *columns.end())[1]];
+            let z = [edges(1, *rows.start())[0], edges(1, *rows.end())[1]];
+            let near: Vec<_> = (self.tops.list.iter())
+                .filter(|(_, _, b)| {
+                    let b = b.map(i128::from);
+                    b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
+                })
+                .collect();
+            for j in rows {
                 let Some(row) = between(span, 1, edges(1, j))? else {
                     continue;
                 };
@@ -3459,7 +3462,7 @@ mod legs {
         }
         let mut covered = Vec::new();
         for (&(tx, tz), tile) in &land.tiles {
-            let size = self
+            let size = land
                 .side
                 .checked_div(tile.n as i64)
                 .filter(|s| *s > 0)
@@ -3660,21 +3663,99 @@ mod legs {
     fn grounds() -> Vec<(&'static str, Terrain, Vec<i64>)> {
         let hills = |x: i64, z: i64| i64::from((x * 5 + z * 3).rem_euclid(23) == 0) * 400_000;
         let covers = [
-            cover(150_000, &[[-6_000_000, -6_000_000], [4_000_000, -6_000_000], [4_000_000, 3_000_000], [-6_000_000, 3_000_000]]),
+            cover(
+                150_000,
+                &[
+                    [-6_000_000, -6_000_000],
+                    [4_000_000, -6_000_000],
+                    [4_000_000, 3_000_000],
+                    [-6_000_000, 3_000_000],
+                ],
+            ),
             // Turned, and lower: it lies partly under the first.
-            cover(90_000, &[[5_000_000, 0], [9_000_000, 4_000_000], [5_000_000, 8_000_000], [1_000_000, 4_000_000]]),
+            cover(
+                90_000,
+                &[
+                    [5_000_000, 0],
+                    [9_000_000, 4_000_000],
+                    [5_000_000, 8_000_000],
+                    [1_000_000, 4_000_000],
+                ],
+            ),
             // As high as the first and edge to edge with it, along a line of cells.
-            cover(150_000, &[[4_000_000, -6_000_000], [SIDE, -6_000_000], [SIDE, 0], [4_000_000, 0]]),
+            cover(
+                150_000,
+                &[
+                    [4_000_000, -6_000_000],
+                    [SIDE, -6_000_000],
+                    [SIDE, 0],
+                    [4_000_000, 0],
+                ],
+            ),
+            // Touching others and lines of cells with a corner and with an edge only.
+            cover(
+                150_000,
+                &[
+                    [-9_000_000, -9_000_000],
+                    [-6_000_000, -9_000_000],
+                    [-6_000_000, -6_000_000],
+                    [-9_000_000, -6_000_000],
+                ],
+            ),
+            cover(
+                90_000,
+                &[
+                    [0, SIDE],
+                    [3 * CELL, SIDE],
+                    [3 * CELL, SIDE + 2 * CELL],
+                    [0, SIDE + 2 * CELL],
+                ],
+            ),
             // Too high to step on, and one far from every leg.
-            cover(2_000_000, &[[-9_000_000, 5_000_000], [-7_000_000, 5_000_000], [-7_000_000, 7_000_000], [-9_000_000, 7_000_000]]),
-            cover(150_000, &[[90_000_000, 90_000_000], [95_000_000, 90_000_000], [95_000_000, 95_000_000]]),
+            cover(
+                2_000_000,
+                &[
+                    [-9_000_000, 5_000_000],
+                    [-7_000_000, 5_000_000],
+                    [-7_000_000, 7_000_000],
+                    [-9_000_000, 7_000_000],
+                ],
+            ),
+            cover(
+                150_000,
+                &[
+                    [90_000_000, 90_000_000],
+                    [95_000_000, 90_000_000],
+                    [95_000_000, 95_000_000],
+                ],
+            ),
         ];
         vec![
             ("flat", land(|_, _| 0), vec![0, 1]),
             ("hilly", land(hills), vec![0, 400_000]),
-            ("covered", land(|_, _| 0).with_tops(&covers), vec![0, 90_000, 150_000]),
-            ("covered hills", land(hills).with_tops(&covers), vec![0, 150_000]),
+            (
+                "covered",
+                land(|_, _| 0).with_tops(&covers),
+                vec![0, 90_000, 150_000],
+            ),
+            (
+                "covered hills",
+                land(hills).with_tops(&covers),
+                vec![0, 150_000],
+            ),
         ]
+    }
+
+    /// `land` with only the tops whose bounds meet the box round the leg.
+    fn with_tops_near(land: &Terrain, from: [i64; 2], to: [i64; 2]) -> Terrain {
+        let meets = |k: usize, b: &[i64; 4]| {
+            b[k] <= from[k].max(to[k]) && b[k + 2] >= from[k].min(to[k])
+        };
+        let near: Vec<_> = (land.tops.list.iter())
+            .filter(|(_, _, b)| meets(0, b) && meets(1, b))
+            .map(|(ring, y, _)| cover(*y, ring))
+            .collect();
+        land.with_tops(&near)
     }
 
     /// Places on and just beside what the cells, tiles and tops meet in.
@@ -3693,16 +3774,29 @@ mod legs {
     fn a_leg_asks_only_the_cells_it_meets_and_is_judged_as_by_all_of_them() {
         let mut dice = Dice(7);
         let marks = marks();
-        let huge = [[-90_000_000, -90_000_000], [90_000_000, -90_000_000], [0, 90_000_000]];
+        let huge = [
+            [-90_000_000, -90_000_000],
+            [90_000_000, -90_000_000],
+            [0, 90_000_000],
+        ];
         for (name, land, levels) in grounds() {
-            let mut seen = [0, 0];
+            let mut seen = [0, 0, 0];
             let mut ask = |from: [i64; 2], to: [i64; 2], tri: [[i64; 2]; 3]| {
                 let (a, b) = (from.map(i128::from), to.map(i128::from));
                 let tri = tri.map(|p| p.map(i128::from));
                 for &y in &levels {
                     let now = land.check_level_chord(a, b, &tri, y);
-                    let was = every_cell(&land, a, b, &tri, y).unwrap_or(false);
-                    assert_eq!(now, was, "{name}: {from:?} to {to:?} at {y} in {tri:?}");
+                    let was = every_cell(&land, a, b, &tri, y);
+                    let leg = format!("{name}: {from:?} to {to:?} at {y} in {tri:?}");
+                    // A cover far from the leg cannot change what lies under it, only make the old fractions too long to
+                    // reckon with. Then the old certificate over the covers near the leg alone decides.
+                    if was.is_err() && now {
+                        let near = with_tops_near(&land, from, to);
+                        assert_eq!(every_cell(&near, a, b, &tri, y), Ok(true), "{leg}");
+                        seen[2] += 1;
+                        continue;
+                    }
+                    assert_eq!(now, was.unwrap_or(false), "{leg}");
                     seen[usize::from(now)] += 1;
                 }
             };
@@ -3710,7 +3804,10 @@ mod legs {
             // corner; a leg of no length at each.
             for &a in &marks {
                 for &b in &marks {
-                    for at in [0, 3 * CELL, SIDE, -SIDE + 3 * CELL, 5_000_000] {
+                    let lines = [0, 3 * CELL, SIDE, -SIDE + 3 * CELL, 5_000_000];
+                    // Along the edges of covers, and 1 µm beside them.
+                    let beside = [-6_000_000, -6_000_001, 4_000_000, 4_000_001, SIDE - 1];
+                    for at in lines.into_iter().chain(beside) {
                         ask([a, at], [b, at], huge);
                         ask([at, a], [at, b], huge);
                     }
@@ -3735,7 +3832,8 @@ mod legs {
                 ask(from, to, huge);
                 ask(from, to, tri);
             }
-            assert!(seen.iter().all(|n| *n > 400), "{name}: refused and certified {seen:?}");
+            println!("{name}: refused, certified, only too long to reckon with before: {seen:?}");
+            assert!(seen[..2].iter().all(|n| *n > 400), "{name}: {seen:?}");
         }
     }
 }
