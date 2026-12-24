@@ -13,7 +13,6 @@ import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
-import { waitForPrograms } from '../../../gen-mesh/texture-budget.ts';
 import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
@@ -83,7 +82,7 @@ registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, appli
  *  know of the ground, before the first picture of it too. The land far off is wanted soon: what the workers have ready is put up
  *  in the frame before the page's cover goes, and what is ready later comes in softly. */
 const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6;
-let skyline: Skyline | null = null, linking: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
+let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
@@ -134,21 +133,13 @@ const PICTURE_ORDER = 1e6 - 1, UNSEEN = 4;
 /** In place of the page's picture of the far land, the land itself; or that picture given back. */
 function paintSkyline(scene: THREE.Scene, on: boolean) {
   const picture = on ? scene.getObjectByName('panorama')?.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined : undefined;
-  if (skyline && (skyline.picture !== picture || skyline.stands && !skyline.group.parent)) { skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
+  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
   if (!picture || skyline || picture.geometry === refused || !(picture.material as THREE.ShaderMaterial).uniforms?.uBase) return;
   const ranges = rangesOf(picture.geometry); if (!ranges) { refused = picture.geometry; return; }
   if (!plain) { plain = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); plain.name = 'look ground far'; farGround(plain); grounds.add(plain); farLand.add(plain); }
   // the ground's own colour out there is that of the picture's plain
   const far = picture.geometry.attributes.far, colour = picture.geometry.attributes.color; for (let i = 0; i < far.count; i++) if (far.getZ(i) < 0) { plain.color.setRGB(colour.getX(i), colour.getY(i), colour.getZ(i)); break; }
-  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = '';
-}
-/** Its programs are linked beside the page, once the cover has gone: before, they would hold up those the cover waits for. Only then does
- *  it go into the scene; the page's own picture stands there until it is seen. */
-function placeSkyline({ renderer, scene, camera, wear, shot }: LookFrameContext, seen: boolean) {
-  const it = skyline!; if (it.stands || linking === it || !shot && !seen) return;
-  if (shot) { it.stands = true; scene.add(it.group); return; }
-  linking = it; wear(it.group); let made: unknown = null; try { made = renderer.compile(it.group, camera, scene); } catch { /* at its first draw then */ }
-  void waitForPrograms(renderer, made instanceof Set ? made as Set<object> : new Set(), () => skyline === it).then(() => { if (linking === it) linking = null; if (skyline === it) { it.stands = true; scene.add(it.group); it.linked(); } });
+  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group);
 }
 /** Towards the sun as the page has set it; null: it has not yet. */
 function sunIn(scene: THREE.Scene): THREE.Vector3 | null {
@@ -181,7 +172,7 @@ function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
 function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
-  if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = linking = null; refused = null; plain?.dispose(); plain = null;
+  if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
   detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
@@ -192,12 +183,11 @@ registerLookFrame({
   id: 'ground', order: 60,
   beforeLink({ renderer, scene, record: { ground: v }, tier }) {
     if (tier !== 'full' || !v.of.length || !v.skyline) return;
-    if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
+    if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
     return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
   },
   start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
-  frame(ctx: LookFrameContext) {
-    const { renderer, scene, camera, record, tier, changed, light, target, shot } = ctx;
+  frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
     const u = groundUniforms, now = performance.now(), wind = v.wind * Math.PI / 180;
@@ -237,7 +227,7 @@ registerLookFrame({
     const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
-      const seen = arrivalOver(); since ||= now; placeSkyline(ctx, seen); skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
+      const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
       if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
       else if (stood !== 1) {
         if (stood < 0) stood = drawn = 0;
