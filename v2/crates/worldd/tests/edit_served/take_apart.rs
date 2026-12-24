@@ -152,7 +152,11 @@ impl Yard {
         let named = |start: &str| -> Vec<(String, Id, Vec3)> {
             let of = rows.iter().enumerate();
             of.filter(|(_, r)| r.0.starts_with(start))
-                .map(|(i, r)| (r.0.clone(), ids[&(i as u64 + 2)], at(r.1, r.2)))
+                .map(|(i, r)| {
+                    // Where its node lies, not where it was asked for: what stands later has its foot there.
+                    let id = ids[&(i as u64 + 2)];
+                    (r.0.clone(), id, where_is(&w, id).2)
+                })
                 .collect()
         };
         let frames = named(if shade { "bent" } else { "frame" });

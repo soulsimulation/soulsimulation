@@ -1723,6 +1723,31 @@ const TAKE_ROUND_KEPT: Micros = 5_000_000;
 
 /// How far beside where it lay a part taken down is laid, in mm across its line, tried in this order.
 const LAY_BESIDE: [i64; 7] = [0, 250, -250, 500, -500, 750, -750];
+/// Whether what lies turned `q` in its ground's frame is turned as that ground is, within a degree.
+fn turned_as_its_ground(q: Quat) -> bool {
+    [Vec3::new(1_000_000, 0, 0), Vec3::new(0, 1_000_000, 0)]
+        .into_iter()
+        .all(|v| {
+            let off = |r: Vec3| [r.x - v.x, r.y - v.y, r.z - v.z].map(i64::abs);
+            q.rotate(v)
+                .is_ok_and(|r| off(r).into_iter().all(|d| d <= 17_500))
+        })
+}
+
+#[test]
+fn i7794_a_part_on_its_side_is_not_turned_as_its_ground() {
+    // A quarter turn onto its side.
+    let side = Quat::new(759_250_125, 759_250_125, 0, 0).unwrap();
+    assert!(turned_as_its_ground(Quat::IDENTITY));
+    for yaw in [500, -500] {
+        assert!(turned_as_its_ground(Quat::from_yaw_mdeg(yaw).unwrap()));
+    }
+    for yaw in [2_000, 90_000, 180_000] {
+        assert!(!turned_as_its_ground(Quat::from_yaw_mdeg(yaw).unwrap()));
+    }
+    assert!(!turned_as_its_ground(side));
+}
+
 /// How often a take-apart's crew takes up again a part that lies on the way back to where it lay: laid down out of its
 /// place first, or set down on the way. After that it stays where it is.
 const TAKEN_ON: u8 = 3;
@@ -9130,8 +9155,15 @@ impl Engine {
                 lay.position.z + shift[1],
             ]
             .map(replica::sky::int);
-            let put = BTreeMap::from([(1, ground.to_value()), (3, Value::Array(point.to_vec()))]);
-            let a = at_member(&m, crew, Verb::Put, put);
+            // A put on bare ground turns a part as the ground is. One that lay turned otherwise, on its side say, is
+            // set down as its crew holds it, which is as it took it up.
+            let a = if turned_as_its_ground(lay.orientation) {
+                let put =
+                    BTreeMap::from([(1, ground.to_value()), (3, Value::Array(point.to_vec()))]);
+                at_member(&m, crew, Verb::Put, put)
+            } else {
+                at_member(&m, crew, Verb::SetDown, BTreeMap::new())
+            };
             let c = &mut b.runner.controller;
             if let Err(r) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
                 if self.takes_held_up(crew, at, front, now) {
