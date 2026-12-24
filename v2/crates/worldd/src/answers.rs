@@ -2547,6 +2547,9 @@ enum CheckJob {
     PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
+    /// #10197: committed edits with the ground their guards were judged on, dropped here for the same reason: in a world
+    /// 4 km a side that takes 9 to 15 ms. Nothing reads them again.
+    Spent(Vec<Planned>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
     PlaceClasses(Box<(Vec<sim::slots::PlaceAt>, BTreeSet<Id>)>),
 }
@@ -6441,7 +6444,7 @@ impl Clock {
     /// whole, naming the failing operation. Placed nodes take their ids from the world's lineage, on the counter its
     /// intent ids use, so the two never meet.
     fn edits(&mut self, now: Micros) {
-        let mut kept = Vec::new();
+        let (mut kept, mut spent) = (Vec::new(), Vec::new());
         let mut keep = |checked: &mut Result<Checked, Refused>| {
             if let Ok((.., Some(maps), _, _, _)) = checked {
                 kept.push(std::mem::take(&mut maps.surfaces));
@@ -6634,11 +6637,11 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
-                done.map(|(c, mine)| (c, mine, places, before, update, brought))
+                done.map(|(done, mine)| (done, mine, places, before, update, brought, c))
             });
             let step = self.steps.remove(&id);
             match committed {
-                Ok((c, mine, places, before, update, brought)) => {
+                Ok((c, mine, places, before, update, brought, planned)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
@@ -6688,14 +6691,18 @@ impl Clock {
                         let entries = k.receipts.entries(id).to_vec();
                         edit_receipt((actor, sequence, id), entries, c.names, brought)
                     });
+                    spent.push(planned);
                 }
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
             }
         }
-        if !kept.is_empty()
-            && let Some(tx) = &self.edits
-        {
-            let _ = tx.send(CheckJob::Release(kept));
+        if let Some(tx) = &self.edits {
+            if !kept.is_empty() {
+                let _ = tx.send(CheckJob::Release(kept));
+            }
+            if !spent.is_empty() {
+                let _ = tx.send(CheckJob::Spent(spent));
+            }
         }
     }
 
@@ -14878,6 +14885,10 @@ fn edit_checker(
                         drop(kept);
                         continue;
                     }
+                    Ok(CheckJob::Spent(edits)) => {
+                        drop(edits);
+                        continue;
+                    }
                     // #7688: the place classes judged again on this thread's town, with every committed edit
                     // installed; a panic or a failed write is the clock's fault by name, never the clock's stop.
                     Ok(CheckJob::PlaceClasses(job)) => {
@@ -15430,6 +15441,7 @@ fn edit_checker(
                     CheckJob::Reprepare(_)
                     | CheckJob::PlaceOwed(_)
                     | CheckJob::Release(_)
+                    | CheckJob::Spent(_)
                     | CheckJob::PlaceClasses(_) => {
                         continue;
                     }
