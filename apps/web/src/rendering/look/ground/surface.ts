@@ -130,16 +130,22 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
     tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
     if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
-      vec2 wasX = groundDx, wasY = groundDy; // kept, not asked for again: in a branch that not all four points of a block take, how fast a value changes is not defined
-      groundDx = toWind * groundDx * vec2( 0.28, 1.0 ); groundDy = toWind * groundDy * vec2( 0.28, 1.0 );
-      vec4 blown = groundRaw( vec2( inWind.x * 0.28, inWind.y ), 1.0 / 26.0, vec2( 0.9950, 0.0998 ) );
-      groundDx = wasX; groundDy = wasY;
-      float carried = ( ( blown.x - 0.5 ) * 1.9 + ( fine.y - 0.5 ) * 0.9 + ( lumps2.z - 0.45 ) * 0.35 + ( lumps.z - 0.45 ) * 0.22 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + ( grains.w - 0.5 ) * 0.22;
-      // each side's own colour from well beyond the border, where it is whole
+      // which way the floor lies, and how many metres off its edge is: the map holds a soft step of known width
       vec2 e = vec2( 0.75 * uGroundRegion.z, 0.0 ), over = vec2( texture2D( uGroundField, gUv + e.xy ).a - texture2D( uGroundField, gUv - e.xy ).a, texture2D( uGroundField, gUv + e.yx ).a - texture2D( uGroundField, gUv - e.yx ).a );
-      over *= ( uGroundMix.x + 0.6 ) * uGroundRegion.z / max( length( over ), 1e-4 );
+      over /= max( length( over ), 1e-4 ); float inside = 0.59 * max( 0.2, 0.4 * uGroundMix.x ) * log( tended / ( 1.0 - tended ) ), at_ = 4.0 * tended * ( 1.0 - tended );
+      // how far a tongue reaches is asked where it starts from the edge, so each hangs together with its own ground and none is an island
+      vec2 wasX = groundDx, wasY = groundDy, root = vec2( - over.y, over.x ); // kept, not asked for again: in a branch that not all four points of a block take, how fast a value changes is not defined
+      root = toWind * ( gp - 0.88 * clamp( inside, -4.0, 4.0 ) * ( over + root * clamp( 1.6 * dot( wind, root ) * dot( wind, over ), -0.8, 0.8 ) ) + 0.55 * ( fine.zx - 0.5 ) ); // aslant, as the wind blows
+      groundDx = toWind * groundDx * vec2( 0.28, 1.0 ); groundDy = toWind * groundDy * vec2( 0.28, 1.0 );
+      vec4 blown = groundRaw( vec2( root.x * 0.28, root.y ), 1.0 / 26.0, vec2( 0.9950, 0.0998 ) );
+      groundDx = wasX; groundDy = wasY;
+      float carried = clamp( ( blown.x - 0.5 ) * 2.1, -0.40, 0.40 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + at_ * ( ( fine.y - 0.5 ) * 0.30 + ( lumps2.z - 0.45 ) * 0.30 + ( lumps.z - 0.45 ) * 0.25 );
+      // seen near, the last of it are single grains that thin out; from farther the same share of both
+      float grainy = SEEN( 0.02 ), soft_ = mix( 0.13, 0.035, grainy ); carried += ( grains.w - 0.5 ) * 0.60 * at_ * grainy;
+      // each side's own colour from well beyond the border, where it is whole
+      over *= ( uGroundMix.x + 0.6 ) * uGroundRegion.z;
       vec4 floor_ = texture2D( uGroundColour, gUv + over ), plain_ = texture2D( uGroundColour, gUv - over );
-      tended = smoothstep( 0.38, 0.62, tended + carried );
+      tended = smoothstep( 0.5 - soft_, 0.5 + soft_, tended + carried );
       if ( min( floor_.a, plain_.a ) > -20000.0 ) gBase = mix( gBase, mix( plain_.rgb, floor_.rgb, tended ), gMap );
     }
     // right behind a thing its shadow begins a little late, and a bright line would run along its foot
