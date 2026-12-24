@@ -977,9 +977,8 @@ struct Sent {
 const LETS_PASS: Micros = 10_000_000;
 
 /// Which of the others the `i`th of `all` lets pass: one whose way leads so near the place the `i`th is to stand at that
-/// both have no room there (`room` of the two), and that cannot keep further from it, for no ground is `free` to it on
-/// the side its way goes by (a way along a wall, or round a build). It would find the `i`th in its way and never come
-/// past. Of two in each other's way so, the one with less left to go waits. While another's way is not known yet, one
+/// both have no room there (`room` of the two), where the ground beside that place is not `free` to it on both sides (a
+/// way along a wall, or round a build). It would find the `i`th in its way there, and may not come past. Of two in each other's way so, the one with less left to go waits. While another's way is not known yet, one
 /// with less left that has not set out waits for that too: it could stand in it before it is. Everybody else sets out at
 /// once, and nobody waits for one that is past, has arrived or has left.
 fn lets_pass(
@@ -999,7 +998,7 @@ fn lets_pass(
         let from = std::iter::once(&all[o].feet).chain(way);
         from.zip(way).any(|(a, b)| {
             turning::near_chord(*a, *b, at, room)
-                && !clear_of(*a, *b, at, room).into_iter().any(|q| free(o, q))
+                && beside(*a, *b, at, room).into_iter().any(|q| !free(o, q))
         })
     };
     if left(i) <= crate::bodies::ON_PLACE {
@@ -1020,24 +1019,12 @@ fn lets_pass(
     })
 }
 
-/// Where one whose way goes from `a` to `b` passes `at` with `room` between them: on the side of `at` its way goes by, or
-/// on both when it leads right through it.
-fn clear_of(a: Vec3, b: Vec3, at: Vec3, room: i64) -> Vec<Vec3> {
-    let v = |p: Vec3, q: Vec3| [i128::from(q.x - p.x), i128::from(q.z - p.z)];
-    let (d, m) = (v(a, b), v(a, at));
-    let along = d[0] * d[0] + d[1] * d[1];
-    let t = (m[0] * d[0] + m[1] * d[1]).clamp(0, along);
-    let by = |k: usize| d[k] * t / along.max(1) - m[k];
-    let (off, across) = ([by(0), by(1)], [-d[1], d[0]]);
-    let out = |u: [i128; 2]| {
-        let long = (u[0] * u[0] + u[1] * u[1]).isqrt().max(1);
-        let to = |k: usize| (u[k] * i128::from(room) / long) as i64;
-        Vec3::new(at.x + to(0), at.y, at.z + to(1))
-    };
-    match off[0].abs().max(off[1].abs()) > i128::from(skills::route::ON_SPOT) {
-        true => vec![out(off)],
-        false => vec![out(across), out([-across[0], -across[1]])],
-    }
+/// Where one whose way goes from `a` to `b` passes `at` with `room` between them, on either side.
+fn beside(a: Vec3, b: Vec3, at: Vec3, room: i64) -> [Vec3; 2] {
+    let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
+    let long = (dx * dx + dz * dz).isqrt().max(1);
+    let to = |d: i128| (d * i128::from(room) / long) as i64;
+    [1, -1].map(|k| Vec3::new(at.x - k * to(dz), at.y, at.z + k * to(dx)))
 }
 
 #[test]
@@ -1075,7 +1062,12 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     let past = sent(p(-900, 1_950), east, Some(&round[1..]));
     assert_eq!(waits(&[past, near(None)]), [None, None]);
     assert_eq!(waits(&[sent(east, east, None), near(None)]), [None, None]);
-    // The same two on open ground: the first steps aside where the other stands, and nobody waits.
+    // So too when its way goes by on the open side: walking round the other, it may get between it and the build.
+    let out = [p(-938, 1_982), p(938, 1_982), east];
+    let first_out = sent(p(-3_000, -1_200), east, Some(&out));
+    let near_out = sent(p(-3_000, -400), west, None);
+    assert_eq!(waits(&[first_out, near_out]), [None, Some(0)]);
+    // The same two on open ground: the first goes round the other on either side, and nobody waits.
     let all = [first(Some(&by)), near(Some(&straight))];
     assert_eq!(
         [0, 1].map(|i| lets_pass(&all, i, |_, _| 560_000, open)),
