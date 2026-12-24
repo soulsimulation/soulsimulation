@@ -1113,14 +1113,19 @@ fn i9142_a_restart_with_a_beam_going_in_above_three_metres() {
 /// is free.
 #[test]
 fn i9142_a_way_back_that_stays_blocked_ends() {
-    // The third under the beam's way, between the two who take it: a body's room from each, and all of them clear of
-    // the next frame's ladder.
-    let above = [(2, (-572, -1_300)), (4, (-572, -1_800)), (3, (-572, -2_300))];
-    let (mut k, crew, beam, put) = beam_below_by("9142-up-blocked", (UPPER, -1), &above);
+    // The third under the beam's way, a body's room from each of the two who take it, and all three clear of the
+    // ladders.
+    let above = [
+        (2, (572, -580)),
+        (3, (572, -1_660)),
+        (4, (390, -1_120)),
+    ];
+    let place = ("beam_1_upper_r", 1);
+    let (mut k, crew, beam, put) = beam_below_by("9142-up-blocked", place, &above);
     k.join_apart(crew, 2);
     let before = super::deck::node_samples(&k.w, crew).len();
     k.hands[0].send("part:put", crew, put);
-    k.until_node(crew, before, |_, at| at[1] >= 3_800 && at[0] >= -640);
+    k.until_node(crew, before, |_, at| at[1] >= 3_800 && at[0] <= 640);
     let tall = Value::Bytes(br#"{"hair":"bob","height":1.95}"#.to_vec());
     k.hands[4].send_to("life:look", None, BTreeMap::from([(1, tall)]));
     let got = socket_end(&mut k.hands[4].s);
