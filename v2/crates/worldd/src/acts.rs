@@ -88,7 +88,7 @@ use sim::host::{Geometry, Staged};
 use sim::mover::Body as Moved;
 use sim::moves::{Moves, Reach};
 use sim::timers::{DueList, Timer};
-use sim::walk::stall::{Watch, blocker, closers};
+use sim::walk::stall::{Watch, blocker, closers, placed_closers};
 use sim::walk::town::{Split, View};
 use skills::form_runner::Limits;
 
@@ -195,6 +195,18 @@ pub(crate) fn way_closed(
         })
         .collect();
     closed_by(&by)
+}
+
+/// What a walk ended [`BLOCKED`] says when nobody who could step aside closes its way (#10423): those held in a place of
+/// a thing who do (`placed`, none for one kept from the asker), else the thing or the edge nearest (`thing`,
+/// [`blocker`]); and the one next step.
+fn stopped_by(placed: &[Option<Id>], thing: &str) -> String {
+    const ROUND: &str = "next: walk to another point first, then send this again";
+    match placed {
+        [] => format!("{thing}; {ROUND}"),
+        [_] => format!("{} is in the way, in its place there; {ROUND}", named(placed)),
+        _ => format!("{} are in the way, in their places there; {ROUND}", named(placed)),
+    }
 }
 
 /// `words` of an act refused `out-of-reach` whose walk stopped short, with who stands on its line (`by`, [`closed_by`],
@@ -9195,7 +9207,8 @@ impl Acts {
                     watch.forget(body);
                 } else if forms.stall(w, body, BLOCKED, now) {
                     let by = closers(w.controller, body, node, here, aim);
-                    blocked.push((body, by, blocker(w.tree, node, here)));
+                    let placed = placed_closers(w.controller, body, node, here, aim);
+                    blocked.push((body, by, placed, blocker(w.tree, node, here)));
                     if approaching {
                         approached.insert(body);
                     }
@@ -9240,13 +9253,14 @@ impl Acts {
                 }
                 forms.stall(w, body, BLOCKED, now).then(|| {
                     let by = closers(w.controller, body, node, here, aim);
-                    (by, blocker(w.tree, node, here))
+                    let placed = placed_closers(w.controller, body, node, here, aim);
+                    (by, placed, blocker(w.tree, node, here))
                 })
             });
-            if let Some((by, why)) = ended {
+            if let Some((by, placed, why)) = ended {
                 // Its walk is over: none of its legs set aside resume.
                 watch.forget(body);
-                blocked.push((body, by, why));
+                blocked.push((body, by, placed, why));
                 if approaching {
                     approached.insert(body);
                 }
@@ -9310,10 +9324,16 @@ impl Acts {
         self.came = came;
         lines.retain(|b, _| running.contains(b));
         self.lines = lines;
-        // #9248: a Soul that closes the way is what is named, with what to do; else the thing or the edge nearest.
-        for (body, by, thing) in blocked {
+        // #9248: a Soul that closes the way is what is named, with what to do; else those in their places who do, or the
+        // thing or the edge nearest (#10423).
+        for (body, by, placed, thing) in blocked {
             let by = way_closed(&self.closed, tree, body, by);
-            self.blocked.insert(body, by.unwrap_or(thing));
+            let words = by.unwrap_or_else(|| {
+                let seen = |id: Id| self.closed.tells_of(tree, id, Some(body)).then_some(id);
+                let placed: Vec<_> = placed.iter().map(|(id, ..)| seen(*id)).collect();
+                stopped_by(&placed, &thing)
+            });
+            self.blocked.insert(body, words);
         }
         self.approached = approached;
         for t in fired {

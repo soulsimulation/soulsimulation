@@ -81,7 +81,9 @@ impl Together {
         };
         parse(&format!(
             r#"{{ "format": "souls-entry/1", "kind": "test:reel", "owner": "thing",
-          "state": {{ "over": {{ "n": 28, "type": "bool", "default": false, "audience": {{ "rule": "everyone" }} }} }},
+          "state": {{ "over": {{ "n": 28, "type": "bool", "default": false, "audience": {{ "rule": "everyone" }} }},
+            "came": {{ "n": 29, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 1000,
+              "audience": {{ "rule": "everyone" }} }} }},
           "links": {{ "one_of": {{ "n": 1, "from": "body", "most": {}, "audience": {{ "rule": "everyone" }} }} }},
           "points": {{ {} }}, "slots": {{ {} }},
           "geometry": {{ "bounds_mm": [2400, 100, 2400] }},
@@ -92,6 +94,14 @@ impl Together {
               {{ "need": "state", "field": "over", "is": false }}],
             "steps": [{{ "step": "walk_to", "point": {{ "arg": "place" }} }}{sit}],
             "effects": [{{ "change": "link", "link": "one_of", "from": "actor", "event": "joined" }},
+              {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }},
+            "join_and_count": {{ "who": "anyone", "starts": "act",
+            "takes": {{ "place": {{ "type": "slot",
+              "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+            "needs": [{{ "need": "slot_free", "slot": {{ "arg": "place" }} }},
+              {{ "need": "state", "field": "came", "at_most": 999 }}],
+            "steps": [{{ "step": "walk_to", "point": {{ "arg": "place" }} }}{sit}],
+            "effects": [{{ "change": "set", "field": "came", "by": 1, "event": "counted" }},
               {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }},
             "finish": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
               "effects": [{{ "change": "set", "field": "over", "to": true, "event": "finished" }},
@@ -150,13 +160,14 @@ fn about([x, z]: [i64; 2]) -> Vec3 {
 /// stays.
 type Comer = ([i64; 2], Option<(usize, i64)>);
 
-/// What one of them does later: walks off to a point (mm from the middle), stops what it was doing, asks for a place,
-/// or asks the thing's own act.
+/// What one of them does later: walks off to a point (mm from the middle), stops what it was doing, asks for a place
+/// (by the act that also counts who came, which holds the thing whole), or asks the thing's own act.
 #[derive(Clone, Copy)]
 enum Then {
     Walks([i64; 2]),
     Stops,
     Joins(usize),
+    JoinsAndCounts(usize),
     Does(&'static str),
 }
 
@@ -259,25 +270,22 @@ fn played(
 /// A final answer: at which tick (to a second), how, and a refusal's words.
 type Said = (i64, Result<Vec<u64>, String>, String);
 
-/// [`played`], with the answer to each act of `then`.
-fn played_on(
-    what: &Together,
-    comers: &[Comer],
-    then: &[(usize, Then, i64)],
-    until: i64,
-) -> (Vec<Fared>, Vec<Option<Said>>) {
+/// The thing on open ground, and those who come to it.
+fn built(comers: &[Comer]) -> Replica {
     let g = ground();
-    let built = || {
-        let mut built = vec![
-            create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
-            borrowing(create(reel(), "test:borrower", g, reel_at()), REEL, &[]),
-        ];
-        for (k, (from, _)) in comers.iter().enumerate() {
-            built.push(create(dancer(k), WALKER, g, about(*from)));
-        }
-        built.extend(corner_posts(g));
-        world_of(zone_place(), built)
-    };
+    let mut built = vec![
+        create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+        borrowing(create(reel(), "test:borrower", g, reel_at()), REEL, &[]),
+    ];
+    for (k, (from, _)) in comers.iter().enumerate() {
+        built.push(create(dancer(k), WALKER, g, about(*from)));
+    }
+    built.extend(corner_posts(g));
+    world_of(zone_place(), built)
+}
+
+/// [`built`] served in lockstep on the log `store` holds.
+fn begun(what: &Together, comers: &[Comer], store: Mem) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     let (of, who) = (what.clone(), comers.to_vec());
@@ -292,8 +300,25 @@ fn played_on(
         kinds: Json::Obj(vec![(REEL.into(), what.entry())]).into(),
         moves: Json::Obj(Vec::new()),
     };
+    let world =
+        answers::start(built(comers), rules, store.clone(), cfg).expect("the world starts");
+    Run {
+        world,
+        store,
+        path: std::path::PathBuf::new(),
+    }
+}
+
+/// [`played`], with the answer to each act of `then`.
+fn played_on(
+    what: &Together,
+    comers: &[Comer],
+    then: &[(usize, Then, i64)],
+    until: i64,
+) -> (Vec<Fared>, Vec<Option<Said>>) {
+    let g = ground();
     let store = Mem::with(Vec::new());
-    let world = answers::start(built(), rules, store.clone(), cfg).expect("the world starts");
+    let world = begun(what, comers, store.clone()).world;
     let send = |tick: i64, bytes: Vec<u8>| {
         let (reply, rx) = std::sync::mpsc::channel();
         world
@@ -316,6 +341,9 @@ fn played_on(
                 }
                 Then::Stops => stop_bytes(dancer(*k), 2, 1),
                 Then::Joins(place) => join_bytes(what, *k, 2, *place),
+                Then::JoinsAndCounts(place) => {
+                    place_bytes(*k, 2, "test:join_and_count", what.join(*place).1)
+                }
                 Then::Does(verb) => {
                     intent_bytes(dancer(*k), 2, verb, Some(reel()), BTreeMap::new())
                 }
@@ -361,7 +389,7 @@ fn played_on(
         .map(|(k, (from, _))| (dancer(k), about(*from)))
         .collect();
     let mut step = BTreeMap::<Id, i64>::new();
-    let mut r = built();
+    let mut r = built(comers);
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -410,6 +438,11 @@ fn played_on(
 /// The ask of dancer `k` for place `place`.
 fn join_bytes(what: &Together, k: usize, sequence: u64, place: usize) -> Vec<u8> {
     let (verb, slot) = what.join(place);
+    place_bytes(k, sequence, &verb, slot)
+}
+
+/// Dancer `k`'s act `verb` with the place `slot` named.
+fn place_bytes(k: usize, sequence: u64, verb: &str, slot: String) -> Vec<u8> {
     let named = p(&[(
         1,
         Value::Array(vec![Value::Array(vec![
@@ -417,7 +450,7 @@ fn join_bytes(what: &Together, k: usize, sequence: u64, place: usize) -> Vec<u8>
             Value::Bytes(slot.into_bytes()),
         ])]),
     )]);
-    intent_bytes(dancer(k), sequence, &verb, Some(reel()), named)
+    intent_bytes(dancer(k), sequence, verb, Some(reel()), named)
 }
 
 /// How many of those who asked are not in the place they asked for; each is printed.
@@ -550,11 +583,73 @@ fn i10315_a_thing_is_not_taken_away_while_a_place_of_it_is_kept() {
         words.contains("no new way to it is begun after "),
         "{words}"
     );
-    assert!(words.contains("next: "), "{words}");
+    // #10423: no other place helps who wants the thing away.
+    assert!(words.contains("next: ask again then"), "{words}");
     let (tick, answer) = fared[0].answer.as_ref().expect("answered");
     assert!(answer.is_err() && *tick < 1_500, "{tick}: {answer:?}");
     let (_, again, words) = said[1].as_ref().expect("answered");
     assert!(again.is_ok(), "{words}");
+}
+
+/// An act that holds the thing whole for its walk would keep everybody from it while the crowd keeps it from its place:
+/// it is refused at once, with what to do next, and the thing is free.
+#[test]
+fn i10423_who_holds_the_thing_whole_is_refused_at_once() {
+    let mut all = shut_in();
+    all[0].1 = None;
+    all.push(HOST);
+    let then = [
+        (0, Then::JoinsAndCounts(2), 1),
+        (all.len() - 1, Then::Does("test:fold"), 700),
+    ];
+    let (_, said) = played_on(&dance(), &all, &then, 2_400);
+    println!("#10423 held whole: {said:?}");
+    let (tick, answer, words) = said[0].as_ref().expect("answered");
+    assert!(answer.is_err() && *tick < 600, "{tick}: {answer:?}");
+    assert!(words.contains("next: "), "{words}");
+    let (_, fold, words) = said[1].as_ref().expect("answered");
+    assert!(fold.is_ok(), "{words}");
+}
+
+/// A world started again while the crowd keeps a Soul from its place keeps nothing for it: the thing can be taken away
+/// at once, and the same join sent again is answered as the first would have been.
+#[test]
+fn i10423_a_restart_while_one_is_kept_leaves_nothing_kept() {
+    let mut all = shut_in();
+    all.push(HOST);
+    let fold = |sequence| {
+        let host = dancer(all.len() - 1);
+        intent_bytes(host, sequence, "test:fold", Some(reel()), BTreeMap::new())
+    };
+    for again in [false, true] {
+        let store = Mem::with(Vec::new());
+        let run = begun(&dance(), &all, store.clone());
+        let join = arrive(&run, 1, join_bytes(&dance(), 0, 1, 2));
+        let refused = arrive(&run, 300, fold(1));
+        run_to(&run, 340);
+        let (_, how, words) = ended(&refused);
+        assert_eq!(how, Err("thing-reserved".to_owned()), "{words}");
+        assert!(words.contains("is kept for "), "{words}");
+        let open = |f: Vec<u8>| answers::progress_of(&f).is_some();
+        assert!(join.try_iter().all(open), "still on its way");
+        run.world.stop();
+
+        let run = begun(&dance(), &all, store);
+        let mut tick = 345;
+        if again {
+            let join = arrive(&run, tick, join_bytes(&dance(), 0, 1, 2));
+            tick += 2_400;
+            run_to(&run, tick);
+            let (_, how, words) = ended(&join);
+            println!("#10423 sent again after a restart: {how:?} {words}");
+            assert!(how.is_err() && words.contains("next: "), "{how:?} {words}");
+        }
+        let folded = arrive(&run, tick + 5, fold(2));
+        run_to(&run, tick + 100);
+        let (_, how, words) = ended(&folded);
+        assert_eq!(how, Ok(()), "again {again}: {words}");
+        run.world.stop();
+    }
 }
 
 /// Two who stand in each other's places, each asking for the other's: neither waits for ever, and none ends inside the
@@ -662,8 +757,8 @@ fn nearest_two(comers: &[Comer], fared: &[Fared]) -> i64 {
 }
 
 /// Fifty at once, from one side: into an open block of places, and into one shut in all round by others who stay.
-/// Everybody is answered, and whoever still tried when its minute was over hears from the place itself who or what keeps
-/// it out, and what to do next.
+/// Everybody is answered, and whoever is left out hears what to do next (#10423: also one whose first walk stalled among
+/// Souls in their places); whoever still tried when its minute was over, from the place itself.
 #[test]
 fn i10315_fifty_at_once_are_all_answered() {
     for shut in [false, true] {
@@ -675,11 +770,11 @@ fn i10315_fifty_at_once_are_all_answered() {
         assert!(shut || left <= 6, "{left} left out");
         for (k, f) in fared.iter().take(50).enumerate() {
             let (tick, answer) = f.answer.as_ref().expect("answered in the end");
-            if let Err(why) = answer
-                && *tick > 1_300
-            {
-                assert_ne!(why, "act.timed-out", "{k}");
-                assert_ne!(why, "walk.blocked", "{k}");
+            if let Err(why) = answer {
+                if *tick > 1_300 {
+                    assert_ne!(why, "act.timed-out", "{k}");
+                    assert_ne!(why, "walk.blocked", "{k}");
+                }
                 let said = ["next: ", "ask again"].iter().any(|s| f.words.contains(s));
                 assert!(said, "{k}: {why} {}", f.words);
             }

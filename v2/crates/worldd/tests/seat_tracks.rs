@@ -1022,6 +1022,47 @@ fn a_sit_waits_while_a_body_walks_across_its_way_then_seats() {
     assert!(in_chair(&b));
 }
 
+/// #10423: a bare sit held by somebody crossing its way says who holds it and what to do next, for an act whose time is
+/// over meanwhile (before: no word); the crossing walk itself is held by nobody.
+#[test]
+fn i10423_a_sit_held_by_a_body_crossing_its_way_says_who() {
+    let from = Vec3::new(seat().x - 1_500_000, 0, seat().z - 100_000);
+    let mut b = world_of(&Placed::new(), 0, stand(), &[(other(), from)], false).expect("the world");
+    let mut now = 4 * TICK;
+    b.step(now);
+    let line = ((stand().x, stand().z), (seat().x, seat().z));
+    let across = Ask::Walk {
+        node: pose(&b).frame.node,
+        point: Some(Vec3::new(seat().x + 1_500_000, 0, seat().z - 100_000)),
+        gait: None,
+    };
+    ask_by(&mut b, other(), 1, across, &mut now).expect("the walk starts");
+    while to_segment(place_of(&b, other()), line.0, line.1) >= sim::controller::LANDING_ROOM {
+        now += TICK;
+        b.step(now);
+        assert!(now < 20_000_000, "never in the way");
+    }
+    let sit = Asked {
+        body: body(),
+        actor: Actor::Soul(body()),
+        ask: Ask::Sit { thing: chair() },
+        fallbacks: Vec::new(),
+    };
+    assert_eq!(held_sit_of(&mut b, sit, &mut now), None, "held");
+    let (town, _) = town();
+    let words = b.sit_held_by(&town.tree, id(102)).expect("held by somebody");
+    println!("#10423 {words}");
+    assert!(words.contains(&replica::world_model::show(other())), "{words}");
+    assert!(words.ends_with("next: ask again once it has passed"), "{words}");
+    assert_eq!(b.sit_held_by(&town.tree, id(101)), None);
+}
+
+/// Intent 102's bare sit, asked: its answer within two ticks, `None` while it waits.
+fn held_sit_of(b: &mut Bodies, sit: Asked, now: &mut i64) -> Option<Result<(), Refusal>> {
+    let at_once = b.start(vec![(id(102), sit)]).pop().map(|(_, r)| r);
+    at_once.or_else(|| held_sit(b, 2, 2, now))
+}
+
 /// P4e R2: a body seated, a second standing on its stand point (a walk there is refused `spot-none-near` while the
 /// seat is held, so the world is restarted from the seated one's checkpoint with the second placed there); the first
 /// rises. It climbs out (handed onto the floor at the seat's point and carried in a straight line), lands at least
