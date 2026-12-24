@@ -316,6 +316,10 @@ fn i10415_where_it_stands_and_what_stays_are_said() {
         .map(|s| (s.why.as_str(), s.other))
         .collect();
     assert_eq!(whys, [("taken", Some(by)), ("taken", None)]);
+    let solids = Fact::Field(replica::select::F_SOLIDS);
+    let shape = left(&live, &open, vec![stays(a, solids, Why::Taken(Some(by)))]);
+    let says = format!("{it}'s shape ({other} stands there by now)");
+    assert!(shape.words.contains(&says), "{}", shape.words);
     let unseen = left(&live, &|_, id| id == by, both());
     assert!(
         unseen.words.contains("(something stands there by now)"),

@@ -389,6 +389,7 @@ fn field_words(tree: &Tree, entries: &Json, s: &Stays, field: u64) -> String {
         replica::tint::F_TINT => "colour".to_owned(),
         F_OWNER | F_ACCESS => "owner and who may use it".to_owned(),
         F_CLAIMS | F_DISTRICTS => "claims".to_owned(),
+        f if sim::ground::shapes(f) => "shape".to_owned(),
         sky::F_WEATHER_UNTIL => "weather".to_owned(),
         f if (sky::F_WEATHER..=sky::F_WEATHER_NEXT).contains(&f) => "weather".to_owned(),
         f => format!("field {f}"),
