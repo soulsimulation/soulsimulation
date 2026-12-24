@@ -1636,13 +1636,38 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
         (2, Value::Uint(k.slots["j2"])),
         (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
     ]);
-    k.hands[2].send("part:put", c, put);
-    std::thread::sleep(Duration::from_secs(1));
-    k.walk(
-        &[(0, Bay::at(1_700, dz))],
-        "Soul 1 steps in the walker's way",
+    // TRIAL, never merged: the wait varied, and where everybody stands when Soul 1's walk ends.
+    let wait: u64 = std::env::var("L2WAIT").map_or(1_000, |v| v.parse().unwrap());
+    let bodies: Vec<Id> = (0..4).map(|n| body_of(&k.w, k.w.souls[n])).collect();
+    let o = Bay::at(0, 0);
+    let mm = |p: Vec3| ((p.x - o.x) / 1000, (p.z - o.z) / 1000);
+    eprintln!(
+        "BODIES {:?} middle {:?}",
+        bodies.iter().map(|b| b.counter()).collect::<Vec<_>>(),
+        (o.x / 1000, o.z / 1000)
     );
+    k.hands[2].send("part:put", c, put);
+    std::thread::sleep(Duration::from_millis(wait));
+    let (g, t0) = (k.w.ground, std::time::Instant::now());
+    k.hands[0].walk_to(g, Bay::at(1_700, dz));
+    let walk = socket_end(&mut k.hands[0].s);
+    eprintln!(
+        "WALK ENDS kind {} '{}' '{}' after {} ms, wait {wait}",
+        walk.kind,
+        walk.reason,
+        walk.detail,
+        t0.elapsed().as_millis()
+    );
+    for (n, b) in bodies.iter().enumerate() {
+        eprintln!("AT Soul {} {:?}", n + 1, mm(body_at(&k.w, *b)));
+    }
+    eprintln!("AT part {:?}", mm(where_is(&k.w, j).2));
+    assert_eq!(walk.kind, 1, "Soul 1 steps in the walker's way");
     let got = socket_end(&mut k.hands[2].s);
+    eprintln!(
+        "PUT ENDS kind {} '{}' '{}'",
+        got.kind, got.reason, got.detail
+    );
     println!("the put ends {got:?}");
     assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
     // The way back takes as long as the way there.

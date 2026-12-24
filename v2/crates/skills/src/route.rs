@@ -1861,6 +1861,27 @@ impl Skill for Route {
             }
         }
         self.last = Some((p, step, turn));
+        // TRIAL, never merged: each tick of each walk, with who is near.
+        if std::env::var_os("L2TRACE").is_some() {
+            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
+            eprintln!(
+                "TRACE {} body {} at {:?} to {:?} aim {:?} step {:?} detour {:?} round {:?} rounded {} blocked {} wait {wait} near {:?}",
+                host.now() / 1000,
+                host.body().counter(),
+                mm(p),
+                mm(leg.to),
+                mm(aim),
+                step.map(|v| v / 1000),
+                self.detour.map(|(s, _, left)| (mm(s), left)),
+                self.round
+                    .map(|r| (r.at.id.counter(), r.side, r.points, r.turned)),
+                self.rounded.len(),
+                self.blocked,
+                near.iter()
+                    .map(|n| (n.id.counter(), mm(n.position), n.velocity == Vec3::ZERO))
+                    .collect::<Vec<_>>()
+            );
+        }
         walk(host, step);
         Progress::Going
     }
@@ -2014,6 +2035,10 @@ impl Route {
         (p, s): (Vec3, Vec3),
         no: bool,
     ) -> Option<Round> {
+        // TRIAL, never merged: main's walk, which keeps to no way round.
+        if std::env::var_os("L2MAIN").is_some() {
+            return None;
+        }
         let q = b.position;
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
