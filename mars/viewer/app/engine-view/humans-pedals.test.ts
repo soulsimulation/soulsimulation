@@ -45,7 +45,7 @@ test('#10414: a rider of any size has its feet on the pedals or as near as its l
   try { for (const height of [1.45, 1.75, 2]) {
     const views = new HumanViews(); views.setTemplates([await template(height)]);
     try {
-      const draw = (f: SampledHuman) => { views.setFrame([f], f.p[2] / 5 + 9); views.render(1); return views.bodyObject('rider')!; };
+      const draw = (f: SampledHuman, time = f.p[2] / 5 + 9) => { views.setFrame([f], time); views.render(1); return views.bodyObject('rider')!; };
       const long = (h: THREE.Object3D) => (['L', 'R'] as const).map((s) => { const [a, b, c] = joints(h, s); return [a.distanceTo(b), b.distanceTo(c)]; });
       const { pedals: _, ...chair } = rider(0, 9e6), bones = long(draw(chair));
       let off = 0, sharp = 180, straight = 0, stretched = 0, step = 0, last: THREE.Vector3[] | null = null;
@@ -61,16 +61,17 @@ test('#10414: a rider of any size has its feet on the pedals or as near as its l
         }
         if (last) step = Math.max(step, ...now.map((p, i) => p.distanceTo(last![i]))); last = now;
       }
-      // on: from the chair's legs to the pedals over 0.4 s; off again the same
+      // on: from the chair's legs to the pedals over 0.4 s; off again as it begins to get up
       let jerk = 0, was: THREE.Vector3[] | null = null;
-      for (let us = 0; us <= 2e6; us += 16_667) {
-        const h = draw(us < 1e6 ? rider(0, us, undefined, { since: 2e5 }) : rider(0, us, undefined, { until: 1.2e6 })), now = [joints(h, 'L')[2], joints(h, 'R')[2]];
+      for (let us = 0; us <= 2.4e6; us += 16_667) {
+        const age = (us - 1.2e6) / 1e6, up = { activity: 'idle', baseActivity: undefined, seatHeight: undefined, activityAge: age, postureChange: { from: 'sit', fromBase: 'sit', to: 'idle', age, fromAge: 9 }, seatOrigin: { height: SADDLE, phase: 0, sample: { ...chair, activityAge: 9 } } };
+        const h = draw(age < 0 ? rider(0, us, undefined, { since: 2e5 }) : { ...rider(0, us, undefined, { until: 1.2e6 }), ...up }, 9 + us / 1e6), now = [joints(h, 'L')[2], joints(h, 'R')[2]];
         if (was) jerk = Math.max(jerk, ...now.map((p, i) => p.distanceTo(was![i]))); was = now;
       }
       assert.ok(off < (height < 1.7 ? 0.02 : 0.001), `${height} m: soles on the pedals: ${off}`);
       assert.ok(sharp > 40 && straight < 160, `${height} m: the knee between ${sharp} and ${straight} degrees`);
       assert.ok(stretched < 0.0005, `${height} m: no bone longer or shorter: ${stretched}`);
-      assert.ok(step < 0.03 && jerk < 0.05, `${height} m: no step on the way round (${step}), nor getting on and off (${jerk})`);
+      assert.ok(step < 0.03 && jerk < 0.07, `${height} m: no step on the way round (${step}), nor getting on and off (${jerk})`);
       t.diagnostic(`${height} m: ${(off * 1000).toFixed(1)} mm off at most, knee ${sharp.toFixed(0)} to ${straight.toFixed(0)} degrees, bones ${(stretched * 1000).toFixed(2)} mm, ${(step * 1000).toFixed(0)} mm a 1/48 turn, on and off ${(jerk * 1000).toFixed(0)} mm a frame`);
     } finally { views.clear(); }
   } } finally { setHumanGround(null); }
