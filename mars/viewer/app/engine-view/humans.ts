@@ -239,7 +239,7 @@ type View = {
   carryWeight?: number;
   pedals?: SampledHuman['pedals'];
   /** Per leg: where its foot is trodden on (treadOf). */
-  treads?: { ball: number; sole: number }[];
+  treads?: Tread[];
   stoop?: Stoop;
   /** Rack-structure link stood on (engine human.on; readout). */
   on?: string;
@@ -3896,22 +3896,24 @@ function sitPose(v: View, w: number, ground: number) {
 
 /** How far a pedalling leg stretches: a pedal farther off is reached for, with the knee still bent. */
 const PEDAL_REACH = .97;
-/** #10414: from its ankle, a level foot's ball ahead and its sole below, m: from the foot's own surface, each foot by itself
- *  (a body may stand with one foot before the other). Measured once. */
-function treadOf(v: View, i: number): { ball: number; sole: number } {
+type Tread = { ball: number; sole: number; level: THREE.Quaternion };
+/** #10414: a foot as it treads, from its own surface: level as the body stands, but pointing ahead (a body may stand with a
+ *  foot before the other, or turned out); from its ankle, how far ahead its ball is and how far below its sole, m. Measured once. */
+function treadOf(v: View, i: number): Tread {
   const known = v.treads?.[i]; if (known) return known;
-  const { foot, side } = v.legs[i], ankle = foot.getWorldPosition(V()), level = foot.getWorldQuaternion(new THREE.Quaternion()).invert().premultiply(v.footRest[i]);
-  let toe = 0, sole = 0;
-  eachSkinnedWorld(v.surf.foot.get(side), _vp, (p) => { _tmp.copy(p).sub(ankle).applyQuaternion(level); toe = Math.max(toe, _tmp.x); sole = Math.max(sole, -_tmp.y); });
-  return (v.treads ??= [])[i] = { ball: toe * .6, sole };
+  const { foot, side } = v.legs[i], ankle = foot.getWorldPosition(V()), rest = foot.getWorldQuaternion(new THREE.Quaternion()).invert().premultiply(v.footRest[i]);
+  const at: THREE.Vector3[] = []; eachSkinnedWorld(v.surf.foot.get(side), _vp, (p) => { at.push(p.clone().sub(ankle).applyQuaternion(rest)); });
+  const long = Math.max(0, ...at.map((p) => Math.hypot(p.x, p.z))), toes = V(); for (const p of at) if (Math.hypot(p.x, p.z) > long * .8) toes.add(p);
+  const ahead = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(toes.z, toes.x));
+  return (v.treads ??= [])[i] = { ball: long * .6, sole: Math.max(0, ...at.map((p) => -p.y)), level: ahead.multiply(v.footRest[i]) };
 }
 /** #10414: the balls of the feet on the pedals, soles level, knees ahead and up. */
 function pedalLegs(v: View, pedals: NonNullable<View['pedals']>) {
   const { weight } = pedals;
   v.rig.holder.updateMatrixWorld(true);
   v.legs.forEach((leg, i) => {
-    const { ball, sole } = treadOf(v, i), goal = V().fromArray(leg.side > 0 ? pedals.left : pedals.right).addScaledVector(UP, sole).addScaledVector(_fwd, -ball);
-    const from = leg.foot.getWorldPosition(V()), flat = leg.foot.getWorldQuaternion(new THREE.Quaternion()).slerp(footPitch(v, i, 0), weight);
+    const { ball, sole, level } = treadOf(v, i), goal = V().fromArray(leg.side > 0 ? pedals.left : pedals.right).addScaledVector(UP, sole).addScaledVector(_fwd, -ball);
+    const from = leg.foot.getWorldPosition(V()), flat = leg.foot.getWorldQuaternion(new THREE.Quaternion()).slerp(v.rig.holder.getWorldQuaternion(new THREE.Quaternion()).multiply(level), weight);
     legTo(leg, v.ankle[i], from.lerp(goal, weight), V().copy(_fwd).addScaledVector(UP, .35), .995 + (PEDAL_REACH - .995) * weight, flat);
   });
   v.rig.holder.updateMatrixWorld(true);
