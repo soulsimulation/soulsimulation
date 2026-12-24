@@ -101,4 +101,5 @@ test('shared corners: what shares a place but not its normal or colour stays apa
   s.tri(a, c, d, grey); assert.equal(corners(), 4, 'a flat neighbour of the same colour shares its two');
   s.tri(a, c, d, red); assert.equal(corners(), 7, 'another colour: three of its own');
   s.tri(a, c, [1, -1, 0], grey); assert.equal(corners(), 10, 'another slope: three of its own'); assert.equal(s.geometry().index!.count, 34_003 * 3);
+  assert.throws(() => new Soup().add(s), /shared already/, 'its corners are no longer in the lists that `add` copies');
 });
