@@ -135,11 +135,11 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         &things,
         &ids,
         "bus",
-        ((56, -96), small),
+        ((56, -96), 2, small),
     )
 }
 
-/// The test world with `small` small things, `things` of `kinds` and the shipped `entries`, two Souls near `souls` (m),
+/// The test world with `small` small things, `things` of `kinds` and the shipped `entries`, `souls` Souls near `near` (m),
 /// and what has the names `ids` in it; `first` is the line's.
 fn made(
     tag: &str,
@@ -148,7 +148,7 @@ fn made(
     things: &[String],
     ids: &[&str],
     first: &str,
-    (souls, small): ((i64, i64), usize),
+    (near, souls, small): ((i64, i64), u64, usize),
 ) -> Line {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -185,7 +185,7 @@ fn made(
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
     let ids: BTreeMap<String, Id> = (ids.iter()).map(|&k| (k.to_owned(), nodes[k])).collect();
-    let w = seed_entries(&d, &text, 2, souls, Some(&entries));
+    let w = seed_entries(&d, &text, souls, near, Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
     let bus = ids[first];

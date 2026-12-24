@@ -14,6 +14,11 @@ const APART: [i64; 2] = [6_345, 4_340];
 const CARS: [&str; 2] = ["car_1", "car_2"];
 
 fn seeded(tag: &str) -> Line {
+    seeded_long(tag, &CARS, 2)
+}
+
+/// The same with `cars` behind the first one, and `souls` Souls.
+fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
     let rails: Vec<String> = RAILS
         .iter()
         .map(|[x, z]| format!("[{x}000,{z}000]"))
@@ -29,7 +34,7 @@ fn seeded(tag: &str) -> Line {
     };
     let solid = |[x, z]: [i64; 2], y: i64| format!("[0,0,{},{},0,0,{y},0,0]", x / 1000, z / 1000);
     // A hand's breadth from where it stands at the near stop, with the doors of them all abreast of it.
-    let mut x = -41_000;
+    let mut x = if cars.len() > 2 { -35_000 } else { -41_000 };
     add(
         "engine",
         "locomotive",
@@ -37,7 +42,9 @@ fn seeded(tag: &str) -> Line {
         90_000,
         solid(FIRST, 3_200),
     );
-    for (id, apart) in CARS.iter().zip(APART) {
+    let [first, others] = APART;
+    for (k, id) in cars.iter().enumerate() {
+        let apart = if k == 0 { first } else { others };
         x -= apart;
         add(id, "rail-wagon", [x, -100_000], 90_000, solid(CAR, 1_450));
     }
@@ -52,7 +59,9 @@ fn seeded(tag: &str) -> Line {
     ];
     let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
     let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
-    let ids = ["way", "engine", "car_1", "car_2", "near", "far"];
+    let ids: Vec<&str> = (["way", "engine", "near", "far"].iter().chain(cars))
+        .copied()
+        .collect();
     made(
         tag,
         &entries,
@@ -60,7 +69,7 @@ fn seeded(tag: &str) -> Line {
         &things,
         &ids,
         "engine",
-        ((-48, -108), 0),
+        ((-48, -108), souls, 0),
     )
 }
 
@@ -181,6 +190,93 @@ fn i10182_what_a_line_hauls_takes_its_riders_there_and_back() {
     }
     let faults: Vec<Calls> = l.said().into_iter().filter(|c| c.fault.is_some()).collect();
     assert_eq!(faults, Vec::<Calls>::new());
+}
+
+/// Four go behind the first one, with somebody in each. All of them ride there and back, over a restart at half of the
+/// round; each rider keeps the one place they took, and each of the four its distance to the one before it. Back where
+/// they got on all get off at once, each on ground of their own.
+#[test]
+fn i10182_somebody_in_each_of_four_rides_there_and_back() {
+    const FOUR: [&str; 4] = ["car_1", "car_2", "car_3", "car_4"];
+    let l = seeded_long("line-four", &FOUR, 4);
+    let (server, _) = l.serve(&[]);
+    l.until("it is laid", |c| !c.calls.is_empty());
+    let cars = FOUR.map(|c| l.ids[c]);
+    let things: Vec<Id> = std::iter::once(l.bus).chain(cars).collect();
+    let kept = |l: &Line| -> Vec<(Option<Value>, Option<Value>)> {
+        let of = |&id: &Id| (l.field_of(id, F_COURSE), l.field_of(id, F_CALLS));
+        things.iter().map(of).collect()
+    };
+    // Each waits abreast of the one they get on, and all ask at once.
+    let mut souls = [0, 1, 2, 3].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let mut bodies = Vec::new();
+    for (soul, x) in souls.iter_mut().zip([-41_500, -45_500, -50_500, -54_500]) {
+        bodies.push(goes(&l, soul, [x, -103_000]));
+    }
+    l.at("near");
+    for (soul, car) in souls.iter_mut().zip(cars) {
+        soul.send("eden:board", car, BTreeMap::new());
+    }
+    let mut seats = Vec::new();
+    for ((soul, &body), car) in souls.iter_mut().zip(&bodies).zip(cars) {
+        let got = socket_end(&mut soul.s);
+        assert_eq!(got.kind, 1, "aboard: {got:?}");
+        let (on, slot, _) = l.seat(body);
+        assert_eq!(on, car, "in the one they asked for");
+        seats.push(slot.expect("in a seat"));
+    }
+    l.between(3_000);
+    let tables: Vec<Table> = (kept(&l).iter())
+        .map(|(c, _)| c.as_ref().and_then(Course::read).expect("a course"))
+        .map(|c| c.load().expect("it loads"))
+        .collect();
+    let (from, lap) = (l.now(), tables[0].period);
+    for t in (from..from + lap).step_by(100_000) {
+        let at: Vec<Vec3> = tables.iter().map(|on| on.at(t).expect("where").0).collect();
+        for (k, two) in at.windows(2).enumerate() {
+            let [dx, dz] = [two[0].x - two[1].x, two[0].z - two[1].z].map(|d| d / 1000);
+            let far = (dx * dx + dz * dz).isqrt() - APART[k.min(1)];
+            assert!(far.abs() <= 100, "{k} is {far} mm out of its place");
+        }
+    }
+    println!("#10182 with four behind it, there and back takes {} s", lap / M);
+
+    l.at("far");
+    l.between(4_000);
+    let was = kept(&l);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    assert_eq!(kept(&l), was, "all five go on as they were");
+    let mut souls = souls.each_ref().map(|s| again(&l, s));
+    l.at("near");
+    for soul in &mut souls {
+        soul.send_to("eden:rise", None, BTreeMap::new());
+    }
+    for soul in &mut souls {
+        let rose = socket_end(&mut soul.s);
+        assert_eq!(rose.kind, 1, "gets off: {rose:?}");
+    }
+    let far: Vec<i64> = bodies.iter().map(|&b| off(&l, b, NEAR)).collect();
+    println!("#10182 they stand {far:?} mm from the near stop");
+    assert!(far.iter().all(|&f| f < 12_000), "beside it: {far:?}");
+    let stand: Vec<Vec3> = bodies.iter().map(|&b| l.seat(b).2).collect();
+    for (k, p) in stand.iter().enumerate() {
+        for q in &stand[..k] {
+            let [dx, dz] = [p.x - q.x, p.z - q.z].map(|d| d / 1000);
+            let gap = (dx * dx + dz * dz).isqrt();
+            assert!(gap >= 500, "two of them {gap} mm from each other");
+        }
+    }
+    for ((&body, car), slot) in bodies.iter().zip(cars).zip(seats) {
+        let rows = l.rows(body);
+        let aboard = |r: &(Id, Option<u64>, Vec3)| r.0 == car;
+        let first = rows.iter().position(aboard).expect("aboard");
+        let last = rows.iter().rposition(aboard).expect("aboard");
+        for r in &rows[first..=last] {
+            assert_eq!((r.0, r.1), (car, Some(slot)), "in one place all the way");
+        }
+    }
+    assert!(l.said().iter().all(|c| c.fault.is_none()), "no fault");
 }
 
 /// Somebody stands on the rails before the first one, and on the way back before the last: it stands before her both
