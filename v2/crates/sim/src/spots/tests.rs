@@ -563,10 +563,8 @@ impl ClassGround for RoundADesk {
         let in_wall = |&(w, [x, z]): &(Vec3, [i64; 2])| {
             (p.x - w.x).abs() < x + 280_000 && (p.z - w.z).abs() < z + 280_000
         };
-        (p.y == 0
-            && (p.x.abs() >= 980_000 || p.z.abs() >= 630_000)
-            && !self.0.iter().any(in_wall))
-        .then_some((p, p))
+        (p.y == 0 && (p.x.abs() >= 980_000 || p.z.abs() >= 630_000) && !self.0.iter().any(in_wall))
+            .then_some((p, p))
     }
     fn passage(&self, _: Size, _: Id, _: Vec3) -> bool {
         false
@@ -621,9 +619,12 @@ fn a_body_beside_the_asker_keeps_no_place_by_a_desk_from_it() {
     println!("1.27 m ahead: {near}, 1.29 m ahead: {far}");
     assert!(near < 1_000_000, "a pitch past both rooms: {near}");
     assert!(far > 1_400_000, "farther than that, as before: {far}");
-    // Walls 3 m long across the line, their ends 0.2 m either side of the body's middle.
+    // Walls 3 m long across the line, their ends 0.3 m either side of the body's middle: it stands in the gap.
     let wall = |x: i64| (Vec3::new(x, 0, 3_000_000), [1_500_000, 50_000]);
-    let (right, left) = (wall(3_700_000), wall(300_000));
+    let (right, left) = (wall(3_800_000), wall(200_000));
+    let gap = Vec3::new(2_000_000, 0, 3_000_000);
+    let between = RoundADesk(vec![right, left]).stand(Size::Standard, node(), gap);
+    assert!(between.is_some(), "a body may stand in the gap");
     let one = among(&[(2_000_000, 3_000_000)], &[right]);
     let both = among(&[(2_000_000, 3_000_000)], &[right, left]);
     println!("a wall on one side: {one}, on both: {both}");

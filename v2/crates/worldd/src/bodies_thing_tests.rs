@@ -1218,8 +1218,14 @@ fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
     let outside = solid("desk", (-30_000, 27_000), (700, 350), 750);
     // In the room's own frame: its middle is at (5.5, 0) m of the building's.
     let inside = outside
-        .replace(r#""parent": null"#, r#""parent": "building", "slot": {"room": "r0d"}"#)
-        .replace(r#""pose": [-30000, 0, 27000, 0], "world": [-30000, 0, 27000, 0]"#, r#""pose": [-700, 0, -1200, 0]"#);
+        .replace(
+            r#""parent": null"#,
+            r#""parent": "building", "slot": {"room": "r0d"}"#,
+        )
+        .replace(
+            r#""pose": [-30000, 0, 27000, 0], "world": [-30000, 0, 27000, 0]"#,
+            r#""pose": [-700, 0, -1200, 0]"#,
+        );
     let places = [
         (&outside, "ground", (-30_000, 27_000), 1),
         (&inside, "building/floor-0", (4_800, -1_200), -1),
@@ -1229,8 +1235,7 @@ fn a_walk_to_a_desk_ends_at_the_desk_past_the_body_beside_its_start() {
         for (dx, dz) in [(1_300, -3_000), (2_000, 3_000)] {
             let start = (x + 2_259, z + side * 3_572);
             let other = (x + dx, z + side * dz);
-            let (mut b, live, closed) =
-                bench_on(std::slice::from_ref(desk), floor, [start, other]);
+            let (mut b, live, closed) = bench_on(std::slice::from_ref(desk), floor, [start, other]);
             b.closed = Arc::new(closed);
             let walker = live.nodes["walker"];
             let id = Id::new(Scope([0x88; 16]), 31).unwrap();
