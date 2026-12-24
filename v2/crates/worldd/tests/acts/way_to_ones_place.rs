@@ -499,7 +499,8 @@ fn shut_in() -> Vec<Comer> {
     all
 }
 
-/// Eight places in a ring, 0.84 m from one to the next, and nobody within it.
+/// Eight places in a ring, 0.84 m from one to the next, nobody within it, and two more before it: one on either side of
+/// the way that comes from the west, 0.8 m off it.
 fn ring() -> Together {
     Together {
         places: [
@@ -511,6 +512,8 @@ fn ring() -> Together {
             [778, -778],
             [0, -1_100],
             [-778, -778],
+            [-1_500, 800],
+            [-1_500, -800],
         ]
         .to_vec(),
         seats: false,
@@ -519,7 +522,8 @@ fn ring() -> Together {
 }
 
 /// #10423: a walk of its own to a point within a ring of those in their places comes no nearer than the ring. They step
-/// aside for nobody, so it is told who they are and to walk to another point first, as a first walk of an act is.
+/// aside for nobody, so it is told who they are and to walk to another point first, as a first walk of an act is. The two
+/// it walks between, each nearer to it than a metre, are not in its way and are not named.
 #[test]
 fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
     let of = ring();
@@ -527,8 +531,8 @@ fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
         .map(|(k, [x, z])| ([x * 5 / 2, z * 5 / 2], Some((k + 1, 1))))
         .collect();
     all.push(([-6_000, 0], None));
-    let (fared, said) = played_on(&of, &all, &[(8, Then::Walks([0, 0]), 300)], 1_600);
-    for (k, f) in fared[..8].iter().enumerate() {
+    let (fared, said) = played_on(&of, &all, &[(10, Then::Walks([0, 0]), 300)], 1_600);
+    for (k, f) in fared[..10].iter().enumerate() {
         let (tick, answer) = f.answer.as_ref().expect("answered");
         assert!(answer.is_ok() && *tick < 300, "{k}: {tick}, {}", f.words);
     }
@@ -536,7 +540,16 @@ fn i10423_a_walk_closed_off_by_those_in_their_places_names_them() {
     println!("#10423 a walk into the ring: {how:?} at {tick}: {words}");
     assert_eq!(*how, Err("goal-unreachable".to_owned()), "{words}");
     let show = replica::world_model::show;
-    assert!((0..8).any(|k| words.contains(&show(dancer(k)))), "{words}");
+    let named: Vec<usize> = (0..10)
+        .filter(|k| words.contains(&show(dancer(*k))))
+        .collect();
+    assert!(named.contains(&0) && named.iter().all(|k| *k < 8), "{words}");
+    let beside = of.places[8..].iter().map(|p| {
+        let (at, p) = (fared[10].at.expect("on the ground"), about(*p));
+        i128::from(p.x - at.x).pow(2) + i128::from(p.z - at.z).pow(2)
+    });
+    let beside: Vec<i128> = beside.map(|d| d.isqrt() / 1000).collect();
+    println!("#10423 named {named:?}; the two beside its way are {beside:?} mm from it at the end");
     let next = "next: walk to another point first, then send this again";
     assert!(
         words.contains(&format!(" is in the way, in its place there; {next}"))
