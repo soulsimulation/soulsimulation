@@ -7571,11 +7571,7 @@ impl Assembly {
     }
 
     /// The parts there was no way with to place `slot` of `plan`, while it is passed over for that.
-    pub(crate) fn no_way(
-        &self,
-        plan: Id,
-        slot: u64,
-    ) -> Option<&std::collections::BTreeSet<Id>> {
+    pub(crate) fn no_way(&self, plan: Id, slot: u64) -> Option<&std::collections::BTreeSet<Id>> {
         let skipped = self.skipped.get(&(plan, slot))?;
         Some(&skipped.no_way).filter(|n| !n.is_empty())
     }

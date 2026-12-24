@@ -1324,7 +1324,8 @@ fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
     let new = || Choice::new(id(9), BTreeSet::new(), a, Vec3::ZERO, 0);
     let up = |c: &Choice, now| !c.keeps(c.job, c.at, now);
     let [one, two] = [(id(5), [0, 0]), (id(6), [0, 9])];
-    let seen = |c: &mut Choice, job, left: &[(Walker, i64)], now| c.seen(job, Vec3::ZERO, left, now);
+    let seen =
+        |c: &mut Choice, job, left: &[(Walker, i64)], now| c.seen(job, Vec3::ZERO, left, now);
     // One stands at its place, the other comes nearer all the time: the part is kept, however long the way is.
     let mut c = new();
     for t in 0..60 {
@@ -4121,7 +4122,11 @@ impl Engine {
                     }
                     let pos = n.place()?.position;
                     let low = free.iter().take(takes as usize).any(under);
-                    let near = if no_way.is_some() { seat } else { hangs.filter(|_| low) };
+                    let near = if no_way.is_some() {
+                        seat
+                    } else {
+                        hangs.filter(|_| low)
+                    };
                     let from = near.unwrap_or(origin);
                     let distance = (i128::from(from.x) - i128::from(pos.x))
                         .unsigned_abs()
