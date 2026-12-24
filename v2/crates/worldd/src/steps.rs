@@ -1264,6 +1264,9 @@ pub(super) fn off_way(p: Vec3, [a, b]: [Vec3; 2]) -> i64 {
     ((ex * ex + ez * ez) as u128).isqrt() as i64
 }
 
+/// One of a crew, and where it is to stand by the part, x and z.
+type Walker = (Id, [i64; 2]);
+
 /// What a joined build's crew is on its way to lift (#9142), until a crew has it: the walk there does not change the
 /// choice, and how long it has come no nearer is counted. In memory only: after a restart the choice is made anew.
 pub(super) struct Choice {
@@ -1274,8 +1277,9 @@ pub(super) struct Choice {
     /// chosen like any other.
     job: (u64, Id),
     at: Vec3,
-    /// By place and part, how far the crew had to go to its places in all when it was nearest to them, µm.
-    nearest: BTreeMap<(u64, Id), i64>,
+    /// By place and part, for each of its crew and where that one is to stand (x, z): the least way it still had to go
+    /// there, µm.
+    nearest: BTreeMap<((u64, Id), Walker), i64>,
     /// When it last came nearer.
     since: Micros,
 }
@@ -1292,14 +1296,17 @@ impl Choice {
         }
     }
 
-    /// The crew has `far` µm to go in all to its places by the part of `job`, which lies at `at`. [`LED_NEARER`] nearer than
-    /// it has been to that part starts the count again. A part it had gone for before and goes for again does not: a
-    /// crew that walks to and fro between two comes no nearer to either.
-    fn seen(&mut self, job: (u64, Id), at: Vec3, far: i64, now: Micros) {
+    /// The crew is to lift the part of `job`, which lies at `at`. `left`: how far each of them that walks still has to go
+    /// to its place, by the way it takes, and 0 for one that stands there; one that stands elsewhere is not in it. One
+    /// that has [`LED_NEARER`] less to go than it ever had to that place starts the count again. So a crew that walks to
+    /// and fro between two parts, or stands, is counted, and one that goes round something is not.
+    fn seen(&mut self, job: (u64, Id), at: Vec3, left: &[(Walker, i64)], now: Micros) {
         (self.job, self.at) = (job, at);
-        let nearest = self.nearest.entry(job).or_insert(i64::MAX);
-        if far.saturating_add(LED_NEARER) <= *nearest {
-            (*nearest, self.since) = (far, now);
+        for (who, far) in left {
+            let nearest = self.nearest.entry((job, *who)).or_insert(i64::MAX);
+            if *nearest > 0 && (*far == 0 || far.saturating_add(LED_NEARER) <= *nearest) {
+                (*nearest, self.since) = (*far, now);
+            }
         }
     }
 
@@ -1330,22 +1337,32 @@ fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
     let (a, b, sec, m) = ((1, id(1)), (1, id(2)), 1_000_000, 1_000_000);
     let new = || Choice::new(id(9), BTreeSet::new(), a, Vec3::ZERO, 0);
     let says = |c: &Choice, now| c.said(id(5), now).is_some();
-    // It comes nearer all the time: nothing is said, however long the way is.
+    let [one, two] = [(id(5), [0, 0]), (id(6), [0, 9])];
+    let seen = |c: &mut Choice, job, left: &[(Walker, i64)], now| c.seen(job, Vec3::ZERO, left, now);
+    // One stands at its place, the other comes nearer all the time: nothing is said, however long the way is.
     let mut c = new();
     for t in 0..60 {
-        c.seen(a, Vec3::ZERO, (90 - t) * m, t * sec);
+        seen(&mut c, a, &[(one, 0), (two, (90 - t) * m)], t * sec);
         assert!(!says(&c, t * sec), "{t}");
     }
     // It stops short: said 10 s after it last came nearer.
-    c.seen(a, Vec3::ZERO, 31 * m, 68 * sec);
+    seen(&mut c, a, &[(one, 0), (two, 31 * m)], 68 * sec);
     assert!(!says(&c, 68 * sec) && says(&c, 69 * sec));
     // Until then it is kept, and no other part or one that has been moved is.
     let moved = Vec3::new(1, 0, 0);
     assert!(c.keeps(a, Vec3::ZERO, 68 * sec) && !c.keeps(a, Vec3::ZERO, 69 * sec));
     assert!(!c.keeps(b, Vec3::ZERO, 68 * sec) && !c.keeps(a, moved, 68 * sec));
-    // And no more once it goes on.
-    c.seen(a, Vec3::ZERO, 30 * m, 70 * sec);
+    // And no more once it goes on, or another walks to that place in its stead, farther off as they are.
+    seen(&mut c, a, &[(two, 30 * m)], 70 * sec);
     assert!(!says(&c, 70 * sec));
+    seen(&mut c, a, &[((id(7), two.1), 60 * m)], 79 * sec);
+    assert!(!says(&c, 88 * sec) && says(&c, 89 * sec));
+    // Nobody walks, and not all stand at their places: said 10 s after the last arrived.
+    let mut c = new();
+    for t in 0..12 {
+        seen(&mut c, a, &[(one, 0)], t * sec);
+        assert_eq!(says(&c, t * sec), t >= 10, "{t}");
+    }
     // To and fro between two parts, 5 s each way, never nearer to either than the time before.
     let mut c = new();
     let mut first = None;
@@ -1355,7 +1372,7 @@ fn i9142_a_crew_that_walks_to_and_fro_between_two_parts_is_counted() {
         } else {
             (b, t % 5)
         };
-        c.seen(job, Vec3::ZERO, (20 - on) * m, t * sec);
+        seen(&mut c, job, &[(one, (20 - on) * m)], t * sec);
         first = first.or(says(&c, t * sec).then_some(t));
     }
     assert_eq!(first, Some(19), "10 s after its nearest to the second part");
@@ -2293,18 +2310,22 @@ impl Engine {
                             .and_then(|h| tree.node(h))
                             .and_then(|n| n.place())
                     {
-                        // By the way each still has to go: one that walks round something comes nearer.
-                        let far = |(m, (_, p, _)): (&&Member, &Spot)| {
-                            let mut from = c.body(m.body).map_or(*p, |b| b.pose.position);
-                            let mut way = 0i64;
-                            let left = b.town.corners_left(m.body).map_or(vec![], |l| l.1);
-                            for next in left.iter().map(|q| Vec3::new(q[0], 0, q[1])).chain([*p]) {
-                                way = way.saturating_add(apart(from, next));
-                                from = next;
+                        // By the way each takes: before it has one, how far it is to go is not known.
+                        let left = |(m, (_, p, _)): (&&Member, &Spot)| {
+                            let mut from = c.body(m.body)?.pose.position;
+                            let who = (m.body, [p.x, p.z]);
+                            if apart(from, *p) <= crate::bodies::ON_PLACE {
+                                return Some((who, 0));
                             }
-                            way
+                            let corners = b.town.corners_left(m.body)?.1;
+                            let mut far = 0i64;
+                            for q in corners.iter().map(|q| Vec3::new(q[0], 0, q[1])).chain([*p]) {
+                                far = far.saturating_add(apart(from, q));
+                                from = q;
+                            }
+                            Some((who, far))
                         };
-                        let far = free.iter().zip(places).map(far).sum();
+                        let left: Vec<_> = free.iter().zip(places).filter_map(left).collect();
                         let joins: BTreeSet<Id> = members.iter().map(|m| m.intent).collect();
                         let (job, at) = ((*slot, *part), at.position);
                         let new = || Choice::new(activity, joins.clone(), job, at, now);
@@ -2312,7 +2333,7 @@ impl Engine {
                         if (choice.build, &choice.joins) != (activity, &joins) {
                             *choice = new();
                         }
-                        choice.seen(job, at, far, now);
+                        choice.seen(job, at, &left, now);
                     }
                     next
                 }
