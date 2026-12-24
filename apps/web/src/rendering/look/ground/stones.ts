@@ -162,7 +162,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
     dusty = 0.6 * smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y );
     dusty = much * max( dusty, smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) );
   } else {
-    dusty = smoothstep( 0.42, 0.72, up + 0.35 * less + 0.5 * low + torn );
+    dusty = smoothstep( 0.58, 0.80, up + 0.20 * less + 0.3 * low + 0.7 * torn );
     dusty = max( dusty, 0.7 * smoothstep( 0.35, 0.80, stoneCrack + torn ) );
     dusty = much * max( dusty, 0.6 * smoothstep( 0.45, 0.80, vStoneHigh.y + torn ) * smoothstep( -0.35, 0.10, up ) );
   }
