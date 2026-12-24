@@ -689,6 +689,8 @@ struct Noted {
     uses_held: bool,
     /// The kinds (plain names) its form needs in a hand, in its needs' order (#10386: a `hand` need that `holds` one).
     holds: Vec<String>,
+    /// The things its form needs in a hand (`held_by_actor`), the one an argument names or its own, in its needs' order.
+    held: Vec<Id>,
     /// What it needs and changes of its thing (#9214); none when that is not known.
     touch: Option<touch::Touch>,
     /// The form and its arguments, when it needs something of its thing's state: asked again as a walk ends, and as its
@@ -819,7 +821,8 @@ fn on_named_point<G: Geometry, R>(w: &World<'_, G, R>, fr: &FormRun) -> bool {
 /// (no point, no thing: a dancer's turn on its spot, #5873), and every effect a link or unlink of the actor's own or a field of the thing
 /// set to a value (a ride's `under_way`: riders who set it off together all set it so; a balloon's `ride` holds its
 /// rider's place in the basket, never the basket), or (#10388) one taken from a count of the thing's and made into the actor's
-/// own hand (a ticket with a place in a queue), with the timer that fills the count again unless one is pending. The count
+/// own hand (a ticket with a place in a queue), with the timer that fills the count again unless one is pending, where the
+/// form's own need keeps the count high enough ([`touch::Touch::keeps`]; without one nobody could be told). The count
 /// is asked as the act is asked, as its walk ends and in the tick the effects land ([`Forms::still_needed`]), and moved in
 /// that one entry: of two at the last one, one gets it and the other is told. Any other step or effect (a move or a hand at
 /// the thing, a field added to, an amount, a take or put, a make elsewhere or removal, a timer that starts anew, an unlink of everyone's links) or a long
@@ -830,6 +833,7 @@ fn slots_taken(
     steps: &[Step],
     effects: &[form_runner::Effect],
     long: bool,
+    touch: Option<&touch::Touch>,
 ) -> Vec<(Id, u64)> {
     use form_runner::Effect as E;
     // #5873: moves made where the body stands (no point, no thing), once it is handed into a standing place of the
@@ -845,8 +849,9 @@ fn slots_taken(
             ) || matches!(s, Step::Move { at, on: None, .. } if form_runner::where_it_stands(at.as_ref()))
                 && placed.is_some_and(|p| k > p)
         })
-        && effects.iter().all(|e| {
-            matches!(
+        && effects.iter().all(|e| match e {
+            E::Add { field, by } => *by < 0 && touch.is_some_and(|t| t.keeps(*field)),
+            _ => matches!(
                 e,
                 E::Link { next: None, .. }
                     | E::Unlink {
@@ -856,13 +861,12 @@ fn slots_taken(
                     }
                     | E::Set { .. }
                     | E::End { .. }
-                    | E::Add { by: ..0, .. }
                     | E::Make {
                         into: form_runner::Place::Hand,
                         ..
                     }
                     | E::Timer { keep: true, .. }
-            )
+            ),
         });
     let mut taken: Vec<(Id, u64)> = steps
         .iter()
@@ -2360,8 +2364,9 @@ impl Forms {
             )
         });
         // It holds that seat alone, as its sit would have, when the sit was all it took of the thing.
-        let seat_only =
-            at_own.is_some_and(|_| !slots_taken(node, &steps, &effects, long.is_some()).is_empty());
+        let touch = noted.touch.as_ref();
+        let seat_only = at_own.is_some()
+            && !slots_taken(node, &steps, &effects, long.is_some(), touch).is_empty();
         let mut effects = effects;
         if let Some(held) = at_own {
             steps.retain(
@@ -2715,7 +2720,7 @@ impl Forms {
         // at once, while a form that moves, carries or changes the thing holds all of it.
         let taken = match (reserves, own_slot) {
             (true, Some(Some(slot))) => vec![slot],
-            (true, _) => slots_taken(node, &steps, &effects, long.is_some()),
+            (true, _) => slots_taken(node, &steps, &effects, long.is_some(), touch),
             (false, _) => Vec::new(),
         };
         let links_only = own_links_only(&steps, &effects, long.is_some());
@@ -3164,16 +3169,23 @@ impl Forms {
             .filter_map(|n| n.get("holds").and_then(replica::rules::json::Value::str))
             .map(|k| plain(k).to_owned())
             .collect();
+        // The thing a need names by an argument, or its own.
+        let thing_of = |n: &replica::rules::json::Value| match n.get("thing") {
+            None => Some(act.node),
+            Some(t) => match act.args.get(t.get("arg")?.str()?)? {
+                form_runner::Arg::Node(id) => Some(*id),
+                _ => None,
+            },
+        };
+        let held = needs
+            .iter()
+            .filter(|n| is(n, "need", "held_by_actor"))
+            .filter_map(thing_of)
+            .collect();
         let pushes = needs
             .iter()
             .filter(|n| is(n, "need", "moves") && is(n, "by", "push"))
-            .filter_map(|n| match n.get("thing") {
-                None => Some(act.node),
-                Some(t) => match act.args.get(t.get("arg")?.str()?)? {
-                    form_runner::Arg::Node(id) => Some(*id),
-                    _ => None,
-                },
-            })
+            .filter_map(thing_of)
             .collect();
         let touch = bound.and_then(|(steps, effects)| touch::Touch::of(act, steps, effects));
         // #9211: with no need of its own thing either, an act that ties it is asked again as it lands.
@@ -3187,6 +3199,7 @@ impl Forms {
             Noted {
                 uses_held,
                 holds,
+                held,
                 touch,
                 asked,
                 seen: seen.unwrap_or_default(),
@@ -4467,7 +4480,8 @@ impl Forms {
                 // held, a book slid back onto its shelf) or at a thing the body holds (a `consume`) uses what its hand
                 // holds: it is given none.
                 // #10386: it is made with the hand that holds what the form needs, not the first that is free: the run's
-                // own thing when the body holds it, else the thing the move is at, else a thing of a kind it needs.
+                // own thing when the body holds it, else the thing the move is at, else the thing an argument of its
+                // form names (a sink's `wash`), else a thing of a kind it needs.
                 let holding = w.controller.claims(body).and_then(|b| {
                     let all = hands::hands(b.family());
                     let holder = |t: Id| {
@@ -4486,6 +4500,7 @@ impl Forms {
                     holder(fr.node)
                         .or_else(|| holder(node))
                         .or_else(|| holder(at))
+                        .or_else(|| fr.noted.held.iter().copied().find_map(holder))
                         .or_else(|| fr.noted.holds.iter().find_map(of_kind))
                         .map(|h| h.resource.clone())
                 });

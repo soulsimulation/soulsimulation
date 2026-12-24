@@ -36,6 +36,15 @@ fn along(k: i64) -> i64 {
 
 /// The counter: eight seats in a row, and `left` things to hand out, one to each who sits down.
 fn counter(left: i64) -> One {
+    counter_that_asks(left, true)
+}
+
+/// The counter, its `sit` with or without its need of one that is left.
+fn counter_that_asks(left: i64, asks: bool) -> One {
+    let need = match asks {
+        true => r#"{ "need": "state", "field": "left", "at_least": 1, "says": "none_left" }, "#,
+        false => "",
+    };
     let each = |f: &dyn Fn(i64) -> String| (0..8).map(f).collect::<Vec<_>>().join(", ");
     let points = each(&|k| {
         format!(
@@ -55,7 +64,7 @@ fn counter(left: i64) -> One {
       "points": {{ {points} }}, "slots": {{ {slots} }}, "geometry": {{ "bounds_mm": [5600, 900, 600] }},
       "forms": {{ "sit": {{ "who": "anyone", "starts": "act",
         "takes": {{ "seat": {{ "type": "slot", "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
-        "needs": [{{ "need": "state", "field": "left", "at_least": 1, "says": "none_left" }}, {{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
+        "needs": [{need}{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
         "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
         "effects": [
           {{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "sat_down" }},
@@ -196,6 +205,24 @@ fn i10388_of_two_at_the_last_one_in_one_tick_one_gets_it_and_the_other_is_told()
         "a seat with it"
     );
     assert_eq!(left(&r), Some(Value::Uint(0)), "counted once");
+    g.world.stop();
+}
+
+/// A counter whose `sit` takes from the count and needs nothing of it could tell nobody that none is left: whoever goes
+/// there holds the whole of it, as before, and the other of two at the last one is told to wait, stands, and holds nothing.
+#[test]
+fn i10388_at_a_counter_that_needs_nothing_of_its_count_one_goes_at_a_time() {
+    let one = counter_that_asks(1, false);
+    let mut g = Game::with_one(one, vec![before(0, 6), before(7, 6)]);
+    let (a, r) = at_once(&mut g, 0..2, "test:sit");
+    assert_eq!(a.iter().filter(|x| x.is_ok()).count(), 1, "{a:?}");
+    let no: Vec<_> = a.iter().filter_map(|x| x.as_ref().err()).collect();
+    assert!(no[0].starts_with("thing-reserved"), "{no:?}");
+    assert_eq!(holds(&r, 0) + holds(&r, 1), 1, "one thing made");
+    assert!(
+        (0..2).all(|k| sits(&r, k) == (holds(&r, k) == 1)),
+        "a seat with it"
+    );
     g.world.stop();
 }
 
