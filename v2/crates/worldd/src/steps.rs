@@ -1969,7 +1969,7 @@ impl Engine {
                         let instead = (0..free.len())
                             .filter(|&i| kept(free[i]))
                             .flat_map(|i| (0..free.len()).map(move |j| (i, j)))
-                            .filter(|(i, j)| i != j)
+                            .filter(|&(_, j)| !kept(free[j]))
                             .filter_map(|(i, j)| {
                                 let at = c.body(free[i].body)?.pose.position;
                                 let mut order = free.clone();
