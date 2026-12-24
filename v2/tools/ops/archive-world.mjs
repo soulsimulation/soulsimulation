@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { record, beneath, data, atomic, command, checkedConfig, ready, directoryStore, readStoreSettings, STORE_KEYS } from './place-created-world.mjs';
+import { record, beneath, data, atomic, command, checkedConfig, ready, directoryStore, readStoreSettings, readAuthority, STORE_KEYS } from './place-created-world.mjs';
 import { readWorldRoutes } from '../origin/world-routes.mjs';
 import { updateWorldRoute } from './proxy/route-config.mjs';
 import { measure, different, grown, tool, STAGED } from './archive-data.mjs';
@@ -65,7 +65,8 @@ async function identity(config,phase,store) {
   if(`1220${sha(await data(binary,256<<20))}`!==phase.build)fail('archive-build-mismatch');
   const checkpoints=await beneath(world,join(world,WORLD_PARTS.checkpoints));
   if(!(await readdir(checkpoints)).length)fail('archive-data-missing');
-  const registry=JSON.parse(await data(await beneath(config.placement,join(config.placement,'authority.json'))));
+  await beneath(config.placement,join(config.placement,'authority.json'),{missing:true});
+  const {registry}=await readAuthority(config);
   const authority=registry.worlds?.[phase.world];
   if(registry.format!=='souls/world-authority/1'||registry.worldsRoot!==config.worldsRoot||authority?.instance!==id
       ||authority.lineage!==phase.lineage||authority.zone!==phase.zone)fail('archive-authority-mismatch');
@@ -260,7 +261,7 @@ export async function archiveRequest(config,request,{getState=state,run=system,p
     if(accepted)await ask.unhold(config,id); // held for memory on the old build: that says nothing of this one
     await run('/usr/bin/systemctl',['start',`worldd@${id}`]);
     await run('/usr/bin/systemctl',['start',`souls-gateway@${id}`]);
-    const registry=JSON.parse(await data(join(config.placement,'authority.json')));
+    const {registry}=await readAuthority(config);
     await probe(config,world,registry.worlds[phase.world].port);
     await routes(config,saved.routes,false);
     await run('/usr/bin/systemctl',['start','souls-routes.service']);

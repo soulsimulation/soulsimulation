@@ -101,6 +101,8 @@ export type NodeRec = {
   /** Public native activity membership and load-local two-hand records. */
   crewMembers?: CrewMember[];
   carryGrips?: CarryGrips;
+  /** #10147: the build's activity that a crew carries one part for (field 158, carry-fields.ts); that activity stands on what is built. */
+  partOf?: string;
   /** Validated node field presence, distinct from an unknown or undecodable contact record. */
   carryField?: 'absent'|'valid'|'invalid';
   /** A creator's kind (`souls:kind`, #3697): the full name it defines (field 1) and its canonical `souls-entry/1`

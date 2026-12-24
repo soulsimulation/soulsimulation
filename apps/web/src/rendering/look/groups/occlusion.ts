@@ -1,2 +1,13 @@
-// #9943: soft darkening where things meet, from what is on the screen.
-export const occlusion = {};
+// #9943: soft darkening where things meet, from what is on the screen. The values, and what they do, are in ../screen-shade.ts.
+import type * as THREE from 'three';
+import { registerLookPass } from '../registry.ts';
+import { ScreenShade, screenShade } from '../screen-shade.ts';
+
+export const occlusion = { ...screenShade };
+
+const shades = new WeakMap<THREE.WebGLRenderer, ScreenShade>();
+registerLookPass({
+  id: 'occlusion', order: 0, gives: 'shade', ownContact: true, wants: (record) => record.occlusion.strength > 0,
+  start: (ctx) => { const { renderer } = ctx, shade = new ScreenShade(ctx); shades.set(renderer, shade); return () => { shades.delete(renderer); shade.dispose(); }; },
+  draw: (ctx) => shades.get(ctx.renderer)!.draw(ctx),
+});

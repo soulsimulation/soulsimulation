@@ -1,0 +1,50 @@
+// #10095: a sound that a thing's looks table ties to a named event ("when it is rung, a chime is heard once"). The world's
+// record holds no such name: a form's `event` is a word in the kind's own entry, and what the record says is the set that
+// the effect with that name makes. So the page hears the event by that set: the field, and the value where the entry
+// writes one. Pure functions, read by the camera's world facts (which rows of a part strike) and the sound layer (when).
+import { soundsOn, type Heard, type LookRow } from '../../../../packages/form-rules/src/looks.ts';
+
+/** A set of a field and what it sounds: the field's number, the value it is set to (null: any other), and nothing
+ *  (`sounds` empty) where the record cannot say which event the set was. */
+export type Strike = { field: number; to: number | null; sounds: readonly Heard[] };
+/** One thing heard once: at world time `at` (µs), at `place` (metres). */
+export type Struck = { at: number; place: readonly [number, number, number]; sounds: readonly Heard[] };
+
+type Effect = { change?: unknown; field?: unknown; into_field?: unknown; to?: unknown; by?: unknown; event?: unknown; outcomes?: { set?: { field?: unknown }[] }[] };
+/** The strikes of a kind's entry, a set to a written value before one to any. Only a form's `set` sounds. Two effects
+ *  that make the same change and do not sound alike sound nothing: the record does not tell them apart. So a set to a
+ *  word or an argument, a transfer and a draw count as a change to any value, without a sound. */
+export function strikesOf(entry: { looks?: { table?: unknown }; forms?: unknown; state?: Record<string, { n?: number }> }): Strike[] {
+  const table = (Array.isArray(entry?.looks?.table) ? entry.looks.table : []) as LookRow[], by = new Map<string, Strike>();
+  if (!table.some((r) => r?.do === 'sound' && r.event !== undefined)) return [];
+  const put = (name: unknown, to: number | null, sounds: readonly Heard[]) => {
+    const field = typeof name === 'string' ? entry.state?.[name]?.n : undefined; if (field === undefined) return;
+    const was = by.get(`${field}:${to}`);
+    by.set(`${field}:${to}`, { field, to, sounds: was && JSON.stringify(was.sounds) !== JSON.stringify(sounds) ? [] : sounds });
+  };
+  for (const form of Object.values((entry.forms ?? {}) as Record<string, { effects?: unknown }>)) for (const e of (Array.isArray(form?.effects) ? form.effects : []) as Effect[]) {
+    if (e?.change === 'set') {
+      const to = typeof e.to === 'boolean' || typeof e.to === 'number' ? Number(e.to) : null, told = to !== null || typeof e.by === 'number';
+      // a tune has a length: it follows a field, never an event
+      put(e.field, to, told && typeof e.event === 'string' ? soundsOn(table, e.event).filter((h) => h.sound !== 'tune') : []);
+    } else { for (const f of [e?.field, e?.into_field, ...(e?.outcomes ?? []).flatMap((o) => o.set ?? []).map((x) => x.field)]) put(f, null, []); }
+  }
+  const all = [...by.values()].sort((a, b) => Number(a.to === null) - Number(b.to === null));
+  return all.some((x) => x.sounds.length) ? all : [];
+}
+
+/** The latest a strike is still heard, after its moment: a still world is drawn on past its word, so a part may bring
+ *  a moment already shown. An older one (a tab that slept, a jump) is let go. */
+const LATE_US = 2_000_000;
+/** Hears each strike once: `due(struck, now)` gives those whose moment has come since they were told. The first look
+ *  hears nothing of what had struck before it. */
+export class Strikes {
+  private done = new WeakSet<Struck>();
+  private looked = false;
+  due(struck: readonly Struck[], now: number): Struck[] {
+    const come = struck.filter((s) => s.at <= now && !this.done.has(s)), first = !this.looked;
+    this.looked = true;
+    for (const s of come) this.done.add(s);
+    return first ? [] : come.filter((s) => now - s.at <= LATE_US);
+  }
+}
