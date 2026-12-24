@@ -1,4 +1,5 @@
 //! Served, #9948: a second cup set on a table stands beside the first, and beside a book that lies in its place there.
+//! #10338: so does one put next to the first, by the word a Soul says for it.
 //! An act that puts down what it makes (a loaf cut in four, a sheet cut in two) is never refused for the things that
 //! stand about, nor is a hand of cards dealt among them.
 use super::named_things::{At, Room, room_of};
@@ -58,6 +59,38 @@ async fn a_second_cup_stands_beside_the_first_and_beside_a_book_in_its_place() {
         x >= 230 + 45 || z >= 160 + 45,
         "a mug in the book: ({x}, {z}) mm"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cup_put_next_to_one_on_a_table_stands_on_the_table() {
+    let kinds = [("desk", DESK), ("book", BOOK)];
+    let things = [
+        ("desk", "test:desk", At::Ground(-30, 27)),
+        ("book", "test:book", At::In("desk", 0)),
+        ("one", "eden:coffee_mug", At::Ground(-30, 31)),
+        ("two", "eden:coffee_mug", At::Ground(-29, 31)),
+        ("three", "eden:coffee_mug", At::Ground(-28, 31)),
+        ("loose", "eden:coffee_mug", At::Ground(-26, 28)),
+        ("four", "eden:coffee_mug", At::Ground(-27, 31)),
+    ];
+    let mut r = room_of("next-to-cup", &kinds, &things).await;
+    for (cup, word, by) in [
+        ("one", "on", "desk"),
+        ("two", "next_to", "one"),
+        ("three", "next_to", "book"),
+    ] {
+        r.done(0, "eden:take", cup, &[]);
+        r.walk(0, -30, 28);
+        r.set(0, cup, word, by);
+        assert_eq!(r.at(cup).y, 750_000, "{cup} {word} {by}: on the desk");
+    }
+    let [x, z] = apart(&r, "one", "two");
+    assert!(x >= 90 || z >= 90, "one mug in the other: ({x}, {z}) mm");
+    // Beside one on the ground: on the ground.
+    r.done(0, "eden:take", "four", &[]);
+    r.walk(0, -27, 28);
+    r.set(0, "four", "next_to", "loose");
+    assert!(r.at("four").y.abs() < 100_000, "{:?}", r.at("four"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
