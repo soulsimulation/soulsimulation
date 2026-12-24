@@ -502,7 +502,8 @@ fn a_walk_past_a_covers_low_end_never_sinks_or_rises_more_than_a_step_in_a_tick(
 /// low end of [`SLOPE`]'s deck, 230 to 500 mm over the slope beside it, and from the end of a pier 300 mm over a lake:
 /// past one who stands in the way it goes on the deck, and where a row of them shuts the deck from edge to edge it
 /// stays there, though the ground beside is free. Red on the slope where that edge is not cut (`high_edges`): it
-/// drops 353 mm in a step.
+/// drops 353 mm in a step. The pier has no such version: with water beyond, its edge is never cut, so that half only
+/// says what happens.
 #[test]
 fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
     let pier = lakeside(
@@ -516,10 +517,10 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
         100,
     );
     // From, to, the row across the way, its middle first; the deck's sides (z) and where its edge is no longer high (x).
-    let slope: (&str, [[i64; 2]; 2], Vec<[i64; 2]>, [i64; 2], i64) = (
+    let slope = (
         "a slope",
         [[-4600, 0], [3000, 0]],
-        [0, -450, 450].map(|z| [-3500, z]).into(),
+        [0, -450, 450].map(|z| [-3500, z]).to_vec(),
         [-1000, 1000],
         -2300,
     );
@@ -528,7 +529,7 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
         [[7000, 15_000], [20_000, 15_000]],
         [0, -400, 400, -800, 800]
             .map(|z| [11_000, 15_000 + z])
-            .into(),
+            .to_vec(),
         [14_000, 16_000],
         15_500,
     );
@@ -569,7 +570,10 @@ fn i9252_a_way_round_somebody_never_leaves_over_a_covers_high_edge() {
             // Past the one it reaches its goal; before the row it ends on its own side of it.
             let past = last.x > row[0][0] * 1000;
             assert_eq!(past, many == 1, "{what}, {many} in the way: at {last:?}");
-            assert!(!past || (last.x - goal.x).abs() < 500_000, "{what}: at {last:?}");
+            assert!(
+                !past || (last.x - goal.x).abs() < 500_000,
+                "{what}: at {last:?}"
+            );
         }
     }
 }
