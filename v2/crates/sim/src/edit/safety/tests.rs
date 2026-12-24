@@ -536,6 +536,7 @@ fn a_rows_edit_on_a_seat_in_use_is_refused_in_use() {
             node: chair,
             field: F_SOLIDS,
             rows: vec![row],
+            len: None,
         }],
         std::slice::from_ref(&sitter),
     );
