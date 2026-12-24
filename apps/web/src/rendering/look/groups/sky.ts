@@ -11,6 +11,7 @@ import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
+import { setHigh } from '../sky/high.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
 import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
 import { tiered } from '../tiered.ts';
@@ -24,6 +25,9 @@ export const sky = {
   /** How dense the high veil of ice is on a day that has one, 0 to 1, and the share of the time there is some. */
   ice: 0.45,
   iceTime: 0.12,
+  /** A deeper sky overhead, combed streaks of ice along the ground's wind and veils of dust low over the land, 0 to 1. The light on
+   *  things stays; that other ice makes way. */
+  high: 0,
   /** How plain the banks and the uneven haze of the dust are by day, 0 to 1. */
   dust: 1,
   /** Edges of the sun's shadows, times the page's own softness: light from a dusty sky comes from all around the sun. */
@@ -63,7 +67,7 @@ registerLookFrame({
 registerLookFrame({
   id: 'sky', order: -60,   // after the lights' strengths, before the sky's light is read
   start: ({ scene }) => () => { lift = 1; letGo(scene); },
-  frame({ scene, light, record: { sky: k }, daylight }) {
+  frame({ scene, light, record: { sky: k, ground }, daylight }) {
     const own = airOf(k.kind), dome = (scene.userData.skyNow as (() => Dome | null) | undefined)?.() ?? null;
     if (!own || !dome || daylight === null) { lift = 1; letGo(scene); return; }
     let h = held.get(scene); if (!h) held.set(scene, h = hold(light));
@@ -101,9 +105,10 @@ registerLookFrame({
     around.value.set(air.around.r * air.glow * open, air.around.g * air.glow * open, air.around.b * air.glow * open, 1 / air.reach);
     near.value.set(air.near.r, air.near.g, air.near.b, (0.9 + 0.5 * low) * open * smooth(-6, 0, height));
     const ms = clockMs(light.clock), sky = ms !== null && turnSky(ms, h.turning, dome.uStarRot.value) ? open * (0.2 + 0.8 * (1 - day)) : 0;
-    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open, w.stars);
+    disc.value.set(low, 0.0098, ms === null ? 0 : k.ice * iceAt(ms, k.iceTime) * open * (1 - k.high), w.stars);
     // round the sky once in 18 and in 27 hours: nobody sees that move, and no two hours are alike
     const hours = (ms ?? 0) / 3600e3; dust.value.set((hours / 18) % 1 * TURN, (hours / 27) % 1 * TURN, k.dust * open * (1 - w.dust) * smooth(-4, 8, height), 0);
+    setHigh(k.high * open * (1 - w.dust), height, low, hours, ground.wind, air.horizon, air.near);
     ice.value.copy(ICE).multiplyScalar(Math.min(1, 1.25 * luma(air.horizon) + 0.02));
     for (const [to, m] of [[m1, h.turning.near], [m2, h.turning.far]] as const) to.value.copy(at.set(m.x, m.y, m.z, sky * smooth(-0.01, 0.05, m.y)));
   },

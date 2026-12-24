@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { insertShaderText } from '../material-hooks.ts';
 import type { LookShader } from '../registry.ts';
+import { HIGH_PARS, highUniforms } from './high.ts';
 
 export const domeUniforms = {
   /** rgb of the wide glow, times its strength; w: 1 over its reach. */
@@ -20,6 +21,7 @@ export const domeUniforms = {
   /** xyz direction, w how well it is seen. */
   uAirMoonNear: { value: new THREE.Vector4(0, -1, 0, 0) },
   uAirMoonFar: { value: new THREE.Vector4(0, -1, 0, 0) },
+  ...highUniforms,
 };
 /** The air of this sky without what stands in it: its dust, darker away from the sun, and the glow about it. Land far away fades into
  *  the same (../ground/skyline.ts). Wants uHorizon and uSun, as the page's sky has them. */
@@ -76,9 +78,10 @@ vec3 airMoon( vec3 col, vec3 d, vec4 moon, float radius, float shape ) {
   float lit = smoothstep( - 0.05, 0.35, dot( n, uSun.xyz ) ), pits = 1.0 - shape * 0.45 * smoothstep( 0.5, 0.75, texture2D( uNoise, p * 0.4 + 0.3 ).b );
   return mix( col, max( col, vec3( 0.74, 0.7, 0.64 ) * ( lit * pits + 0.02 ) ), smoothstep( 1.0 + edge, 1.0 - edge, r ) * moon.w );
 }
-${AIR_BEHIND}vec3 airSky( vec3 col, vec3 d, float up ) {
+${AIR_BEHIND}${HIGH_PARS}vec3 airSky( vec3 col, vec3 d, float up ) {
   float off = length( d - uSun.xyz ), low = uAirSun.x, pixel = length( fwidth( d ) );
   col = airEven( col, d, off );
+  if ( uAirHigh.x > 0.0 ) col = airCourse( col, d, off );
   if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
     vec3 s = uStarRot * d;
     // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam.
@@ -100,6 +103,7 @@ ${AIR_BEHIND}vec3 airSky( vec3 col, vec3 d, float up ) {
     float bend = texture2D( uNoise, p * vec2( 0.05, 0.09 ) ).g, threads = texture2D( uNoise, vec2( p.x * 0.07, p.y * 0.55 + bend * 0.5 ) ).r, sheet = texture2D( uNoise, p * 0.06 + 0.4 ).a;
     col = mix( col, uAirIce, uAirSun.z * smoothstep( 0.35, 0.85, sheet ) * ( 0.35 + 0.65 * smoothstep( 0.3, 0.8, threads ) ) * smoothstep( 0.02, 0.22, d.y ) );
   }
+  if ( uAirHigh.y > 0.0 ) col = airHigh( col, d, off );
   return col;
 }
 `;
