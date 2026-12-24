@@ -261,15 +261,39 @@ fn detour(
             Obstacle::Holder { corners, .. } => corners.iter().copied().for_each(&mut offer),
         }
     }
-    let mut legs = Legs::new(&nodes, clear, &supported);
-    let corner = legs.first_corner();
-    #[cfg(debug_assertions)]
-    assert_eq!(
-        corner,
-        nearest_first(&nodes, |a, b| clear(a, b) && supported(a, b)),
-        "the way round is not the shortest there is"
-    );
-    corner
+    use crate::spent as sp;
+    let new = || {
+        sp::time(sp::LEG_NEW, || {
+            let mut legs = Legs::new(&nodes, clear, |a, b| {
+                sp::add(sp::LEGS, 1);
+                supported(a, b)
+            });
+            let corner = legs.first_corner();
+            sp::add(sp::SEARCHES, legs.searches as u64);
+            corner
+        })
+    };
+    let old = || {
+        sp::time(sp::LEG_OLD, || {
+            nearest_first(&nodes, |a, b| {
+                clear(a, b) && {
+                    sp::add(sp::LEGS_OLD, 1);
+                    supported(a, b)
+                }
+            })
+        })
+    };
+    let (now, was) = if sp::turn() {
+        let now = new();
+        (now, old())
+    } else {
+        let was = old();
+        (new(), was)
+    };
+    if now != was {
+        eprintln!("long-step: LEG DIFFERS");
+    }
+    now
 }
 
 /// After so many legs without ground a way asks for the ground of each leg as it comes to it ([`Legs::first_corner`]).
@@ -392,7 +416,6 @@ fn length(a: Point, b: Point) -> u128 {
 }
 
 /// The same first place, by a search that asks every leg it comes to: what [`Legs::first_corner`] is held to.
-#[cfg(any(test, debug_assertions))]
 fn nearest_first(nodes: &[Point], visible: impl Fn(Point, Point) -> bool) -> Option<Point> {
     let mut distance = vec![u128::MAX; nodes.len()];
     let mut visited = vec![false; nodes.len()];

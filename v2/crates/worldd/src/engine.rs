@@ -475,6 +475,16 @@ fn fixed_seated(
     loads: &BTreeMap<String, Load>,
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
+    sim::spent::time(sim::spent::FIXED, || {
+        fixed_seated_as_ever(tree, loads, ground)
+    })
+}
+
+fn fixed_seated_as_ever(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+) -> Result<(Fixed, Seated), String> {
     let fixed = Fixed::of(tree, ground)?;
     let s = seated(tree, loads, ground, fixed.level())?;
     Ok((with_seated(&fixed, &s), s))
@@ -7593,7 +7603,9 @@ impl Engine {
         };
         let still: &Tree = tree;
         let beside = Fixed::at_one_time(still, || {
-            self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+            sim::spent::time(sim::spent::LOAD, || {
+                self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+            })
         });
         let (mut carry, refused) = match beside {
             Beside::Goes(carry) => {
@@ -7689,7 +7701,9 @@ impl Engine {
         // #10083: who bars a place is kept: it is not free before one of them has moved.
         let barred = std::cell::RefCell::new(lowering::Barred::default());
         let bodies = |q: &sim::activity::carry::Quad| {
-            let there = under(c, t, (ground, level), q, &[], places);
+            let there = sim::spent::time(sim::spent::UNDER, || {
+                under(c, t, (ground, level), q, &[], places)
+            });
             barred.borrow_mut().by.extend(&there);
             there
         };
