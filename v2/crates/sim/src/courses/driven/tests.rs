@@ -658,7 +658,7 @@ fn where_it_has_room_no_block_is_shut() {
 #[test]
 fn beside_something_no_block_it_has_room_in_is_shut() {
     let (mut yards, mut room, mut shut) = (0, 0, 0);
-    for n in 0..60 {
+    for n in 0..120 {
         for make in [bicycle(), car(), sofa()] {
             let Some((ground, from, what)) = parked(n, &make) else {
                 continue;
