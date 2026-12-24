@@ -89,24 +89,28 @@ function holdsTile(r: Float64Array, x0: number, z0: number): boolean {
   }
   return inRing(r, x0 + TILE / 2, z0 + TILE / 2);
 }
-/** The highest the terrain comes in a tile, by its blocks' highest samples (0 where there is none, as `terrainAt`). */
-function terrainTop(t: Terrain | null, x0: number, z0: number): number {
-  if (!t) return 0;
+/** The highest the terrain comes in a tile, by its blocks' highest samples (0 where one is missing, as `terrainAt`);
+ *  null: the tile has none of it, and its ground is flat at 0. */
+function terrainTop(t: Terrain | null, x0: number, z0: number): number | null {
+  if (!t) return null;
   const b = t.size / TB;
-  let top = -Infinity;
+  let top = -Infinity, some = false;
   for (let j = Math.floor(z0 / b); j < (z0 + TILE) / b; j++) for (let i = Math.floor(x0 / b); i < (x0 + TILE) / b; i++) {
     const tx = Math.floor(i / TB), tz = Math.floor(j / TB), m = t.max.get(tileKey(tx, tz));
+    if (m) some = true;
     top = Math.max(top, m ? m[(j - tz * TB) * TB + i - tx * TB] : 0);
   }
-  return top;
+  return some ? top : null;
 }
-/** The level of the water that a tile holds and nothing else: one lies over the whole of it, over all its ground and as
- *  high as any other water there. Null: it is drawn cell by cell. */
+/** The level at which a tile holds water and nothing else: one water lies over the whole of it, over all its ground and as
+ *  high as any other water there. Where the map has no ground a tile's is flat at 0, and that is the level of a water under
+ *  it, as `drawTile` has it. Null: it is drawn cell by cell. */
 export function openLevel(tx: number, tz: number, items: readonly Item[], terrain: Terrain | null): number | null {
   if (!items.length || items.some((it) => it.t !== 'water')) return null;
   const waters = items as readonly Water[], level = Math.max(...waters.map((w) => w.level)), x = tx * TILE, z = tz * TILE;
   if (!waters.some((w) => w.level === level && !w.line && w.ring && holdsTile(w.ring, x, z))) return null;
-  return terrainTop(terrain, x, z) <= level ? level : null;
+  const top = terrainTop(terrain, x, z);
+  return top === null ? Math.max(level, 0) : top <= level ? level : null;
 }
 
 /** Draws one tile from the items that reach it, or null when none stands there. */

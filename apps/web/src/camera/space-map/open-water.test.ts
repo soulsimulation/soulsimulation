@@ -1,4 +1,4 @@
-// Tiles that hold nothing but water share one set of arrays: a lake 4 km across is 15,000 tiles, 600 MB when each has its own.
+// A large lake is kept once per water level: tiles that hold nothing but water share one set of arrays.
 //   node --test apps/web/src/camera/space-map/open-water.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,6 +20,21 @@ function ground(side: number, at: (x: number, z: number) => number): MapNode {
   }
   return node('ground', 'eden:ground', { tileSize: 64000, tiles: tiles as never });
 }
+/** Each tile of the map says what one drawn cell by cell from the same items says, whatever a tile holds. */
+function sameAsDrawn(map: SpaceMap, items: Item[], terrain: ReturnType<typeof terrainOf>): void {
+  for (const t of map.tiles.values()) {
+    const w = drawTile(t.tx, t.tz, items, terrain, () => 0, emptyRooms())!, where = `tile ${t.tx},${t.tz}`;
+    assert.deepEqual(Object.keys(t).sort(), Object.keys(w).sort(), where);
+    for (const k of Object.keys(w) as (keyof typeof w)[]) {
+      const a = t[k], b = w[k];
+      if (k === 'base') continue; // told with the heights over it
+      if (typeof a === 'number' || typeof b === 'number') assert.ok(a === b, `${where}: ${k}`);
+      else if (k !== 'ground') assert.ok(Buffer.from(a.buffer).equals(Buffer.from(b.buffer)), `${where}: ${k}`);
+    }
+    assert.equal(t.ground.length, w.ground.length, where);
+    for (let i = 0; i < w.ground.length; i++) if (Math.abs(t.base * 100 + t.ground[i] - w.base * 100 - w.ground[i]) > 1e-6) assert.fail(`${where}: ground ${i}`);
+  }
+}
 const BAY = [[-300, -280], [310, -300], [290, 40], [40, 60], [20, 300], [-290, 310]]; // a shore with a corner cut into it
 
 test('a map with open water says what one drawn cell by cell says, tile by tile: shores, an island, a boat, a pond over a lake, a river', () => {
@@ -34,11 +49,7 @@ test('a map with open water says what one drawn cell by cell says, tile by tile:
   map.apply(u);
   assert.deepEqual([...map.tiles.keys()].sort(), [...st.builder.allTiles()].sort());
   const nodes = new Map([land, ...things].map((n) => [n.id, n])), items: Item[] = things.flatMap((n) => itemsOf(nodes, n)), terrain = terrainOf(land);
-  for (const t of map.tiles.values()) {
-    const w = drawTile(t.tx, t.tz, items, terrain, () => 0, emptyRooms())!, where = `tile ${t.tx},${t.tz}`;
-    for (const k of ['bottom', 'top', 'flags', 'room', 'c2', 'c8', 'c32', 'rooms'] as const) assert.ok(k === 'c32' ? t.c32 === w.c32 : Buffer.from(t[k].buffer).equals(Buffer.from(w[k].buffer)), `${where}: ${k}`);
-    for (let i = 0; i < t.ground.length; i++) if (Math.abs(t.base * 100 + t.ground[i] - w.base * 100 - w.ground[i]) > 1e-6) assert.fail(`${where}: ground ${i}`);
-  }
+  sameAsDrawn(map, items, terrain);
   // and the camera's questions have the same answers
   const drawn = new SpaceMap(), seen = new Set<number>(); let seed = 7;
   drawn.apply({ tiles: [...map.tiles.values()].map((t) => drawTile(t.tx, t.tz, items, terrain, () => 0, emptyRooms())!), gone: [], terrain });
@@ -50,6 +61,22 @@ test('a map with open water says what one drawn cell by cell says, tile by tile:
     assert.ok(Math.abs(map.groundAt(a[0], a[2]) - drawn.groundAt(a[0], a[2])) < 1e-9, `ground ${a}`);
   }
   assert.ok(seen.size >= 2, 'some seen, some not');
+});
+
+// The map is given no heights of a large world's ground, only how far it goes; it takes the ground as flat at 0 there, over a
+// lake's level too. The same past the edge of a ground it was given.
+test('open water under level 0 is shared too where the map has no ground: a large world, and past the edge of a small one', () => {
+  const half = 2000, sea = lake('sea', -300, [[-half, -half], [half, -half], [half, half], [-half, half]]), far = node('ground', 'eden:ground', { farBox: [-half, -half, half, half] });
+  const st = new SpaceWorkerState(), map = new SpaceMap(), u = st.receive({ t: 'snapshot', s: { nodes: [far, sea], removed: [] } })!, open = () => u.water!.reduce((n, w) => n + w.keys.length, 0);
+  assert.equal(open(), 124 * 124);
+  map.apply(u);
+  sameAsDrawn(map, itemsOf(new Map([[sea.id, sea]]), sea), null);
+  assert.equal(map.groundAt(100, 100), 0);
+  // a ground of 256 m whose bed is under the sea, which goes on 200 m past it
+  const land = ground(2, () => -4000), small = lake('sea', -300, [[-330, -330], [330, -330], [330, 330], [-330, 330]]), at = new SpaceWorkerState(), near = new SpaceMap();
+  near.apply(at.receive({ t: 'snapshot', s: { nodes: [land, small], removed: [] } })!);
+  sameAsDrawn(near, itemsOf(new Map([[small.id, small]]), small), terrainOf(land));
+  assert.equal(new Set([...near.tiles.values()].map((t) => t.top)).size, 2 + near.tiles.size - 20 * 20, 'one set on the ground, one past it, and the shore\'s own');
 });
 
 test('a lake 4 km across is quick, small and sent with no array of its own for the open water; its level can change, and it can go', () => {
