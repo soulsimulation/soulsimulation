@@ -4736,11 +4736,13 @@ impl Engine {
             .ok_or_else(|| refusal("seating-off", "no part rule"))?;
         let gh = tree.handle(ground).ok_or_else(missing)?;
         let ph = tree.handle(part).ok_or_else(unread)?;
-        let k = tree.node(ph).ok_or_else(unread)?.kind().as_str();
+        let node = tree.node(ph).ok_or_else(unread)?;
+        let k = node.kind().as_str();
         let half = self.loads.get(plain(k)).ok_or_else(unread)?.half;
         let world = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| unread())?;
         let plan_h = tree.handle(plan).ok_or_else(unread)?;
-        let pk = tree.node(plan_h).ok_or_else(unread)?.kind().as_str();
+        let plan_node = tree.node(plan_h).ok_or_else(unread)?;
+        let pk = plan_node.kind().as_str();
         let interchangeable = self.hold_count(k) == 1
             && asm.symmetric.contains(plain(k))
             && self
@@ -4794,7 +4796,8 @@ impl Engine {
 
     /// How many take `part`, which stands, out of its place: as many as its entry says turn it, else carry it.
     fn standing_crew(&self, tree: &Tree, part: Id) -> Option<usize> {
-        let kind = plain(tree.node(tree.handle(part)?)?.kind().as_str());
+        let node = tree.node(tree.handle(part)?)?;
+        let kind = plain(node.kind().as_str());
         Some(match self.raise_specs.get(kind) {
             Some(spec) => (spec.crew as usize).max(2),
             None => self.loads.get(kind)?.crew as usize,
@@ -8538,7 +8541,8 @@ impl Engine {
         )?;
         let gh = tree.handle(ground).ok_or_else(stale)?;
         let ph = tree.handle(part).ok_or_else(stale)?;
-        let kind = plain(tree.node(ph).ok_or_else(stale)?.kind().as_str());
+        let node = tree.node(ph).ok_or_else(stale)?;
+        let kind = plain(node.kind().as_str());
         let spec = *self.raise_specs.get(kind).ok_or_else(stale)?;
         let load = self.loads.get(kind).ok_or_else(stale)?;
         let ((_, lie), _) =

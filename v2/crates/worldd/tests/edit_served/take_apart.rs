@@ -71,6 +71,8 @@ enum BeforeJoining {
     Clear,
     /// #7794: every place of the bay is filled, from the yard as the battery lays it out.
     Whole,
+    /// #7794, an assembly that is no rack: a timber shade's two bents, which nothing turns, and its two rails.
+    Shade,
     CoveredPile,
     PrivateFrames,
     AtEnd,
@@ -85,16 +87,22 @@ impl Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
-        let plan = kinds.join("construction/deck_single.json");
+        let shade = matches!(before, BeforeJoining::Shade);
+        let plan = kinds.join(match shade {
+            true => "carpentry/shade_site.json",
+            false => "construction/deck_single.json",
+        });
         let hash = replica::encode::to_hex(&replica::ids::sha256(&std::fs::read(&plan).unwrap()));
         let plan = pinned(&plan, &hash);
         let slots = plan.get("slots").unwrap().obj().unwrap();
         let entries = d.join("entries");
         std::fs::create_dir(&entries).unwrap();
-        for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
-            let f = f.unwrap().path();
-            if f.extension().is_some_and(|x| x == "json") {
-                std::fs::copy(&f, entries.join(f.file_name().unwrap())).unwrap();
+        for group in ["construction", "carpentry"] {
+            for f in std::fs::read_dir(kinds.join(group)).unwrap() {
+                let f = f.unwrap().path();
+                if f.extension().is_some_and(|x| x == "json") {
+                    std::fs::copy(&f, entries.join(f.file_name().unwrap())).unwrap();
+                }
             }
         }
         std::fs::copy(
@@ -116,10 +124,13 @@ impl Yard {
         let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
-        let bay = on_ground(&w, &rules, "mars:deck_single", (x * 1000, z * 1000));
+        let kind = plan.get("kind").unwrap().str().unwrap();
+        let bay = on_ground(&w, &rules, kind, (x * 1000, z * 1000));
         let mut ops = vec![bay];
-        let mut rows = staging(slots, &root, true);
-        let whole = matches!(before, BeforeJoining::Whole);
+        let mut rows = staging(slots, &root, !shade);
+        // The cloth takes four to carry: a take-apart's crews are of two.
+        rows.retain(|r| r.0 != "cloth");
+        let whole = shade || matches!(before, BeforeJoining::Whole);
         for r in rows.iter_mut().filter(|_| !whole) {
             // Clear of where the four stand before they take the bay down.
             if r.0 == "sheet_1_1" {
@@ -144,7 +155,7 @@ impl Yard {
                 .map(|(i, r)| (r.0.clone(), ids[&(i as u64 + 2)], at(r.1, r.2)))
                 .collect()
         };
-        let frames = named("frame");
+        let frames = named(if shade { "bent" } else { "frame" });
         let beams = named(if whole { "" } else { "beam" });
         let mut hands: Vec<Hand> = w
             .souls
@@ -544,12 +555,16 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
     }
 }
 
-/// #7794: a whole bay comes down by the four joins, each part to where it lay.
-#[test]
-fn i7794_four_joins_take_the_whole_bay_down() {
-    let y = Yard::prepare("take-down-whole", BeforeJoining::Whole);
+/// Every part of what stands in `y` comes down by the four joins, each to where it lay.
+fn all_down(y: &Yard) {
     let from = world_tick(&y.w);
     let (mut seen, mut last, mut said) = (BTreeSet::new(), from, None);
+    // Down is out of its place, out of everybody's hands and at its pile: a standing part is laid down first.
+    let home = |k: &str| {
+        let (_, id, lay) = y.beams.iter().find(|b| b.0 == k).unwrap();
+        let (_, _, p) = where_is(&y.w, *id);
+        (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt() / 1000 <= 1_000
+    };
     while seen.len() < y.beams.len() {
         pass(&y.w, Duration::from_secs(1));
         let why = super::teardown::build_says(&y.w, y.apart);
@@ -558,14 +573,14 @@ fn i7794_four_joins_take_the_whole_bay_down() {
             said = why;
         }
         for k in y.down() {
-            if seen.insert(k.clone()) {
+            if home(&k) && seen.insert(k.clone()) {
                 println!("{k} down after {:?}", world_since(&y.w, from));
                 last = world_tick(&y.w);
             }
         }
         assert!(
             world_since(&y.w, last) <= Duration::from_secs(120),
-            "{} of the {} parts down, no progress for two minutes:{}",
+            "{} of the {} parts down, no progress for two minutes, last wait {said:?}:{}",
             seen.len(),
             y.beams.len(),
             y.seen()
@@ -579,6 +594,22 @@ fn i7794_four_joins_take_the_whole_bay_down() {
         println!("{k} lies {off} mm from where it lay");
         assert!(off <= 1_000, "{k} {off} mm from where it lay");
     }
+}
+
+/// #7794: a whole bay comes down by the four joins.
+#[test]
+fn i7794_four_joins_take_the_whole_bay_down() {
+    let y = Yard::prepare("take-down-whole", BeforeJoining::Whole);
+    assert_eq!(y.beams.len(), 13);
+    all_down(&y);
+}
+
+/// #7794, the same on what is no rack: a timber shade's rails, then its bents, which are carried standing.
+#[test]
+fn i7794_four_joins_take_a_shades_timbers_down() {
+    let y = Yard::prepare("take-down-shade", BeforeJoining::Shade);
+    assert_eq!(y.beams.len(), 4);
+    all_down(&y);
 }
 
 /// Who is in `activity`, by body.
