@@ -607,7 +607,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     read_as(sent, boot, false)
 }
 
-/// [`read`]; a `new` record's numbers are asked for first ([`numbers_within`]), before anything reads them.
+/// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), last: a number with a rule of its own (a
+/// state field's `n`, the bounds) is refused by that rule's name.
 fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Defined, Why> {
     if sent.len() > ENTRY_MOST {
         return Err((
@@ -617,9 +618,6 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     }
     let text = std::str::from_utf8(sent).or_else(|_| invalid("a record is UTF-8 JSON"))?;
     let mut entry = canonical(&json::parse(text).or_else(|e| invalid(format!("not JSON: {e}")))?)?;
-    if new {
-        numbers_within(&entry, "")?;
-    }
     if entry.get("format").and_then(Json::str) != Some("souls-entry/1") {
         return invalid("format is souls-entry/1");
     }
@@ -784,6 +782,9 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     places_within(&entry)?;
     let cover = cover_in(&entry, name)?;
     let full = full_name(name, &bytes);
+    if new {
+        numbers_within(&entry, "")?;
+    }
     within_most(&mut entry);
     Ok(Defined {
         full,
@@ -852,9 +853,7 @@ fn numbers_within(v: &Json, at: &str) -> Result<(), Why> {
             }
             Ok(())
         }
-        Json::Obj(o) => o
-            .iter()
-            .try_for_each(|(k, v)| numbers_within(v, &under(k))),
+        Json::Obj(o) => o.iter().try_for_each(|(k, v)| numbers_within(v, &under(k))),
         _ => Ok(()),
     }
 }
@@ -1769,7 +1768,8 @@ fn own_solids(v: &Json) -> Result<Value, Why> {
             return invalid(format!("geometry.solids_mm row {k} is seven values {ROW}"));
         };
         let row = [cx, cz, hx, hz, yaw, y0, y1];
-        if let Some(big) = row.iter().find(|v| v.abs() > i128::from(BOUNDS_MOST_MM)) {
+        let most = i128::from(BOUNDS_MOST_MM);
+        if let Some(big) = row.iter().find(|v| !(-most..=most).contains(*v)) {
             return Err((
                 "kind.too-large",
                 format!("geometry.solids_mm row {k}: {big} is over {BOUNDS_MOST_MM} mm"),
@@ -2201,7 +2201,7 @@ mod tests {
     fn a_new_definitions_numbers_are_within_a_range() {
         let sent = |need: &str, by: &str, to: &str| {
             format!(
-                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": 28, "type": "int", "min": 0, "max": 9, "default": 9}}}}, "forms": {{"pour": {{"who": "anyone", "starts": "act", "needs": [{{"need": "state", "field": "left", {need}}}], "effects": [{{"change": "set", "field": "left", {by}, "event": "poured"}}]}}, "fill": {{"who": "anyone", "starts": "act", "effects": [{{"change": "set", "field": "left", {to}, "event": "filled"}}]}}}}}}"#
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": 28, "type": "int", "min": 0, "max": 9, "default": 9, "audience": {{"rule": "everyone"}}}}}}, "forms": {{"pour": {{"who": "anyone", "starts": "act", "needs": [{{"need": "state", "field": "left", {need}}}], "effects": [{{"change": "set", "field": "left", {by}, "event": "poured"}}]}}, "fill": {{"who": "anyone", "starts": "act", "effects": [{{"change": "set", "field": "left", {to}, "event": "filled"}}]}}}}}}"#
             )
         };
         let least = |n: i128| format!(r#""at_least": {n}"#);
@@ -2222,18 +2222,9 @@ mod tests {
                     sent(&least(n), &by(1), &to(1)),
                     "forms.pour.needs.0.at_least",
                 ),
-                (
-                    sent(&most(n), &by(1), &to(1)),
-                    "forms.pour.needs.0.at_most",
-                ),
-                (
-                    sent(&least(1), &by(n), &to(1)),
-                    "forms.pour.effects.0.by",
-                ),
-                (
-                    sent(&least(1), &by(1), &to(n)),
-                    "forms.fill.effects.0.to",
-                ),
+                (sent(&most(n), &by(1), &to(1)), "forms.pour.needs.0.at_most"),
+                (sent(&least(1), &by(n), &to(1)), "forms.pour.effects.0.by"),
+                (sent(&least(1), &by(1), &to(n)), "forms.fill.effects.0.to"),
             ] {
                 let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
                 assert_eq!(name, "kind.invalid", "{detail}");
