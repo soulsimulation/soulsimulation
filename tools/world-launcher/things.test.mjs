@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinGlbs, readGlb, writeGlb } from './glb-join.mjs';
 import { openLauncher } from './launcher.mjs';
-import { addresses, inside, licenceIn, partsOf, slugOf, thingsJson, thingsLines, thingsOf, worldThings } from './things.mjs';
+import { addresses, CC0_FROM, inside, licenceIn, partsOf, slugOf, thingsJson, thingsLines, thingsOf, worldThings } from './things.mjs';
 import { testPort } from '../lib/test-port.ts';
 
 function enc(v) {
@@ -86,6 +86,13 @@ test('the lines for agents: names are plain text, a long list is cut, and a fail
   assert.doesNotMatch(lines([]), /could not be read|Places here/);
 });
 
+test('a thing with no licence stated is never called CC0: the rule and its day are said, as the terms have them', () => {
+  const j = thingsJson(thingsOf({ records: RECORDS, said: [SAID] }, cbor), { name: 'W', url: 'https://x.test/w/w/', readAt: 'now' });
+  assert.equal(j.things.find((x) => x.name === 'awning').licence, null);
+  assert.ok(j.rights.includes(`added since ${CC0_FROM} it is CC0 1.0`) && j.rights.includes('ask the world\'s creator'), j.rights);
+  for (const p of ['docs/site/terms.md', 'docs/site/for-agents.md', 'docs/site/build-a-world.md', 'ASSETS.md']) assert.ok(readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8').replace(/\s+/g, ' ').includes(CC0_FROM), p);
+});
+
 test('names, licences and outlines', () => {
   assert.deepEqual([slugOf('Café & Bar'), slugOf('../x'), slugOf('--')], ['cafe-bar', 'x', '']);
   assert.deepEqual([licenceIn('x. Licence: CC BY 4.0. Source: y'), licenceIn('License: MIT'), licenceIn('no words')], ['CC BY 4.0', 'MIT', null]);
@@ -160,6 +167,7 @@ export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); }
   asked.length = 0;
   const got = await fetch(hall.glb), bytes = Buffer.from(await got.arrayBuffer());
   assert.deepEqual([got.status, got.headers.get('content-type'), got.headers.get('x-left-out')], [200, 'model/gltf-binary', '3; see things.json']);
+  assert.match(readGlb(bytes).json.nodes[0].extras.licence, /Where nothing is stated: added since .* CC0 1\.0/, 'the file says it too');
   assert.deepEqual([readGlb(bytes).json.scenes[0].name, readGlb(bytes).json.nodes[0].children.length], ['Old Hall', hall.inGlb]);
   assert.equal((await fetch(hall.glb, { headers: { 'if-none-match': got.headers.get('etag') } })).status, 304);
   assert.equal((await fetch(`${url}things/main-house.glb`)).status, 200, 'by another of its names');
