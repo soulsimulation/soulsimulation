@@ -2470,8 +2470,9 @@ struct EditQueue {
 #[derive(Default)]
 struct Turns {
     line: std::collections::VecDeque<CheckJob>,
-    /// The one with the checker's thread, by what it comes back as.
+    /// The one with the checker's thread, by what it comes back as, and when it went there.
     out: Option<Turn>,
+    since: Micros,
     /// How many went since an edit waits in the line.
     passed: usize,
     /// Whether the last map asked for was one of these, not an owed one ([`owed_map`]): the two take turns.
@@ -2485,7 +2486,23 @@ enum Turn {
     Undo(Id),
     SetDown(Id),
     Held(Id),
-    Part,
+    /// By its act, or by its crew when no act asked for it.
+    Part(Id),
+}
+
+impl Turn {
+    /// The act it is made for.
+    fn act(self) -> Id {
+        match self {
+            Turn::Edit(id) | Turn::Undo(id) => id,
+            Turn::SetDown(id) | Turn::Held(id) | Turn::Part(id) => id,
+        }
+    }
+
+    /// A crew's part `r`.
+    fn part(r: &crate::assembly::Ready) -> Turn {
+        Turn::Part(r.answer_intent().unwrap_or(r.activity))
+    }
 }
 
 /// How many others go before an edit that waits, at most (#10418): so a creator's turn comes within a second or two in
@@ -2503,6 +2520,15 @@ impl Turns {
             _ => 0,
         };
         Some(job)
+    }
+
+    /// Whether act `id` waits here: `None` in the line, or since when with the checker's thread.
+    fn waits(&self, id: Id) -> Option<Option<Micros>> {
+        if self.out.is_some_and(|t| t.act() == id) {
+            return Some(Some(self.since));
+        }
+        let its = |job: &CheckJob| job.turn().is_some_and(|t| t.act() == id);
+        self.line.iter().any(its).then_some(None)
     }
 }
 
@@ -2699,7 +2725,7 @@ impl CheckJob {
             CheckJob::PlaceUndo(job) => Turn::Undo(job.0),
             CheckJob::SetDown(a) => Turn::SetDown(a.id),
             CheckJob::Held(job) => Turn::Held(job.0),
-            CheckJob::Part(_) => Turn::Part,
+            CheckJob::Part(job) => Turn::part(&job.0),
             _ => return None,
         })
     }
@@ -3446,6 +3472,14 @@ pub const TIMED_OUT: &str = "act.timed-out";
 /// (`sim::unstick::UNREACHABLE_NEXT`).
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
+/// What an act that ran out of time says when nothing better is known of it (#10418): never a name alone.
+const LATE_ACT: &str = "it had not ended by the act's deadline; next: look again (describe), then ask again";
+/// The same of one whose map of the ground, made for its thing by the world, did not come (#10418).
+const LATE_MAP: &str = "the world had not worked out in time where all can walk once its thing is moved; nothing is moved; next: \
+     ask again";
+/// The same of a creator's edit, undo or redo (#10418).
+const LATE_EDIT: &str = "the world had not looked at all of it while an edit is waited for; nothing of it is done; next: ask again, \
+     a large one in parts";
 /// What a put says when its deadline passes while the world still searches for it (#9186).
 pub const STILL_LOOKING: &str = "the world is still looking for a place its crew can set the part in from; next: stand where you are and ask the \
      same put again: it goes on from where it is";
@@ -5521,7 +5555,9 @@ impl Clock {
         loop {
             let q = self.edits.as_ref()?;
             let mut turns = q.turns.borrow_mut();
-            if self.owed.is_out() || turns.out.is_some() || turns.last && self.owed.waits() {
+            // An owed map that is back is out no more, though it waits for its tick.
+            let owed = self.owed.is_out() && self.owed_back.is_empty();
+            if owed || turns.out.is_some() || turns.last && self.owed.waits() {
                 return None;
             }
             let job = turns.pick()?;
@@ -5541,14 +5577,52 @@ impl Clock {
         }
     }
 
+    /// Until when act `id` stays open although its time is up, because what it does waits for the walkers' next map
+    /// (#10418): that is the world's own work and none of the act's time, which stands still meanwhile. Some acts have two
+    /// ticks and no more, and in a crowd each would be told that its time was up before its turn came. In the line it is
+    /// asked again as often as need be; with the checker's thread it waits as long as an act stays open from its arrival.
+    /// `None` for an act that waits for no map, a creator's ([`EDIT_ANSWERED_WITHIN`]) and one past its intent's expiry.
+    fn waits_for_a_map(&self, id: Id, now: Micros) -> Option<Micros> {
+        let o = self.open.get(&id)?;
+        if expired(o.expiry, now) || self.asked_edits.contains_key(&id) {
+            return None;
+        }
+        // Lifts written as one part go by the first one's act.
+        let of = |r: &crate::assembly::Ready| r.answer_intent() == Some(id);
+        let with = self.together.iter().find(|(_, m)| m.iter().any(of));
+        let id = with.map_or(id, |(first, _)| *first);
+        // Back, it is written or refused in this tick.
+        let back = self.held_back.iter().any(|(k, _)| *k == id)
+            || self.set_down.iter().any(|(k, _)| *k == id)
+            || self.seated.iter().any(|(r, ..)| Turn::part(r).act() == id);
+        let since = match back {
+            true => None,
+            false => self.edits.as_ref()?.turns.borrow().waits(id)?,
+        };
+        let until = since.unwrap_or(now).saturating_add(self.deadline);
+        (now < until).then_some(until)
+    }
+
+    /// What an act that ran out of time is told, beside the name: why, and what next.
+    fn late_words(&self, id: Id) -> &'static str {
+        let mapped = self.held.contains_key(&id) || self.set_down_out.contains_key(&id);
+        if self.asked_edits.contains_key(&id) {
+            LATE_EDIT
+        } else if mapped || self.begins.contains(&id) {
+            LATE_MAP
+        } else {
+            LATE_ACT
+        }
+    }
+
     /// `job`, whose turn it is, to the checker's thread.
-    fn map_asked(&mut self, job: CheckJob) {
+    fn map_asked(&mut self, job: CheckJob, now: Micros) {
         let Some(q) = &self.edits else { return };
         let turn = job.turn();
         match q.sent(job) {
             Ok(()) => {
                 let mut turns = q.turns.borrow_mut();
-                (turns.out, turns.last) = (turn, true);
+                (turns.out, turns.since, turns.last) = (turn, now, true);
                 drop(turns);
                 self.edit_job_out();
             }
@@ -10519,6 +10593,7 @@ impl Clock {
                     Held {
                         first: group,
                         tries: 0,
+                        since: now,
                     },
                 );
             } else {
@@ -10652,6 +10727,14 @@ impl Clock {
                         Ok(()),
                         now,
                     );
+                    // #10418: what is left of its run has the time it had before the wait. A few ticks are in its own
+                    // (`sim::forms::span`).
+                    let waited = now.saturating_sub(h.since);
+                    if waited > self.tick_us.saturating_mul(4)
+                        && let Some(run) = self.forms.forms.later(id, waited)
+                    {
+                        self.form_started(id, run, now);
+                    }
                 }
                 Err(r) => {
                     self.forms.unwritten(&first);
@@ -12395,6 +12478,12 @@ impl Clock {
             if seated == Some(true) {
                 continue;
             }
+            // #10418: nor is one told so that waits for the walkers' next map. Read before what it waits with is let go.
+            if let Some(until) = self.waits_for_a_map(id, now) {
+                self.run_started(id, until, None, now);
+                continue;
+            }
+            let late = self.late_words(id);
             // #9344: who stands on its walk's line, read before the walk is let go.
             let by = self
                 .bodies
@@ -12427,16 +12516,18 @@ impl Clock {
                 None => {}
             }
             self.stop_put(id, now);
-            let detail = match self.engine.as_mut().is_some_and(|e| e.put_late(id)) {
-                true => STILL_LOOKING,
-                false => "",
-            };
+            let looking = self.engine.as_mut().is_some_and(|e| e.put_late(id));
             let why = Refusal {
                 name: match seated {
                     Some(_) => acts::STILL_SEATED,
                     None => TIMED_OUT,
                 },
-                detail: detail.to_owned(),
+                detail: match seated {
+                    _ if looking => STILL_LOOKING,
+                    Some(_) => "",
+                    None => late,
+                }
+                .to_owned(),
             };
             self.end(id, |c| c.refused(actor, sequence, &why));
         }
@@ -12585,7 +12676,7 @@ impl Clock {
             }
         }
         if let Some(job) = next {
-            self.map_asked(job);
+            self.map_asked(job, now);
         }
         // The rows of kept leaves whose requests ended, cleared in this tick's part with their answers.
         for id in std::mem::take(&mut self.ended_leaves) {
@@ -14928,7 +15019,7 @@ pub fn start<S: Storage + 'static>(
                     Event::Part(k) => {
                         c.edit_job_back();
                         if k.0.step != crate::assembly::Step::Probe {
-                            c.turn_over(Turn::Part);
+                            c.turn_over(Turn::part(&k.0));
                         }
                         c.seated.push(*k);
                     }
@@ -16298,6 +16389,8 @@ const HELD_TRIES: u8 = 8;
 struct Held {
     first: Vec<Effect>,
     tries: u8,
+    /// When it began to wait for its map (#10418): its run is given that time back.
+    since: Micros,
 }
 
 /// #8271: a check-only edit that carries words (an event's): refused, since a check keeps none in the text store.

@@ -400,9 +400,15 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
                         let verb = if there { "eden:open" } else { "eden:close" };
-                        let side = if z > 0 { b"front".to_vec() } else { b"back".to_vec() };
-                        let side = Value::Array(vec![Value::Bytes(b"side".to_vec()), Value::Bytes(side)]);
-                        let got = soul.act(verb, gate, BTreeMap::from([(1, Value::Array(vec![side]))]));
+                        let side = if z > 0 {
+                            b"front".to_vec()
+                        } else {
+                            b"back".to_vec()
+                        };
+                        let side =
+                            Value::Array(vec![Value::Bytes(b"side".to_vec()), Value::Bytes(side)]);
+                        let got =
+                            soul.act(verb, gate, BTreeMap::from([(1, Value::Array(vec![side]))]));
                         says("a gate opened or shut", at, at.elapsed(), &got);
                     } else {
                         let got = goes(&mut soul, w, [if there { 16 } else { -16 }, z]);
