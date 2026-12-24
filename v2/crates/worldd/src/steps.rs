@@ -839,7 +839,9 @@ type Stations = Vec<Spot>;
 type Work = (Option<(Id, u64)>, Stations);
 /// The planned lying pose. A reverse approach carries the slot
 /// position for checking the actual path again when the crew arrives.
-type RaiseLay = ((Vec3, Quat), Option<Vec3>);
+/// The last names a reverse approach that would do if its ground were
+/// clear, where the first has no rest (#6503).
+type RaiseLay = ((Vec3, Quat), Option<Vec3>, Option<(Raise, Vec3)>);
 type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
@@ -2342,6 +2344,12 @@ impl Engine {
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
                 .or(led.map(|r| BuildWait::Refused(r, None)))
                 .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten())
+                .or_else(|| {
+                    Some(BuildWait::Refused(
+                        self.departures.put_elsewhere_said(child?)?,
+                        None,
+                    ))
+                })
                 .or_else(|| {
                     self.room_checks
                         .get(&activity)?
@@ -7619,7 +7627,7 @@ impl Engine {
             .plus(Vec3::new(off.x, spec.half_thick, off.z))
             .map_err(|_| invalid_station())?;
         check_delta(at, p)?;
-        let normal = ((p, lie), None);
+        let normal = ((p, lie), None, None);
         // A symmetric part can stand either way. Keep a declared approach
         // and any balanced lay unchanged. Otherwise try its opposite on
         // clear floor before asking the crew to walk and turn (#9306).
@@ -7657,9 +7665,51 @@ impl Engine {
             .map_err(|_| invalid_station())?;
         let geo = up(spec, (other, reverse), at)?;
         if !geo.clear_to(&here, at) {
-            return Ok(normal);
+            return Ok((normal.0, None, Some((geo, at))));
         }
-        Ok(((other, reverse), Some(at)))
+        Ok(((other, reverse), Some(at), None))
+    }
+
+    /// What keeps `crew`'s part from being laid down to be raised at a place of `plan` (#6503), by id, each with whether
+    /// it can be carried away: what lies on the other side of the place (`shut`), where only loose things do, else what
+    /// lies under `lay` itself. Only what everybody may know of, and never the plan.
+    fn lies_there(
+        &self,
+        tree: &Tree,
+        (crew, plan): (Id, Id),
+        lay: (Vec3, Quat),
+        shut: Option<&(Raise, Vec3)>,
+    ) -> Vec<(Id, bool)> {
+        use crate::assembly::all_met_at_rest;
+        let Some((ground, load)) = self.carries.get(&crew).map(|k| (k.ground, &k.load)) else {
+            return Vec::new();
+        };
+        let open = |met: &Vec<(Id, bool)>| {
+            !met.is_empty()
+                && met
+                    .iter()
+                    .all(|(id, _)| *id != plan && self.open_obstacle(tree, *id))
+        };
+        let other = shut.map(|(geo, slot)| {
+            all_met_at_rest(tree, ground, &|f| {
+                !geo.clear_to(&f.seen_from(slot.y), *slot)
+            })
+        });
+        if let Some(met) = other.filter(|met| open(met) && met.iter().all(|t| t.1)) {
+            return met;
+        }
+        let under = load
+            .lying(lay)
+            .and_then(|at| sim::activity::carry::resting_outline(load, at));
+        let Ok(under) = under else {
+            return Vec::new();
+        };
+        let met = all_met_at_rest(tree, ground, &|f| {
+            f.seen_from(lay.0.y - load.rest)
+                .hit_but(&under, [0, 2 * load.rest], &[])
+                .is_some()
+        });
+        Some(met).filter(open).unwrap_or_default()
     }
 
     fn member_part(
@@ -7712,7 +7762,6 @@ impl Engine {
             return Ok(None);
         }
         let (plan, _) = self.scope(tree, parent).ok_or_else(stale)?;
-        let hands = self.activities.members(crew).ok_or_else(stale)?;
         let (goal, slot) = goal_of(tree, crew).ok_or_else(stale)?;
         // #8717 part 1b: the world has asked this crew's part set down and its place is passed over. Nothing more is
         // asked of the crew for that place while it is: no put, no second set-down as the part goes down, and the part
@@ -7720,6 +7769,12 @@ impl Engine {
         if let Some(said) = self.asm.as_ref().and_then(|a| a.skipped(plan, slot)) {
             return Err(said.refusal.clone());
         }
+        // #6503: a part that has had no rest here for a while is put down elsewhere, and its place passed over.
+        if let Some(next) = self.put_elsewhere(tree, b, (parent, crew), (plan, slot), now, busy)? {
+            return Ok(next);
+        }
+        let hands = self.activities.members(crew).ok_or_else(stale)?;
+        let c = &b.runner.controller;
         let m = hands.first().ok_or_else(stale)?.clone();
         let (ground, front) = stands(c, m.body)?;
         let carry = self.carries.get(&crew);
@@ -8148,7 +8203,7 @@ impl Engine {
         let (point, face) = if let Some(&spec) = self.raise_specs.get(kind)
             && load.lies_along(actual.1)?.is_some()
         {
-            let (lay, opposite) =
+            let (lay, opposite, shut) =
                 self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
             let proposed = up(spec, lay, front)?;
             self.raise_slot(tree, ground, plan, slot, &proposed, stock)?;
@@ -8174,8 +8229,20 @@ impl Engine {
                         "the opposite approach needs clear ground through the turn",
                     ));
                 }
-                act(self, c, Verb::SetDown, BTreeMap::new())?;
-                return Ok(None);
+                return match act(self, c, Verb::SetDown, BTreeMap::new()) {
+                    Err(r) if r.name == sim::activity::carry::UNBALANCED => {
+                        let lies = self
+                            .departures
+                            .lies_unread(crew, now)
+                            .then(|| self.lies_there(tree, (crew, plan), lay, shut.as_ref()));
+                        Err(self.no_rest_said(tree, (crew, stock), lies, r, now))
+                    }
+                    Err(r) => Err(r),
+                    Ok(()) => {
+                        self.departures.rested(crew);
+                        Ok(None)
+                    }
+                };
             }
             if apart(front, at) <= skills::route::AT_SPOT {
                 let axis = face
