@@ -1,0 +1,75 @@
+# Trial, never merged: #10448's steps down to the commons punt, and the check for height.
+name: trial-n6-steps
+on: { push: { branches: [trial/n6-steps] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-steps, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  mend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Free disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Eden's facts, as the full run makes them
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: Format and Clippy
+        if: always()
+        working-directory: v2
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check
+          cargo clippy -p worldd --tests --locked -- -D warnings
+      - name: Eden's tests, mended, then with the path that hangs
+        if: always()
+        working-directory: v2
+        run: |
+          git rev-parse HEAD; git status --short | head -3
+          export FACTS=$GITHUB_WORKSPACE/.local/import-eden/eden-2026.facts.json; export EDEN_FACTS=$FACTS COVER_FACTS=$FACTS
+          red=
+          t="p1_a_soul_boards_rides_steers_and_lands_the_commons_punt p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore uses_by_class the_commons_pond_has_its_punt"
+          cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture $t > /tmp/1.txt 2>&1 || red=1
+          echo "MENDED"; grep "\\.\\.\\. ok\|FAILED\|panicked\|test result\|the commons punt:\|rise at the plank\|body-sunk\|feet and ground" -A2 /tmp/1.txt | cut -c1-500
+          (cd .. && git fetch -q --depth 1 origin 8e72b245789497cb9c8beb6e621fe42a9f694880 && git show FETCH_HEAD:worlds/templates/eden-2026.json > worlds/templates/eden-2026.json && git diff --stat && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json)
+          if cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture p1_a_soul_boards_rides_steers_and_lands_the_commons_punt p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore > /tmp/2.txt 2>&1; then echo "GREEN WITH THE HANGING PATH: the height check sees nothing"; red=1; fi
+          echo "THE HANGING PATH"; grep "\\.\\.\\. ok\|FAILED\|panicked\|test result\|body-sunk\|feet and ground" -A2 /tmp/2.txt | cut -c1-500
+          [ -z "$red" ]
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Free disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - name: Eden's facts, as the full run makes them
+        run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
+      - name: The leg as a pull request runs it
+        run: bash v2/tools/ci.sh walk
+      - run: node --test tools/template-clear/*.test.mjs
