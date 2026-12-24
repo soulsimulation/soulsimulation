@@ -5,7 +5,8 @@ import { LookNext, type LookValues } from './index.ts';
 import { lampClusters, VolumeFill, volumeGrid, type VolumeBox, type VolumeLamp } from './light-volume.ts';
 import { findLamps, volumeLamps } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
-import { installNightLighting } from '../../WorldNightLights.ts';
+import { volumeUniforms } from './air-light.ts';
+import { installNightLighting, sharedNightLights } from '../../WorldNightLights.ts';
 
 const BOX: VolumeBox = [-40, -3, -40, 40, 37, 40], OPTIONS = { cell: 2, reach: 18, soft: 2, limit: 0.3 };
 const lamp = (x: number, y: number, z: number, weight = 1): VolumeLamp => ({ x, y, z, weight, from: 'subject' });
@@ -99,6 +100,18 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     look.set(false); assert.equal(uVolume.value, null); assert.equal(volumeLamps.all.length, 0);
     look.dispose();
   }
+});
+
+void test('night all at once: until the volume is filled nobody paints its lamps in another colour; then they come up by and by', () => {
+  installNightLighting();
+  const { scene } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
+  const look = new LookNext({ worldId: 'w', tier: 'full', search: '?look=next', renderer, scene, available: true, worlds: { w: { ...VALUES, volume: { strength: 2, cell: 0.4 } } } });
+  const frame = (night: number) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 1 - night, night, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot: false });
+  look.scan(scene); frame(0); assert.equal(sharedNightLights(), null, 'by day the page paints as ever');
+  frame(1); assert.equal(volumeLamps.all.length, 0, 'not filled yet'); assert.equal(sharedNightLights()?.held.size, 1); assert.equal(sharedNightLights()?.pools.length, 0);
+  let n = 0; while (!volumeLamps.all.length && n++ < 5000) frame(1);
+  const light = () => (volumeUniforms()!.uVolumeLight.value as THREE.Color).r, first = light(); assert.ok(first > 0); frame(1); assert.ok(light() > first && light() < 2 * Math.PI);
+  look.dispose(); assert.equal(sharedNightLights(), null);
 });
 
 void test('976 lamps over a hall fill in well under 0.3 s', () => {

@@ -173,6 +173,7 @@ registerLookFrame({
     if (look) {
       const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
       if (key !== shellFound || !shell?.length) { shellFound = key; walls = null; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); }
+      if (!uniforms.uVolume.value) hand(all, [], v); // nobody paints them in the meantime: they come up once, in their own colour
       if (!building) refill(all, record, box);
     }
     if (building?.step(until - performance.now())) { if (building.closed) walls = building; building = null; found = ''; refill(findLamps(scene, record), record, box); }
