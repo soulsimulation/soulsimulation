@@ -782,8 +782,10 @@ mod tests {
         let records = records(of, &v).unwrap().unwrap();
         let (_, top, _) = records.iter().find(|(k, ..)| *k == 25).unwrap();
         let top = top.to_bytes();
-        let all: BTreeMap<Vec<u8>, Vec<u8>> =
-            records.into_iter().map(|(_, h, b)| (h.to_bytes(), b)).collect();
+        let all: BTreeMap<Vec<u8>, Vec<u8>> = records
+            .into_iter()
+            .map(|(_, h, b)| (h.to_bytes(), b))
+            .collect();
         let value = |b: &[u8]| decode(b).unwrap().value;
         let read_as = |level: Option<u64>| {
             let Value::Map(mut m) = value(&all[&top]) else {

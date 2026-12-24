@@ -328,10 +328,16 @@ build that reads its stream ([world-restarting.md](runbook/world-restarting.md))
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
 
-**A run that ends with status 3 is not a failed rollback of every world.** Each world goes back on its own: the ones
-named after `rollback refused:` or `refused:` stay on the new build and keep running, and the others have gone back. A
-world made by a build of checkpoint format 2 (`worldd schemas`) is refused so for any build from before that format
-(`rollback.kept-unread`): its owner sees no change, the world goes on under the new build. A world from before goes back.
+**A run that ends with status 3 is not a failed rollback of every world.** The worlds go back one after the other, and
+one that cannot does not stop the rest: it stays on the new build, keeps running, and the run's last line names it
+(`rollback.stayed`). A world made by a build of checkpoint format 2 (`worldd schemas`) stays so for any build from before
+that format (`rollback.kept-unread`); a world from before goes back. The gateway and the served client from before
+cannot read such a world, so nobody can join it through them: leave those two on the new release, unless the fault is
+theirs. If the new build is so broken that the world cannot run on it, it stands still until a mended build is out: no
+older one can take it.
+
+No release or rollback removes a build from the machine. Whoever makes room by hand keeps every `builds/<hash>` that a
+world's `build` file still names.
 
 The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
 library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the

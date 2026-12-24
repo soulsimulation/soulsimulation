@@ -722,7 +722,10 @@ fn i10197_a_world_whose_log_lacks_some_of_its_import_is_refused_by_name() {
     println!("{said}");
     assert!(!out.status.success());
     assert!(said.contains("log-import-cut-short"), "{said}");
-    assert!(said.contains("began with 2 records and its log holds 1"), "{said}");
+    assert!(
+        said.contains("began with 2 records and its log holds 1"),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 

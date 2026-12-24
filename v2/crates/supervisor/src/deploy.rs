@@ -1328,9 +1328,7 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     let end = from.max(found.first + found.records.len() as u64);
     // A served world's first record is its import's part, the world from empty (C1), and a large ground's tiles are in
     // the few after it (`worldd`'s `seed_parts`): always copied, or the copied world would lack some of its ground.
-    let import = own_header(state)
-        .and_then(|h| h.begins_with())
-        .unwrap_or(1);
+    let import = own_header(state).and_then(|h| h.begins_with()).unwrap_or(1);
     let mut to = end
         .saturating_sub(window as u64)
         .max(end.min(from + import));
