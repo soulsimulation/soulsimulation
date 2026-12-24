@@ -234,7 +234,8 @@ export class SceneFromStream {
     this.done = true;
     const s = streamSnapshot([...this.nodes.values()], this.worldId);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
-    groundTime.now = s.heights;
+    // a renewed connection names its ground as an edit does: only the tiles that differ are taken, and one that waits is older
+    if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
     this.onHeld(s.held);
     offerScene(s);
   }

@@ -15,7 +15,7 @@ type Rect = [number, number, number, number];
 export type GroundHost = {
   model: WorldModel | null; far: FarGround | null; sectors: ReadonlyMap<string, THREE.Mesh>; coarse: Set<string>; groundShown: Heights | null; groundNext: Terrain | null;
   readonly groundChanges: { count: number }; groundWork: { key: string } | null; drawn: { get(id: string): { world?: boolean } | undefined }; readonly cover: unknown; readonly sites: { refreshAll(ground?: boolean): void };
-  tileRange(): Rect; farColours(): Colourer; placeSector(key: string, mesh: THREE.Mesh): void; dropSector(key: string): void; dropGroundWork(): void; dropParts(): void; buildHorizon(): void;
+  tileRange(): Rect; farColours(): Colourer; placeSector(key: string, mesh: THREE.Mesh): void; dropGroundWork(): void; dropParts(): void; buildHorizon(): void;
   draw(e: Entity, ease: boolean, force?: boolean): void; reaches(e: Entity, tiles: Set<string>): boolean;
   squareSteps(key: string, terrain: Terrain, coloured: () => void): Generator<void, THREE.Mesh>; giveBack(mesh: THREE.Mesh): void;
 };
@@ -60,11 +60,12 @@ export class GroundMaker {
       host.groundNext = next;
       if (host.far) yield* host.far.lay(host.farColours(), tiles);   // the far form before the rest: it says how deep a square's skirt goes
       const keys = new Set(at.map((t) => t.map((v) => Math.floor(v / SQUARE_TILES)).join(',')));
-      for (const key of keys) if (host.sectors.has(key)) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { colours++; }) }); yield; }
-      this.waits = true; while (colours < made.length) yield; this.waits = false;
+      for (;;) { // also a square that is drawn for the first time meanwhile, on the old ground
+        const key = [...keys].find((k) => host.sectors.has(k) && !made.some((w) => w.key === k));
+        if (key) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { colours++; }) }); yield; } else if (colours < made.length) { this.waits = true; yield; this.waits = false; } else break;
+      }
       m.terrain = next; host.groundShown = to; placed = true;
       for (const w of made) if (host.sectors.has(w.key)) { host.placeSector(w.key, w.mesh); host.coarse.delete(w.key); } else host.giveBack(w.mesh);
-      if (host.far) for (const key of keys) if (!made.some((w) => w.key === key)) host.dropSector(key);   // drawn meanwhile, on the old ground: the layer makes it again
       if (host.groundWork && keys.has(host.groundWork.key)) host.dropGroundWork();
       host.dropParts();
     } finally { this.waits = false; host.groundNext = null; if (!placed) for (const w of made) host.giveBack(w.mesh); }
