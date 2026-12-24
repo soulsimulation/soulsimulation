@@ -1178,6 +1178,7 @@ impl Ladder {
             .map(|(_, aim, _)| aim)
             .or(c.aim)?;
         let mut by = closers(on, who, node, [p.x, p.z], aim);
+        eprintln!("N23 closers of {who:?} at {p:?} aim {aim:?}: {by:?}");
         // Up to it is nearer than both bodies' radii: with a wall between them they stand farther apart than that.
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
@@ -1864,6 +1865,7 @@ impl Ladder {
             c.seen(now, here, aim, end);
             if now - c.at >= SECOND {
                 c.second(now, here, speed);
+                eprintln!("N23 at {} ms {who:?} here {here:?} aim {aim:?} end {end:?} idle {} rung {} best {} leg {wleg} waits {waits:?}", now / 1000, c.idle / 1000, c.rung, c.best);
                 if c.idle == 0 {
                     c.rung = 0;
                     if let Some(f) = runner.fields.get_mut(&who) {
