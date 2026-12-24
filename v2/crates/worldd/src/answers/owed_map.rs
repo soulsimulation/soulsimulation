@@ -676,7 +676,7 @@ impl Clock {
         let part = Arc::clone(&maps.part);
         let checker = maps.checker.take();
         // The world has the load there already: only the map is written.
-        b.commit_map(maps, || {
+        b.commit_map(&mut maps, || {
             Ok(sim::edit::Committed {
                 part: Arc::clone(&part),
                 names: BTreeMap::new(),

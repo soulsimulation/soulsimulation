@@ -1009,8 +1009,9 @@ pub struct PreparedMaps {
     pub part: Arc<Part>,
     pub before: Arc<Versions>,
     pub after: Arc<Versions>,
-    pub live: Rebuilt,
-    pub worker: Rebuilt,
+    /// The live town's and the planner's copies, each taken by the commit; a refused one leaves them here.
+    pub live: Option<Rebuilt>,
+    pub worker: Option<Rebuilt>,
     /// The edit checker's copy (#3743), handed back with the committed part ([`Moving::committed`]).
     pub checker: Option<Rebuilt>,
     pub rebinds: Vec<sim::controller::PreparedRebind>,
@@ -1019,6 +1020,15 @@ pub struct PreparedMaps {
 }
 
 impl PreparedMaps {
+    /// The live town's copy, until a commit takes it.
+    pub fn live(&self) -> Result<&Rebuilt, replica::edit::Refused> {
+        self.live.as_ref().ok_or_else(|| replica::edit::Refused {
+            op: None,
+            name: "edit.stale",
+            detail: "the prepared ground is taken".into(),
+        })
+    }
+
     pub fn prepare(
         copy: &Replica,
         planned: &sim::edit::Planned,
@@ -1149,8 +1159,8 @@ impl PreparedMaps {
             part,
             before: Arc::clone(&source.stamp),
             after: Arc::new(live.versions.clone()),
-            live,
-            worker,
+            live: Some(live),
+            worker: Some(worker),
             checker,
             rebinds,
             surfaces,
