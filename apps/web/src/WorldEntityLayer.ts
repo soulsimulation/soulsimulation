@@ -1804,7 +1804,7 @@ export class WorldEntityLayer {
     const to = groundTime.at(us) ?? this.groundJob?.to ?? this.groundShown;
     if (this.groundJob?.to !== to) {
       if (!this.groundJob && to === this.groundShown) return;
-      this.groundJob?.steps.return(); this.groundJob = { to, steps: this.groundSteps(to) };
+      this.groundJob?.steps.return(undefined); this.groundJob = { to, steps: this.groundSteps(to) };
     }
     const until = performance.now() + STREAM_SECTOR_MS;
     do if (this.groundJob!.steps.next().done) { this.groundJob = null; return; } while (performance.now() < until && !this.groundWaits);

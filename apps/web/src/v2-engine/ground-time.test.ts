@@ -40,12 +40,12 @@ test('a new worker begins from nothing; a tile that is gone is said', () => {
 });
 
 test('what is kept is bounded: windows, tiles, and a stretch with an edit in every step', () => {
-  const t = new GroundTime(), w = new GroundSender(), none = Array(16).fill(0); t.now(heights(...none));
-  for (let e = 1; e <= 200; e++) t.streamed(field(...none.with(e % 16, e)));
+  const t = new GroundTime(), w = new GroundSender(), none: number[] = Array(16).fill(0); t.now(heights(...none));
+  for (let e = 1; e <= 200; e++) t.streamed(field(...none.map((v, k) => (k === e % 16 ? e : v))));
   assert.equal(t.tilesKept(), 0, 'the present keeps one ground, whatever was done to it');
   for (let i = 0; i < 30; i++) t.window(i * S, (i + 1) * S, [{ at: i * S, span: t.told(w.news([{ at: i * S, ground: field(...none.map(() => i + 1)) }]))! }]);
   assert.equal([...Array(30).keys()].filter((i) => t.at((i + 0.5) * S)).length, MOST_WINDOWS); assert.equal(t.at(5 * S), null);
-  const news = w.news(Array.from({ length: 1200 }, (_, i) => ({ at: 100 * S + i * S / 10, ground: field(...none.with(i % 16, i + 100)) })))!;
+  const news = w.news(Array.from({ length: 1200 }, (_, i) => ({ at: 100 * S + i * S / 10, ground: field(...none.map((v, k) => (k === i % 16 ? i + 100 : v))) })))!;
   t.window(100 * S, 220 * S, [{ at: 100 * S, span: t.told(news)! }]); assert.ok(t.tilesKept() <= MOST_TILES, `${t.tilesKept()} tiles`);
   assert.equal(+t.at(220 * S)!.get('15,0')![0].toFixed(3), 1.299, 'its last ground is the last'); assert.equal(seen(t.at(100 * S))![0], 0.1);
 });
