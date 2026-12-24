@@ -92,7 +92,7 @@ jobs:
       - name: Install caddy
         run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The candidate client, built from soul as its release builds it, in the pinned one's place (this checkout only)
-        env: { SOUL_SHA: e70f69440559cb69c4bf338d12fc535ee6c35c79 }
+        env: { SOUL_SHA: 87a0698c96fc18f375490542c442ab48146dd5b0 }
         run: |
           git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git fetch -q origin trial/client-0638-home && git checkout -q "$SOUL_SHA"
           npm install --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.38 --commit "$SOUL_SHA" --out "$RUNNER_TEMP/new"
@@ -106,10 +106,27 @@ jobs:
           echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/new/soul-client-0.6.38.tar" >> "$GITHUB_ENV"
       - name: The pick-up check, as the pull request that pins it runs it
         run: node v2/client/pin.mjs check && node --test v2/client/pin.test.mjs v2/client/test/compat/*.test.mjs v2/client/test/compat/pinned/pinned.test.mjs
-      - name: Pair against the standalone local world, by the start page's lines
+      # The engine's own tests that drive the pinned client, as this commit has them: what a pin would turn red.
+      - name: The world's side of the served client
         if: always()
-        timeout-minutes: 5
-        run: node v2/tools/dev/pair.smoke.mjs
+        timeout-minutes: 10
+        working-directory: v2
+        run: |
+          node --test --test-reporter=tap client/served/switch.test.mjs client/served/served.test.mjs client/served/safety.test.mjs client/served/calendar.test.mjs client/served/climb.test.mjs client/test/compat/pinned/mirror.test.mjs client/served/ground-walk.test.mjs client/served/speech.test.mjs > served.tap 2>&1 && rc=0 || rc=1
+          grep -E "^ *(not ok|ok) " served.tap; grep -E "name-first|needs a name" served.tap | sort | uniq -c | cut -c1-400 | head; exit $rc
+      - name: The walk with every supported client
+        if: always()
+        timeout-minutes: 12
+        working-directory: v2
+        run: |
+          for k in 0 1 2 3; do WALK_PART=$k/4 node --test --test-reporter=tap client/test/compat/pinned/walk.test.mjs > walk$k.tap 2>&1 & done; wait
+          grep -hE "^ *not ok " walk?.tap && rc=1 || rc=0; grep -hE "^# (tests|pass|fail)" walk?.tap; grep -hE "name-first|needs a name" walk?.tap | sort | uniq -c | cut -c1-400 | head; exit $rc
+      # The page's walk pairs its Soul with no name and names it at the directory; the client since #571 asks for a name before
+      # the first act. Here, in this checkout only, the pairing carries the name, as a person's agent gives it.
+      - name: The smoke's seat pairs with a name
+        if: always()
+        run: |
+          sed -i "s/\.\.\.pairArgs(world, label)\], {/...pairArgs(world, label), ...(name ? ['--name', name] : [])], {/" tools/playtest/arena/new-engine/seat.mjs; git diff --stat -- tools; git diff --quiet -- tools && exit 1 || true
       - name: The page, New world, a Soul paired and approved on the card, drawn and followed
         if: always()
         timeout-minutes: 15
