@@ -7,7 +7,7 @@ use super::*;
 /// A made-up rack with one place: how high it is, the room it has, and what the rack is called.
 fn rack(high: i64, room: i64, name: &str) -> String {
     format!(
-        r#"{{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing", "text": {{ "name": "{name}" }},
+        r#"{{ "format": "souls-entry/1", "kind": "eden:trial_rack", "owner": "thing", "text": {{ "name": "{name}" }},
   "slots": {{ "low": {{ "admits": "thing", "most": 2, "at_mm": [-300, {high}, 200], "fits_mm": [{room}, 400, 400],
     "stand": "front" }} }},
   "points": {{ "front": {{ "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 }} }},
@@ -18,7 +18,7 @@ fn rack(high: i64, room: i64, name: &str) -> String {
 /// A made-up thing, `side` mm each way.
 fn cube(kind: &str, side: i64) -> String {
     format!(
-        r#"{{ "format": "souls-entry/1", "kind": "test:{kind}", "owner": "thing", "motion": {{ "how": "one_hand" }},
+        r#"{{ "format": "souls-entry/1", "kind": "eden:trial_{kind}", "owner": "thing", "motion": {{ "how": "one_hand" }},
   "geometry": {{ "bounds_mm": [{side}, {side}, {side}] }} }}"#
     )
 }
@@ -103,7 +103,7 @@ fn times(dir: &Path) -> Vec<i64> {
 fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let d = scratch("fk10234");
     // The release before: a rack 300 mm wide inside, a crate that is wider, a cup, a stool and a stand of one place.
-    let stand = rack(700, 400, "stand").replace("test:rack", "test:stand");
+    let stand = rack(700, 400, "stand").replace("eden:trial_rack", "eden:trial_stand");
     let two = stand.replace(
         "\"slots\": { \"low\"",
         "\"slots\": { \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] }, \"low\"",
@@ -140,7 +140,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         let is = |k: &&Name| replica::world_model::plain(k.as_str()) == plain;
         head.kinds.iter().find(is).expect("pinned").clone()
     };
-    let (rack_pin, crate_pin, cup_pin) = (pin("test:rack"), pin("test:crate"), pin("test:cup"));
+    let (rack_pin, crate_pin, cup_pin) = (pin("eden:trial_rack"), pin("eden:trial_crate"), pin("eden:trial_cup"));
     let w = Seeded {
         dir: dir.clone(),
         souls: Vec::new(),
@@ -230,29 +230,29 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // A copy whose creator changed its stool: the release's stool is not laid over it, and the rest goes.
     let own = d.join("own");
     cp(&dir, &own);
-    let stool = own.join("entries/test.stool.json");
+    let stool = own.join("entries/eden.trial_stool.json");
     std::fs::write(&stool, cube("stool", 460)).unwrap();
     let (code, said) = entries_cmd("stage", &own, &release);
     println!("the creator's stool:\n{said}");
     assert_eq!(code, 0, "{said}");
     assert!(
-        said.contains("kept: entries.changed-here: own: test:stool: test.stool.json is neither"),
+        said.contains("kept: entries.changed-here: own: eden:trial_stool: eden.trial_stool.json is neither"),
         "{said}"
     );
-    assert!(said.contains("entries: own: change test:rack "), "{said}");
+    assert!(said.contains("entries: own: change eden:trial_rack "), "{said}");
     let staged = files(&own.join("entries.next"));
-    assert_eq!(staged["test.stool.json"], cube("stool", 460).as_bytes());
+    assert_eq!(staged["eden.trial_stool.json"], cube("stool", 460).as_bytes());
 
     // The release's move, as a person sees it before: what changes, and what is kept and why.
     let seeded = files(&dir.join("entries"));
     let (code, said) = entries_cmd("plan", &dir, &release);
     println!("plan:\n{said}");
     assert_eq!(code, 0, "{said}");
-    for line in ["change test:rack ", "change test:stool "] {
+    for line in ["change eden:trial_rack ", "change eden:trial_stool "] {
         assert!(said.contains(&format!("entries: w: {line}")), "{said}");
     }
     assert!(
-        said.contains("kept: entries.pin-changed: w: test:stand: ")
+        said.contains("kept: entries.pin-changed: w: eden:trial_stand: ")
             && said.contains("2 would change, 0 would be added"),
         "{said}"
     );
@@ -261,7 +261,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let (code, said) = entries_cmd("stage", &dir, &release);
     assert_eq!(code, 0, "{said}");
     let made = files(&dir.join("entries.made"));
-    assert_eq!(made["test.rack.json"], seeded["test.rack.json"]);
+    assert_eq!(made["eden.trial_rack.json"], seeded["eden.trial_rack.json"]);
     assert_eq!(made.len(), 3, "two entries and the list: {:?}", made.keys());
     let s = starts(&w, "s2");
     let mut world = connect_socket(&d.join("s2"));
@@ -320,8 +320,8 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert!(said.contains("1 changed and 0 added staged"), "{said}");
     supervisor::deploy::swap_entries(&dir, true).unwrap();
     assert_eq!(
-        files(&dir.join("entries.made"))["test.rack.json"],
-        seeded["test.rack.json"]
+        files(&dir.join("entries.made"))["eden.trial_rack.json"],
+        seeded["eden.trial_rack.json"]
     );
 
     // Back to an older build: the entries the world was made with, whatever that build says; the crate stays in the
@@ -339,7 +339,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let said = String::from_utf8_lossy(&out.stdout);
     println!("back:\n{said}");
     assert!(out.status.success(), "{said}");
-    for kind in ["test:rack", "test:stool"] {
+    for kind in ["eden:trial_rack", "eden:trial_stool"] {
         assert!(
             said.contains(&format!("entries: w: put back {kind} ")),
             "{said}"

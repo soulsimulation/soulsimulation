@@ -12564,6 +12564,11 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
         format!("{fields}, \"fork\": true}}"),
     )
     .unwrap();
+    let header =
+        replica::effects::Header::read(&std::fs::read(fork.join("header")).unwrap()).unwrap();
+    let names = ["eden.humanoid.json".to_owned()];
+    let boot = worldd::boot::boot_of(&fork, &header.kinds, &names).unwrap();
+    std::fs::write(fork.join("boot"), boot).unwrap();
     // The body's kind keeps its hash, so a fork takes the release's entry of it (#10234).
     let (status, out) = entries_cmd("stage", &fork, &release);
     assert_eq!(status, 0, "{out}");

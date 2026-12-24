@@ -6,8 +6,8 @@
 //!
 //! - **Where:** the world's own `entries.made` (what a release changed, as it was) and `entries.before`, each
 //!   template's `entries/`, then those of the templates set aside (`.aside/`), and in each only the file of the same
-//!   name. At most [`MOST_PLACES`] folders, [`MOST_FILE`] bytes a
-//!   file and [`MOST_READ`] in all, so a start is not held up. A file `boot` does not name is left alone.
+//!   name. At most [`MOST_PLACES`] folders, [`MOST_FILE`] bytes a file and [`MOST_READ`] in all, so a start is not held
+//!   up. A file `boot` does not name is left alone.
 //! - **How:** every copy is found before anything is written. The changed file is kept as
 //!   [`DAMAGED`]`/<file>.<UTC time>`; the copy is written beside `entries/`, flushed, and renamed into its place. A
 //!   kill at any moment leaves each file as it was or mended, and the next start goes on from there.
