@@ -725,6 +725,55 @@ fn a_start_checks_each_walk_on_the_ground_as_it_is() {
     ground_changes(true);
 }
 
+/// A hundred and twenty people walk among twelve of them, and what each walks toward is walled up: each has another walk soon,
+/// however many there are to look at.
+#[test]
+fn in_a_dense_crowd_those_that_were_stopped_have_another_walk_soon() {
+    const SOON: i64 = 10 * M;
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    let mut w = W::of(&text, [[-22, 22], [-22, 22]], 12, 0);
+    let people: Vec<Id> = (0..120).map(|n| w.person(n)).collect();
+    w.settle();
+    stroll(&mut w, &people, 1);
+    let mut stopped = Vec::new();
+    let mut ops = Vec::new();
+    for id in w.things.keys().copied().collect::<Vec<_>>() {
+        let Some(m) = w.walk(id) else { continue };
+        // The first place on its way, a little off, where nobody is.
+        let on = (1..=60).map(|s| m.at(w.now + s * M).at).find(|on| {
+            let far = |p: Vec3| dist(flat(p), flat(*on)) >= 700_000;
+            let of = |p: &Id| w.bodies.runner.controller.body(*p).expect("a body");
+            far(w.at(id)) && people.iter().all(|p| far(of(p).pose.position))
+        });
+        if let Some(on) = on {
+            ops.push(w.boxed(ops.len() as u64 + 1, on, [200_000; 2], [0, 2 * M]));
+            stopped.push((id, w.field(id, F_ROAM), None));
+        }
+    }
+    assert!(stopped.len() >= 3, "{} on their way", stopped.len());
+    let (_, effects) = w.build(ops);
+    let begun = w.now;
+    for k in 0..60 * M / TICK {
+        w.tick(if k == 0 { &effects } else { &[] });
+        for (id, was, soon) in &mut stopped {
+            let another = w.field(*id, F_ROAM) != *was
+                && w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1);
+            if soon.is_none() && another {
+                *soon = Some(w.now - begun);
+            }
+        }
+    }
+    let soon: Vec<Option<i64>> = stopped.iter().map(|s| s.2.map(|t| t / 1_000)).collect();
+    println!("a new walk after {soon:?} ms");
+    for (id, was, _) in stopped.iter().filter(|s| s.2.is_none()) {
+        println!("{id:?} at {:?} of {:?}: {was:?}; now {:?}, {:?}", w.at(*id), w.home(*id), w.field(*id, F_ROAM), w.field(*id, F_ROAM_NOW));
+    }
+    assert!(
+        soon.iter().all(|t| t.is_some_and(|t| t * 1_000 <= SOON)),
+        "{soon:?} ms"
+    );
+}
+
 /// One thing, and a wall put in its way: the run that goes on and a start right then write the same, as what it chooses
 /// follows from its id and the world's time.
 #[test]
@@ -958,9 +1007,13 @@ fn i10179_they_go_round_who_lies_in_a_place() {
     for _ in 0..15 * M / TICK {
         let (_, ended) = w.tick(&[]);
         down += ended.iter().filter(|(_, r)| r.is_ok()).count();
+        // Whether a place is in reach is answered off the clock: it lies down once answered.
+        let started = w.bodies.start(Vec::new());
+        assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
     }
     assert_eq!(down, beds.len(), "they lie");
     let (mut least, mut ways) = (i64::MAX, BTreeSet::new());
+    let (mut near, begun) = (Vec::new(), w.now);
     for _ in 0..240 * M / TICK {
         w.tick(&[]);
         for (id, half) in &w.things {
@@ -970,15 +1023,16 @@ fn i10179_they_go_round_who_lies_in_a_place() {
             }
             for (body, points) in &beds {
                 let gap = points.iter().map(|p| dist(*p, at)).min().expect("three");
-                assert!(
-                    gap >= half + ROOM - 60_000,
-                    "{id:?} is {gap} um from {body:?}, who lies"
-                );
+                if gap < half + ROOM - 60_000 {
+                    let speed = w.walk(*id).map(|m| m.at(w.now).speed);
+                    near.push(format!("{} s: {id:?} at {speed:?} is {gap} um from {body:?}, half {half}", (w.now - begun) / 100_000));
+                }
                 least = least.min(gap - half);
             }
         }
     }
     println!("{least} um from who lies at the nearest, {} walk", ways.len());
+    assert!(near.is_empty(), "{} times: {:#?} ... {:#?}", near.len(), &near[..near.len().min(12)], near.last());
     assert!(ways.len() >= 7);
 }
 
@@ -1516,6 +1570,7 @@ fn among_walkers_they_make_way() {
     let same: Vec<Id> = (0..8).map(|n| other.person(n)).collect();
     other.settle();
     let o = stroll(&mut other, &same, for_min);
+    let taken = s.trips - i64::try_from(s.refused).unwrap();
     println!(
         "refused: {:?}, the last walk taken after {} s; where they stand still: {:?}, {} s",
         s.why,
@@ -1524,10 +1579,10 @@ fn among_walkers_they_make_way() {
         (o.taken - begun) / M
     );
     println!(
-        "{for_min} min, 12 things, 8 people, {} walks ({} refused, {} ended otherwise): within 2 m for {} s in all; \
-         overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
+        "{for_min} min, 12 things, 8 people, {} walks taken ({} more refused, {} ended otherwise): within 2 m for {} s \
+         in all; overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
          most {} mm deep; {} effects written",
-        s.trips,
+        taken,
         s.refused,
         s.failed,
         s.near * 50 / 1_000,
@@ -1578,21 +1633,20 @@ fn among_walkers_they_make_way() {
     let last = (w.now - s.taken) / M;
     assert!(last < 120, "nobody walked for the last {last} s");
     assert!(s.trips > for_min, "{} walks", s.trips);
-    // They overlap now and then, for a moment: this much and no more.
+    // They overlap now and then, for a moment: measured over a day, 0.7 in 100 walks, the longest for 2.0 s (somebody
+    // slowed by another behind it).
     let met = i64::try_from(s.met.len()).unwrap();
     assert!(
-        met * 25 <= s.trips && s.standing == 0,
-        "{met} overlaps in {} walks, {} of them standing",
-        s.trips,
+        met * 75 <= taken && s.standing == 0,
+        "{met} overlaps in {taken} walks, {} of them standing",
         s.standing
     );
     let longest = s.met.iter().map(|m| m.lasted).max().unwrap_or(0);
-    assert!(longest <= 3_000_000, "one overlap for {longest} us");
+    assert!(longest <= 2_250_000, "one overlap for {longest} us");
     let others = i64::try_from(s.others).unwrap();
     assert!(
-        others * 50 <= s.trips,
-        "{others} of {} walks met one",
-        s.trips
+        others * 200 <= taken.max(200),
+        "{others} of {taken} walks met one"
     );
 }
 
