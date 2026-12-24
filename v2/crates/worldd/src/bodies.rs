@@ -6895,8 +6895,7 @@ mod taken_tests {
                     todo.truncate(1);
                     b.stand_by.insert((id(100), two));
                 }
-                let (taken, _) =
-                    b.take_places_facing(&todo, &BTreeMap::new(), 0, |_, _, _| false);
+                let (taken, _) = b.take_places_facing(&todo, &BTreeMap::new(), 0, |_, _, _| false);
                 if !taken.off.is_empty() {
                     off = taken.off;
                     break;
