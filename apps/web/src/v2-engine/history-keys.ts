@@ -19,12 +19,20 @@ export const dayCountsKey = (day: number) => `history/everyone/counts/day/${pad(
 /** V4's counts of a world year (365 world days), a slot a day. */
 export const yearCountsKey = (year: number) => `history/everyone/counts/year/${pad(year, 4)}`;
 
-/** A day's bundle index, `[[start µs, key, SHA-256], ...]`. */
-export type DayIndex = [number, string, Uint8Array][];
+/** A day's bundle index, `[[start µs, key, SHA-256], ...]`. `thinned` (µs, #10378): before it the world keeps only the
+ *  first minute of each hour, so what happened later in such an hour is not among its bundles; not there, all are. */
+export type DayIndex = [number, string, Uint8Array][] & { thinned?: number };
+const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number)), text = new TextDecoder();
+/** A day's index as decoded (`{1: format, 2: day, 3: rows, 4: thinned}`, v2/docs/archive.md). */
+export function dayIndexOf(m: Map<number, unknown>): DayIndex {
+  const rows: DayIndex = (m.get(3) as unknown[][]).map((r): DayIndex[number] => [num(r[0]), text.decode(r[1] as Uint8Array), r[2] as Uint8Array]);
+  if (m.has(4)) rows.thinned = num(m.get(4));
+  return rows;
+}
 
 /** V4's walk, the worker's seek: the last bundle that starts at or before `at`, back over days with no bundle before it
  *  or no index at all to the newest day that has one, and where the bundle after it starts (`later`: on over the days
- *  after, to now's, null when none is written yet). The archiver writes a day's index with its first bundle and the next
+ *  after, to now's, null when none is written yet). `thinned`: bundles between the two may be gone. The archiver writes a day's index with its first bundle and the next
  *  day's, empty, ahead of it (v2/docs/archive.md), so the day after a day with a bundle has one from its first minute;
  *  a day after a still day has none until its first bundle, and the walk asks for it and goes on past it. Bounded by the
  *  world's first day (`floor`, its first moment, the page's), else a year back, never before day 0; and by now (`nowUs`,
@@ -32,7 +40,7 @@ export type DayIndex = [number, string, Uint8Array][];
  *  (v2/docs/time.md rule 1), never the wall's: a world made through New world is in its day 0 whatever the date (only an
  *  imported world's clock reads as the wall's), so the wall's day is one its export will not reach for years. */
 export async function walk(at: number, nowUs: number, floor: number | undefined, dayIndex: (day: number) => Promise<DayIndex | null>):
-  Promise<{ day: number; key: string; sha: Uint8Array; later: () => Promise<number | null> } | null> {
+  Promise<{ day: number; key: string; sha: Uint8Array; thinned: boolean; later: () => Promise<number | null> } | null> {
   const now = Math.floor(nowUs / DAY_US);
   const lowest = Math.max(Math.floor(at / DAY_US) - 365, 0, floor === undefined ? 0 : Math.floor(floor / DAY_US));
   for (let day = Math.min(Math.floor(at / DAY_US), now); day >= lowest; day--) {
@@ -40,13 +48,13 @@ export async function walk(at: number, nowUs: number, floor: number | undefined,
     let i = ix ? ix.length - 1 : -1;
     while (i >= 0 && ix![i][0] > at) i--;
     if (!ix || i < 0) continue;
-    const [, key, sha] = ix[i];
+    const [start, key, sha] = ix[i], thinned = start < (ix.thinned ?? -Infinity);
     const later = async () => {
       if (ix[i + 1]) return ix[i + 1][0];
       for (let d = day + 1; d <= now; d++) { const first = (await dayIndex(d))?.[0]; if (first) return first[0]; }
       return null;
     };
-    return { day, key, sha, later };
+    return { day, key, sha, thinned, later };
   }
   return null;
 }
