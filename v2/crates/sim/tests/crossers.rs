@@ -341,7 +341,15 @@ fn doorway() -> Doorway {
         .to;
     let inner_up = up_to(&t.tree, ground, floor, inner);
     let away = Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z);
-    Doorway { ground, floor, link, outer, away, inner, inside }
+    Doorway {
+        ground,
+        floor,
+        link,
+        outer,
+        away,
+        inner,
+        inside,
+    }
 }
 
 /// Two who walk in through `d`: each `(m, side)` from its end outside, on toward its own side inside.
@@ -349,8 +357,17 @@ fn two_walk_in(d: &Doorway, from: [(i64, i64); 2]) -> (Town, Runner) {
     let (mut t, _) = common::town(b"souls/crossers-test/1");
     let mut c = Runner::new(TICK);
     for (k, (m, side)) in from.into_iter().enumerate() {
-        let body = stand(&t, id(k as u64 + 1), d.ground, beside(d.outer, d.away, m, side));
-        let aside = if side > 0 { -side.max(400_000) } else { (-side).max(400_000) };
+        let body = stand(
+            &t,
+            id(k as u64 + 1),
+            d.ground,
+            beside(d.outer, d.away, m, side),
+        );
+        let aside = if side > 0 {
+            -side.max(400_000)
+        } else {
+            (-side).max(400_000)
+        };
         let to = beside(d.inner, d.inside, 3_000_000, aside);
         walk(&mut c, &mut t, body, SPEED, d.floor, to).expect("the walk in");
     }
@@ -399,9 +416,16 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
                     break;
                 }
             }
-            assert!(there > 0, "side {side} lead {lead}: both arrive within 30 s");
+            assert!(
+                there > 0,
+                "side {side} lead {lead}: both arrive within 30 s"
+            );
             for w in [id(1), id(2)] {
-                assert!(matches!(c.ended[&w].1, Progress::Done), "{:?}", c.ended[&w].1);
+                assert!(
+                    matches!(c.ended[&w].1, Progress::Done),
+                    "{:?}",
+                    c.ended[&w].1
+                );
             }
             waited += usize::from(met);
             last = last.max(there);
@@ -441,7 +465,10 @@ fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
             sim::host::carry_past(&staged, &mut c.controller, &mut t, now, &BTreeSet::new());
         assert!(refused.is_empty(), "{refused:?}");
         let on = [id(1), id(2)].map(|w| c.controller.carrying(w) == Some(d.link));
-        assert!(on[0] != on[1], "{from:?}: one of them alone is carried, {on:?}");
+        assert!(
+            on[0] != on[1],
+            "{from:?}: one of them alone is carried, {on:?}"
+        );
         // By their own walks from the same places: the other is let in later, and both arrive.
         let (mut t, mut c) = two_walk_in(&d, from);
         let (mut least, mut let_in) = (i64::MAX, [None::<i64>; 2]);
