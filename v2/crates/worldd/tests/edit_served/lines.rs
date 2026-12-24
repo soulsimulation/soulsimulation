@@ -912,11 +912,11 @@ fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_t
         assert!(l.now() - from < 22 * M, "it waits for nobody");
         ada = again(&l, &ada);
         if down {
-            // A start puts whoever was between a seat and the ground on the nearest clear ground, here on the thing's
-            // other side: beside it, and free to go.
+            // A start lets whoever was between a seat and the ground go on to where they were getting off: at the stop,
+            // never out through the thing's other side.
             let far = l.off_stop(a, name);
             println!("#10182 Ada stands {far} mm from {name}");
-            assert!(far < 8_000, "beside it");
+            assert!(far < 4_000, "on the side of its stop");
             goes(&l, &mut ada, [EDGES[0] - 9_000, -100_000]);
         } else {
             assert_eq!(l.seat(a), seat, "in her seat");
