@@ -64,11 +64,13 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   under the name goes on; other bytes there stop the ship (`part-exists`).
 - **Two marks.** `landed`: records in the bucket, moved on the provider's success. `recorded`: the directory record's
   mark (`world/<lineage>/<zone>`, field 6), moved by W8's `Directory::ship` when a landed record holds an act that
-  cannot be undone, and each time the checkpoint pointer moves (O3b, #3458), to the last record landed. Such an act
-  is acknowledged only below `recorded`. Moving the record at every piece would double the uploads (518,400 a month,
-  $2.33), so it moves only when something waits on it or a checkpoint ships (at most one each ten minutes). Since it
-  follows the pointer, a takeover (`from` = mark + 1) never starts before the pointer, and a reader from record 0
-  reads the lost writer's pieces up to it.
+  cannot be undone, each time the checkpoint pointer moves (O3b, #3458), and once 64 MiB of records have landed past it
+  (1 MiB while the disk is low; #10460), always to the last record landed. A move the store refuses is made with the
+  next piece. Such an act is acknowledged only below `recorded`, and the log on the disk is given back only up to it, so
+  the log is shortened by weight too, not only by time. Moving the record at every piece would double the uploads
+  (518,400 a month, $2.33), so it moves only when something waits on it, a checkpoint ships (at most one each ten
+  minutes), or that much has landed. Since it follows the pointer, a takeover (`from` = mark + 1) never starts before
+  the pointer, and a reader from record 0 reads the lost writer's pieces up to it.
 - **A takeover that landed nothing** (a restore or a restart that died after its claim and before its first upload)
   cuts nothing: a reader at its `from` finds no piece of it there and reads the claim before it
   (`shipping::piece_at`), so the next takeover keeps the records past the mark.
@@ -105,7 +107,8 @@ checkpoints (each 8 MiB of log) into the in-memory store, and scales the hour by
 | Directory marks (no act with stakes in the busy load) | 0 | 0 | $0 |
 | Together | 426 | 306,720 | $1.380 |
 
-Each act that cannot be undone adds at most one directory write, and none when its piece also carries another. A
+Each 64 MiB of log adds one directory write (#10460): about 19 in this hour of 150 checkpoints of 8 MiB, $0.06 a month,
+reckoned. Each act that cannot be undone adds at most one, and none when its piece also carries another. A
 seal age of 5 s doubles the pieces; a checkpoint shipped at each of K5's checkpoints (about 150 an hour here) would
 add $0.97 a month, so they are thinned to one each ten minutes.
 
@@ -144,6 +147,7 @@ bucket or keys.
 - **A seal age of a fixed 10 s:** the upload's own time pushes the oldest act past the loss bar.
 - **Releasing an act that cannot be undone on `landed`:** a takeover from the record's older mark rolls it back.
 - **Moving the directory record at every piece:** twice the writes, over the $2 bar.
+- **Moving it only with a checkpoint:** the log keeps ten minutes of records on the disk, whatever they weigh (#10460).
 - **A checkpoint pointer naming a checkpoint whose records are not all landed:** a rebuild replays from a hole.
 - **A checkpoint pointer naming a piece not landed yet** (a takeover's first checkpoint, at its first record): a
   rebuild finds no piece and is refused `restore-nothing-shipped` though every record is in the store (#7660).
