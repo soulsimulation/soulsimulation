@@ -337,6 +337,7 @@ include!("landing_stranger/waiting_leave.rs");
 include!("landing_stranger/busy_square.rs");
 include!("landing_stranger/walk_while_held.rs");
 include!("landing_stranger/elsewhere.rs");
+include!("landing_stranger/not_worked_out.rs");
 include!("landing_stranger/told_in_the_way.rs");
 include!("landing_stranger/on_a_slope.rs");
 
