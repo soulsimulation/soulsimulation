@@ -1,0 +1,184 @@
+//! What the search and the course of a driven thing hold to (#4932), on a yard cut as the walkers' ground is: squares of
+//! half a metre, one left out wherever a body could not stand.
+use super::*;
+use crate::ground::Piece;
+use replica::ids::{Id, Scope};
+
+const M: i64 = 1_000_000;
+
+fn solid(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
+    Solid {
+        ring: [[x - hx, z - hz], [x + hx, z - hz], [x + hx, z + hz], [x - hx, z + hz]],
+        y0: 0,
+        y1: M,
+        loose: false,
+        lying: false,
+    }
+}
+
+/// A yard from (-20, -20) to (`x`, 20) m, with no ground within a body's radius of each of `walls`.
+fn yard(x: i64, walls: &[Solid]) -> Ground {
+    let mut pieces = Vec::new();
+    for i in -40..x * 2 {
+        for j in -40..40 {
+            let (a, b) = (i * 500, j * 500);
+            let middle = [(a + 250) * 1000, (b + 250) * 1000];
+            if walls.iter().any(|w| off_ring(&w.ring, middle) < 280_000 + 354_000) {
+                continue;
+            }
+            let [x0, z0, x1, z1] = [a, b, a + 500, b + 500].map(|v| v as i32);
+            let corners = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
+            pieces.push(Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: crate::gaits::Ground::Dry,
+            });
+        }
+    }
+    Ground {
+        surface: Surface::new(Id::new(Scope([1; 16]), 1).unwrap(), pieces),
+        tops: None,
+        own: Vec::new(),
+        near: Vec::new(),
+        about: Vec::new(),
+    }
+}
+
+/// A bicycle's size, a car's, and a sofa on wheels': wider than it is long.
+fn bicycle() -> Make {
+    Make::new(&[solid(0, 0, 275_000, 900_000)], vec![[-600_000, 0]], None, 5 * M).unwrap()
+}
+fn car() -> Make {
+    let stands = vec![[-1_400_000, 300_000], [1_400_000, 300_000]];
+    Make::new(&[solid(0, 0, 900_000, 2_100_000)], stands, Some(5 * M), 8 * M).unwrap()
+}
+fn sofa() -> Make {
+    Make::new(&[solid(0, 0, 1_050_000, 450_000)], vec![[0, 900_000]], None, 2 * M).unwrap()
+}
+
+fn at(x: i64, z: i64, yaw: i64) -> Pose {
+    Pose { at: [x * M, z * M], yaw }
+}
+
+fn seek(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Found {
+    let mut s = Seek::new(ground.clone(), make.clone(), from, to);
+    for _ in 0..10_000 {
+        if let Some(f) = s.go(64) {
+            return f;
+        }
+    }
+    panic!("the search never ends");
+}
+
+/// The way's course loads, begins and ends at a stand, is free all along, and never jumps.
+fn drives(ground: &Ground, make: &Make, way: &[Pose]) -> Table {
+    let c = course(way, make, |p| ground.height(p), 7 * M).unwrap();
+    let t = c.load().unwrap();
+    assert_eq!(Course::read(&c.to_value()), Some(c.clone()));
+    assert_eq!(ground.first_blocked(make, &t, way[0].yaw), None);
+    let end = way[way.len() - 1];
+    let (last, _) = t.pose(c.within);
+    assert_eq!([last.x, last.z], end.at);
+    let mut was = pose_of(&t, 0, 0);
+    assert_eq!(was, way[0]);
+    for ms in 1..=c.within / 50_000 {
+        let p = pose_of(&t, 0, ms * 50_000);
+        let gone = len([p.at[0] - was.at[0], p.at[1] - was.at[1]]);
+        assert!(gone <= make.speed / 20 + 10, "{gone} um in a tick at {ms}");
+        assert!(turn(was.yaw, p.yaw).abs() < 10_000, "{was:?} {p:?}");
+        was = p;
+    }
+    t
+}
+
+#[test]
+fn the_points_cover_the_whole_thing() {
+    for make in [bicycle(), car(), sofa()] {
+        let p = Pose { at: [3 * M, -2 * M], yaw: 33_000 };
+        for i in -10..=10 {
+            for j in -10..=10 {
+                let own = [make.half[0] * i / 10, make.half[1] * j / 10];
+                let q = put(p.at, axes(p.yaw), own);
+                assert_eq!(make.off(p, q).max(5), 5, "in it");
+                let near = make.covers(p).map(|s| len([s[0] - q[0], s[1] - q[1]])).min().unwrap();
+                assert!(near <= COVERS + 5, "{near} um from every point");
+            }
+        }
+        let beside = put(p.at, axes(p.yaw), [make.half[0] + M, 0]);
+        assert!((make.off(p, beside) - M).abs() < 10);
+    }
+}
+
+#[test]
+fn over_open_ground_it_turns_once_and_goes_straight() {
+    let ground = yard(320, &[]);
+    for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
+        let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), [300 * M, 5 * M]) else {
+            panic!("{name}: no way");
+        };
+        let t = drives(&ground, &make, &way);
+        assert_eq!(way.last().unwrap().at, [300 * M, 5 * M]);
+        // A bend of a quarter turn at most in eight pieces and one straight.
+        assert!(way.len() <= 11, "{name}: {} poses", way.len());
+        let end = t.legs.last().unwrap().start;
+        println!("driven: {name} goes 300 m in {} s, {} stations", end / M, t.legs.len());
+        assert!(end < 300 * M * M / make.speed + 20 * M, "{name}: {end}");
+    }
+}
+
+#[test]
+fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
+    // A wall right across the yard but for 3 m at one side, and one close before its front.
+    let walls = [solid(10 * M, -2 * M, 200_000, 18 * M), solid(0, 3 * M, 2 * M, 200_000)];
+    let ground = yard(30, &walls);
+    for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
+        let from = Pose { at: [0, -600_000], yaw: 0 };
+        let Found::Way(way) = seek(&ground, &make, from, [20 * M, 0]) else {
+            panic!("{name}: no way");
+        };
+        println!("driven: {name} goes round the wall in {} poses", way.len());
+        drives(&ground, &make, &way);
+    }
+}
+
+#[test]
+fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
+    // Shut in behind a wall across the whole yard; and a gap a body passes and a car does not.
+    let shut = yard(30, &[solid(10 * M, 0, 200_000, 21 * M)]);
+    let Found::None(Some(near)) = seek(&shut, &bicycle(), at(0, 0, 0), [20 * M, 0]) else {
+        panic!("none, and the nearest");
+    };
+    assert!(near[0] > 7 * M && near[0] < 10 * M, "{near:?}");
+    assert!(matches!(seek(&shut, &bicycle(), at(0, 0, 0), near), Found::Way(_)), "it can go there");
+    let gap = [solid(10 * M, -11 * M, 200_000, 9_750_000), solid(10 * M, 11 * M, 200_000, 9_750_000)];
+    let gap = yard(30, &gap);
+    assert!(gap.open([10 * M + 250_000, 250_000]), "a body passes the gap");
+    assert!(matches!(seek(&gap, &car(), at(0, 0, 90_000), [20 * M, 0]), Found::None(Some(_))));
+    // The point itself is in the wall: the nearest place beside it.
+    let Found::None(Some(near)) = seek(&shut, &bicycle(), at(0, 0, 0), [10 * M, 5 * M]) else {
+        panic!("none, and the nearest");
+    };
+    assert!(len([near[0] - 10 * M, near[1] - 5 * M]) < 3 * M, "{near:?}");
+}
+
+#[test]
+fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
+    let make = bicycle();
+    // It stands where its own boxes cut the ground.
+    let mut ground = yard(30, &[solid(0, 0, 275_000, 900_000)]);
+    assert!(!ground.clear(&make, at(0, 0, 0)));
+    ground.own = vec![solid(0, 0, 275_000 + 354_000, 900_000 + 354_000).ring];
+    assert!(ground.clear(&make, at(0, 0, 0)));
+    // A box beside it that its own cut hides is still in its way.
+    ground.near = vec![solid(0, M, 100_000, 100_000)];
+    assert!(!ground.clear(&make, at(0, 0, 0)));
+    ground.near.clear();
+    ground.about = vec![([5 * M, 0], 700_000)];
+    let Found::Way(way) = seek(&ground, &make, at(0, 0, 90_000), [12 * M, 0]) else {
+        panic!("round it");
+    };
+    let t = drives(&ground, &make, &way);
+    let near = passing(&t, &make, 0, 0).map(|(_, p)| make.off(p, [5 * M, 0])).min().unwrap();
+    assert!(near >= 400_000, "{near} um from the body");
+}
