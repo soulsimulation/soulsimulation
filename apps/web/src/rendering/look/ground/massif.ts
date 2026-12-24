@@ -52,11 +52,11 @@ export function bedsFor(top: number, seed: number, thin: number): Beds {
 }
 
 /** From every second place of a grid to all of them, smoothly: a slope must not show the coarser grid's facets. */
-function finer(from: Float32Array, w: number, d: number, W: number, D: number): Float32Array {
+function* finer(from: Float32Array, w: number, d: number, W: number, D: number): Generator<void, Float32Array, void> {
   const half = new Float32Array(W * d), out = new Float32Array(W * D);
   const at = (a: number, b: number, c: number, e: number) => (9 * (b + c) - a - e) / 16;
-  for (let z = 0; z < d; z++) { const o = z * w; for (let x = 0; x < W; x++) { const i = x >> 1; half[z * W + x] = x & 1 ? at(from[o + Math.max(0, i - 1)], from[o + i], from[o + Math.min(w - 1, i + 1)], from[o + Math.min(w - 1, i + 2)]) : from[o + i]; } }
-  for (let z = 0; z < D; z++) { const j = z >> 1, a = Math.max(0, j - 1) * W, b = j * W, c = Math.min(d - 1, j + 1) * W, e = Math.min(d - 1, j + 2) * W, o = z * W; if (z & 1) for (let x = 0; x < W; x++) out[o + x] = at(half[a + x], half[b + x], half[c + x], half[e + x]); else for (let x = 0; x < W; x++) out[o + x] = half[b + x]; }
+  for (let z = 0; z < d; z++) { const o = z * w; for (let x = 0; x < W; x++) { const i = x >> 1; half[z * W + x] = x & 1 ? at(from[o + Math.max(0, i - 1)], from[o + i], from[o + Math.min(w - 1, i + 1)], from[o + Math.min(w - 1, i + 2)]) : from[o + i]; } if (z % 32 === 31) yield; }
+  for (let z = 0; z < D; z++) { const j = z >> 1, a = Math.max(0, j - 1) * W, b = j * W, c = Math.min(d - 1, j + 1) * W, e = Math.min(d - 1, j + 2) * W, o = z * W; if (z & 1) for (let x = 0; x < W; x++) out[o + x] = at(half[a + x], half[b + x], half[c + x], half[e + x]); else for (let x = 0; x < W; x++) out[o + x] = half[b + x]; if (z % 32 === 31) yield; }
   return out;
 }
 /** Furrows, coarsest first: how many to a height of the range, how deep in shares of it, and the grid that holds them. */
@@ -85,12 +85,12 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const y = t < 0.42 ? 0.62 * t + 0.24 * t * t : 0.302736 + (t - 0.42) * 0.8216 + 0.62 * (t - 0.42) * (t - 0.42);
       field[z * w + x] = Math.min(1, y / 0.98785) * crest;
     }
-    if (x % 16 === 15) yield;
+    if (x % 4 === 3) yield;
   }
   // water, wind and falling rock: furrows that run downhill, each finer set down the sides of the one before, so they branch
   for (let k = 0; k < FURROWS.length; k++) {
     const [often, share, grid] = FURROWS[k], deep = share * tall;
-    while (wide > grid) { const W2 = wide === 2 ? W : w * 2 - 3, D2 = wide === 2 ? D : d * 2 - 3; field = finer(field, w, d, W2, D2); w = W2; d = D2; wide /= 2; yield; }
+    while (wide > grid) { const W2 = wide === 2 ? W : w * 2 - 3, D2 = wide === 2 ? D : d * 2 - 3; field = yield* finer(field, w, d, W2, D2); w = W2; d = D2; wide /= 2; yield; }
     const next = new Float32Array(field), dx = step * wide, dz = stepIn * wide, long = dx * unit * often, into = dz * unit * often;
     for (let z = 0; z < d; z++) {
       const up = Math.min(d - 1, z + 1) * w, dn = Math.max(0, z - 1) * w, o = z * w, pz = z * into, cz = Math.floor(pz);
@@ -106,7 +106,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
         const size = Math.sqrt(c * c + q * q), wave = size > 1e-6 ? c / size * Math.min(1, size * 2.2) : 0; // 1 on a rib, -1 in a furrow
         next[i] = Math.max(0, field[i] + deep * amount * (wave > 0 ? 0.75 : 1.15) * wave);
       }
-      if (z % 4 === 3) yield;
+      yield;
     }
     field = next;
   }
@@ -120,7 +120,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const y = m + (read(beds.to, m + tilt) - m - tilt) * wear;
       field[i] = clamp(y + 0.8 * (read(thin.to, y + tilt) - y - tilt) * wear, 0, crest);
     }
-    if (x % 8 === 7) yield;
+    if (x % 4 === 3) yield;
   }
   // rubble falls from the foot of a cliff and lies at its angle of rest, wider the further down: from the back to the front,
   // each place is at least as high as the one behind it less that slope; how much lies there differs along the range
@@ -133,20 +133,20 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       const h = Math.min(Math.max(field[i], from), field[i] + most), lies = 0.62 + 0.7 * noise(X * 9, z * stepIn * unit * 9, seed + 33); down[x] = lies; // not all rubble lies at one angle
       loose[i] = h - field[i]; heap[i] = h;
     }
-    if (z % 3 === 0) yield;
+    yield;
   }
   // and is rounded where two cones meet
-  for (let z = 1; z < D - 1; z++) for (let x = 1; x < W - 1; x++) { const i = z * W + x, much = 0.8 * clamp(loose[i] / (0.006 * tall)); field[i] = heap[i] + much * ((heap[i - 1] + heap[i + 1] + heap[i - W] + heap[i + W]) * 0.17 + (heap[i - W - 1] + heap[i - W + 1] + heap[i + W - 1] + heap[i + W + 1]) * 0.08 - heap[i]); }
+  for (let z = 1; z < D - 1; z++) { if (z % 8 === 0) yield; for (let x = 1; x < W - 1; x++) { const i = z * W + x, much = 0.8 * clamp(loose[i] / (0.006 * tall)); field[i] = heap[i] + much * ((heap[i - 1] + heap[i + 1] + heap[i - W] + heap[i + W]) * 0.17 + (heap[i - W - 1] + heap[i - W + 1] + heap[i + W - 1] + heap[i + W + 1]) * 0.08 - heap[i]); } }
   // the foot runs out on the plain instead of standing on it as a step
   for (let z = 0; z < Math.min(D, 40); z++) for (let x = 0, most = z * stepIn * 0.42; x < W; x++) field[z * W + x] = Math.min(field[z * W + x], most);
   // how open a place is: against the mean of what lies about it, at two sizes
   const open = new Float32Array(W * D);
   for (const [size, weight] of [[0.035, 0.45], [0.13, 0.55]] as const) {
     const rx = Math.max(1, Math.round(size * tall / step)), rz = Math.max(1, Math.round(size * tall / stepIn)), a = new Float32Array(W * D), b = new Float32Array(W * D);
-    for (let z = 0; z < D; z++) { let sum = 0; const o = z * W; for (let i = -rx; i <= rx; i++) sum += field[o + clamp(i, 0, W - 1)]; for (let x = 0; x < W; x++) { a[o + x] = sum / (2 * rx + 1); sum += field[o + Math.min(W - 1, x + rx + 1)] - field[o + Math.max(0, x - rx)]; } if (z % 100 === 99) yield; }
+    for (let z = 0; z < D; z++) { let sum = 0; const o = z * W; for (let i = -rx; i <= rx; i++) sum += field[o + clamp(i, 0, W - 1)]; for (let x = 0; x < W; x++) { a[o + x] = sum / (2 * rx + 1); sum += field[o + Math.min(W - 1, x + rx + 1)] - field[o + Math.max(0, x - rx)]; } if (z % 32 === 31) yield; }
     yield;
     for (let x = 0; x < W; x++) { let sum = 0; for (let i = -rz; i <= rz; i++) sum += a[clamp(i, 0, D - 1) * W + x]; for (let z = 0; z < D; z++) { b[z * W + x] = sum / (2 * rz + 1); sum += a[Math.min(D - 1, z + rz + 1) * W + x] - a[Math.max(0, z - rz) * W + x]; } if (x % 64 === 63) yield; }
-    for (let i = 0; i < W * D; i++) open[i] += weight * clamp(0.5 + 1.15 * (field[i] - b[i]) / (size * tall));
+    for (let i = 0; i < W * D; i++) { open[i] += weight * clamp(0.5 + 1.15 * (field[i] - b[i]) / (size * tall)); if (i % 65536 === 65535) yield; }
     yield;
   }
   // from the front: going into the range, a column shows whatever is higher than all before it
@@ -167,7 +167,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.08 + 0.16 * noise(x * step * unit * 2.4, 6.5, seed + 34), y / tall));
       out.bed[o] = (0.62 * read(beds.hard, y + leans[x]) + 0.38 * read(thin.hard, y + leans[x])) * (0.62 + 0.55 * noise(x * step * unit * 1.5, y * unit * 5, seed + 25));
     }
-    if (x % 16 === 15) yield;
+    if (x % 4 === 3) yield;
   }
   return out;
 }

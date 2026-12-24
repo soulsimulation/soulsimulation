@@ -1,0 +1,28 @@
+// #9942: who works out the far land: a worker, or the page itself, a little a frame, where none starts or it fails.
+import { farShape, type FarAsk, type FarOf } from './far-shapes.ts';
+
+/** What a piece of work gives back control with: true, it waits for the worker and has nothing to do this frame. */
+export type Turn = true | void;
+export class FarDesk {
+  /** Everything now, by the page: nobody may wait. */
+  hurry = false;
+  private worker: Worker | null | undefined;
+  private next = 0;
+  private readonly answers = new Map<number, unknown>();
+  private readonly start: () => Worker;
+  constructor(start: () => Worker = () => new Worker(new URL('./far-land.worker.ts', import.meta.url), { type: 'module' })) { this.start = start; }
+  *ask<A extends FarAsk>(ask: A): Generator<Turn, FarOf<A>, void> {
+    if (!this.hurry && this.worker === undefined) try {
+      const w = this.worker = typeof Worker === 'undefined' ? null : this.start();
+      if (w) { w.onmessage = (ev: MessageEvent<{ id: number; out: unknown }>) => { this.answers.set(ev.data.id, ev.data.out); }; w.onerror = w.onmessageerror = () => this.close(); }
+    } catch { this.worker = null; }
+    if (!this.hurry && this.worker) {
+      const id = ++this.next; try { this.worker.postMessage({ id, ask }); } catch { this.close(); }
+      while (this.worker && !this.hurry && !this.answers.has(id)) yield true;
+      const out = this.answers.get(id); this.answers.delete(id); if (out) return out as FarOf<A>;
+    }
+    return yield* farShape(ask);
+  }
+  /** Done with it, or it failed: from here on the page does what is still asked. */
+  close() { this.worker?.terminate(); this.worker = null; }
+}
