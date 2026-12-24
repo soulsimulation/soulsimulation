@@ -9,9 +9,11 @@
 //!    within the damaged place. One that either copy's list erases is taken without its words.
 //! 2. **Words that the last copy does not hold are lost.** Records without words fill their place in what is saved
 //!    ([`LOST`]), so every record after it keeps its own. What follows the last whole record is left off, as an
-//!    opening cuts a torn end.
+//!    opening cuts a torn end. A place that an opening filled so (`damage`) counts as damaged here too: what the last
+//!    copy holds of it is saved, and put back into the store itself ([`super::Store::mended`]). One whose filling
+//!    record is erased is given up: its words may be erased ones, so nothing of it is taken.
 //! 3. **A damaged removal list that the last copy does not mend is not saved** (`text-corrupt`), and no words beside
-//!    it.
+//!    it. One that an opening filled is: it holds back every word that the lost entry may have hidden.
 //! 4. **Nothing is saved over a copy that is damaged too**, or that does not open: which of the two is the better one is
 //!    a person's to say.
 
@@ -22,7 +24,7 @@ use replica::ids::{Id, Scope};
 use replica::world_model::Audience;
 
 use super::{
-    FRAME, Grade, KIND_TEXT, MAX_TEXT, META, R, REMOVAL, REMOVED, TEXT, frame, headed, meta,
+    FRAME, Grade, KIND_TEXT, LEAST, MAX_TEXT, META, R, REMOVAL, REMOVED, TEXT, frame, headed, meta,
     read_meta, read_removal, refuse, whole,
 };
 
@@ -30,7 +32,8 @@ use super::{
 /// the removal list alone has it under no name.
 pub type Files = Vec<(String, Vec<u8>)>;
 
-/// The scope of the references of the records that fill a lost place (rule 2): nobody mints in it, and no log names one.
+/// The scope of the references of the records that fill a lost place (rule 2), each with the byte it starts at: nobody
+/// mints in it, and no log names one.
 pub const LOST: Scope = Scope(*b"souls/text/lost!");
 
 /// A copy to be saved in the place of a damaged one.
@@ -39,21 +42,53 @@ pub struct Mended {
     pub files: Files,
     /// How many damaged places its files have; none when only an end was torn.
     pub places: usize,
+    /// How many of them no opening has filled.
+    pub unfilled: usize,
+    /// What the last copy holds of them, for the store's own files.
+    pub back: Vec<Back>,
+}
+
+/// A place of one of the store's files, and what belongs there.
+#[derive(Debug)]
+pub struct Back {
+    pub(super) name: &'static str,
+    pub(super) at: usize,
+    pub(super) old: Vec<u8>,
+    pub(super) new: Vec<u8>,
 }
 
 /// A file read as an opening reads it, over its damaged places.
-struct Read<'a> {
-    bodies: Vec<&'a [u8]>,
+pub(super) struct Read<'a> {
+    /// Each record's first byte and its body.
+    pub(super) bodies: Vec<(usize, &'a [u8])>,
     /// Each from the byte where a record should start to the next whole one, or to the file's end.
-    gaps: Vec<Range<usize>>,
+    pub(super) gaps: Vec<Range<usize>>,
+    /// The places that an opening filled and that are not given up: words' that touch as one, each entry's by itself.
+    pub(super) lost: Vec<Range<usize>>,
 }
 
-fn read<'a>(b: &'a [u8], name: &str, gone: &BTreeSet<Id>) -> Read<'a> {
+/// Whether a record fills a lost place that is not given up (rule 2): its reference is not one of the erased, `gone`.
+fn fills(body: &[u8], gone: &BTreeSet<Id>) -> bool {
+    let word = read_meta(body).map(|(_, r, _, _)| r);
+    let word = word.is_some_and(|r| r.scope() == LOST && !gone.contains(&r));
+    word || read_removal(body).is_some_and(|e| e.fills())
+}
+
+/// Reads the file `name`, of which the references `gone` are erased.
+pub(super) fn read<'a>(b: &'a [u8], name: &str, gone: &BTreeSet<Id>) -> Read<'a> {
     let (mut bodies, mut gaps) = (Vec::new(), Vec::new());
+    let mut lost: Vec<Range<usize>> = Vec::new();
     let mut at = 0;
     while at < b.len() {
         if let Some(end) = ends(b, name, at, gone) {
-            bodies.push(&b[at + FRAME..end]);
+            let body = &b[at + FRAME..end];
+            bodies.push((at, body));
+            if fills(body, gone) {
+                match lost.last_mut() {
+                    Some(place) if name == TEXT && place.end == at => place.end = end,
+                    _ => lost.push(at..end),
+                }
+            }
             at = end;
             continue;
         }
@@ -62,56 +97,61 @@ fn read<'a>(b: &'a [u8], name: &str, gone: &BTreeSet<Id>) -> Read<'a> {
         gaps.push(at..next);
         at = next;
     }
-    Read { bodies, gaps }
+    Read { bodies, gaps, lost }
 }
 
 /// Where the record at byte `at` ends, if it is whole or an erasure cut short: one of the references `gone` that takes
-/// no whole record along.
+/// no whole record along, and after which another starts or the file ends (else its length is what is damaged).
 fn ends(b: &[u8], name: &str, at: usize, gone: &BTreeSet<Id>) -> Option<usize> {
     let end = at + FRAME + headed(b, name, at)?;
     let body = b.get(at + FRAME..end)?;
-    let cut_short = || {
-        read_meta(body).is_some_and(|(_, r, _, _)| gone.contains(&r))
-            && !(at + 1..end).any(|next| whole(b, name, next))
+    let is_gone = |body| read_meta(body).is_some_and(|(_, r, _, _)| gone.contains(&r));
+    let follows = || {
+        let next = headed(b, name, end).and_then(|len| b.get(end + FRAME..end + FRAME + len));
+        end == b.len()
+            || whole(b, name, end)
+            || next.is_some_and(is_gone)
+            || torn(b, name, &(end..b.len()))
     };
+    let cut_short =
+        || is_gone(body) && follows() && !(at + 1..end).any(|next| whole(b, name, next));
     (whole(b, name, at) || cut_short()).then_some(end)
 }
 
-/// Whether `gap` is an end that a write or a power cut left half done, and no damage. An entry of the list has one
-/// length, so one that is all there and does not check is damage.
-fn torn(b: &[u8], name: &str, gap: &Range<usize>) -> bool {
+/// Whether `gap` is an end that a write or a power cut left half done, and no damage: shorter than any record, or the
+/// head of one that would end past the file. One that is all there and does not check is damage.
+pub(super) fn torn(b: &[u8], name: &str, gap: &Range<usize>) -> bool {
     let left = b.len() - gap.start;
-    let Some(len) = b.get(gap.start..gap.start + FRAME) else {
-        return true;
+    let least = match name {
+        REMOVED => FRAME + REMOVAL,
+        _ => LEAST,
     };
-    let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
     gap.end == b.len()
-        && match name {
-            REMOVED => left < FRAME + REMOVAL,
-            _ => len >= left - FRAME,
-        }
+        && (left < least || headed(b, name, gap.start).is_some_and(|len| len > left - FRAME))
 }
 
 /// The references that a list erases: for good, whatever follows.
-fn erased(list: &Read) -> BTreeSet<Id> {
-    let entries = list.bodies.iter().filter_map(|b| read_removal(b));
+pub(super) fn erased(list: &Read) -> BTreeSet<Id> {
+    let entries = list.bodies.iter().filter_map(|(_, b)| read_removal(b));
     entries
         .filter(|e| e.grade == Grade::Erased)
         .map(|e| e.reference)
         .collect()
 }
 
-/// `b` with each of its `gaps` mended from `saved`, the same file as it was saved last (rules 1 to 3).
+/// `b` with each of its damaged places mended from `saved`, the same file as it was saved last (rules 1 to 3).
 fn mend(
     b: &[u8],
-    name: &str,
-    gaps: &[Range<usize>],
+    name: &'static str,
+    found: &Read,
     saved: &[u8],
     gone: &BTreeSet<Id>,
+    back: &mut Vec<Back>,
 ) -> R<Vec<u8>> {
     let mut out = b.to_vec();
-    for gap in gaps {
-        let last = gap.end == b.len();
+    let gaps = found.gaps.iter().map(|gap| (gap, false));
+    for (gap, filled) in gaps.chain(found.lost.iter().map(|place| (place, true))) {
+        let last = !filled && gap.end == b.len();
         // The records the last copy holds from the gap's first byte on, by their ends.
         let mut held = vec![gap.start];
         let mut at = gap.start;
@@ -123,9 +163,13 @@ fn mend(
         let fits = |at: &usize| match (gap.end - at, name) {
             (0, _) => true,
             (left, REMOVED) => last && left < FRAME + REMOVAL,
-            (left, _) => last || left >= FRAME + META,
+            (left, _) => last || left >= LEAST,
         };
         let Some(n) = held.iter().rposition(fits) else {
+            // An opening filled it and holds back what it may have hidden, so the list is safe as it stands.
+            if filled {
+                continue;
+            }
             return refuse(
                 "text-corrupt",
                 format!(
@@ -134,19 +178,33 @@ fn mend(
                 ),
             );
         };
+        if filled && n == 0 {
+            continue;
+        }
         for w in held[..=n].windows(2) {
             lay(&mut out[w[0]..w[1]], &saved[w[0]..w[1]], gone);
         }
         match last {
             true => out.truncate(held[n]),
-            false => fill(&mut out[..gap.end], held[n])?,
+            false => fill(&mut out[held[n]..gap.end], held[n])?,
+        }
+        // Of damage that no opening has filled yet the rest stays as it is, so its bytes are kept when one does.
+        let mended = gap.start..if filled { gap.end } else { held[n] };
+        let (old, new) = (&b[mended.clone()], &out[mended]);
+        if n > 0 && old != new {
+            back.push(Back {
+                name,
+                at: gap.start,
+                old: old.to_vec(),
+                new: new.to_vec(),
+            });
         }
     }
     Ok(out)
 }
 
 /// A record of the last copy in its place; one that is erased since without its words.
-fn lay(to: &mut [u8], record: &[u8], gone: &BTreeSet<Id>) {
+pub(super) fn lay(to: &mut [u8], record: &[u8], gone: &BTreeSet<Id>) {
     to.copy_from_slice(record);
     let body = &record[FRAME..];
     if read_meta(body).is_some_and(|(kind, r, _, _)| kind == KIND_TEXT && gone.contains(&r)) {
@@ -158,19 +216,18 @@ fn lay(to: &mut [u8], record: &[u8], gone: &BTreeSet<Id>) {
     }
 }
 
-/// Records without words from byte `at` to the end of `to`, each for no reader and under a reference of its own place.
-fn fill(to: &mut [u8], mut at: usize) -> R<()> {
-    const LEAST: usize = FRAME + META;
+/// Records without words in the whole of `to`, which starts at byte `from` of the file: each for no reader and under a
+/// reference of its own place.
+pub(super) fn fill(to: &mut [u8], from: usize) -> R<()> {
+    let nobody = filler(0)?;
+    let mut at = 0;
     while at < to.len() {
         let left = to.len() - at;
         let mut n = left.min(LEAST + MAX_TEXT);
         if (1..LEAST).contains(&(left - n)) {
             n -= LEAST;
         }
-        let (Some(place), Some(nobody)) = (Id::new(LOST, at as u64), Id::new(LOST, 0)) else {
-            return refuse("text-corrupt", format!("no reference for byte {at}"));
-        };
-        let mut body = meta(KIND_TEXT, place, Audience::Of(nobody), nobody);
+        let mut body = meta(KIND_TEXT, filler(from + at)?, Audience::Of(nobody), nobody);
         body.resize(n - FRAME, 0);
         let mut record = Vec::with_capacity(n);
         frame(&mut record, &body);
@@ -178,6 +235,14 @@ fn fill(to: &mut [u8], mut at: usize) -> R<()> {
         at += n;
     }
     Ok(())
+}
+
+/// The reference of the record that fills the place at byte `at`.
+pub(super) fn filler(at: usize) -> R<Id> {
+    match Id::new(LOST, at as u64) {
+        Some(id) => Ok(id),
+        None => refuse("text-corrupt", format!("no reference for byte {at}")),
+    }
 }
 
 fn file<'a>(files: &'a Files, name: &str) -> Option<&'a [u8]> {
@@ -201,7 +266,9 @@ pub fn mended(files: &Files, last: &dyn Fn() -> R<Option<Files>>) -> R<Option<Me
     let (text, list) = both(files);
     let entries = read(list, REMOVED, &BTreeSet::new());
     let mut gone = erased(&entries);
-    if entries.gaps.is_empty() && read(text, TEXT, &gone).gaps.is_empty() {
+    let words = read(text, TEXT, &gone);
+    let sound = |r: &Read| r.gaps.is_empty() && r.lost.is_empty();
+    if sound(&entries) && sound(&words) {
         return Ok(None);
     }
     let saved = last()?.unwrap_or_default();
@@ -220,13 +287,15 @@ pub fn mended(files: &Files, last: &dyn Fn() -> R<Option<Files>>) -> R<Option<Me
         }
     }
     let words = read(text, TEXT, &gone);
-    let places = |b: &[u8], name: &str, r: &Read| {
+    let damaged = |b: &[u8], name: &str, r: &Read| {
         let damaged = r.gaps.iter().filter(|gap| !torn(b, name, gap));
         damaged.count()
     };
-    let places = places(list, REMOVED, &entries) + places(text, TEXT, &words);
-    let new_list = mend(list, REMOVED, &entries.gaps, saved_list, &gone)?;
-    let new_text = mend(text, TEXT, &words.gaps, saved_text, &gone)?;
+    let unfilled = damaged(list, REMOVED, &entries) + damaged(text, TEXT, &words);
+    let places = unfilled + entries.lost.len() + words.lost.len();
+    let mut back = Vec::new();
+    let new_list = mend(list, REMOVED, &entries, saved_list, &gone, &mut back)?;
+    let new_text = mend(text, TEXT, &words, saved_text, &gone, &mut back)?;
     let mut files = files.clone();
     for (name, b) in &mut files {
         match name.as_str() {
@@ -235,5 +304,10 @@ pub fn mended(files: &Files, last: &dyn Fn() -> R<Option<Files>>) -> R<Option<Me
             _ => {}
         }
     }
-    Ok(Some(Mended { files, places }))
+    Ok(Some(Mended {
+        files,
+        places,
+        unfilled,
+        back,
+    }))
 }

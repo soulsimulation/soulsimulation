@@ -44,6 +44,7 @@ use sim::walk::town::Town;
 use worldd::answers::{self, Config, JOIN, Join};
 use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
+use worldd::closed::Closed;
 
 mod body_steps;
 /// #9282: a hand with a thing in it holds no rung as its body climbs.
@@ -1428,6 +1429,65 @@ fn i8813_a_seated_soul_that_leaves_after_a_restart_puts_what_it_holds_where_it_s
     leaves_from_a_seat("restart", false, true);
 }
 
+/// [`world`], its rack tied to the cup by a link the rack owns, as an act ties a thing to another (#9211).
+fn world_tied() -> Replica {
+    let mut r = world();
+    let tie = Effect {
+        envelope: Envelope {
+            sequence: r.version(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: rack(),
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Link {
+                link: id(40),
+                ty: name("test:follows"),
+                ends: [rack(), vessel()],
+                owner: replica::world_model::End::First,
+                audience: Audience::Everyone,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (2, Value::Array(vec![tie.to_value()])),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap()).expect("the tie");
+    r
+}
+
+/// #9211: a thing is tied to a cup in a Soul's hand and the Soul leaves the world: the cup is put down before the body
+/// goes, so the tie is never without its other end, then or after a restart.
+#[test]
+fn i9211_a_tie_holds_when_the_soul_with_its_other_end_in_hand_leaves_the_world() {
+    let ends = |r: &Replica| r.tree().link(id(40)).map(|(_, ends, ..)| ends);
+    let tied = Some([rack(), vessel()]);
+    let built = |tag: &str, store| serve_built(tag, store, None, world_tied, false);
+    let (run, mut a, _b) = built("i9211-leaves", Mem::with(Vec::new()));
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let r = run.replay();
+    assert_eq!((at(&r, vessel()).0, ends(&r)), (Some(body), tied), "held");
+    gone(&run, &mut a, false);
+    let r = run.replay();
+    assert_ne!(at(&r, vessel()).0, Some(body), "put down");
+    assert_eq!(ends(&r), tied, "she has left");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a, _b) = built("i9211-leaves-after", Mem::with(bytes));
+    assert_eq!(ends(&again.replay()), tied, "after a restart");
+    again.stop();
+}
+
 /// #8813: the same in the middle of a walk: the thing lies where the body was last, not where its walk began.
 fn leaves_in_a_walk(retired: bool) {
     let (run, mut a, _b) = serve(&format!("i8813-walk-{retired}"));
@@ -2416,7 +2476,7 @@ mod makes {
             worldd::setdown::check(
                 &ask,
                 &self.copy,
-                entries,
+                (entries, &Closed::of(entries.obj().unwrap_or(&[]))),
                 Some(&mut self.town),
                 &self.rules,
                 &mut self.mint,

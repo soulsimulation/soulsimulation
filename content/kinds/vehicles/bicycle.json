@@ -5,7 +5,9 @@
   "state": {},
   "points": {
     "left_side": {"role":"stand","at_mm":[-600,0,0],"yaw_mdeg":90000},
-    "handlebar": {"role":"grip","at_mm":[0,950,420]}
+    "handlebar": {"role":"grip","at_mm":[0,950,420]},
+    "pedal_left": {"role":"contact","at_mm":[-150,345,110]},
+    "pedal_right": {"role":"contact","at_mm":[150,345,-230]}
   },
   "slots": {
     "saddle": {"admits":"body","posture":"sit","most":1,"at_mm":[0,850,-200],"stand":"left_side"},
@@ -38,8 +40,18 @@
     "model": "look:bicycle",
     "shape": {
       "shapes": [
-        {"kind":"torus","at":[0,330,-520],"r":320,"r2":25,"segments":14,"tint":"tyre","yaw":90000,"role":"wheel"},
-        {"kind":"torus","at":[0,330,520],"r":320,"r2":25,"segments":14,"tint":"tyre","yaw":90000,"role":"wheel"},
+        {"kind":"torus","at":[0,330,-520],"r":320,"r2":25,"segments":14,"tint":"tyre","yaw":90000,"role":"wheel","pivot":[0,330,-520]},
+        {"kind":"torus","at":[0,330,520],"r":320,"r2":25,"segments":14,"tint":"tyre","yaw":90000,"role":"wheel","pivot":[0,330,520]},
+        {"kind":"cyl","at":[0,330,-520],"r":6,"h":610,"segments":4,"tint":"steel","role":"wheel","pivot":[0,330,-520]},
+        {"kind":"cyl","at":[0,330,-520],"r":6,"h":610,"segments":4,"tint":"steel","pitch":45000,"role":"wheel","pivot":[0,330,-520]},
+        {"kind":"cyl","at":[0,330,-520],"r":6,"h":610,"segments":4,"tint":"steel","pitch":90000,"role":"wheel","pivot":[0,330,-520]},
+        {"kind":"cyl","at":[0,330,-520],"r":6,"h":610,"segments":4,"tint":"steel","pitch":135000,"role":"wheel","pivot":[0,330,-520]},
+        {"kind":"cyl","at":[0,330,-520],"r":28,"h":90,"segments":8,"tint":"steel","roll":90000,"role":"wheel","pivot":[0,330,-520]},
+        {"kind":"cyl","at":[0,330,520],"r":6,"h":610,"segments":4,"tint":"steel","role":"wheel","pivot":[0,330,520]},
+        {"kind":"cyl","at":[0,330,520],"r":6,"h":610,"segments":4,"tint":"steel","pitch":45000,"role":"wheel","pivot":[0,330,520]},
+        {"kind":"cyl","at":[0,330,520],"r":6,"h":610,"segments":4,"tint":"steel","pitch":90000,"role":"wheel","pivot":[0,330,520]},
+        {"kind":"cyl","at":[0,330,520],"r":6,"h":610,"segments":4,"tint":"steel","pitch":135000,"role":"wheel","pivot":[0,330,520]},
+        {"kind":"cyl","at":[0,330,520],"r":28,"h":90,"segments":8,"tint":"steel","roll":90000,"role":"wheel","pivot":[0,330,520]},
         {"kind":"cyl","at":[0,525,-335],"r":20,"h":538,"segments":5,"tint":"frame","pitch":43487},
         {"kind":"cyl","at":[0,735,115],"r":20,"h":531,"segments":5,"tint":"frame","pitch":86746},
         {"kind":"cyl","at":[0,540,165],"r":20,"h":601,"segments":5,"tint":"frame","pitch":45665},
@@ -47,11 +59,17 @@
         {"kind":"cyl","at":[0,330,-285],"r":18,"h":470,"segments":5,"tint":"frame","pitch":90012},
         {"kind":"cyl","at":[0,640,470],"r":20,"h":628,"segments":5,"tint":"frame","pitch":9167,"yaw":180023},
         {"kind":"cyl","at":[0,950,420],"r":18,"h":500,"segments":5,"tint":"dark","roll":90000},
+        {"kind":"cyl","at":[-35,330,-60],"r":85,"h":10,"segments":14,"tint":"steel","roll":90000,"role":"wheel","pivot":[0,330,-60]},
+        {"kind":"cyl","at":[0,330,-60],"r":16,"h":150,"segments":6,"tint":"steel","roll":90000,"role":"wheel","pivot":[0,330,-60]},
+        {"kind":"box","at":[-75,330,25],"size":[16,28,190],"round":0,"tint":"steel","role":"wheel","pivot":[0,330,-60]},
+        {"kind":"box","at":[75,330,-145],"size":[16,28,190],"round":0,"tint":"steel","role":"wheel","pivot":[0,330,-60]},
+        {"kind":"box","at":[-135,330,110],"size":[110,26,90],"round":0,"tint":"dark","role":"wheel","pivot":[0,330,-60]},
+        {"kind":"box","at":[135,330,-230],"size":[110,26,90],"round":0,"tint":"dark","role":"wheel","pivot":[0,330,-60]},
         {"kind":"capsule","at":[0,800,-200],"r":50,"h":140,"segments":5,"tint":"dark","pitch":90000},
         {"kind":"extrude","at":[0,800,620],"polygon":[[-140,-100],[140,-100],[140,100],[-140,100]],"h":160,"tint":"basket"}
       ],
       "round": 20,
-      "palette": {"tyre":"#262626","frame":"#3f7f86","dark":"#2b2b2b","basket":"#c9a77a"},
+      "palette": {"tyre":"#262626","frame":"#3f7f86","dark":"#2b2b2b","steel":"#b9bec2","basket":"#c9a77a"},
       "tags": ["transport","vehicle","bicycle","bike"]
     }
   },

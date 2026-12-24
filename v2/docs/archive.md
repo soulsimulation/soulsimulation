@@ -57,11 +57,16 @@ Based windows are rolling sixty-second windows anchored at the first genuine pub
 observation at 59.5 seconds belongs to [59.5,119.5), not an overlapping shortened aligned window. A seek before that
 observation returns `history-none`; the existing previous-day search covers windows crossing midnight. Bundles
 are immutable at `bundles/<day>/<start>-<SHA-256>`. Extending an open window produces a new key and CAS-replaces only
-that start's row in the day index. Older cached indices still name exact unchanged bytes. Replaying the same base
-and source rebuilds the same bundle and event/count index hashes.
+that start's row in the day index. Older cached indices still name exact unchanged bytes for sixty seconds: then the
+copy that no index names goes, in the store and in the world's folder (a page keeps an index for five seconds and gives
+a read thirty). They go at most sixteen at a time, on the thread that saves. One that the folder's own index still names
+stays until the newer index is placed there. A copy that cannot be deleted is said once and tried again, and the next
+start removes what a stop left.
+A minute, once begun, is never opened again: a record that is a tick older than the one before it stands in the minute
+that is open. Replaying the same base and source rebuilds the same bundle and event/count index hashes.
 
-The server mirrors only the validated header, bundles, bundle day indices, and `history/everyone` event/count
-objects into the existing world `history/` export, using atomic writes and refusing symlink traversal. The public
+The server mirrors only the validated header, bundles, bundle day indices, the files of large grounds and
+`history/everyone` event/count objects into the existing world `history/` export, using atomic writes and refusing symlink traversal. The public
 pointer names `history/`, resolved by the existing configured world history URL. Private base, checkpoint, source,
 range, head and input objects remain private. This export does not add a proxy route or a storage lifecycle.
 
@@ -69,8 +74,10 @@ A file system cannot hold a day's event index at `events/<day>` and its split ho
 day has a split hour, its index sits in the day's directory as `events/<day>/day`; an index placed earlier as a file
 moves there. The viewers' origin serves it at the day's URL, so readers fetch the same keys. A copy the mirror cannot
 place is skipped: the store holds it, `health.json` counts it (`history_export`: `faults`, `last`), and each key is
-logged once. Bytes that fail their check (header, index, bundle, event or count) are still refused, so a corrupt
-archive stops the start.
+logged once. A file of a large ground is written once and never again, so one that was skipped is copied again as a
+day's index is written, sixteen at most each time (#10197). Bytes that fail their check (header, index, bundle, event
+or count) are still refused, so a corrupt archive stops the start; a ground's file that does is skipped with one line,
+and a page that looks for that square of the past finds none.
 
 A served world places its copies on a thread of its own (#8031), so the archiver's next store write never waits for
 the last one's copy: a key written again before its copy is placed waits once, with its newest bytes, and stays in
@@ -94,6 +101,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 | `archive/day/<day>` | A **manifest**: `{1: format, 2: world day, 3: [[key, epoch, first record, records, SHA-256], ...], 4: previous day's manifest}` | Each time its day gains an object, over the version it read (`If-Match`) |
 | `archive/head` | The **head**: `{1: format, 2: root id, 3: root kind, 4: newest manifest}` | When a new day's first object is written |
 | `bundles/<day>/<start µs>` | A **bundle**, deflated (RFC 1951): `{1: format, 2: header hash, 3: start µs, 4: length µs, 5: snapshot, 6: view}` | Once, create-only, when its window closes |
+| `history/f/<hash>` | A file of a large ground ([viewer-cache.md](viewer-cache.md), rule 7): a sheet or a square, by the hash of what it holds | Once, before the first bundle that names it; kept as long as the world's archive |
 | `bundles/<day>/index` | A **day index**: `{1: format, 2: day, 3: [[start µs, key, SHA-256 before deflate], ...]}` | When the day closes, and at shutdown; empty, ahead of its first bundle, when the day before is first written, so the day after a day with a bundle has an index from its first minute, still or not. A day after a still day has none until its first bundle |
 | `history/everyone/events/<day>` | A **day of the event index** (V4): `{1: format, 2: day, 4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...]}`, the rows of its hours that have no object of their own | When a later day's event arrives, and at shutdown |
 | `history/everyone/events/<day>/<hour>` | An **hour of the event index** (V4), an hour of 1,000 events or more: as a day's, with `3: hour` | When a later hour's event arrives, and at shutdown |
@@ -133,6 +141,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    A leave is told only when the copy has the place it goes to, and a link only when the copy has its ends. A thing
    whose leave was not told is shown where it was until it lands; if the copy has its holder in flight then, that
    flight is put back first; a link such a thing owns, lost meanwhile, is made again when it lands (#8954).
+   A link that a thing in flight carries to a thing gone inside meanwhile ends when the first lands (#3915).
    With a closed kind the bundler keeps the whole world beside the public's copy, to know what comes out.
    A window with no public record writes no bundle, so
    **a still world writes nothing.** A bundle is a view: its format may change, and bundles are made again from the
@@ -149,6 +158,13 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below
    (rule 14).
+   **A large ground is not in its bundles (#10197).** A bundle holds the public state at its start, a fork's twice, as
+   its snapshot and its baseline. With a ground of 4 km a side that was 86 MB in every minute in which something
+   happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
+   keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
+   names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
+   each. Nothing clears them away: they go only with the world's whole archive. Every other world's bundles are as
+   they were, byte for byte, and a bundle from before, its ground in it, is read as ever.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
    decodes every object, record and bundle, refuses a reference with words beside it, and searches the bytes for every

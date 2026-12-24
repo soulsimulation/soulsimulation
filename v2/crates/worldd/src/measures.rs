@@ -552,6 +552,7 @@ impl Measures {
         );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
+        KEPT_WORDS.json("kept_words", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -1203,11 +1204,15 @@ impl Audit {
 /// The sync thread's copy (`crate::syncs`, #1960): its seals, the records requests refused `sync-unknown-hash` (a
 /// record replaced longer ago than its window), and how far back each window of replaced records reached at the last
 /// seal, in seals and ms (`replica::sync::Records::windows`), and the parts it could not read back (#5707: the copy
-/// falls behind by each one, so it is counted, not only printed). One per process, written by the sync thread.
+/// falls behind by each one, so it is counted, not only printed), how many askers' redactions it holds (one for each
+/// Soul here or lately here, #10015), and how many fields' records did not read and are left out of them. One per
+/// process, written by the sync thread.
 pub struct Syncs {
     seals: AtomicU64,
     unknown_hash: AtomicU64,
     unread_parts: AtomicU64,
+    redactions: AtomicU64,
+    left_out: AtomicU64,
     small_seals: AtomicU64,
     small_ms: AtomicU64,
     big_seals: AtomicU64,
@@ -1219,6 +1224,8 @@ pub static SYNCS: Syncs = Syncs {
     seals: AtomicU64::new(0),
     unknown_hash: AtomicU64::new(0),
     unread_parts: AtomicU64::new(0),
+    redactions: AtomicU64::new(0),
+    left_out: AtomicU64::new(0),
     small_seals: AtomicU64::new(0),
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
@@ -1246,15 +1253,23 @@ impl Syncs {
         self.unread_parts.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// How many askers' redactions are held now, and how many fields' records are left out of them unread.
+    pub fn redactions(&self, held: usize, left_out: usize) {
+        self.redactions.store(held as u64, Ordering::Relaxed);
+        self.left_out.store(left_out as u64, Ordering::Relaxed);
+    }
+
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"redactions":n,"left_out":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"redactions\":{},\"left_out\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
             l(&self.unread_parts),
+            l(&self.redactions),
+            l(&self.left_out),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),
@@ -1401,6 +1416,10 @@ fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
 
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
+/// #9986: what damage costs the world's words (`kept_words` in `health.json`: how many are lost, how many are held
+/// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
+/// `worldd::words::tell`). No field where nothing was ever damaged.
+pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.
@@ -1678,7 +1697,7 @@ impl Stream {
     }
 
     /// `,"<name>":{...}`, or nothing while unset.
-    fn json(&self, name: &str, o: &mut String) {
+    pub(crate) fn json(&self, name: &str, o: &mut String) {
         let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if !s.is_empty() {
             o.push_str(&format!(",\"{name}\":"));

@@ -10,7 +10,7 @@ const entryOf = (c) => JSON.parse(readFileSync(join(REPO_ROOT, c.entry), 'utf8')
 
 test('#5381: the meal has a talk\'s shape: a required cook at a place in the thing, diners who sit near, one form in and one out each', () => {
   const e = entryOf(CASES.meal);
-  assert.deepEqual(e.roles.cook, { need: 'required', leads: ['diner'], places: { in: 'this', slots: ['at_the_pot'] } });
+  assert.deepEqual(e.roles.cook, { need: 'required', leads: ['diner'], part: { act: 'ladle', on: 'this', while: { field: 'served', is: true } }, places: { in: 'this', slots: ['at_the_pot'] } });
   assert.equal(e.slots.at_the_pot.at_mm[1], 0, 'the cook stands at floor height');
   // #8131: diners are the open role and eat while the meal is served; #8357: each diner's hand goes to its own bowl
   assert.deepEqual(e.roles.diner, { need: 'optional', open: true, part: { act: 'dine', on: 'this', hands_at: 'bowl', while: { field: 'served', is: true }, on_beat: true }, places: { in: 'this', slots: ['west_1', 'west_2', 'west_3', 'east_1', 'east_2', 'east_3'], posture: 'sit' } });
@@ -252,7 +252,7 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   assert.equal(e.kind, 'eden:card_table');
   assert.equal(e.roles.player.open, true, 'a plain join takes a seat');
   assert.equal(e.links.player.most, c.people.length);
-  assert.deepEqual(e.roles.now, { floor: 'turn', stage: 'phase' });
+  assert.deepEqual(e.roles.now, { floor: 'turn' }, 'the links say how the round stands (#9938)');
   assert.equal(new Set(c.people.map((p) => p.body ?? `default:${p.look ?? ''}`)).size, c.people.length, 'each Soul looks different');
   assert.ok(c.people.every((p) => !p.body), 'all on the humanoid body, whose hands hold the cards');
   // the turns, replayed on the entry's own rules: the turn passes in joining order, the last card's player takes the pile

@@ -52,6 +52,23 @@
         { "change": "set", "field": "spares", "by": -1, "event": "spare_used" },
         { "change": "set", "field": "cartridge", "to": 2, "event": "cartridge_replaced" }
       ]
+    },
+    "bring_cloudy_water": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "water", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "water", "to": 3, "event": "cloudy_water_brought" },
+        { "change": "set", "field": "cartridge", "to": 2, "event": "cartridge_replaced" },
+        { "change": "set", "field": "spares", "to": 1, "event": "spare_laid_out" }
+      ]
     }
   },
   "motion": { "how": "fixed" },
@@ -68,14 +85,15 @@
     "card": "A camp hand-pump filter with three cloudy portions: filter one into a carafe.",
     "cartridge_spent": "The installed cartridge is spent; replace it using a supplied spare.",
     "hands_and_table": "Empty your hands and put the selected carafe on a fixed work surface beside the filter.",
-    "no_cloudy_water": "No supplied cloudy water remains; draining does not replenish it.",
+    "no_cloudy_water": "No cloudy water is left: bring_cloudy_water brings three portions, a new cartridge and a spare.",
     "carafe_full": "Empty this full carafe before filtering another portion.",
     "not_yet_spent": "Use the installed cartridge until spent before replacing it.",
     "no_spare": "No spare cartridge remains; replacement cannot restore free capacity.",
     "water": "water",
     "purifier": "purifier",
     "pump": "pump",
-    "howto_filter": "Set a filter carafe near it, pump one portion through with empty hands; replace the cartridge when it is spent."
+    "howto_filter": "Set a filter carafe near it, pump one portion through with empty hands; replace the cartridge when it is spent.",
+    "still_enough": "There is cloudy water left: filter it first."
   },
   "card": { "text": "card", "category": "water", "synonyms": ["purifier", "pump"] },
   "howtos": {

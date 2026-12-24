@@ -12,8 +12,9 @@ type Vec3 = [number, number, number];
  *  from one it let go of `after` s ago: its hands on the load and where it stands at that moment. */
 export type Stoop = Partial<Record<'down' | 'up', { hands: Hands; at: { p: Vec3; yaw: number }; before?: number; known?: number; after?: number }>>;
 /** The share of its arms' length a body with both hands on a load is planned for: less than they reach, for the gait's sway.
- *  The nearer to all of it, the more upright it walks with a beam before its chest (0.8 bent it 37 degrees, this 30). */
-export const LOAD_REACH = 0.86;
+ *  The nearer to all of it, the more upright it walks with a beam before its chest: at 0.86 the crew of a recorded rack bay
+ *  walked a low beam in bent 35 degrees on average, at this 28; at 0.94 the sway took a hand 35 mm off the beam, here 22. */
+export const LOAD_REACH = 0.92;
 /** #6499: the crouch of a body before it takes hold of a load and after it lets go: its hips go down no faster than they
  *  would fall (`downTime`), or, where the page learns of the hold later than that, over the time that is left. */
 export function stoopPosture(d: Dims, { down, up }: Stoop): Posture {

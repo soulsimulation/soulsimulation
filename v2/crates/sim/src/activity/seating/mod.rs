@@ -21,7 +21,7 @@
 //!   activity on a part, with its membership links, as its holders), or the node's track ended at rest. Holders let go
 //!   with B5's leave, which B18 refuses by name until the part stands.
 //! - **Refused before anyone moves** ([`Seating::check`]): `crew.size`, `slot.occupied` (another part in the slot),
-//!   `reach.too-high` (the slot's height above the crew's standing reach), and B18's refusals of the seating as it
+//!   `reach.too-high` (the slot higher above the crew's feet than they reach), and B18's refusals of the seating as it
 //!   would be committed, and `site.occupied` when a body stands where the part would be (N19, #3341). Every commit
 //!   here goes through [`Seating::write`], the structure rule's guarded write, which asks for G3's rebuild of the
 //!   ground when one is kept ([`Seating::rebuild`]): a seated part is fixed geometry to walkers.
@@ -55,7 +55,7 @@ use super::Activities;
 pub use super::carry::SLOT;
 use super::carry::{origin_laid, origin_taken};
 use crate::ground::HUMAN_RADIUS;
-use crate::ground::scene::stands_in_but;
+use crate::ground::scene::{Room, stands_in_but};
 use crate::slots::hands::{Entry, in_slot};
 use crate::structure::Structure;
 
@@ -87,8 +87,8 @@ pub struct Target {
     /// Its pose in that frame: zero and unturned in a slot, where it lies on the ground.
     pub place: Vec3,
     pub turn: Quat,
-    /// Where the crew's node is when the part reaches it, µm in the ground's frame; its height is the slot's height
-    /// above the ground the crew stand on.
+    /// Where the crew's node is when the part reaches it, µm in the ground's frame. How high that is for its crew is
+    /// counted from their feet ([`Seating::check`]).
     pub at: Vec3,
     /// The joints it makes: each a link type and the part it joins.
     pub joins: Vec<(Name, Id)>,
@@ -271,10 +271,12 @@ impl Seating {
     }
 
     /// The refusals before anyone moves, for `part` to go to `target` with `activity`'s crew, whose standing reach is
-    /// `reach` µm: `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a body stands where the part would
-    /// be, N19; `walking`, the crew's carriers who will walk beside the part on its set-in track, are left out until the
-    /// track ends, #5067), then B18's on the seating as it would be committed. Not a way out: G2 judges that at the commit.
-    /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own radius).
+    /// `reach` µm above their feet, which are at height `feet` in the ground's frame (#9963: a floor upstairs, a hill):
+    /// `crew.size`, `crew.over-most` (B19's bound, section 11), `slot.occupied`, `reach.too-high`, `site.occupied` (a
+    /// body stands where the part would be, N19; `walking`, the crew's carriers who will walk beside the part on its
+    /// set-in track, are left out until the track ends, #5067), then B18's on the seating as it would be committed. Not
+    /// a way out: G2 judges that at the commit.
+    /// Every body is judged as a standard one ([`Seating::check_by`] judges each by its own room).
     #[allow(clippy::too_many_arguments)]
     pub fn check(
         &self,
@@ -284,7 +286,7 @@ impl Seating {
         activity: Id,
         part: Id,
         target: &Target,
-        reach: i64,
+        (feet, reach): (i64, i64),
         walking: &[Id],
     ) -> R<()> {
         self.check_by(
@@ -294,14 +296,14 @@ impl Seating {
             activity,
             part,
             target,
-            reach,
+            (feet, reach),
             walking,
-            &|_| HUMAN_RADIUS,
+            &|_| HUMAN_RADIUS.into(),
         )
     }
 
-    /// [`Seating::check`], each body judged by its own `radius` (mm) where the part would be (#7566: its size class's,
-    /// as the walkers' map cuts round it and the commit's guard judges it).
+    /// [`Seating::check`], each body judged by its own `room` where the part would be (#7566: its size class's, as the
+    /// walkers' map cuts round it and the commit's guard judges it; #8145: to its own head).
     #[allow(clippy::too_many_arguments)]
     pub fn check_by(
         &self,
@@ -311,9 +313,9 @@ impl Seating {
         activity: Id,
         part: Id,
         target: &Target,
-        reach: i64,
+        (feet, reach): (i64, i64),
         walking: &[Id],
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
     ) -> R<()> {
         let n = acts.members(activity).map_or(0, <[_]>::len);
         if n < CREW {
@@ -341,13 +343,11 @@ impl Seating {
                 ),
             );
         }
-        if target.at.y > reach {
+        let above = target.at.y - feet;
+        if above > reach {
             return refuse(
                 "reach.too-high",
-                format!(
-                    "{} µm above the ground, standing reach {reach} µm",
-                    target.at.y
-                ),
+                format!("{above} µm above its carriers' feet, standing reach {reach} µm"),
             );
         }
         let body = |k: &str| self.rules.kinds.get(k).is_some_and(|d| d.owner == "family");
@@ -359,7 +359,7 @@ impl Seating {
             to,
             place,
             turn,
-            radius,
+            room,
             &body,
             walking,
         );
@@ -428,11 +428,8 @@ impl Seating {
                 ),
             );
         }
-        if !held
-            && let Some((parent, x)) =
-                crate::activity::carry::node_frame(tree, activity, self.ground)
-        {
-            pose = crate::activity::carry::onto(&x, parent, pose)?;
+        if !held {
+            pose = self.said(tree, activity, pose)?;
         }
         if held {
             let id = minted(mint)?;
@@ -491,6 +488,15 @@ impl Seating {
         self.write(tree, at, out)?;
         self.tracks.remove(&activity);
         Ok(())
+    }
+
+    /// `pose` of crew `activity`'s node, on the ground the crew works on, said in the node its node is in: the open
+    /// ground for a crew on a building's floor (#8784), `pose` itself for one whose node is on its ground.
+    fn said(&self, tree: &Tree, activity: Id, pose: Pose) -> R<Pose> {
+        match crate::activity::carry::node_frame(tree, activity, self.ground) {
+            Some((parent, x)) => crate::activity::carry::onto(&x, parent, pose),
+            None => Ok(pose),
+        }
     }
 
     /// Hands the crew's node from its mover to a straight track at constant orientation `turn`, from `from` at `t0` to
@@ -593,6 +599,12 @@ impl Seating {
                 .and_then(|h| tree.node(h))
                 .and_then(|n| n.place())
                 .map_or(Quat::IDENTITY, |p| p.orientation);
+            // #9963: its turn is its node's own already.
+            let at_rest = on(self.ground, target.at, turn, Support::Track);
+            let pose = Pose {
+                orientation: turn,
+                ..self.said(tree, activity, at_rest)?
+            };
             out.push((
                 activity,
                 a,
@@ -601,7 +613,7 @@ impl Seating {
                     at,
                     from: self.tracks.get(&activity).copied().unwrap_or(Owner::Mover),
                     to: Owner::Track(Track::Rest),
-                    pose: on(self.ground, target.at, turn, Support::Track),
+                    pose,
                     linear: Vec3::ZERO,
                     angular: Vec3::ZERO,
                 })]),

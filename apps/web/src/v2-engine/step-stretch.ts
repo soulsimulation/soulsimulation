@@ -107,6 +107,8 @@ export function stretch(m: WorldModel, souls: number, seconds: number, seed = 1)
     if (k % 5 === 4) { const id = `c.${Math.floor(roll() * 150)}`; if (now.has(id) && !taken.has(id) && !changed.has(id)) { now.delete(id); taken.add(id); removed.push(id); } } // and takes one away
     if (k % 7 === 3) { const c = now.get(`d.${k}`)!, n = { ...c, tint: [['tint:whole', Math.floor(roll() * 0xffffff)]] as [string, number][] }; now.set(n.id, n); changed.set(n.id, n); }
     if (k === Math.floor(seconds / 2)) { const n = { ...now.get('k.0')!, id: 'k.8', defines: 'maker:a@2', entry: entry('maker:a', '#20a0f0') }; now.set(n.id, n); changed.set(n.id, n); } // a kind is made anew: things that name it plainly are of the new one
+    // the stream names the world's own frame as changed in most parts of a busy world, though nothing in its record is other
+    if (carryChanges.length) changed.set('w.0', structuredClone(now.get('w.0')!));
     parts.push({ number: k, from: at(k), to: at(k + 1), hash: null, samples, removed, nodes: [...changed.values()], carryChanges });
   }
   return { souls, first, parts };

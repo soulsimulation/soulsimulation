@@ -190,6 +190,10 @@ test('public routing and private backup carry the same placed identity while pre
     const routes=JSON.parse(await readFile(f.config.worldRoutes));assert.equal(routes.worlds.eden.canonical,false);assert.equal(routes.worlds['new-world'].stream,`/s/w/${f.instance}/views/public-stream/`);
     await assert.rejects(readdir(f.config.routesOut),{code:'ENOENT'},'unprivileged publisher never writes the existing route service output');
     const backup=JSON.parse(await readFile(join(f.config.backup,f.request)));assert.equal(backup.receipt.instance,f.instance);assert.equal(backup.authority.worlds['new-world'].instance,f.instance);
+    // the table lost, with no copy of it yet, on a machine that has another world: refused by name, never begun with this row alone
+    await rm(join(f.config.worldRoutes,'..'),{recursive:true});
+    await json(join(f.config.placement,'authority.json'),{format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{...backup.authority.worlds,garden:{instance:'another'}}});
+    await assert.rejects(publishData(f.config,phase),/world-routes-missing/);await assert.rejects(readFile(f.config.worldRoutes),{code:'ENOENT'});
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
@@ -284,6 +288,78 @@ test('#9929: a disk that stays full gets eight tries at once, then one a minute'
     f.state.cut=false;const past=new Date(Date.now()-61_000);await utimes(`${f.staging}.try-8`,past,past);
     await f.prepare();assert.deepEqual(f.placed,[f.staging]);
   } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+/** A machine for several requests: `ask(name, letter)` is one create's records, `place` places it with nothing real run. */
+async function machine() {
+  const f=await fixture(), rows=[], parent='e'.repeat(32), creator=f.row.creator, gateways=join(f.dir,'etc'), dirs=f.config.worldsRoot;
+  const ask=async(name,letter)=>{
+    const request=letter.repeat(64),lineage=letter.repeat(32),row={name,label:name,template:'eden-2026',lineage,zone:`${parent}:0`,creator,ready:false};rows.push(row);
+    await json(join(dirs,'directory/world-create',request),{request,row,ask:{name,label:name,template:row.template,creator}});
+    await json(join(dirs,'directory/world-list'),{worlds:rows});
+    await writeFile(join(dirs,'directory/world-name',name),cbor(new Map([[1,Buffer.from(name)],[2,Buffer.from(lineage,'hex')],[3,[Buffer.from(parent,'hex'),0]],[4,[Buffer.from('2'.repeat(32),'hex'),0]],[5,Buffer.from(parent,'hex')]])));
+    return {name,request,instance:`${lineage}-${parent}-0`,status:join(f.config.placement,'status',request)};
+  };
+  const place=w=>placeRequest(f.config,w.request,{gateways,asSouls:async()=>{await mkdir(join(dirs,'worlds',w.instance),{recursive:true});},run:async(program,args)=>{
+    if(program==='/usr/bin/systemctl'){await mkdir(join(f.config.routesOut,'slugs'),{recursive:true});await writeFile(join(f.config.routesOut,'slugs',w.name),'');return;}
+    await mkdir(gateways,{recursive:true});await writeFile(join(gateways,`gateway-${w.instance}.env`),`GATEWAYD_ARGS=--listen localhost:${args[args.indexOf('--port')+1]} --world x\n`);}});
+  return {...f,ask,place,gateways,authority:join(f.config.placement,'authority.json')};
+}
+const names=async file=>Object.keys(JSON.parse(await readFile(file)).worlds).sort();
+
+test('#9935: a damaged status of one request stops no other world, and its port is not given away',async()=>{
+  for(const [damage,text] of [['cut','{"request":"bb'],['empty','']]){
+    const f=await machine();
+    try {
+      const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c');
+      assert.equal((await f.place(garden)).port,7500);
+      // half placed: its gateway is set up, no authority names it yet
+      await writeFile(f.authority,JSON.stringify({format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{}}));
+      await writeFile(garden.status,text);
+      const placed=await f.place(meadow);assert.deepEqual([placed.ready,placed.port],[true,7501],damage);
+      assert.equal(await readFile(garden.status,'utf8'),text,'left as it is');
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
+});
+
+test('#9935: a request whose own status is damaged goes on as without one: the same world, at the same port',async()=>{
+  const f=await machine();
+  try {
+    const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c');
+    await f.place(garden);const first=await f.place(meadow);
+    for(const text of ['{"request":"cc','']){await writeFile(meadow.status,text);assert.deepEqual(await f.place(meadow),first);}
+    assert.deepEqual(JSON.parse(await readFile(meadow.status)),first);assert.deepEqual(await names(f.authority),['garden','meadow']);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9935: a damaged or missing authority is taken from its last whole reading; without one it is refused by name, never begun anew beside other worlds',async()=>{
+  for(const damage of [f=>writeFile(f.authority,JSON.stringify({format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{}})),f=>writeFile(f.authority,'{"format":"souls/wor'),f=>writeFile(f.authority,''),f=>rm(f.authority)]){
+    const f=await machine();
+    try {
+      const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c'),harbour=await f.ask('harbour','d');
+      await f.place(garden);await f.place(meadow);await damage(f);
+      assert.equal((await f.place(harbour)).ready,true);
+      assert.deepEqual(await names(f.authority),['garden','harbour','meadow']);assert.deepEqual(await names(`${f.authority}.before`),['garden','harbour','meadow']);
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
+  const imported=f=>mkdir(join(f.config.worldsRoot,'worlds',`${'9'.repeat(32)}-${'8'.repeat(32)}-0`),{recursive:true}), empty=f=>writeFile(f.authority,JSON.stringify({format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{}}));
+  const refusals=[
+    ['cut, a copy without an imported world, which has no receipt',/placement-authority-damaged/,async f=>{await imported(f);await writeFile(f.authority,'{"for');}],
+    ['emptied, no copy, a ready receipt',/placement-authority-missing/,async f=>{await empty(f);await rm(`${f.authority}.before`);}],
+    ['cut, no copy',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');await rm(`${f.authority}.before`);}],
+    ['cut, copy cut',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');await writeFile(`${f.authority}.before`,'');}],
+    ['missing, no copy',/placement-authority-missing/,async f=>{await rm(f.authority);await rm(`${f.authority}.before`);}],
+    ['cut, a copy without a world that is placed',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');const old=JSON.parse(await readFile(`${f.authority}.before`));delete old.worlds.garden;await json(`${f.authority}.before`,old);}],
+  ];
+  for(const [what,name,damage] of refusals){
+    const f=await machine();
+    try {
+      const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c');await f.place(garden);await damage(f);
+      const left=await readFile(f.authority,'utf8').catch(()=>null);
+      await assert.rejects(f.place(meadow),name,what);
+      assert.equal(await readFile(f.authority,'utf8').catch(()=>null),left,`${what}: nothing written over it`);
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
 });
 
 // The first value is the exact nested shape emitted by a retained actual native V1 world pointer.

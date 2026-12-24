@@ -39,6 +39,23 @@
         { "change": "set", "field": "wicks", "by": -1, "event": "wick_used" },
         { "change": "create", "kind": "eden:molded_candle", "into": "out", "set": [{ "field": "shape", "to": { "arg": "shape" } }, { "field": "colour", "to": { "arg": "colour" } }], "event": "candle_molded" }
       ]
+    },
+    "lay_out_wax": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "wax", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "move", "move": "press", "at": "mold" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "wax", "to": 6, "event": "wax_laid_out" },
+        { "change": "set", "field": "wicks", "to": 6, "event": "wicks_laid_out" }
+      ]
     }
   },
   "motion": { "how": "fixed" },
@@ -59,7 +76,8 @@
     "craft": "craft",
     "candle_bench": "candle bench",
     "mold": "mold",
-    "howto_mold": "With empty hands, choose a pillar or a taper and a colour, mold it, then take the candle."
+    "howto_mold": "With empty hands, choose a pillar or a taper and a colour, mold it, then take the candle.",
+    "still_enough": "There is wax left: mold it first."
   },
   "card": { "text": "card", "category": "craft", "synonyms": ["candle_bench", "mold"] },
   "howtos": {

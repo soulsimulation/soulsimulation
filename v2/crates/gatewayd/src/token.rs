@@ -224,6 +224,22 @@ impl Tokens {
         self.browser.get(&presented.hash()).is_some_and(|s| s.page)
     }
 
+    /// Whether an agent holds a token of `grant`: one of the tokens file's, not a page's or a helper's short one.
+    pub fn has_agent(&self, grant: Grant) -> bool {
+        self.by_grant
+            .get(&grant.to_text())
+            .is_some_and(|(_, hashes)| hashes.iter().any(|h| !self.browser.contains_key(h)))
+    }
+
+    /// The keys ([`Grant::key`]) of the grants an agent holds a token of ([`Tokens::has_agent`]).
+    pub fn agents(&self) -> std::collections::BTreeSet<Vec<u8>> {
+        self.by_grant
+            .values()
+            .filter(|(_, hashes)| hashes.iter().any(|h| !self.browser.contains_key(h)))
+            .map(|(grant, _)| grant.key())
+            .collect()
+    }
+
     /// The hashes stored, as `(grant, hash)`: what a test reads to see that nothing else is kept.
     pub fn stored(&self) -> impl Iterator<Item = (Grant, &[u8; 32])> {
         self.by_grant

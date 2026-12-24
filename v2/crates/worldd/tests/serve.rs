@@ -691,6 +691,44 @@ fn k16_a_world_with_no_header_file_keeps_the_one_its_log_names() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #10197: a world's header says how many records its log began with, the import of a large ground being several. One
+/// whose log holds fewer (cut short by hand, or restored from a store that was sent only the first of them) is refused
+/// by name: it would run with some of its ground missing, and nothing else would say so.
+#[test]
+fn i10197_a_world_whose_log_lacks_some_of_its_import_is_refused_by_name() {
+    use replica::effects::Header;
+    let d = scratch("i10197-import");
+    let (dir, ..) = seeded(&d);
+    let header = Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    assert_eq!(header.begins_with(), Some(1));
+    // Its import stands for the first of two: the same world, by a header that says two.
+    let two = header.beginning(2).unwrap();
+    let part = Part::read(&logged(&dir.join("log"))[0]).unwrap();
+    let part = Part::of_effects(two.hash().to_bytes(), part.effects).unwrap();
+    std::fs::write(dir.join("header"), two.stored()).unwrap();
+    std::fs::remove_file(dir.join("log")).unwrap();
+    let (mut log, _) = Log::open(FileStore::open(&dir.join("log")).unwrap(), 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+    let out = worldd()
+        .args(["serve", "--dir"])
+        .arg(&dir)
+        .arg("--socket")
+        .arg(d.join("s"))
+        .output()
+        .expect("serve runs");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    println!("{said}");
+    assert!(!out.status.success());
+    assert!(said.contains("log-import-cut-short"), "{said}");
+    assert!(
+        said.contains("began with 2 records and its log holds 1"),
+        "{said}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// #4013 A1: while it loads, `serve` tells the service manager it made progress (`EXTEND_TIMEOUT_USEC`, as much as
 /// the unit's 30 s `TimeoutStartSec`), then `READY=1`, and no more progress notices after it.
 #[test]
@@ -4034,6 +4072,33 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         plain.windows(after.len()).any(|w| w == after.as_bytes())
     });
     w.kill();
+    // #9986: a word of the first sentence damaged, and that record's number lost with it: the world starts, says it,
+    // and has the sentence back from the bucket. The file is what it was.
+    let path = dir.join("log.text/text");
+    let whole = std::fs::read(&path).unwrap();
+    let mut bad = whole.clone();
+    let words = bad.windows(line.len()).position(|w| w == line.as_bytes());
+    let words = words.expect("the running world's file was mended");
+    bad[words..words + 3].fill(0xee);
+    std::fs::write(&path, &bad).unwrap();
+    let w = serve_env(
+        &dir,
+        &socket,
+        &[],
+        &[
+            ("SOULS_BACKUP_URL", &url),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ],
+    );
+    println!("{}", w.line("worldd: kept words: 1 lost"));
+    println!("{}", w.line("worldd: kept words: 0 lost"));
+    let health = || std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+    let told = "\"kept_words\":{\"lost\":0,\"held_back\":0,\"damaged\":0}";
+    wait("its health", &|| health().contains(told));
+    let now = std::fs::read(&path).unwrap();
+    assert!(now[..whole.len()] == whole, "the sentence is in its place");
+    w.kill();
 
     // Machine-b: a fresh folder, the bucket and the passphrase alone.
     let refs = references_in(&dir.join("log"));
@@ -4602,23 +4667,39 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
 }
 
 /// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
-/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
-/// them fails here: from then on no world it wrote goes back to a build before it.
+/// check, and each older one it still reads. 0.197 names none and reads the first of each. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it. Checkpoint 2 holds the ground's
+/// terrain in blocks, which a build before it does not read; a world that holds none, as one made before it, still goes
+/// back (`supervisor::deploy::as_kept`).
 #[test]
 fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
     let said = worldd().arg("schemas").output().expect("worldd").stdout;
     let said = String::from_utf8(said).unwrap();
     let kept = |l: &&str| l.starts_with("kept-");
-    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len() + 1);
     let this = schemas_said(&said);
     assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
-    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
-    assert_eq!(first, FIRST_KEPT);
+    assert!(
+        FIRST_KEPT.iter().all(|f| this.kept_reads.contains(*f)),
+        "{this:?}"
+    );
+    let writes: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(writes, ["carry 1", "checkpoint 2", "cut 1", "log 1"]);
     // 0.197's answer: this build's without the lines it did not have.
     let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
     let old = schemas_said(&before.join("\n"));
-    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+    assert_eq!(rollback_check(&old, &this, false), Ok(()));
+    let why = rollback_check(&old, &this, true).unwrap_err();
+    assert!(
+        why.starts_with("rollback.kept-unread") && why.contains("checkpoint 2"),
+        "{why}"
+    );
+    assert_eq!(
+        rollback_check(&this, &old, true),
+        Ok(()),
+        "and forward again"
+    );
 }
 
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads

@@ -617,11 +617,13 @@ pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
 }
 
 /// A refusal's next step as a fact (its field 10, #9480), written by the code that refuses beside its words, from the
-/// one value its `; next:` is made of: an act the asker sends, or a wait. As `{1: act, 2: this, 3: [[argument, value],
-/// ...]}`, 3 left out when it takes none, or `{4: seconds}`. It names only the thing asked of, one the act was decided
-/// with (given, or chosen by the world for an argument left out), or the asker's own body, never one a closed container
-/// keeps from the asker, and only an act the refusing rules found nothing against as they refused. No step is
-/// no answer about steps: the words may still name one (what is not one act of the asker's, or was not judged).
+/// one value its `; next:` is made of: an act the asker sends, a wait, or a thing to look for first. As `{1: act, 2:
+/// this, 3: [[argument, value], ...]}`, 3 left out when it takes none, or `{4: seconds}`, or the kinds to look for and
+/// where the act takes one from, `{5: [kind, ...], 6: set}` (#10067). It names only the thing asked of, one the act
+/// was decided with (given, or chosen by the world for an argument left out), or the asker's own body, never one a
+/// closed container keeps from the asker, and only an act the refusing rules found nothing against as they refused. No
+/// step is no answer about steps: the words may still name one (what is not one act of the asker's, or was not
+/// judged).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextStep {
     /// Form `act`, by its plain name, of node `this`.
@@ -632,7 +634,35 @@ pub enum NextStep {
     },
     /// Whole seconds until the world itself has made what was asked possible: then the same act again.
     Wait { s: u64 },
+    /// A thing of any one of `kinds`, by their plain names in the entry's order, to look for first (#10067), and where the
+    /// act then takes it from: then the same act again. Never which thing, nor whether there is one: a client names one
+    /// its own copy shows. Made by [`NextStep::find`].
+    Find { kinds: Vec<Name>, set: FindIn },
 }
+
+/// Where an act takes a thing to look for ([`NextStep::Find`]) from, by the words an entry's selector has for it (`in`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindIn {
+    /// `held`: the asker's own hand.
+    Held,
+    /// `here`: near, in its hand or within the 20 m a thing is chosen from by itself.
+    Here,
+    /// `this`: in the thing the act was asked of.
+    This,
+}
+
+impl FindIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FindIn::Held => "held",
+            FindIn::Here => "here",
+            FindIn::This => "this",
+        }
+    }
+}
+
+/// The most kinds a [`NextStep::Find`] names.
+pub const FIND_MOST: usize = 16;
 
 /// An argument of a [`NextStep::Act`]: a choice or a place of the thing's own by its name, a number, or a thing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -643,9 +673,23 @@ pub enum StepArg {
 }
 
 impl NextStep {
+    /// To look for a thing of one of `kinds` first: none with no kind to name, or more than [`FIND_MOST`], so a list told
+    /// is always whole.
+    pub fn find<'a>(kinds: impl IntoIterator<Item = &'a str>, set: FindIn) -> Option<NextStep> {
+        let kinds: Vec<Name> = kinds.into_iter().map(Name::new).collect::<Option<_>>()?;
+        (1..=FIND_MOST)
+            .contains(&kinds.len())
+            .then_some(NextStep::Find { kinds, set })
+    }
+
     pub fn to_value(&self) -> Value {
         let (act, this, args) = match self {
             NextStep::Wait { s } => return map(vec![(4, Value::Uint(*s))]),
+            NextStep::Find { kinds, set } => {
+                let kinds = kinds.iter().cloned().map(Value::Text).collect();
+                let set = Name::new(set.as_str()).expect("a plain word");
+                return map(vec![(5, Value::Array(kinds)), (6, Value::Text(set))]);
+            }
             NextStep::Act { act, this, args } => (act, this, args),
         };
         let mut m = vec![(1, Value::Text(act.clone())), (2, this.to_value())];
@@ -667,7 +711,7 @@ impl NextStep {
     pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
         let (this, args) = match self {
             NextStep::Act { this, args, .. } => (Some(*this), Some(args)),
-            NextStep::Wait { .. } => (None, None),
+            NextStep::Wait { .. } | NextStep::Find { .. } => (None, None),
         };
         let given = args.into_iter().flatten().filter_map(|(_, v)| match v {
             StepArg::Thing(id) => Some(*id),
@@ -693,14 +737,17 @@ pub enum Answer {
         entries: Vec<u64>,
         names: BTreeMap<u64, Id>,
     },
-    /// An undo's or a redo's receipt that left something the edit had set as it is now (#9771), since the world has
-    /// changed it by itself: `{.., 8: words, 11: [name, ...]}` beside a receipt's own fields. 11 names what stays
-    /// (`souls:weather`), 8 says so in words, UTF-8 bytes. A reader that knows neither reads a receipt.
+    /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
+    /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
+    /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
+    /// were brought to ones that their fields take (`souls:state-value`, #9928). A reader that knows neither reads a
+    /// receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,
         intent: Id,
         entries: Vec<u64>,
+        names: BTreeMap<u64, Id>,
         left: Vec<Name>,
         words: String,
     },
@@ -780,6 +827,7 @@ impl Answer {
                 sequence,
                 intent,
                 entries,
+                names,
                 left,
                 words,
             } => {
@@ -788,6 +836,10 @@ impl Answer {
                 let left = left.iter().map(|n| Value::Text(n.clone()));
                 m.push((4, intent.to_value()));
                 m.push((5, Value::Array(entries.collect())));
+                if !names.is_empty() {
+                    let names = names.iter().map(|(n, id)| (*n, id.to_value()));
+                    m.push((6, Value::Map(names.collect())));
+                }
                 m.push((8, Value::Bytes(words.as_bytes().to_vec())));
                 m.push((11, Value::Array(left.collect())));
                 map(m)

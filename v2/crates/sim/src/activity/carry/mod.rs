@@ -108,6 +108,8 @@ pub mod trail;
 pub mod turn;
 mod whole;
 
+pub use whole::Reading;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -412,6 +414,10 @@ pub struct LiftClock {
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
     missing_origin: bool,
+    /// Its landing was refused for somebody in its way, and is asked again (#9665).
+    pub held_off: bool,
+    /// A lift undone: it goes back along its own track to where the load lay (#9665).
+    pub undoes_lift: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -454,6 +460,7 @@ impl Hoist {
         let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
         self.t1 = self.t1.checked_add(paused)?;
         self.clock = LiftClock {
+            undoes_lift: true,
             ground: Some(ground),
             last: Some(last.checked_add(paused)?),
             paused,
@@ -1915,7 +1922,20 @@ impl Fixed {
     /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
     /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
-        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        if let Some(fixed) = whole::read_already(tree, ground) {
+            return Ok(fixed);
+        }
+        let fixed = whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))?;
+        whole::keep_for_now(tree, ground, &fixed);
+        Ok(fixed)
+    }
+
+    /// Runs `look`, in which [`Fixed::of`] reads each ground of `tree` once: a look at many places beside a load asks
+    /// for the same ground at each, and to see that nothing of it changed is to go over every node on it (#10083).
+    /// `tree` is borrowed all the while, so nothing can write to it. Another tree in it, a copy that is planned on, is
+    /// read as ever.
+    pub fn at_one_time<T>(tree: &Tree, look: impl FnOnce() -> T) -> T {
+        whole::at_one_time(tree, look)
     }
 
     /// [`Fixed::of`] read whole from `tree`, nothing kept.
@@ -2173,6 +2193,15 @@ impl Fixed {
             })
     }
 
+    /// The outlines that may meet the box `b` (`[x0, z0, x1, z1]`, µm: each one's own box does), with their heights, in
+    /// their order.
+    pub fn boxes_in(&self, b: [i64; 4]) -> Vec<(Quad, [i64; 2])> {
+        (self.near(b).into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .filter(|(q, _)| crate::ground::scene::meets(bounds(q), b))
+            .collect()
+    }
+
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
@@ -2188,6 +2217,30 @@ impl Fixed {
             }
         }
         seen
+    }
+
+    /// Whether this is the very reading `other` is, with nothing read anew between them.
+    pub fn same_reading(&self, other: &Fixed) -> bool {
+        Arc::ptr_eq(&self.boxes, &other.boxes)
+    }
+
+    /// The outlines within about `far` of `q` with their heights, in an order of their own: two readings that give the
+    /// same have the same standing there (#10083).
+    pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
+        let [x0, z0, x1, z1] = bounds(q);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
+        let mut all: Vec<_> = (near.into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
+            .collect();
+        all.sort_unstable();
+        all
     }
 
     /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for
@@ -3316,6 +3369,7 @@ impl Carry {
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
                     clock: LiftClock {
+                        undoes_lift: true,
                         ground: Some(h.to.0.y - self.load.carried),
                         ..LiftClock::default()
                     },
@@ -3832,6 +3886,11 @@ impl Carry {
             .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
     }
 
+    /// Whether somebody keeps the load from coming down: on its way, or where only its landing's check saw them (#9665).
+    pub fn descent_stopped(&self) -> bool {
+        self.descent_waiting() || self.hoist.is_some_and(|h| h.clock.held_off)
+    }
+
     /// Continue the same vertical descent from its last written pose
     /// when a support was added or removed. Time already spent waiting
     /// cannot become motion. Preserve the original request and transfer.
@@ -3855,6 +3914,7 @@ impl Carry {
             self.bend = None;
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.clock.changed_rest = true;
+            h.clock.held_off = false;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;

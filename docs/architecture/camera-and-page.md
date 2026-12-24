@@ -152,6 +152,15 @@ How a world is lit and shaded is being improved in many small pieces (#9588). Th
 - **Record.** Every tunable has a neutral default in `groups/`, one file per feature; a world's own values, and what they
   apply to (which materials are glass, which things are lamps), are in `worlds.ts` under its world id. A value may differ
   on phones.
+- **Work on the drawn picture.** A feature can also work on the finished scene (`registerLookPass`): it gives light to
+  add, or says how much of the light from the sky and from bounces is left. While one wants to run, the scene is drawn in
+  half-float and the tone curve comes once, at the end (`scene-passes.ts`). While none does, the page draws as it did.
+  Soft darkening where things meet is the first (`groups/occlusion.ts`). Passes run on laptops and desktops only.
+- **What it may cost.** A steady 30 frames a second in total at 1920x1080 on an ordinary laptop of the last three to
+  four years. A phone gets no added pass, texture lookup or triangle. Cost is read with the switch off and on in one page
+  run ([look proof](../testing.md#look-proof-matched-frames-and-frame-time-9590)).
+- **Its size.** The look's file has its own line in `tools/test-harness/bundle-budget/baseline.json`. A pull request that
+  grows it by 10% or more sets that line to what its build measures, in a commit of its own that says why.
 - **Known gap.** A phone's first still picture (`early-render.ts`) is drawn without the next look. It matters only once a
   world has it on by default.
 

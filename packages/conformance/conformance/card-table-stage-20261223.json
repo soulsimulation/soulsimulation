@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-23 #9938 a card table tells no stage: a new revision of eden:card_table (content/kinds/games/card_table.json). `deal` sets `phase` to playing and only take_the_pile sets it on, so a table everybody had left in the middle of a round said playing for good; roles.now keeps floor and loses stage. The field `phase` (n 29) stays declared, is told to the world's creator alone and is set and asked for by no form; a value written before stays on its table, unread. play_card, play_fourth_card and take_the_pile ask in the same place that somebody holds the turn, which is so exactly while a round is on, with the same refusal text (no_round). No link, slot, point, shape, other effect or offer changes. The kind's reference changes with its bytes, and its activity pin with its roles. No findings: no budgets, samples or gap checks were relaxed.",
+  "findings": []
+}

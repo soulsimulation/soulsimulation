@@ -43,8 +43,10 @@ pub mod defined;
 pub mod entry;
 pub mod parts;
 pub mod place;
+pub mod roams;
 pub mod sizes;
 pub mod solid;
+pub mod state;
 pub mod ways;
 
 use crate::encode::{Name, Value, encode};

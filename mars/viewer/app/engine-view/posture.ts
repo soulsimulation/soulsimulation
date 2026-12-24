@@ -131,8 +131,21 @@ export const reachTurn = (more: number) => { const k = Math.max(0, Math.min(1, m
 /** #8856: how far a body on its feet bends at the hips for one hand to reach `t`, rad: the least bend, from `least` on,
  *  that brings the thing within the arm's reach, or, where none up to `most` does, the one that brings the shoulder
  *  nearest to it. The knees stay as they are: a person leans over a table, they do not squat at it. `turns`: how much of its turn
- *  the chest has for this hand, 0 with the other hand out as far (#9685). */
-export function reachBend(d: Dims, t: Target, least: number, most: number, turns = 1): number {
+ *  the chest has for this hand, 0 with the other hand out as far (#9685).
+ *  #9788: for a thing no bend brings near enough the hips go down too, both feet where they stand, by the least that does, at most
+ *  `lowest`. */
+export function reachDown(d: Dims, t: Target, least: number, most: number, turns: number, lowest: number): { bend: number; drop: number } {
+  const from = bendFor(d, t, least, most, turns);
+  if (from.short <= 0 || !(lowest > 0)) return { bend: from.bend, drop: 0 };
+  const down = (drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most, turns);
+  let lo = 0, hi = lowest;
+  for (let i = 0; i < 12; i++) { const mid = (lo + hi) / 2; if (down(mid).short <= 0) hi = mid; else lo = mid; }
+  return { bend: down(hi).bend, drop: hi };
+}
+/** #9788: and with its hips down by `drop`: what is still short then a bend beyond `most` makes up for, the more the lower it is (one that
+ *  squats bends over its knees), up to 20 degrees more from 0.3 m on. */
+export const reachBend = (d: Dims, t: Target, least: number, most: number, turns: number, drop: number) => bendFor(d, { ...t, up: t.up + drop }, least, most + 20 * DEG * Math.min(1, drop / 0.3), turns).bend;
+function bendFor(d: Dims, t: Target, least: number, most: number, turns: number): { bend: number; short: number } {
   const side = t.lat >= 0 ? 1 : -1;
   const far = (bend: number) => {
     const s = shoulderAt(d, { ...NEUTRAL, bend }), turn = turns * reachTurn(bend - least), on = d.shHalf * Math.sin(turn);
@@ -140,14 +153,14 @@ export function reachBend(d: Dims, t: Target, least: number, most: number, turns
   };
   const n = Math.max(1, Math.ceil((most - least) / DEG)), step = (most - least) / n;
   let best = least, short = far(least), before = short;
-  if (short <= 0) return least;
+  if (short <= 0) return { bend: least, short };
   for (let i = 1; i <= n; i++) {
     const bend = least + i * step, now = far(bend);
-    if (now <= 0) return bend - step * now / (now - before);
+    if (now <= 0) return { bend: bend - step * now / (now - before), short: now };
     if (now < short) [best, short] = [bend, now];
     before = now;
   }
-  return best;
+  return { bend: best, short };
 }
 
 /** Pelvis drop of a one-knee kneel for this rig: hip joints straight above a knee resting on the floor. */

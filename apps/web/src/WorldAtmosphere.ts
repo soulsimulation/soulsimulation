@@ -52,7 +52,9 @@ export type AtmosphereFrame={seconds:number;dt:number;daylight:number|null;camer
  /** A god world's set weather (its `world` state, kind other than 'auto'); null/undefined = the scheduled weather. */
  weather?:SetWeather|null;
  /** A god world's own "is this point under a roof" (Eden's are its building list). */
- indoors?:(x:number,y:number,z:number)=>boolean};
+ indoors?:(x:number,y:number,z:number)=>boolean;
+ /** #10225: this frame shows another moment, not the next one (a jump in time): its sky and weather are there at once. */
+ cut?:boolean};
 /** A god's weather as set (apps/server god/world-env.ts): channels 0..1; kind 'storm' brings lightning. */
 export type SetWeather={kind:string;clouds:number;rain:number;wind:number;fog:number;intensity:number};
 export type AtmosphereInspection={bow:number;rainbowThings:number;rainbowThing:number;sun:number[];rainCover:number;profile:'eden'|'world';dust:({profile:'mars-desert';seed:number}&DustSample)|null;set:boolean;lightning:number;active:boolean;rotor:boolean;fountainWater:number;skyClouds:number;kind:WeatherKind|null;state:WeatherState;windMaterials:number;windModes:Record<string,number>;smokeSources:number;flowers:number;meadow:number;roofs:number;water:number;harbour:boolean;scans:number;lightCollects:number;lightRefreshes:number;drawCalls:number};
@@ -282,6 +284,7 @@ export function createWorldAtmosphere(scene:THREE.Scene):{update(frame:Atmospher
    if(closed)return;
    if(!photoFrame)lastFrame=frame;
    if(!frame.eden||override?.kind==='off'){deactivate();return;}
+   if(frame.cut&&!photoFrame){initialised=bowArmed=false;bowFrom=null;}
    const seconds=frame.seconds;
    profile=frame.profile??'eden';setWeather=frame.weather??null;indoorsOf=frame.indoors;
    // `eden` means the expansion is in the scene this frame: scan now so wind patches compile with its pre-warm.

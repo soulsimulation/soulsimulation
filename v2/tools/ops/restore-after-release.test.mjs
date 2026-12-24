@@ -25,11 +25,15 @@
 // The third case kills `ops world-restore` while it reads the log, the facts and the support: each time its folder is
 // refused by name, as a support, as a world to start and as a folder to restore into, and the refusal says whether the
 // restore still runs, or a world runs or has run in it.
+//
+// The drill (`DRILL`, at the end of this file; .github/workflows/restore-drill.yml): the same for each template a person
+// can make a world from, made by releases as they were published, with a Soul that walks in it before and after:
+//   DRILL='empty pond-village' DRILL_RELEASES='0.196=<its checkout, built>' node --test --test-name-pattern='^drill:' <this file>
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -57,20 +61,34 @@ function seeded(bin, src, facts, to, kinds) {
   return to;
 }
 
-/** `pond-village` as a release's placement publishes it (release.sh `republish`): the repository's facts and entry
- *  point, seeded with `kinds` as its entries by `bin`'s worldd and published by its `templates`. The catalogue folder. */
-function published(d, bin, root, kinds) {
-  const src = join(root, 'worlds/templates', NAME), support = join(d, 'support'), out = join(d, 'out');
+/** A template as a release's placement publishes it (release.sh `republish`): the facts and entry point in `root`, its
+ *  checkout, seeded with `kinds` as its entries by `bin`'s worldd and published by its `templates`. The catalogue folder. */
+function published(d, bin, root, kinds, name = NAME) {
+  const src = source(root, name), support = join(d, 'support'), out = join(d, 'out');
   mkdirSync(support, { recursive: true });
   seeded(bin, src, join(src, 'facts.json'), support, kinds);
-  const r = sh(join(bin, 'templates'), [join(src, 'facts.json'), out, '--name', NAME, '--support', support]);
+  const r = sh(join(bin, 'templates'), [join(src, 'facts.json'), out, '--name', name, '--support', support]);
   assert.equal(r.status, 0, `publish: ${r.stderr}`);
   return out;
 }
 
+/** The facts and entry point `root`'s checkout has of a template: its folder, or what its genesis gives (#9562). */
+const ENTRY = { 'eden-2026': [74_000, -1_000], 'mars-camp': [0, 0] }, MAP = { 'eden-2026': 'eden', 'mars-camp': 'mars' };
+function source(root, name) {
+  const own = join(root, 'worlds/templates', name), to = join(root, '.local/restore-drill', name);
+  if (existsSync(join(own, 'facts.json'))) return own;
+  if (existsSync(join(to, 'entry.json'))) return to;
+  mkdirSync(to, { recursive: true });
+  const r = sh('node', ['v2/tools/import-eden/export/export.ts', '--template', `worlds/templates/${name}.json`, '--map', `content/worlds/${MAP[name]}/map.json`, '--out', join(to, 'facts.json')], { cwd: root });
+  assert.equal(r.status, 0, `export ${name}: ${r.stderr}`);
+  writeFileSync(join(to, 'entry.json'), JSON.stringify(ENTRY[name]));
+  return to;
+}
+
 /** The build the directory pins for the world, as its placement does: the hash of the worldd that serves it. */
-function pinned(instance, env) {
-  const pin = sh(join(BIN, 'supervisor'), ['pin', instance, `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}`], { env });
+const build = (program) => `1220${createHash('sha256').update(readFileSync(program)).digest('hex')}`;
+function pinned(instance, env, program = join(BIN, 'worldd')) {
+  const pin = sh(join(BIN, 'supervisor'), ['pin', instance, build(program)], { env });
   assert.equal(pin.status, 0, `pin: ${pin.stdout}${pin.stderr}`);
 }
 
@@ -102,12 +120,12 @@ async function servedAndLost(world, store, backup, env, machine = 'machine-a') {
 }
 
 /** `world-restore.sh` of the world from the bucket, the catalogue being `templates`. */
-function restore(d, name, instance, templates, store, env, given = null) {
+function restore(d, name, instance, templates, store, env, given = null, { template = NAME, worldd = join(BIN, 'worldd') } = {}) {
   const root = join(d, name), [lineage, zone, counter] = instance.split('-');
   mkdirSync(join(root, 'directory'), { recursive: true });
   mkdirSync(join(root, 'worlds'));
-  writeFileSync(join(root, 'directory/world-list'), JSON.stringify({ worlds: [{ name: SLUG, lineage, zone: `${zone}:${counter}`, creator: CREATOR, template: NAME }] }));
-  const how = given ? ['--instance', instance, '--support', given] : ['--worldd', join(BIN, 'worldd'), '--templates', templates];
+  writeFileSync(join(root, 'directory/world-list'), JSON.stringify({ worlds: [{ name: SLUG, lineage, zone: `${zone}:${counter}`, creator: CREATOR, template }] }));
+  const how = given ? ['--instance', instance, '--support', given] : ['--worldd', worldd, '--templates', templates];
   const r = sh('bash', [join(V2, 'tools/ops/world-restore.sh'), SLUG, '--to', root, '--store', `folder:${store}`, ...how, '--ops', join(BIN, 'ops')], { env });
   return { r, to: join(root, 'worlds', instance), left: readdirSync(join(root, 'worlds')) };
 }
@@ -538,6 +556,221 @@ test('a restore whose stage was moved aside leaves the next one\'s alone', () =>
       assert.deepEqual(files(stage), ['facts.json', 'restore-unfinished'], 'the next one\'s files and mark are there');
       assert.ok(!existsSync(join(root, 'worlds', instance)), 'and it is not taken for a restored world');
     }
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+// The drill (#9580), one case for each template in `DRILL` ("empty pond-village"). `DRILL_RELEASES` names the releases a
+// world is made at, each with its checkout and its programs built there: "0.196=/path 0.197=/path". Folders stand for
+// the store and the bucket. For each release
+//   A  a world made there moves to this build as a release moves a sleeper (`entries stage`, `deploy --leave-asleep`),
+//      starts, a Soul walks, and the machine is lost. It comes back from the store and the bucket with no template.
+//   C  one that this build never started, made at a release that shipped no support: refused, with the reason and nothing
+//      left. It comes back with the template its release published, and with none after `ops support-ship`.
+// and once B, a world made by this build that a release gives a kind more, lost before its next start and lost after it.
+// In `pond-village` the creator has defined a kind of its own and placed two things of it.
+// Each time a world comes back its facts, its world.json and its support are the lost ones byte for byte; the records of
+// its log are the lost ones, to past the last walk, and give the same state (tests/first_walk.rs, `drill_`); it starts,
+// and the Soul walks the same way again.
+const words = (name) => (process.env[name] ?? '').split(/\s+/).filter(Boolean);
+const RELEASES = words('DRILL_RELEASES').map((x) => x.split('=')).map(([release, root]) => ({ release, root: resolve(root), bin: join(resolve(root), 'v2/target/debug') }));
+const NO_SUPPORT = /the bucket holds no support of made-before's own/;
+
+/** One case of `worldd`'s first_walk tests, by name, told of a world by `env`: what it printed. */
+async function rust(name, env) {
+  const child = spawn('cargo', ['test', '-p', 'worldd', '--test', 'first_walk', '--locked', '--quiet', '--', '--ignored', '--exact', name, '--nocapture'], { cwd: V2, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '';
+  child.stdout.on('data', (b) => (said += b));
+  child.stderr.on('data', (b) => (said += b));
+  const code = await new Promise((r) => child.on('close', r));
+  assert.ok(code === 0 && /1 passed/.test(said), `${name}: exit ${code}\n${said}`);
+  return said;
+}
+
+/** A machine in folders under `d`: its worlds, its builds, its store, its bucket. */
+function machine(d) {
+  const root = join(d, 'data'), store = join(root, 'directory'), backup = join(d, 'backup'), key = join(d, 'key');
+  if (!existsSync(root)) {
+    for (const p of ['worlds', 'builds', 'health', 'directory']) mkdirSync(join(root, p), { recursive: true });
+    mkdirSync(join(d, 'fences'));
+    writeFileSync(key, `${PASS}\n`);
+  }
+  const plain = { PATH: process.env.PATH, HOME: d, TMPDIR: d, WORLDS_ROOT: root, SOULS_ARCHIVE_FENCES: join(d, 'fences') };
+  return { d, root, store, backup, plain, env: { ...plain, SOULS_BACKUP_URL: `folder:${backup}`, SOULS_BACKUP_KEY_FILE: key } };
+}
+const copied = (m, d) => (cpSync(m.d, d, { recursive: true }), machine(d));
+/** The build in the machine's `builds/`, as a release stages it: its hash. */
+function staged(m, program) {
+  const h = build(program), to = join(m.root, 'builds', h);
+  mkdirSync(to, { recursive: true });
+  if (!existsSync(join(to, 'worldd'))) symlinkSync(program, join(to, 'worldd'));
+  return h;
+}
+
+/** The world in `dir` served by `program`, with the machine's store and bucket when `m` is given, while `act` runs; then
+ *  killed as a lost machine is, 15 s later when it ships: a record waits up to 10 s for its piece. */
+async function serving(program, dir, m, act) {
+  const env = m ? { ...m.env, SOULS_BACKUP_SHIP_S: '1' } : { PATH: process.env.PATH, HOME: tmpdir(), TMPDIR: tmpdir() }, socket = join(mkdtempSync(join(tmpdir(), 'rds-')), 's');
+  const child = spawn(program, ['serve', '--dir', dir, '--socket', socket, ...(m ? ['--store', `folder:${m.store}`, '--machine', 'machine-a'] : [])], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '', gone = null;
+  child.stdout.on('data', (b) => (said += b));
+  child.stderr.on('data', (b) => (said += b));
+  child.on('exit', (code, signal) => (gone = `${code ?? signal}`));
+  const until = async (what, done) => {
+    for (const end = Date.now() + 300_000; !done(); await sleep(100)) {
+      assert.equal(gone, null, `the world stopped (${gone}):\n${said}`);
+      assert.ok(Date.now() < end, `${what}: not in 300 s:\n${said}`);
+    }
+  };
+  try {
+    await until('listening', () => /listening/.test(said));
+    if (m) await until('its facts in the bucket', () => files(m.backup).some((f) => /\/facts$/.test(f)));
+    const out = await act({ DRILL_WORLD: dir, DRILL_SOCKET: socket });
+    if (m) await sleep(15_000);
+    assert.equal(gone, null, `the world stopped (${gone}):\n${said}`);
+    return out;
+  } finally {
+    child.kill('SIGKILL');
+    while (gone === null) await sleep(20);
+    rmSync(join(socket, '..'), { recursive: true, force: true });
+  }
+}
+
+/** The Soul's walk round the entry point, `rounds` times: where it was at rest at each point of the last round, and how
+ *  many records the log then had. */
+const walking = (points, rounds) => async (env) => {
+  const said = await rust('drill_a_soul_walks', { ...env, DRILL_TO: Array(rounds).fill(points).join(' ') });
+  const rest = [...said.matchAll(/^at rest (-?\d+) (-?\d+) (-?\d+)$/gm)].map((x) => x.slice(1).map(Number));
+  assert.equal(rest.length, 3 * rounds, said);
+  return { rest: rest.slice(-3), records: said.match(/^records (\d+)$/m)[1] };
+};
+
+for (const name of words('DRILL')) test(`drill: a world made from ${name} comes back`, async () => {
+  const d = mkdtempSync(join(tmpdir(), 'rdr-')), kinds = join(ROOT, 'content/kinds'), here = join(BIN, 'worldd');
+  const none = join(d, 'none'), t0 = Date.now();
+  mkdirSync(none);
+  const step = (what) => console.log(`${String(Math.round((Date.now() - t0) / 1000)).padStart(5)} s  ${name}: ${what}`);
+  try {
+    const [x, z] = JSON.parse(readFileSync(join(source(ROOT, name), 'entry.json'), 'utf8')).map((v) => v / 1000);
+    const points = [[4, 4], [-4, 2], [0, 3]].map(([a, b]) => `${x + a},${z + b}`).join(' ');
+
+    /** A world made by New world on a machine whose release is `bin` from `root` with `library`: forked from the template
+     *  as that release publishes it, pinned to its build, served by it with its store and bucket, and walked in. */
+    const made = async (at, bin, root, library) => {
+      const m = machine(join(d, at)), program = join(bin, 'worldd'), tmp = join(m.d, 'new');
+      m.catalogue = published(join(d, `${at}-template`), bin, root, library, name);
+      const fork = sh(program, ['fork', '--from', join(m.catalogue, name, 'ckpt'), '--template', join(m.catalogue, name), '--to', tmp, '--through', CREATOR, '--scope', SCOPE]);
+      assert.equal(fork.status, 0, `fork: ${fork.stderr}`);
+      m.instance = JSON.parse(readFileSync(join(tmp, 'world.json'), 'utf8')).name;
+      m.dir = join(m.root, 'worlds', m.instance);
+      renameSync(tmp, m.dir);
+      const [lineage, zone, counter] = m.instance.split('-');
+      writeFileSync(join(m.store, 'world-list'), JSON.stringify({ worlds: [{ name: SLUG, label: SLUG, template: name, lineage, zone: `${zone}:${counter}`, creator: CREATOR, made: 0 }] }));
+      staged(m, program);
+      pinned(m.instance, m.env, program);
+      m.walk = await serving(program, m.dir, m, async (env) => {
+        if (name === 'pond-village') await rust('drill_the_creator_places_its_own_kind', { ...env, DRILL_CREATOR: CREATOR, DRILL_NAME: SLUG, DRILL_STORE: m.store, DRILL_AT: `${x - 6},${z - 6}` });
+        return walking(points, 2)(env);
+      });
+      return m;
+    };
+    const again = (m, at) => ({ ...copied(m, join(d, at)), instance: m.instance, dir: join(d, at, 'data/worlds', m.instance), catalogue: m.catalogue, walk: m.walk });
+
+    /** The world moved to `program` with `library` as a release moves one that sleeps: its entries staged, then `deploy`,
+     *  which rehearses the build on a copy, pins it and gives the world the entries. systemd's word is that it sleeps. */
+    const moved = (m, program, library) => {
+      const h = staged(m, program), bin = join(m.d, 'bin');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'systemctl'), '#!/bin/sh\nprintf \'ActiveState=inactive\\nExecMainStatus=75\\n\'\n', { mode: 0o755 });
+      const stage = sh(program, ['entries', 'stage', '--dir', m.dir, '--kinds', library], { env: m.plain });
+      assert.equal(stage.status, 0, `entries stage: ${stage.stdout}${stage.stderr}`);
+      const r = sh(join(BIN, 'deploy'), [m.instance, h, '--leave-asleep'], { env: { ...m.plain, PATH: `${bin}:${process.env.PATH}` } });
+      assert.equal(r.status, 0, `deploy: ${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /^MovedAsleep$/m);
+    };
+
+    /** The machine lost: the world's folder is gone from it, and kept aside only to compare with. */
+    const lost = (m) => { m.lost = join(m.d, 'lost'); renameSync(m.dir, m.lost); m.own = support(m.lost); };
+    /** The restored world is the lost one, and lives: `program` starts it as a drill copy and the Soul walks as before. A
+     *  fork made again from its template (`forked`) has the two files each start writes only once it has started. */
+    const same = async (m, back, what, program = here, own = m.own, forked = false) => {
+      assert.equal(back.r.status, 0, `${what}: ${back.r.stdout}${back.r.stderr}`);
+      const differ = (is, but = []) => [...new Set([...Object.keys(is), ...Object.keys(own)])].filter((f) => is[f] !== own[f] && !but.includes(f));
+      assert.deepEqual(differ(support(back.to), forked ? ['facts.courses', 'world.kinds'] : []), [], `${what}: its facts, world.json and support, byte for byte`);
+      const state = await rust('drill_the_restored_state_is_the_lost_one', { DRILL_LOST: m.lost, DRILL_WORLD: back.to, DRILL_RECORDS: m.walk.records });
+      const { rest } = await serving(program, back.to, null, walking(points, 1));
+      if (forked) assert.deepEqual(differ(support(back.to)), [], `${what}: all of them byte for byte once it has started`);
+      const off = rest.map((p, i) => Math.max(...p.map((v, k) => Math.abs(v - m.walk.rest[i][k]))) / 1000);
+      assert.ok(Math.max(...off) <= 50, `${what}: at rest ${off.map((v) => v.toFixed(1)).join(', ')} mm from where it was`);
+      step(`${what}: ${Object.keys(own).length} files, ${state.match(/^records .*$/m)[0]}; walked again, at rest within ${Math.max(...off).toFixed(1)} mm`);
+    };
+    const back = (m, at, templates = none, worldd = here) => restore(m.d, at, m.instance, templates, m.store, m.env, null, { template: name, worldd });
+    const OWN = /^support: the world's own, from its stores/m;
+
+    for (const { release, root, bin } of RELEASES) {
+      const was = await made(release, bin, root, join(root, 'content/kinds')), old = join(bin, 'worldd');
+      const shipped = files(was.backup).some((f) => /\/support$/.test(f));
+      step(`made at ${release}, which ships ${shipped ? 'its' : 'no'} support; ${files(was.dir).length} files`);
+
+      const a = again(was, `${release}-a`);
+      moved(a, here, kinds);
+      step(`A: moved from ${release} to this build, asleep`);
+      a.walk = await serving(here, a.dir, a, walking(points, 2));
+      lost(a);
+      const b = back(a, 'back');
+      assert.match(b.r.stdout, OWN);
+      await same(a, b, `A: made at ${release}, lost after its first start here`);
+      rmSync(a.d, { recursive: true });
+      if (shipped) continue;
+
+      const ship = again(was, `${release}-s`), now = Date.now();
+      writeFileSync(join(ship.root, 'health', `${ship.instance}.log`), `${now - 60_000} start\n${now - 50_000} ready\n${now - 40_000} asleep\n`);
+      const r = sh(join(BIN, 'ops'), ['support-ship'], { env: ship.env });
+      // Its log may end a few records after the last piece that was shipped, as after any hard stop: that is said, with exit 1.
+      assert.equal(r.status, /^log-missing /m.test(r.stdout) ? 1 : 0, `support-ship: ${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /^shipped \S+: support, /m);
+      assert.doesNotMatch(r.stdout, /^(missing|unread|replaced) /m);
+      lost(ship);
+      const s = back(ship, 'shipped');
+      assert.match(s.r.stdout, OWN);
+      await same(ship, s, `C: never started here, no template, after support-ship; started by ${release}`, old);
+      rmSync(ship.d, { recursive: true });
+
+      const c = again(was, `${release}-c`);
+      lost(c);
+      const no = back(c, 'refused');
+      assert.equal(no.r.status, 2, `refused: ${no.r.stdout}${no.r.stderr}`);
+      assert.match(no.r.stderr, NO_SUPPORT);
+      assert.doesNotMatch(no.r.stdout, /restored to/);
+      assert.deepEqual(no.left, [], 'nothing is left');
+      step(`C: never started here, no template: refused: ${no.r.stderr.trim().split('\n').at(-1)}`);
+      await same(c, back(c, 'kept', was.catalogue, old), `C: with the template of ${release}`, old, c.own, true);
+      rmSync(c.d, { recursive: true });
+    }
+
+    // B: this build's release, then one with a kind more. Its program is the same one under another hash.
+    const fewer = join(d, 'fewer'), next = join(d, 'next');
+    cpSync(kinds, fewer, { recursive: true });
+    rmSync(join(fewer, 'signage/lit_sign.json'));
+    writeFileSync(next, `#!/bin/sh\nexec '${here}' "$@"\n`, { mode: 0o755 });
+    const m = await made('here', BIN, ROOT, fewer), first = support(m.dir);
+    step('B: made here');
+    moved(m, next, kinds);
+    const given = support(m.dir), added = Object.keys(given).filter((f) => given[f] !== first[f]);
+    assert.ok(added.some((f) => /^entries\/.*lit_sign/.test(f)), `the release gave it the kind: ${added.join(' ')}`);
+    const asleep = again(m, 'here-asleep');
+    lost(asleep);
+    const before = back(asleep, 'back');
+    assert.match(before.r.stdout, OWN);
+    await same(asleep, before, 'B: lost between a release and its next start', here, first);
+    rmSync(asleep.d, { recursive: true });
+    m.walk = await serving(next, m.dir, m, walking(points, 2));
+    lost(m);
+    const after = back(m, 'back');
+    assert.match(after.r.stdout, OWN);
+    await same(m, after, 'B: lost after its first start on that release');
+    step('done');
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

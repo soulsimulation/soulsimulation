@@ -532,6 +532,57 @@
           "event": "stage_completed"
         }
       ]
+    },
+    "bring_fibre_and_water": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "fibre",
+          "at_most": 9,
+          "says": "still_enough"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "mesh_stand"
+        },
+        {
+          "step": "move",
+          "move": "press",
+          "at": "mesh"
+        },
+        {
+          "step": "wait",
+          "us": 4000000
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "fibre",
+          "to": 30,
+          "event": "fibre_brought"
+        },
+        {
+          "change": "set",
+          "field": "water",
+          "to": 1200,
+          "event": "water_brought"
+        },
+        {
+          "change": "set",
+          "field": "drain_water",
+          "to": 0,
+          "event": "tray_emptied"
+        }
+      ]
     }
   },
   "motion": {
@@ -1106,12 +1157,13 @@
     "wet_sheet": "wet sheet",
     "resume_stage": "Continue the existing mat in order: form, drain, couch, press, then lift.",
     "mat_mismatch": "The mat must hold exactly the material for this stage.",
-    "no_fibre": "The supplied fibre is used up; this station has no refill form.",
+    "no_fibre": "The fibre is used up: bring_fibre_and_water brings enough for three more sheets.",
     "no_water": "There is not enough supplied water for another mat.",
     "empty_hands": "Put down what you are holding before working the mat.",
     "clear_output": "Take the previous wet sheet off the output shelf before lifting this mat.",
-    "howto": "With empty hands: form a mat, drain its mesh, couch it onto the press bed, press it, and lift one wet sheet onto the output shelf. Take that sheet before the next lift. Each sheet retains 10 g fibre and 20 g water; the tray keeps the other 380 g water. Stocks supply three sheets. This is pressed wet material, with no drying step.",
-    "empty_tray_capacity": "The drain tray has no room for this measured stage."
+    "howto": "With empty hands: form a mat, drain its mesh, couch it onto the press bed, press it, and lift one wet sheet onto the output shelf. Take that sheet before the next lift. Each sheet retains 10 g fibre and 20 g water; the tray keeps the other 380 g water. Stocks supply three sheets; bring_fibre_and_water then brings more and empties the tray. This is pressed wet material, with no drying step.",
+    "empty_tray_capacity": "The drain tray has no room for this measured stage.",
+    "still_enough": "There is fibre left for a sheet: form it first."
   },
   "card": {
     "text": "card",

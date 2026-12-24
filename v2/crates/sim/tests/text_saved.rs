@@ -27,11 +27,13 @@ impl World {
         World::of(&copy(Vec::new(), Vec::new()))
     }
 
-    /// Opened on a copy's files, under the strict rule of every build: any damage is refused.
+    /// Opened on a copy's files, in which nothing is to be cut or mended, so every build opens them.
     fn of(files: &Files) -> World {
         let (text, list) = (Mem::with(files[0].1.clone()), Mem::with(files[1].1.clone()));
         let store = Store::open_mem(text.clone(), list.clone(), Minter::new(SCOPE)).expect("opens");
-        World { store, text, list }
+        let world = World { store, text, list };
+        assert!(world.copied() == *files, "whole records only");
+        world
     }
 
     fn say(&self, words: &str) -> Id {
@@ -211,6 +213,28 @@ fn erased_words_are_never_taken_from_the_copy_saved_last() {
         let saved = save(&bad, &last).expect("saved").expect("mended").files;
         assert!(!holds(&saved, b"secret"), "byte {byte}");
         assert_eq!(World::of(&saved).read(ids[1]), "said aloud");
+    }
+}
+
+/// An erased record of which the length is damaged is not taken for an erasure cut short.
+#[test]
+fn an_erased_record_with_a_damaged_length_is_mended() {
+    let w = World::new();
+    let ids = ["fifteen letters", "said aloud"].map(|words| w.say(words));
+    w.take(ids[0], Grade::Erased);
+    let last = w.copied();
+    w.say("said since");
+    let whole = w.copied();
+    for bit in 0..8 {
+        let mut bad = whole.clone();
+        bad[0].1[0] ^= 1 << bit;
+        let saved = save(&bad, &last).expect("saved").expect("mended");
+        assert!(saved.files == whole, "bit {bit}");
+        // One whose words' zeros are not all written yet, as a power cut leaves it, is taken as it is.
+        let mut half = whole.clone();
+        half[0].1[8 + 74 + 1] = b'x';
+        half[0].1[4] ^= 1 << bit;
+        assert!(save(&half, &last).expect("saved").is_none(), "bit {bit}");
     }
 }
 

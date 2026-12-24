@@ -57,6 +57,8 @@ import { GodButton } from './god-ui/GodButton.tsx';
 import { lazyPart } from './optional-part.tsx';
 import {SoulChip} from './SoulChip.tsx';
 import {doingText} from './place-names.ts';
+import {pastDoingAt} from './past-doing.ts';
+import {v2History} from './v2-engine/history.ts';
 // P1 phones: the advanced surface's panels are lazy chunks, fetched the first time the advanced surface shows them
 // (never on a world's arrival)
 // #6356: each in its own boundary (optional-part.tsx), its import retried once
@@ -250,6 +252,8 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
   const soulBodies=bodiesFromEvents(sim.edge??[]);
   const localClassroomPresentation=classroomProjection(edenExpansion,sim.conn.welcome?.worldId,Object.hasOwn(r.entities,classroomScreenEntityId),viewerState?.presentation==='live'&&!viewerState.loading&&!viewerState.unavailableReason,lessonIndex,cfg.worldId);
   const openAccount = () => { setAdvanced(false); setPairCode(null); setTab('my soul'); revealPanel(); };
+  // #10151: in a look back the card and the chip tell what the Soul did then, from the past the picture is drawn from
+  const past=viewerState?.presentation==='history'?(soul:{id:string;entityId:string})=>viewerState.shownTick==null?null:pastDoingAt(v2History(),soul,viewerState.shownTick,sim.conn.welcome?.dt??0.05):undefined;
   const worldClock=worldClockAt((sim as Souls&{takes?:{chunks?:unknown[]}|null}).takes?.chunks,viewerState?.shownTick);
   return (
     <div ref={frame} className={`human-world ${advanced ? 'has-advanced' : ''}`}>
@@ -276,7 +280,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
       </header>
       {!advanced&&!panelOpen&&(()=>{
         const following=chip&&selected===chip&&(viewerState?.cameraMode==='follow'||viewerState?.flyingTo===chip)?r.souls.get(chip):undefined;
-        if(following)return <SoulChip kind="follow" name={following.name} status={doingText(following.doing,(r.entities[following.entityId] as {activity?:string}|undefined)?.activity,following.id)} note={chipNote?.text} slowed={readSlowed(following.slowed)} openCard={()=>{chipRef.current=null;setChip(null);revealPanel();}}/>;
+        if(following)return <SoulChip kind="follow" name={following.name} status={past?past(following)??'':doingText(following.doing,(r.entities[following.entityId] as {activity?:string}|undefined)?.activity,following.id)} note={chipNote?.text} slowed={past?null:readSlowed(following.slowed)} openCard={()=>{chipRef.current=null;setChip(null);revealPanel();}}/>;
         const showing=coarse&&viewerState?.cameraMode==='broadcast'&&viewerState.shownTick!=null&&viewerState.broadcastSoulId?r.souls.get(viewerState.broadcastSoulId):undefined;
         return showing?<SoulChip kind="broadcast" name={showing.name} follow={()=>{viewerHandle?.flyToSoul?.(showing.id,{chip:true});}}/>:null;
       })()}
@@ -285,7 +289,7 @@ function ShellWorld({ cfg, auth: providerAuth, arrivalEnabled=false,humanPresets
         {lessonOpen&&localClassroomPresentation&&<ClassroomPresentation worldId={localClassroomPresentation.worldId} screenEntityId={localClassroomPresentation.screenEntityId} index={lessonIndex} onSelect={setLessonIndex}/>}
         {pairCode&&<button onClick={()=>{setAdvanced(false);setTab('my soul');revealPanel();}}>Finish assistant approval</button>}
         {arrived&&selected===arrived&&<p className="soul-arrival-note" role="status">{arrivalNote(r.souls.get(arrived)?.name??v2Souls.find(x=>x.id===arrived)?.name)}</p>}
-        <SoulFocus key={`${selected}:${sim.me?.userId ?? 'public'}`} sim={sim} api={api} auth={auth} selected={selected} select={inspect} camera={selected&&viewerHandle?{following:cameraOnSoul(viewerState,selected)==='following',held:cameraOnSoul(viewerState,selected)==='held',follow:()=>{requestFollowSoul(selected);},stop:()=>{viewerHandle.setManualNavigation?.('orbit');viewerHandle.setCameraMode('manual');}}:undefined} manage={openAccount} active={!advanced&&panelOpen&&tab!=='my soul'} />
+        <SoulFocus key={`${selected}:${sim.me?.userId ?? 'public'}`} sim={sim} api={api} auth={auth} selected={selected} select={inspect} camera={selected&&viewerHandle?{following:cameraOnSoul(viewerState,selected)==='following',held:cameraOnSoul(viewerState,selected)==='held',follow:()=>{requestFollowSoul(selected);},stop:()=>{viewerHandle.setManualNavigation?.('orbit');viewerHandle.setCameraMode('manual');}}:undefined} manage={openAccount} past={past} active={!advanced&&panelOpen&&tab!=='my soul'} />
       </aside>
       <aside id="account-panel" className="human-panel account-panel" hidden={advanced||tab!=='my soul'||!panelOpen} aria-label="Soul and account tools">
         <button onClick={() => setTab('watch')}>← Back to the world</button><div className="grid"><SoulAccount sim={sim} auth={auth} api={api} select={id=>{inspect(id);setTab('watch');}} pairCode={pairCode} clearPair={()=>setPairCode(null)}/></div>

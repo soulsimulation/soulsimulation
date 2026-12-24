@@ -178,6 +178,12 @@ one final answer comes with its end: a receipt once the Soul has left, over a re
 passes first is refused `intent.expired` in words that say it is still in the crew (and, in a joined build, still holds
 its part), and nothing is done for it later; a new request waits again. A leave of an activity the Soul is not in, or of one that
 is over, is refused `not-a-member` in words that say so.
+In a joined build too, one who leaves and holds a standing part that falls without it lays that part down first, where
+there is room at that moment. Only when that is refused does its leave wait while the others brace the part
+(`member.leave-bracing`, #9983): enough are there, each place that braces it has a part of its own lying ready or in
+their hands, and no standing part is on its way down. Until then the build begins only what braces it, and one whose
+hands are free leaves at once. After a minute with nothing in hand between two parts brought in, laying it down is asked
+again; refused for ten seconds, the build goes on once more.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
@@ -206,9 +212,10 @@ load's own length; where the rings have none, places between them too, 25 mm apa
 it stays where it is, unsupported, judged again each tick, and the world says so by name (`carry.no-clear-ground`); a
 last carrier gone leaves it there on the ground, out of the crew. Each time a carry is kept, the world says why on the
 crew (`souls:set-down-waiting`: `edit.would-bury`, the break-off it waits on, who stands there, and the leaver for a
-leave), again only when who stands there changes. Its members are told, wherever they stand; one in the way, or a
-leaver, whom any of them may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for
-a body under it says so once (`souls:rest-blocked`), with who it is by the same rule (#9563).
+leave), again only when who stands there changes. Its members are told, wherever they stand, and so is each one it
+names in the way, crew or not, where everybody may see the load (#10083); one in the way, or a leaver, whom any member
+may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for a body under it says so
+once (`souls:rest-blocked`), with who it is by the same rule (#9563).
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight

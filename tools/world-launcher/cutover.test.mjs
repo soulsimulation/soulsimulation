@@ -594,6 +594,8 @@ test('D2b: a moved world never gets an old process: page, views, reads, Explore,
 });
 
 test('#6381: a new-engine world is listed running only while its gateway answers; its seq is never the old engine\'s', async t => {
+  // Its own clock (#9548): the time between two looks passes when the test says so, not while a slow machine works.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const dir = mkdtempSync(new URL('6381-status-', scratch)), data = join(dir, 'data'), clientDir = join(dir, 'served'), routesFile = join(dir, 'routes.json'), webDir = join(dir, 'web');
   mkdirSync(data); mkdirSync(clientDir); mkdirSync(webDir);
   writeFileSync(join(webDir, 'index.html'), '<!doctype html><html><head><title>Souls</title></head><body></body></html>');
@@ -610,7 +612,7 @@ test('#6381: a new-engine world is listed running only while its gateway answers
     fresh: { gateway: `http://127.0.0.1:${fresh.port}`, stream: '/s/fresh/', canonical: true } } }));
   const directory = createServer((req, res) => res.writeHead(req.url.split('?')[0] === '/v1/worlds' ? 200 : 404, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: [{ name: 'eden', label: 'Eden' }, { name: 'fresh', label: 'Fresh' }] })));
   const D = await testPort(1); await new Promise(r => directory.listen(D, '127.0.0.1', r));
-  const P = await testPort(3), base = `http://127.0.0.1:${P}`, lookMs = 100;
+  const P = await testPort(3), base = `http://127.0.0.1:${P}`, lookMs = 10_000;
   const launcher = await openLauncher({ port: P, range: [P + 1, P + 2], dataDir: data, webDir, base: '/', log: () => {}, eager: 0, prewarm: false, gatewayLookMs: lookMs,
     cutoverBinding: { oldWorldId: 'eden-1', canonicalSlug: 'eden', routesFile, clientDir }, v2DirectoryUrl: `http://127.0.0.1:${D}`,
     command: () => { throw Error('no old world is started here'); } });
@@ -618,20 +620,25 @@ test('#6381: a new-engine world is listed running only while its gateway answers
   const list = async () => Object.fromEntries((await (await fetch(`${base}/__sim/worlds.json`)).json()).worlds.map(w => [w.slug, w]));
   const one = async (slug) => (await (await fetch(`${base}/__sim/worlds/${slug}`)).json()).world;
   const row = (w) => [w?.status, w?.state, w?.engine];
-  // a due look runs behind the last answer: the list says what it found once it has answered
-  const until = async (ok) => { let l; for (let i = 0; i < 50 && !ok(l = await list()); i++) await new Promise(r => setTimeout(r, 10)); return l; };
+  // a due look runs behind the last answer: the list says what it found once it has answered. A look still out when
+  // its gateway stopped may bring the answer from before: the next is due at the next list.
+  const until = async (ok) => { let l; for (let i = 0; i < 50 && !ok(l = await list()); i++) { await new Promise(r => setTimeout(r, 10)); t.mock.timers.tick(lookMs); } return l; };
 
   let l = await list();
   assert.deepEqual([row(l.eden), row(l.fresh)], [['running', 'running', 'new'], ['running', 'running', 'new']], 'both gateways answer: running');
   assert.equal(l.eden.seq, null, 'A3: the registry\'s 14540 is the old engine\'s seq, not this world\'s');
   assert.equal(l.fresh.seq, null);
   // the gateway is asked at most once a look, whatever the page asks
+  t.mock.timers.tick(lookMs - 1);
   for (let i = 0; i < 10; i++) await list();
   assert.equal(asked.eden, 1, 'ten more lists within a look: no more asks of the gateway');
 
   // eden's gatewayd stops: once the look is due, the list (and the world's own row) says so
   await new Promise(r => eden.s.close(r)); eden.s.closeAllConnections?.();
-  await new Promise(r => setTimeout(r, lookMs + 20));
+  t.mock.timers.tick(1);
+  await list();
+  for (let i = 0; i < 200 && asked.fresh < 2; i++) await new Promise(r => setTimeout(r, 5));
+  assert.equal(asked.fresh, 2, 'a look later the gateway is asked again');
   l = await until((l) => l.eden.status !== 'running');
   assert.deepEqual(row(l.eden), ['not-answering', 'not-answering', 'new'], 'A2: a moved world whose gateway is stopped is not listed running');
   assert.deepEqual(row(await one('eden')), ['not-answering', 'not-answering', 'new']);
@@ -640,7 +647,7 @@ test('#6381: a new-engine world is listed running only while its gateway answers
   // fresh's too, then eden's comes back
   await new Promise(r => fresh.s.close(r)); fresh.s.closeAllConnections?.();
   const back = createServer((req, res) => res.writeHead(404).end()); await new Promise(r => back.listen(eden.port, '127.0.0.1', r)); t.after(() => back.close());
-  await new Promise(r => setTimeout(r, lookMs + 20));
+  t.mock.timers.tick(lookMs);
   l = await until((l) => l.eden.status === 'running' && l.fresh.status !== 'running');
   assert.deepEqual([row(l.eden), row(l.fresh)], [['running', 'running', 'new'], ['not-answering', 'not-answering', 'new']], 'a world without an old twin, stopped: not running; eden back: running');
   assert.deepEqual(row(await one('fresh')), ['not-answering', 'not-answering', 'new']);

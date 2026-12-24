@@ -224,6 +224,16 @@ jobs:
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+      # #9982: the launcher, which a release stages and does not lay. Last and on its own, so that a build that fails or
+      # hangs costs the release a warning and nothing else: the bundle goes on without it.
+      - name: Build the launcher (the release goes on without it)
+        if: ${{ inputs.part != 'move' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: v2
+        run: |
+          rm -f target/release/supervisor
+          cargo build --release --locked -p supervisor --bin supervisor || { echo "::warning title=The launcher::it was not built, so this release carries none (#9982)"; exit 1; }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ inputs.part != 'move' }}
       - name: The pinned body assets and the bundle's named packages
@@ -241,7 +251,8 @@ jobs:
           # run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN does.
           GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: |
-          bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/bundle" "$SHA" "$VERSION" v2/target/release "$RUNNER_TEMP/page" v2/client | tee -a "$GITHUB_STEP_SUMMARY"
+          bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/bundle" "$SHA" "$VERSION" v2/target/release "$RUNNER_TEMP/page" v2/client | tee -a "$GITHUB_STEP_SUMMARY" | tee "$RUNNER_TEMP/bundle.txt"
+          sed -n 's/^warn: release\.launcher: /::warning title=The launcher::/p' "$RUNNER_TEMP/bundle.txt"
           cp "$RUNNER_TEMP/bundle/manifest.json" "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ inputs.part != 'move' }}
@@ -264,7 +275,8 @@ jobs:
         if: ${{ inputs.part != 'move' }}
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
-        run: bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed 's/^warn: release\.launcher: /::warning title=The launcher::/'
       # #6558: whether the live front door is this release's (release.sh front-door plan, from the proxy.tar it staged),
       # read only: `same`, or `differs` with the path families the live file lacks and how many world lines differ; never
       # a line of either file (the live one holds the machine's port and proxy ranges). First in the move's summary: with

@@ -3,7 +3,8 @@ use super::let_down::{Hung, LettingDown, leans};
 use super::*;
 use replica::kinds::sizes::Size;
 use replica::pose::Quat;
-use sim::activity::carry::F_LEFT_IN_AIR;
+use sim::activity::carry::{F_LEFT_IN_AIR, Quad};
+use sim::controller::Stance;
 use sim::edit::safety::Who;
 
 /// The loads that hang in the air with nobody at them (#9493), read from their nodes at a start.
@@ -313,24 +314,29 @@ impl NoRest {
 
 const UNJUDGED: &str = "carry.landing-unjudged";
 
-/// The shortest and the longest time between two judgings of a load that is asked slowly ([`Engine::slow_down`]).
+/// The shortest and the longest time between two judgings of a load that is asked slowly ([`Slow`], [`Again`]).
 const SLOW_FROM: Micros = replica::time::MICROS_PER_SECOND;
 const SLOW_MOST: Micros = 60 * replica::time::MICROS_PER_SECOND;
 
-/// #9493: when a load held only by one whose client is lost, and that nothing takes, is judged again.
+/// #10083: the longest for a load held by one whose client is there: what [`Again`] does not see change waits no longer.
+const KEPT_MOST: Micros = 16 * replica::time::MICROS_PER_SECOND;
+/// How many judgings look at every place near a load: at those on the rings, and with each of the later ones at the
+/// next look between them.
+const ROUND: u32 = SHIFTS + 1;
+/// How far beyond the places near a load what stands there can still decide about them, µm: a body's room, and more.
+const ABOUT: i64 = 1_000_000;
+
+/// #9493: when a load that hangs with nobody at it, and that nothing takes, is looked at again.
 pub(super) struct Slow {
-    /// How many were in its crew: a change starts it anew.
-    pub(super) crew: usize,
     next: Micros,
     pace: Micros,
     /// Where each body stood that was in its way when it was judged last.
-    pub(super) near: BTreeMap<Id, Option<Vec3>>,
+    near: BTreeMap<Id, Option<Vec3>>,
 }
 
 impl Slow {
-    pub(super) fn new(crew: usize, now: Micros) -> Self {
+    pub(super) fn new(now: Micros) -> Self {
         Slow {
-            crew,
             next: now,
             pace: SLOW_FROM,
             near: BTreeMap::new(),
@@ -363,11 +369,101 @@ impl Slow {
     }
 }
 
+/// How one stands, as the search for a place reads it: where on the load's ground, and whether on its feet, to hold. A
+/// load keeps clear of the whole length of one who lies or has a place.
+type Stand = (Option<Vec3>, bool);
+
+/// The outlines that stand about a load, with their heights.
+type Things = Vec<(Quad, [i64; 2])>;
+
+/// Who and what kept a crew's load from every place looked at in one judging ([`Engine::down_beside`]).
+#[derive(Default)]
+pub(super) struct Barred {
+    pub(super) by: BTreeSet<Id>,
+    /// Something else than those bodies and the things about it did, so that it can end unseen.
+    pub(super) more: bool,
+}
+
+/// When a crew's load that no place near takes is judged again (#9493, #10083). Each place was barred by a body, by a
+/// thing that stands there or by where its holder stands, so none can be free before one of those has changed. Until
+/// then it is judged ever more seldom. From then on it is judged at every tick, until every place was looked at with
+/// nothing changing meanwhile.
+pub(super) struct Again {
+    /// How many were in its crew: a change starts it anew.
+    pub(super) crew: usize,
+    /// Only one whose client is lost holds it ([`Engine::slow_down`]): the world may sleep over it.
+    pub(super) lost: bool,
+    /// How many judgings are still to come at once.
+    at_once: u32,
+    next: Micros,
+    pace: Micros,
+    /// The leave that waited for it when it was judged last.
+    leave: Option<Id>,
+    /// How each body stood that barred a place since the last change, and each of its crew.
+    pub(super) near: BTreeMap<Id, Stand>,
+    /// The things that stood about it, and the reading they are from.
+    about: Option<(Fixed, Things)>,
+    /// Something not watched kept it from a place at one of the looks since the last change ([`Barred::more`]).
+    more: bool,
+}
+
+impl Again {
+    fn new(crew: usize, now: Micros, at_once: u32) -> Self {
+        Again {
+            crew,
+            lost: false,
+            at_once,
+            next: now,
+            pace: SLOW_FROM,
+            leave: None,
+            near: BTreeMap::new(),
+            about: None,
+            more: false,
+        }
+    }
+
+    /// Held by one whose client is lost, and nobody asks to leave: it is judged as seldom as #9493 has it.
+    fn left_alone(&self) -> bool {
+        self.lost && self.leave.is_none()
+    }
+}
+
+/// The readings of the grounds one tick's loads are over, each made once ([`Engine::slow_due`]).
+pub(super) type Grounds = std::cell::RefCell<BTreeMap<Id, Option<Fixed>>>;
+
+/// How long somebody stops a load on its way down before another place is looked for, and the longest time between two
+/// such looks, each twice as long after the last (#9665).
+const ELSEWHERE_FROM: Micros = replica::time::MICROS_PER_SECOND;
+const ELSEWHERE_MOST: Micros = 16 * replica::time::MICROS_PER_SECOND;
+
+/// #9665: when another place is looked for, for a load that somebody stops on its way down.
+pub(super) struct Elsewhere {
+    /// The place it goes to, on the plan: another starts this anew.
+    to: [i64; 2],
+    next: Micros,
+    pace: Micros,
+    /// A place is being judged off the clock.
+    judging: bool,
+}
+
 pub(super) struct Retirement<'a> {
     pub body: Id,
     pub live: &'a replica::apply::Replica,
     pub bodies: &'a crate::bodies::Bodies,
     pub unmapped: u64,
+}
+
+/// Whether a node may be on the same open ground as `ground`: also where either's is not known.
+fn same_ground(tree: &Tree, ground: Id) -> impl Fn(Id) -> bool {
+    let scene = |mut id: Id| loop {
+        let n = tree.node(tree.handle(id)?)?;
+        if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
+            return Some(id);
+        }
+        id = n.parent()?;
+    };
+    let root = scene(ground);
+    move |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root)
 }
 
 impl Engine {
@@ -381,22 +477,9 @@ impl Engine {
         carry: &Carry,
         retiring: Option<Retirement<'_>>,
     ) -> (bool, bool, bool) {
-        let scene = |mut id: Id| loop {
-            let n = tree.node(tree.handle(id)?)?;
-            if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
-                return Some(id);
-            }
-            id = n.parent()?;
-        };
-        let root = scene(carry.ground);
-        let affected = |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root);
+        let affected = same_ground(tree, carry.ground);
         let Some(r) = retiring else {
-            // Gone and withdrawn leave the body in the world. Include it
-            // at its controlled position. No prior judgment is available
-            // for any affected body missing from the controller.
-            let missing = crate::buildsafe::souls_in(tree, &self.rules.kinds)
-                .iter()
-                .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node));
+            let missing = self.body_missing(tree, c, carry.ground);
             let others = missing
                 || c.ids()
                     .any(|id| c.body(id).is_none_or(|b| affected(b.pose.frame.node)));
@@ -420,6 +503,16 @@ impl Engine {
             })
         });
         (others, missing, prior)
+    }
+
+    /// Whether a body that may matter to a landing on `ground` is not in the controller. Gone and withdrawn leave the
+    /// body in the world. Include it at its controlled position. No prior judgment is available for any affected body
+    /// missing from the controller. It goes over every node of the world: a look at many places asks it once.
+    pub(super) fn body_missing(&self, tree: &Tree, c: &Controller, ground: Id) -> bool {
+        let affected = same_ground(tree, ground);
+        crate::buildsafe::souls_in(tree, &self.rules.kinds)
+            .iter()
+            .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node))
     }
 
     /// No holder survives this tick (#7270). Check the current track
@@ -667,39 +760,157 @@ impl Engine {
     }
 
     /// #9493: crew `activity`'s load is held only by one whose client is lost, and no place takes it yet: from now on it
-    /// is judged again at a slowing pace ([`Slow`]), until its crew changes or it lies.
+    /// is judged again at a slowing pace ([`Again`]), until its crew changes or it lies.
     pub(super) fn slow_down(&mut self, activity: Id, now: Micros) {
-        let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
-        let slow = self
-            .slow
-            .entry(activity)
-            .or_insert_with(|| Slow::new(crew, now));
+        let crew = self.crew_of(activity);
+        let new = || Again::new(crew, now, 1);
+        let slow = self.slow.entry(activity).or_insert_with(new);
         if slow.crew != crew {
-            *slow = Slow::new(crew, now);
+            *slow = new();
         }
+        slow.lost = true;
     }
 
-    /// Whether crew `activity`'s kept load is judged again at `now`: always, but for one that is asked slowly
-    /// ([`Engine::slow_down`]), whose time has not come while those in its way stand where they stood.
-    pub(super) fn slow_due(&self, c: &Controller, activity: Id, now: Micros) -> bool {
-        let Some(s) = self.slow.get(&activity) else {
+    fn crew_of(&self, activity: Id) -> usize {
+        self.activities.everyone(activity).map_or(0, <[_]>::len)
+    }
+
+    /// Whether crew `activity`'s kept load is judged again at `now`: always, but for one that no place near takes
+    /// ([`Again`]), whose time has not come while all about it is as it was.
+    pub(super) fn slow_due(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        now: Micros,
+        grounds: &Grounds,
+    ) -> bool {
+        self.slow.get(&activity).is_none_or(|s| {
+            s.at_once > 0
+                || now >= s.next
+                || self.looks_on(activity)
+                || self.stirred(s, tree, c, activity, now, grounds)
+        })
+    }
+
+    /// Whether anything changed since crew `activity`'s load was judged as `s` has it: its crew, how one stands who
+    /// barred a place, or a thing about it. One who asks to leave is not kept waiting for it either.
+    fn stirred(
+        &self,
+        s: &Again,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        now: Micros,
+        grounds: &Grounds,
+    ) -> bool {
+        let Some(carry) = self.carries.get(&activity) else {
             return true;
         };
-        let crew = self.activities.everyone(activity).map_or(0, <[_]>::len);
-        // One who came back and asks to leave is not kept waiting for it.
-        s.crew != crew || s.due(c, now) || self.waiting_leave(activity).is_some()
+        let leave = self.waiting_leave(activity);
+        if s.crew != self.crew_of(activity)
+            || leave.is_some() && leave != s.leave
+            || self.stands(tree, c, carry.ground, now, s.near.keys().copied()) != s.near
+        {
+            return true;
+        }
+        let Some((read, about)) = &s.about else {
+            return false;
+        };
+        let mut grounds = grounds.borrow_mut();
+        let fixed = grounds
+            .entry(carry.ground)
+            .or_insert_with(|| Fixed::of(tree, carry.ground).ok());
+        fixed
+            .as_ref()
+            .is_none_or(|f| !f.same_reading(read) && self.things_about(activity, f) != *about)
     }
 
-    /// Crew `activity`'s kept load was judged at `now` and still has nowhere to go: the next time comes later.
-    pub(super) fn slow_judged(&mut self, c: &Controller, activity: Id, now: Micros) {
-        let near = self
-            .waiting_said
-            .get(&activity)
-            .cloned()
-            .unwrap_or_default();
-        if let Some(s) = self.slow.get_mut(&activity) {
-            s.judged(c, &near, now);
+    /// How each of `bodies` stands on `ground`.
+    fn stands(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        ground: Id,
+        now: Micros,
+        bodies: impl Iterator<Item = Id>,
+    ) -> BTreeMap<Id, Stand> {
+        let points = self.slot_points();
+        let points = &*points;
+        let on = Onto::with_places(ground, carry_room::PlacesNow { points, now });
+        let stand = |id| {
+            let body = c.body(id);
+            let lies = c.input(id).is_some_and(|i| i.stance == Stance::Lie);
+            let stands = stands_to_hold(c, id) && !lies;
+            (body.and_then(|m| feet_in(tree, &on, m)), stands)
+        };
+        bodies.map(|id| (id, stand(id))).collect()
+    }
+
+    /// What stands about crew `activity`'s load, as far as the places beside it reach.
+    fn things_about(&self, activity: Id, fixed: &Fixed) -> Things {
+        let here = self.kept.get(&activity).and_then(|k| k.1);
+        let at = (self.carries.get(&activity)).and_then(|carry| {
+            let q = carry.release_landing(here.map(|h| h.0)).ok()??;
+            let half = carry.load.half;
+            Some((q, 2 * half.x.max(half.y).max(half.z) + ABOUT))
+        });
+        at.map_or_else(Things::new, |(q, far)| fixed.about(&q, far))
+    }
+
+    /// Crew `activity`'s kept load was judged at `now` and still has nowhere to go: the next time comes later. `barred`:
+    /// who and what barred the places near, if they were looked at; only then does a load begin to be asked slowly.
+    pub(super) fn slow_judged(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        barred: Option<Barred>,
+        now: Micros,
+    ) {
+        let crew = self.crew_of(activity);
+        if barred.is_some() {
+            let new = || Again::new(crew, now, ROUND);
+            self.slow.entry(activity).or_insert_with(new);
         }
+        let ground = self.carries.get(&activity).map(|k| k.ground);
+        let (Some(s), Some(ground)) = (self.slow.get(&activity), ground) else {
+            return;
+        };
+        let grounds = Grounds::default();
+        let changed = self.stirred(s, tree, c, activity, now, &grounds);
+        // Judged with no look at the places near: what refused it is not known here.
+        let unseen = barred.is_none();
+        let Barred { mut by, more } = barred.unwrap_or_default();
+        by.extend(self.waiting_said.get(&activity).into_iter().flatten());
+        let members = self.activities.everyone(activity).into_iter().flatten();
+        by.extend(members.map(|m| m.body));
+        let near = self.stands(tree, c, ground, now, by.into_iter());
+        let fixed = grounds.into_inner().remove(&ground);
+        let fixed = fixed.unwrap_or_else(|| Fixed::of(tree, ground).ok());
+        let about = fixed.map(|f| (f.clone(), self.things_about(activity, &f)));
+        let more = more || unseen || about.is_none();
+        let (leave, looks_on) = (self.waiting_leave(activity), self.looks_on(activity));
+        let Some(s) = self.slow.get_mut(&activity) else {
+            return;
+        };
+        if changed {
+            (s.at_once, s.pace, s.more) = (ROUND, SLOW_FROM, false);
+            s.near.clear();
+        }
+        s.more |= more;
+        (s.crew, s.leave, s.about) = (crew, leave, about);
+        s.near.extend(near);
+        s.at_once = s.at_once.saturating_sub(1);
+        if s.at_once > 0 || looks_on {
+            return;
+        }
+        let alone = s.left_alone();
+        if s.more && !alone {
+            s.pace = SLOW_FROM;
+        }
+        s.next = now + s.pace;
+        s.pace = (s.pace * 2).min(if alone { SLOW_MOST } else { KEPT_MOST });
     }
 
     /// Crew `activity`'s load is judged and brought down from the next tick on, as when a carrier has left the others
@@ -743,6 +954,134 @@ impl Engine {
             self.collect(None);
         }
         owed.is_some()
+    }
+
+    /// #9665: whether another place is to be looked for now for crew `a`'s load, which somebody stops on its way down:
+    /// after a second of that, then ever more seldom. Only for a break-off's load, level, that one person still holds:
+    /// two who hold it, or the one who asked for it to be put here, can act themselves. One load begins to look at a tick
+    /// and one goes on, its last place judged: another that is due looks at the next tick.
+    pub(super) fn elsewhere_due(&mut self, tree: &Tree, a: Id, now: Micros) -> bool {
+        use sim::activity::carry::Phase;
+        let Some(carry) = self.carries.get(&a) else {
+            return false;
+        };
+        let Some(h) = carry.hoist.filter(|h| {
+            matches!(h.phase, Phase::Release(why) if why != LIFT_RETURN && why != fit_return::HELD)
+                && !h.clock.undoes_lift
+                && h.from.1 == h.to.1
+                && matches!(h.at.1.parts(), [_, 0, _, 0])
+        }) else {
+            return false;
+        };
+        let one = super::holds_on(tree, a).is_some_and(|x| {
+            x.load == carry.board && x.phase == grips::CARRY && x.holds.len() == 1
+        });
+        if !one || self.departures.rests_for(a) {
+            return false;
+        }
+        let out = self.probe_out(a);
+        let to = [h.to.0.x, h.to.0.z];
+        let anew = || Elsewhere {
+            to,
+            next: now + ELSEWHERE_FROM,
+            pace: ELSEWHERE_FROM,
+            judging: false,
+        };
+        let e = self.elsewhere.entry(a).or_insert_with(anew);
+        if e.to != to {
+            *e = anew();
+        }
+        let due = if e.judging { !out } else { now >= e.next };
+        due && self.looked_elsewhere[usize::from(e.judging)] != Some(now)
+    }
+
+    /// #9665: whether crew `a`'s load, on its way down, is looking for another place and has places left to be judged.
+    pub(super) fn goes_through_places(&self, a: Id) -> bool {
+        self.elsewhere.get(&a).is_some_and(|e| e.judging)
+            && self.carries.get(&a).is_some_and(Carry::lowering)
+    }
+
+    /// #9665: looks for another place for crew `a`'s load from where it hangs, as `in_way` keep it from the one it goes
+    /// to: judged as the first was ([`Engine::place_beside`]), and within the reach of the one who holds it. Whether it
+    /// goes there from now on. If not, it still goes to the place it had, as soon as that is clear.
+    pub(super) fn look_elsewhere(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        a: Id,
+        now: Micros,
+        in_way: BTreeSet<Id>,
+    ) -> bool {
+        use sim::activity::carry::Phase;
+        let Some(carry) = self.carries.get(&a) else {
+            return false;
+        };
+        let (Some(Phase::Release(why)), Some(here)) =
+            (carry.hoist.map(|h| h.phase), carry.lowering_here())
+        else {
+            return false;
+        };
+        let mut plan = carry.planning_copy();
+        plan.hoist = None;
+        plan.track.clear();
+        plan.aside = None;
+        plan.bend = None;
+        let (load, ground) = (carry.board, carry.ground);
+        let world = (now, Actor::World, Cause::World);
+        let mut judging = false;
+        let found = match in_way.is_empty() {
+            true => None,
+            false => {
+                let goes_on = self.elsewhere.get(&a).is_some_and(|e| e.judging);
+                self.looked_elsewhere[usize::from(goes_on)] = Some(now);
+                let still: &Tree = tree;
+                let beside = Fixed::at_one_time(still, || {
+                    let fixed = (Fixed::of(still, ground).ok(), false);
+                    self.place_beside(c, still, plan, Some(here), why, world, fixed)
+                });
+                match beside {
+                    Beside::Goes(plan) => Some(plan),
+                    Beside::Judging(_) => {
+                        judging = true;
+                        None
+                    }
+                    Beside::Nowhere(..) => None,
+                }
+            }
+        };
+        let begun = found.and_then(|mut plan| {
+            let aside = plan.aside;
+            match plan.release(tree, now, ground, Some(here), why) {
+                Ok(Some(times)) => Some((plan, aside, times)),
+                _ => None,
+            }
+        });
+        let Some((mut plan, aside, times)) = begun else {
+            if let Some(e) = self.elsewhere.get_mut(&a) {
+                if !judging {
+                    e.next = now + e.pace;
+                    e.pace = (e.pace * 2).min(ELSEWHERE_MOST);
+                }
+                e.judging = judging;
+            }
+            return false;
+        };
+        let written = plan.log.parts.drain(..).flatten();
+        self.activities.stream.extend(written);
+        self.carries.insert(a, plan);
+        self.elsewhere.remove(&a);
+        self.landing_waits.remove(&a);
+        // What its first landing could not do says nothing of this one: it is written with the walkers' maps again.
+        self.landings_unmapped.remove(&a);
+        let rule = (replica::edit::BURIES, why);
+        self.say_waiting(tree, (a, load), rule, (None, aside), in_way, world);
+        self.activities.next = tree.next();
+        if let Err(e) =
+            (self.activities).carry_track(tree, a, load, "souls:set-down", times, Some(why), world)
+        {
+            eprintln!("worldd: the way to another place was not said: {e}");
+        }
+        true
     }
 
     /// Says on crew `activity` that its load is still held as where it may land is not judged yet, once.
@@ -838,8 +1177,10 @@ impl Engine {
     }
 
     /// Preview the last step after a veto, for a direct fallback or
-    /// at retirement. Only needed with another lowering present or
-    /// when an unjudged emergency rest must leave routes intact.
+    /// at retirement. Only needed with another lowering present or when
+    /// an unjudged emergency rest must leave routes intact. A driven
+    /// thing's ground (#4932) is asked of the load's outline, with no
+    /// preview.
     pub(super) fn direct_landing_clear(
         &self,
         live: &Tree,
@@ -851,6 +1192,12 @@ impl Engine {
             .lowering_poses()
             .filter(|c| c.activity != carry.activity)
             .peekable();
+        if self.any_booked()
+            && let Some(h) = carry.hoist
+        {
+            let there = carry.lowering_outline(h.to, 0)?;
+            self.leaves_driven_room((carry.board, carry.ground), there, now)?;
+        }
         if !check_routes && others.peek().is_none() {
             return Ok(());
         }
@@ -881,8 +1228,279 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::super::kept_reads_tests::far_boxes;
     use super::super::turning::support_tests::{fixture, town};
     use super::*;
+
+    const NOW: Micros = 6_000_000;
+
+    /// How far beside where it is held each load of [`on_their_way`] goes down, along z.
+    const BESIDE: i64 = 450_000;
+
+    /// A crew's load held at each of `zs`, on its way down since [`NOW`] to [`BESIDE`] it, where one of no crew stands:
+    /// each crew and that one.
+    fn on_their_way(
+        zs: &[i64],
+    ) -> (
+        Engine,
+        Tree,
+        Controller,
+        sim::walk::town::Town,
+        Vec<(Id, Id)>,
+    ) {
+        use super::super::turning::support_tests::crews_fixture;
+        use replica::pose::Quat;
+        let under = Some(Vec3::new(0, 0, zs[0] + BESIDE));
+        let (mut e, mut tree, mut c, acts) =
+            crews_fixture(under, 400_000, 0, zs, false, false, None, None);
+        let town = town(&e, &tree, &acts[0]);
+        let mut crews = Vec::new();
+        for (act, z) in acts.iter().zip(zs) {
+            let a = act.target.unwrap();
+            // Started, so that who holds the load can lower it beside.
+            let ask = sim::activity::Ask {
+                soul: act.soul,
+                intent: act.id,
+                at: 5_000_000,
+            };
+            e.activities.next = tree.next();
+            e.activities.start(&mut tree, &mut c, ask, a).unwrap();
+            let at = Vec3::new(0, 0, z + BESIDE);
+            let stands = |b: &Id| c.body(*b).unwrap().pose.position == at;
+            let who = c.ids().find(stands).expect("SETUP: a third");
+            assert!(!e.member(a, who), "SETUP: of no crew");
+            let mut carry = e.carries.remove(&a).unwrap();
+            let ground = carry.ground;
+            // As thick as in `a_lowering_that_waits_for_somebody_under_it_says_who`; without that one's longer box, which
+            // leaves no room to either side between the two who hold it.
+            carry.load.middle.y = 20_000;
+            carry.load.half.y = 20_000;
+            carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+            carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+            carry.aside = Some([0, BESIDE]);
+            carry
+                .release(&tree, NOW, ground, None, "souls:partner-left")
+                .unwrap();
+            let h = carry.hoist.unwrap();
+            assert_eq!([h.to.0.x, h.to.0.z], [0, z + BESIDE], "SETUP: beside");
+            e.carries.insert(a, carry);
+            crews.push((a, who));
+        }
+        (e, tree, c, town, crews)
+    }
+
+    /// #9665: a load whose first landing could not be prepared, and that another place is found for, is landed there
+    /// through the walkers' maps as any other, not on the clock.
+    #[test]
+    fn i9665_a_load_that_goes_elsewhere_is_landed_through_the_maps_again() {
+        let (mut e, mut tree, c, _, crews) = on_their_way(&[0]);
+        let (a, who) = crews[0];
+        e.landing_unmapped(a);
+        assert!(e.landings_unmapped.contains(&a));
+        let found = e.look_elsewhere(&c, &mut tree, a, NOW, BTreeSet::from([who]));
+        assert!(found, "SETUP: another place is found");
+        assert!(!e.landings_unmapped.contains(&a));
+    }
+
+    /// Of those who hold crew `a`'s load, only the first still does.
+    fn one_holds(e: &mut Engine, tree: &mut Tree, a: Id) {
+        let mut held = super::super::holds_on(tree, a).unwrap();
+        held.holds.truncate(1);
+        e.activities.next = tree.next();
+        let world = (NOW, Actor::World, Cause::World);
+        (e.activities.carry_grips(tree, a, &held, world)).unwrap();
+    }
+
+    /// The answer that a load may not rest somewhere, for `who`.
+    fn cuts_off(who: Id, node: Id) -> replica::edit::Unsafe {
+        replica::edit::Unsafe {
+            name: replica::edit::CUTS_OFF,
+            soul: who,
+            node,
+            at: Vec3::ZERO,
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        }
+    }
+
+    /// How often one `look` for a place, at which three are refused already and a fourth is asked about, goes over each
+    /// of the ground's things that it has nothing to do with: it is made with and without 1,000 of them far off.
+    /// Readings of the ground's fixed things ([`Fixed::of`]) and passes over the world for its bodies
+    /// ([`Engine::body_missing`]) count alike, one node a thing.
+    fn readings(look: impl Fn(&mut Engine, &mut Tree, &Controller, (Id, Id))) -> f64 {
+        let [few, many] = [0, 1_000].map(|more| {
+            let (mut e, mut tree, c, town, crews) = on_their_way(&[0]);
+            let (a, who) = crews[0];
+            far_boxes(&e, &mut tree, &e.carries[&a], more);
+            one_holds(&mut e, &mut tree, a);
+            let mut e = e.with_judges(true);
+            let whole = |tree: &Tree| {
+                tree.reset_reads();
+                drop(Fixed::of(tree, town.ground).unwrap());
+                tree.reads().0
+            };
+            let mut by_look = 0;
+            for refused in 0..4 {
+                whole(&tree);
+                tree.reset_reads();
+                look(&mut e, &mut tree, &c, crews[0]);
+                by_look = tree.reads().0;
+                let ready = e.assembled().0.into_iter();
+                let asked: Vec<_> = ready
+                    .filter(|r| r.step == crate::assembly::Step::Probe)
+                    .collect();
+                assert_eq!(asked.len(), 1, "SETUP: place {refused} is asked about");
+                let no = Err(vec![cuts_off(who, town.ground)]);
+                e.probe_answered(&asked[0], Some(no), None, NOW);
+            }
+            [by_look, whole(&tree)]
+        });
+        (many[0] - few[0]) as f64 / (many[1] - few[1]) as f64
+    }
+
+    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]) and
+    /// goes over the world for its bodies once.
+    #[test]
+    fn i10083_a_look_for_another_place_goes_over_the_ground_twice() {
+        let times = readings(|e, tree, c, (a, who)| {
+            let found = e.look_elsewhere(c, tree, a, NOW, BTreeSet::from([who]));
+            assert!(!found, "SETUP: its place is judged first");
+        });
+        println!("K10083 elsewhere: over the ground {times} times");
+        assert!(times <= 2.0, "{times}");
+    }
+
+    /// #10083: so does the look for a place beside a load whose carry ends, after the one reading that says whether the
+    /// load can go straight down.
+    #[test]
+    fn i10083_a_look_for_a_place_beside_goes_over_the_ground_three_times() {
+        let times = readings(|e, tree, c, (a, _)| {
+            let mut carry = e.carries.remove(&a).unwrap();
+            let here = carry.lowering_here().or_else(|| e.kept.get(&a)?.1);
+            assert!(here.is_some(), "SETUP: it hangs");
+            (carry.hoist, carry.aside) = (None, None);
+            carry.track.clear();
+            let by = (NOW, Actor::World, Cause::World);
+            let down = e.gone_down(c, tree, carry, here, "souls:partner-left", by, true);
+            assert!(down.is_none(), "SETUP: its place is judged first");
+        });
+        println!("K10083 beside: over the ground {times} times");
+        assert!(times <= 3.0, "{times}");
+    }
+
+    /// What [`down`] saw: when the last load was down, in ticks since [`NOW`], and each question whether a load may rest
+    /// at a place: when, whose, and which of its places that is in the order they were first asked about.
+    struct Seen {
+        down: Option<Micros>,
+        asked: Vec<(Micros, Id, usize)>,
+        /// When each load set off for another place than the one somebody stands at.
+        off: BTreeMap<Id, Micros>,
+    }
+
+    /// Runs the clock, one holding each load of `crews`, until all are down or `most` ticks have passed. The answer to
+    /// each question comes `after` ticks later: yes at the places `free` says, else no.
+    fn down(zs: &[i64], (after, most): (Micros, Micros), free: impl Fn(usize) -> bool) -> Seen {
+        use sim::activity::carry::HOIST_TICK;
+        let (mut e, mut tree, mut c, town, crews) = on_their_way(zs);
+        for (a, _) in &crews {
+            one_holds(&mut e, &mut tree, *a);
+        }
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        let mut e = e.with_judges(true);
+        let mut slots = sim::slots::Slots::new();
+        let mut places: BTreeMap<Id, Vec<Vec3>> = BTreeMap::new();
+        let mut out: Vec<(Micros, crate::assembly::Ready, bool)> = Vec::new();
+        let mut seen = Seen {
+            down: None,
+            asked: Vec::new(),
+            off: BTreeMap::new(),
+        };
+        for n in 1..=most {
+            let now = NOW + n * HOIST_TICK;
+            for (_, asked, yes) in out.extract_if(.., |x| x.0 <= n) {
+                let who = crews.iter().find(|x| x.0 == asked.activity).unwrap().1;
+                let no = || vec![cuts_off(who, town.ground)];
+                let answer = if yes { Ok(()) } else { Err(no()) };
+                e.probe_answered(&asked, Some(answer), None, now);
+            }
+            e.tick(&tree, &mut c, &mut slots, &town, now);
+            for r in e.assembled().0 {
+                if r.step != crate::assembly::Step::Probe {
+                    continue;
+                }
+                let probes = &e.probes[&r.activity];
+                let rest = probes.iter().find(|p| p.answer.is_none()).unwrap().rest.1;
+                let known = places.entry(r.activity).or_default();
+                let k = known.iter().position(|at| *at == rest).unwrap_or_else(|| {
+                    known.push(rest);
+                    known.len() - 1
+                });
+                seen.asked.push((n, r.activity, k));
+                out.push((n + after, r, free(k)));
+            }
+            for ((a, _), z) in crews.iter().zip(zs) {
+                match e.carries.get(a).and_then(|k| k.hoist) {
+                    Some(h) if [h.to.0.x, h.to.0.z] == [0, z + BESIDE] => {}
+                    Some(_) => {
+                        seen.off.entry(*a).or_insert(n);
+                    }
+                    None => assert!(seen.off.contains_key(a), "it came down on somebody"),
+                }
+            }
+            if e.carries.is_empty() {
+                seen.down = Some(n);
+                break;
+            }
+        }
+        seen
+    }
+
+    /// #9665: a stopped load whose first two places are refused goes to its third: what was refused stands until all its
+    /// places are through, however long that takes.
+    #[test]
+    fn i9665_a_stopped_load_whose_first_two_places_are_refused_comes_down_at_its_third() {
+        let all = [1, 12, 25].map(|after| {
+            let seen = down(&[0], (after, 400), |k| k == 2);
+            println!(
+                "K9665 third place, answers after {after}: down {:?}, asked {:?}",
+                seen.down, seen.asked
+            );
+            seen
+        });
+        for seen in all {
+            let which: Vec<_> = seen.asked.iter().map(|x| x.2).collect();
+            assert_eq!(which, [0, 1, 2], "each is asked about once");
+            assert!(seen.down.is_some(), "it comes down");
+        }
+    }
+
+    /// #9665: of six loads stopped together, each with a place that is free, one begins to look at a tick and one goes
+    /// off at a tick, and none waits longer than for those before it: the last is off five ticks after the first.
+    #[test]
+    fn i9665_six_loads_stopped_together_look_one_at_a_tick_and_none_is_late() {
+        let all = [1, 3, 12].map(|after| {
+            let zs = [0, 5, -5, 10, -10, 15].map(|z| z * 1_000_000);
+            let seen = down(&zs, (after, 400), |_| true);
+            println!(
+                "K9665 six loads, answers after {after}: down {:?}, asked {:?}, off {:?}",
+                seen.down, seen.asked, seen.off
+            );
+            (after, seen)
+        });
+        for (after, seen) in all {
+            assert_eq!((seen.asked.len(), seen.off.len()), (6, 6), "one each");
+            assert!(seen.down.is_some(), "all come down");
+            let mut asked: Vec<_> = seen.asked.iter().map(|x| x.0).collect();
+            let mut off: Vec<_> = seen.off.values().copied().collect();
+            off.sort_unstable();
+            assert!(off[5] - asked[0] <= after + 5, "the last is off");
+            asked.dedup();
+            off.dedup();
+            assert_eq!((asked.len(), off.len()), (6, 6), "one at a tick");
+        }
+    }
 
     #[test]
     fn i9397_a_return_probe_cannot_release_a_later_ordinary_order() {

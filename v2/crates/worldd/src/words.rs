@@ -21,6 +21,9 @@
 //!   aloud to that Soul; its entry names that body (`replica::speech::TO`). A parameter 2 that names no body there now is
 //!   refused [`TO_NOT_A_BODY`] ([`to_a_body`]). A whisper names its listener as its target and a turn into an activity is its members' alone:
 //!   neither takes one.
+//! - **A line with nothing to see in it is not said**: a `say` (into an activity too), a `shout` or a `whisper` whose
+//!   words are empty, or only spaces, line breaks and most hidden characters, is refused [`NO_WORDS`] before they are kept
+//!   ([`something_said`]). A name or a description may be empty.
 //!
 //! Not here: who else hears ordinary talk (the view tier works it out, `views::subscription`: a member of an activity
 //! is heard by that activity's members within [`CIRCLE_REACH_MM`] and nobody else, one in none within a say's reach,
@@ -29,6 +32,7 @@
 //! resource, drawing the words (W4), removal (W7).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use replica::activity::MEMBER;
 use replica::audience::REFERENCE;
@@ -41,7 +45,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::Audience;
 use sim::log::Mem;
-use sim::text::Store;
+use sim::text::{Harm, Store};
 
 type R<T> = Result<T, Refusal>;
 
@@ -57,6 +61,8 @@ pub const SAY_REACH_MM: u64 = (sim::speech::LEAVE / 1_000) as u64;
 pub const TO: u64 = 2;
 /// A `say` or a `shout` whose parameter [`TO`] is not a body's id.
 pub const TO_NOT_A_BODY: &str = "say.to-not-a-body";
+/// A `say`, a `shout` or a `whisper` with no words, or with none that can be seen; a `describe` with no words.
+pub const NO_WORDS: &str = "intent.no-words";
 /// How far a whisper carries, mm.
 pub const WHISPER_REACH_MM: u64 = 1_000;
 /// How far a shout carries, mm: a raised voice's reach (`replica::speech::Radii::loud`), farther than talk's.
@@ -76,26 +82,62 @@ pub fn scope(lineage: Scope) -> Scope {
     Scope(s)
 }
 
-/// What the world's backup saves of its words and of its removal list when a file of them is damaged
-/// ([`sim::text::mended`]); said when the number of damaged places changes.
-pub fn mend() -> directoryd::backup::Mend {
-    let said = std::cell::RefCell::new(BTreeMap::new());
+/// What the world's backup saves of its words and of its removal list when a file of them is damaged, or was when the
+/// world started ([`Store::mended`]: the file is mended with its copy); said when the number of damaged places changes.
+pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
+    let text = Arc::downgrade(text);
+    let said = std::cell::RefCell::new(BTreeMap::<String, (usize, usize)>::new());
     Box::new(move |store, files, last| {
         if !["text", "removals"].contains(&store.name.as_str()) {
             return Ok(None);
         }
-        let mended = sim::text::mended(files, last)?;
-        let places = mended.as_ref().map_or(0, |m| m.places);
-        let before = said.borrow_mut().insert(store.name.clone(), places);
-        if places > 0 && before != Some(places) {
+        let text = text.upgrade();
+        let mended = match &text {
+            Some(text) => text.mended(files, last)?,
+            None => sim::text::mended(files, last)?,
+        };
+        let found = mended.as_ref().map_or((0, 0), |m| (m.places, m.unfilled));
+        let (places, before) = (found.0, said.borrow_mut().insert(store.name.clone(), found));
+        if let Some(text) = text {
+            // The words' store has the removal list among its files. A place that a start has filled is not told here:
+            // what it still costs is in the store's own count, and nobody can mend a word that no copy has.
+            tell(
+                &text,
+                said.borrow().values().map(|s| s.1).max().unwrap_or(0),
+            );
+        }
+        if places > 0 && before.map(|b| b.0) != Some(places) {
             eprintln!(
-                "worldd: backup: {}: {places} damaged place(s) in its file on the disk; its saved copy is mended from \
-                 the one before",
+                "worldd: backup: {}: {places} damaged place(s) in its file on the disk; mended from the copy saved \
+                 before, as far as that goes",
                 store.name
             );
         }
         Ok(mended.map(|m| m.files))
     })
+}
+
+/// Tells what damage costs the world's words now ([`Store::harm`]) when that has changed: a line, and `kept_words` in
+/// `health.json`, which has also in how many places the backup last found the files `damaged` that no start has filled.
+/// A world whose words were never damaged says nothing.
+pub fn tell(text: &Store, damaged: usize) {
+    static TOLD: Mutex<(Harm, usize)> = Mutex::new((Harm { lost: 0, held: 0 }, 0));
+    let now = (text.harm(), damaged);
+    let before = std::mem::replace(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()), now);
+    if now == before {
+        return;
+    }
+    let Harm { lost, held } = now.0;
+    crate::measures::KEPT_WORDS.set_json(format!(
+        "{{\"lost\":{lost},\"held_back\":{held},\"damaged\":{damaged}}}"
+    ));
+    if now.0 == before.0 {
+        return;
+    }
+    eprintln!(
+        "worldd: kept words: {lost} lost to damage in their file, {held} held back until the damaged removal list is \
+         mended; the world goes on"
+    );
 }
 
 /// A store in memory, for a world given none (its words do not outlive the process).
@@ -231,6 +273,29 @@ pub fn to_a_body(tree: &Tree, form: Form, intent: &Intent) -> Result<(), &'stati
     }
 }
 
+/// Refuses a line said in any [`Form`] (aloud, shouted, whispered, into an activity) whose words hold nothing that can be
+/// seen: by [`NO_WORDS`], as one that carries no words is. What can be seen is what a Soul's status line keeps
+/// (`directoryd::accounts::now::clean`). Asked before the words are kept; a line that passes is kept as it was sent, its
+/// spaces included. Words that are not one line's (a `describe`'s, a form's own) are not asked.
+pub fn something_said(form: Form, intent: &Intent) -> R<()> {
+    if matches!(form, Form::Describe | Form::Other) {
+        return Ok(());
+    }
+    let Some(Value::Map(line)) = intent.parameters.get(&1) else {
+        return Ok(());
+    };
+    let Some(Value::Bytes(words)) = line.get(&WORDS) else {
+        return Ok(());
+    };
+    if directoryd::accounts::now::clean(&String::from_utf8_lossy(words)) != Ok(None) {
+        return Ok(());
+    }
+    Err(Refusal {
+        name: NO_WORDS,
+        detail: "a line needs at least one character that can be seen".into(),
+    })
+}
+
 /// The body a logged `say`'s or `shout`'s parameter [`TO`] names (`{4: {2: id}}`), which [`to_a_body`] let in.
 fn addressee(value: &Value) -> Option<Id> {
     let Value::Map(m) = value else { return None };
@@ -279,7 +344,7 @@ pub fn entry(
             };
             Ok(sim::speech::entry(envelope, body, &s))
         }
-        _ => Err("intent.no-words"),
+        _ => Err(NO_WORDS),
     };
     // Said aloud to a named Soul (#8719): its entry names that Soul's body.
     let aloud = |reach_mm| {
@@ -313,7 +378,7 @@ pub fn entry(
                 .filter_map(|(field, n)| parameter(value, n).map(|r| set(field, r)))
                 .collect();
             if changes.is_empty() {
-                Err("intent.no-words")
+                Err(NO_WORDS)
             } else {
                 Ok(Effect {
                     envelope: Envelope {
@@ -360,6 +425,72 @@ pub fn envelope(sequence: u64, at: Micros, intent: Id, actor: Actor, node: Id) -
         actor,
         audience: Audience::Everyone,
         node,
+    }
+}
+
+#[cfg(test)]
+mod damage_tests {
+    use super::*;
+    use sim::text::Files;
+
+    /// #9986: a word that no copy has is told as lost, and not as damage that stands: nobody can mend it. Damage under
+    /// the running world is told until a start has filled it.
+    #[test]
+    fn a_word_lost_for_good_is_no_standing_damage() {
+        /// A record's frame, its kind, reference, audience and author.
+        const BEFORE_WORDS: usize = 8 + 74;
+        let dir = std::env::temp_dir().join(format!("souls-9986-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || {
+            let minter = Minter::new(scope(Scope([9; 16])));
+            Arc::new(Store::open_dir(&dir, minter).expect("opens"))
+        };
+        let text = open();
+        for words in ["one", "two", "three"] {
+            let author = Id::new(Scope([7; 16]), 1).expect("an id");
+            let said = text.write(words.as_bytes(), Audience::Everyone, author);
+            said.expect("written");
+        }
+        drop(text);
+        let damage = |at: usize| {
+            let mut b = std::fs::read(dir.join("text")).expect("the words");
+            b[at] ^= 1;
+            std::fs::write(dir.join("text"), b).expect("written");
+        };
+        let save = |save: &directoryd::backup::Mend, last: Option<Files>| {
+            let entry = directoryd::backup::Entry {
+                name: "text".into(),
+                owner: String::new(),
+                path: "log.text/".into(),
+                kind: String::new(),
+                copy: directoryd::backup::Copy::TextStore,
+                ship_s: 1,
+            };
+            let now = ["text", "removed"]
+                .map(|name| (name.to_owned(), std::fs::read(dir.join(name)).expect(name)));
+            save(&entry, &now.into(), &|| Ok(last.clone())).expect("saved");
+            let mut told = String::new();
+            crate::measures::KEPT_WORDS.json("kept_words", &mut told);
+            told
+        };
+        let says = |told: &str, lost: usize, damaged: usize| {
+            let want = format!("{{\"lost\":{lost},\"held_back\":0,\"damaged\":{damaged}}}");
+            assert!(told.contains(&want), "{told}, not {want}");
+        };
+        damage(BEFORE_WORDS);
+        let text = open();
+        let mended = mend(&text);
+        let without = ["text", "removed"].map(|name| (name.to_owned(), Vec::<u8>::new()));
+        for last in [None, Some(without.into())] {
+            says(&save(&mended, last), 1, 0);
+        }
+        damage(2 * BEFORE_WORDS + "one".len());
+        says(&save(&mended, None), 1, 1);
+        drop((mended, text));
+        let text = open();
+        says(&save(&mend(&text), None), 2, 0);
+        drop(text);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -1271,36 +1271,7 @@ fn i9055_an_orders_record_is_its_own_bodys_where_its_target_may_not_be_named() {
     }
     let before = w.orders.spot(q);
     assert!(before.is_some(), "the queue has its spot");
-    // The restart: the log as parts, the orders and their claims gone.
-    let hd = header(w.floor);
-    let parts: Vec<Part> = w
-        .orders
-        .log
-        .iter()
-        .map(|e| {
-            let v = Value::Map(
-                [
-                    (1, Value::Bytes(hd.hash().to_bytes())),
-                    (2, Value::Array(vec![e.to_value()])),
-                ]
-                .into(),
-            );
-            Part::read(&encode(&v).expect("bytes")).expect("a part")
-        })
-        .collect();
-    w.orders = Orders::new();
-    for b in [h, f, q] {
-        let held: Vec<u64> =
-            w.c.claims(b)
-                .expect("a body")
-                .running()
-                .keys()
-                .copied()
-                .collect();
-        for d in held {
-            w.c.release(b, d).expect("released");
-        }
-    }
+    let parts = stopped(&mut w, &[h, f, q]);
     let back = {
         let shut = Shut(
             W {
@@ -1319,8 +1290,33 @@ fn i9055_an_orders_record_is_its_own_bodys_where_its_target_may_not_be_named() {
     assert_eq!(w.orders.spot(q), before, "at its spot");
 }
 
-/// The ordinary fixture, with a thing carried into a closed container (#9076): not named, and kept from the Souls of
-/// the bodies listed.
+/// What a restart reads: the log as parts, the orders and the claims of `bodies` gone.
+fn stopped(w: &mut World, bodies: &[Id]) -> Vec<Part> {
+    let hd = header(w.floor);
+    let part = |e: &Effect| {
+        let v = Value::Map(
+            [
+                (1, Value::Bytes(hd.hash().to_bytes())),
+                (2, Value::Array(vec![e.to_value()])),
+            ]
+            .into(),
+        );
+        Part::read(&encode(&v).expect("bytes")).expect("a part")
+    };
+    let parts = w.orders.log.iter().map(part).collect();
+    w.orders = Orders::new();
+    for b in bodies {
+        let held = w.c.claims(*b).expect("a body").running();
+        let held: Vec<u64> = held.keys().copied().collect();
+        for d in held {
+            w.c.release(*b, d).expect("released");
+        }
+    }
+    parts
+}
+
+/// The ordinary fixture, with a thing carried into a closed container (#9076): not named, sat on by nobody, and kept from
+/// the Souls of the bodies listed.
 struct Kept<'a>(W<'a>, Option<&'a (Id, BTreeSet<Id>)>);
 
 impl Ground for Kept<'_> {
@@ -1349,113 +1345,77 @@ impl Where for Kept<'_> {
         self.1
             .is_some_and(|(t, from)| *t == thing && from.contains(&body))
     }
+    fn rests_on(&self, thing: Id) -> bool {
+        self.thing_named(thing)
+    }
 }
 
 /// #9076: a queue accepted for a chair in the open, its record for everyone, and the chair then carried into a closed
-/// container while the queue waits. The one whose Soul is kept from it ends `TARGET_GONE` at the next tick, as for a
-/// chair taken away, and nothing its order writes after that end; the one whose Soul sees into it (an owner) stays in
-/// line, at its head, and takes the chair once it is freed. Before the chair is shut neither ends, and every entry is
-/// for everyone; from then on each is its body's own.
+/// container while the queue waits. For the one whose Soul is kept from it that is as a chair taken away
+/// (`TARGET_GONE`). The one whose Soul sees into it (an owner) no longer takes the chair, as it did: the rule of #8878,
+/// that nobody sits in there, is newer, and a queue for a place follows the same rule as sitting there directly
+/// (`OUT_OF_SIGHT`). Both end at the next tick, each told to its own body and nothing else to anybody; so too when the
+/// world was stopped as they waited and started again with the chair in there.
 #[test]
-fn i9076_a_queued_thing_carried_into_a_closed_container_is_gone_for_a_soul_kept_from_it() {
+fn i9076_a_queued_thing_carried_into_a_closed_container_ends_each_wait_for_its_place() {
     use replica::world_model::Audience;
-    let mut w = world();
-    let chair = w.chair;
-    let sitter = w.body(0, 300);
-    w.sit(sitter).expect("sits");
-    let (kept, sees) = (w.body(-6_000, -6_000), w.body(6_000, -6_000));
-    let mut ids = BTreeMap::new();
-    for b in [kept, sees] {
-        let i = w.intent(
-            b,
-            "souls:queue",
-            Some(chair),
-            vec![(1, Value::Text(name("souls:sit")))],
-            600_000_000,
-        );
-        ids.insert(b, w.accept(&i).expect("queues"));
-    }
-    for _ in 0..40 {
-        assert!(w.tick().is_empty(), "the chair is held");
-    }
-    assert!(w.ends().is_empty(), "both wait: {:?}", w.ends());
-    assert_eq!(w.orders.line(chair), vec![kept, sees]);
-    w.shut = Some((chair, BTreeSet::from([kept])));
-    let at = w.orders.log.len();
-    for _ in 0..40 {
-        assert!(w.tick().is_empty(), "the chair is held");
-    }
-    let ends = w.ends();
-    assert_eq!(
-        ends.get(&ids[&kept]).map(String::as_str),
-        Some(TARGET_GONE),
-        "gone for the Soul kept from it"
-    );
-    assert!(w.orders.open(kept).is_none());
-    assert!(
-        w.c.claims(kept).unwrap().running().is_empty(),
-        "its legs let go"
-    );
-    assert!(
-        !ends.contains_key(&ids[&sees]),
-        "the one that sees in waits on"
-    );
-    assert_eq!(w.orders.line(chair), vec![sees], "at the head now");
-    let after: Vec<String> = w.orders.log[at..]
-        .iter()
-        .filter(|e| e.envelope.cause == Cause::Intent(ids[&kept]))
-        .map(excerpt)
-        .collect();
-    assert_eq!(after.len(), 1, "its end alone: {after:?}");
-    // The chair freed, the one that sees in takes it and is done.
-    w.rise(sitter);
-    while w.slots.holder(chair).is_some() {
-        assert!(w.tick().is_empty(), "nothing taken while held");
-    }
-    w.script(sitter, Vec3::new(2_000_000, 0, 0), 20);
-    w.orders.freed(
-        &W {
-            floor: w.floor,
-            slots: &w.slots,
-            gone: false,
-        },
-        chair,
-    );
-    let mut took = Vec::new();
-    for _ in 0..400 {
-        took = w.tick();
-        if !took.is_empty() {
-            break;
+    for restarted in [false, true] {
+        let mut w = world();
+        let chair = w.chair;
+        let sitter = w.body(0, 300);
+        w.sit(sitter).expect("sits");
+        let (kept, sees) = (w.body(-6_000, -6_000), w.body(6_000, -6_000));
+        let mut ids = BTreeMap::new();
+        for b in [kept, sees] {
+            let i = w.intent(
+                b,
+                "souls:queue",
+                Some(chair),
+                vec![(1, Value::Text(name("souls:sit")))],
+                600_000_000,
+            );
+            ids.insert(b, w.accept(&i).expect("queues"));
         }
-    }
-    assert_eq!(took.len(), 1, "one take");
-    assert_eq!(took[0].body, sees);
-    w.sit(sees).expect("sits");
-    for _ in 0..60 {
-        w.tick();
-    }
-    assert_eq!(
-        w.ends().get(&ids[&sees]).map(String::as_str),
-        Some(DONE),
-        "taken"
-    );
-    // Before the shut every entry was for everyone; from it on, each is its body's own, its take and its end among
-    // them: nothing public ties the chair to the container.
-    let (before, after) = w.orders.log.split_at(at);
-    assert!(
-        before
+        for _ in 0..40 {
+            assert!(w.tick().is_empty(), "the chair is held");
+        }
+        assert!(w.ends().is_empty(), "both wait: {:?}", w.ends());
+        assert_eq!(w.orders.line(chair), vec![kept, sees]);
+        let public = |e: &Effect| e.envelope.audience == Audience::Everyone;
+        assert!(w.orders.log.iter().all(public), "in the open");
+        if restarted {
+            let parts = stopped(&mut w, &[kept, sees]);
+            let there = W {
+                floor: w.floor,
+                slots: &w.slots,
+                gone: false,
+            };
+            let back = w.orders.resume(&mut w.c, &there, &parts, w.now);
+            assert_eq!(back.expect("resumes").len(), 2, "both wait again");
+            assert_eq!(w.orders.line(chair), vec![kept, sees]);
+        }
+        w.shut = Some((chair, BTreeSet::from([kept])));
+        let at = w.orders.log.len();
+        for _ in 0..40 {
+            assert!(w.tick().is_empty(), "nobody takes it");
+        }
+        let ends = w.ends();
+        for (b, reason) in [(kept, TARGET_GONE), (sees, "souls:place-out-of-sight")] {
+            assert_eq!(ends.get(&ids[&b]).map(String::as_str), Some(reason));
+            assert!(w.orders.open(b).is_none());
+            assert!(
+                w.c.claims(b).unwrap().running().is_empty(),
+                "its legs let go"
+            );
+        }
+        assert!(w.orders.line(chair).is_empty());
+        let told: BTreeMap<Id, Audience> = w.orders.log[at..]
             .iter()
-            .all(|e| e.envelope.audience == Audience::Everyone)
-    );
-    let mine = |e: &Effect| e.envelope.node == kept || e.envelope.node == sees;
-    assert!(after.iter().any(|e| event(e).name.as_str() == TAKE));
-    for e in after.iter().filter(|e| mine(e)) {
-        assert_eq!(
-            e.envelope.audience,
-            Audience::Of(e.envelope.node),
-            "{}",
-            excerpt(e)
-        );
+            .map(|e| (e.envelope.node, e.envelope.audience))
+            .collect();
+        let own = [kept, sees].map(|b| (b, Audience::Of(b)));
+        assert_eq!(told, BTreeMap::from(own), "each its own end");
+        assert_eq!(w.orders.log[at..].len(), 2, "and nothing else");
     }
 }
 
@@ -1494,6 +1454,54 @@ fn i9076_a_follows_record_is_the_followers_own_where_its_leader_is_hidden() {
         BTreeMap::from([(a, Audience::Everyone), (b, Audience::Of(b))]),
         "each follow's record and who it is for"
     );
+}
+
+/// #3915: a follow ends by the rule it is accepted by, told to its own body alone: along a trail, beside its leader and at
+/// an offset from it. One whose Soul sees its leader goes on, in each of the three.
+#[test]
+fn i3915_a_follow_ends_by_the_rule_it_is_accepted_by() {
+    use replica::world_model::Audience;
+    let mut w = world();
+    let leader = w.body(3_000, -6_000);
+    let beside = || vec![(3, Value::Uint(500_000))];
+    let offset = |x| vec![(4, Value::Array(vec![Value::Uint(x), Value::Uint(0)]))];
+    let kept = [
+        (w.body(-3_000, -6_000), Vec::new()),
+        (w.body(-3_000, -3_000), beside()),
+        (w.body(5_000, -3_000), offset(1_000_000)),
+    ];
+    let sees = [
+        (w.body(3_000, -3_000), Vec::new()),
+        (w.body(0, -3_000), beside()),
+        (w.body(9_000, -6_000), offset(3_000_000)),
+    ];
+    let mut ids = BTreeMap::new();
+    for (b, place) in kept.iter().chain(&sees) {
+        let i = w.intent(*b, "souls:follow", Some(leader), place.clone(), 600_000_000);
+        ids.insert(*b, w.accept(&i).expect("follows"));
+    }
+    for _ in 0..10 {
+        w.tick();
+    }
+    assert!(w.ends().is_empty(), "all follow: {:?}", w.ends());
+    let kept = kept.map(|(b, _)| b);
+    w.shut = Some((leader, BTreeSet::from(kept)));
+    let at = w.orders.log.len();
+    for _ in 0..10 {
+        w.tick();
+    }
+    let end: BTreeMap<_, _> = (kept.iter())
+        .map(|b| (ids[b], TARGET_GONE.to_owned()))
+        .collect();
+    assert_eq!(w.ends(), end);
+    assert!(kept.iter().all(|b| w.orders.open(*b).is_none()));
+    assert!(sees.iter().all(|(b, _)| w.orders.open(*b).is_some()));
+    let told: Vec<(Id, Audience)> = w.orders.log[at..]
+        .iter()
+        .filter(|e| kept.contains(&e.envelope.node))
+        .map(|e| (e.envelope.node, e.envelope.audience))
+        .collect();
+    assert_eq!(told, kept.map(|b| (b, Audience::Of(b))), "each its own end");
 }
 
 /// The ordinary fixture with the chair's way always taken (`place-way-taken`), so a head at its spot waits.

@@ -22,7 +22,9 @@ export const SOFT_KINDS = /(^|[:_-])(tree|woodland|forest|oak|pine|birch|willow|
 
 const plain = (k: string) => k.split('@')[0];
 const leaf = (k: string) => plain(k).split(':').pop() ?? '';
-const isBody = (n: MapNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
+/** Whether a node is a body by its kind, which no later record changes. */
+export const bodyKind = (n: Pick<MapNode, 'kind'>) => /:(humanoid|body)$/.test(plain(n.kind));
+const isBody = (n: MapNode) => !!n.soul || bodyKind(n);
 
 /** A node's world pose (metres, unit quaternion), or null when a frame is missing or a body holds it. */
 export function worldPose(nodes: ReadonlyMap<string, MapNode>, id: string): { p: [number, number, number]; q: Q4 } | null {

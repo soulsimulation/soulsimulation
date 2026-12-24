@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod backup;
+pub mod backup_standing;
 pub mod directory;
 pub mod durable;
 pub mod host;

@@ -118,10 +118,12 @@ pub(super) async fn room_of(
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     for file in [
         "storage/chest.json",
+        "storage/lockers.json",
         "containers/swap_shelf.json",
         "storage/barrel.json",
         "containers/hollow_stump.json",
         "containers/wall_niche.json",
+        "furniture/display_case.json",
     ] {
         let to = shipped.join(Path::new(file).file_name().unwrap());
         std::fs::copy(root.join(file), to).unwrap();
@@ -249,19 +251,25 @@ impl Room {
 
     /// The world's creator lets `thing` borrow the entry of kind `of`.
     async fn borrows(&mut self, thing: &str, of: &str) {
+        let of = Value::Text(Name::new(of).unwrap());
+        self.set(thing, import_eden::F_ENTRY, of).await;
+    }
+
+    /// The world's creator sets `field` of `thing`.
+    pub(super) async fn set(&mut self, thing: &str, field: u64, to: Value) {
         let node = Ref::Node(self.made[thing]);
         let (ws, god, sequence, version) = &mut self.god;
         loop {
             *sequence += 1;
             let op = Op::Set {
                 node,
-                field: import_eden::F_ENTRY,
-                to: Value::Text(Name::new(of).unwrap()),
+                field,
+                to: to.clone(),
             };
             let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
             *version = (*version).max(got.version);
             if got.reason != "edit.stale" {
-                assert_eq!(got.kind, 1, "{thing} borrows {of}: {got:?}");
+                assert_eq!(got.kind, 1, "{thing}: field {field} is {to:?}: {got:?}");
                 return;
             }
         }
@@ -270,6 +278,27 @@ impl Room {
     pub(super) fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
         let got = self.act(who, verb, on, named);
         assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");
+    }
+
+    /// Soul `who` sets `thing` down on the top of `on`, where the world puts it.
+    pub(super) fn set_on(&mut self, who: usize, thing: &str, on: &str) {
+        let word = Value::Text(Name::new("place:on").unwrap());
+        let to = BTreeMap::from([(1, word), (2, self.made[on].to_value())]);
+        let got = self.hands[who].act("hands:set-down", self.made[thing], to);
+        assert_eq!(got.kind, 1, "{thing} set on {on}: {got:?}");
+    }
+
+    /// Where `thing` stands in what holds it, µm.
+    pub(super) fn at(&self, thing: &str) -> Vec3 {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let node = tree.node(tree.handle(self.made[thing]).unwrap()).unwrap();
+        node.place().expect("in the world").position
+    }
+
+    /// How a refusal names `thing`.
+    pub(super) fn said(&self, thing: &str) -> String {
+        replica::world_model::show(self.made[thing])
     }
 
     fn on(&self, who: usize, on: &str) -> Id {
@@ -299,6 +328,15 @@ impl Room {
                 )
             })
             .collect()
+    }
+
+    /// Where Soul `who` stands: what its body is in, and its place there.
+    pub(super) fn stands(&self, who: usize) -> (Option<Id>, Vec3) {
+        let me = body_of(&self.w, self.w.souls[who]);
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        let n = tree.node(tree.handle(me).expect("there")).unwrap();
+        (n.parent(), n.place().expect("a place").position)
     }
 
     /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
@@ -619,4 +657,54 @@ async fn what_is_only_pushed_goes_into_no_hand() {
     }
     r.done(0, "eden:push", "me", &[("thing", "barrel")]);
     r.holds(0, "barrel");
+}
+
+/// #10069: the lockers as they ship. What a Soul puts in at the open door is there behind the locked one, whose keeper
+/// alone unlocks it; at the open door again another Soul looks in and takes it out. The last place, at the far end, is
+/// put into and taken from as the first is.
+#[tokio::test(flavor = "multi_thread")]
+async fn lockers_hold_what_is_put_in_and_open_for_their_keeper() {
+    const FULL: [&str; 11] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"];
+    let mug = "eden:coffee_mug";
+    let mut things = vec![
+        ("lockers", "eden:lockers", At::Ground(-30, 27)),
+        ("mine", mug, At::Ground(-30, 31)),
+    ];
+    things.extend(FULL.map(|t| (t, mug, At::In("lockers", 0))));
+    let mut r = room("lockers", &things).await;
+    let inside = Some(r.made["lockers"]);
+    r.done(0, "eden:take", "mine", &[]);
+    let shut = "Its door is shut: open it first.";
+    r.refused("eden:put_in", "lockers", &[], "field_differs", shut);
+    r.done(0, "eden:open", "lockers", &[]);
+    r.done(0, "eden:put_in", "lockers", &[]);
+    assert_eq!(r.places()["mine"].0, inside, "put in");
+    r.done(0, "eden:close", "lockers", &[]);
+    r.done(0, "eden:lock", "lockers", &[]);
+    // Shut and locked: the other Soul neither unlocks it, opens it, looks in nor takes a thing out.
+    for (verb, why) in [
+        ("eden:unlock", "not_linked"),
+        ("eden:unlock_unkept", "already_linked"),
+        ("eden:open", "field_differs"),
+        ("eden:look_in", "field_differs"),
+        ("eden:take_out", "not-permitted"),
+    ] {
+        let got = r.act(1, verb, "lockers", &[]);
+        assert_eq!((got.kind, got.reason.as_str()), (2, why), "{verb}: {got:?}");
+    }
+    assert_eq!(r.places()["mine"].0, inside, "still there");
+    r.done(0, "eden:unlock", "lockers", &[]);
+    r.done(0, "eden:open", "lockers", &[]);
+    // At the open door the other Soul takes out what it sees once it has looked in, the last and the first.
+    let got = r.act(1, "eden:take_out", "lockers", &[]);
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "not-permitted"),
+        "{got:?}"
+    );
+    r.done(1, "eden:look_in", "lockers", &[]);
+    for thing in ["mine", "a"] {
+        r.done(1, "eden:take_out", "lockers", &[("thing", thing)]);
+        r.holds(1, thing);
+    }
 }

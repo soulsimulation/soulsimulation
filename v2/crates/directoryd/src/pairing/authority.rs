@@ -504,8 +504,8 @@ impl Pairing {
 
     /// This world's owner from the store, if it answers within [`OWNER_WITHIN`]; a late answer still becomes the
     /// owner last read. `None`: the store did not answer in time, is out of reach, or is being read for this world
-    /// already. Any other answer of the store (the world is missing, or its record differs from the registry's or is
-    /// invalid) is a refusal the owner last read never covers, and that owner is forgotten.
+    /// already. Any other answer of the store (it failed, the world is missing, or its record differs from the
+    /// registry's or is invalid) is a refusal the owner last read never covers, and that owner is forgotten.
     fn read_owner(
         &self,
         read: &super::OwnerReader,
@@ -534,6 +534,8 @@ impl Pairing {
                         match e.as_str() {
                             "world-missing" => "world-authority-missing",
                             "handoff-authority-mismatch" => "world-authority-mismatch",
+                            // #9919: the store's own failure keeps its name, so who asked is told to ask again.
+                            "store-error" => "store-error",
                             _ => "world-authority-invalid",
                         }
                     }
@@ -1060,8 +1062,9 @@ impl Pairing {
         )
         .map_err(|_| "store")?;
         for grant in old {
-            tx.execute("UPDATE paired_souls_v1 SET device=NULL,token_hash=NULL WHERE grant_text=?1 AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 WHERE grant_text=?1)",params![grant]).map_err(|_| "store")?;
-            Pairing::forget_handed(&tx, &grant).map_err(|_| "store")?;
+            // The grant's own row names the token collected last, in whichever world: it goes when that token ended here.
+            tx.execute("UPDATE paired_souls_v1 SET device=NULL,token_hash=NULL WHERE grant_text=?1 AND NOT EXISTS(SELECT 1 FROM paired_world_tokens_v1 t WHERE t.grant_text=?1 AND t.token_hash=paired_souls_v1.token_hash)",params![grant]).map_err(|_| "store")?;
+            Pairing::forget_ended(&tx, &grant).map_err(|_| "store")?;
         }
         let grant = format!(
             "creator-{}",

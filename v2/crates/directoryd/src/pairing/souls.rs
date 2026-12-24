@@ -530,7 +530,7 @@ impl Pairing {
     }
 
     /// The former id a request names, by the secret its daemon polls with: the poll says it back (R18).
-    pub fn former_by_secret(&self, secret: &str) -> Option<String> {
+    pub fn former_by_secret(&self, secret: &str) -> Result<Option<String>, &'static str> {
         let hash = to_hex(&sha256(secret.as_bytes()));
         self.db
             .lock()
@@ -542,8 +542,7 @@ impl Pairing {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten()
+            .map_err(|_| "store")
     }
 
     /// At an approval: the Soul `grant` is now paired for the world its request named, if it named one.

@@ -14,7 +14,7 @@ rm -rf "$scratch"
 mkdir -p "$scratch/bins" "$scratch/pkg"
 read -ra tools <<< "$(sed -n 's/^TOOLS=(\(.*\))$/\1/p' "$here/release.sh")"
 [ ${#tools[@]} -gt 0 ] || { echo "bundle-check: no TOOLS list in release.sh" >&2; exit 1; }
-for b in worldd gatewayd directoryd "${tools[@]}"; do printf '#!/bin/sh\nexit 0\n' > "$scratch/bins/$b"; done
+for b in worldd gatewayd directoryd supervisor "${tools[@]}"; do printf '#!/bin/sh\nexit 0\n' > "$scratch/bins/$b"; done
 : > "$scratch/pkg/replica.js"
 : > "$scratch/pkg/replica_bg.wasm"
 sha=$(git -C "$here" rev-parse HEAD)
@@ -26,3 +26,5 @@ node -e '
   if (missing.length || !m.served.length) { console.error(`bundle-check: the manifest lacks ${missing.join(", ") || "served files"}`); process.exit(1); }
   console.log(`bundle-check: manifest.json names ${m.artifacts.length} artifacts and ${m.served.length} served files`);
 ' "$scratch/bundle/manifest.json" $(sed -n 's/^ARTIFACTS=(\(.*\))$/\1/p' "$here/release.sh")
+# #9982: the launcher and its unit files, which a release carries and can go on without: here they must be there
+[ -f "$scratch/bundle/launcher/files.json" ] || { echo "bundle-check: the bundle carries no launcher" >&2; exit 1; }

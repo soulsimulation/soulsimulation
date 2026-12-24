@@ -25,7 +25,12 @@ fn i9184_a_timber_shade_is_joined_from_beside_it() {
 /// How far from the opener or the site a join of this build is taken, µm: twice the 4 m its roles state.
 const MOST: i64 = 8_000_000;
 
-fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
+pub(super) fn staged(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    souls: u64,
+) -> (Seeded, Served, Id, PathBuf) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -50,7 +55,7 @@ fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        3,
+        souls,
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -78,7 +83,7 @@ fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
 }
 
 fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
-    let (w, _server, site, socket) = staged(tag, file, hash);
+    let (w, _server, site, socket) = staged(tag, file, hash, 4);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
@@ -136,6 +141,9 @@ fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
     let before = logged(&w).len();
     let got = hands[2].act("activity:join", build, BTreeMap::new());
     assert_eq!(got.kind, 1, "a join from the named place: {got:?}");
+    // #6499: a frame is not begun by three, so one more joins.
+    let got = hands[3].act("activity:join", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
     let me = body_of(&w, hands[2].soul).to_value();
     let from = world_tick(&w);
     let given = || {
@@ -160,6 +168,7 @@ fn i9373_two_leaves_queued_on_one_private_join_only_release_it_once() {
         "private-queue",
         "construction/deck_single",
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        3,
     );
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let pin = pinned_activity(&w, "mars:carry_activity");

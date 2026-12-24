@@ -26,11 +26,11 @@
 //!    checksum is written again (an upload's file is deleted). A power cut between leaves a record that does not
 //!    check: on opening, a record whose reference is erased is accepted whatever its checksum, and the overwrite is
 //!    finished. The log of effects holds only references, so no byte of it changes (T8 rule 9).
-//! 7. **Opening reads both files forward.** A record that does not check and runs to the end of the file, or past it,
-//!    is a torn tail only when no whole record follows: cut back and synced (bytes after the last sync, never a
-//!    returned reference). Any other is damage, its length itself damaged too: `text-corrupt`, refused and never
-//!    trimmed. Words that would put the head of another record into their own are not taken (`text-holds-a-record`), so
-//!    one that follows is the store's own.
+//! 7. **Opening reads both files forward, and damage costs a record, never the world.** An end that a write left half
+//!    done is a torn tail: cut back and synced (bytes after the last sync, never a returned reference). Any other
+//!    record that does not check is damage: it is mended or its place is filled, every other record keeps its own, and
+//!    no file gets shorter (`damage`). Words that would put the head of another record into their own are not taken
+//!    (`text-holds-a-record`), so one that follows is the store's own.
 //!
 //! 8. **A person's words are found by their author** ([`Store::written_by`], W7 #2826): each record keeps its author,
 //!    so the references one person's Souls wrote are listed from the store alone, with how each is removed now.
@@ -39,9 +39,10 @@
 //! whose words and purging the stream's text files (W7, `worldd::removal`), the view tier (R3), copies off the machine
 //! (O20).
 
+mod damage;
 mod saved;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::FileExt;
@@ -56,6 +57,7 @@ use replica::world_model::Audience;
 
 use crate::log::{FileStore, Mem, Storage, crc32c};
 
+pub use damage::Harm;
 pub use saved::{Files, LOST, Mended, mended};
 
 type R<T> = Result<T, Refusal>;
@@ -82,6 +84,8 @@ const FRAME: usize = 8;
 const ID_LEN: usize = 24;
 /// kind, reference, audience (a tag and an id), author.
 const META: usize = 1 + ID_LEN + 1 + ID_LEN + ID_LEN;
+/// The shortest record of the words.
+const LEAST: usize = FRAME + META;
 /// kind, reference, by, when, grade.
 const REMOVAL: usize = 1 + 2 * ID_LEN + 8 + 1;
 
@@ -113,6 +117,10 @@ pub struct Written {
     pub reference: Id,
     pub upload: bool,
     pub removed: Option<Grade>,
+    /// Hidden only until a damaged removal list is mended, and by nobody (`damage`).
+    pub held: bool,
+    /// The place of words lost to damage, which may have been these authors'.
+    pub lost: bool,
 }
 
 /// One entry of the redaction list: a reference, who removed it (a principal id), when (µs of real time, a recorded
@@ -123,6 +131,17 @@ pub struct Removal {
     pub by: Id,
     pub when_us: u64,
     pub grade: Grade,
+}
+
+impl Removal {
+    fn framed(&self, out: &mut Vec<u8>) {
+        let mut body = vec![KIND_REMOVAL];
+        put_id(&mut body, self.reference);
+        put_id(&mut body, self.by);
+        body.extend_from_slice(&self.when_us.to_le_bytes());
+        body.push(self.grade as u8);
+        frame(out, &body);
+    }
 }
 
 // --- Bytes ----------------------------------------------------------------------------------------------------------
@@ -193,12 +212,6 @@ fn read_removal(b: &[u8]) -> Option<Removal> {
     })
 }
 
-/// One record read back: where it starts, and its body.
-struct Raw<'a> {
-    at: usize,
-    body: &'a [u8],
-}
-
 /// The store's two files, by name.
 const TEXT: &str = "text";
 const REMOVED: &str = "removed";
@@ -223,57 +236,6 @@ fn whole(b: &[u8], name: &str, at: usize) -> bool {
     };
     let crc = u32::from_le_bytes([record[4], record[5], record[6], record[7]]);
     crc32c(crc32c(0, &record[..4]), &record[FRAME..]) == crc
-}
-
-/// The record at byte `at` runs to the end of the file or past it, and does not check: a torn tail (`Some(at)`), or
-/// damage when a whole record follows it anywhere (its length may be what is damaged), refused and never cut away.
-fn torn(b: &[u8], name: &str, at: usize) -> R<Option<usize>> {
-    match (at + 1..b.len()).find(|&next| whole(b, name, next)) {
-        None => Ok(Some(at)),
-        Some(next) => refuse(
-            "text-corrupt",
-            format!(
-                "{name}: the record at byte {at} is damaged, and a whole one follows at byte {next}"
-            ),
-        ),
-    }
-}
-
-/// Reads records forward (rule 7). A record that does not check is kept when `accept` takes its body (an erasure cut
-/// short) and no whole record starts within it (then its length is what is damaged); otherwise, running to the end of
-/// the file with no whole record after it, it is a torn tail (`Some(at)`: cut back to `at`), and with bytes after it,
-/// `text-corrupt`.
-fn scan<'a>(
-    b: &'a [u8],
-    name: &str,
-    accept: impl Fn(&[u8]) -> bool,
-) -> R<(Vec<Raw<'a>>, Option<usize>)> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < b.len() {
-        let Some(head) = b.get(at..at + FRAME) else {
-            return Ok((out, Some(at)));
-        };
-        let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let crc = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
-        let Some(body) = b.get(at + FRAME..at + FRAME + len) else {
-            return Ok((out, torn(b, name, at)?));
-        };
-        let end = at + FRAME + len;
-        let cut_short = || accept(body) && !(at + 1..end).any(|next| whole(b, name, next));
-        if crc32c(crc32c(0, &head[..4]), body) != crc && !cut_short() {
-            if end == b.len() {
-                return Ok((out, torn(b, name, at)?));
-            }
-            return refuse(
-                "text-corrupt",
-                format!("{name}: the record at byte {at} does not check"),
-            );
-        }
-        out.push(Raw { at, body });
-        at = end;
-    }
-    Ok((out, None))
 }
 
 // --- Where the bytes live -----------------------------------------------------------------------------------------
@@ -311,10 +273,11 @@ impl Storage for Disk {
     }
 }
 
-/// A second way into the `text` file, beside the writer's: reads at a place, and erasure's overwrite.
+/// A second way into the store's two files, beside their writers': reads at a place, and overwrites (an erasure's, and
+/// what mends damage).
 enum Place {
-    Dir(PathBuf, File),
-    Mem(Mem),
+    Dir(PathBuf, [File; 2]),
+    Mem([Mem; 2]),
 }
 
 fn io(e: std::io::Error) -> Refusal {
@@ -325,15 +288,16 @@ fn io(e: std::io::Error) -> Refusal {
 }
 
 impl Place {
-    fn read_at(&self, at: u64, len: usize) -> R<Vec<u8>> {
+    fn read_at(&self, name: &str, at: u64, len: usize) -> R<Vec<u8>> {
         match self {
             Place::Dir(_, f) => {
                 let mut out = vec![0; len];
+                let f = &f[usize::from(name == REMOVED)];
                 f.read_exact_at(&mut out, at).map_err(io)?;
                 Ok(out)
             }
             Place::Mem(m) => {
-                let d = lock(&m.0);
+                let d = lock(&m[usize::from(name == REMOVED)].0);
                 let from = at as usize;
                 match d.bytes.get(from..from + len) {
                     Some(b) if !d.off => Ok(b.to_vec()),
@@ -343,15 +307,16 @@ impl Place {
         }
     }
 
-    /// Writes `bytes` over the file at `at`, and syncs.
-    fn overwrite(&self, at: u64, bytes: &[u8]) -> R<()> {
+    /// Writes `bytes` over the file `name` at `at`, and syncs.
+    fn overwrite(&self, name: &str, at: u64, bytes: &[u8]) -> R<()> {
         match self {
             Place::Dir(_, f) => {
+                let f = &f[usize::from(name == REMOVED)];
                 f.write_all_at(bytes, at).map_err(io)?;
                 f.sync_data().map_err(io)
             }
             Place::Mem(m) => {
-                let mut d = lock(&m.0);
+                let mut d = lock(&m[usize::from(name == REMOVED)].0);
                 let from = at as usize;
                 let off = d.off;
                 match d.bytes.get_mut(from..from + bytes.len()) {
@@ -459,6 +424,10 @@ struct Index {
     removed: BTreeMap<Id, Removal>,
     /// Every entry of the redaction list, in order.
     history: Vec<Removal>,
+    /// How often words or entries were put back into the files ([`Store::mended`]).
+    mended: usize,
+    /// The files of damaged bytes beside the words.
+    kept: Vec<damage::Kept>,
 }
 
 /// A world's text store, open: recovered, its torn tails cut, its writer running.
@@ -479,15 +448,15 @@ impl Store {
         fs::create_dir_all(dir.join("uploads")).map_err(io)?;
         let text = FileStore::open(&dir.join("text"))?;
         let list = FileStore::open(&dir.join("removed"))?;
-        let rw = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(dir.join("text"))
-            .map_err(io)?;
+        let rw = |name| {
+            let path = dir.join(name);
+            let file = OpenOptions::new().read(true).write(true).open(path);
+            file.map_err(io)
+        };
         Store::open(
             Disk::File(text),
             Disk::File(list),
-            Place::Dir(dir.to_path_buf(), rw),
+            Place::Dir(dir.to_path_buf(), [rw(TEXT)?, rw(REMOVED)?]),
             minter,
         )
     }
@@ -496,72 +465,54 @@ impl Store {
     pub fn open_mem(text: Mem, list: Mem, minter: Minter) -> R<Store> {
         Store::open(
             Disk::Mem(text.clone()),
-            Disk::Mem(list),
-            Place::Mem(text),
+            Disk::Mem(list.clone()),
+            Place::Mem([text, list]),
             minter,
         )
     }
 
     fn open(mut text: Disk, mut list: Disk, place: Place, mut minter: Minter) -> R<Store> {
         // The redaction list first: erasures cut short are known by it (rule 6).
-        let bytes = list.read()?;
-        let (raws, torn) = scan(&bytes, REMOVED, |_| false)?;
-        let (mut removed, mut history) = (BTreeMap::new(), Vec::new());
-        for r in &raws {
-            let Some(e) = read_removal(r.body) else {
-                return refuse("text-corrupt", format!("removed: record at byte {}", r.at));
-            };
-            match e.grade {
-                Grade::Restored => removed.remove(&e.reference),
-                _ => removed.insert(e.reference, e),
-            };
-            history.push(e);
-        }
-        if let Some(at) = torn {
-            list.truncate(at as u64)?;
-            list.sync()?;
-        }
-        let erased = |b: &[u8]| {
-            read_meta(b).is_some_and(|(_, r, _, _)| {
-                removed
-                    .get(&r)
-                    .is_some_and(|e: &Removal| e.grade == Grade::Erased)
-            })
-        };
-
-        let bytes = text.read()?;
-        let (raws, torn) = scan(&bytes, TEXT, erased)?;
+        let damage::Opened {
+            text: bytes,
+            removed,
+            history,
+            kept,
+        } = damage::open(&mut text, &mut list, &place)?;
+        let gone = removed.values().filter(|r| r.grade == Grade::Erased);
+        let gone: BTreeSet<Id> = gone.map(|r| r.reference).collect();
+        let records = saved::read(&bytes, TEXT, &gone).bodies;
         let mut entries = BTreeMap::new();
         let mut finish = Vec::new();
-        for (i, r) in raws.iter().enumerate() {
-            let Some((kind, id, audience, author)) = read_meta(r.body) else {
-                return refuse("text-corrupt", format!("text: record at byte {}", r.at));
+        let (mut top, mut lost) = (0, false);
+        for (i, (at, body)) in records.iter().enumerate() {
+            let Some((kind, id, audience, author)) = read_meta(body) else {
+                return refuse("text-corrupt", format!("text: record at byte {at}"));
             };
-            if erased(r.body) && r.body[META..].iter().any(|x| *x != 0) {
-                finish.push(id);
-            }
-            if id.scope() == minter.scope() {
-                minter.past(id.counter());
-            }
             let e = Entry {
                 kind,
                 audience,
                 author,
-                at: r.at as u64,
-                len: r.body.len() as u32,
+                at: *at as u64,
+                len: body.len() as u32,
                 n: i as u64 + 1,
             };
+            let words = body[META..].iter().any(|x| *x != 0);
+            if gone.contains(&id) && (words || kept.iter().any(|k| k.of(&e))) {
+                finish.push(id);
+            }
+            if id.scope() == minter.scope() {
+                minter.past(id.counter());
+                top = top.max(id.counter());
+            }
+            lost |= id.scope() == LOST;
             entries.insert(id, e);
         }
-        let end = match torn {
-            Some(at) => {
-                text.truncate(at as u64)?;
-                text.sync()?;
-                at
-            }
-            None => bytes.len(),
-        };
-        let n = raws.len() as u64;
+        if lost {
+            minter.past(top + damage::UNKNOWN);
+        }
+        let end = bytes.len();
+        let n = records.len() as u64;
         let shared = Arc::new(Shared {
             q: Mutex::new(Queue {
                 queued: n,
@@ -583,6 +534,8 @@ impl Store {
                 entries,
                 removed,
                 history,
+                mended: 0,
+                kept,
             }),
             list: Mutex::new(list),
             shared,
@@ -748,7 +701,7 @@ impl Store {
             KIND_UPLOAD => fs::read(self.place.uploads()?.join(upload_name(reference))).map_err(io),
             _ => self
                 .place
-                .read_at(e.at + (FRAME + META) as u64, e.len as usize - META),
+                .read_at(TEXT, e.at + LEAST as u64, e.len as usize - META),
         }
     }
 
@@ -788,32 +741,13 @@ impl Store {
                 found.push((*reference, e));
             }
         }
-        let mut recs = Vec::new();
-        for (reference, _) in &found {
-            let mut body = vec![KIND_REMOVAL];
-            put_id(&mut body, *reference);
-            put_id(&mut body, by);
-            body.extend_from_slice(&when_us.to_le_bytes());
-            body.push(grade as u8);
-            frame(&mut recs, &body);
-        }
-        list.append(&recs).and_then(|_| list.sync())?;
-        {
-            let mut ix = lock(&self.index);
-            for (reference, _) in &found {
-                let r = Removal {
-                    reference: *reference,
-                    by,
-                    when_us,
-                    grade,
-                };
-                match grade {
-                    Grade::Restored => ix.removed.remove(reference),
-                    _ => ix.removed.insert(*reference, r),
-                };
-                ix.history.push(r);
-            }
-        }
+        let entries = found.iter().map(|(reference, _)| Removal {
+            reference: *reference,
+            by,
+            when_us,
+            grade,
+        });
+        self.enter(&mut list, &entries.collect::<Vec<_>>())?;
         if grade == Grade::Erased {
             for (reference, e) in found {
                 self.wipe(reference, e)?;
@@ -823,14 +757,31 @@ impl Store {
         Ok(())
     }
 
+    /// Puts `entries` on the list in one append and one sync, then takes them in.
+    fn enter(&self, list: &mut Disk, entries: &[Removal]) -> R<()> {
+        let mut recs = Vec::new();
+        entries.iter().for_each(|r| r.framed(&mut recs));
+        list.append(&recs).and_then(|_| list.sync())?;
+        let mut ix = lock(&self.index);
+        for r in entries {
+            match r.grade {
+                Grade::Restored => ix.removed.remove(&r.reference),
+                _ => ix.removed.insert(r.reference, *r),
+            };
+            ix.history.push(*r);
+        }
+        Ok(())
+    }
+
     /// Shows hidden words again (rule 5); erased words are refused as `erased`.
     pub fn restore(&self, reference: Id, by: Id, when_us: u64) -> R<()> {
         self.remove(reference, by, when_us, Grade::Restored)
     }
 
     /// Deletes an erased reference's bytes (rule 6): a sentence's words become zeros, then its checksum is written
-    /// again, each synced; an upload's file goes.
+    /// again, each synced; an upload's file goes. So does what damage left of either beside the store.
     fn wipe(&self, reference: Id, e: Entry) -> R<()> {
+        self.drop_kept(&e)?;
         if e.kind == KIND_UPLOAD {
             let dir = self.place.uploads()?;
             return match fs::remove_file(dir.join(upload_name(reference))) {
@@ -839,19 +790,21 @@ impl Store {
                 Err(x) => Err(io(x)),
             };
         }
-        let mut body = self.place.read_at(e.at + FRAME as u64, META)?;
+        let mut body = meta(e.kind, reference, e.audience, e.author);
         body.resize(e.len as usize, 0);
         let mut rec = Vec::new();
         frame(&mut rec, &body);
         self.place
-            .overwrite(e.at + (FRAME + META) as u64, &rec[FRAME + META..])?;
-        self.place.overwrite(e.at, &rec[..FRAME])
+            .overwrite(TEXT, e.at + LEAST as u64, &rec[LEAST..])?;
+        self.place.overwrite(TEXT, e.at, &rec[..FRAME])
     }
 
-    /// How many entries the redaction list has had, removals and restores alike (#7986): it only grows, so one who
-    /// read it knows whether the list has changed since, a hide and its restore together included.
+    /// How many entries the redaction list has had, removals and restores alike (#7986), and how often damage was mended:
+    /// it only grows, so one who read it knows whether the list has changed since, a hide and its restore together
+    /// included.
     pub fn list_entries(&self) -> usize {
-        lock(&self.index).history.len()
+        let ix = lock(&self.index);
+        ix.history.len() + ix.mended
     }
 
     /// The redaction list every view is built with (T7; T8 rule 8): the references hidden or erased now.
@@ -859,17 +812,24 @@ impl Store {
         Redactions::new(lock(&self.index).removed.keys().copied())
     }
 
-    /// The records `authors` wrote that are on the disk, in reference order, each with how it is removed now (rule 8).
-    pub fn written_by(&self, authors: &std::collections::BTreeSet<Id>) -> Vec<Written> {
+    /// The records `authors` wrote that are on the disk, in reference order, each with how it is removed now (rule 8),
+    /// and the places of lost words that may have been theirs: a removal of those holds for what is put back there.
+    pub fn written_by(&self, authors: &BTreeSet<Id>) -> Vec<Written> {
         let ix = lock(&self.index);
         let durable = lock(&self.shared.q).durable;
+        let theirs = |r: &Id, e: &Entry| match r.scope() == LOST {
+            true => !ix.names_another(e, authors),
+            false => authors.contains(&e.author),
+        };
         ix.entries
             .iter()
-            .filter(|(_, e)| e.n <= durable && authors.contains(&e.author))
+            .filter(|(r, e)| e.n <= durable && theirs(r, e))
             .map(|(r, e)| Written {
                 reference: *r,
                 upload: e.kind == KIND_UPLOAD,
                 removed: ix.removed.get(r).map(|x| x.grade),
+                held: ix.removed.get(r).is_some_and(|x| x.by.scope() == LOST),
+                lost: r.scope() == LOST,
             })
             .collect()
     }

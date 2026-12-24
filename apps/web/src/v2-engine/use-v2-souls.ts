@@ -24,7 +24,7 @@ import { entryLooks, SceneFromStream } from './source/stream-scene.ts';
 import { oldViews } from './source/scene-offer.ts';
 import { KIND_BOUNDS, KIND_LOOKS_URL, KIND_PLANS, KIND_STATE_URL } from './source/kind-bounds.ts';
 import { setKindEntries } from './kind-entries.ts';
-import {setCarryPage,setNativeBodyEntities} from './carry-page.ts';
+import {loadOf,setCarryPage,setNativeBodyEntities} from './carry-page.ts';
 import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
@@ -110,6 +110,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const made = bridge = new V2Bridge(frame, hour);
       if (followsConnection(location.search)) { made.view.follow = new PlayDelay(PLAY_DELAY); made.view.back = new FurtherBack(); } // #8093, #9657
       made.onTakes = () => handOver(made, st, setNativeBodyEntities); // #8088: before start, a reader started early has parts in hand
+      bridge.loadOf = (body, at) => loadOf(parts.recorded, body, at); // #10147: `parts` hears each part before the bridge (below)
       // K4: a thing on a course (a balloon) and its riders move where its course has them: the reader's worker posts the
       // places with each part (course-samples.ts), so the page never loads the replica itself
       bridge.thingKey = (origin, at) => {
@@ -126,7 +127,8 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const history = past ? new V2History(past, () => makeHistoryReader(replica), frame, hour, parts) : null;
       if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
-      const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2');
+      const fromStream = new SceneFromStream(conn.welcome?.worldId ?? 'v2', (held) => world.knows(held));
+      fromStream.ask = (squares) => made.wantGround(squares); made.ground((m) => fromStream.ground(m)); // #10191
       // #4159: the live stream from the CDN when the launcher names it (stream-cdn.ts), else from this page's origin
       // time to Live: the reader the page's first phase started (early-stream.ts), with all it has read so far, else a new one
       // #5006: Build's catalogue reads the kinds the world pins from the header the reader reads (creator-build.ts)

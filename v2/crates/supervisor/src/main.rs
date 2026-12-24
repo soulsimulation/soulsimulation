@@ -349,7 +349,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                     eprintln!("alarms: damaged line {line}");
                 }
                 Daemon::new(record)
-                    .telling(root.join("not-up.json"), supervisor::archive_fences())
+                    .telling(root.clone(), supervisor::archive_fences())
                     .run(&rx, waker.as_mut(), now_us);
                 Ok::<_, String>(())
             })??;
@@ -360,7 +360,14 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         Some("stopped") => {
-            sleep::stopped(&root.join("alarms.sock"), &world_arg(args)?.name())?;
+            let name = world_arg(args)?.name();
+            sleep::stopped(&root.join("alarms.sock"), &name)?;
+            // The daemon has the stop and wrote it: it holds. One missing here is only told later as `no-alarm`.
+            if let Err(e) = health::stopped(&root, &name, now_ms()) {
+                eprintln!(
+                    "supervisor: {name} is stopped, but its restart record was not written and may still say asleep: {e}"
+                );
+            }
             Ok(0)
         }
         Some("hash") => {
