@@ -970,12 +970,9 @@ impl Hub {
         }))
     }
 
-    /// The bodies the world's entry `e` names in the way of a crew's load ([`replica::activity::in_loads_way`]); none
-    /// when that load is private or in a closed container.
+    /// The bodies entry `e` names in the way of a crew's load ([`replica::activity::in_loads_way`]), the world's own or
+    /// one of who asks to leave; none when that load is private or in a closed container.
     fn in_loads_way(&self, e: &Effect) -> BTreeSet<Id> {
-        if !matches!(e.envelope.actor, Actor::World) {
-            return BTreeSet::new();
-        }
         (e.events.iter().flatten())
             .filter_map(|ev| replica::activity::in_loads_way(ev.name.as_str(), &ev.fields))
             .filter(|(load, _)| !self.private.hides(*load) && !self.inside.hides(*load))

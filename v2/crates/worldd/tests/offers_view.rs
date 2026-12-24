@@ -16,6 +16,8 @@ use worldd::views::subscription::{Hub, Request, Scope};
 
 const BODY: &str =
     "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
+const CRATE: &str =
+    "test:crate@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
 
 fn id(n: u64) -> Id {
     Id::new(IdScope([0x8e; 16]), n).expect("an id")
@@ -442,8 +444,8 @@ fn i10083_who_is_in_a_loads_way_is_told_so_and_nobody_else_outside_the_crew() {
         create(holds, BODY, 0, Audience::Everyone),
         create(gone, BODY, 1_000_000, Audience::Everyone),
         create(near, BODY, 2_000_000, Audience::Everyone),
-        create(open, "test:crate@1", 500_000, Audience::Everyone),
-        create(kept, "test:crate@1", 500_000, Audience::Of(holds)),
+        create(open, CRATE, 500_000, Audience::Everyone),
+        create(kept, CRATE, 500_000, Audience::Of(holds)),
     ];
     let joined = Change::Link {
         link: id(8),
@@ -465,6 +467,8 @@ fn i10083_who_is_in_a_loads_way_is_told_so_and_nobody_else_outside_the_crew() {
         })
         .expect("subscribed")
     });
+    let world = (Actor::World, Cause::World);
+    let mut by = world;
     let mut step = |load: Id, who: Vec<Value>, audience: Audience, want: [u64; 3], what: &str| {
         let fields = BTreeMap::from([
             (1, act.to_value()),
@@ -480,6 +484,13 @@ fn i10083_who_is_in_a_loads_way_is_told_so_and_nobody_else_outside_the_crew() {
         };
         let mut e = effect(2, act, Vec::new(), Some(vec![word]));
         e.envelope.audience = audience;
+        // Said by the world, and by who asks to leave, in turn.
+        (e.envelope.actor, e.envelope.cause) = by;
+        by = if by == world {
+            (Actor::Soul(holds), Cause::Intent(id(9)))
+        } else {
+            world
+        };
         hub.tick(&part(&[e])).expect(what);
         let got = subs.map(|s| hub.stats(s).expect("stats").addressed_in);
         assert_eq!(got, want, "{what}");
@@ -488,15 +499,16 @@ fn i10083_who_is_in_a_loads_way_is_told_so_and_nobody_else_outside_the_crew() {
     let gone = gone.to_value();
     let somebody = Value::Text(name("souls:somebody"));
     step(open, vec![gone.clone()], all, [1, 1, 0], "named: told");
-    step(open, vec![somebody], all, [2, 1, 0], "kept from the crew");
-    step(open, vec![open.to_value()], all, [3, 1, 0], "no body");
-    step(kept, vec![gone.clone()], all, [4, 1, 0], "a private load");
+    step(open, vec![gone.clone()], all, [2, 2, 0], "by who leaves");
+    step(open, vec![somebody], all, [3, 2, 0], "kept from the crew");
+    step(open, vec![open.to_value()], all, [4, 2, 0], "no body");
+    step(kept, vec![gone.clone()], all, [5, 2, 0], "a private load");
     // Nobody here reads as a member of the crew: a word for the crew alone.
     step(
         open,
         vec![gone],
         Audience::Of(act),
-        [4, 1, 0],
+        [5, 2, 0],
         "a private word",
     );
 }
