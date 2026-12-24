@@ -40,6 +40,16 @@ test('A1: a vehicle that leaves out what Engine v2 needs is refused, at the fiel
   e = copy(bike); e.ride = load('content/kinds/rides/cable_car.json').ride; refused(e, 'ride', 'not both');
 });
 
+test('#4932: the car is driven over level ground from its wheel and says its tightest bend, which only a thing on level ground may', () => {
+  const e = load('content/kinds/vehicles/open_car.json');
+  assert.deepEqual(F.validateEntry(e), []);
+  assert.deepEqual(e.vehicle, {drive: 'driver', steer: 'steer', speed_mm_s: 9000, turn_mm: 4500, ground: 'level'});
+  assert.equal(Object.values(e.slots).filter(s => s.admits === 'body').length, 4);
+  let x = copy(e); x.vehicle.turn_mm = 0; refused(x, 'vehicle.turn_mm', 'above zero');
+  x = copy(e); x.vehicle.turn_mm = 4.5; refused(x, 'vehicle.turn_mm', 'floating-point');
+  x = copy(load('content/kinds/vehicles/rowing_boat.json')); x.vehicle.turn_mm = 4500; refused(x, 'vehicle.turn_mm', 'level ground');
+});
+
 test('A2: a copy of a cable car validates as a ride with a set trip', () => {
   const e = copy(load('content/kinds/rides/cable_car.json'));
   assert.deepEqual(F.validateEntry(e), []);

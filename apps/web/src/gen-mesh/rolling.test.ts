@@ -35,6 +35,13 @@ test('#4932: a bicycle\'s wheels turn each about its own axle by the way it has 
   const again = built('core-bicycle'); again.rotation.y = Math.PI / 2; again.position.copy(bike.position); roll(again, was); near(role(again, 'wheel')[0].rotation.x, -0.2 / 0.33);
 });
 
+test('#4932: an open car\'s four wheels turn by the same rule', () => {
+  const car = built('core-open-car'), wheels = role(car, 'wheel');
+  assert.deepEqual(wheels.map((w) => [w.position.x, w.position.z]).sort((a, b) => a[0] - b[0] || a[1] - b[1]), [[-0.76, -1.2], [-0.76, 1.2], [0.76, -1.2], [0.76, 1.2]]);
+  const was = roll(car, null); car.position.z += 0.5; roll(car, was);
+  for (const w of wheels) near(w.rotation.x, 0.5 / 0.31);
+});
+
 test('#4932: a wheel that does not stand on the ground does not roll when its thing is moved', () => {
   for (const name of ['core-ferris-wheel', 'core-carousel', 'core-cement-mixer']) {
     const thing = built(name); assert.ok(role(thing, 'wheel').length, name); assert.equal(roll(thing, null), null, name);
