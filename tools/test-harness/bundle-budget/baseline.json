@@ -13,9 +13,9 @@
   "writtenAt": "2026-12-10T10:02:00.616Z"
  },
  "total": {
-  "files": 156,
-  "bytes": 10222017,
-  "gzip": 2955944
+  "files": 169,
+  "bytes": 11019728,
+  "gzip": 3240322
  },
  "chunks": {
   "assets/activity-spots.v1.js": {"files":1,"bytes":76572,"gzip":13585},
@@ -81,6 +81,7 @@
   "assets/GodPanel.js": {"files":1,"bytes":55538,"gzip":17496},
   "assets/Grammar.js": {"files":1,"bytes":18576,"gzip":5632},
   "assets/grand-prix.js": {"files":1,"bytes":14865,"gzip":6420},
+  "assets/grow.worker.js": {"files":1,"bytes":115372,"gzip":37350},
   "assets/halogen.js": {"files":1,"bytes":14081,"gzip":6198},
   "assets/harbour-mouth.js": {"files":1,"bytes":17507,"gzip":7371},
   "assets/headland.js": {"files":1,"bytes":11098,"gzip":4961},
