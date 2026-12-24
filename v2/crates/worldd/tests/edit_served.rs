@@ -6439,7 +6439,9 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
 fn public_generation(w: &Seeded) -> String {
     let text = std::fs::read_to_string(w.dir.join("views/world.json")).unwrap();
     let stream = json::parse(&text).unwrap();
-    let stream = w.dir.join(stream.get("stream").and_then(|v| v.str()).unwrap());
+    let stream = w
+        .dir
+        .join(stream.get("stream").and_then(|v| v.str()).unwrap());
     let pointer = decode(&std::fs::read(stream.join("pointer")).unwrap()).unwrap();
     match pointer.value {
         Value::Map(m) => match &m[&8] {

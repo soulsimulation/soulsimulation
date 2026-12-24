@@ -1133,8 +1133,7 @@ impl Header {
     pub fn beginning(&self, records: u64) -> R<Header> {
         let mut with = self.clone();
         with.rest.insert(BEGINS_WITH, Value::Uint(records));
-        let bytes =
-            encode(&with.to_value()).or_else(|e| refuse("encoding", e.to_string()))?;
+        let bytes = encode(&with.to_value()).or_else(|e| refuse("encoding", e.to_string()))?;
         Header::read(&bytes)
     }
 

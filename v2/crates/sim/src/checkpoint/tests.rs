@@ -347,7 +347,10 @@ fn a_checkpoint_with_a_block_missing_or_damaged_is_passed_over_by_name() {
         Value::Map(m) => m,
         _ => panic!("a record is a map"),
     };
-    for (what, name) in [("missing", "checkpoint-missing"), ("damaged", "checkpoint-hash")] {
+    for (what, name) in [
+        ("missing", "checkpoint-missing"),
+        ("damaged", "checkpoint-hash"),
+    ] {
         let d = dir(&format!("block-{what}"));
         let mut t = base(&h);
         let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();

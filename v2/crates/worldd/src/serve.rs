@@ -1069,7 +1069,9 @@ fn own_header(
             // records, each of its import's largest size (`seed_parts`).
             let mut seeds = std::iter::once(None).chain((1..=64).map(Some));
             let Some(header) = seeds.find_map(|n| {
-                as_seeded(built, n).ok().filter(|h| named.as_ref() == Some(&h.hash().to_bytes()))
+                as_seeded(built, n)
+                    .ok()
+                    .filter(|h| named.as_ref() == Some(&h.hash().to_bytes()))
             }) else {
                 return Err(format!(
                     "header-missing: the log names header {}, the world keeps none, and this build's is {}: \
