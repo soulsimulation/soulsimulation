@@ -50,3 +50,24 @@ test('probe: a thing that arrives in a diff is wanted at once when it is near th
   assert.deepEqual(ring.update(0, 0, true).leave, ['y']);
   assert.deepEqual(ring.within(0, 0, 50), ['x']);
 });
+
+test('moving entries retain only occupied cells while preserving wanted state and shared cells', () => {
+  const ring = new StreamRing({ inner: 10, outer: 20, cell: 8, step: 0 });
+  ring.set('anchor', 0, 0); ring.set('moving', 1, 1);
+  ring.update(0, 0); assert.equal(ring.cellCount, 1);
+  for (let i = 1; i <= 1000; i++) {
+    const x = i * 8, z = -i * 8;
+    ring.set('moving', x, z);
+    assert.equal(ring.cellCount, 2, 'old empty cells are removed, the anchor cell stays');
+    assert.equal(ring.isWanted('moving'), true, 'moving preserves wanted state until update');
+    assert.deepEqual(ring.within(x, z, 0), ['moving']);
+    ring.set('moving', x + .25, z + .25, 1);
+    assert.equal(ring.cellCount, 2, 'same-cell moves and radius changes do not retain another cell');
+  }
+  assert.deepEqual(ring.update(0, 0).leave, ['moving']);
+  ring.set('moving', 1, 1); assert.equal(ring.cellCount, 1);
+  assert.equal(ring.probe('moving'), true);
+  ring.delete('moving'); assert.equal(ring.cellCount, 1);
+  ring.delete('anchor'); assert.equal(ring.cellCount, 0);
+  ring.clear(); assert.equal(ring.cellCount, 0);
+});

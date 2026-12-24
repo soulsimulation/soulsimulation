@@ -71,6 +71,9 @@ test('real ground is wanted near the eye, farther where the miss would be seen, 
   const { far } = ground(square(4096), pit), per = 1300, low = far.wanted({ x: 0, y: 2, z: 0 }, per);
   assert.ok(low.includes('0,0') && low.includes('-1,-1') && low.includes('1,0')); assert.ok(!low.includes('3,3'), 'flat ground far away stays simple');
   assert.ok(low.includes('4,0'), 'the square with the pits, 1,030 m away, is real'); assert.ok(low.length < 26, `${low.length} squares`);
+  const order = low.map((k) => { const [x, z] = k.split(',').map(Number), out = (v: number) => Math.max(v * BLOCK_M, 0, -(v + 1) * BLOCK_M); return Math.hypot(out(x), out(z)); });
+  assert.deepEqual(order, [...order].sort((p, q) => p - q), 'nearest first'); assert.ok(low.slice(0, 4).includes('0,0'));
+  const edge = far.wanted({ x: 2040, y: 2, z: 2040 }, per).filter((k) => k !== '4,0'); assert.ok(edge.length && edge.every((k) => k.split(',').every((v) => +v >= -8 && +v <= 7)), 'none outside the ground');
   assert.deepEqual(far.wanted({ x: 0, y: 1400, z: 0 }, per).filter((k) => k !== '4,0'), [], 'from 1,400 m up only what misses by metres');
   const at = REAL_WITHIN_M * 1.1, had = new Set(['0,0']); assert.ok(at < REAL_WITHIN_M * KEEP_RATIO);
   assert.ok(!far.wanted({ x: -at, y: 0, z: 100 }, per).includes('0,0')); assert.ok(far.wanted({ x: -at, y: 0, z: 100 }, per, had).includes('0,0')); assert.ok(!far.wanted({ x: -at * 1.3, y: 0, z: 100 }, per, had).includes('0,0'));
