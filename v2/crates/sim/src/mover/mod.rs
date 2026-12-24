@@ -760,6 +760,7 @@ impl Surface {
         if !self.holds([end.x, end.z]) {
             return refuse("level-chord.unsupported", "endpoint is outside the surface");
         }
+        crate::ground::scene::ONLY_NOW.with(|n| n.set(false));
         let mut crossed = Vec::new();
         let check = |q: u32, t: u32| {
             let (v, idx, _) = &self.cut.pieces[q as usize].tris[t as usize];
@@ -792,6 +793,13 @@ impl Surface {
                     && self.height(q, t, p) == y
                     && crate::ground::scene::chord_covered(from, to, &crossed) =>
             {
+                eprintln!(
+                    "leg-yes: {} {from:?} {to:?}",
+                    match crate::ground::scene::ONLY_NOW.with(|n| n.get()) {
+                        true => "only-now",
+                        false => "as-before",
+                    }
+                );
                 Ok(())
             }
             _ => refuse(

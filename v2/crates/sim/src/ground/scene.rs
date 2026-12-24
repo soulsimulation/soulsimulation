@@ -513,6 +513,179 @@ pub(crate) fn chord_covered(from: [i128; 2], to: [i128; 2], triangles: &[[[i128;
     check().unwrap_or(false)
 }
 
+thread_local! {
+    /// Trial: a part of this leg was refused before by reckoning only.
+    pub(crate) static ONLY_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn every_cell(
+    land: &Terrain,
+    from: [i128; 2],
+    to: [i128; 2],
+    tri: &[[i128; 2]; 3],
+    y: i64,
+) -> Result<bool, ()> {
+    use std::cmp::Ordering::{Greater, Less};
+    let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
+    for k in 0..3 {
+        if !chord_clip(
+            &mut span,
+            chord_side(tri[k], tri[(k + 1) % 3], from)?,
+            chord_side(tri[k], tri[(k + 1) % 3], to)?,
+        )? {
+            return Ok(false);
+        }
+    }
+    let mut covered = Vec::new();
+    for (&(tx, tz), tile) in &land.tiles {
+        let size = land
+            .side
+            .checked_div(tile.n as i64)
+            .filter(|s| *s > 0)
+            .ok_or(())?;
+        let origin = [
+            i128::from(tx)
+                .checked_mul(i128::from(land.side))
+                .ok_or(())?,
+            i128::from(tz)
+                .checked_mul(i128::from(land.side))
+                .ok_or(())?,
+        ];
+        let bounds = |k: usize| -> Option<(usize, usize)> {
+            let lo = from[k].min(to[k]) - origin[k];
+            let hi = from[k].max(to[k]) - origin[k];
+            if hi < 0 || lo > i128::from(land.side) {
+                return None;
+            }
+            // Include the cell before an exact boundary: touching cells are certified too.
+            let first = ((lo - 1).div_euclid(i128::from(size)))
+                .max(0)
+                .min(tile.n as i128 - 1) as usize;
+            let last = hi
+                .div_euclid(i128::from(size))
+                .max(0)
+                .min(tile.n as i128 - 1) as usize;
+            Some((first, last))
+        };
+        let (Some((i0, i1)), Some((j0, j1))) = (bounds(0), bounds(1)) else {
+            continue;
+        };
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let lo = [
+                    origin[0] + i as i128 * i128::from(size),
+                    origin[1] + j as i128 * i128::from(size),
+                ];
+                // Like at(), retain integer spacing and let the last cell reach
+                // the tile edge. Equal corners certify its extrapolated strip too.
+                let hi = [
+                    if i + 1 == tile.n {
+                        origin[0] + i128::from(land.side)
+                    } else {
+                        lo[0] + i128::from(size)
+                    },
+                    if j + 1 == tile.n {
+                        origin[1] + i128::from(land.side)
+                    } else {
+                        lo[1] + i128::from(size)
+                    },
+                ];
+                let mut cell = span;
+                let mut meets = true;
+                for k in 0..2 {
+                    meets &= chord_clip(
+                        &mut cell,
+                        from[k].checked_sub(lo[k]).ok_or(())?,
+                        to[k].checked_sub(lo[k]).ok_or(())?,
+                    )?;
+                    meets &= chord_clip(
+                        &mut cell,
+                        hi[k].checked_sub(from[k]).ok_or(())?,
+                        hi[k].checked_sub(to[k]).ok_or(())?,
+                    )?;
+                }
+                if !meets {
+                    continue;
+                }
+                let w = tile.n + 1;
+                let base = tile.heights[j * w + i];
+                if [
+                    tile.heights[j * w + i + 1],
+                    tile.heights[(j + 1) * w + i],
+                    tile.heights[(j + 1) * w + i + 1],
+                ]
+                .iter()
+                .any(|h| *h != base)
+                {
+                    return Ok(false);
+                }
+                let mut cuts = vec![cell[0], cell[1]];
+                for (ring, top, _) in &land.tops.list {
+                    if i128::from(*top) <= i128::from(base)
+                        || i128::from(*top) - i128::from(base) > i128::from(STEP) * 1000
+                    {
+                        continue;
+                    }
+                    for k in 0..ring.len() {
+                        let a = ring[k].map(i128::from);
+                        let b = ring[(k + 1) % ring.len()].map(i128::from);
+                        let f = chord_side(a, b, from)?;
+                        let t = chord_side(a, b, to)?;
+                        if f == t {
+                            continue;
+                        }
+                        let at = ChordAt::new(f, f.checked_sub(t).ok_or(())?)?;
+                        if at.cmp(cell[0])? != Less && at.cmp(cell[1])? != Greater {
+                            cuts.push(at);
+                        }
+                    }
+                }
+                chord_sort(&mut cuts, |at| *at)?;
+                cuts.dedup();
+                let height = |at: ChordAt| -> Result<i64, ()> {
+                    let point = chord_point(from, to, at)?;
+                    let mut height = base;
+                    for (ring, top, bounds) in &land.tops.list {
+                        if *top > height
+                            && i128::from(*top) - i128::from(base) <= i128::from(STEP) * 1000
+                            && chord_within(bounds, point, at.1)?
+                            && chord_inside(ring, point, at.1)?
+                        {
+                            height = *top;
+                        }
+                    }
+                    Ok(height)
+                };
+                for &at in &cuts {
+                    if height(at)? != y {
+                        return Ok(false);
+                    }
+                }
+                for pair in cuts.windows(2) {
+                    if height(pair[0].middle(pair[1])?)? != y {
+                        return Ok(false);
+                    }
+                }
+                covered.push(cell);
+            }
+        }
+    }
+    chord_sort(&mut covered, |span| span[0])?;
+    let mut end = span[0];
+    if covered.is_empty() {
+        return Ok(false);
+    }
+    for interval in covered {
+        if interval[0].cmp(end)? == Greater {
+            return Ok(false);
+        }
+        if interval[1].cmp(end)? == Greater {
+            end = interval[1];
+        }
+    }
+    Ok(end.cmp(span[1])? != Less)
+}
+
 impl Terrain {
     /// Certify the portion of a level chord inside one terrain-backed triangle.
     /// Every intersected cell must have four equal corner heights, even beneath a cover
@@ -526,7 +699,11 @@ impl Terrain {
         tri: &[[i128; 2]; 3],
         y: i64,
     ) -> bool {
-        self.level_chord(from, to, tri, y).unwrap_or(false)
+        let now = self.level_chord(from, to, tri, y).unwrap_or(false);
+        if now && every_cell(self, from, to, tri, y) != Ok(true) {
+            ONLY_NOW.with(|n| n.set(true));
+        }
+        now
     }
 
     fn level_chord(
