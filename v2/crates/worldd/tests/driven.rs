@@ -498,6 +498,8 @@ struct Ride {
     said: Vec<(Micros, Option<Does>)>,
     /// The world time of the log's first tick with an effect, and that tick.
     clock: (u64, Micros),
+    /// The boxes in its world.
+    boxes: Vec<(&'static str, [i64; 2], [i64; 2])>,
 }
 
 /// What moves as `of`, of its whole size and with nowhere to step off.
@@ -516,7 +518,10 @@ fn make(of: Thing) -> Make {
 
 impl Ride {
     fn read(dir: &Path, thing: Id, of: Thing) -> Ride {
+        let street = STREET_CARS.iter().any(|c| c.name == of.name);
+        let street = STREET.into_iter().filter(|_| street);
         let mut ride = Ride {
+            boxes: BOXES.into_iter().chain(street).collect(),
             make: make(of),
             legs: Vec::new(),
             said: Vec::new(),
@@ -621,7 +626,7 @@ impl Ride {
             );
             gone += step;
             let here = Swept::standing(&self.make, now);
-            for (name, at, half) in BOXES.into_iter().chain(STREET) {
+            for &(name, at, half) in &self.boxes {
                 // Each box's edge, a point every 50 mm.
                 let [w, d] = half;
                 for k in (-w..=w).step_by(50) {
@@ -1270,8 +1275,8 @@ fn a_car_goes_on_through_places_asked_in_time() {
 }
 
 /// Steered back to behind it, a car brakes, stands and turns, as ever; asked for a place onward while it is still far from
-/// the end of its way, too. And whoever steps before it while the way on is laid on is waited for: it goes on once they are
-/// gone, to the later place, with no more stands than that one.
+/// the end of its way, too. And whoever steps before it while the way on is laid on is waited for and then gone round, to
+/// the later place, with no more stands than that one.
 #[test]
 fn a_car_on_its_way_still_turns_back_and_still_waits() {
     let place = Place::with("car-turns", &[CAR]);
@@ -1282,8 +1287,8 @@ fn a_car_on_its_way_still_turns_back_and_still_waits() {
     let to = [
         [20_000, -60_000],
         [20_000, 0],
-        [70_000, 10_000],
-        [130_000, 0],
+        [70_000, -70_000],
+        [120_000, -110_000],
     ];
     a.done("carrier:steer", place.thing, there(to[0]));
     until(&place, Duration::from_secs(60), |r| {
@@ -1296,8 +1301,8 @@ fn a_car_on_its_way_still_turns_back_and_still_waits() {
     assert_eq!(turned.len(), 1, "it stands once, and turns");
     let ride = place.stands(Duration::from_secs(90));
     assert!(beside(ride.now().at, to[1].map(|v| v * 1_000), 300));
-    // One walks onto the way ahead, stays a while, and goes off it.
-    let way = [[90_000, 5_000], [90_000, 20_000]];
+    // One walks onto the way ahead and stays there.
+    let way = [[90_000, -86_000], [96_000, -78_000]];
     b.done("eden:walk", place.ground, on_foot(way[1]));
     let before = answers::now();
     a.done("carrier:steer", place.thing, there(to[2]));
