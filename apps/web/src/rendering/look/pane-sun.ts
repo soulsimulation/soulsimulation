@@ -83,7 +83,8 @@ vec3 paneSunlight( vec3 at ) {
 	}
 	return mix( vec3( 1.0 ), left, uPaneSunHow.z );
 }`;
-const ANCHOR = '#include <lights_fragment_begin>', INFO = 'getDirectionalLightInfo( directionalLight, directLight );';
+/** `BEGINS` is the first line of what the include stands for: another patch may have written it out already. */
+const ANCHOR = '#include <lights_fragment_begin>', BEGINS = 'vec3 geometryPosition = - vViewPosition;', INFO = 'getDirectionalLightInfo( directionalLight, directLight );';
 const DIRECT = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
 /** The sun is the first of the lights that come from one direction (it throws a shadow, and those come first). What it lights
  *  through a pane shows a share of that light as it is, whatever its own colour: teal on red sand alone would be brown, and
@@ -112,10 +113,10 @@ registerLookPatch({
   applies: (m: Lit, object, record, tier) => tier === 'full' && record.glass.sunlight > 0 && record.glass.thickness > 0 && !!record.subjects.box && record.volume.strength > 0
     && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial) && !isPane(m, object, record),
   patch: (shader, { material, record, tier }) => {
-    const isGround = lookPatches().some((p) => p.id === 'ground' && p.applies(material, null, record, tier)), chunk = sunThroughPanes(THREE.ShaderChunk.lights_fragment_begin), { fragmentShader: text } = shader;
+    const isGround = lookPatches().some((p) => p.id === 'ground' && p.applies(material, null, record, tier)), text = shader.fragmentShader.replace(ANCHOR, () => THREE.ShaderChunk.lights_fragment_begin), lit = sunThroughPanes(text);
     if (!text.includes('uniform sampler3D uVolume;')) return true; // the volume was left out, and said so
-    if (!chunk || !text.includes(ANCHOR)) return false;
-    shader.fragmentShader = text.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(ANCHOR, () => `vec3 paneSunColour = ${isGround ? 'paneSunlight( vEdenNightWorld )' : 'paneSunOn( paneSunlight( vEdenNightWorld ) )'};\nfloat paneSunPale = paneSunShare( paneSunColour );\n${chunk}`);
+    if (!lit || !lit.includes(BEGINS)) return false;
+    shader.fragmentShader = lit.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(BEGINS, () => `vec3 paneSunColour = ${isGround ? 'paneSunlight( vEdenNightWorld )' : 'paneSunOn( paneSunlight( vEdenNightWorld ) )'};\nfloat paneSunPale = paneSunShare( paneSunColour );\n${BEGINS}`);
   },
 });
 
