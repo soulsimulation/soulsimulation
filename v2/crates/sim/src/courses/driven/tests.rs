@@ -8,7 +8,12 @@ const M: i64 = 1_000_000;
 
 fn solid(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
     Solid {
-        ring: [[x - hx, z - hz], [x + hx, z - hz], [x + hx, z + hz], [x - hx, z + hz]],
+        ring: [
+            [x - hx, z - hz],
+            [x + hx, z - hz],
+            [x + hx, z + hz],
+            [x - hx, z + hz],
+        ],
         y0: 0,
         y1: M,
         loose: false,
@@ -21,7 +26,10 @@ fn yard(x: i64, walls: &[Solid]) -> Ground {
     let mut pieces = Vec::new();
     let open = |i: i64, j: i64| {
         let middle = [(i * 500 + 250) * 1000, (j * 500 + 250) * 1000];
-        i < x * 2 && walls.iter().all(|w| off_ring(&w.ring, middle) >= 280_000 + 354_000)
+        i < x * 2
+            && walls
+                .iter()
+                .all(|w| off_ring(&w.ring, middle) >= 280_000 + 354_000)
     };
     for j in -40..40 {
         // The open squares of a row, side by side, as one piece.
@@ -54,18 +62,39 @@ fn yard(x: i64, walls: &[Solid]) -> Ground {
 
 /// A bicycle's size, a car's, and a sofa on wheels': wider than it is long.
 fn bicycle() -> Make {
-    Make::new(&[solid(0, 0, 275_000, 900_000)], vec![[-600_000, 0]], None, 5 * M).unwrap()
+    Make::new(
+        &[solid(0, 0, 275_000, 900_000)],
+        vec![[-600_000, 0]],
+        None,
+        5 * M,
+    )
+    .unwrap()
 }
 fn car() -> Make {
     let stands = vec![[-1_400_000, 300_000], [1_400_000, 300_000]];
-    Make::new(&[solid(0, 0, 900_000, 2_100_000)], stands, Some(5 * M), 8 * M).unwrap()
+    Make::new(
+        &[solid(0, 0, 900_000, 2_100_000)],
+        stands,
+        Some(5 * M),
+        8 * M,
+    )
+    .unwrap()
 }
 fn sofa() -> Make {
-    Make::new(&[solid(0, 0, 1_050_000, 450_000)], vec![[0, 900_000]], None, 2 * M).unwrap()
+    Make::new(
+        &[solid(0, 0, 1_050_000, 450_000)],
+        vec![[0, 900_000]],
+        None,
+        2 * M,
+    )
+    .unwrap()
 }
 
 fn at(x: i64, z: i64, yaw: i64) -> Pose {
-    Pose { at: [x * M, z * M], yaw }
+    Pose {
+        at: [x * M, z * M],
+        yaw,
+    }
 }
 
 /// How long it took is only printed.
@@ -107,13 +136,20 @@ fn drives(ground: &Ground, make: &Make, way: &[Pose]) -> Table {
 #[test]
 fn the_points_cover_the_whole_thing() {
     for make in [bicycle(), car(), sofa()] {
-        let p = Pose { at: [3 * M, -2 * M], yaw: 33_000 };
+        let p = Pose {
+            at: [3 * M, -2 * M],
+            yaw: 33_000,
+        };
         for i in -10..=10 {
             for j in -10..=10 {
                 let own = [make.half[0] * i / 10, make.half[1] * j / 10];
                 let q = put(p.at, axes(p.yaw), own);
                 assert_eq!(make.off(p, q).max(5), 5, "in it");
-                let near = make.covers(p).map(|s| len([s[0] - q[0], s[1] - q[1]])).min().unwrap();
+                let near = make
+                    .covers(p)
+                    .map(|s| len([s[0] - q[0], s[1] - q[1]]))
+                    .min()
+                    .unwrap();
                 assert!(near <= COVERS + 5, "{near} um from every point");
             }
         }
@@ -134,7 +170,11 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
         // A bend of a quarter turn at most in eight pieces and one straight.
         assert!(way.len() <= 11, "{name}: {} poses", way.len());
         let end = t.legs.last().unwrap().start;
-        println!("driven: {name} goes 300 m in {} s, {} stations", end / M, t.legs.len());
+        println!(
+            "driven: {name} goes 300 m in {} s, {} stations",
+            end / M,
+            t.legs.len()
+        );
         assert!(end < 300 * M * M / make.speed + 20 * M, "{name}: {end}");
     }
 }
@@ -142,10 +182,16 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
 #[test]
 fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     // A wall right across the yard but for 3 m at one side, and one close before its front.
-    let walls = [solid(10 * M, -2 * M, 200_000, 18 * M), solid(0, 3 * M, 2 * M, 200_000)];
+    let walls = [
+        solid(10 * M, -2 * M, 200_000, 18 * M),
+        solid(0, 3 * M, 2 * M, 200_000),
+    ];
     let ground = yard(30, &walls);
     for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
-        let from = Pose { at: [0, -600_000], yaw: 0 };
+        let from = Pose {
+            at: [0, -600_000],
+            yaw: 0,
+        };
         let Found::Way(way) = seek(&ground, &make, from, [20 * M, 0]) else {
             panic!("{name}: no way");
         };
@@ -160,8 +206,14 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
 fn what_stands_against_a_wall_drives_off() {
     let ground = yard(30, &[solid(0, -M, 3 * M, 200_000)]);
     let make = sofa();
-    let from = Pose { at: [0, 360_000], yaw: 0 };
-    assert!(ground.clear(&make, from), "there is room for it as it stands");
+    let from = Pose {
+        at: [0, 360_000],
+        yaw: 0,
+    };
+    assert!(
+        ground.clear(&make, from),
+        "there is room for it as it stands"
+    );
     let Found::Way(way) = seek(&ground, &make, from, [20 * M, 4 * M]) else {
         panic!("no way");
     };
@@ -176,11 +228,23 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
         panic!("none, and the nearest");
     };
     assert!(near[0] > 7 * M && near[0] < 10 * M, "{near:?}");
-    assert!(matches!(seek(&shut, &bicycle(), at(0, 0, 0), near), Found::Way(_)), "it can go there");
-    let gap = [solid(10 * M, -11 * M, 200_000, 9_750_000), solid(10 * M, 11 * M, 200_000, 9_750_000)];
+    assert!(
+        matches!(seek(&shut, &bicycle(), at(0, 0, 0), near), Found::Way(_)),
+        "it can go there"
+    );
+    let gap = [
+        solid(10 * M, -11 * M, 200_000, 9_750_000),
+        solid(10 * M, 11 * M, 200_000, 9_750_000),
+    ];
     let gap = yard(30, &gap);
-    assert!(gap.open([10 * M + 250_000, 250_000]), "a body passes the gap");
-    assert!(matches!(seek(&gap, &car(), at(0, 0, 90_000), [20 * M, 0]), Found::None(Some(_))));
+    assert!(
+        gap.open([10 * M + 250_000, 250_000]),
+        "a body passes the gap"
+    );
+    assert!(matches!(
+        seek(&gap, &car(), at(0, 0, 90_000), [20 * M, 0]),
+        Found::None(Some(_))
+    ));
     // The point itself is in the wall: the nearest place beside it.
     let Found::None(Some(near)) = seek(&shut, &bicycle(), at(0, 0, 0), [10 * M, 5 * M]) else {
         panic!("none, and the nearest");
@@ -206,8 +270,46 @@ fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
         panic!("round it");
     };
     let t = drives(&ground, &make, &way);
-    let near = passing(&t, &make, 0, 0).map(|(_, p)| make.off(p, [5 * M, 0])).min().unwrap();
+    let near = passing(&t, &make, 0, 0)
+        .map(|(_, p)| make.off(p, [5 * M, 0]))
+        .min()
+        .unwrap();
     assert!(near >= 299_000, "{near} um from the body");
+}
+
+/// The same on ground cut as the world cuts it, round the thing itself (its box a hand narrower than its outline, as an
+/// entry's is) and round a wall half a metre beside it: it drives off whichever way it is to go.
+#[test]
+fn it_drives_off_out_of_its_own_cut_in_the_walkers_ground() {
+    use crate::ground::{HUMAN_RADIUS, Turn, cut_floor, scene};
+    let far = 20 * M;
+    for (make, name) in [(bicycle(), "bicycle"), (car(), "car"), (sofa(), "sofa")] {
+        let own = solid(0, 0, make.half[0] - 100_000, make.half[1] - 50_000);
+        let wall = solid(-make.half[0] - 600_000, 0, 100_000, 3 * M);
+        let s = scene::Scene {
+            surfaces: vec![scene::Surface {
+                y: 0,
+                ring: vec![[-far, -far], [far, -far], [far, far], [-far, far]],
+            }],
+            solids: vec![own.clone(), wall.clone()],
+            ..Default::default()
+        };
+        let cut = cut_floor(&s, HUMAN_RADIUS, Turn::NONE).unwrap();
+        let ground = Ground {
+            surface: Surface::new(Id::new(Scope([1; 16]), 1).unwrap(), cut.pieces),
+            tops: None,
+            own: vec![own.ring],
+            near: vec![wall],
+            about: Vec::new(),
+            from: Some(([0, 0], make.reach() + M)),
+        };
+        for to in [[0, 12 * M], [0, -12 * M], [12 * M, 0], [-12 * M, 0]] {
+            let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), to) else {
+                panic!("the {name} does not drive off to {to:?}");
+            };
+            drives(&ground, &make, &way);
+        }
+    }
 }
 
 /// It books what it needs to come to a stand, and braking begun a step later ends within it; one that waits books only
@@ -230,7 +332,9 @@ fn it_books_the_ground_it_needs_to_come_to_a_stand() {
             let t = k * step;
             let [_, to] = on(&c).span(t);
             let m = on(&c);
-            let braked = c.clocked(t + step, 0, m.within(t + step, Micros::MAX / 4)).unwrap();
+            let braked = c
+                .clocked(t + step, 0, m.within(t + step, Micros::MAX / 4))
+                .unwrap();
             let [_, end] = on(&braked).span(t + step);
             assert!(end <= to, "{k}: {end} past {to}");
         }

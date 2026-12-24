@@ -256,6 +256,7 @@ fn prepare(
     let header = &town.doors.header;
     let p = part(header, ask, town.doors.next).map_err(|e| blocked(e, &[]))?;
     let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
+    let bodies = but_its_riders(&town.tree, ask.load, bodies);
     let known = Known::of(town);
     let (guard, class_guards, found) = sim::edit::safety::check_on_classes(
         &town.tree,
@@ -292,6 +293,21 @@ fn prepare(
         souls,
         holders: BTreeSet::new(),
     })
+}
+
+/// Those of `bodies` that do not ride in `load` or in what it holds. Its riders came with it to where it lies (a thing
+/// driven there and put down with them in it, #4932): that the walkers learn of it changes nothing for them, so none of
+/// them keeps it off the map for as long as they like to sit.
+fn but_its_riders(tree: &Tree, load: Id, mut bodies: Vec<Who>) -> Vec<Who> {
+    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+    bodies.retain(|w| {
+        let frame = w.pose.frame;
+        frame.slot.is_none()
+            || !std::iter::successors(Some(frame.node), up)
+                .take(64)
+                .any(|n| n == load)
+    });
+    bodies
 }
 
 /// The bodies a guard's verdict names.
@@ -594,6 +610,7 @@ impl Clock {
             return Ok(Done::Walked(bases));
         }
         let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
+        let bodies = but_its_riders(self.replica.tree(), load, bodies);
         pm.commit_verdict(&bodies, &b.classes()).map_err(|e| {
             let by = in_the_way(&e.unsafe_bodies, &bodies);
             let waits = (!prepared_again(e.reason.name)).then(|| Waits {
