@@ -1,0 +1,49 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-rail-4]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          python3 - <<'P'
+          f='crates/skills/src/route.rs'; s=open(f).read()
+          a="        if bent && step != [0, 0] && host.step_refused(walking(step), self.tick) {"
+          assert s.count(a)==1
+          dbg='if std::env::var("TRACE").is_ok() { println!("T p {} {} aim {} {} step {:?} want {:?} bent {bent} refused {} sees {:?} leg {}/{} lost {} detour {:?} out {} kept {:?} lying {:?}", p.x/1000, p.z/1000, aim.x/1000, aim.z/1000, step, want, host.step_refused(walking(step), self.tick), self.sees, self.leg, self.legs.len(), self.lost, self.detour, self.out, kept.iter().map(|n| (n.position.x/1000, n.position.z/1000, n.end)).collect::<Vec<_>>(), self.lying.iter().map(|l| l.1).collect::<Vec<_>>()); }\n'
+          s=s.replace(a,dbg+a); open(f,'w').write(s)
+          f='crates/sim/tests/walkable_tops.rs'; s=open(f).read()
+          a="        w.there = arrived(&r, id(2)).is_some();"; assert s.count(a)==1
+          s=s.replace(a,'if std::env::var("TRACE").is_ok() { println!("T end {:?}", r.ended.get(&id(2))); }\n'+a)
+          s+='\n#[test]\nfn zz_trace() { let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)]; for turned in [60, 135, 150, 160, 170] { println!("T == turned {turned}"); Past { things: &things, height: 2000, at: [-140, 0], turned, lying: true }.goes([0, -1833], &[[0, 1740]]); } }\n'
+          open(f,'w').write(s)
+          P
+          TRACE=1 cargo test -p sim --test walkable_tops -- zz_trace --nocapture 2>&1 | grep '^error\|^T \|-->\|panicked' | cut -c1-620
