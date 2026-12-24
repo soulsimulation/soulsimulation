@@ -36,7 +36,7 @@ const BOX: [i64; 2] = [0, -100_000];
 /// The way's points, once round from before the first stop, with every stop on the side its riders step off to.
 fn way() -> String {
     let [x0, x1, z0, z1] = EDGES;
-    let mut out = vec![[x1, -80_000]];
+    let mut out = vec![[x1, -90_000]];
     // Each corner's middle, and the angle it begins at, from +x towards +z.
     for (x, z, from) in [
         (x1 - CORNER, z0 + CORNER, 360),
