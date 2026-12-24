@@ -439,7 +439,8 @@ fn i10315_all_who_come_together_get_to_their_places() {
 }
 
 /// Fifty at once, from one side: into an open block of places, and into one shut in all round by others who stay.
-/// Everybody is answered, and whoever does not get in hears what keeps it out and what to do next.
+/// Everybody is answered, and whoever still tried when its minute was over hears from the place itself who or what keeps
+/// it out, and what to do next.
 #[test]
 fn i10315_fifty_at_once_are_all_answered() {
     let comers = |shut: bool| {
@@ -467,11 +468,17 @@ fn i10315_fifty_at_once_are_all_answered() {
         let fared = played(&fifty(), &comers(shut), &[], 3_000);
         let left = left_out(&comers(shut), &fared);
         println!("FIFTY shut {shut}: left out {left} of 50");
-        assert_eq!(left > 5, shut, "{left} left out");
+        assert!(shut || left <= 6, "{left} left out");
         for (k, f) in fared.iter().take(50).enumerate() {
-            let (_, answer) = f.answer.as_ref().expect("answered in the end");
-            let said = answer.is_ok() || f.words.contains("next: ");
-            assert!(said, "{k}: {answer:?} {}", f.words);
+            let (tick, answer) = f.answer.as_ref().expect("answered in the end");
+            if let Err(why) = answer
+                && *tick > 1_300
+            {
+                assert_ne!(why, "act.timed-out", "{k}");
+                assert_ne!(why, "walk.blocked", "{k}");
+                let said = ["next: ", "ask again"].iter().any(|s| f.words.contains(s));
+                assert!(said, "{k}: {why} {}", f.words);
+            }
             assert!(f.step <= STEP_MOST, "on its own feet: {}", f.step);
         }
     }

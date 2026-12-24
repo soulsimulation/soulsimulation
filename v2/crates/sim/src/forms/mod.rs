@@ -3924,8 +3924,9 @@ impl Forms {
     }
 
     /// The walk of `body`'s run stalled (C21): one the crowd kept from its place before walks on instead of ending
-    /// (#10315, [`Forms::walks_on`]). Whether it does; if not, [`Forms::stall`] ends it. The first walk to a place that
-    /// stalls ends there and then, as every walk: its act may name another thing to go on to (#8276).
+    /// (#10315, [`Forms::walks_on`]). Its time over, it asks for its place once more from where it stands, and the
+    /// place's own refusal is its answer. Whether it was such a run; if not, [`Forms::stall`] ends it: the first walk to
+    /// a place that stalls ends there and then, as every walk, since its act may name another thing to go on to (#8276).
     pub fn stalled_in_crowd<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -3935,18 +3936,22 @@ impl Forms {
         let Some(&run) = self.by_body.get(&body) else {
             return false;
         };
-        let walks = |fr: &FormRun| fr.walk.is_some() && !fr.rounding;
-        if !self.crowded.contains_key(&run)
-            || !self.runs.get(&run).is_some_and(walks)
-            || !self.walks_on(run, now)
-        {
+        let walks = |fr: &FormRun| fr.walk.is_some() && fr.runner.place_walk().is_some();
+        if !self.crowded.contains_key(&run) || !self.runs.get(&run).is_some_and(walks) {
             return false;
         }
-        if let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) {
+        let why = match self.walks_on(run, now) {
+            true => Woke::Crowded,
+            false => Woke::Walked(Progress::Done),
+        };
+        if let Some(fr) = self.runs.get_mut(&run)
+            && let Some(d) = fr.walk.take()
+        {
+            fr.walked = true;
             Self::drop_walk(&mut self.walks, &mut self.marks, body);
             let _ = w.controller.release(body, d);
         }
-        self.wake(w, run, Woke::Crowded, now);
+        self.wake(w, run, why, now);
         true
     }
 
