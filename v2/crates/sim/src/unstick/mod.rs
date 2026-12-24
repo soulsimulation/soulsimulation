@@ -2855,7 +2855,23 @@ mod tests {
             // Ends on a line of cells; of no area.
             [[-3_000, -3_000], [0, -2_000], [-2_000, 7_000]],
             [[12_000, 12_000], [14_000, 14_000], [18_000, 18_000]],
+            // With corners and an edge exactly on lines of cells.
+            [[-16_000, 0], [16_000, 0], [0, -16_000]],
         ];
+        // A 6 m square of ground moved to (30 m, -20 m) and turned by some degrees, cut in 1 m squares, on whole mm.
+        for turn in [7.0_f64, 30.0, 45.0, 211.0] {
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let at = |x: i32, z: i32| {
+                let (x, z) = (f64::from(x) * 1000.0, f64::from(z) * 1000.0);
+                let c = (x * cos - z * sin, x * sin + z * cos);
+                [30_000 + c.0.round() as i32, -20_000 + c.1.round() as i32]
+            };
+            for (x, z) in (-3..3).flat_map(|x| (-3..3).map(move |z| (x, z))) {
+                let corners = [at(x, z), at(x + 1, z), at(x + 1, z + 1), at(x, z + 1)];
+                triangles.push([corners[0], corners[1], corners[2]]);
+                triangles.push([corners[0], corners[2], corners[3]]);
+            }
+        }
         // Slivers: 1 mm² or so over some metres, wherever they lie.
         for _ in 0..400 {
             let a = [next(15_000) as i32, next(15_000) as i32];
@@ -2882,18 +2898,23 @@ mod tests {
         let surface = crate::mover::Surface::new(node, pieces.clone());
         let um = |v: i32| i64::from(v) * 1000;
         let (mut on, mut off, mut rounded) = (0, 0, 0);
-        for case in 0..12_000 {
+        for case in 0..20_000 {
             let t = triangles[next(1 << 40).unsigned_abs() as usize % triangles.len()];
-            let along = |k: usize, i: i64| um(t[0][k]) + (um(t[1][k]) - um(t[0][k])) * i / 7;
+            let along = |k: usize, i: i64| um(t[0][k]) + (um(t[1][k]) - um(t[0][k])) * i / 10;
             let (x, z) = match case % 4 {
                 0 => (next(25_000_000), next(25_000_000)),
-                // Beside an edge or a corner.
+                // On an edge or a corner (tenths of a whole number of mm are whole µm), and beside it.
                 1 => {
-                    let i = next(7).abs();
-                    (along(0, i) + next(4), along(1, i) + next(4))
+                    let i = next(10).abs();
+                    let by = next(1) * next(4);
+                    (along(0, i) + by, along(1, i) + next(1) * by)
                 }
-                // Beside a line of cells.
-                2 => (next(1) * 16_000_000 + next(4), next(20_000_000)),
+                // On a line of cells and beside it, along either axis, on the ground's own edges too.
+                2 => {
+                    let line = next(2) * 16_000_000 + next(1) * next(4);
+                    let other = [next(24_000_000), along(1, next(10).abs())][case / 4 % 2];
+                    [(line, other), (other, line)][case / 8 % 2]
+                }
                 _ => {
                     let centre = |k: usize| (um(t[0][k]) + um(t[1][k]) + um(t[2][k])) / 3;
                     (centre(0), centre(1))
