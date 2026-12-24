@@ -1,0 +1,76 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-24 (#10182): the bus and the train of the lines. core-open-bus@1 and core-locomotive@2 are new; finished, both keep the gallery budgets. In the state every kit has while it is built (params.condition=construction) the generator adds its scaffold's parts one by one, as for the other kits pinned here, and the K=2 sweep finds them over the gallery's triangles, draws and, for the bus, materials. The locomotive's random[0] sample is that same state. core-railway@1 is a new rendering gap of the kind world-fixture, as core-road, core-footpath and core-track have: its bed is a shared surface. No budget, sample or gap check is relaxed.",
+  "findings": [
+    {
+      "def": "core-locomotive@2",
+      "hash": "b00afcf91bc9b9b6fa3263fe712db849d461e4aa3644819d758e6b7565d1d3cc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "1370 > 1200",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-locomotive@2",
+      "hash": "b00afcf91bc9b9b6fa3263fe712db849d461e4aa3644819d758e6b7565d1d3cc",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "26 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-locomotive@2",
+      "hash": "b00afcf91bc9b9b6fa3263fe712db849d461e4aa3644819d758e6b7565d1d3cc",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "1322 > 1200",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-locomotive@2",
+      "hash": "b00afcf91bc9b9b6fa3263fe712db849d461e4aa3644819d758e6b7565d1d3cc",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "24 > 4",
+      "fields": [
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-open-bus@1",
+      "hash": "41e5888b6d1cc033a8808ae368126e1b17d435195796a84ce2fa4c1b2c532f70",
+      "stage": "gallery-budget",
+      "code": "triangles",
+      "detail": "1280 > 1200",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-open-bus@1",
+      "hash": "41e5888b6d1cc033a8808ae368126e1b17d435195796a84ce2fa4c1b2c532f70",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "25 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    },
+    {
+      "def": "core-open-bus@1",
+      "hash": "41e5888b6d1cc033a8808ae368126e1b17d435195796a84ce2fa4c1b2c532f70",
+      "stage": "gallery-budget",
+      "code": "materials",
+      "detail": "5 > 4",
+      "fields": [
+        "params.condition=construction"
+      ]
+    }
+  ]
+}

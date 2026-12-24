@@ -2152,12 +2152,16 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/one_standing_point.rs"]
+mod one_standing_point;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
 #[path = "acts/put_reach.rs"]
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+// Its worlds are set up through hooks that only a debug build has.
+#[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]
 mod same_moment;
 #[path = "acts/seat_held.rs"]
