@@ -8716,6 +8716,7 @@ impl Engine {
         } else if let Some((at, q)) = beside {
             let (at, face) = guide(carry, at, q)?;
             if apart(front, at) <= skills::route::AT_SPOT {
+                look("turned", format!("{} held {turn:?} seated {q:?} as seated {:?}", show(crew), crate::assembly::turned_as_seated(turn, q)));
                 // Led there once: from here on the put says where it goes, as for any part.
                 if !crate::assembly::turned_as_seated(turn, q)? {
                     let axis = face
@@ -9128,7 +9129,7 @@ mod stand_back_tests {
 }
 
 /// TRIAL: what the engine sees, said once per change.
-pub(super) fn look(key: &str, s: String) {
+pub(crate) fn look(key: &str, s: String) {
     use std::io::Write;
     static LAST: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
     let mut last = LAST.lock().unwrap();

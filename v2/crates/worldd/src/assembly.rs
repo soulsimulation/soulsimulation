@@ -5568,6 +5568,7 @@ impl Assembly {
                         unswept.take().unwrap_or_default()
                     }
                     Err(why) => {
+                        crate::engine::steps::look("fed", format!("{why:?} from {from:?} end {end:?} most {} carriers {:?} apart {:?}", feed.most, carriers.iter().map(|c| (show(c.body), c.feet, c.grip, c.reach)).collect::<Vec<_>>(), feed.apart.iter().map(|c| (show(c.body), c.feet, c.reach)).collect::<Vec<_>>()));
                         // #8717: the feed's walk beside the part, and the part's own way, were judged against the
                         // ground and what rests on it, never a body: what of that at rest stops it, by name.
                         // Read once, however many places are asked for.
