@@ -1489,7 +1489,10 @@ fn i10278_a_second_activity_that_works_on_one_assembly_is_refused_and_the_open_o
     let free = opens(&mut w, 1, site).expect("no work is given");
     w.acts.set_worked(worked());
     let no = opens(&mut w, 2, site).expect_err("two are there");
-    let next = format!("with 0 in it: two there would work on the same parts; next: `join {}`", show(free));
+    let next = format!(
+        "with 0 in it: two there would work on the same parts; next: `join {}`",
+        show(free)
+    );
     assert!(no.detail.ends_with(&next), "{}", no.detail);
     // Past its time the empty one is open no more, and the other has no place: no join is named.
     w.t += 600_000_000;
@@ -1519,7 +1522,9 @@ fn i10278_a_second_activity_that_works_on_one_assembly_is_refused_and_the_open_o
     let (tree, mint) = (&mut w.tree, &mut w.mint);
     let no = w
         .acts
-        .offer(tree, mint, &mut due, ask, body, &kind, &role, site, asked, None)
+        .offer(
+            tree, mint, &mut due, ask, body, &kind, &role, site, asked, None,
+        )
         .expect_err("an offer there");
     assert_eq!(no.name, "activity-open-here");
     assert_eq!(w.acts.ids(), live);

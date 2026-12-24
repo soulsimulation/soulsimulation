@@ -1851,8 +1851,8 @@ impl Activities {
         let first = open
             .map(|(a, l)| {
                 let kind = self.kinds.get(&l.kind);
-                let full = kind
-                    .is_none_or(|k| Self::place_in(k, &self.apart, *a, l, &any).is_err());
+                let full =
+                    kind.is_none_or(|k| Self::place_in(k, &self.apart, *a, l, &any).is_err());
                 (full, std::cmp::Reverse(l.node.members.len()), *a)
             })
             .min();
