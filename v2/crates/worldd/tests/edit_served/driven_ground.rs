@@ -24,6 +24,10 @@ const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
 const LOAD: [i64; 2] = [21_250, -18_250];
+/// Where a box lies that one takes in both hands, and where they stand with it, facing the room its rider has to step off
+/// where it waits.
+const HELD: [i64; 2] = [26_000, -14_000];
+const HOLDS: [i64; 2] = [21_600, -18_250];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
 const CARPET: [i64; 2] = [20_000, -20_000];
@@ -49,6 +53,8 @@ enum With {
     Nothing,
     /// The load at [`LOAD`].
     Load,
+    /// The box at [`HELD`].
+    Held,
     /// The carpet and the mat at [`CARPET`] and [`MAT`].
     Low,
     /// The same with the mat at [`NEAR`].
@@ -74,6 +80,16 @@ fn load_entry() -> json::Value {
     json::parse(text).expect("an entry")
 }
 
+/// A box that one takes in both hands.
+fn box_entry() -> json::Value {
+    let text = r#"{"format": "souls-entry/1", "kind": "test:load", "owner": "thing",
+      "points": {"grip": {"role": "grip", "at_mm": [0, 250, 0]}},
+      "forms": {"take": {"who": "anyone", "steps": [{"step": "take", "move": "press", "at": "grip"}]}},
+      "geometry": {"bounds_mm": [500, 500, 500], "solids_mm": [[0, 0, 250, 250, 0, 0, 500]]},
+      "motion": {"how": "two_hands"}, "loose": {"ever": true}}"#;
+    json::parse(text).expect("an entry")
+}
+
 fn seeded(tag: &str) -> Yard {
     seeded_for(tag, 2, With::Nothing)
 }
@@ -95,6 +111,9 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         let carry = root.join("construction/carry.json");
         std::fs::copy(carry, entries.join("carry.json")).expect("a shipped entry");
         std::fs::write(entries.join("load.json"), load_entry().to_json()).unwrap();
+    }
+    if with == With::Held {
+        std::fs::write(entries.join("load.json"), box_entry().to_json()).unwrap();
     }
     let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
     let json::Value::Obj(top) = &mut f else {
@@ -147,6 +166,10 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
     if with == With::Load {
         let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
+    }
+    if with == With::Held {
+        let solid = "[0,0,250,250,0,0,500,5,0]";
+        rows.push(more("load", "load", HELD, solid, 0x4932_0006));
     }
     if with.low() {
         let mat = if with == With::Near { NEAR } else { MAT };
@@ -803,6 +826,48 @@ fn i4932_a_crews_load_is_not_set_down_where_one_that_waits_needs_the_ground() {
     let off = [at.x / 1_000 - LOAD[0], at.z / 1_000 - LOAD[1]];
     assert!(off.iter().all(|v| v.abs() < 100), "{off:?} mm from it");
     y.until(&server, None);
+}
+
+/// Whoever holds a box cannot set it down where one that waits needs the ground: they are told so by name and keep it,
+/// and set it down there once that has gone on.
+#[test]
+fn i4932_nobody_sets_down_by_hand_where_one_that_waits_needs_the_ground() {
+    let y = seeded_for("driven-by-hand", 3, With::Held);
+    let held = y.load.expect("a box");
+    let server = y.serve();
+    let [mut ada, mut bea, mut cal] = [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut cal, [2 * TO[0] - BESIDE[0], BESIDE[1]]);
+    goes(&y, &mut bea, [HELD[0], HELD[1] + 900]);
+    let got = bea.act("test:take", held, BTreeMap::new());
+    assert_eq!(got.kind, 1, "in both hands: {got:?}");
+    goes(&y, &mut bea, [HOLDS[0] + 2_000, HOLDS[1]]);
+    goes(&y, &mut bea, HOLDS);
+    rides(&y, &mut ada);
+    steps_in(&y, &mut cal);
+    y.until(&server, Some(1));
+    pass(&y.w, Duration::from_secs(1));
+    let stood = y.now();
+    let here = || BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    let got = bea.act("hands:set-down", held, here());
+    println!("#4932 by hand: {} {} {}", got.kind, got.reason, got.detail);
+    println!("#4932 it waits at {stood:?}, the box is held at {HOLDS:?}");
+    assert_eq!(y.does(), Some(1), "SETUP: it still waits");
+    let beside = (stood[1] - HOLDS[1]).abs() < 500;
+    assert!(beside, "SETUP: it waits beside whoever holds the box");
+    assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+    let body = body_of(&y.w, bea.soul);
+    assert_eq!(where_is(&y.w, held).0, Some(body), "she keeps it");
+    y.until(&server, Some(0));
+    y.until(&server, None);
+    let got = bea.act("hands:set-down", held, here());
+    assert_eq!(got.kind, 1, "once it has gone on: {got:?}");
+    let (on, slot, at) = where_is(&y.w, held);
+    assert_eq!((on, slot), (Some(y.w.ground), None));
+    println!("#4932 it lies at ({}, {}) mm", at.x / 1_000, at.z / 1_000);
+    assert!(
+        (at.z / 1_000 - stood[1]).abs() < 1_000,
+        "SETUP: beside where it waited"
+    );
 }
 
 /// Where a ride began others walk while its rider is still on the way, with nobody's edit there.
