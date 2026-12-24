@@ -23,12 +23,7 @@ fn seeded_long(tag: &str, cars: &[&str], souls: u64) -> Line {
 }
 
 /// The same with their middles so far `apart`, and those behind put into the world before the `first` one where that is last.
-fn seeded_as(
-    tag: &str,
-    cars: &[&str],
-    souls: u64,
-    (apart, last): ([i64; 2], bool),
-) -> Line {
+fn seeded_as(tag: &str, cars: &[&str], souls: u64, (apart, last): ([i64; 2], bool)) -> Line {
     let rails: Vec<String> = RAILS
         .iter()
         .map(|[x, z]| format!("[{x}000,{z}000]"))
@@ -686,7 +681,10 @@ fn i10182_somebody_between_two_of_them_is_never_touched() {
     assert_eq!(l.seat(b), stood, "nobody moved her");
     let near = all(&l).map(|id| l.near_of(id, if id == l.bus { FIRST } else { CAR }, b));
     println!("#10182 between two of them: {near:?} um");
-    assert!(near.iter().all(|&n| n >= 280_000), "none touched her: {near:?}");
+    assert!(
+        near.iter().all(|&n| n >= 280_000),
+        "none touched her: {near:?}"
+    );
     goes(&l, &mut bea, [-52_000, -106_000]);
     l.until("it goes on", |c| c.at.is_none() && c.waits.is_none());
 }

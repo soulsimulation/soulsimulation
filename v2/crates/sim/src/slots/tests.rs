@@ -6726,7 +6726,11 @@ fn i10182_a_rider_is_met_where_the_thing_is_not_where_they_got_on() {
             let near = near.iter().filter(|n| n.id == rider);
             near.map(|n| [n.position.x, n.position.z]).collect()
         };
-        assert_eq!(met(&w, 0), [[place_at.x, place_at.z]], "where they sat down");
+        assert_eq!(
+            met(&w, 0),
+            [[place_at.x, place_at.z]],
+            "where they sat down"
+        );
         let home = |_: Id| Some(put);
         let on = |w: &mut World, now: i64| w.slots.near_on_the_way(&mut w.c, &home, now);
         on(&mut w, 25 * S);
@@ -6734,12 +6738,20 @@ fn i10182_a_rider_is_met_where_the_thing_is_not_where_they_got_on() {
         let is = w.slots.moving[&w.chair].0.at(25 * S).expect("a time").0;
         let gone = is.z - put.z;
         assert!((10 * S..20 * S).contains(&gone), "on its way: {gone} um");
-        assert_eq!(met(&w, gone), [[place_at.x, place_at.z + gone]], "{calls}: in it");
+        assert_eq!(
+            met(&w, gone),
+            [[place_at.x, place_at.z + gone]],
+            "{calls}: in it"
+        );
         if calls {
             // Put down, its places still where it stood before: nobody is marked by the two of them mixed.
             w.slots.puts(w.chair, far);
             on(&mut w, 30 * S);
-            assert_eq!(met(&w, gone), [[place_at.x, place_at.z + gone]], "as it was");
+            assert_eq!(
+                met(&w, gone),
+                [[place_at.x, place_at.z + gone]],
+                "as it was"
+            );
         }
     }
 }
