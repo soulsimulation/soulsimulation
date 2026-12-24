@@ -70,6 +70,9 @@ test('#9210: an act that gives a Soul a place and also changes its thing is warn
   assert.deepEqual([apart.findings, apart.warnings], [[], []]);
   // a value the sitter sets is the same whoever sets it: the world holds only the place for it
   assert.deepEqual(C.checkText(bench(e => { e.forms.sit.effects.push({change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings, []);
+  // #10388: nor is it held for one taken from a count into the sitter's own hand; the world asks the count again as it is taken
+  const takes = [{change: 'set', field: 'sat', by: -1, event: 'counted'}, {change: 'create', kind: 'eden:ladle', into: 'actor_hand', event: 'counted'}];
+  assert.deepEqual(C.checkText(bench(e => { e.forms.sit.needs.push({need: 'state', field: 'sat', at_least: 1}); e.forms.sit.effects.push(...takes); })).warnings, []);
   const file = join(dir, 'counting-bench.json');
   writeFileSync(file, bench(e => { e.forms.sit.effects.push(count); }));
   const r = run(file);
