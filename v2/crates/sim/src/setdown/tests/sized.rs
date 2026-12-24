@@ -3,12 +3,12 @@
 use super::*;
 use replica::tree::{F_BORROWS, F_SCALE, Sizes};
 
-fn spot() -> Vec3 {
+pub(super) fn spot() -> Vec3 {
     Vec3::new(-39_000_000, 0, 30_000_000)
 }
 
 /// Things as their entries state them: width, height and depth, mm, whether a hand carries it, and what it is lain on.
-const THINGS: [(&str, [i64; 3], &str); 9] = [
+const THINGS: [(&str, [i64; 3], &str); 11] = [
     ("mug", [130, 100, 90], ""),
     ("saucer", [150, 15, 150], ""),
     ("tray", [400, 40, 300], ""),
@@ -30,10 +30,12 @@ const THINGS: [(&str, [i64; 3], &str); 9] = [
     ),
     ("tub", [760, 360, 700], ""),
     ("crate", [570, 570, 470], ""),
+    ("chair", [440, 915, 418], ""),
+    ("kettle", [560, 260, 200], ""),
 ];
 
 /// The built world whose set-downs know the sizes of [`THINGS`], as a running world's do.
-fn world() -> Eden {
+pub(super) fn world() -> Eden {
     let mut e = built();
     e.live = true;
     // One of the weight's kind, as each table here is, may have a thing standing in it.
@@ -56,14 +58,14 @@ fn world() -> Eden {
 }
 
 /// A `name` with no boxes of its own, on the ground at `at`.
-fn lying(e: &mut Eden, name: &str, at: Vec3) -> Id {
+pub(super) fn lying(e: &mut Eden, name: &str, at: Vec3) -> Id {
     let entry = Value::Text(Name::new(&format!("test:{name}")).unwrap());
     let (kind, g) = (e.names[4].clone(), e.ground);
     e.create_with(kind, g, at, g, BTreeMap::from([(F_BORROWS, entry)]))
 }
 
 /// Holder `body` sets a new `name` down by `word`: its id and where it is in the world, µm.
-fn puts(
+pub(super) fn puts(
     e: &mut Eden,
     body: Id,
     name: &str,
@@ -77,14 +79,14 @@ fn puts(
     Ok((thing, e.pos(thing)))
 }
 
-fn on(e: &mut Eden, body: Id, name: &str, top: Id) -> Vec3 {
+pub(super) fn on(e: &mut Eden, body: Id, name: &str, top: Id) -> Vec3 {
     puts(e, body, name, Word::On, Some(top))
         .unwrap_or_else(|r| panic!("{name}: {}: {}", r.name, r.detail))
         .1
 }
 
 /// How far apart two are on the plan, along x and z, µm.
-fn apart(a: Vec3, b: Vec3) -> [i64; 2] {
+pub(super) fn apart(a: Vec3, b: Vec3) -> [i64; 2] {
     [(a.x - b.x).abs(), (a.z - b.z).abs()]
 }
 

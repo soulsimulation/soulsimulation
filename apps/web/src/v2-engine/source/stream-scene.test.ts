@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, tileHeights } from './stream-scene.ts';
+import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { streamed } from '../ground-versions.ts';
+import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
 import type { NodeRec } from './source.ts';
 import { WorldState } from '../world-state.ts';
@@ -33,6 +35,7 @@ const WORLD: NodeRec[] = [
   at('bench', 'eden:bench@1', 'room', [2_000_000, 0, 0], { origin: 'e_bench1', def: 'core-bench@1' }),
   at('door', 'eden:door@1', 'g', [1_000_000, 0, 2_000_000], { origin: 'e_door1', def: 'core-door@2', fields: { 6: 1 } }),
   at('odd', 'eden:lab_thing@1220abcd', 'g', [5_000_000, 0, 5_000_000], { origin: 'e_odd1', def: 'lab-thing@1', solids: [[0, 0, 500, 250, 0, 0, 2000, 0, 0]] }),
+  at('water', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.water', outline: [[10_000, 10_000], [20_000, 10_000], [20_000, 20_000]], waterLevel: -200 }),
   at('shore', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.shore', outline: [[0, 0], [1, 0], [1, 1]] }),
   at('soul', 'souls:humanoid@1', 'g', [0, 0, 0], { soul: 's_1' }),
 ];
@@ -54,7 +57,7 @@ test('a hamlet from its stream: things at their world pose by their library defs
   assert.match(byId.get('e_odd1')!.def, /^v2-eden-lab-thing-/);
   assert.ok(s.plain.some((p) => p.startsWith('eden:lab_thing: its solids')));
   assert.deepEqual(s.state, { sky: { palette: 'dusk' }, time: { clock: 'real' } });
-  assert.equal(s.heights.get('0,0')![0], 1.5);
+  assert.equal((s.heights as Map<string, Float32Array>).get('0,0')![0], 1.5);
   // the snapshot is one the old page's model reads
   const m = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
   assert.equal(m.entities.size, 5);
@@ -91,6 +94,13 @@ test('the scene is offered once the stream has shown the open ground', () => {
   assert.equal((globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene, undefined);
   scene.receive({ t: 'part', p: { nodes: WORLD.slice(1), removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: { entities: number } }).__soulsStreamScene?.entities, 5);
+  // a creator shapes the ground while the page is open: the layer is given it, with the tiles that changed; two before it took one: any may have
+  groundTime.named = null; const again = (mm: number) => scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(mm)], tilesChanged: ['0,0'] }], removed: [] } });
+  assert.equal(groundTime.now!.get('0,0')![0], 1.5); again(7500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [7.5, ['0,0']]);
+  again(8500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [8.5, undefined]); groundTime.named = null;
+  // the connection is renewed: a ground that waited is older than the new copy, and equal tiles stay the ones that are drawn
+  again(9500); const was = groundTime.now!; new SceneFromStream('w').receive({ t: 'snapshot', s: { nodes: WORLD, removed: [] } });
+  assert.equal(tileHeights(groundTime.named!).get('0,0')![0], 1.5, 'the new copy, not the 9.5 m that waited'); assert.equal(streamed(groundTime.named!), false); assert.equal(groundTime.now, was, 'nothing is made again'); groundTime.named = null;
   // K1: flat ground with no terrain tiles (N2's test world) is the open ground too
   delete (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene;
   const flat = new SceneFromStream('flat');

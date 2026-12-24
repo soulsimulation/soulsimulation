@@ -42,6 +42,9 @@ export const filmLight = {
   glass: { value: new THREE.Vector4(0, 0, 0, 0) }, orbs: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** How tightly that light keeps to the middle: it falls from there to the rim as the cosine of the viewing angle to this power. */
   tight: { value: 5 },
+  /** 0: one even fall. Towards 1 the lamp has a shape: a small core, nearly white, and around it deeper colour at a third of
+   *  the strength, so that the glass in front stays to be seen. */
+  core: { value: 0 },
 };
 type Worn = THREE.Material & { envMap: THREE.Texture | null };
 const wearing = { glass: new Set<Worn>(), orbs: new Set<Worn>() };
@@ -78,8 +81,10 @@ const BODY = /* glsl */`{
 	}
 	float filmMiddle = pow( filmCos, uGlassTight );
 	float filmHot = max( uGlassGlow.r, max( uGlassGlow.g, uGlassGlow.b ) );
-	vec3 filmOwn = mix( vec3( 1.0 ), filmHot > 0.0 ? uGlassGlow.rgb / filmHot * filmMiddle : vec3( filmMiddle ), uGlassGlow.a );
-	vec3 filmGlow = totalEmissiveRadiance * diffuseColor.a * uGlassMirror.z * filmOwn + uGlassGlow.rgb * filmMiddle * min( diffuseColor.a * 20.0, 1.0 );
+	vec3 filmLamp = vec3( filmMiddle ), filmTint = filmHot > 0.0 ? uGlassGlow.rgb / filmHot : vec3( 1.0 );
+	if ( uGlassCore > 0.0 ) filmLamp = mix( filmLamp, 0.33 * filmMiddle * filmTint + pow( filmCos, 9.0 * uGlassTight ) * mix( vec3( 1.0 ), 1.0 / max( filmTint, vec3( 0.2 ) ), 0.4 ), uGlassCore );
+	vec3 filmOwn = mix( vec3( 1.0 ), filmTint * filmLamp, uGlassGlow.a );
+	vec3 filmGlow = totalEmissiveRadiance * diffuseColor.a * uGlassMirror.z * filmOwn + uGlassGlow.rgb * filmLamp * min( diffuseColor.a * 20.0, 1.0 );
 	// a hole in the map, or a body faded out, mirrors nothing; what it gives off stays as strong as without the film
 	vec3 filmAdd = filmMirror * uGlassFilm.w * min( diffuseColor.a * 20.0, 1.0 ) + filmGlow;
 	float filmShown = max( filmAdd.r, max( filmAdd.g, filmAdd.b ) );
@@ -110,16 +115,26 @@ function across(object: THREE.Object3D | null): number {
 export const isFilm = (group: 'glass' | 'orbs', material: THREE.Material, object: THREE.Object3D | null, { subjects }: LookRecord) => material.transparent && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true
   && lookMatches(subjects[group], material, object) && (group === 'orbs' || !lookMatches(subjects.orbs, material, object));
 
+/** Materials that wear thick coloured panes (./pane-glass.ts). */
+export const paneWears = new WeakSet<THREE.Material>();
+/** Does this material wear thick coloured panes: a shell that carries their numbers, in a world that gives them a thickness? */
+export function isPane(material: THREE.Material, object: THREE.Object3D | null, record: LookRecord): boolean {
+  if (!(record.glass.thickness > 0) || !isFilm('glass', material, object, record)) return false;
+  if (!object) return paneWears.has(material); // asked again after its mesh has gone
+  const { _pane: pane, color } = (object as THREE.Mesh).geometry?.attributes ?? {};
+  return !!color && !!pane && pane.itemSize === 3 && !(object as THREE.InstancedMesh).isInstancedMesh;
+}
+
 /** The film for the bodies a subject names, with the values of the group of the same name; not for those `except` takes. */
 export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values: (record: LookRecord) => GlassFilm,
   except: (material: THREE.Material, object: THREE.Object3D | null, record: LookRecord) => boolean = () => false) {
   const film = { value: new THREE.Vector4(1, 1, 3, 1) };
   registerLookPatch({
-    id: `film-${group}`, order, uniforms: { uGlassFilm: film, uGlassGlow: filmLight[group], uGlassTight: filmLight.tight, uGlassMirror: filmMirror[group] },
+    id: `film-${group}`, order, uniforms: { uGlassFilm: film, uGlassGlow: filmLight[group], uGlassTight: filmLight.tight, uGlassCore: filmLight.core, uGlassMirror: filmMirror[group] },
     // a body named as both is an orb
     applies: (material, object, record) => isFilm(group, material, object, record) && !except(material, object, record),
     patch: (shader) => shader.fragmentShader.includes('#include <lights_fragment_begin>')
-      && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;\nuniform float uGlassTight;')
+      && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;\nuniform float uGlassTight, uGlassCore;')
       && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY),
     enter: (material, object, { record }) => {
       const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;

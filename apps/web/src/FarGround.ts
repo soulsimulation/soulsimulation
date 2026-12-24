@@ -3,15 +3,13 @@
 // picture on; the real ground (2 m, WorldEntityLayer's sectors) is made for the squares near the camera, and for those
 // farther off whose miss the eye would still see. In the frame in which a square's real ground appears, its simple one
 // goes, and the other way round: never both, never neither.
-// Pure geometry and numbers: no model, no DOM (FarGround.test.ts).
+// Pure geometry and numbers: no model, no DOM (FarGround.test.ts). A file of its own that only a large world's page loads;
+// what every page asks (is this ground large?) is in ground-size.ts.
 import * as THREE from 'three';
+import { BLOCK_M, blocksOf, type Blocks, type Extent } from './ground-size.ts';
 
-/** Side of a square, one of WorldEntityLayer's terrain sectors; the simple form's step; its cells along a side. */
-export const BLOCK_M = 256, FAR_STEP_M = 32, FAR_CELLS = BLOCK_M / FAR_STEP_M;
-/** The largest ground that is drawn whole, in squares. Up to here every square is real ground at once, as it always was:
- *  7 by 7 of them are the 1.5 km that a page holds and draws without a second thought (today's largest world, 1.2 km, has 36);
- *  memory and time to open grow with the area, and beyond this they are no longer those of a small world. */
-export const WHOLE_GROUND_BLOCKS = 49;
+/** The simple form's step; its cells along a square's side. */
+export const FAR_STEP_M = 32, FAR_CELLS = BLOCK_M / FAR_STEP_M;
 /** Real ground at least this near, however well the simple form fits: what stands, walks and drapes there needs it. */
 export const REAL_WITHIN_M = 400;
 /** The simple form is drawn while its miss is under so many points of the screen. */
@@ -19,17 +17,13 @@ export const MISS_PX = 1;
 /** Real ground goes again beyond this many times the distance at which it came. */
 export const KEEP_RATIO = 1.3;
 
-export type Extent = readonly [number, number, number, number];
-export type Blocks = { x: number; z: number; nx: number; nz: number };
-/** The squares a ground of 64 m tiles covers: number of the first, and how many each way. */
-export function blocksOf([x0, z0, x1, z1]: Extent, tileM = 64): Blocks {
-  const per = BLOCK_M / tileM, at = (v: number) => Math.floor(Math.floor(v / tileM) / per), to = (v: number) => Math.floor((Math.ceil(v / tileM) - 1) / per);
-  const x = at(x0), z = at(z0); return { x, z, nx: to(x1) - x + 1, nz: to(z1) - z + 1 };
-}
-export const largeGround = (extent: Extent): boolean => { const b = blocksOf(extent); return b.nx * b.nz > WHOLE_GROUND_BLOCKS; };
-
-/** The ground as this file reads it: a 64 m tile's heights, 65 by 65, a metre apart, edges shared. */
-export type TileSource = { extent: Extent; tile: (tx: number, tz: number) => ArrayLike<number> };
+/** What is drawn of a square, where the world gives it ready (a sheet: v2-engine/source/sheet-ground.ts): at its 9 by 9
+ *  corners the height (NaN: no ground), the mean slope to +x and +z and the steepest round each; in its 8 by 8 cells the
+ *  lowest and highest height; and how far the simple form misses. */
+export type SquareForm = { height: Float32Array; lean: Float32Array; steep: Float32Array; low: Float32Array; high: Float32Array; miss: number };
+/** The ground as this file reads it: a 64 m tile's heights, 65 by 65, a metre apart, edges shared; or, where the whole ground
+ *  is not in the page, each square's form and a place's height and steepest slope. */
+export type TileSource = { extent: Extent; tile: (tx: number, tz: number) => ArrayLike<number>; form?: (x: number, z: number) => SquareForm | null; point?: (x: number, z: number) => [number, number] };
 const TILE = 64, ROW = TILE + 1, PER = BLOCK_M / TILE, HALF = FAR_STEP_M;
 /** Colours places: `at` has x, height, z and slope of each, `rgb` gets linear colours; `done` when they are final. */
 export type Colourer = (at: Float64Array, done: (rgb: Float32Array) => void) => void;
@@ -69,6 +63,8 @@ export class FarGround {
   private readonly tiles: readonly [number, number, number, number];
   /** Per cell, from the real ground in it: the mean slope to +x and +z of its four quarters, and its steepest (rise over run). */
   private readonly lean: Float32Array; private readonly steepest: Float32Array;
+  /** The same at the corners, where the source gives forms: mean slope to +x and +z, steepest slope. */
+  private readonly corners: Float32Array | null;
   private readonly position: THREE.BufferAttribute; private readonly normal: THREE.BufferAttribute; private readonly color: THREE.BufferAttribute; private readonly steep: THREE.BufferAttribute; private readonly index: THREE.BufferAttribute;
   private readonly cells: GroundCells;
   /** The last changes, oldest first; `count` goes up with each (the mesh's `userData.changes`). */
@@ -80,7 +76,7 @@ export class FarGround {
     this.tiles = [Math.floor(extent[0] / TILE), Math.floor(extent[1] / TILE), Math.ceil(extent[2] / TILE) - 1, Math.ceil(extent[3] / TILE) - 1];
     this.miss = new Float32Array(n); this.low = new Float32Array(n); this.high = new Float32Array(n);
     this.gw = b.nx * FAR_CELLS + 1; this.gh = b.nz * FAR_CELLS + 1; this.grid = new Float32Array(this.gw * this.gh).fill(NaN);
-    const cx = b.nx * FAR_CELLS, cz = b.nz * FAR_CELLS; this.lean = new Float32Array(cx * cz * 8); this.steepest = new Float32Array(cx * cz);
+    const cx = b.nx * FAR_CELLS, cz = b.nz * FAR_CELLS; this.lean = new Float32Array(source.form ? 0 : cx * cz * 8); this.steepest = new Float32Array(source.form ? 0 : cx * cz); this.corners = source.form ? new Float32Array(this.gw * this.gh * 3) : null;
     this.cells = { x: b.x * BLOCK_M, z: b.z * BLOCK_M, step: FAR_STEP_M, nx: cx, nz: cz, low: new Float32Array(cx * cz).fill(NaN), high: new Float32Array(cx * cz).fill(NaN) };
     const g = new THREE.BufferGeometry();
     this.position = new THREE.BufferAttribute(new Float32Array(n * CORNERS * 3), 3); this.normal = new THREE.BufferAttribute(new Float32Array(n * CORNERS * 3), 3); this.index = new THREE.BufferAttribute(new Uint32Array(n * INDICES), 1);
@@ -115,6 +111,15 @@ export class FarGround {
   /** One square from its tiles: the corners' heights exactly, then what the simple form leaves out of the rest. */
   private read(k: number) {
     const { nx, x: bx, z: bz } = this.blocks, { cells } = this, bi = k % nx, bj = Math.floor(k / nx), Q = HALF / 2; let miss = 0, low = Infinity, high = -Infinity;
+    if (this.source.form && this.corners) {
+      const f = this.source.form(bx + bi, bz + bj), W = FAR_CELLS + 1;
+      for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+        const g = (bj * FAR_CELLS + j) * this.gw + bi * FAR_CELLS + i, o = j * W + i; if (f && !Number.isNaN(f.height[o])) { this.grid[g] = f.height[o]; this.corners[g * 3] = f.lean[o * 2]; this.corners[g * 3 + 1] = f.lean[o * 2 + 1]; this.corners[g * 3 + 2] = f.steep[o]; }
+        if (i === FAR_CELLS || j === FAR_CELLS) continue;
+        const cell = (bj * FAR_CELLS + j) * cells.nx + bi * FAR_CELLS + i, c = j * FAR_CELLS + i, lo = f ? f.low[c] : NaN, hi = f ? f.high[c] : NaN; cells.low[cell] = lo; cells.high[cell] = hi; if (lo < low) low = lo; if (hi > high) high = hi;
+      }
+      this.miss[k] = f?.miss ?? 0; this.low[k] = low; this.high[k] = high; return;
+    }
     for (let tj = 0; tj < PER; tj++) for (let ti = 0; ti < PER; ti++) {
       const tx = (bx + bi) * PER + ti, tz = (bz + bj) * PER + tj; if (!this.has(tx, tz)) continue;
       const t = this.source.tile(tx, tz), gi = bi * FAR_CELLS + ti * 2, gj = bj * FAR_CELLS + tj * 2;
@@ -141,7 +146,8 @@ export class FarGround {
     const { nx, x: bx, z: bz } = this.blocks, { cells } = this, p = this.position.array as Float32Array, n = this.normal.array as Float32Array, s = this.steep.array as Uint8Array, foot = this.miss[k] + 0.05;
     for (let c = 0; c < CORNERS; c++) {
       const [i, j] = this.corner(k, c), y = this.grid[j * this.gw + i], o = (k * CORNERS + c) * 3, h = Number.isNaN(y) ? 0 : y; let x = 0, z = 0, m = 0, steep = 0;
-      for (let q = 0; q < 4; q++) { // the quarter of each cell round the corner that touches it
+      if (this.corners && !Number.isNaN(y)) { const g = (j * this.gw + i) * 3; x = this.corners[g]; z = this.corners[g + 1]; steep = this.corners[g + 2]; m = 1; }
+      else if (!this.corners) for (let q = 0; q < 4; q++) { // the quarter of each cell round the corner that touches it
         const ci = i - 1 + (q & 1), cj = j - 1 + (q >> 1); if (ci < 0 || cj < 0 || ci >= cells.nx || cj >= cells.nz) continue;
         const cell = cj * cells.nx + ci; if (Number.isNaN(cells.low[cell])) continue;
         x += this.lean[(cell * 4 + 3 - q) * 2]; z += this.lean[(cell * 4 + 3 - q) * 2 + 1]; m++; steep = Math.max(steep, this.steepest[cell]);
@@ -158,8 +164,10 @@ export class FarGround {
   private send(k: number, ...what: THREE.BufferAttribute[]) { for (const a of what) { const n = a.array.length / (this.blocks.nx * this.blocks.nz); a.addUpdateRange(k * n, n); a.needsUpdate = true; } }
   /** One place of the real ground as `Colourer` wants it: x, height, z, slope. */
   private sample(at: Float64Array, o: number, px: number, pz: number) {
-    const [tx0, tz0, tx1, tz1] = this.tiles, x = Math.min(Math.max(px, tx0 * TILE), (tx1 + 1) * TILE - 1), z = Math.min(Math.max(pz, tz0 * TILE), (tz1 + 1) * TILE - 1), tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.source.tile(tx, tz), v = (z - tz * TILE) * ROW + x - tx * TILE, y = t[v];
-    at[o] = x; at[o + 1] = y; at[o + 2] = z; at[o + 3] = Math.hypot(t[v + 1] - y, t[v + ROW] - y);
+    const [tx0, tz0, tx1, tz1] = this.tiles, x = Math.min(Math.max(px, tx0 * TILE), (tx1 + 1) * TILE - 1), z = Math.min(Math.max(pz, tz0 * TILE), (tz1 + 1) * TILE - 1); at[o] = x; at[o + 2] = z;
+    if (this.source.point) { [at[o + 1], at[o + 3]] = this.source.point(x, z); return; }
+    const tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.source.tile(tx, tz), v = (z - tz * TILE) * ROW + x - tx * TILE, y = t[v];
+    at[o + 1] = y; at[o + 3] = Math.hypot(t[v + 1] - y, t[v + ROW] - y);
   }
   /** Points of a square's picture from (i, j), `wide` each way: the colour there over what the two triangles give. */
   private point(k: number, i: number, j: number, wide: number, rgb: Float32Array, q: number) {
@@ -244,7 +252,7 @@ export class FarGround {
   }
   /** The squares that need their real ground, nearest first, seen from there; `perM`: points of the screen that a metre fills
    *  at a metre's distance. `had`: squares that have it now, which keep it a little longer. */
-  wanted(eye: { x: number; y: number; z: number }, perM: number, had?: ReadonlySet<string> | ReadonlyMap<string, unknown>): string[] {
+  wanted(eye: { x: number; y: number; z: number }, perM: number, had?: { has(square: string): boolean }): string[] {
     const out: [number, string][] = [], { nx, nz, x: bx, z: bz } = this.blocks;
     for (let k = 0; k < nx * nz; k++) {
       if (this.low[k] > this.high[k]) continue; // no ground there

@@ -18,7 +18,8 @@
 //!   is the sequence of the reversed batch's first effect ([`replica::edit::reverses`]).
 //! - **Same ids.** Undoing a removal brings back the same things with their ids (TRUNK, "Settled at reconciliation";
 //!   `v2/docs/ids.md` rule 4), so a redo of an undone place gives back the id the place minted, and later batches still
-//!   point at what they named.
+//!   point at what they named. A thing that was on its way comes back where it was put down last, not where its course has
+//!   come to since.
 //! - **Checked like any batch.** An undo or redo passes G1's gate (the world's one creator, at most
 //!   [`replica::edit::NODES_MOST`] changed nodes) and the caller's rule: G2's guard and judge (#2761) where wired. It is
 //!   refused `undo.conflict` when a node it touches changed since the batch it reverses: the node's content hash differs
@@ -63,6 +64,7 @@ use replica::encode::{Name, Value, encode};
 use replica::hash::node_hash_without;
 use replica::ids::{Hash, Id};
 use replica::pose::{Frame, Pose};
+use replica::schedule::{F_COURSE, F_STEER, calls::F_CALLS};
 use replica::sky;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -282,7 +284,8 @@ struct Was {
     /// Its pose in its parent's frame; none for the zone's root.
     pose: Option<Pose>,
     audience: Audience,
-    fields: BTreeMap<u64, Value>,
+    /// Shared with the tree they were read from: the open ground's hold all its tiles.
+    fields: Arc<BTreeMap<u64, Value>>,
     moving: bool,
 }
 
@@ -344,7 +347,7 @@ impl Before {
                     parent: n.parent(),
                     pose,
                     audience: n.audience(),
-                    fields: n.fields().clone(),
+                    fields: Arc::clone(n.shared_fields()),
                     moving: n.moved().is_some(),
                 },
             );
@@ -420,10 +423,10 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset ([`unset`], and a part's origin laid back), so such a field and its absence are the same state, and what the
 /// world alone writes after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the
-/// air (#9493), and on its root the sky's facts, which its timers write (#9771; those an edit set itself are compared
-/// apart, [`Batch::sky`]). It is worked out on the live tree once for an edit and three times for its undo, so a ground
-/// as large as the world stands in it by its blocks' hash (#10197). It is kept in memory only, with the rest of the
-/// history ([`History`]): no build ever compares one it did not make itself.
+/// air (#9493), where a thing it moves itself walks (#10179), and on its root the sky's facts, which its timers write
+/// (#9771; those an edit set itself are compared apart, [`Batch::sky`]). It is worked out on the live tree once for an
+/// edit and three times for its undo, so a ground as large as the world stands in it by its blocks' hash (#10197). It is
+/// kept in memory only, with the rest of the history ([`History`]): no build ever compares one it did not make itself.
 fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
     use crate::activity::carry;
     let n = unset.tree.handle(id).and_then(|h| unset.tree.node(h))?;
@@ -436,6 +439,7 @@ fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
             || k == crate::structure::F_BRACED
             || k == crate::structure::F_KEEPS
             || [carry::F_LEFT_HELD, carry::F_LEFT_IN_AIR].contains(&k)
+            || [replica::roam::F_ROAM, replica::roam::F_ROAM_NOW].contains(&k)
     };
     // A part's origin laid back (#5453: `[]`) reads as none: a part put back exactly where it lay is unchanged.
     let no_origin = |k, v: &replica::encode::Value| {
@@ -641,7 +645,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 kind: w.kind.clone(),
                 pose,
                 audience: w.audience,
-                fields: w.fields.clone(),
+                fields: brought_back(&w.fields),
             },
         });
         stack.extend(kids.get(&id).into_iter().flatten().rev());
@@ -716,7 +720,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 },
             });
         }
-        for (field, to) in &w.fields {
+        for (field, to) in w.fields.iter() {
             let at = (*id, *field);
             let here = n.fields().get(field);
             // #10197: of a field in blocks, which may be as large as the world, only the rows written are compared.
@@ -758,6 +762,18 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
         }
     }
     Ok(out)
+}
+
+/// What a removed thing with these `fields` comes back with: all of them, but for one that was driven or went from stop to
+/// stop, what had it on its way (#4932, #10182). Its course went on while it was gone, so with it the thing would be
+/// wherever that has come to by now, where nobody asked who stands there. It comes back where it was put down last, as the
+/// guard asks about it, and sets off anew.
+fn brought_back(fields: &BTreeMap<u64, Value>) -> BTreeMap<u64, Value> {
+    let mut out = fields.clone();
+    if fields.contains_key(&F_CALLS) || crate::ground::scene::under_way(fields) {
+        out.retain(|k, _| ![F_COURSE, F_STEER, F_CALLS].contains(k));
+    }
+    out
 }
 
 /// `writes` as effects from sequence `first`: a run of writes with the same writer and audience shares one effect,
@@ -1274,7 +1290,7 @@ impl History {
             .map(|id| (id, settled(&unset, id)))
             .collect();
         let root = tree.node(tree.root()).map(|n| n.id());
-        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &w.fields);
+        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())
             .filter(|which| {
                 // A creator's weather may be set by its end alone.

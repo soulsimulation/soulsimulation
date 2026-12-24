@@ -3,7 +3,7 @@
 // Geometry is cached per (def hash, palette) so many instances share one BufferGeometry.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { expandKitProgram, kitArgs, kitWhen, type KitArgs, type KitProgramArgs, type KitShape } from '@souls/generators';
+import { expandKitProgram, KIT_OWN_PIVOT, kitArgs, kitWhen, type KitArgs, type KitProgramArgs, type KitShape } from '@souls/generators';
 import { fallingWaterMaterial, fallingWaterSheets, isSprayShape, rippleMaterial, type Disc } from '../fx/water.ts';
 import { flameClusters, flameHint, isFlameShape, isSmokeShape, mountFlames, smokeSources } from '../fx/flames.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
@@ -172,13 +172,17 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
   const byClass = new Map<string, THREE.BufferGeometry[]>();
   const byRole = new Map<string, KitShape[]>(), smoke: KitShape[] = [], discs: Disc[] = [];
   const color = new THREE.Color(), surfaces = args.v === 2 && args.surfaces === true; // Y1: the kit's surfaces opt-in
+  // a wheel part that names no pivot turns with the first wheel that does, as all did when a role had one pivot
+  const axle = args.shapes.find((s) => s.role === 'wheel' && s.pivot && (!s.when || kitWhen(s.when, ctx.params ?? {}, ctx.state ?? {})))?.pivot;
   for (const sh of args.shapes) {
     if (sh.when && !kitWhen(sh.when, ctx.params ?? {}, ctx.state ?? {})) continue;
     if (ctx.smokeFx && isSmokeShape(sh)) { smoke.push(sh); continue; } // W2: drawn by the atmosphere's moving smoke
     // W2: a glowing flame-tinted shape (or a warm glow in a def that says fire) is a flame, role or not (fx/flames.ts)
     const role = sh.role ?? (isFlameShape(sh, !!ctx.flameHint, ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))) ? 'flame' : undefined);
-    // E2: each gondola (role `gondola`, pivoted at its own hanger) is a group of its own, so it can hang from the turning wheel
-    if (role) { const key = role === 'gondola' && sh.pivot ? `gondola#${sh.pivot.join(',')}` : role, list = byRole.get(key) ?? []; list.push(sh); byRole.set(key, list); continue; }
+    // E2: each gondola (role `gondola`, pivoted at its own hanger) is a group of its own, so it can hang from the turning wheel;
+    // #4932: so is each wheel, about its own axle
+    const own = role && KIT_OWN_PIVOT.has(role) ? sh.pivot ?? (role === 'wheel' ? axle : undefined) : undefined;
+    if (role) { const key = own ? `${role}#${own.join(',')}` : role, list = byRole.get(key) ?? []; list.push(sh); byRole.set(key, list); continue; }
     color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material)));
     const k = classOf(sh, args.v, surfaces) + (isSprayShape(sh) ? ' spray' : ctx.plant ? plantPart(sh, ctx.plant) : ''); const list = byClass.get(k) ?? [];
     if (sh.material === 'water' && sh.kind === 'cyl' && !sh.role) discs.push({ x: sh.at[0], y: sh.at[1] + (sh.h ?? 1) / 2 * (sh.scale?.[1] ?? 1), z: sh.at[2], r: (sh.r ?? 0.5) * (sh.scale?.[0] ?? 1) }); list.push(placed(sh, args.round, args.v, color, undefined, args.v === 2 && !!kitClassSurface(k, surfaces))); byClass.set(k, list);
@@ -203,7 +207,7 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     // pivot: explicit on any shape, else the top centre of the role's parts (legs swing from the hip)
     const explicit = shapes.find((s) => s.pivot)?.pivot;
     const pv = explicit ? new THREE.Vector3(...explicit) : (() => { const b = new THREE.Box3(); for (const s of shapes) b.expandByPoint(new THREE.Vector3(...s.at)); const c = b.getCenter(new THREE.Vector3()); return new THREE.Vector3(c.x, b.max.y + (role.startsWith('leg') || role.startsWith('arm') ? (shapes[0].h ?? shapes[0].size?.[1] ?? 0.2) / 2 : 0), c.z); })();
-    const pivot = new THREE.Group(); pivot.name = `role:${role}`; pivot.position.copy(pv); pivot.userData.role = role; pivot.userData.rest = pivot.quaternion.clone();
+    const pivot = new THREE.Group(); pivot.name = `role:${role}`; pivot.position.copy(pv); pivot.userData.role = role; pivot.userData.rest = pivot.quaternion.clone(); if (explicit) pivot.userData.pivoted = true;
     if (role === 'flame') pivot.userData.flames = flameClusters(shapes, pv); // W2: where the animated fires go
     if (args.v !== 2) {
       const geos = shapes.map((sh) => { color.set(ctx.tint(sh.tint, sh.color ?? ctx.materials.colorOf(sh.material))); return placed(sh, args.round, args.v, color, pv); });

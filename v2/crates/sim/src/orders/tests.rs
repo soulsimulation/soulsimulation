@@ -1456,6 +1456,54 @@ fn i9076_a_follows_record_is_the_followers_own_where_its_leader_is_hidden() {
     );
 }
 
+/// #3915: a follow ends by the rule it is accepted by, told to its own body alone: along a trail, beside its leader and at
+/// an offset from it. One whose Soul sees its leader goes on, in each of the three.
+#[test]
+fn i3915_a_follow_ends_by_the_rule_it_is_accepted_by() {
+    use replica::world_model::Audience;
+    let mut w = world();
+    let leader = w.body(3_000, -6_000);
+    let beside = || vec![(3, Value::Uint(500_000))];
+    let offset = |x| vec![(4, Value::Array(vec![Value::Uint(x), Value::Uint(0)]))];
+    let kept = [
+        (w.body(-3_000, -6_000), Vec::new()),
+        (w.body(-3_000, -3_000), beside()),
+        (w.body(5_000, -3_000), offset(1_000_000)),
+    ];
+    let sees = [
+        (w.body(3_000, -3_000), Vec::new()),
+        (w.body(0, -3_000), beside()),
+        (w.body(9_000, -6_000), offset(3_000_000)),
+    ];
+    let mut ids = BTreeMap::new();
+    for (b, place) in kept.iter().chain(&sees) {
+        let i = w.intent(*b, "souls:follow", Some(leader), place.clone(), 600_000_000);
+        ids.insert(*b, w.accept(&i).expect("follows"));
+    }
+    for _ in 0..10 {
+        w.tick();
+    }
+    assert!(w.ends().is_empty(), "all follow: {:?}", w.ends());
+    let kept = kept.map(|(b, _)| b);
+    w.shut = Some((leader, BTreeSet::from(kept)));
+    let at = w.orders.log.len();
+    for _ in 0..10 {
+        w.tick();
+    }
+    let end: BTreeMap<_, _> = (kept.iter())
+        .map(|b| (ids[b], TARGET_GONE.to_owned()))
+        .collect();
+    assert_eq!(w.ends(), end);
+    assert!(kept.iter().all(|b| w.orders.open(*b).is_none()));
+    assert!(sees.iter().all(|(b, _)| w.orders.open(*b).is_some()));
+    let told: Vec<(Id, Audience)> = w.orders.log[at..]
+        .iter()
+        .filter(|e| kept.contains(&e.envelope.node))
+        .map(|e| (e.envelope.node, e.envelope.audience))
+        .collect();
+    assert_eq!(told, kept.map(|b| (b, Audience::Of(b))), "each its own end");
+}
+
 /// The ordinary fixture with the chair's way always taken (`place-way-taken`), so a head at its spot waits.
 struct Taken<'a>(W<'a>);
 

@@ -956,6 +956,76 @@ fn i9110_the_one_who_offered_from_afar_is_told_at_the_accept_and_the_acceptor_in
     assert_eq!(told(&k).len(), 1, "nothing more is said once it holds");
 }
 
+/// #10060: a frame its two holders take out keeps its turn in their hands when the second to join held it first. Soul 3
+/// opened frame 1's hold crew and Soul 4 joined it; Soul 3 walks off and back, so Soul 4's hold is the older one. They
+/// take the frame out and stand still with it; then the world is killed and served again.
+#[test]
+fn i10060_a_frame_its_holders_take_out_does_not_turn_in_their_hands() {
+    use super::held_unstuck::carried_pose;
+    let (mut k, crews) = Bay::down_to("i10060-ends", 6);
+    let (c, frame, z) = (crews.unwrap()[0], k.frames[0], outside(FRAME_Z[0]));
+    k.walk(&[(2, Bay::at(-BESIDE - 2_000, z))], "Soul 3 off");
+    let of = |k: usize, b: &Bay| body_of(&b.w, b.w.souls[k]);
+    let (to, by_way) = told_to_stand(&k.w, c, of(2, &k));
+    assert_eq!(by_way, None, "a clear point is named");
+    k.walk(&[(2, to)], "and back to the point the world named");
+    pass(&k.w, Duration::from_millis(500));
+    let held = |k: &Bay| -> Vec<Id> {
+        let h = worldd::engine::holds_on(served_copy(&k.w).0.tree(), c);
+        h.expect("its holds").holds.iter().map(|h| h.body).collect()
+    };
+    let first = [of(3, &k), of(2, &k)];
+    assert_eq!(held(&k), first, "SETUP: Soul 4 held it first");
+    // Where a metre along the frame points on the ground's plan, mm: in its crew's hands, or wherever it is.
+    let heading = |k: &Bay| -> (Option<Id>, [i64; 2]) {
+        let (copy, _) = served_copy(&k.w);
+        let t = copy.tree();
+        let h = t.handle(frame).unwrap();
+        let x = carried_pose(t, frame, k.w.ground).unwrap_or_else(|_| {
+            sim::ground::scene::xform_to(t, h, t.handle(k.w.ground).unwrap()).unwrap()
+        });
+        let x = x.rot.rotate(v3(1_000_000, 0, 0)).unwrap();
+        (t.node(h).unwrap().parent(), [x.x / 1000, x.z / 1000])
+    };
+    let (_, was) = heading(&k);
+    let still = |k: &Bay, when: &str| {
+        let (on, now) = heading(k);
+        let off = (now[0] - was[0]).abs() + (now[1] - was[1]).abs();
+        println!("#10060 {when}: on {on:?}, turned {off} mm a metre");
+        assert!(off < 50, "{when}: turned from {was:?} to {now:?}");
+        on
+    };
+    let (bay, slot, _) = where_is(&k.w, frame);
+    let got = k.act(2, "part:unseat", c, frame);
+    k.ok(got, "frame 1 taken out by its holders");
+    for i in 1..=30 {
+        pass(&k.w, Duration::from_millis(100));
+        assert_eq!(still(&k, &format!("{i}00 ms after")), Some(c), "held on");
+    }
+    assert_eq!(held(&k), first, "each at the end it had");
+    // Soul 3 opened the crew, so it is the one who names where the frame goes, whoever is in front.
+    let to = [
+        (1, bay.unwrap().to_value()),
+        (2, Value::Uint(slot.unwrap())),
+    ];
+    let mut named = |who: usize| k.hands[who].act("carry:goal", c, BTreeMap::from(to.clone()));
+    let got = named(3);
+    assert_eq!(got.reason, "goal.not-the-opener", "{got:?}");
+    let got = named(2);
+    assert_eq!(got.kind, 1, "the opener names the goal: {got:?}");
+
+    let tick = world_tick(&k.w);
+    k.hands.clear();
+    let _ = k._s.child.kill();
+    let _ = k._s.child.wait();
+    k._s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
+    k._s.line("listening ", 120);
+    for i in 1..=6 {
+        std::thread::sleep(Duration::from_millis(500));
+        still(&k, &format!("{i} half seconds after a restart"));
+    }
+}
+
 /// #9152: two members whose walks end in one tick both hold. Souls 5 and 6 form frame 2's hold crew from 2 m out on
 /// either side, the same way off: both are told where to stand, and no hold is written. They walk to their points at
 /// once, the same distance at the same pace. The crew's holds name both, in one write. Before, each walk's end wrote

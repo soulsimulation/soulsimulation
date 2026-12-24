@@ -1,0 +1,458 @@
+{
+  "format": "souls-effect-cases/1",
+  "about": "eden:shared_meal's round (#9535): the cook serves and steps away; the meal ends by the world's own timer with no cook at the pot, and a diner keeps the roll in its hand; a cook still at the pot cannot serve a second meal; once it has stepped away, whoever takes the pot sets the table by that and serves.",
+  "cases": [
+    {
+      "name": "shared_meal/the_meal_ends_with_no_cook_and_empties_no_hand",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:shared_meal",
+            "fields": {
+              "served": true
+            },
+            "links": {
+              "diner": [
+                "b2"
+              ],
+              "cook": []
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": "r1",
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          },
+          "r1": {
+            "kind": "eden:bread_roll"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "t1",
+            "form": "finish"
+          },
+          "receipt": "shared_meal_r1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "served",
+                "n": 28,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "eaten",
+                "n": 31,
+                "to": 1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:meal_finished",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:meal_eaten",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b2",
+          "act": {
+            "this": "t1",
+            "form": "dine"
+          },
+          "receipt": "shared_meal_r2",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 0
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:shared_meal",
+          "fields": {
+            "served": 0,
+            "eaten": 1
+          },
+          "links": {
+            "diner": [
+              "b2"
+            ],
+            "cook": []
+          }
+        },
+        "b2": {
+          "hands": {
+            "left": "r1",
+            "right": null
+          },
+          "links": {
+            "soul": [
+              "s2"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "shared_meal/a_second_meal_once_a_cook_takes_the_pot_anew",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:shared_meal",
+            "fields": {
+              "served": false,
+              "eaten": true
+            },
+            "links": {
+              "diner": [
+                "b2"
+              ],
+              "cook": [
+                "b1"
+              ]
+            },
+            "slots": {
+              "at_the_pot": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": "r1",
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          },
+          "r1": {
+            "kind": "eden:bread_roll"
+          }
+        }
+      },
+      "do": [
+        {
+          "actor": "b1",
+          "act": {
+            "this": "t1",
+            "form": "serve"
+          },
+          "receipt": "shared_meal_r4",
+          "expect": {
+            "verdict": "no",
+            "reason": "field_differs",
+            "need": 1
+          }
+        },
+        {
+          "actor": "b1",
+          "act": {
+            "this": "t1",
+            "form": "leave_cook"
+          },
+          "receipt": "shared_meal_r5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "unlink",
+                "node": "t1",
+                "link": "cook",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "room"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:stepped_away_from_the_pot",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:left_the_pot",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:put_the_ladle_back",
+                "node": "t1",
+                "changes": []
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b1",
+          "act": {
+            "this": "t1",
+            "form": "join_cook",
+            "args": {
+              "place": "at_the_pot"
+            }
+          },
+          "receipt": "shared_meal_r6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "t1",
+                "link": "cook",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "reparent",
+                "node": "b1",
+                "to": {
+                  "node": "t1",
+                  "slot": "at_the_pot"
+                }
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "eaten",
+                "n": 31,
+                "to": 0
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "ladles",
+                "n": 32,
+                "to": 5
+              },
+              {
+                "change": "create",
+                "node": "shared_meal_r6.0",
+                "kind": "eden:ladle",
+                "to": {
+                  "node": "b1",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:took_the_pot",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:stood_at_the_pot",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:table_set_again",
+                "node": "t1",
+                "changes": [
+                  2
+                ]
+              },
+              {
+                "event": "eden:took_the_ladle",
+                "node": "t1",
+                "changes": [
+                  3
+                ]
+              },
+              {
+                "event": "eden:took_the_ladle",
+                "node": "t1",
+                "changes": [
+                  4
+                ]
+              },
+              {
+                "event": "eden:ladles_due",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "lay_out_ladles",
+                "after_us": 120000000,
+                "event": 5
+              }
+            ]
+          }
+        },
+        {
+          "actor": "b1",
+          "act": {
+            "this": "t1",
+            "form": "serve"
+          },
+          "receipt": "shared_meal_r7",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "served",
+                "n": 28,
+                "to": 1
+              },
+              {
+                "change": "set",
+                "node": "t1",
+                "field": "bread_to_lay",
+                "n": 30,
+                "to": 1
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:meal_served",
+                "node": "t1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:bread_baked",
+                "node": "t1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:meal_timed",
+                "node": "t1",
+                "changes": []
+              }
+            ],
+            "timers": [
+              {
+                "node": "t1",
+                "form": "finish",
+                "after_us": 120000000,
+                "event": 2
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "t1": {
+          "kind": "eden:shared_meal",
+          "fields": {
+            "served": 1,
+            "eaten": 0,
+            "bread_to_lay": 1,
+            "ladles": 5
+          },
+          "links": {
+            "diner": [
+              "b2"
+            ],
+            "cook": [
+              "b1"
+            ]
+          },
+          "slots": {
+            "at_the_pot": [
+              "b1"
+            ]
+          }
+        },
+        "b2": {
+          "hands": {
+            "left": "r1",
+            "right": null
+          },
+          "links": {
+            "soul": [
+              "s2"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

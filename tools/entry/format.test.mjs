@@ -226,8 +226,8 @@ test('E107: a kind says whether the ground under its slots is blocked, "boxed" (
 const row0 = kinds => kinds.get('mars:deck_row_2');
 test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
   const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
-  // every entry of the library, so a later plan with a bad join fails here
-  for (const [k, e] of kinds) assert.deepEqual(F.joinErrors(e, kinds), [], k);
+  // every entry of the library, so a later plan with a bad join fails here, and a later kind that is hauled and runs a line
+  for (const [k, e] of kinds) assert.deepEqual([...F.joinErrors(e, kinds), ...F.haulErrors(e, kinds)], [], k);
   for (const k of ['mars:rack_bay', 'mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:shade_site', 'mars:rack_upright', 'mars:rack_upright_12ft', 'mars:timber_bent']) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
   // a join is never passed unchecked: kinds it names that are not loaded are refused
   assert.ok(F.joinErrors(row0(kinds), new Map()).some(x => x.path === 'slots.beam_1_low_l.joins.0' && x.reason.includes('none of them loaded')));
@@ -498,4 +498,12 @@ test('#9006: where a load\'s crew stands sits beside its meaning: its hash keeps
   bad({carry_mm: [[0, 0, -1000001], [0, 0, 760]]}, 'crew.carry_mm', 'from -1000000 to 1000000');
   bad({carry_mm: [[0, 0, 760]]}, 'crew.carry_mm', 'two different places');
   bad({hold_mm: [[0, 0, 500], [0, 0, 500]]}, 'crew.hold_mm', 'two different places');
+});
+
+test('#10175: a kind states 1 to 16 tops, each within its bounds but for 50 mm', () => {
+  const table = tops => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/furniture/table.json', import.meta.url)), 'utf8')); e.geometry.tops = tops; return F.validateEntry(e).map(f => f.path); };
+  const row = {top_mm: 750, size_mm: [1170, 770], at_mm: [5, -5]};
+  assert.deepEqual([table([row]), table(Array(16).fill(row))], [[], []]);
+  assert.deepEqual([table([]), table(row), table(Array(17).fill(row))], [['geometry.tops'], ['geometry.tops'], ['geometry.tops']]);
+  for (const past of [{top_mm: 800}, {size_mm: [1400, 770]}, {at_mm: [0, 100]}]) assert.deepEqual(table([row, {...row, ...past}]), ['geometry.tops.1']);
 });

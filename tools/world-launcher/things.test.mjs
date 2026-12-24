@@ -1,14 +1,15 @@
 // node --test tools/world-launcher/things.test.mjs (#10216: a world's things as JSON, and a named place as one GLB)
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinGlbs, readGlb, writeGlb } from './glb-join.mjs';
 import { openLauncher } from './launcher.mjs';
-import { addresses, inside, licenceIn, partsOf, slugOf, thingsJson, thingsOf } from './things.mjs';
+import { addresses, inside, licenceIn, partsOf, slugOf, thingsJson, thingsOf, worldThings } from './things.mjs';
 import { testPort } from '../lib/test-port.ts';
 
 function enc(v) {
@@ -152,4 +153,85 @@ export class StreamPlayer { static fromBaseline() { return new StreamPlayer(); }
   const none = await fetch(`${url}things/castle.glb`), said = await none.json();
   assert.equal(none.status, 404);
   assert.match(said.message, /Nothing here is called castle\. These places are: old-hall\./);
+});
+
+/** A reader whose workers are held by the test: `jobs` are those started and not ended, oldest first. */
+function heldReader(options = {}) {
+  const jobs = [], logs = [];
+  const worker = (data) => {
+    const w = Object.assign(new EventEmitter(), { data, ended: false, terminate() { if (w.ended) return; w.ended = true; jobs.splice(jobs.indexOf(w), 1); w.emit('exit', 0); } });
+    jobs.push(w); return w;
+  };
+  const settle = () => new Promise((ok) => setImmediate(ok));
+  const end = async (w = jobs[0]) => { w.emit('message', { things: { kinds: [], places: [] }, bytes: new Uint8Array(4), etag: 'e', left: [] }); await settle(); await settle(); };
+  const R = worldThings({ worker, log: (l) => logs.push(l), ...options }), ask = (world, who) => R.list({ key: world, stream: world }, who).then(() => 'got', (e) => [e.status, e.code, e.retryS]);
+  return { jobs, logs, ask, end, settle, doing: () => jobs.map((w) => w.data.world.key) };
+}
+
+test('one address leaves a worker for the others, and its own further asks wait for their turn', async () => {
+  const h = heldReader(), asks = ['a1', 'a2', 'a3', 'a4'].map((w) => h.ask(w, 'A'));
+  await h.settle();
+  assert.deepEqual(h.doing(), ['a1'], 'one worker of two');
+  const b = h.ask('b1', 'B'); await h.settle();
+  assert.deepEqual(h.doing(), ['a1', 'b1'], 'another address starts at once');
+  const c = h.ask('c1', 'C'); await h.settle();
+  await h.end(h.jobs[0]);
+  assert.deepEqual(h.doing(), ['b1', 'c1'], 'whoever was not served yet goes before the rest of the first one');
+  await h.end(h.jobs[0]);
+  assert.deepEqual(h.doing(), ['c1', 'a2']);
+  while (h.jobs.length) await h.end();
+  assert.deepEqual(await Promise.all([...asks, b, c]), Array(6).fill('got'), 'everybody gets theirs');
+  assert.deepEqual(h.logs, [], 'a worker that ends after its answer is no failure');
+});
+
+test('what is made already, or being made for somebody else, costs an address nothing', async () => {
+  const h = heldReader({ jobsBurst: 2 }), a = [h.ask('a1', 'A'), h.ask('a2', 'A')]; await h.settle();
+  const same = Array.from({ length: 30 }, () => h.ask('a1', 'A')), other = h.ask('a2', 'B'); await h.settle();
+  assert.deepEqual(h.doing(), ['a1', 'a2'], 'what waited behind A starts for B');
+  await h.end(); await h.end();
+  assert.deepEqual(await Promise.all([...a, ...same, other]), Array(33).fill('got'));
+  assert.equal(await h.ask('a1', 'A'), 'got', 'kept');
+  assert.equal((await h.ask('a3', 'A'))[0], 429, 'and new work counts');
+});
+
+test('past its share over time an address is told when to come back, and then gets it; others and this machine go on', async () => {
+  let t = 1_000_000;
+  const h = heldReader({ now: () => t, jobsPerS: 0.5, jobsBurst: 3 }), whole = async (w, who) => { const got = h.ask(w, who); await h.settle(); if (h.jobs.length) await h.end(); return got; };
+  for (const w of ['a1', 'a2', 'a3']) assert.equal(await whole(w, 'A'), 'got');
+  assert.deepEqual(await whole('a4', 'A'), [429, 'things.slow-down', 2]);
+  for (const [w, who] of [['b1', 'B'], ['m1', null], ['m2', null], ['m3', null], ['m4', null]]) assert.equal(await whole(w, who), 'got');
+  t += 2000;
+  assert.equal(await whole('a4', 'A'), 'got');
+});
+
+test('an ask waits so long and no longer, and a queue has an end', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const h = heldReader({ mostWaiting: 2, waitMs: 25_000 }), first = h.ask('a1', 'A'), waits = [h.ask('a2', 'A'), h.ask('a3', 'A')];
+    assert.deepEqual(await h.ask('a4', 'A'), [429, 'things.slow-down', 25]);
+    const b = h.ask('b1', 'B'), c = h.ask('c1', 'C'); await h.settle();
+    assert.deepEqual(h.doing(), ['a1', 'b1']);
+    mock.timers.tick(25_000);
+    assert.deepEqual(await Promise.all(waits), Array(2).fill([429, 'things.slow-down', 5]));
+    assert.deepEqual(await c, [503, 'things.busy', 5], 'one that waited for others is not told it asked too much');
+    await h.end(); await h.end();
+    assert.deepEqual(await Promise.all([first, b]), ['got', 'got']);
+    const again = h.ask('a2', 'A'); await h.settle(); await h.end(); assert.equal(await again, 'got', 'nothing is left behind');
+  } finally { mock.timers.reset(); }
+});
+
+test('a worker that breaks, hangs or never starts gives its room back', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const h = heldReader({ readMs: 1000 }), a = h.ask('a1', 'A'); await h.settle(); h.jobs[0].terminate();
+    assert.deepEqual((await a).slice(0, 2), [502, 'things.unread']);
+    const b = h.ask('a2', 'A'); await h.settle(); mock.timers.tick(3000);
+    assert.deepEqual((await b).slice(0, 2), [502, 'things.unread']);
+    const c = h.ask('a3', 'A'); await h.settle(); assert.deepEqual(h.doing(), ['a3']); await h.end(); assert.equal(await c, 'got');
+    assert.deepEqual(h.logs, ['things of a1: worker-exit', 'things of a2: read-timeout']);
+    let starts = 0;
+    const none = heldReader({ worker: () => { starts++; throw Error('no threads'); } });
+    for (const w of ['a', 'b', 'c']) assert.deepEqual((await none.ask(w, 'A')).slice(0, 2), [502, 'things.unread']);
+    assert.equal(starts, 3, 'each was tried: none waited behind one that never started');
+  } finally { mock.timers.reset(); }
 });

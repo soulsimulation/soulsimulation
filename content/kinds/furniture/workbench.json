@@ -20,7 +20,7 @@
     "grip_left": { "role": "grip", "at_mm": [-885, 880, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
     "grip_right": { "role": "grip", "at_mm": [885, 880, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
-  "geometry": { "bounds_mm": [1770, 1500, 795] },
+  "geometry": { "bounds_mm": [1770, 1500, 795], "tops": [{ "top_mm": 920, "size_mm": [990, 640], "at_mm": [-380, -25] }] },
   "forms": {
     "work": {
       "who": "anyone",

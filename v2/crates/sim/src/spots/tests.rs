@@ -555,6 +555,83 @@ fn a_walk_round_is_kept_to_ground_and_to_the_body_that_keeps_the_point() {
     );
 }
 
+/// #10188: open ground round a desk 1.4 by 0.7 m whose middle is the target: no standard body stands within its radius
+/// of the desk, nor within it of a wall (half sizes, x and z) round a middle.
+struct RoundADesk(Vec<(Vec3, [i64; 2])>);
+impl ClassGround for RoundADesk {
+    fn stand(&self, _: Size, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let in_wall = |&(w, [x, z]): &(Vec3, [i64; 2])| {
+            (p.x - w.x).abs() < x + 280_000 && (p.z - w.z).abs() < z + 280_000
+        };
+        (p.y == 0 && (p.x.abs() >= 980_000 || p.z.abs() >= 630_000) && !self.0.iter().any(in_wall))
+            .then_some((p, p))
+    }
+    fn passage(&self, _: Size, _: Id, _: Vec3) -> bool {
+        false
+    }
+    fn walk(&mut self, _: Size, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        Some(flat(a, b))
+    }
+}
+
+/// #10188: an asker 4.2 m from a desk with another body at rest right beside it, on the desk's side: the body alone
+/// shuts the straight way to every place by the desk. The way round it is open, so the asker is granted a place by the
+/// desk, as it is with nobody there (before, one beside its own feet). With a second body beside the first, neither
+/// alone shuts the way: it is not walked round, as in any crowd. A body is beside the asker up to 1.28 m off, a pitch
+/// past both bodies' room: one farther on the line shuts the places behind it, as before. With a wall on one side of
+/// the body the way round is by the other; with one on each side there is none.
+#[test]
+fn a_body_beside_the_asker_keeps_no_place_by_a_desk_from_it() {
+    let id = |n: u64| Id::new(replica::ids::Scope([0x60; 16]), n).unwrap();
+    let ask = ask_6040(Vec3::new(2_259_000, 0, 3_572_000));
+    let among = |rest: &[(i64, i64)], walls: &[(Vec3, [i64; 2])]| {
+        let rest: Vec<_> = (100..)
+            .zip(rest)
+            .map(|(n, &(x, z))| (id(n), node(), Vec3::new(x, 0, z), Size::Standard))
+            .collect();
+        let mut spots = Spots::new();
+        spots
+            .write_sized(
+                &mut RoundADesk(walls.to_vec()),
+                &[(ask, Size::Standard)],
+                &rest,
+                0,
+            )
+            .unwrap();
+        flat(spots.of(ask.who, &ask.target).unwrap().unwrap(), Vec3::ZERO)
+    };
+    let granted = |rest: &[(i64, i64)]| among(rest, &[]);
+    let alone = granted(&[]);
+    let beside = granted(&[(2_000_000, 3_000_000)]);
+    println!("{alone} µm from the desk's middle alone, {beside} with a body beside the asker");
+    assert!(alone < 1_000_000, "{alone}");
+    assert!(
+        beside < 1_000_000,
+        "as near with a body beside it: {beside}"
+    );
+    let two = granted(&[(1_700_000, 3_200_000), (2_260_000, 2_950_000)]);
+    assert!(two > 1_400_000, "two bodies are not walked round: {two}");
+    // Straight ahead on the line to the desk's middle, 1.27 m and 1.29 m from the asker.
+    let (near, far) = (
+        granted(&[(1_580_000, 2_499_000)]),
+        granted(&[(1_569_000, 2_482_000)]),
+    );
+    println!("1.27 m ahead: {near}, 1.29 m ahead: {far}");
+    assert!(near < 1_000_000, "a pitch past both rooms: {near}");
+    assert!(far > 1_400_000, "farther than that, as before: {far}");
+    // Walls 3 m long across the line, their ends 0.3 m either side of the body's middle: it stands in the gap.
+    let wall = |x: i64| (Vec3::new(x, 0, 3_000_000), [1_500_000, 50_000]);
+    let (right, left) = (wall(3_800_000), wall(200_000));
+    let gap = Vec3::new(2_000_000, 0, 3_000_000);
+    let between = RoundADesk(vec![right, left]).stand(Size::Standard, node(), gap);
+    assert!(between.is_some(), "a body may stand in the gap");
+    let one = among(&[(2_000_000, 3_000_000)], &[right]);
+    let both = among(&[(2_000_000, 3_000_000)], &[right, left]);
+    println!("a wall on one side: {one}, on both: {both}");
+    assert!(one < 1_000_000, "round by the other side: {one}");
+    assert!(both > 1_400_000, "no way round: {both}");
+}
+
 /// #6040: a walker granted a place of ring 1 before the ring stood round it, and held still on its way for [`STUCK`],
 /// lets the place go (`way-shut`, named to the runner) and is granted one it can walk to from where it stands. Held
 /// for less, or moving, it keeps its place.
@@ -1769,4 +1846,211 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
             }
         }
     }
+}
+
+/// Open ground with a board on it, 1.6 m by 0.4 m round the origin: where it is wet, no body stands; a walk to or from
+/// what is `behind` goes round by 10 m; `mouth` is a doorway's mouth. The walks measured on it are counted.
+struct Yard {
+    wet: fn(Vec3) -> bool,
+    behind: Box<dyn Fn(Vec3) -> bool>,
+    mouth: fn(Vec3) -> bool,
+    walks: usize,
+}
+
+fn yard(behind: impl Fn(Vec3) -> bool + 'static) -> Yard {
+    Yard {
+        wet: |_| false,
+        behind: Box::new(behind),
+        mouth: |_| false,
+        walks: 0,
+    }
+}
+
+impl Ground for Yard {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let clear = p.x.abs() > 1_080_000 || p.z.abs() > 480_000;
+        (clear && !(self.wet)(p)).then_some((p, p))
+    }
+    fn passage(&self, _: Id, p: Vec3) -> bool {
+        (self.mouth)(p)
+    }
+    fn mouth(&self, _: Id, p: Vec3) -> bool {
+        (self.mouth)(p)
+    }
+    fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
+        self.walks += 1;
+        let round = if (self.behind)(a) == (self.behind)(b) {
+            0
+        } else {
+            10_000_000
+        };
+        Some(flat(a, b) + round)
+    }
+}
+
+/// The board's stand point, 0.8 m before its middle.
+fn front() -> Target {
+    Target::new(node(), Vec3::new(0, 0, 800_000))
+}
+
+/// How far apart two of them rest.
+const BESIDE: i64 = 560_000;
+
+/// A move at the board's middle, its reach 600 mm, with those of `at` at rest.
+fn taken_by(at: &[Vec3]) -> Taken {
+    Taken {
+        by: Some(node()),
+        contact: [0, 65_000],
+        outline: Some(box_ring(800_000, 200_000).map(|p| [p.x, p.z])),
+        within: 830_000,
+        rests: at.iter().map(|p| ([p.x, p.z], BESIDE)).collect(),
+    }
+}
+
+/// Everyone who finds a place, one after the other from before the board and from behind it, the one on the stand point
+/// first, until none is left. The move touches the board at `contact`.
+fn filled(g: &mut Yard, contact: [i64; 2]) -> Vec<Vec3> {
+    let mut at = vec![front().point()];
+    for k in 0..100 {
+        let from = Vec3::new(0, 0, if k % 2 == 0 { -4_000_000 } else { 4_000_000 });
+        let taken = Taken {
+            contact,
+            ..taken_by(&at)
+        };
+        match past_taken(g, front(), &taken, (node(), from)) {
+            Some(p) => at.push(p),
+            None => return at,
+        }
+    }
+    panic!("a place for everybody: {at:?}")
+}
+
+/// #10293: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
+/// comes ends on a free place before the board, those from behind it too, at the two radii bodies keep at rest from
+/// everyone there while such a place is left, then as near as a walk passes one; never past the fence; then none is left.
+#[test]
+fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_from() {
+    let ring = box_ring(800_000, 200_000).map(|p| [p.x, p.z]);
+    let all = |fence: i64| filled(&mut yard(move |p| p.x > fence), [0, 65_000]);
+    for fence in [i64::MAX, 700_000] {
+        let at = all(fence);
+        let apart = |k: usize| at[..k].iter().map(|q| flat(*q, at[k])).min().unwrap();
+        let wide = (1..at.len()).take_while(|&k| apart(k) >= BESIDE).count();
+        println!(
+            "fence at {fence}: {wide} places at two radii, {} in all: {at:?}",
+            at.len() - 1
+        );
+        assert!(wide >= 2, "{at:?}");
+        assert!(
+            (1..at.len()).all(|k| apart(k) >= crate::unstick::APART),
+            "{at:?}"
+        );
+        assert!(at.iter().all(|p| p.z > 65_000 && p.x <= fence), "{at:?}");
+        let reached = |p: &Vec3| {
+            let box_ = crate::reach::to_ring([p.x, p.z], &ring);
+            box_.min(crate::reach::flat([p.x, p.z], [0, 65_000])) <= 830_000
+        };
+        assert!(at.iter().all(reached), "{at:?}");
+    }
+    assert!(all(i64::MAX).len() > all(700_000).len());
+}
+
+/// A move that touches its thing at the stand point itself is made from before the thing too, never from behind it.
+#[test]
+fn a_move_at_its_own_stand_point_is_made_from_before_its_thing_too() {
+    let at = filled(&mut yard(|_| false), [0, 800_000]);
+    println!("{} before it: {at:?}", at.len());
+    assert!(at.len() > 3 && at.iter().all(|p| p.z > 0), "{at:?}");
+}
+
+/// Whoever comes from where no body stands, out of the water or off the ground's edge, has a free place as well, on the
+/// stand point's side of the wall between them.
+#[test]
+fn one_who_comes_from_no_ground_has_a_place_past_a_taken_stand_point_too() {
+    let mut g = yard(|p| p.x > 100_000 || p.z > 900_000);
+    g.wet = |p| p.z > 3_000_000;
+    let from = (node(), Vec3::new(0, 0, 4_000_000));
+    let t = front();
+    let at = past_taken(&mut g, t, &taken_by(&[t.point()]), from);
+    println!("from the water: {at:?}");
+    let at = at.expect("a free place");
+    assert!(at.x <= 100_000 && at.z <= 900_000, "{at:?}");
+    assert!(flat(at, t.point()) >= BESIDE, "{at:?}");
+}
+
+/// A stand point in a recess, everything outside it a long way round: with no other place in it the answer takes a
+/// bounded number of walks, however far the move reaches; and a free place in it is found from far and near.
+#[test]
+fn a_taken_stand_point_in_a_recess_is_answered_after_a_bounded_number_of_walks() {
+    const MOST: usize = 130;
+    let t = front();
+    let recess = |half: i64| yard(move |p| p.x.abs() > half || p.z > 1_100_000);
+    let mut most = 0;
+    for from in [[3_000_000, 4_000_000], [0, 40_000_000]] {
+        let from = (node(), Vec3::new(from[0], 0, from[1]));
+        for within in [830_000, 20_000_000] {
+            let taken = Taken {
+                within,
+                ..taken_by(&[t.point()])
+            };
+            let mut g = recess(150_000);
+            assert_eq!(past_taken(&mut g, t, &taken, from), None);
+            println!("from {:?}, reach {within}: {} walks", from.1, g.walks);
+            most = most.max(g.walks);
+            let mut g = recess(450_000);
+            let at = past_taken(&mut g, t, &taken, from).expect("the free place in it");
+            println!("  {at:?} after {} walks", g.walks);
+            assert!(at.x.abs() <= 450_000 && at.z <= 1_100_000, "{at:?}");
+        }
+    }
+    assert!(most <= MOST, "{most} walks");
+}
+
+/// With somebody on the stand point, one the move reaches from where it stands stays there, however near the others
+/// are; not one behind the board or past a fence from its stand point.
+#[test]
+fn one_the_move_reaches_from_where_it_stands_stays_there() {
+    let t = front();
+    let others = filled(&mut yard(|_| false), [0, 65_000]);
+    let stays = |g: &mut Yard, x: i64, z: i64| {
+        let from = Vec3::new(x, 0, z);
+        past_taken(g, t, &taken_by(&others), (node(), from)) == Some(from)
+    };
+    assert!(stays(&mut yard(|_| false), 200_000, 1_000_000));
+    assert!(!stays(&mut yard(|_| false), 0, -500_000), "from behind it");
+    let mut fence = yard(|p| p.x > 700_000);
+    assert!(!stays(&mut fence, 900_000, 700_000), "past the fence");
+}
+
+/// One a far-reaching move (a look, 20 m) reaches from where it stands stays there only as near the stand point as a
+/// place it is given may lie: from 10 m off it walks up, and once there it stays.
+#[test]
+fn one_far_off_walks_up_though_the_move_reaches_from_there() {
+    let t = front();
+    let look = Taken {
+        within: 20_000_000,
+        ..taken_by(&[t.point()])
+    };
+    let mut g = yard(|_| false);
+    let mut from = |z: i64| past_taken(&mut g, t, &look, (node(), Vec3::new(0, 0, z)));
+    let up = from(10_800_000).expect("a place");
+    println!("{} mm from the stand point", flat(up, t.point()) / 1000);
+    assert!(flat(up, t.point()) <= TAKEN_MOST, "{up:?}");
+    assert!(flat(up, t.point()) >= BESIDE, "{up:?}");
+    let near = Vec3::new(0, 0, 3_700_000);
+    assert_eq!(from(near.z), Some(near), "2.9 m off");
+    let past = from(3_900_000).expect("a place");
+    assert!(flat(past, t.point()) <= TAKEN_MOST, "3.1 m off: {past:?}");
+}
+
+/// A place nearer to those at rest, as far off as a walk passes them, comes before one in a doorway's mouth.
+#[test]
+fn a_place_near_those_at_rest_comes_before_a_doorways_mouth() {
+    let t = front();
+    let mut g = yard(|_| false);
+    g.mouth = |p| flat(p, front().point()) >= 500_000;
+    let from = (node(), Vec3::new(0, 0, 4_000_000));
+    let at = past_taken(&mut g, t, &taken_by(&[t.point()]), from).expect("a place");
+    println!("{} mm from the one at rest", flat(at, t.point()) / 1000);
+    assert!(flat(at, t.point()) < 500_000, "{at:?}");
 }

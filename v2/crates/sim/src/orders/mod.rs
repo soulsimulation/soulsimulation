@@ -11,10 +11,10 @@
 //!   (#9076).
 //! - **Ends, each a named effect** (K13b's [`ORDER_ENDED`]): [`EXPIRED`] at its expiry, [`CANCELLED`] by a
 //!   `souls:cancel` naming its sequence, [`REPLACED`] by an intent whose field 10 names it, [`TARGET_GONE`] when the
-//!   leader or the slot is gone (a queue's thing carried into a closed container its Soul does not see into is gone
-//!   for it, #9076), [`OUT_OF_SIGHT`] when a queue is to sit or lie where a sit asked directly is refused by that name
-//!   ([`Where::rests_on`]), and [`DISPLACED`] when another claim took what it held (B2's cancel rules: a body
-//!   that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
+//!   leader or the slot is gone (a queue's thing or a follow's leader in a closed container its Soul does not see into
+//!   is gone for it, #9076, #3915), [`OUT_OF_SIGHT`] when a queue is to sit or lie where a sit asked directly is
+//!   refused by that name ([`Where::rests_on`]), and [`DISPLACED`] when another claim took what it held (B2's cancel
+//!   rules: a body that walks away has left its queue). A queue's head that took its slot ends [`DONE`].
 //! - **Every input it produces is logged** as an entry on the body whose cause is the order's intent and whose actor
 //!   is the order's Soul: each controller input of its skill when it changes ([`INPUT`]), the stance a hold sets, and
 //!   the act a queue's head takes ([`TAKE`]).
@@ -1196,6 +1196,31 @@ impl Orders {
         takes
     }
 
+    /// #9076: an order whose target may no longer be named writes its body's own entries from here on. Asked at the start
+    /// of a world's tick of its orders, and by [`Orders::stage`].
+    pub fn keep_own(&mut self, w: &dyn Where) {
+        for o in self.open.values_mut() {
+            let to = target(&o.order);
+            o.private |= to != o.order.body && !w.thing_named(to);
+        }
+    }
+
+    /// How the queue of `body` ends this tick by the rule of sitting there directly (#3915), if it does: [`TARGET_GONE`]
+    /// for a thing kept from its Soul (#9076), as for one taken away, else [`OUT_OF_SIGHT`] where it waits to sit or lie
+    /// on what not everyone may see. A follow, along a trail, beside its leader or at an offset, ends by the rule it is
+    /// accepted by.
+    pub fn unseen(&self, w: &dyn Where, body: Id) -> Option<&'static str> {
+        let gone = |to: Id| !w.thing_named(to) && w.kept_from(to, body);
+        match &self.open.get(&body)?.order.what {
+            What::Queue { slot, .. } if gone(*slot) => Some(TARGET_GONE),
+            What::Queue { slot, act, .. } => {
+                (act.as_ref().is_some_and(commits) && !w.rests_on(*slot)).then_some(OUT_OF_SIGHT)
+            }
+            What::Follow { leader, .. } => gone(*leader).then_some(TARGET_GONE),
+            What::Hold { .. } => None,
+        }
+    }
+
     /// Step the same orders and their due ends, leaving inputs staged for the world's movement guard.
     /// Call `finish` once after checking inputs, before the controller's single physical step.
     pub fn stage(
@@ -1204,11 +1229,7 @@ impl Orders {
         w: &dyn Where,
         now: Micros,
     ) -> (Vec<Take>, crate::host::Staged) {
-        // #9076: an order whose target may no longer be named writes its body's own entries from here on.
-        for o in self.open.values_mut() {
-            let to = target(&o.order);
-            o.private |= to != o.order.body && !w.thing_named(to);
-        }
+        self.keep_own(w);
         self.sweep(c, w, now);
         // #9143: a role is kept for the one taking it no longer than an offer stands.
         self.taking.retain(|_, t| now < t.until);
@@ -1219,10 +1240,7 @@ impl Orders {
                 let gone = match &o.order.what {
                     What::Hold { .. } => false,
                     What::Follow { leader, .. } => c.body(*leader).is_none(),
-                    // #9076: a thing that may no longer be named, kept from this body's Soul, is gone for it.
-                    What::Queue { slot, .. } => {
-                        w.slot(*slot).is_none() || (!w.thing_named(*slot) && w.kept_from(*slot, *b))
-                    }
+                    What::Queue { slot, .. } => w.slot(*slot).is_none(),
                 };
                 // A body on another floor than its line's has no way to it on this one (B7c): ended by name.
                 let elsewhere = match &o.order.what {
@@ -1233,8 +1251,7 @@ impl Orders {
                     }),
                     _ => false,
                 };
-                let unseen = matches!(&o.order.what, What::Queue { slot, act: Some(act), .. }
-                    if commits(act) && !w.rests_on(*slot));
+                let unseen = self.unseen(w, *b);
                 if now >= o.order.expires {
                     Some((*b, EXPIRED))
                 } else if o.offered.is_some_and(|until| now >= until) {
@@ -1242,8 +1259,8 @@ impl Orders {
                     Some((*b, LAPSED))
                 } else if gone {
                     Some((*b, TARGET_GONE))
-                } else if unseen {
-                    Some((*b, OUT_OF_SIGHT))
+                } else if let Some(reason) = unseen {
+                    Some((*b, reason))
                 } else if elsewhere {
                     Some((*b, NO_WAY))
                 } else {
