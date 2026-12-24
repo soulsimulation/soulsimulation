@@ -100,6 +100,11 @@ void test('a seal with a metre between its rings is as near in the middle as at 
   const step = sliced(beside({ count: 13, at: (i, out) => out.set([0.1 * i, -0.2, 0]) }, [seal], 0.8)); assert.ok(step());
   for (let i = 0; i < 13; i++) { assert.ok(Math.abs(step.value![4 * i + 3] - (1 - 0.2 / 0.8)) < 1e-5, `${step.value![4 * i + 3]}`); assert.ok(Math.abs(step.value![4 * i]) < 1e-5 && Math.abs(step.value![4 * i + 1] - 0.2) < 1e-5); }
 });
+void test('glaze gathers beside nothing where every face of what holds the panes is too long to look at', () => {
+  const far = [[-500, 0, 0], [500, 0, 0], [0, 0, 900]], long = { count: 3, at: (i: number, out: Float64Array) => out.set(far[i]), corners: 3, corner: (i: number) => i };
+  const step = sliced(beside({ count: 9, at: (i, out) => out.set([0.02 * i, 0.01, 0]) }, [long], 1.2)); assert.ok(step()); assert.ok(step.value!.every((x) => x === 0));
+});
+
 void test('the line beside a strip that dips under a fine ceramic has no bites: a pixel reads its distance to a centimetre', () => {
   // points 5 cm apart; under them a strip 5 cm wide with a metre between its rings, 1 cm above the ceramic at one end and 6 cm below it at the other
   const n = 25, at = (i: number, o: Float64Array) => { o.set([0.05 * (i % n) + 0.013 * (Math.floor(i / n) % 2), 0, 0.05 * Math.floor(i / n)]); }, tris = Array.from({ length: (n - 1) ** 2 }, (_, k) => { const i = k + Math.floor(k / (n - 1)); return [i, i + n, i + 1, i + 1, i + n, i + n + 1]; }).flat();

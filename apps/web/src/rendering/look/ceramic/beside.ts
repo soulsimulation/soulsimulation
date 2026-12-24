@@ -49,6 +49,7 @@ export function* beside(shape: Points, others: readonly Points[], reach: number)
       if (c % 768 === 765) yield;
     }
   }
+  if (!seg.length) return near; // every face too long to lay: without one the search would begin at the world's origin
   const own = new Float32Array(shape.count).fill(shape.corner ? 0 : reach * reach); // the longest edge at a vertex, squared
   yield;
   if (shape.corner) for (let c = 0; c + 2 < shape.corners!; c += 3) {
