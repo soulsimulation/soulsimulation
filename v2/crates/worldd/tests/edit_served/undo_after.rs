@@ -1,0 +1,323 @@
+//! A creator changes something, a Soul uses that thing afterwards, and the creator takes back what they did, and what they
+//! did before it to something else. What a Soul or the world did since to one thing never shuts the creator's older
+//! edits of others.
+use super::*;
+
+/// What the creator was answered to the undo of the change, and to that of the edit before it.
+type Said = [Got; 2];
+
+/// What an undo left: the fact, its field, and why.
+fn left(got: &Got) -> Vec<(&str, Option<u64>, &str)> {
+    let left = got.left.iter();
+    left.map(|(_, f, n, w, _)| (f.as_str(), *n, w.as_str()))
+        .collect()
+}
+
+/// A served world with a few of the library's things, one Soul beside where they are placed.
+struct Yard {
+    w: Seeded,
+    socket: PathBuf,
+    author: (Id, Actor),
+    served: Option<Served>,
+    /// The creator's next intent.
+    next: std::cell::Cell<u64>,
+}
+
+impl Yard {
+    fn new(tag: &str) -> Yard {
+        let d = scratch(tag);
+        let entries = d.join("entries");
+        std::fs::create_dir_all(&entries).unwrap();
+        let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        for file in [
+            "body/humanoid.json",
+            "containers/cut_flower.json",
+            "doors/door.json",
+            "lights/candle.json",
+            "plants/wildflowers.json",
+            "seating/stool.json",
+            "water/pitcher.json",
+        ] {
+            let name = file.rsplit('/').next().unwrap();
+            std::fs::copy(kinds.join(file), entries.join(name)).unwrap();
+        }
+        let text = testworld::generate(1, 0).unwrap().text;
+        let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
+        let author = creator(0xc9);
+        static_creator(&w, author.0);
+        let socket = d.join("s");
+        let served = serve_clocked(&w, &socket);
+        served.line("listening ", 120);
+        Yard {
+            w,
+            socket,
+            author,
+            served: Some(served),
+            next: std::cell::Cell::new(1),
+        }
+    }
+
+    fn seq(&self) -> u64 {
+        self.next.replace(self.next.get() + 30)
+    }
+
+    fn kind(&self, plain: &str) -> Name {
+        let (_, rules) = served_copy(&self.w);
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap()
+    }
+
+    /// On the open ground at (x, z), mm.
+    fn spot(&self, [x, z]: [i64; 2]) -> Spot {
+        Spot {
+            slot: None,
+            position: v3(x * 1000, 0, z * 1000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: self.w.ground,
+                height: 0,
+            },
+        }
+    }
+
+    fn edit(&self, op: Op) -> BTreeMap<u64, Id> {
+        member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), &[op], true)
+    }
+
+    fn place(&self, plain: &str, at: [i64; 2]) -> Id {
+        let op = Op::Place {
+            name: 1,
+            kind: self.kind(plain),
+            parent: Ref::Node(self.w.ground),
+            at: self.spot(at),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        self.edit(op)[&1]
+    }
+
+    fn undo(&self) -> Got {
+        member_bay::undo_from(&self.w, &self.socket, self.author, self.seq())
+    }
+
+    fn stands(&self, node: Id) -> bool {
+        served_copy(&self.w).0.tree().handle(node).is_some()
+    }
+}
+
+/// Where the thing stands that a Soul uses, where it is moved to, where the other thing is placed before that, and where
+/// the Soul sets down what it carried off, mm.
+const FIRST: [i64; 2] = [-36_000, 30_000];
+const THERE: [i64; 2] = [-38_000, 30_000];
+const OTHER: [i64; 2] = [-44_000, 34_000];
+const AWAY: [i64; 2] = [-41_000, 27_000];
+
+/// How the creator changed the thing before the Soul used it.
+#[derive(Clone, Copy, Debug)]
+enum Edit {
+    Moved,
+    Painted,
+    Placed,
+}
+
+/// The creator places another thing, changes a thing of the kind `plain` as `edit` says, and a Soul does with it as
+/// `does` says. Then the creator takes back twice: the older edit is taken back whole, whatever became of the newer.
+fn used_since(tag: &str, plain: &str, edit: Edit, does: impl Fn(&Yard, &mut Hand, Id)) -> Said {
+    let y = Yard::new(tag);
+    let thing = match edit {
+        Edit::Moved => Some(y.place(plain, FIRST)),
+        Edit::Painted => Some(y.place(plain, THERE)),
+        Edit::Placed => None,
+    };
+    let other = y.place("eden:candle", OTHER);
+    let thing = match (edit, thing) {
+        (Edit::Moved, Some(thing)) => {
+            let (node, at) = (Ref::Node(thing), y.spot(THERE));
+            y.edit(Op::Move { node, at });
+            thing
+        }
+        (Edit::Painted, Some(thing)) => {
+            let part = Value::Text(Name::new(replica::tint::WHOLE).unwrap());
+            y.edit(Op::Set {
+                node: Ref::Node(thing),
+                field: replica::tint::F_TINT,
+                to: Value::Array(vec![Value::Array(vec![part, Value::Uint(0xff_0000)])]),
+            });
+            thing
+        }
+        _ => y.place(plain, THERE),
+    };
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    does(&y, &mut ada, thing);
+    pass(&y.w, Duration::from_secs(2));
+    let said = [y.undo(), y.undo()];
+    let free = !y.stands(other);
+    for got in &said {
+        println!(
+            "USED {edit:?} {plain} ({tag}): {} {} {}",
+            got.kind, got.reason, got.detail
+        );
+        let of_it = got.left.iter().all(|(node, ..)| *node == thing);
+        assert!(got.kind == 1 && of_it, "{got:?}");
+    }
+    assert!(free, "the older edit is taken back: {said:#?}");
+    assert_eq!(left(&said[1]), [], "{said:#?}");
+    drop(y.served);
+    said
+}
+
+fn walks(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
+    soul.walk_to(y.w.ground, v3(x * 1000, 0, z * 1000));
+    let got = socket_end(&mut soul.s);
+    assert_eq!(got.kind, 1, "the walk to ({x}, {z}): {got:?}");
+}
+
+fn does(soul: &mut Hand, verb: &str, on: Id) {
+    let got = soul.act(verb, on, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{verb}: {got:?}");
+}
+
+/// She walks to it and does nothing.
+fn looks(y: &Yard, soul: &mut Hand, _: Id) {
+    walks(y, soul, [THERE[0], THERE[1] - 700]);
+}
+
+fn lights(y: &Yard, soul: &mut Hand, candle: Id) {
+    looks(y, soul, candle);
+    does(soul, "eden:light", candle);
+}
+
+fn picks(_: &Yard, soul: &mut Hand, flowers: Id) {
+    does(soul, "eden:pick", flowers);
+}
+
+fn carries_off(y: &Yard, soul: &mut Hand, pitcher: Id) {
+    looks(y, soul, pitcher);
+    does(soul, "eden:take", pitcher);
+    walks(y, soul, AWAY);
+    let here = Value::Text(Name::new("place:here").unwrap());
+    let got = soul.act("hands:set-down", pitcher, BTreeMap::from([(1, here)]));
+    assert_eq!(got.kind, 1, "it is set down: {got:?}");
+}
+
+/// She takes it, walks away and comes back, and sets it down where it stood.
+fn carries_back(y: &Yard, soul: &mut Hand, pitcher: Id) {
+    looks(y, soul, pitcher);
+    does(soul, "eden:take", pitcher);
+    walks(y, soul, AWAY);
+    looks(y, soul, pitcher);
+    let here = Value::Text(Name::new("place:here").unwrap());
+    let got = soul.act("hands:set-down", pitcher, BTreeMap::from([(1, here)]));
+    assert_eq!(got.kind, 1, "it is set down: {got:?}");
+    println!("USED set down again at {:?}", where_is(&y.w, pitcher).2);
+}
+
+fn opens(y: &Yard, soul: &mut Hand, door: Id) {
+    looks(y, soul, door);
+    does(soul, "eden:open", door);
+}
+
+/// A stool that was spun stops by itself. Taken away while it turns and brought back, it stops too: when it would have,
+/// or at once where that time went by while it was gone.
+#[test]
+fn i10401_removed_while_it_spins() {
+    const SPINNING: u64 = 28;
+    let y = Yard::new("i10401-spin");
+    let stool = y.place("eden:stool", THERE);
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    looks(&y, &mut ada, stool);
+    let spins = || {
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        let n = tree.handle(stool).and_then(|h| tree.node(h));
+        let state = n.expect("it stands").fields().get(&SPINNING).cloned();
+        state == Some(Value::Uint(1))
+    };
+    let mut still = Vec::new();
+    for gone in [0, 5] {
+        does(&mut ada, "eden:spin", stool);
+        assert!(spins());
+        y.edit(Op::Remove {
+            node: Ref::Node(stool),
+        });
+        pass(&y.w, Duration::from_secs(gone));
+        let got = y.undo();
+        assert!(got.kind == 1 && got.left.is_empty(), "{got:?}");
+        pass(&y.w, Duration::from_secs(5));
+        still.push(spins());
+        println!("SPIN gone {gone} s: it spins {}", still[still.len() - 1]);
+        if still[still.len() - 1] {
+            break;
+        }
+    }
+    assert_eq!(still, [false; 2], "it stops by itself");
+    drop(y.served);
+}
+
+const PLACE: (&str, Option<u64>, &str) = ("place", None, "changed");
+
+#[test]
+fn i10401_nobody_used_it_since() {
+    let said = used_since("i10401-none", "eden:candle", Edit::Moved, looks);
+    assert_eq!((left(&said[0]), said[0].detail.as_str()), (vec![], ""));
+}
+
+#[test]
+fn i10401_moved_and_lit_since() {
+    let said = used_since("i10401-ml", "eden:candle", Edit::Moved, lights);
+    assert_eq!(left(&said[0]), []);
+}
+
+#[test]
+fn i10401_painted_and_lit_since() {
+    let said = used_since("i10401-pl", "eden:candle", Edit::Painted, lights);
+    assert_eq!(left(&said[0]), []);
+}
+
+#[test]
+fn i10401_placed_and_lit_since() {
+    let said = used_since("i10401-l", "eden:candle", Edit::Placed, lights);
+    assert_eq!(left(&said[0]), []);
+}
+
+#[test]
+fn i10401_painted_and_opened_since() {
+    let said = used_since("i10401-d", "eden:door", Edit::Painted, opens);
+    assert_eq!(left(&said[0]), []);
+}
+
+#[test]
+fn i10401_moved_and_picked_from_since() {
+    let said = used_since("i10401-f", "eden:wildflowers", Edit::Moved, picks);
+    assert_eq!(left(&said[0]), []);
+}
+
+/// Carried off, it stays where it was set down; the answer says which thing, that its place stays, and by whom.
+#[test]
+fn i10401_moved_and_carried_off_since() {
+    let said = used_since("i10401-mc", "eden:pitcher", Edit::Moved, carries_off);
+    assert_eq!(left(&said[0]), [PLACE]);
+    assert!(said[0].left[0].4.is_some(), "whose body: {said:#?}");
+    for words in ["the pitcher ", "'s place (by ", "); next: "] {
+        assert!(said[0].detail.contains(words), "{words}: {said:#?}");
+    }
+}
+
+/// Set down again where it stood, but for a hand's breadth: it stays as she left it all the same.
+#[test]
+fn i10401_moved_and_carried_back_since() {
+    let said = used_since("i10401-mb", "eden:pitcher", Edit::Moved, carries_back);
+    assert_eq!(left(&said[0]), [PLACE]);
+}
+
+#[test]
+fn i10401_painted_and_carried_off_since() {
+    let said = used_since("i10401-pc", "eden:pitcher", Edit::Painted, carries_off);
+    assert_eq!(left(&said[0]), []);
+}
+
+#[test]
+fn i10401_placed_and_carried_off_since() {
+    let said = used_since("i10401-c", "eden:pitcher", Edit::Placed, carries_off);
+    assert_eq!(left(&said[0]), [PLACE]);
+}

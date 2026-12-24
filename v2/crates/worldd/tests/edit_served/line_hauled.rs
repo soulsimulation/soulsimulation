@@ -13,7 +13,7 @@ const CAR: [i64; 2] = [830_000, 2_020_000];
 const APART: [i64; 2] = [6_345, 4_340];
 const CARS: [&str; 2] = ["car_1", "car_2"];
 
-fn seeded(tag: &str) -> Line {
+pub(super) fn seeded(tag: &str) -> Line {
     seeded_long(tag, &CARS, 2)
 }
 
@@ -78,7 +78,7 @@ fn seeded_as(tag: &str, cars: &[&str], souls: u64, (apart, last): ([i64; 2], boo
 }
 
 /// Every one of its things, the first one first.
-fn all(l: &Line) -> [Id; 3] {
+pub(super) fn all(l: &Line) -> [Id; 3] {
     [l.bus, l.ids[CARS[0]], l.ids[CARS[1]]]
 }
 
@@ -369,6 +369,25 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
     goes(&l, &mut bea, [x, -94_000]);
     assert_eq!(CARS.map(|c| where_is(&l.w, l.ids[c])), stood);
     maps(&server);
+}
+
+/// The same with two riders in one of those it hauled, who both ask to get off all the while, and somebody at the stop
+/// they got on at who asks to get on it: nobody is anywhere but where they are.
+#[test]
+fn i4932_whoever_asks_all_the_while_as_it_loses_its_first_gets_off_where_it_stands() {
+    let l = seeded_long("line-lost-asks", &CARS, 3);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea, mut cid] = [0, 1, 2].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    let b = goes(&l, &mut bea, [-46_000, -103_000]);
+    let c = goes(&l, &mut cid, [-44_000, -103_000]);
+    let car = l.ids[CARS[0]];
+    l.at("near");
+    boards_on(&l, car, &mut ada, a);
+    boards_on(&l, car, &mut bea, b);
+    l.between(6_000);
+    let riders = vec![(&mut ada, a), (&mut bea, b)];
+    asks_all_the_while(&l, l.bus, (car, CAR), riders, (&mut cid, c));
 }
 
 /// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
