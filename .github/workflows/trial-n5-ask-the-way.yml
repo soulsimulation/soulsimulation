@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: trial-n5-ask-the-way
+  group: trial-n5-ask-the-way-sim
   cancel-in-progress: true
 jobs:
   sim:
@@ -36,14 +36,3 @@ jobs:
       - name: Clippy
         if: always()
         run: cd v2 && cargo clippy --locked -p sim --all-targets -- -D warnings
-  worldd:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --no-self-update
-      - name: All of worldd's library, each way held to the search that asks every leg
-        run: cd v2 && cargo test --locked -p worldd --lib
