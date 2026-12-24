@@ -1,0 +1,37 @@
+# Trial, never merged: the ground's terrain in blocks. Format (as a patch in the log), Clippy, and the tests it can reach.
+name: trial-n6-ground-blocks
+on: { push: { branches: [trial/n6-ground-blocks] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-ground-blocks, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+defaults: { run: { shell: 'bash -eo pipefail {0}', working-directory: v2 } }
+jobs:
+  replica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format
+        run: |
+          rustup component add rustfmt clippy; rustup target add wasm32-unknown-unknown
+          cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo PATCH-END
+      - name: It compiles
+        run: cargo check -p replica -p sim -p worldd -p supervisor --all-targets --locked 2>&1 | grep -vE '^\s*(Compiling|Downloaded|Downloading|Checking) ' | tail -n 150
+      - name: Tests of replica
+        if: always()
+        run: cargo test -p replica --locked --no-fail-fast -- --nocapture 2>&1 | grep -E '^test .*FAILED|test result|panicked|^error|assertion|left:|right:|-->|bytes|records|requests|^ *[0-9]+ \|' | grep -v ' ok$' | tail -n 150
+  lints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          rustup component add clippy; rustup target add wasm32-unknown-unknown
+          cargo clippy -p replica -p sim -p worldd -p supervisor --all-targets --locked -- -D warnings 2>&1 | grep -vE '^\s*(Compiling|Downloaded|Downloading|Checking) ' | tail -n 200
+      - if: always()
+        run: cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings 2>&1 | grep -vE '^\s*(Compiling|Downloaded|Downloading|Checking) ' | tail -n 80
