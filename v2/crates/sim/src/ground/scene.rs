@@ -699,19 +699,27 @@ impl Terrain {
         tri: &[[i128; 2]; 3],
         y: i64,
     ) -> bool {
-        let now = self.level_chord(from, to, tri, y).unwrap_or(false);
+        // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
+        // the chord alone give no answer, all of them are asked.
+        let now = self
+            .level_chord(from, to, tri, y, false)
+            .or_else(|()| self.level_chord(from, to, tri, y, true))
+            .unwrap_or(false);
         if now && every_cell(self, from, to, tri, y) != Ok(true) {
             ONLY_NOW.with(|n| n.set(true));
         }
         now
     }
 
+    /// As [`Terrain::check_level_chord`]; an error where its exact arithmetic does not fit. Asks the tops near the
+    /// chord, or `all` of them: the answer is the same, only the fractions differ.
     fn level_chord(
         &self,
         from: [i128; 2],
         to: [i128; 2],
         tri: &[[i128; 2]; 3],
         y: i64,
+        all: bool,
     ) -> Result<bool, ()> {
         use std::cmp::Ordering::{Greater, Less};
         let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
@@ -725,8 +733,8 @@ impl Terrain {
             }
         }
         // Only what this part of the chord can meet is asked: the tiles its box meets, in each of their rows the cells
-        // between where it enters the row and where it leaves, and the tops that meet those cells. Whole µm outwards, so
-        // a cell, a tile or a top it only touches is among them.
+        // between where it enters the row and where it leaves, and the tops near it. Whole µm outwards, so a cell or a
+        // tile it only touches is among them.
         let reach = |span: &[ChordAt; 2], k: usize| -> Result<[i128; 2], ()> {
             let mut out = [i128::MAX, i128::MIN];
             for at in span {
@@ -785,18 +793,17 @@ impl Terrain {
                     && chord_clip(&mut span, past(hi, from[k])?, past(hi, to[k])?)?;
                 Ok::<_, ()>(met.then_some(span))
             };
-            // A top away from these cells changes nothing under the chord; the lines of its edges, prolonged to the
-            // chord, would only make the exact fractions longer.
-            let (rows, columns) = (cells(1, along), cells(0, across));
-            let x = [edges(0, *columns.start())[0], edges(0, *columns.end())[1]];
-            let z = [edges(1, *rows.start())[0], edges(1, *rows.end())[1]];
+            // A top further from the chord than a cell is wide (the last is the widest) changes nothing under it; the
+            // lines of its edges, prolonged to the chord, would only make the exact fractions longer.
+            let wide = side - i128::from(size) * (tile.n as i128 - 1);
+            let meets = |k: usize, b: &[i64; 4]| {
+                i128::from(b[k]) - wide <= from[k].max(to[k])
+                    && i128::from(b[k + 2]) + wide >= from[k].min(to[k])
+            };
             let near: Vec<_> = (self.tops.list.iter())
-                .filter(|(_, _, b)| {
-                    let b = b.map(i128::from);
-                    b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
-                })
+                .filter(|(_, _, b)| all || meets(0, b) && meets(1, b))
                 .collect();
-            for j in rows {
+            for j in cells(1, along) {
                 let Some(row) = between(span, 1, edges(1, j))? else {
                     continue;
                 };
@@ -3923,10 +3930,11 @@ mod legs {
         ]
     }
 
-    /// `land` with only the tops whose bounds meet the box round the leg.
+    /// `land` with only the tops no further from the box round the leg than its widest cell.
     fn with_tops_near(land: &Terrain, from: [i64; 2], to: [i64; 2]) -> Terrain {
+        let wide = SIDE - CELL * (CELLS as i64 - 1);
         let meets = |k: usize, b: &[i64; 4]| {
-            b[k] <= from[k].max(to[k]) && b[k + 2] >= from[k].min(to[k])
+            b[k] - wide <= from[k].max(to[k]) && b[k + 2] + wide >= from[k].min(to[k])
         };
         let near: Vec<_> = (land.tops.list.iter())
             .filter(|(_, _, b)| meets(0, b) && meets(1, b))
