@@ -33,6 +33,19 @@ function steeredFrom(entry: unknown): { slot: string; holds: number[] } | null {
   return point?.role === 'grip' && Array.isArray(point.at_mm) && point.at_mm.length === 3 && point.at_mm.every(Number.isSafeInteger) ? { slot, holds: point.at_mm } : null;
 }
 
+/** #4932: how high over the thing's base (mm) the feet of whoever sits at `at` rest: at the contact point its entry has before
+ *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest). What is pedalled has its cranks. */
+function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number | undefined {
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
+  if (e.looks?.shape?.shapes?.some?.((s) => s?.role === 'crank')) return undefined;
+  const a = yawMdeg / 1000 * Math.PI / 180, on = Object.values(e.points ?? {}).flatMap((p) => {
+    if (p?.role !== 'contact' || !Array.isArray(p.at_mm) || p.at_mm.length !== 3 || !p.at_mm.every(Number.isFinite)) return [];
+    const [x, high, z] = [p.at_mm[0] - at[0], p.at_mm[1], p.at_mm[2] - at[2]], ahead = x * Math.sin(a) + z * Math.cos(a), aside = x * Math.cos(a) - z * Math.sin(a);
+    return high > 0 && at[1] - high > 200 && ahead > 0 && ahead < 700 && Math.abs(aside) < 250 ? [high] : [];
+  });
+  return on.length ? Math.max(...on) : undefined;
+}
+
 /** Body places declared by an entry. Their numbers follow the native entry order, including non-body slots. */
 export function bodySlotsOf(entry: unknown): BodySlot[] {
   const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
@@ -40,18 +53,20 @@ export function bodySlotsOf(entry: unknown): BodySlot[] {
   const steered = steeredFrom(entry);
   return Object.entries(e.slots).flatMap(([name, s], i) => {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
-    const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand';
-    return [{ row: [i + 1, ...s.at_mm, typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { holds: steered.holds } : {}) }];
+    const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
+    const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined;
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { holds: steered.holds } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 
 /** A declared standing place keeps the recorded root (including its platform height). Only a declared seat/bed
- *  lowers the take's root to the floor and supplies seatHeight. Legacy kinds without an entry keep their old rule. */
+ *  lowers the take's root to the floor and supplies seatHeight: to where its entry says the feet rest (`feet`), when it does.
+ *  Legacy kinds without an entry keep their old rule. */
 export function seatOf(kind: string, slot: readonly number[] | undefined): Seat;
 export function seatOf(kind: string, slot: readonly number[] | undefined, declared: BodySlot | undefined): Seat | undefined;
 export function seatOf(kind: string, slot: readonly number[] | undefined, declared?: BodySlot): Seat | undefined {
   if (declared?.posture === 'stand') return undefined;
-  return { height: Math.max(0, slot?.[2] ?? 0), lie: declared ? declared.posture === 'lie' : LIE_ON.test(kind) };
+  return { height: Math.max(0, (slot?.[2] ?? 0) - (declared?.feet ?? 0)), lie: declared ? declared.posture === 'lie' : LIE_ON.test(kind) };
 }
 
 /** The old take's posture for a still body at `seat` (null: standing). K4 (0.135): in a ride's slot (a thing on a course,
