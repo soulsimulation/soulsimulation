@@ -19,11 +19,13 @@ import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { PARTS } from './archive-data.mjs';
 
 const V2 = resolve(import.meta.dirname, '../..'), ROOT = resolve(V2, '..');
 const BIN = join(process.env.CARGO_TARGET_DIR ? resolve(V2, process.env.CARGO_TARGET_DIR) : join(V2, 'target'), 'debug');
 const NAME = 'pond-village', CREATOR = `${'ab'.repeat(16)}:1`;
-const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'entries.held', 'entries.shown', 'hatches'];
+// A world's support: every part of its folder but the header, the words, the log's cut and the checkpoints.
+const SUPPORT = PARTS.filter((n) => !['header', 'log.text', 'log.cut', 'checkpoints'].includes(n));
 
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
