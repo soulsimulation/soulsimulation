@@ -5429,7 +5429,17 @@ pub(crate) fn select_thing(
     body_at: Option<Vec3>,
 ) -> Result<Option<Id>, ()> {
     let all = |_: Id| false;
-    select_thing_at(tree, kinds, near, select, node, body, (body_at, None), 0, &all)
+    select_thing_at(
+        tree,
+        kinds,
+        near,
+        select,
+        node,
+        body,
+        (body_at, None),
+        0,
+        &all,
+    )
 }
 
 /// [`select_thing`] with the act's node at `node_at` when given ([`node_where`], #8990): a `this` anchor in a seat that

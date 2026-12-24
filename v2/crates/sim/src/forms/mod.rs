@@ -1285,12 +1285,7 @@ struct Over {
 /// thing, as its own or as an argument, whose it is is asked the same ([`may`] asks it of the act's own thing before any
 /// other rule). Asked as the act starts and as its effects land. What the body holds is never asked: a Soul can always
 /// let go of it or use it up.
-fn anothers(
-    tree: &Tree,
-    effects: &[form_runner::Effect],
-    node: Id,
-    body: Id,
-) -> Option<Refusal> {
+fn anothers(tree: &Tree, effects: &[form_runner::Effect], node: Id, body: Id) -> Option<Refusal> {
     use form_runner::{Effect, Of};
     let id = |of: &Of| match of {
         Of::This => node,
@@ -1313,7 +1308,10 @@ fn anothers(
         .find_map(|id| Some((id, replica::who_may::private_to(tree, id, asker)?)))
         .map(|(id, words)| Refusal {
             name: "object.private",
-            detail: format!("who may: {}: {words}; next: ask its owner, or choose another", show(id)),
+            detail: format!(
+                "who may: {}: {words}; next: ask its owner, or choose another",
+                show(id)
+            ),
         })
 }
 
