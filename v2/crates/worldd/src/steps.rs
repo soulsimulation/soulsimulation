@@ -1640,6 +1640,7 @@ impl Engine {
         self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
+        self.bracing.retain(|a, _| active(a));
         self.unfinished.retain(active);
         let joined = |b: &Id| {
             let mut all = candidates.iter().flat_map(|(_, _, m)| m);
@@ -1697,6 +1698,7 @@ impl Engine {
                 continue;
             }
 
+            self.decide_bracing(&tree, activity, now);
             // A retained support may have no remaining placement goal. Its departure
             // still owns the scope until the physical checkpoint and leave have committed.
             let explicit = |act: &Act| {
@@ -1896,7 +1898,7 @@ impl Engine {
                                     plan,
                                     &kind,
                                     (&members, free),
-                                    avoid,
+                                    (avoid, self.goes_on_with(activity)),
                                 )
                             },
                             |work| self.crossing_station(c, activity, free, work),
@@ -3428,6 +3430,42 @@ impl Engine {
         }
     }
 
+    /// The parts that lie loose on ground `gh`, no crew has claimed and all `members` of the build at `plan` may see:
+    /// each with its kind and how many carry it.
+    fn loose_stock<'a>(
+        &'a self,
+        tree: &Tree,
+        gh: replica::tree::Handle,
+        (plan, members): (Id, &[Member]),
+        claims: &BTreeSet<Id>,
+    ) -> Vec<(Id, &'a str, u64)> {
+        let lying = tree.children(gh).unwrap_or(&[]).iter();
+        lying
+            .filter_map(|h| {
+                let n = tree.node(*h)?;
+                let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
+                let free = n.slot().is_none() && !claims.contains(&n.id());
+                let mut all = members.iter();
+                let free = free && !all.any(|m| private(tree, plan, n.id(), m.soul));
+                free.then_some((n.id(), k.as_str(), load.crew))
+            })
+            .collect()
+    }
+
+    /// How many carry a part that lies ready for `place` of a plan of kind `plan`, of the `loose` ones but `not`.
+    fn lies_for(
+        &self,
+        loose: &[(Id, &str, u64)],
+        plan: &Name,
+        place: u64,
+        not: Option<Id>,
+    ) -> Option<u64> {
+        let kinds = self.rules.kinds.get(plan.as_str())?.slots.get(&place)?;
+        let fits = loose.iter();
+        let fits = fits.filter(|(id, k, _)| Some(*id) != not && kinds.contains(*k));
+        fits.map(|(.., crew)| *crew).min()
+    }
+
     /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
     /// loose admitted part on the members' ground that nobody else stands over (#8143): one a body stands
     /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
@@ -3441,7 +3479,7 @@ impl Engine {
         plan: Id,
         kind: &Name,
         (members, free): (&[Member], &[&Member]),
-        avoid: &BTreeSet<(u64, Id)>,
+        (avoid, only): (&BTreeSet<(u64, Id)>, Option<&BTreeSet<u64>>),
     ) -> Result<Work, crate::assembly::Stated> {
         let missing = || refusal(CREW_MISSING, "waiting for the required members");
         // With every place filled the build is finished: it waits for nobody, whoever has left it.
@@ -3481,9 +3519,16 @@ impl Engine {
             return Err(refusal("member.ground", why).into());
         }
         let asm = asm.ok_or_else(|| refusal("seating-off", "no part rule"))?;
-        let ready = ready
+        let mut ready = ready
             .flatten()
             .ok_or_else(|| refusal("member.plan-unread", show(plan)))?;
+        // #9983: while a holder's leave waits, nothing is begun but what lets it go.
+        if let Some(only) = only {
+            ready.retain(|slot, _| only.contains(slot));
+            if ready.is_empty() {
+                return Err(missing().into());
+            }
+        }
         let claims: BTreeSet<_> = self
             .activities
             .ids()
@@ -3528,19 +3573,8 @@ impl Engine {
             other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
-        // The parts that lie loose on the ground and no crew has: each with its kind and how many carry it.
-        let loose: Vec<(Id, &str, u64)> = tree
-            .children(gh)
-            .unwrap_or(&[])
-            .iter()
-            .filter_map(|h| {
-                let n = tree.node(*h)?;
-                let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
-                let free = n.slot().is_none() && !claims.contains(&n.id());
-                free.then_some((n.id(), k.as_str(), load.crew))
-            })
-            .collect();
-        Self::select_candidate::<crate::assembly::Stated>(&ready, |slot| {
+        let loose = self.loose_stock(tree, gh, (plan, members), &claims);
+        Self::select_candidate(&ready, |slot, yields| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
                 return Err(said.refusal.clone().into());
@@ -3624,19 +3658,14 @@ impl Engine {
             let (_, part, h, load, takes, raise) = picked.ok_or(blocked.unwrap_or(absent))?;
             // #6499: a part that stands only while held is not begun by too few to go on from there: everybody would end
             // up holding, with nobody free to build on and no holder able to leave.
-            let lies = |place: u64| {
-                let kinds = &self.rules.kinds.get(parent.kind().as_str())?.slots;
-                let kinds = kinds.get(&place)?;
-                let fits = loose
-                    .iter()
-                    .filter(|(id, k, _)| *id != part && kinds.contains(*k));
-                fits.map(|(.., crew)| *crew).min()
-            };
-            let needs = asm.structure().hands_to_brace(tree, plan, slot, lies);
+            let lies = |place: u64| self.lies_for(&loose, parent.kind(), place, Some(part));
+            let ours = |b: Id| members.iter().any(|m| m.body == b);
+            let needs = asm.structure().hands_to_brace(tree, plan, slot, lies, ours);
             if let Some(needs) = needs.filter(|n| *n > members.len() as u64) {
                 if members.iter().any(|m| private(tree, plan, part, m.soul)) {
                     return Err(refusal("object.private", "").into());
                 }
+                *yields = true;
                 return Err(brace_short(part, needs, members.len()));
             }
             let Some(hands) = free.get(..takes as usize) else {
@@ -3782,29 +3811,41 @@ impl Engine {
         })
     }
 
-    /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work.
-    fn select_candidate<E: From<Refusal>>(
+    /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work, but one that
+    /// `consider` says yields only while no later place has a reason other than its hands (#9983): more who join would
+    /// not help that one.
+    fn select_candidate(
         ready: &BTreeMap<u64, Vec<u64>>,
-        mut consider: impl FnMut(u64) -> Result<Work, E>,
-    ) -> Result<Work, E> {
-        let mut waiting = None;
+        mut consider: impl FnMut(u64, &mut bool) -> Result<Work, crate::assembly::Stated>,
+    ) -> Result<Work, crate::assembly::Stated> {
+        let mut waiting: Option<(crate::assembly::Stated, bool)> = None;
         for (&slot, needs) in ready {
             if needs.is_empty() {
-                match consider(slot) {
+                let mut yields = false;
+                match consider(slot, &mut yields) {
                     Ok(job) => return Ok(job),
                     Err(r) => {
-                        waiting.get_or_insert(r);
+                        let first = match &waiting {
+                            None => true,
+                            Some((_, gives)) => {
+                                *gives && !yields && r.refusal.name != CREW_MISSING
+                            }
+                        };
+                        if first {
+                            waiting = Some((r, yields));
+                        }
                     }
                 }
             }
         }
         match waiting {
-            Some(r) => Err(r),
+            Some((r, _)) => Err(r),
             None => match ready.first_key_value() {
-                Some((slot, needs)) => Err(E::from(refusal(
+                Some((slot, needs)) => Err(refusal(
                     "member.support-missing",
                     format!("place {slot} waits for {needs:?}"),
-                ))),
+                )
+                .into()),
                 None => Ok((None, vec![])),
             },
         }
@@ -3857,18 +3898,40 @@ fn i6499_the_crew_that_has_gone_longest_without_work_goes_next() {
 #[test]
 fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() {
     let mut ready = BTreeMap::from([(1, vec![2]), (2, vec![]), (3, vec![])]);
-    let none = |n: u64| Err(refusal("member.part-missing", n.to_string()));
-    let first = |ready: &_| Engine::select_candidate(ready, none).unwrap_err().detail;
+    let none = |n: u64, _: &mut bool| {
+        let r = refusal("member.part-missing", n.to_string());
+        Err(crate::assembly::Stated::from(r))
+    };
+    let said = |r: Result<Work, crate::assembly::Stated>| r.unwrap_err().refusal.detail;
+    let first = |ready: &_| said(Engine::select_candidate(ready, none));
     assert_eq!(first(&ready), "2");
     let mut visits = Vec::new();
-    let value = Engine::select_candidate(&ready, |n| {
+    let value = Engine::select_candidate(&ready, |n, yields| {
         visits.push(n);
-        if n == 3 { Ok((None, vec![])) } else { none(n) }
+        if n == 3 {
+            Ok((None, vec![]))
+        } else {
+            none(n, yields)
+        }
     });
     assert!(value.is_ok());
     assert_eq!(visits, [2, 3]);
     ready.get_mut(&1).unwrap().clear();
     assert_eq!(first(&ready), "1");
+    // Too few to go on from place 1: said while the others wait for hands too, not over what else keeps one waiting.
+    let short = |others: &'static str| {
+        said(Engine::select_candidate(&ready, |n, yields| {
+            *yields = n == 1;
+            let name = if n == 1 {
+                "member.crew-missing"
+            } else {
+                others
+            };
+            Err(refusal(name, n.to_string()).into())
+        }))
+    };
+    assert_eq!(short("member.crew-missing"), "1");
+    assert_eq!(short("member.part-blocked"), "2");
     assert_eq!(
         Engine::select_candidate(&BTreeMap::new(), none).unwrap(),
         (None, vec![])
@@ -5420,6 +5483,150 @@ pub fn pending_member_leave_answers(tree: &Tree) -> Vec<PendingLeaveAnswer> {
     answers
 }
 
+/// Why the leave waits of one who holds a standing part that is not braced, while its build brings what braces it.
+const LEAVE_BRACING: &str = "member.leave-bracing";
+
+/// How long a build in which a holder's leave waits goes on with nothing in a crew's hands, between one part brought
+/// into its place and the next, µs of world time ([`Engine::decide_bracing`]).
+const BRACING_MOST: Micros = 60_000_000;
+
+/// How long after that a leave is met as if nothing could brace the part, before the build tries again: time to begin
+/// to lay the part down where there is room.
+const BRACING_RESTS: Micros = 10_000_000;
+
+/// A build in which what a leaving member holds could not be laid down ([`Engine::braced_instead`]). In memory only: after
+/// a restart laying it down is asked again first.
+pub(super) struct Bracing {
+    /// The leaves for which that was refused.
+    refused: BTreeSet<Id>,
+    /// How long, since a part was last brought into its place, it could have gone on and had nothing in hand.
+    idle: Micros,
+    /// When it was last read.
+    read: Micros,
+    /// How many of the plan's places are filled.
+    filled: usize,
+    /// Whether a crew had a part in hand.
+    in_hand: bool,
+    /// The places it goes on to fill; none while it stands still.
+    places: BTreeSet<u64>,
+}
+
+impl Bracing {
+    fn new(now: Micros) -> Bracing {
+        Bracing {
+            refused: BTreeSet::new(),
+            idle: 0,
+            read: now,
+            filled: 0,
+            in_hand: false,
+            places: BTreeSet::new(),
+        }
+    }
+
+    /// The build as it is at `now`: the `places` it can fill to let the leaves go, if it can; whether a crew has a part
+    /// `in_hand`; how many places are `filled`. Its minute stands still on a part's way in, however long that is, and
+    /// starts again only with a part in its place: one taken up and set down short again and again keeps nobody. Once it
+    /// is over the time runs on with a part in hand too, for the build stands still with it.
+    fn read(&mut self, places: Option<BTreeSet<u64>>, in_hand: bool, filled: usize, now: Micros) {
+        if filled != self.filled || self.idle > BRACING_MOST + BRACING_RESTS {
+            self.idle = 0;
+        } else if places.is_some() && (!in_hand || self.idle > BRACING_MOST) {
+            self.idle += now - self.read;
+        }
+        (self.read, self.filled, self.in_hand) = (now, filled, in_hand);
+        let goes_on = self.idle <= BRACING_MOST;
+        self.places = places.filter(|_| goes_on).unwrap_or_default();
+    }
+}
+
+/// Whether each place gets a part of its own out of `loose`, by the kinds it takes. They are dealt out in turn: where
+/// places take different kinds it may say no though there is a way, and the leave is then met as if nothing could brace.
+fn each_has_its_own<'a>(
+    mut places: impl Iterator<Item = &'a BTreeSet<String>>,
+    loose: &[(Id, &str, u64)],
+) -> bool {
+    let mut left: Vec<&str> = loose.iter().map(|(_, k, _)| *k).collect();
+    places.all(|kinds| {
+        let one = left.iter().position(|k| kinds.contains(*k));
+        one.map(|i| left.swap_remove(i)).is_some()
+    })
+}
+
+/// #9983: one part that lies ready serves one place, not each that takes its kind.
+#[cfg(test)]
+#[test]
+fn i9983_each_place_needs_a_part_of_its_own() {
+    let kinds = |k: &[&str]| -> BTreeSet<String> { k.iter().map(|k| k.to_string()).collect() };
+    let (a, ab) = (kinds(&["a"]), kinds(&["a", "b"]));
+    let id = Id::new(replica::ids::Scope([1; 16]), 1).unwrap();
+    let lie = |k: &[&'static str]| -> Vec<_> { k.iter().map(|k| (id, *k, 2)).collect() };
+    assert!(!each_has_its_own([&a, &a].into_iter(), &lie(&["a"])));
+    assert!(each_has_its_own([&a, &a].into_iter(), &lie(&["a", "a"])));
+    assert!(!each_has_its_own([&a, &a].into_iter(), &lie(&["a", "b"])));
+    assert!(each_has_its_own([&a, &ab].into_iter(), &lie(&["a", "b"])));
+    assert!(each_has_its_own([].into_iter(), &lie(&[])));
+}
+
+/// #9983: a build goes on for a holder's leave as long as it gets on: for a minute with nothing in anybody's hands
+/// between two parts brought in, not counting a part's time on its way.
+#[cfg(test)]
+#[test]
+fn i9983_the_minute_stands_still_on_a_parts_way_and_starts_again_with_one_in_its_place() {
+    let goes_on = |steps: &[(i64, bool, bool, usize)]| -> Vec<bool> {
+        let mut b = Bracing::new(0);
+        b.filled = 2;
+        // From one step to the next it is as the later one says.
+        let pass = |&(at, can, in_hand, filled): &(i64, bool, bool, usize)| {
+            for t in b.read / 1_000_000 + 1..=at {
+                let places = can.then(|| BTreeSet::from([3]));
+                b.read(places, in_hand, filled, t * 1_000_000);
+            }
+            !b.places.is_empty()
+        };
+        steps.iter().map(pass).collect()
+    };
+    let nothing_done = [(60, true, false, 2), (61, true, false, 2)];
+    assert_eq!(goes_on(&nothing_done), [true, false]);
+    let long_way = [
+        (50, true, false, 2),
+        (300, true, true, 2),
+        (310, true, false, 2),
+        (311, true, false, 2),
+    ];
+    assert_eq!(goes_on(&long_way), [true, true, true, false]);
+    let one_in_its_place = [
+        (50, true, true, 2),
+        (51, true, false, 3),
+        (111, true, false, 3),
+        (112, true, false, 3),
+    ];
+    assert_eq!(goes_on(&one_in_its_place), [true, true, true, false]);
+    // Taken up and set down short, passed over for most of a minute, and the same again.
+    let again_and_again = [
+        (30, true, true, 2),
+        (85, true, false, 2),
+        (115, true, true, 2),
+        (120, true, false, 2),
+        (121, true, false, 2),
+    ];
+    assert_eq!(goes_on(&again_and_again), [true, true, true, true, false]);
+    let too_few = [(500, false, false, 2), (501, true, false, 2)];
+    assert_eq!(goes_on(&too_few), [false, true], "enough joined");
+    // The part did not come down in the time for it: there was no room, and the build tries again.
+    let rests = [
+        (61, true, false, 2),
+        (71, true, false, 2),
+        (72, true, false, 2),
+    ];
+    assert_eq!(goes_on(&rests), [false, false, true]);
+    let taken_up_too_late = [
+        (61, true, false, 2),
+        (71, true, true, 2),
+        (72, true, true, 2),
+    ];
+    assert_eq!(goes_on(&taken_up_too_late), [false, false, true]);
+}
+
 impl Engine {
     /// A current construction scope, distinct from the ordinary crew that owns the grips.
     fn scope(&self, tree: &Tree, parent: Id) -> Option<(Id, &[Member])> {
@@ -5435,7 +5642,13 @@ impl Engine {
         }
     }
 
+    /// Whether build `parent` stands still for a member's leave: one waits, and the build does not go on to bring what
+    /// lets it go ([`Engine::decide_bracing`]).
     fn scope_leaving(&self, tree: &Tree, parent: Id) -> bool {
+        self.goes_on_with(parent).is_none() && self.leave_pending(tree, parent)
+    }
+
+    fn leave_pending(&self, tree: &Tree, parent: Id) -> bool {
         let pending = |a| {
             self.held
                 .get(&a)
@@ -5448,6 +5661,203 @@ impl Engine {
                 .ids()
                 .into_iter()
                 .any(|a| member_parent(tree, a) == Some(parent) && pending(a))
+    }
+
+    /// The places build `parent` goes on to fill while a leave waits, if it does.
+    fn goes_on_with(&self, parent: Id) -> Option<&BTreeSet<u64>> {
+        let b = self.bracing.get(&parent)?;
+        (!b.places.is_empty()).then_some(&b.places)
+    }
+
+    /// #9983: whether build `parent` goes on although a leave waits, and with which places: decided once a pass, and as
+    /// laying down what a leaving member holds is refused, which alone begins it ([`Engine::braced_instead`]), so that
+    /// every reader has one answer. It does when each leave that waits is that of somebody who holds a standing part not
+    /// braced yet that could not be laid down, the members, the leaving ones among them, are enough to brace it, what
+    /// braces it lies ready or is in a crew's hands, and no crew brings a standing part back or down. For
+    /// [`BRACING_MOST`] at most in which nothing goes on: then a leave is met as if nothing could, and only when it still
+    /// waits after [`BRACING_RESTS`] does the build go on again.
+    fn decide_bracing(&mut self, tree: &Tree, parent: Id, now: Micros) {
+        if !self.bracing.contains_key(&parent) {
+            return;
+        }
+        if !self.leave_pending(tree, parent) {
+            self.bracing.remove(&parent);
+            return;
+        }
+        let crews: Vec<Id> = (self.activities.ids().into_iter())
+            .filter(|&a| member_parent(tree, a) == Some(parent))
+            .collect();
+        let in_hand = crews.iter().any(|a| {
+            self.carries.contains_key(a)
+                || self.taking.contains_key(a)
+                || self.raising.contains_key(a)
+                || self.asm.as_ref().is_some_and(|s| s.busy(*a))
+        });
+        let filled = self.scope(tree, parent).map_or(0, |(plan, _)| {
+            let parts = tree.handle(plan).and_then(|h| tree.children(h));
+            let parts = parts.unwrap_or(&[]).iter();
+            parts
+                .filter(|h| tree.node(**h).is_some_and(|n| n.slot().is_some()))
+                .count()
+        });
+        let places = self.brings_what_braces(tree, parent, &crews);
+        if let Some(b) = self.bracing.get_mut(&parent) {
+            b.read(places, in_hand, filled, now);
+        }
+    }
+
+    /// The places whose parts brace what those hold who are leaving build `parent`, when it can bring them
+    /// ([`Engine::decide_bracing`]). `crews`: its crews.
+    fn brings_what_braces(&self, tree: &Tree, parent: Id, crews: &[Id]) -> Option<BTreeSet<u64>> {
+        let (plan, members) = self.scope(tree, parent)?;
+        let asm = self.asm.as_ref()?;
+        // One that stands only while held and comes down cannot be braced any more. Another part set down short of its
+        // place, as each in hand is after a restart, is taken up again.
+        let stands = |a: &Id| {
+            // What it holds: the stock name it was given is cleared as it takes the part up.
+            let part = holds_on(tree, *a).map(|h| h.load);
+            let part = part.or_else(|| named_load(tree, *a));
+            let part = part.and_then(|p| tree.node(tree.handle(p)?));
+            part.is_none_or(|n| asm.structure().stands(plain(n.kind().as_str())))
+        };
+        let down = |a: &Id| {
+            self.raise_down(*a)
+                || asm.returning(*a)
+                || self.carry_landings.contains_key(a)
+                || self.carries.get(a).is_some_and(Carry::lowering)
+        };
+        if crews.iter().filter(|a| stands(a)).any(down) {
+            return None;
+        }
+        let mut leaves: Vec<(Id, Id)> = Vec::new();
+        for a in crews.iter().chain([&parent]) {
+            let held = self.held.get(a).into_iter().flatten();
+            leaves.extend(
+                held.filter(|x| x.verb == Verb::Leave)
+                    .map(|x| (x.id, x.body)),
+            );
+            leaves.extend(parked_leaves(tree, *a).ok()?.iter().map(|x| (x.id, x.body)));
+        }
+        // While it is still judged whether one's part can be laid down, nothing is begun.
+        let refused = &self.bracing.get(&parent)?.refused;
+        if leaves.iter().any(|(leave, _)| !refused.contains(leave)) {
+            return None;
+        }
+        let leaving: BTreeSet<Id> = leaves.into_iter().map(|(_, body)| body).collect();
+        let site = tree.node(tree.handle(plan)?)?;
+        let ground = tree.handle(site.parent()?)?;
+        let claims = crews.iter().filter_map(|a| named_load(tree, *a)).collect();
+        let loose = self.loose_stock(tree, ground, (plan, members), &claims);
+        // A part a crew has taken on for its place is as good as lying ready: the last of its kind lies nowhere else.
+        let ready = |place: u64| {
+            let has = crews
+                .iter()
+                .find(|a| goal_of(tree, **a) == Some((plan, place)));
+            match has.and_then(|a| self.activities.members(*a)) {
+                Some(crew) => Some(crew.len() as u64),
+                None => self.lies_for(&loose, site.kind(), place, None),
+            }
+        };
+        let mut places = BTreeSet::new();
+        for body in leaving {
+            let crew = self.activities.holder(body).filter(|a| crews.contains(a))?;
+            let holds = holds_on(tree, crew).filter(|h| h.phase == grips::HELD)?;
+            if self.crew_busy(crew) || self.carries.contains_key(&crew) || holds.of(body).is_none()
+            {
+                return None;
+            }
+            let part = tree.node(tree.handle(holds.load)?)?;
+            let place = part.slot().filter(|_| part.parent() == Some(plan))?;
+            let left = asm.structure().to_brace(tree, plan, place);
+            if left.is_empty() {
+                continue;
+            }
+            let ours = |b: Id| members.iter().any(|m| m.body == b);
+            let hands = asm
+                .structure()
+                .hands_to_brace(tree, plan, place, ready, ours)?;
+            if hands > members.len() as u64 {
+                return None;
+            }
+            places.extend(left);
+        }
+        // All of it, or none: with only some of it in, the part could neither stand by itself nor be laid down any more.
+        let kinds = &self.rules.kinds.get(site.kind().as_str())?.slots;
+        let has = |place: &u64| {
+            let of = |a: &Id| goal_of(tree, *a) == Some((plan, *place));
+            crews.iter().any(of)
+        };
+        let to_bring = places.iter().filter(|p| !has(p)).map(|p| kinds.get(p));
+        let to_bring: Vec<_> = to_bring.collect::<Option<_>>()?;
+        if !each_has_its_own(to_bring.into_iter(), &loose) {
+            return None;
+        }
+        (!places.is_empty()).then_some(places)
+    }
+
+    /// #9983: laying down the part that crew `activity` holds was refused as its member's leave `leave` asked it: that
+    /// leave waits until the part is braced instead, when its build can go on to do so. Why it waits, then.
+    fn braced_instead(
+        &mut self,
+        live: &Tree,
+        activity: Id,
+        leave: Id,
+        now: Micros,
+    ) -> Option<Refusal> {
+        let parent = member_parent(live, activity)?;
+        let begun = self
+            .bracing
+            .entry(parent)
+            .or_insert_with(|| Bracing::new(now));
+        begun.refused.insert(leave);
+        self.decide_bracing(live, parent, now);
+        self.until_braced(live, activity, leave)
+    }
+
+    /// Why leave `leave` of crew `activity` waits while its build goes on to brace the part it holds
+    /// ([`Engine::braced_instead`]). None when it does not.
+    fn until_braced(&self, live: &Tree, activity: Id, leave: Id) -> Option<Refusal> {
+        let parent = member_parent(live, activity)?;
+        self.goes_on_with(parent)?;
+        let part = show(holds_on(live, activity)?.load);
+        let begun = self.bracing.get(&parent)?;
+        begun.refused.contains(&leave).then(|| refusal(
+            LEAVE_BRACING,
+            format!(
+                "you hold {part}, which falls until it is braced. The others are bringing what braces it: you go as soon as it is in"
+            ),
+        ))
+    }
+
+    /// #9983: whether member `a`'s leave of crew `activity` waits on until its part is braced: then it is kept, the
+    /// member holding on. Not before laying the part down was refused: where it can be, it is laid down as ever.
+    pub(super) fn leaves_once_braced(
+        &mut self,
+        live: &Tree,
+        activity: Id,
+        a: &Act,
+        now: Micros,
+    ) -> R<bool> {
+        let Some(why) = self.until_braced(live, activity, a.id) else {
+            return Ok(false);
+        };
+        let mut tree = live.frozen();
+        let request = a.target.unwrap_or(activity);
+        self.keep_parked_leave(&mut tree, request, a, now)?;
+        self.leave_waits.insert(a.id, request);
+        // Told so before, it is told again only once a part is in hand: a build that tries again and again and gets no
+        // further does not say its two reasons in turn.
+        let told = self.leave_said.get(&a.id);
+        let told = told.is_some_and(|s| s.was_told(LEAVE_BRACING));
+        let parent = member_parent(live, activity);
+        let moves = parent
+            .and_then(|p| self.bracing.get(&p))
+            .is_some_and(|b| b.in_hand);
+        if !told || moves {
+            self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
+        }
+        self.collect(None);
+        Ok(true)
     }
 
     /// The follower moves under their own join even when the front asked for the walk.
@@ -5860,9 +6270,20 @@ impl Engine {
             params: BTreeMap::from([(1, part.to_value())]),
         };
         // Prepared, its step is not yet done: what was said stands until its commit ([`Engine::kept_step_done`]).
-        if let Err(why) = self.act(live, c, slots, town, &act, now) {
+        // #9983: a part that cannot be laid down is held on to while the others brace it, and nothing is begun while
+        // that is still judged.
+        let done = self.act(live, c, slots, town, &act, now);
+        if let Err(why) = done {
+            let braced = (verb == Verb::Unseat)
+                .then(|| self.braced_instead(live, activity, a.id, now))
+                .flatten();
+            let why = braced.unwrap_or(why);
             self.say_leave_wait(&mut tree, activity, a.id, Some(&why), now);
             self.collect(None);
+        } else if let Some(parent) = member_parent(live, activity)
+            && let Some(b) = self.bracing.get_mut(&parent)
+        {
+            b.refused.remove(&a.id);
         }
         Ok(())
     }
@@ -5899,10 +6320,20 @@ impl Engine {
             eprintln!("worldd: why a leave waits was not said: {r}");
         }
         // #9201: a joined build stands still while one of its members' leaves waits: the build says that reason too,
-        // and takes it back with it.
+        // and takes it back with it. #9983: not while it goes on to brace what the member holds; then only what it said
+        // of this leave before is taken back.
         if let Some(parent) =
             member_parent(tree, activity).filter(|p| self.build_parent(tree, *p).is_some())
         {
+            if why.is_some_and(|r| r.name == LEAVE_BRACING) {
+                let said = self.leave_said.get(&intent);
+                let of_it = matches!(self.build_waits.get(&parent), Some(BuildWait::Refused(r, _))
+                    if said.is_some_and(|s| s.was_told(r.name)));
+                if of_it {
+                    self.build_wait(tree, parent, None, now);
+                }
+                return;
+            }
             let wait = why.map(|r| BuildWait::Refused(r.clone(), None));
             self.build_wait(tree, parent, wait, now);
         }
