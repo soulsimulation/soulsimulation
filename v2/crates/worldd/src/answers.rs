@@ -2582,7 +2582,8 @@ struct Again {
 }
 
 /// What a crew that asks to raise a part is told when another beside it raised one all the while (#10418).
-const HELD_UP_BESIDE: &str = "a crew beside it raises a part, and that is put in its place first; next: ask again";
+const HELD_UP_BESIDE: &str =
+    "a crew beside it raises a part, and that is put in its place first; next: ask again";
 /// How many ticks a new map of the walkers' waits, at most, for the ways asked for on the last one (#10418): a second.
 /// They take two when they are found within a tick.
 const WAYS_FIRST: i64 = 20;
@@ -5688,11 +5689,11 @@ impl Clock {
         };
         let near = |b: &Id| maps.rebinds.iter().any(|t| t.before.moved.id == *b);
         let put = |w: &InLine| match &w.job {
-            CheckJob::Part(job) => Some(&job.0).filter(|p| p.step.seating()),
+            CheckJob::Part(job) => job.0.step.seating().then_some(job.0.activity),
             _ => None,
         };
         let turns = q.turns.borrow();
-        let puts = turns.line.iter().filter_map(put).map(|p| p.activity);
+        let puts = turns.line.iter().filter_map(put);
         r.step == crate::assembly::Step::Taken
             && (puts.chain(e.raises_on_their_way()))
                 .any(|a| a != r.activity && e.holders(a).iter().any(near))
