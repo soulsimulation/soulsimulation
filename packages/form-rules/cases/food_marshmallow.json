@@ -21,7 +21,7 @@
       "act": {"this": "fi1", "form": "light"},
       "state": {"actor": "b1", "nodes": {"fi1": {"kind": "eden:marshmallow_fire", "fields": {"heat": 0}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "heat", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "heat", "found": 0, "wanted": {"at_least": 1}}, "fix": {"form": "lay_wood"}}
     },
     {
       "name": "marshmallow_fire_put_out_every_need_met",

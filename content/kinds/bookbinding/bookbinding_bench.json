@@ -381,6 +381,57 @@
           "event": "volume_bound"
         }
       ]
+    },
+    "lay_out_materials": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "paper_sets",
+          "at_most": 0,
+          "says": "still_enough"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "front"
+        },
+        {
+          "step": "move",
+          "move": "press",
+          "at": "collation"
+        },
+        {
+          "step": "wait",
+          "us": 4000000
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "paper_sets",
+          "to": 2,
+          "event": "paper_laid_out"
+        },
+        {
+          "change": "set",
+          "field": "thread_lengths",
+          "to": 6,
+          "event": "thread_laid_out"
+        },
+        {
+          "change": "set",
+          "field": "cover_pairs",
+          "to": 2,
+          "event": "covers_laid_out"
+        }
+      ]
     }
   },
   "motion": {
@@ -810,7 +861,7 @@
     }
   },
   "text": {
-    "card": "Collate, pierce, sew and case two blank books from finite supplied materials.",
+    "card": "Collate, pierce, sew and case two blank books from supplied materials.",
     "no_paper": "No supplied paper set remains.",
     "collate_first": "Collate the paper signatures first.",
     "already_pierced": "The gathered spine is already pierced.",
@@ -824,7 +875,8 @@
     "bookbinding": "bookbinding",
     "binding_bench": "binding bench",
     "sewing": "sewing",
-    "howto_bind": "Collate one paper set, pierce its spine, sew three passes using one thread length each, then case it using one cover pair. Take the finished blank volume. Work in progress stays on the bench; there is no drying timer or text writing."
+    "howto_bind": "Collate one paper set, pierce its spine, sew three passes using one thread length each, then case it using one cover pair. Take the finished blank volume. Work in progress stays on the bench; there is no drying timer or text writing.",
+    "still_enough": "There is a paper set left: collate it first."
   },
   "card": {
     "text": "card",

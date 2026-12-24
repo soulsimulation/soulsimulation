@@ -21,9 +21,10 @@ import { occlusion } from './groups/occlusion.ts';
 import { air } from './groups/air.ts';
 import { bounce } from './groups/bounce.ts';
 import { motion } from './groups/motion.ts';
+import { sky } from './groups/sky.ts';
 
 export const LOOK_DEFAULTS = { subjects, light, environment, tone, glass, orbs, reflections, night, volume, glints, halos, detail, surface,
-  ceramic, plants, ground, bloom, occlusion, air, bounce, motion };
+  ceramic, plants, ground, bloom, occlusion, air, bounce, motion, sky };
 export type LookRecord = typeof LOOK_DEFAULTS;
 /** Values over the defaults: some groups, some fields of them. */
 export type LookValues = { [G in keyof LookRecord]?: Partial<LookRecord[G]> };
