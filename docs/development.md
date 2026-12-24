@@ -123,12 +123,12 @@ v2/tools/dev/run.sh --copy pond-village
 ```
 
 **Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
-(the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler, and `gh`. `pnpm install` and the
-media are needed only to see the copy drawn (`--page`, below). With engine programs already built for your kind of machine,
-neither `rustup` nor a compiler is needed: name their folder in `V2_BIN` and the replica package's in `V2_REPLICA_PKG`.
+(the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler. `pnpm install` and the
+media are needed only to see the copy drawn (`--page`, below). To walk about in a copy before you change the engine, on
+Linux x64, neither `rustup` nor a compiler is needed ([below](#a-first-copy-without-a-build)).
 On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
-`caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client with `gh`,
-so with your own GitHub sign-in when you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
+`caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client (15 MB, once,
+checked by its hash): with `gh` when that is signed in, else without any sign-in. A sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
 world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
@@ -141,6 +141,28 @@ the folder the `soul` line names:
 <folder>/soul look                        # what is around it, by name
 <folder>/soul act bank-bench --wait       # it walks there
 ```
+
+### A first copy without a build
+
+On Linux x64 the engine's programs are published with each world kit, the package the Soul client is tested with. With
+them a copy starts without Rust:
+
+```sh
+mkdir -p .local/kit && (cd .local/kit &&
+  curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.tar.gz &&
+  curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.sha256 &&
+  sha256sum -c souls-kit-2.48.sha256 && tar -xzf souls-kit-2.48.tar.gz)
+V2_BIN="$PWD/.local/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/.local/kit/lib" v2/tools/dev/run.sh --copy pond-village
+```
+
+This runs the kit's engine, not your checkout's: a change of yours in `v2/` is not in it, and the line `copy` says "the engine
+of V2_BIN, not this checkout". For that change, leave the two variables out; `run.sh` then builds. Measured once, kit 2.48
+(28 MB to download, 101 MB with it unpacked) with the checkout of 23 December 2026 (`9b2d6dff92`), on a clean hosted machine
+with 4 processors: 9 seconds to the line `end`, and the walk to the bench took 31. A kit older or newer than 2.48 with this
+checkout is not tried. There are no published programs for a Mac or for Linux on ARM: there, the first copy is a build
+(what it costs is under "What it costs", below).
+
+### What a creator does
 
 When the change is about what a world's creator does (an edit, or its refusal), act as the copy's creator. The commands
 are those of [the building guide](https://soul.game/docs/build-a-world), with `<folder>/god` in place of
@@ -209,10 +231,12 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
 
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
-  changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy, and
-  as long again in a second checkout.
-  Disk: about 2.1 GB with the checkout, besides the toolchain (0.7 GB) and what cargo downloads. A copy itself is about
-  50 MB while it runs. Not measured on a Mac.
+  changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy (8 when last
+  measured, and 4.7 after a one-line change in `sim`), and as long again in a second checkout.
+  Disk, measured on the hosted machine: about 3 GB, of it 1.5 GB of build in the checkout, 1.3 GB of Rust toolchain and
+  0.3 GB of cargo's downloads. A copy itself is about 50 MB while it runs.
+  On a small Mac (Apple silicon, 3 processors, hosted), measured once: 14 minutes to the first copy, about 2.5 GB. A build
+  after a change is not measured there.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with

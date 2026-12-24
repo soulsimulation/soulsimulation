@@ -71,8 +71,11 @@ removal end to end (W7) and who may act (F6) are not here.
    Soul is not of; the Soul's own body, and what that holds, always is. An act that names such a thing is answered as
    for one that is gone, in the same words at the same moment: as it is asked, as each walk, move and sit of it begins,
    as a sit hands the body over, and as it lands, this tick's entries counted. A leave is always taken. A search
-   finds what is in a place that is closed to whoever searches it. A bare sit or lie is asked the same, and a refusal's
-   words, its next step and its place to stand name no such thing.
+   finds what is in a place that is closed to whoever searches it. A bare sit or lie is asked the same, and so are a
+   walk, a follow, a queue and a crew's way round who stands there; a refusal's words, its next step and its place to
+   stand name no such thing. **What goes to everyone names only what everyone may see** (`Closed::hidden_from_all`):
+   neither in a closed container nor shown to some alone. So a body sits and lies only there, for everyone sees where
+   it is, and a queue for a place follows the same rule as sitting there directly.
    **A field's audience is kept on delivery.** A field whose `audience` in its kind's `state` is not everyone's, or
    which the kind's `closed` section names, is told to that audience alone, resolved at the thing itself as rule 2
    has it, by the links as they stand now. A Soul outside it has the thing's record without the field in its sync
