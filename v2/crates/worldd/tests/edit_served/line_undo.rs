@@ -140,14 +140,15 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     };
     l.at("stop_1");
     ada.send("eden:board", l.bus, BTreeMap::new());
-    // On her way to it she is no reason to refuse, as with a move by hand; stepping up into it she is.
-    let steps_up = (0..150).any(|_| {
-        pass(&l.w, Duration::from_millis(100));
-        let (on, _, p) = l.seat(a);
-        println!("LINE she is in {on:?} at {p:?}");
-        on != l.w.ground || p.y > 50_000
-    });
-    assert!(steps_up && l.seat(a).0 == l.w.ground, "not in it yet");
+    // On her way to it she is no reason to refuse, as with a move by hand; sitting down in it she is.
+    let soon = |on: Id| {
+        let there = (0..150).any(|_| {
+            pass(&l.w, Duration::from_millis(50));
+            l.seat(a).0 == on
+        });
+        assert!(there, "in {on:?}");
+    };
+    soon(l.bus);
     refused(30, "as she gets on");
     let got = socket_end(&mut ada.s);
     assert_eq!((got.kind, l.seat(a).0), (1, l.bus), "aboard: {got:?}");
@@ -155,10 +156,13 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     l.between(1_000);
     refused(90, "on its way");
     l.at("stop_2");
-    let got = alone(&mut ada, "eden:rise");
+    ada.send_to("eden:rise", None, BTreeMap::new());
+    soon(l.w.ground);
+    refused(120, "as she gets off");
+    let got = socket_end(&mut ada.s);
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&l.w, Duration::from_secs(3));
-    let got = asks(&l, 120, &Asked::Undo);
+    let got = asks(&l, 150, &Asked::Undo);
     println!(
         "LINE its move, nobody in it: {} {} {}",
         got.kind, got.reason, got.detail
@@ -174,7 +178,7 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     let l = hauled::seeded("i10401-hauls");
     let (_server, _) = l.serve(&[]);
     l.at("near");
-    let last = hauled::all(&l)[2];
+    let [_, before, last] = hauled::all(&l);
     let behind = || {
         let own = l.field_of(last, F_CALLS);
         own.as_ref().and_then(Calls::read).and_then(|c| c.behind)
@@ -182,6 +186,7 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     assert_eq!(behind(), Some(l.bus), "it is hauled");
     let stood = at(&l, last);
     let [x, z] = [stood.x, stood.z].map(|p| p / 1000);
+    let apart = x - at(&l, before).x / 1000;
     let (node, aside) = (Ref::Node(last), spot(&l, [x, z + 6_000], 90_000));
     let off = aside.position;
     l.edit(1, Op::Move { node, at: aside });
@@ -191,8 +196,9 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     });
     assert!(let_go, "it is hauled no more");
     assert_eq!(at(&l, last), off, "it stands beside the rails");
-    // Back at that stop without it.
+    // Back at that stop without it, the others stand elsewhere there: it is put behind them.
     l.at("near");
+    let x = at(&l, before).x / 1000 + apart;
     let node = Ref::Node(last);
     let back = spot(&l, [x, z], 90_000);
     let on = back.position;
