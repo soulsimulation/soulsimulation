@@ -3,6 +3,8 @@ import { farShape, type FarAsk, type FarOf } from './far-shapes.ts';
 
 /** What a piece of work gives back control with: true, it waits for the worker and has nothing to do this frame. */
 export type Turn = true | void;
+/** Who worked out the last piece: 'worker' or 'page'. For the probe; a worker that quietly fails shows here. */
+export const farBy = { value: '' };
 export class FarDesk {
   /** Everything now, by the page: nobody may wait. */
   hurry = false;
@@ -19,9 +21,9 @@ export class FarDesk {
     if (!this.hurry && this.worker) {
       const id = ++this.next; try { this.worker.postMessage({ id, ask }); } catch { this.close(); }
       while (this.worker && !this.hurry && !this.answers.has(id)) yield true;
-      const out = this.answers.get(id); this.answers.delete(id); if (out) return out as FarOf<A>;
+      const out = this.answers.get(id); this.answers.delete(id); if (out) { farBy.value = 'worker'; return out as FarOf<A>; }
     }
-    return yield* farShape(ask);
+    farBy.value = 'page'; return yield* farShape(ask);
   }
   /** Done with it, or it failed: from here on the page does what is still asked. */
   close() { this.worker?.terminate(); this.worker = null; }

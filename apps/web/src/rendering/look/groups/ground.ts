@@ -12,6 +12,7 @@ import { Drift } from '../ground/drift.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
+import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
@@ -167,7 +168,7 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 
 registerLookFrame({
   id: 'ground', order: 60,
-  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came })); return () => { unask(); forget(scene); }; },
+  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot, reshaped: tell }: LookFrameContext) {
     reshaped = tell ?? (() => {});
     const v = record.ground;
