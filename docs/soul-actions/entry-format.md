@@ -858,7 +858,8 @@ and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrg
 `role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
 `"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
-example. One exception (#5766): `faces`, a list
+example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
+definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
 beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
 below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it

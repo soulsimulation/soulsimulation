@@ -856,43 +856,75 @@ pub const TIME_MOST_US: i128 = 365 * DAY_S * 1_000_000;
 /// day.
 const DAY_S: i128 = 24 * 60 * 60;
 
+/// The names of the lengths of a drawn shape (`looks.shape`, #10471), whole mm that don't say so: the page's own list
+/// (`creator-kinds.ts`, `SHAPE_LENGTH`), an outline's openings and top, and the cells of what is laid out.
+pub const DRAWN_LENGTHS: [&str; 19] = [
+    "at", "size", "r", "r2", "h", "round", "profile", "path", "polygon", "holes", "top", "p",
+    "pivot", "width", "height", "depth", "first", "column", "row",
+];
+/// The most a drawn shape's stretch (`scale`) is, permille: ten times.
+pub const DRAWN_SCALE_MOST: i128 = 10_000;
+
+/// The part of a record a number is in, as far as its most goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The record itself, outside every section.
+    Whole,
+    /// One of [`OWN_SECTIONS`].
+    Own,
+    /// `looks`, outside its shape.
+    Looks,
+    /// `looks.shape`.
+    Drawn,
+    Other,
+}
+
 /// Where a number of a record stands: the name it, or the list it is in, is under; whether that is in a step of an act;
-/// and whether it is in one of [`OWN_SECTIONS`].
+/// and the part of the record.
 #[derive(Clone, Copy, Debug)]
 pub struct Under<'a> {
     pub key: &'a str,
     pub step: bool,
-    pub own: bool,
+    pub part: Part,
 }
 
 /// A whole record, under no name.
 pub const TOP: Under<'static> = Under {
     key: "",
     step: false,
-    own: false,
+    part: Part::Whole,
 };
 
 impl Under<'_> {
     /// Where what is named `key` in the object here stands; `step`: the object is a step of an act.
     pub fn named<'a>(&self, key: &'a str, step: bool) -> Under<'a> {
-        Under {
-            key,
-            step,
-            own: self.own || self.key.is_empty() && OWN_SECTIONS.contains(&key),
-        }
+        let part = match (self.part, key) {
+            (Part::Whole, k) if OWN_SECTIONS.contains(&k) => Part::Own,
+            (Part::Whole, "looks") => Part::Looks,
+            (Part::Whole, _) => Part::Other,
+            (Part::Looks, "shape") => Part::Drawn,
+            (Part::Looks, _) => Part::Other,
+            (part, _) => part,
+        };
+        Under { key, step, part }
     }
 }
 
 /// The most a number of a record is, either way from 0, and what it is, by where it stands: its unit is in its name
 /// (#10440).
 pub fn most_of(at: Under) -> (i128, &'static str) {
-    let Under { key, step, own } = at;
+    let Under { key, step, part } = at;
     match key {
         "set_us" | "from_us" | "to_us" => (NUMBER_MOST, "a whole number"),
         "us" if step => (DAY_S * 1_000_000, "a wait of a day at most"),
         "lasts_s" | "for_s" => (DAY_S, "a time of a day at most"),
         k if k.ends_with("_mm_s") => (SPEED_MOST_MM_S, "a speed of 100 m/s at most"),
-        k if own && k.ends_with("_mm") => (OWN_LENGTH_MOST_MM, "a length of 1 km at most"),
+        "scale" if part == Part::Drawn => (DRAWN_SCALE_MOST, "a stretch of ten times at most"),
+        k if part == Part::Own && k.ends_with("_mm")
+            || part == Part::Drawn && DRAWN_LENGTHS.contains(&k) =>
+        {
+            (OWN_LENGTH_MOST_MM, "a length of 1 km at most")
+        }
         k if k.ends_with("_mm") => (LENGTH_MOST_MM, "a length of 100 km at most"),
         k if k == "us" || k.ends_with("_us") => (TIME_MOST_US, "a time of a year at most"),
         k if k.ends_with("_ms") => (DAY_S * 1_000, "a time of a day at most"),
@@ -2442,6 +2474,52 @@ mod tests {
             let on = TOP.named(section, false).named("slots", false);
             let far = most_of(on.named("within_mm", false)).0;
             assert_eq!(far, LENGTH_MOST_MM, "{section}");
+        }
+    }
+
+    /// #10471: a drawn shape's lengths are at most 1 km and its stretch ten times, whichever of its parts they are in; in
+    /// a stored record they are read as that. A look's other numbers are none of them.
+    #[test]
+    fn i10471_a_drawn_shapes_lengths_are_a_kilometre_at_most() {
+        let sent = |shape: &str| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "looks": {{"shape": {shape}, "table": [{{"part": "lid", "field": "open", "do": "rotate", "at": {{"true": 90000000}}}}]}}}}"#
+            )
+        };
+        let most = OWN_LENGTH_MOST_MM;
+        let size = |n: i128| {
+            format!(r#"{{"shapes": [{{"kind": "box", "at": [0, 9, 0], "size": [{n}, 9, 9]}}]}}"#)
+        };
+        let path = |n: i128| {
+            format!(
+                r#"{{"shapes": [{{"kind": "sweep", "path": [[0, 9, 0], [0, 9, {n}]], "r": 9}}]}}"#
+            )
+        };
+        let scale = |n: i128| {
+            format!(r#"{{"shapes": [{{"kind": "sphere", "r": {most}, "scale": [{n}, 9, 9]}}]}}"#)
+        };
+        type Shape<'a> = &'a dyn Fn(i128) -> String;
+        for (shape, most, at) in [
+            (&size as Shape, most, "looks.shape.shapes.0.size.0"),
+            (&path as Shape, most, "looks.shape.shapes.0.path.1.2"),
+            (&scale as Shape, 10_000, "looks.shape.shapes.0.scale.0"),
+        ] {
+            read_new(sent(&shape(most)).as_bytes(), &|_| false).unwrap();
+            let over = sent(&shape(most + 1));
+            let (name, detail) = read_new(over.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.starts_with(&format!("{at}: ")), "{detail}");
+            let old = read(over.as_bytes(), &|_| false).expect("a stored record is read");
+            let now = read(sent(&shape(most)).as_bytes(), &|_| false).unwrap();
+            assert_eq!(old.entry, now.entry);
+            assert_eq!(old.bytes, over.as_bytes());
+        }
+        let shape = TOP.named("looks", false).named("shape", false);
+        for key in DRAWN_LENGTHS {
+            assert_eq!(most_of(shape.named(key, false)).0, most, "{key}");
+        }
+        for key in ["yaw", "arc", "columns", "segments"] {
+            assert_eq!(most_of(shape.named(key, false)).0, NUMBER_MOST, "{key}");
         }
     }
 

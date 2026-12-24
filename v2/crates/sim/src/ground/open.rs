@@ -456,7 +456,7 @@ pub fn off_ground(
             let [w, d] = [0, 1].map(|k| b[k + 2].saturating_sub(b[k]));
             (w > FIRST_SPAN || d > FIRST_SPAN).then(|| {
                 format!(
-                    "the first things on the open ground span {} mm by {} mm, over {} mm",
+                    "the first things on the open ground span {} mm by {} mm; on one with no terrain they may span {} mm at most",
                     w / 1000,
                     d / 1000,
                     FIRST_SPAN / 1000
