@@ -1041,6 +1041,9 @@ fn none_takes_refusal(key: &str, thing: Id, on: Id) -> Refusal {
 /// A walker's ask for its way (C21): the node it stands on, where it stands, the corner it aims at and its leg's end.
 type Way = (Id, [i64; 2], [i64; 2], [i64; 2]);
 
+/// One way a form asked for: its cursor, and which of its questions.
+pub(crate) type WayAsked = (FormKey, u64);
+
 /// The current request for each exact form cursor. A new payload or map gets a new generation.
 #[derive(Default)]
 struct Planning {
@@ -1070,9 +1073,17 @@ impl Planning {
         }
     }
 
-    /// Whether a way was asked for and is not found yet.
-    fn waits(&self) -> bool {
-        self.current.keys().any(|k| !self.answers.contains_key(k))
+    /// The ways asked for and not found yet.
+    fn asked(&self) -> Vec<WayAsked> {
+        let waits = |k: &&FormKey| !self.answers.contains_key(*k);
+        let open = self.current.keys().filter(waits);
+        open.map(|k| (*k, self.current[k].0.generation)).collect()
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    fn waits(&self, (key, generation): &WayAsked) -> bool {
+        let same = |(q, _): &(FormQuestion, _)| q.generation == *generation;
+        self.current.get(key).is_some_and(same) && !self.answers.contains_key(key)
     }
 
     fn answer(&self, key: &FormKey, map: &Arc<Versions>) -> Option<&FormResult> {
@@ -7320,9 +7331,14 @@ impl Acts {
         self.no_reach = Arc::new(next);
     }
 
-    /// Whether a Soul's form waits for its way, asked for and not found yet (#10418).
-    pub(crate) fn asks_ways(&self) -> bool {
-        self.planning.borrow().waits()
+    /// The ways Souls' forms asked for and that are not found yet (#10418).
+    pub(crate) fn ways_asked(&self) -> Vec<WayAsked> {
+        self.planning.borrow().asked()
+    }
+
+    /// Whether `way` is asked for still, and not found.
+    pub(crate) fn way_waits(&self, way: &WayAsked) -> bool {
+        self.planning.borrow().waits(way)
     }
 
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.

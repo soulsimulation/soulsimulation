@@ -338,16 +338,16 @@ fn i10418_everybody_has_their_turn() {
             let at = began.elapsed();
             println!("#10418 {edits} edits and undos at {at:?}: {}", ticks(w));
         }
-        let mut longest = Duration::ZERO;
+        let mut longest = std::collections::BTreeMap::new();
         for deeds in carrying {
             for (what, _, took, got) in deeds.join().unwrap() {
                 assert_eq!(got.kind, 1, "{what}: {got:?}");
-                longest = longest.max(took);
+                let most = longest.entry(what).or_insert(took);
+                *most = took.max(*most);
             }
         }
-        println!(
-            "#10418 {edits} edits and undos meanwhile; the longest of the Souls' waits {longest:?}"
-        );
+        let all = began.elapsed();
+        println!("#10418 {edits} edits and undos in {all:?}; the Souls' longest waits {longest:?}");
         assert!(edits > 2, "SETUP: the creator was at work all the while");
     });
 }
