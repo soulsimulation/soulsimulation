@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveResolution, MIN_PIXEL_RATIO, softwareRenderer, worldResolution } from '../src/adaptive-resolution.ts';
+import { AdaptiveResolution, MIN_PIXEL_RATIO, softwareRenderer, steadyThirty, worldResolution } from '../src/adaptive-resolution.ts';
 
 const fakeRenderer = () => { const r = { ratio: 0, setPixelRatio(v: number) { r.ratio = v; } }; return r; };
 /** Frames every `ms` (with a little jitter) for `seconds`, from performance.now() as the controller's own clock. */
@@ -138,6 +138,9 @@ test('look on, the full size is back within 20 s when frames are quick again', (
 test('the look is switched while the page runs: another goal at once, without a reload', () => {
   const a = one(), cost = () => vsync(120, filled(a, 28)()), [off, on, again] = look(a, [60, cost, false], [30, cost], [60, cost, false]);
   assert.ok(off.ratio < 1, `for 60: ${off.ratio}`); assert.equal(on.ratio, 1, JSON.stringify(a.log)); assert.ok(again.ratio < 1);
+});
+test('a phone keeps the goal of 60, look on or off', () => {
+  assert.deepEqual([[{ on: true }, 'full'], [{ on: true }, 'phone'], [{ on: false }, 'full'], [null, 'full']].map(([look, tier]) => steadyThirty(look as { on: boolean } | null, tier as string)), [true, false, false, false]);
 });
 test('look off: the goal, the sizes and the log are what they were', () => {
   // written down from the version before the look had a goal of its own

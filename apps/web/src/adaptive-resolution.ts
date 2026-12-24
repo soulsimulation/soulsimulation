@@ -11,7 +11,7 @@
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
-// While the look of a world is on, the goal is a steady 30 at full sharpness instead (#10205), read anew at every frame:
+// While the full look of a world is on (a phone's has little to gain and keeps the goal above), the goal is a steady 30 at full sharpness instead (#10205), read anew at every frame:
 //   - a window is slow when more than 10% of its frames last over 40 ms; what a step gained is read from the mean, since on
 //     a 60 Hz display the median says 33.3 or 50 ms and nothing between;
 //   - a frame lasts 33.3 ms there whether there is room or not. So the size that was slow is left alone for a minute and
@@ -55,6 +55,9 @@ export function worldResolution(renderer: THREE.WebGLRenderer, deviceRatio: numb
   return entityWorld && !shotMode ? new AdaptiveResolution(renderer, deviceRatio, start) : null;
 }
 
+/** Whether the page steers for a steady 30 at full sharpness: while the full look is on. */
+export const steadyThirty = (look: { on: boolean } | null | undefined, tier: string) => tier === 'full' && !!look?.on;
+
 export class AdaptiveResolution {
   private readonly max: number;
   private ratio: number;
@@ -86,7 +89,7 @@ export class AdaptiveResolution {
   get pixelRatio() { return this.ratio; }
   get enabled() { return MODE !== 'fixed' && !(MODE && Number.isFinite(Number(MODE))); }
 
-  /** Call once per rendered frame; `thirty` while the look is on. */
+  /** Call once per rendered frame; `thirty` as steadyThirty says. */
   frame(now: number, thirty = false) {
     if (!this.enabled) return;
     if (thirty !== this.thirty) {   // another goal: what was learned for the old one does not count
