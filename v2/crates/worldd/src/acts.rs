@@ -1319,8 +1319,9 @@ impl Sight<'_> {
     /// #9480: where `body` may walk to now to stand within a form's reach of `target` ([`within_reach`]), for a refusal
     /// that says to walk to it: the place nearest the thing where a body may stand, joined on foot to where this one
     /// stands, from which the thing is in reach wherever a walk there ends ([`skills::route::AT_GOAL`]). Lookups only, as
-    /// [`Sight::stand_within`]. None for a body in a slot (it rises first), a body as the thing, a thing on another floor,
-    /// no such place, or one somebody stands at: a walk there would end beside it, perhaps out of reach.
+    /// [`Sight::stand_within`]. Where somebody stands at that place, a walk there would end beside it, perhaps out of
+    /// reach: another side of the thing is named (#10315), the one nearest the body that nobody stands at, of eight. None
+    /// for a body in a slot (it rises first), a body as the thing, a thing on another floor, or no such place.
     fn form_stand(&self, body: Id, target: Id) -> Option<replica::intents::Stand> {
         let seated = |b: &Moved| b.pose.support == replica::pose::Support::Slot;
         let me = self.bodies.get(&body)?;
@@ -1335,29 +1336,51 @@ impl Sight<'_> {
         let (_, reach) = reach_measured(&entry, thing, thing, more);
         let within = i64::try_from(reach - short).ok()?.min(STAND_WITHIN_MOST);
         let (floor, _) = self.body_on_floor(body, me);
-        let (on, at) = self
+        let from = (sim::walk::node_of(me), me.pose.position);
+        let apart = |p: Vec3, q: Vec3| {
+            let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
+            d(p.x, q.x) + d(p.z, q.z)
+        };
+        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1_000);
+        let free = |at: Vec3| {
+            self.bodies.iter().all(|(id, b)| {
+                *id == body
+                    || seated(b)
+                    || sim::walk::node_of(b) != floor
+                    || apart(b.pose.position, at) > room * room
+            })
+        };
+        let reaches = |at: Vec3| {
+            carried_when(self.tree, Some(floor), at, Some(self.now))
+                .is_some_and(|there| reach_measured(&entry, there, thing, more).0 + short <= reach)
+        };
+        let at = self
             .with_view(body, |view| {
                 let keep = |f: Id| self.same_frame(f, floor);
                 let (on, p) = self.carry_now(view, target, Vec3::ZERO, &keep)?;
-                let near = view.stand_near(on, p, within, None)?;
-                let from = (sim::walk::node_of(me), me.pose.position);
-                Some((on, view.stand_reached(on, near, from)?))
+                if on != floor {
+                    return None;
+                }
+                let stands = |aim: Vec3, within: i64| {
+                    let near = view.stand_near(on, aim, within, None)?;
+                    view.stand_reached(on, near, from).filter(|at| reaches(*at))
+                };
+                let nearest = stands(p, within)?;
+                if free(nearest) {
+                    return Some(nearest);
+                }
+                let mut sides = SIDES.map(|[x, z]| {
+                    let off = |n: i64| n * (within / 1_000);
+                    Vec3::new(p.x.saturating_add(off(x)), p.y, p.z.saturating_add(off(z)))
+                });
+                sides.sort_by_key(|q| apart(*q, from.1));
+                (sides.into_iter())
+                    .filter_map(|q| stands(q, skills::route::AT_GOAL))
+                    .find(|at| free(*at))
             })
-            .flatten()
-            .filter(|(on, _)| *on == floor)?;
-        let there = carried_when(self.tree, Some(on), at, Some(self.now))?;
-        let (gap, _) = reach_measured(&entry, there, thing, more);
-        let room = i128::from(2 * replica::kinds::sizes::Size::Large.radius_mm() * 1_000);
-        let free = self.bodies.iter().all(|(id, b)| {
-            let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
-            let q = b.pose.position;
-            *id == body
-                || seated(b)
-                || sim::walk::node_of(b) != on
-                || d(q.x, at.x) + d(q.z, at.z) > room * room
-        });
-        (gap + short <= reach && free).then_some(replica::intents::Stand {
-            on,
+            .flatten()?;
+        Some(replica::intents::Stand {
+            on: floor,
             at: [at.x, at.y, at.z],
             again: true,
             carried: false,
@@ -1936,6 +1959,18 @@ pub fn on_drawn_shape(n: &replica::tree::NodeRef<'_>, entry: &Json, point: &str)
         .find_map(|k| um(entry.get(k)?.get(point)?.get("at_mm")))?;
     laid_on_drawn_shape(n, entry, p)
 }
+
+/// Eight ways off a thing, x and z, thousandths ([`Sight::form_stand`]).
+const SIDES: [[i64; 2]; 8] = [
+    [1_000, 0],
+    [707, 707],
+    [0, 1_000],
+    [-707, 707],
+    [-1_000, 0],
+    [-707, -707],
+    [0, -1_000],
+    [707, -707],
+];
 
 /// How far round the point of a move out of reach [`Sight::stand_within`] looks for a place to stand, at the most,
 /// µm (#8187): `sim::spots::within`'s rings, a tenth of a metre apart, are 30 at this, about 2,900 places, each one

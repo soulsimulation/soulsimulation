@@ -3823,22 +3823,10 @@ impl Clock {
             Some(l) => l.life.body_of(*soul)?,
             None => *soul,
         };
-        let slots = &self.bodies.as_ref()?.slots;
-        let thing = slots.held_by(body)?;
-        let how = match slots.stance(body) {
-            Some(sim::controller::Stance::Lie) => "lying",
-            Some(sim::controller::Stance::Stand) => "standing",
-            _ => "sitting",
-        };
+        let words = crate::needs::legs_held(&self.bodies.as_ref()?.slots, body)?;
         let mut out = answer.clone();
         if let Answer::Refused { detail, .. } = &mut out {
-            *detail = said(
-                reason.as_str(),
-                &format!(
-                    "you are {how} in {}, which holds your legs; next: rise, then ask again",
-                    replica::world_model::show(thing)
-                ),
-            );
+            *detail = said(reason.as_str(), &words);
         }
         Some(out)
     }
@@ -11556,8 +11544,22 @@ impl Clock {
             }
             b.walks_end_beside(ends);
         }
+        // #10315: a rise asked while its body's form still brings it to its place is told to wait until it is in it.
+        let rises = |a: &crate::bodies::Asked| {
+            a.ask == replica::move_check::Ask::Rise && self.forms.forms.to_a_place(a.body)
+        };
+        let early: BTreeSet<Id> = (asks.iter().filter(|(_, a)| rises(a)))
+            .map(|(id, _)| *id)
+            .collect();
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
         let mut started = b.start_committed_in(self.replica.tree(), asks);
+        for (_, r) in started.iter_mut().filter(|(id, _)| early.contains(id)) {
+            if let Err(e) = r
+                && e.name == "not-seated"
+            {
+                *e = sim::slots::not_seated(Some(sim::slots::ON_ITS_WAY));
+            }
+        }
         started.extend(off_floor);
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
