@@ -349,13 +349,18 @@ pub fn withhold_carried(slots: &mut Slots, tree: &Tree, ground: Id) {
 /// again or not ([`Slots::read_again`]). Left as they are too: one that moves on a course or whose seats run with
 /// their cabin (a creator's edit registers its runs; [`Slots::follow`] passes both over), and one whose entry now
 /// places none of its slots under a floor. Returns the things registered again.
+///
+/// The things in `filed` are those whose places this tick's edit or undo filed: what it moves, and all that rests on
+/// it. Each place of theirs that rests where it was filed keeps its stand point: that was found off the clock
+/// ([`Projection::stands_after`]), and looking again for each would hold the world (#10384: 200 chairs in one building
+/// held it for up to 1.7 s).
 pub fn follow(
     slots: &mut Slots,
     town: &mut sim::walk::town::Town,
     c: &sim::controller::Controller,
     tree: &Tree,
     entries: &Json,
-    moved: &BTreeSet<Id>,
+    (moved, filed): (&BTreeSet<Id>, &BTreeSet<Id>),
 ) -> BTreeSet<Id> {
     // What rests on a moved thing moved with it: every node under each, with its own places.
     let mut all: BTreeSet<Id> = slots.read_again(c).into_iter().collect();
@@ -363,18 +368,18 @@ pub fn follow(
         subtree(tree, node, &mut all);
     }
     let mut boxes = crate::places::Boxes::default();
-    read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes)
+    read_where_they_rest(slots, town, c, tree, entries, (all, filed), &mut boxes)
 }
 
-/// Each of `things` that has places and rests under a floor has them registered again where it rests ([`follow`]).
-/// Returns those registered again.
+/// Each of `things` that has places and rests under a floor has them registered again where it rests, those of one in
+/// `edited` with the stand points they were filed with ([`follow`]). Returns those registered again.
 fn read_where_they_rest(
     slots: &mut Slots,
     town: &mut sim::walk::town::Town,
     c: &sim::controller::Controller,
     tree: &Tree,
     entries: &Json,
-    things: BTreeSet<Id>,
+    (things, edited): (BTreeSet<Id>, &BTreeSet<Id>),
     boxes: &mut crate::places::Boxes,
 ) -> BTreeSet<Id> {
     let ground = Some(town.ground);
@@ -407,12 +412,13 @@ fn read_where_they_rest(
         let view = town.view();
         let mut unboarded = Vec::new();
         for (p, reach) in &mut places {
-            // #10384: one with a boarding reach that rests where it was filed keeps the ground it is boarded from, or that
-            // there is none: that was looked for off the clock ([`Projection::stands_after`]) or at the start.
+            // #10384: one with a boarding reach, or of a thing this tick's edit filed, that rests where it was filed keeps
+            // the ground it is taken from, or that there is none: that was looked for off the clock
+            // ([`Projection::stands_after`]) or at the start.
             let filed = slots.place_in(thing, p.place.slot).filter(|was| {
                 (was.floor, was.point, was.facing, was.yaw) == (p.floor, p.point, p.facing, p.yaw)
             });
-            if *reach > 0
+            if (*reach > 0 || edited.contains(&thing))
                 && let Some(was) = filed
             {
                 if slots.no_ground(thing, p.place.slot) {
@@ -804,7 +810,7 @@ impl Judging<'_> {
                 self.c,
                 self.tree,
                 self.entries,
-                BTreeSet::from([thing]),
+                (BTreeSet::from([thing]), &BTreeSet::new()),
                 &mut self.due.boxes,
             );
             *self.spent = self.spent.saturating_add(cost);
@@ -974,10 +980,7 @@ impl Projection {
                 .filter(|t| !affected.contains(t))
                 .filter_map(|t| {
                     let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
-                    // Its kind in words: `eden:chess_table@3` as `chess table`.
-                    let kind = plain(n.kind().as_str());
-                    let kind = kind.rsplit(':').next().unwrap_or(kind).replace('_', " ");
-                    Some((t, kind))
+                    Some((t, kind_in_words(n.kind().as_str())))
                 })
                 .collect();
             (!near.is_empty()).then_some((guard, near))
@@ -1250,12 +1253,15 @@ impl Projection {
     /// Files the places as they were read, their stand points as they were found off the clock
     /// ([`Projection::stands_after`]). `town`: the walkers' town with this edit installed, on which they are found here
     /// when they were not, all but ground to board one from.
+    ///
+    /// Returns the places that have a boarding reach and no ground to board them from (#10384), for the receipt's words
+    /// ([`nobody_boards`]).
     pub fn install(
         mut self,
         slots: &mut Slots,
         names: &BTreeMap<u64, Id>,
         town: Option<&mut sim::walk::town::Town>,
-    ) -> Result<(), replica::effects::Refusal> {
+    ) -> Result<BTreeSet<(Id, u64)>, replica::effects::Refusal> {
         // Canonical slots have unique numbers, names come from this exact commit, and check() just confirmed
         // occupancy on this tick. No body step interleaves commit and install, so legal prepared input cannot
         // fail replacement after the replica has committed.
@@ -1278,6 +1284,7 @@ impl Projection {
             }
         }
         let unboarded = self.3.unwrap_or_default();
+        let nobody = unboarded.iter().map(|&(r, slot)| (id(r), slot)).collect();
         for (named, places, own, runs, trips, holds) in self.0 {
             let thing = id(named);
             slots.footprint(thing, own);
@@ -1312,8 +1319,51 @@ impl Projection {
                 slots.run(thing, r.slot, &r.course, stops, &r.own)?;
             }
         }
-        Ok(())
+        Ok(nobody)
     }
+}
+
+/// What a receipt names beside its words when nobody can board what the edit or undo put down where it lies.
+pub const NO_GROUND: &str = "souls:no-ground";
+/// The most things that a receipt's words name so; the rest are counted.
+const NO_GROUND_SAID: usize = 3;
+
+/// #10384: `places`, by thing and slot, that nobody can board where they lie ([`Projection::install`]), in words for whoever
+/// asked for the edit or undo, and the name they go by ([`NO_GROUND`]): it is done as asked, and nobody gets in until the
+/// thing is moved. None for none.
+pub fn nobody_boards(
+    tree: &Tree,
+    places: &BTreeSet<(Id, u64)>,
+) -> Option<(&'static str, String)> {
+    let mut by: BTreeMap<Id, usize> = BTreeMap::new();
+    for (thing, _) in places {
+        *by.entry(*thing).or_default() += 1;
+    }
+    let named = |(thing, n): (&Id, &usize)| {
+        let kind = tree.handle(*thing).and_then(|h| tree.node(h));
+        let kind = kind.map_or("thing".to_owned(), |n| kind_in_words(n.kind().as_str()));
+        let id = replica::world_model::show(*thing);
+        let s = if *n == 1 { "" } else { "s" };
+        format!("the {kind} {id} ({n} place{s})")
+    };
+    let mut said: Vec<String> = by.iter().take(NO_GROUND_SAID).map(named).collect();
+    if by.len() > NO_GROUND_SAID {
+        said.push(format!("{} more", by.len() - NO_GROUND_SAID));
+    }
+    (!said.is_empty()).then(|| {
+        let words = format!(
+            "it is done, but with no clear ground near enough nobody can board: {}; next: move each nearer to a place \
+             to stand on",
+            said.join(", ")
+        );
+        (NO_GROUND, words)
+    })
+}
+
+/// A kind's name in words: `eden:chess_table@3` as `chess table`.
+fn kind_in_words(kind: &str) -> String {
+    let kind = plain(kind);
+    kind.rsplit(':').next().unwrap_or(kind).replace('_', " ")
 }
 
 #[cfg(test)]
@@ -2495,7 +2545,7 @@ mod tests {
             &c,
             &live,
             &entries,
-            &BTreeSet::from([put, sat]),
+            (&BTreeSet::from([put, sat]), &BTreeSet::new()),
         );
         if !used {
             assert_eq!(

@@ -166,6 +166,12 @@ impl Field {
         (part, cut.unwrap_or_else(|e| panic!("{e:?}")))
     }
 
+    /// The part is written.
+    fn commits(&mut self, cut: sim::walk::town::Rebuilt, part: &Part) {
+        self.copy.apply(part).unwrap();
+        self.w.town.install(cut, part).unwrap();
+    }
+
     /// The undo that writes `change`: checked, committed, installed, and what the clock does in that tick. What it
     /// filed for `thing` beside the book.
     fn writes(&mut self, thing: Id, change: (Id, Change)) -> Beside {
@@ -175,8 +181,7 @@ impl Field {
         let entry = self.w.town.entry();
         read.stands_after(&self.w.town, &part, Some(&cut), entry, None)
             .unwrap();
-        self.copy.apply(&part).unwrap();
-        self.w.town.install(cut, &part).unwrap();
+        self.commits(cut, &part);
         let mine = read.0.iter().find(|d| d.0 == Ref::Node(thing));
         let mine = mine.expect("the thing's own places");
         let beside = (mine.2.clone(), show(mine.3.iter()), mine.4.clone());
@@ -193,7 +198,7 @@ impl Field {
                 &w.c,
                 &tree,
                 &w.entries,
-                &BTreeSet::from([thing]),
+                (&BTreeSet::from([thing]), &BTreeSet::from([thing])),
             ));
         }
         w.judge(&judged, false);
@@ -399,9 +404,40 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
     assert!(boats >= 4, "{boats} places of boats");
 }
 
-/// What filing the places of an edit costs on the clock's thread, their stand points found there (as before) or off the
-/// clock, and what finding them off it takes: a building's floor given 200 chairs, close together so that nobody can
-/// stand by most of them, and with room between them; and a boat 10 m from any ground.
+/// #10384: ground too far off to board a boat from is told by its distance, without a look at each point in reach:
+/// never where there is a point to stand on, and far out always.
+#[test]
+fn i10384_no_ground_in_reach_is_told_without_looking_for_it() {
+    let mut f = Field::of(&flat(&[], &[]), Vec::new());
+    let ground = f.w.town.ground;
+    let view = f.w.town.view();
+    let mut seen = [0, 0];
+    for reach in [600_000, 2_000_000, 3_500_000] {
+        for x in (-6_000..34_000).step_by(730) {
+            for z in [-19_900, -260, 7_000, 20_500] {
+                let at = Vec3::new(x * 1000, 0, z * 1000);
+                let some = (-7..=7).any(|i| {
+                    (-7..=7).any(|j| {
+                        let p = Vec3::new(at.x + i * reach / 7, 0, at.z + j * reach / 7);
+                        i * i + j * j <= 49 && view.stand_near(ground, p, 1, None).is_some()
+                    })
+                });
+                let near = view.dry_near(ground, at, reach);
+                assert!(near || !some, "{at:?} within {reach}");
+                seen[usize::from(near)] += 1;
+            }
+        }
+        let far = Vec3::new(18_000_000, 0, 0);
+        assert!(!view.dry_near(ground, far, reach), "10 m from any ground");
+    }
+    println!("{} with ground in reach, {} without", seen[1], seen[0]);
+    assert!(seen.iter().all(|n| *n > 50), "both are met: {seen:?}");
+}
+
+/// What filing the places of an edit costs on the clock's thread, what follows a move with it (`follow`), their stand
+/// points found there (as before) or off the clock, and what finding them off it takes: a building's floor given 200
+/// chairs, close together so that nobody can stand by most of them, and with room between them; the same chairs all
+/// moved; and one boat, and twenty, 10 m from any ground.
 ///
 /// `cargo test -p worldd --release --lib i10384_what -- --ignored --nocapture` from `v2/`.
 #[test]
@@ -427,7 +463,9 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
             rows.push(json::parse(&kind_row(k)).unwrap());
         }
     }
-    let house = Field::of(&facts.to_json(), kinds.clone());
+    let facts = facts.to_json();
+    let mut house = Field::of(&facts, kinds.clone());
+    let mut other = Field::of(&facts, kinds.clone());
     let floor = house.w.id("building/floor-0");
     let pond = Field::of(&flat(&kinds, &[]), kinds);
     let ground = pond.w.town.ground;
@@ -438,28 +476,78 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
             .map(|n| f.create(id(n), "eden:chair", floor, at(n)))
             .collect()
     };
+    // The same chairs 10 cm further on, all in one edit.
+    let on = |pitch: i64| -> Vec<(Id, Change)> {
+        let at = |n: i64| [(n % 20 - 10) * pitch + 100, (n / 20 - 5) * pitch];
+        let from = Frame {
+            node: floor,
+            slot: None,
+        };
+        (0..200)
+            .map(|n| {
+                let (node, pose) = (id(n), pose(floor, at(n)));
+                (node, Change::Reparent { node, from, pose })
+            })
+            .collect()
+    };
     let (close, apart) = (grid(&house, 500), grid(&house, 1_300));
-    let boat = vec![pond.create(id(0), "eden:canoe", ground, FAR_OUT)];
+    let boats = |n: i64| -> Vec<(Id, Change)> {
+        (0..n)
+            .map(|n| {
+                let at = [18_000 - n % 4 * 1_500, (n / 4 - 2) * 5_000];
+                pond.create(id(n), "eden:canoe", ground, at)
+            })
+            .collect()
+    };
+    let stood = [(&mut house, close.clone()), (&mut other, apart.clone())];
+    let fresh = Field::of(&facts, kinds);
+    for (f, chairs) in stood {
+        let (part, cut) = f.part(chairs);
+        f.commits(cut, &part);
+    }
     for (what, f, changes) in [
-        ("200 chairs close together", &house, close),
-        ("200 chairs with room", &house, apart),
-        ("a boat far out", &pond, boat),
+        ("200 chairs close together", &fresh, close),
+        ("200 chairs with room", &fresh, apart),
+        ("200 chairs close together, moved", &house, on(500)),
+        ("200 chairs with room, moved", &other, on(1_300)),
+        ("a boat far out", &pond, boats(1)),
+        ("twenty boats far out", &pond, boats(20)),
     ] {
+        let moved: BTreeSet<Id> = changes
+            .iter()
+            .filter(|c| matches!(c.1, Change::Reparent { .. }))
+            .map(|c| c.0)
+            .collect();
         let (part, cut) = f.part(changes);
         let entry = f.w.town.entry();
         // The town as the commit leaves it.
         let mut town = f.w.town.duplicate();
         town.enter(entry);
         town.install(cut.copy(), &part).unwrap();
+        let tree = town.tree.frozen();
         for _ in 0..5 {
             let read = || Projection::of_undo(&f.copy, &part, &f.w.entries).unwrap();
             let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
             let (on_the_clock, mut off) = (read(), read());
+            let (c, entries) = (&f.w.c, &f.w.entries);
+            // What the clock does with an edit's places: files them, and reads again what has moved.
+            let filed = |slots: &mut Slots, town: &mut Town, kept: &BTreeSet<Id>| {
+                if !moved.is_empty() {
+                    follow(slots, town, c, &tree, entries, (&moved, kept));
+                }
+            };
+            let mut slots = Slots::new();
             let started = Instant::now();
             on_the_clock
-                .install(&mut Slots::new(), &BTreeMap::new(), Some(&mut town))
+                .install(&mut slots, &BTreeMap::new(), Some(&mut town))
                 .unwrap();
+            filed(&mut slots, &mut town, &BTreeSet::new());
             let before = ms(started);
+            let book = |s: &Slots| {
+                let line = |p: &PlaceAt| format!("{p:?} {}", s.no_ground(p.thing, p.place.slot));
+                s.every_place().map(line).collect::<Vec<_>>()
+            };
+            let was = book(&slots);
             let started = Instant::now();
             off.stands_after(&f.w.town, &part, Some(&cut), entry, None)
                 .unwrap();
@@ -468,7 +556,12 @@ fn i10384_what_filing_an_edits_places_costs_on_the_clock() {
             let started = Instant::now();
             off.install(&mut slots, &BTreeMap::new(), Some(&mut town))
                 .unwrap();
+            filed(&mut slots, &mut town, &moved);
             let after = ms(started);
+            // The chairs have no boarding reach: what is filed is the same, whoever found it.
+            if !moved.is_empty() {
+                assert_eq!(book(&slots), was, "{what}");
+            }
             let none = slots
                 .every_place()
                 .filter(|p| slots.no_ground(p.thing, p.place.slot));

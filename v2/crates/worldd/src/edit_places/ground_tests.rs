@@ -284,7 +284,7 @@ impl World {
             &self.c,
             &tree,
             &self.entries,
-            &moved,
+            (&moved, &BTreeSet::new()),
         );
         let judged = self.judge(&again, false);
         again.extend(judged);

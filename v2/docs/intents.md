@@ -112,7 +112,8 @@ prove interrupted pending operations or crash replay.
    writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
    had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
    ended by itself since; the rest of the edit is undone), and so does an edit's whose state values were brought to
-   ones their fields take (rule 15: `souls:state-value`, #9928). A refusal is `{.., 3: 2, 4: reason, 5: version
+   ones their fields take (rule 15: `souls:state-value`, #9928), and one's that put something down where nobody can
+   board it (`souls:no-ground`, #10384: a boat with no ground to stand on near enough). A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a

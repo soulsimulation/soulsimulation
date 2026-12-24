@@ -165,6 +165,10 @@ fn board(
     floors: &mut Floors,
 ) -> bool {
     let (floor, at) = (place.floor, place.point);
+    // Far from any ground none of the thousands of points about it needs to be looked up (#10384: 0.1 s a place).
+    if !view.dry_near(floor, at, reach) {
+        return false;
+    }
     let [w, x, y, z] = place.facing.parts();
     // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
     let Ok(back) = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z)) else {
@@ -1080,8 +1084,17 @@ fn board_ring_of(
     ground: &dyn Fn(Vec3) -> Option<Vec3>,
     sealed: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    let open = |p: Vec3| ground(p).filter(|q| !sealed(*q));
-    board_ring_on(ends, board, fits, &open).or_else(|| board_ring_on(ends, board, fits, ground))
+    let shut = std::cell::Cell::new(false);
+    let open = |p: Vec3| {
+        ground(p).filter(|q| {
+            let sealed = sealed(*q);
+            shut.set(shut.get() || sealed);
+            !sealed
+        })
+    };
+    // With no sealed ground met, the first pass looked at every point the second would (#10384).
+    board_ring_on(ends, board, fits, &open)
+        .or_else(|| (shut.get().then(|| board_ring_on(ends, board, fits, ground))).flatten())
 }
 
 /// [`board_ring`]'s one pass, over the ground `ground` gives.
