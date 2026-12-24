@@ -660,7 +660,7 @@ mod tests {
             }
         }
         // The cable car's 2 cabins, the big wheel's 16 gondolas and the carousel's 6 horses at least.
-        assert!(ran >= 24, "{ran} seats run");
+        assert!(ran >= 24, "{ran} places run");
         assert!(out.is_empty(), "{out:#?}");
     }
 
