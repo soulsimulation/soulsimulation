@@ -133,6 +133,8 @@ const FAR_STEP = FAR / 8;
 export class GroundMap {
   /** Goes up with every finished map. */
   version = 0;
+  /** Where the wind blows to: its share along x and z. */
+  readonly wind = new THREE.Vector2();
   /** Where the wide picture has its middle. */
   readonly farAt = new THREE.Vector2(Infinity, Infinity);
   readonly far = picture(THREE.UnsignedByteType, SIDE, false, true);
@@ -172,7 +174,7 @@ export class GroundMap {
   /** The next piece. A failed one gives the attempt up, and the pictures in use stay. */
   step(): void { if (!this.work) return; try { if (this.work.next().done) this.work = null; } catch (e) { this.work = null; this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
-    const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = new THREE.Vector2(Math.cos(scales.wind), Math.sin(scales.wind));
+    const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
     const camera = new THREE.OrthographicCamera(-half, half, half, -half, 0, 2000); camera.position.set(x, base + 1000, z); camera.up.set(0, 0, -1); camera.lookAt(x, base, z);
     const mirror = new THREE.Matrix4().makeScale(1, -1, 1); // z grows downwards in such a view; turned over, faces turn too

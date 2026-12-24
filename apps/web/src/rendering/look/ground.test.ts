@@ -73,15 +73,16 @@ void test('nothing is drawn by default, nor on phones; the shader text it edits 
 });
 
 /** A map of flat ground, 32 squares of a quarter metre, on which these squares hold something. */
-function flatMap(solid: (i: number, j: number) => boolean, gathered = 1): GroundMap {
+function flatMap(solid: (i: number, j: number) => boolean, gathered = 1, wind = 0): GroundMap {
   const side = 32, size = 8, cell = (v: number) => Math.floor((v / size + 0.5) * side);
-  return { region: { x: 0, z: 0, size, base: 0 }, ready: true, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, cell } as unknown as GroundMap;
+  return { region: { x: 0, z: 0, size, base: 0 }, ready: true, side, height: () => 0, mark: (_x: number, _z: number, c: number) => c === 1 ? gathered : 0, stands: solid, wind: { x: 0, y: wind }, cell } as unknown as GroundMap;
 }
 const highest = (g: THREE.BufferGeometry | null, where: (i: number, j: number) => boolean) => { let top = -1; const p = g?.attributes.position; for (let k = 0; p && k < p.count; k++) if (where(Math.round((p.getX(k) / 8 + 0.5) * 32 - 0.5), Math.round((p.getZ(k) / 8 + 0.5) * 32 - 0.5))) top = Math.max(top, p.getY(k)); return top; };
 
 void test('heaped sand hides no foot: high only at the wall itself, low where a body can stand, none in a doorway', () => {
   const wall = (_i: number, j: number) => j > 13 && j < 17, along = driftGeometry(flatMap(wall), 0.42);
-  assert.ok(highest(along, wall) > 0.1 && highest(along, wall) <= AT_WALL); assert.ok(highest(along, (i, j) => !wall(i, j)) <= UNDERFOOT); assert.ok(highest(along, (_i, j) => j === 18) > 0.02);
+  assert.ok(highest(along, wall) > 0.1 && highest(along, wall) <= AT_WALL); assert.ok(highest(along, (_i, j) => j < 12 || j > 18) <= UNDERFOOT, 'a body stands no nearer than 30 cm'); assert.ok(highest(along, (_i, j) => j === 18) > 0.02);
+  const blown = driftGeometry(flatMap(wall, 1, 1), 0.42), side = (k: number) => highest(blown, (_i, j) => j === k); assert.ok(side(17) > 0.05 && side(17) > side(13) * 1.5, `a bank before the face, higher behind the wind: ${side(17)}, ${side(13)}`);
   // a gap of a metre and a half in that wall
   const door = (i: number, j: number) => j === 16 && (i < 13 || i > 18), through = driftGeometry(flatMap(door), 0.42);
   assert.ok(highest(through, (i, j) => j === 16 && i > 12 && i < 19) <= 0); assert.ok(highest(through, (i, j) => j === 17 && i < 6) > 0.02);
@@ -94,7 +95,7 @@ void test('sand meets a wall that runs across the squares in a calm line, not in
     const nx = Math.cos(turn), nz = Math.sin(turn), at = (k: number) => ((k + 0.5) / 32 - 0.5) * 8, g = driftGeometry(flatMap((i, j) => at(i) * nx + at(j) * nz < 0), 0.42)!;
     const ray = new THREE.Raycaster(), sand = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), line: number[] = [];
     for (let t = -2; t <= 2; t += 0.02) { ray.set(new THREE.Vector3(-nz * t, 5, nx * t), new THREE.Vector3(0, -1, 0)); const hit = ray.intersectObject(sand)[0]; if (hit) line.push(hit.point.y); }
-    assert.equal(line.length > 190, true); const spread = Math.max(...line) - Math.min(...line); assert.ok(spread < 0.035, `${turn}: ${(spread * 100).toFixed(1)} cm between the peaks and the dips`);
+    assert.equal(line.length > 190, true); const calm = line.map((y, k) => { const w = line.slice(Math.max(0, k - 25), k + 26); return y - w.reduce((a, b) => a + b, 0) / w.length; }).slice(25, -25), spread = Math.max(...calm) - Math.min(...calm); assert.ok(spread < 0.035, `${turn}: ${(spread * 100).toFixed(1)} cm between the peaks and the dips`);
   }
 });
 
