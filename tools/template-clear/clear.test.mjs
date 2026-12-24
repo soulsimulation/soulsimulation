@@ -79,6 +79,9 @@ test("ground over a building's floor; a path that ends short", () => {
   assert.deepEqual(rules([house('house', 0, 0)], (x) => (x > 0 ? 0.5 : 0)), ['ground over a floor: house']);
   assert.deepEqual(rules([house('house', 0, 0)], (x) => (x > 3 ? 0.5 : 0)), []);
   assert.deepEqual(rules([path('road', -20, 20), thing('west', -21, 0)]), ['ends in open ground: road']);
+  // at the rim of the world's own ground the far land takes it on
+  assert.deepEqual(rules([path('road', -64, 64)]), []);
+  assert.deepEqual(rules([path('road', -64, 62), thing('east', 40, 20)]), ['ends in open ground: road']);
 });
 test('known.json is held by place: a new one, one that moved and one that grew are new; a mended one must come out', () => {
   const k = { rule: 'in a path', thing: 'lamp', by: 'road', at: [5, 0], m: 0.5 };

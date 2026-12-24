@@ -151,7 +151,7 @@ class Buf {
 // ---------------------------------------------------------------- far-land/1
 type Area = { poly: V2[]; bb: [number, number, number, number]; p: Paint; edge: number };
 type Strip = { path: V2[]; bb: [number, number, number, number]; p: Paint; w: number; edge: number; tracks: number[]; trackW: number; trackC: RGB };
-type Road = { path: V2[]; w: number; lines: boolean; poles: { side: number; every: number; h: number } | null };
+type Road = { path: V2[]; w: number; lines: boolean; dashed: boolean; poles: { side: number; every: number; h: number } | null };
 type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; beach: number; beachP: Paint };
 
 function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
@@ -169,7 +169,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   const groundP: Paint = { base: gBase, mott: [mul(gBase, 0.92), mul(gBase, 1.05), mix(gBase, [0.6, 0.6, 0.6], 0.18)], shrub: null, sh: 0, seed: seed + 1, det: mul(gBase, 0.82), da: 0.3 };
   const areas: Area[] = (Array.isArray(P.areas) ? P.areas : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const poly = W(pointsOf(o.pts)); if (poly.length < 3) return []; const edge = num(o.edge, 30); return [{ poly, bb: bbox(poly, edge), p: paintOf(o, seed + 11 + i), edge }]; });
   const strips: Strip[] = (Array.isArray(P.strips) ? P.strips : []).flatMap((f, i) => { const o = f as Record<string, unknown>; const path = W(pointsOf(o.pts)); if (path.length < 2) return []; const w = Math.max(2, num(o.w, 60)), edge = num(o.edge, Math.min(30, w * 0.3)); return [{ path, bb: bbox(path, w / 2 + edge), p: paintOf(o, seed + 31 + i), w, edge, tracks: Array.isArray(o.tracks) ? (o.tracks as unknown[]).filter((t): t is number => typeof t === 'number') : [], trackW: num(o.trackW, 4), trackC: rgb(FINISH.track.c) }]; });
-  const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const path = W(pointsOf(o.pts)); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
+  const roads: Road[] = (Array.isArray(P.roads) ? P.roads : []).flatMap((f) => { const o = f as Record<string, unknown>; const path = W(pointsOf(o.pts)); if (path.length < 2) return []; const po = o.poles as Record<string, unknown> | undefined; return [{ path, w: Math.max(4, num(o.w, 12)), lines: o.lines !== false, dashed: o.lines === 'dashed', poles: po ? { side: num(po.side, 1) < 0 ? -1 : 1, every: Math.max(20, num(po.every, 60)), h: num(po.h, 10) } : null }]; });
   const so = P.sea as Record<string, unknown> | null | undefined;
   const seaPoly = so ? W(pointsOf(so.pts)) : [];
   const sea: Sea | null = seaPoly.length >= 3 ? { poly: seaPoly, bb: bbox(seaPoly, num(so!.beach, 40) + 10), level: base + num(so!.level, -1), c: typeof so!.c === 'string' ? so!.c : '#4f8fb4', beach: num(so!.beach, 40), beachP: paintOf({ m: 'beach' }, seed + 71) } : null;
@@ -278,7 +278,13 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
       const prof: [number, RGB][] = r.lines ? [[sh, gravel], [wl, white], [ln, asphalt], [yl, yellow], [gap, asphalt], [yl, yellow], [ln, asphalt], [wl, white], [sh, gravel]] : [[sh, gravel], [ln * 2 + 2 * wl + 2 * yl + gap, asphalt], [sh, gravel]];
       let o = -hw; const bands = prof.map(([w, c]) => { const o0 = o; o += w; const col = c === gravel ? (x: number, z: number) => mix(gravel, colourAt(x, z, 0), 0.25) : () => c; return { o0, o1: o, col }; });
       bands[bands.length - 1].o1 = hw;
-      ribbon(b, r.path, bands, 0.08, 0, 0);
+      if (r.dashed) {
+        // as core/street draws one inside the world (roads.mesh.ts): white lines at the edges, a dashed one in the middle, no shoulder
+        const e = hw - 0.41, line = rgb('#ece8dc'), dark = rgb('#4d5054'), all = [-hw, -hw + 0.29, -e, -0.07, 0.07, e, hw - 0.29, hw], tone = (c: RGB) => () => c;
+        ribbon(b, r.path, [dark, line, dark, null, dark, line, dark].flatMap((c, i) => (c ? [{ o0: all[i], o1: all[i + 1], col: tone(c) }] : [])), 0.08, 0, 0);
+        const near = ([x, z]: V2) => Math.max(rect[0] - x, x - rect[2], rect[1] - z, z - rect[3]) < 400, pts = resample(r.path, 3);
+        for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? line : dark) }], 0.08, 0, 0); }
+      } else ribbon(b, r.path, bands, 0.08, 0, 0);
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;
         const pts = resample(r.path, 5); let acc = 0, next = 0, prevTop: [number, number, number][] | null = null;

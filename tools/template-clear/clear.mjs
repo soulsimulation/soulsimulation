@@ -217,9 +217,12 @@ export function wrong(facts, sizes = new Map()) {
 
   // What a path can lead to: another path or a deck, an area (not one that is only a name for a place), a building, a thing.
   const strips = things.filter((t) => t.worldShape && t.line && t.floors.length);
+  // Where the world's own ground ends (a point at its rim), the far land takes a road on.
+  const M = facts.ground.tileM, own = new Set(facts.ground.tiles.map((t) => `${t.tx},${t.tz}`)), rim = (x, z) => [-0.5, 0.5].some((d) => [-0.5, 0.5].some((e) => !own.has(`${Math.floor((x + d) / M)},${Math.floor((z + e) / M)}`)));
   for (const p of paths) {
     if (Math.hypot(p.line[0][0] - p.line.at(-1)[0], p.line[0][1] - p.line.at(-1)[1]) < 0.5) continue;
     for (const [x, z] of [p.line[0], p.line.at(-1)]) {
+      if (own.size && rim(x, z)) continue;
       let near = Infinity; const see = (q) => { if (near > LIMITS.end && meet([x, z, x, z], bounds(q), 8)) near = Math.min(near, inside(q, x, z) ? 0 : toEdge(q, x, z)); };
       for (const s of strips) if (s.id !== p.id) s.floors.forEach((f) => see(f.p));
       for (const t of things) if (t.area) { if (t.layer !== 'volume' || t.water) see(t.area); } else if (t.point && !indoors(t) && t.id !== p.id && !(t.size && t.size[1] > 30)) near = Math.min(near, Math.max(0, Math.hypot(t.x - x, t.z - z) - 1.5));

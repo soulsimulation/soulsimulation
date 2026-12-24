@@ -37,7 +37,9 @@ function cut(poly, [x0, z0, x1, z1] = INNER) {
  *  bare ground at their edge, so what is painted here goes on past the bounds and meets the far land's own paint. */
 const wide = (m) => [BOX[0] - m, BOX[1] - m, BOX[2] + m, BOX[3] + m];
 const place = (def, name, shape, params, about) => ({ op: 'place', def, name, shape, params, ...(about ? { about } : {}) });
-const path = (def, name, line, params, about) => { const p = L.clip(line, INNER); return p.length < 2 ? [] : [place(def, name, { path: p }, params, about)]; };
+const path = (def, name, line, params, about, box = INNER) => { const p = L.clip(line, box); return p.length < 2 ? [] : [place(def, name, { path: p }, params, about)]; };
+/** To where the page's whole tiles of ground end and the far land's own roads begin. */
+const TILES = [...BOX.slice(0, 2).map((v) => Math.floor(v / 64) * 64), ...BOX.slice(2).map((v) => Math.ceil(v / 64) * 64)];
 const area = (def, name, poly, params, about, box) => { const p = cut(poly, box); return p.length < 3 ? [] : [place(def, name, { area: p }, params, about)]; };
 /** A line as a band `w` wide: its one side there, its other side back. */
 const band = (line, w) => [...L.beside(line, w / 2), ...L.beside(line, -w / 2).reverse()];
@@ -79,7 +81,7 @@ far.params = {
   radius: 2400,
   areas: [{ pts: rel(L.FAR_FLATS), m: 'beach', c: TONE.flat, edge: 4 }, { pts: rel(L.BASIN), m: 'delta', edge: 40, shrubs: 80 }, { pts: rel(L.FAN), m: 'delta', edge: 80, shrubs: 20 }],
   strips: [...L.WASHES.map(([line, w]) => ({ pts: rel(line), w: w * 1.3, m: 'wash', shrubs: 60 })), { pts: rel(L.OLD_SHORE), w: 20, edge: 4, m: 'delta', c: TONE.dark, shrubs: 60 }],
-  roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12 }],
+  roads: [{ pts: rel([[-3127, 737], ...L.HIGHWAY]), w: 12, lines: 'dashed' }],
   sea: { ...far.params.sea, beach: L.CRUST, pts: rel([...L.SHORE, [3600, 2120], [3600, 30000], [-30000, 30000], [-30000, 1640]]) },
 };
 
@@ -90,7 +92,7 @@ const street = (name, line, title, aliases) => path('core/road@1', name, line, {
 const [[west, north], [east, south]] = L.TOWN_BOX;
 const roads = [
   ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true },
-    { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }),
+    { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
   ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
   ...path('core/road@1', 'north-road', L.NORTH_ROAD, { width: L.WIDTH.dirt, material: 'gravel', kerb: false, shoulder: 0, lines: false },
@@ -129,11 +131,14 @@ const train = [
 
 // --- the town -------------------------------------------------------------------------------------------------------------
 const TONES = { trailer: ['#d8dcd4', '#cfe0dc', '#e6dcc6', '#d9c9b4', '#c9d3dc'], cabin: ['#8a5a3a', '#9c7a56', '#7d8a72', '#a88f72'], cottage: ['#f1e7d2', '#e4c9a8', '#d7dfd8', '#e8b9a0'], caravan: ['#efe8d8', '#dfe6e4', '#e9dcc0'], shack: ['#a08a6c', '#8f9a92', '#b89a78', '#93857a'], ruin: ['#d9d0c0', '#c9b9a4', '#bfc4bd'] };
+/** Walls without a roof, sand on the floor and the paint gone. */
+const RUIN = { schema: 'def/1', name: 'roofless-house', version: 1, extends: 'core/shed@1', description: 'A small house long left alone: its roof is gone, sand lies on the floor and the paint has faded.', tags: ['structure', 'building', 'ruin'], form: 'point', size: { box: [6, 2.7, 6] }, make: { kind: 'gen', gen: 'building/1', args: { style: 'shed' } },
+  params: { ...Object.fromEntries(Object.entries({ w: 6, d: 6 }).map(([k, v]) => [k, { type: 'number', min: 2, max: 6, default: v }])), roof: { type: 'enum', values: ['none'], default: 'none' }, material: { type: 'enum', values: ['plaster', 'brick', 'stone', 'wood'], default: 'plaster' }, windows: { type: 'number', min: 0, max: 1, default: 0.6 }, flowerBoxes: { type: 'bool', default: false }, doorLamp: { type: 'bool', default: false }, wear: { type: 'number', min: 0, max: 1, default: 1 } } };
 const KIND = {
   trailer: (wall) => ({ def: 'core/mobile-home@1', params: { wall } }), cabin: (wall) => ({ def: 'core/cabin@1', params: { wall } }),
   cottage: (wall) => ({ def: 'core/cottage@1', params: { wall, roofPitch: 18, roofColor: '#8d8a82' } }), caravan: (paint) => ({ def: 'core/caravan@1', params: { paint } }),
   shack: (wall) => ({ def: 'core/shed@1', params: { wall, w: 5, d: 5.5, roofColor: '#8b7a68' } }),
-  ruin: (wall) => ({ def: 'core/shed@1', params: { wall, w: 6, d: 6, roof: 'none', material: 'plaster', windows: 0.6 } }),   // walls without a roof
+  ruin: (wall) => ({ def: `${RUIN.name}@1`, params: { wall } }),
 };
 const town = L.houses().map((h, i) => { const tones = TONES[h.kind]; return { op: 'place', name: `house-${i + 1}`, p: h.p, r: r3(yawOf[h.front]), ...KIND[h.kind](tones[Math.floor(h.tone * tones.length)]) }; });
 /** The bus stops: the open side (−x) toward the road. */
@@ -187,7 +192,7 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     { note: 'the train and its two halts', group: 'rails', ops: [...halts, ...train] },
-    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [...places, ...stops, ...bus, ...town] },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus with its stops and the houses', group: 'town', ops: [{ op: 'define', def: RUIN }, ...places, ...stops, ...bus, ...town] },
     { note: 'what stands in the yards, along the streets and on the beach', group: 'town', ops: [...yards, ...palms, ...shore] },
   ],
 };
