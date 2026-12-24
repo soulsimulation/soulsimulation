@@ -1,12 +1,14 @@
 judge() {
-  local t="cargo test --release -p sim --lib --locked --" out="${RUNNER_TEMP:-target}" f bad=0
-  for f in 0 60 120 180; do
-    FROM=$f YARDS=$((f + 60)) timeout 2700 $t it_says_no_way --nocapture > "$out/y$f.txt" 2>&1 &
-  done
-  wait
-  for f in 0 60 120 180; do
-    cat "$out/y$f.txt"
-    grep -q "^test result: ok. 1 passed" "$out/y$f.txt" || bad=1
+  local t="cargo test --release -p sim --lib --locked --" out="${RUNNER_TEMP:-target}" f p bad=0
+  for p in 0 1; do
+    for f in 0 60 120 180; do
+      PARKED=$p FROM=$f YARDS=$((f + 60)) timeout 2700 $t it_says_no_way --nocapture > "$out/y$p-$f.txt" 2>&1 &
+    done
+    wait
+    for f in 0 60 120 180; do
+      sed "s/^/PARKED=$p /" "$out/y$p-$f.txt"
+      grep -q "^test result: ok. 1 passed" "$out/y$p-$f.txt" || bad=1
+    done
   done
   return $bad
 }
@@ -16,7 +18,7 @@ case "$1" in
     say arch node tools/arch/check.mjs
     say clippy cargo clippy -p sim -p worldd --all-targets --locked --keep-going -- -D warnings ;;
   way)
-    say sim-driven cargo test --release -p sim --lib --locked -- courses::driven --skip it_says_no_way --nocapture
+    say sim-driven cargo test --release -p sim --lib --locked -- courses::driven no_area --skip it_says_no_way --nocapture
     say judge judge ;;
   ride)
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2
