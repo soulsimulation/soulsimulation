@@ -1,7 +1,9 @@
-//! The choice of a walk's resting places (#10179). Candidates round the home follow from the seed alone, one a
-//! [`Choice::step`], so a world spreads a choice over its ticks and the same thing on the same ground chooses the same. A
-//! candidate is taken when the thing may rest there and every way between it and each place taken before is free, as wide as
-//! ways bow.
+//! The choice of a walk's resting places (#10179), and the check of a walk whose ground was cut again. Candidates round the
+//! home follow from the seed alone, so the same thing on the same ground chooses the same. A candidate is taken when the
+//! thing may rest there and every way between it and each place taken before is free, as wide as ways bow.
+//!
+//! Both go a little a step ([`Choice::step`], [`Check::step`]): one step asks for no more than one short piece of a way, or
+//! one straight way from where the thing is. Work in one step is bounded.
 
 use replica::pose::Vec3;
 use replica::roam::{self, PLACES_MOST, Walk, between, envelope, mix};
@@ -33,6 +35,50 @@ pub struct Choice {
     tried: i64,
     from: Vec3,
     places: Vec<Vec3>,
+    /// The candidate whose ways to the places are being looked at, and how many of them are open.
+    at: Option<(Vec3, usize, Option<Open>)>,
+}
+
+/// Every way between two places, whatever its bow: open ground or not, a piece at a time.
+#[derive(Clone, Debug)]
+struct Open {
+    lines: [Vec<Vec3>; 3],
+    line: usize,
+    piece: usize,
+    /// How far along the line the ground was walked.
+    at: Vec3,
+}
+
+impl Open {
+    fn new(a: Vec3, c: Vec3) -> Open {
+        Open {
+            lines: envelope(a, c, BOW),
+            line: 0,
+            piece: 1,
+            at: a,
+        }
+    }
+
+    fn step(&mut self, ground: &impl Ground) -> Option<bool> {
+        let Some(line) = self.lines.get(self.line) else {
+            return Some(true);
+        };
+        let Some(to) = line.get(self.piece) else {
+            self.line += 1;
+            self.piece = 1;
+            self.at = line[0];
+            return None;
+        };
+        let ends = ground.way(self.at, flat(*to));
+        match ends.filter(|e| (e.y - to.y).abs() <= EVEN) {
+            Some(e) => {
+                self.at = e;
+                self.piece += 1;
+                None
+            }
+            None => Some(false),
+        }
+    }
 }
 
 impl Choice {
@@ -57,17 +103,38 @@ impl Choice {
             tried: 0,
             from: now,
             places: if crowded { Vec::new() } else { vec![now] },
+            at: None,
         }
     }
 
-    /// Looks at the next candidate. The walk, once there are places enough or no more candidates; with one place it rests
-    /// where it stands.
+    /// Looks a little further. The walk, once there are places enough or no more candidates; with one place it rests where
+    /// it stands.
     pub fn step(&mut self, ground: &impl Ground) -> Option<Walk> {
-        if self.tried < TRIES && self.places.len() < PLACES_MOST {
-            if let Some(p) = self.candidate(ground) {
-                self.places.push(p);
+        if let Some((p, with, open)) = &mut self.at {
+            let free = match self.places.get(*with) {
+                None => Some(true),
+                Some(q) => match open.get_or_insert_with(|| Open::new(*q, *p)).step(ground) {
+                    Some(true) => {
+                        (*with, *open) = (*with + 1, None);
+                        None
+                    }
+                    other => other,
+                },
+            };
+            if let Some(free) = free {
+                if free {
+                    self.places.push(*p);
+                }
+                self.tried += 1;
+                self.at = None;
             }
-            self.tried += 1;
+            return None;
+        }
+        if self.tried < TRIES && self.places.len() < PLACES_MOST {
+            match self.candidate(ground) {
+                Some(p) => self.at = Some((p, 0, None)),
+                None => self.tried += 1,
+            }
             return None;
         }
         let places = match self.places.is_empty() {
@@ -93,6 +160,7 @@ impl Choice {
         }
     }
 
+    /// The next candidate, when it may rest there: its ways to the places are still to be looked at.
     fn candidate(&self, ground: &impl Ground) -> Option<Vec3> {
         let r = self.wants.within;
         let side = |tag| between(mix(self.seed, self.tried, 0, tag), -r, r);
@@ -118,32 +186,44 @@ impl Choice {
             };
             self.stills.iter().all(away) && ground.way(self.from, flat(p)).is_some()
         };
-        let joined = |q: &Vec3| clear(*q) && open(ground, *q, p);
         let free = clear(p)
-            && self.places.iter().all(joined)
+            && self.places.iter().all(|q| clear(*q))
             && (self.places.first() == Some(&self.from) || begins());
         free.then_some(p)
     }
 }
 
-/// Whether every way between `a` and `c` lies on open ground, whatever its bow.
-fn open(ground: &impl Ground, a: Vec3, c: Vec3) -> bool {
-    envelope(a, c, BOW).iter().all(|line| {
-        let mut at = a;
-        line[1..].iter().all(|to| {
-            let ends = ground.way(at, flat(*to));
-            at = ends.unwrap_or(at);
-            ends.is_some_and(|e| (e.y - to.y).abs() <= EVEN)
-        })
-    })
+/// Whether all of a walk lies on open ground still, after the ground was cut again.
+#[derive(Clone, Debug, Default)]
+pub struct Check {
+    /// The place looked at, and how many of its ways to the places before it are open.
+    place: usize,
+    with: usize,
+    open: Option<Open>,
 }
 
-/// Whether all of `walk` lies on open ground still, after the ground was cut again.
-pub fn holds(walk: &Walk, ground: &impl Ground) -> bool {
-    let p = &walk.places;
-    p.iter().enumerate().all(|(i, a)| {
-        ground.rest(flat(*a)).is_some() && p[..i].iter().all(|c| open(ground, *a, *c))
-    })
+impl Check {
+    /// Looks a little further: whether `walk` holds, once that is known.
+    pub fn step(&mut self, walk: &Walk, ground: &impl Ground) -> Option<bool> {
+        let Some(a) = walk.places.get(self.place) else {
+            return Some(true);
+        };
+        let new = self.with == 0 && self.open.is_none();
+        if new && ground.rest(flat(*a)).is_none() {
+            return Some(false);
+        }
+        if self.with == self.place {
+            (self.place, self.with) = (self.place + 1, 0);
+            return None;
+        }
+        let c = walk.places[self.with];
+        let open = self.open.get_or_insert_with(|| Open::new(*a, c));
+        if !open.step(ground)? {
+            return Some(false);
+        }
+        (self.with, self.open) = (self.with + 1, None);
+        None
+    }
 }
 
 /// Whether no way between `a` and `c` comes near `still`, for a thing `half` µm to each side.
