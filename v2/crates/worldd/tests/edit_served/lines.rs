@@ -91,6 +91,11 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
 
 /// [`seeded`], with `more` things, each with its id.
 fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
+    seeded_among(tag, stops, more, 0)
+}
+
+/// [`seeded_with`], among `small` small things in the town.
+fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize) -> Line {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -103,7 +108,8 @@ fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
     }
-    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let town = testworld::generate(1, small).expect("the test world");
+    let mut f = json::parse(&town.text).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
     };
@@ -167,8 +173,12 @@ impl Line {
     /// Serves the world on the test clock, `args` more; what it said of its start.
     fn serve(&self, args: &[&str]) -> (Served, String) {
         // Each map the walkers get of it is held against the one a start builds from the world as it is then.
-        let envs = [("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")];
-        let s = serve_args(&self.w, &self.socket, None, args, &envs);
+        self.serve_in(args, &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")])
+    }
+
+    /// [`Line::serve`] in the environment `envs`, the test clock's among it.
+    fn serve_in(&self, args: &[&str], envs: &[(&str, &str)]) -> (Served, String) {
+        let s = serve_args(&self.w, &self.socket, None, args, envs);
         CLOCKED.lock().unwrap().insert(self.socket.clone());
         let clock = TestClock {
             path: self.socket.with_extension("clock"),
@@ -1020,4 +1030,29 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
     assert_eq!(rose.kind, 1, "she gets off where it stands: {rose:?}");
     pass(&l.w, Duration::from_secs(5));
     assert_eq!(where_is(&l.w, l.bus), stood, "it stands");
+}
+
+/// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.
+#[test]
+#[ignore = "a measurement, by hand and in a release build: cargo test --release … -- --ignored i10182_measures"]
+fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
+    for small in [0, 10_000] {
+        let l = seeded_among(&format!("line-large-{small}"), &ALL, &[], small);
+        let (server, _) = l.serve_in(&[], &[("WORLDD_TEST_CLOCK", "1")]);
+        let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+        let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+        l.at("stop_1");
+        boards(&l, &mut ada, a);
+        for name in ["stop_2", "stop_3", "stop_4", "stop_1"] {
+            l.at(name);
+        }
+        pass(&l.w, Duration::from_secs(2));
+        let health = std::fs::read_to_string(l.w.dir.join("health.json")).unwrap_or_default();
+        let maps = health.split_once("\"owed_maps\":").map_or("", |(_, o)| o);
+        println!(
+            "#10182 among {small} small things: {:?}",
+            maps.split_once('}').map(|(m, _)| m)
+        );
+        drop(server);
+    }
 }
