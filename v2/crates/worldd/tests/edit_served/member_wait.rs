@@ -2970,7 +2970,7 @@ fn stand_at(w: &Seeded, hand: &mut Hand, tag: &str, to: Vec3) -> Vec3 {
 }
 
 /// The kind of loose thing `id`, and how it lies.
-fn lying(live: &replica::apply::Replica, id: Id) -> (String, replica::pose::Pose) {
+fn lying(live: &replica::apply::Replica, id: Id) -> (String, replica::tree::Place) {
     let t = live.tree();
     let n = t.node(t.handle(id).unwrap()).unwrap();
     let kind = n.kind().as_str().split('@').next().unwrap().to_owned();
@@ -2981,7 +2981,7 @@ fn lying(live: &replica::apply::Replica, id: Id) -> (String, replica::pose::Pose
 fn bring(
     w: &Seeded,
     (socket, author): (&Path, (Id, Actor)),
-    (kind, pose): (String, replica::pose::Pose),
+    (kind, pose): (String, replica::tree::Place),
     lay: (i64, i64),
 ) {
     let (_, rules) = served_copy(w);
@@ -3435,13 +3435,15 @@ pub(super) fn turned_back(
             }
         },
     );
-    let missed = |b: &Building| {
-        said_on(&b.w, b.parent).is_some_and(|s| s.name == "member.part-missing")
-    };
+    let missed =
+        |b: &Building| said_on(&b.w, b.parent).is_some_and(|s| s.name == "member.part-missing");
     let from = world_tick(&b.w);
     while !missed(&b) {
         let now = said_on(&b.w, b.parent);
-        assert!(world_since(&b.w, from) < Duration::from_secs(90), "{tag}: {now:?}");
+        assert!(
+            world_since(&b.w, from) < Duration::from_secs(90),
+            "{tag}: {now:?}"
+        );
         pass(&b.w, Duration::from_secs(1));
     }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -3504,7 +3506,11 @@ pub(super) fn turned_back(
     });
     let away = world_since(w, passed_tick);
     assert!(away >= Duration::from_secs(59), "{tag}: {away:?}");
-    assert_eq!(body_at(w, body_of(w, b.opener.soul)), stands, "{tag}: nobody moved it");
+    assert_eq!(
+        body_at(w, body_of(w, b.opener.soul)),
+        stands,
+        "{tag}: nobody moved it"
+    );
 }
 
 /// #10138: a Soul who is no member stands at `at` (mm from the plan), two bodies' width beside where a carrier of the
