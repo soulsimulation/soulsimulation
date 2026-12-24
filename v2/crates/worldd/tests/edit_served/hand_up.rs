@@ -306,6 +306,14 @@ impl Deck {
         (crew, part)
     }
 
+    /// Those on the deck climb down one after the other, the nearest to the ladder first.
+    fn climb_down(&mut self) {
+        for k in [3, 4, 2] {
+            let to = WAIT.iter().find(|w| w.0 == k).unwrap();
+            self.walk(&[*to], "down again");
+        }
+    }
+
     /// Souls 2.. join `crew` apart from those who carry, `n` of them.
     fn join_apart(&mut self, crew: Id, n: usize) {
         for k in 2..2 + n {
@@ -315,15 +323,32 @@ impl Deck {
         }
     }
 
-    /// Souls 0 and 1 take loose part `n` standing at `lies`, and put it into `name` from the first of `from` (where each
-    /// of them walks, mm from the row's middle) the world takes, Souls 2.. on the deck at `above` joined apart.
+    /// The two who carry walk `crew`'s part to `to`, each by the same way: what they hold is as long as it is.
+    fn carry(&mut self, crew: Id, to: (i64, i64)) {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let ground = t.handle(self.w.ground).unwrap();
+        let node = xform_to(t, t.handle(crew).unwrap(), ground).unwrap().pos;
+        let by = [0, 1].map(|k| {
+            let p = self.mm(self.bodies[k]);
+            let (x, z) = (
+                p[0] - (node.x / 1000 - testworld::SITE_X),
+                p[2] - (node.z / 1000 - testworld::YARD_Z),
+            );
+            (k, (to.0 + x, to.1 + z))
+        });
+        self.walk(&by, &format!("carried to {to:?}"));
+    }
+
+    /// Souls 0 and 1 take loose part `n` standing at `lies`, and put it into `name` from the first of `from` (its
+    /// middle, mm from the row's) the world takes, Souls 2.. on the deck at `above` joined apart.
     /// Returns the refusals on the way there.
     fn hand_up(
         &mut self,
         n: u64,
         name: &str,
         lies: [(i64, i64); 2],
-        from: &[[(i64, i64); 2]],
+        from: &[(i64, i64)],
         above: &[(usize, (i64, i64))],
     ) -> Vec<String> {
         let by = |p: [(i64, i64); 2]| [(0, p[0]), (1, p[1])];
@@ -332,15 +357,7 @@ impl Deck {
         let mut joined = false;
         let mut start = 0;
         let seated = from.iter().find(|p| {
-            for (k, (x, z)) in by(**p) {
-                self.hands[k].walk_to(self.w.ground, at(x, z));
-            }
-            for k in [0, 1] {
-                let got = socket_end(&mut self.hands[k].s);
-                if got.kind != 1 {
-                    println!("CARRY {name} Soul {k} to {p:?}: {} {}", got.reason, got.detail);
-                }
-            }
+            self.carry(crew, **p);
             if !joined {
                 // Nobody above has joined yet: two below hand nothing up.
                 let to = BTreeMap::from([
@@ -641,9 +658,9 @@ fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let loose = lies.map(|(x, z)| ("mars:deck_beam", x, z));
     let mut k = Deck::serve("9142-up-beam", &loose);
     k.walk(&WAIT[..2], "outside the end frame");
-    let from = [beside((-572 - beam_out(), -1_448))];
+    let from = [(-572 - beam_out(), -1_448)];
     k.hand_up(0, "beam_1_upper_l", beside(lies[0]), &from, &BEAM_WEST);
-    let from = [beside((572 + beam_out(), -1_448))];
+    let from = [(572 + beam_out(), -1_448)];
     k.hand_up(1, "beam_1_upper_r", beside(lies[1]), &from, &BEAM_EAST);
     k.nobody_jumped();
 }
@@ -720,35 +737,17 @@ fn i9142_a_joist_is_handed_up_to_the_second_storey() {
     let mut k = Deck::serve("9142-up-joist", &[("mars:two_by_four", lies.0, lies.1)]);
     k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
     k.walk(&WAIT, "outside the end frame");
-    let from = [ends(1_082, (-2_040, -1_450))];
+    let from = [(-2_035, -1_450)];
     k.hand_up(0, "joist_1_3_upper", ends(1_082, lies), &from, &JOIST_WEST);
     k.nobody_jumped();
 }
 
-/// The bay's last 2x4 lies 0.27 m from the middle frame, where nobody stands on either side of its line: it is raised
-/// 1.1 m off that line and slid across to it, before the others lie in its way.
-#[test]
-#[ignore = "a trial"]
-fn i9142_a_joist_beside_a_frame_is_handed_up() {
-    let lies = (4_200, -1_400);
-    let mut k = Deck::serve("9142-up-beside", &[("mars:two_by_four", lies.0, lies.1)]);
-    k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
-    k.walk(&WAIT, "outside the end frame");
-    let from = [-1_395, -1_300, -1_200].map(|z| ends(1_082, (2_040, z)));
-    k.hand_up(
-        0,
-        "joist_1_5_upper",
-        ends(1_082, lies),
-        &from,
-        &[(2, (572, -620)), (3, (572, -1_150)), (4, (572, -1_640))],
-    );
-    k.nobody_jumped();
-}
+const SHEET_FROM: [i64; 7] = [-2_150, -2_400, -2_143, -2_400, -2_160, -2_400, -2_170];
 
 /// A sheet's stands: two at the deck's edge, one before each end of it, the third where it comes over the middle.
 const SHEET_WEST: [(usize, (i64, i64)); 3] = [
-    (3, (-572, -2_290)),
-    (2, (-572, -1_760)),
+    (2, (-572, -1_690)),
+    (3, (-572, -2_295)),
     (4, (300, -1_550)),
 ];
 
@@ -762,23 +761,11 @@ fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
     let [_, front] = entry_crew("construction/plywood_sheet.json")
         .carry_mm
         .unwrap();
-    let off = ends(front[0], (-2_400, -2_060));
-    let near = |a: i64, b: i64| [(a, -2_060), (b, -2_060)];
     k.hand_up(
         0,
         "sheet_1_1_upper",
         ends(front[0], lies),
-        &[
-            near(-960, -3_360),
-            off,
-            near(-940, -3_310),
-            off,
-            near(-940, -3_280),
-            off,
-            near(-930, -3_300),
-            off,
-            near(-950, -3_340),
-        ],
+        &SHEET_FROM.map(|x| (x, -2_060)),
         &SHEET_WEST,
     );
     k.nobody_jumped();
@@ -796,18 +783,18 @@ fn i9142_a_beam_a_joist_and_a_sheet_go_up() {
         ],
     );
     k.walk(&WAIT, "outside the end frame");
-    let from = [beside((-572 - beam_out(), -1_448))];
     let lies = beside((-2_600, -1_448));
+    let from = [(-572 - beam_out(), -1_448)];
     k.hand_up(0, "beam_1_upper_l", lies, &from, &BEAM_WEST);
     k.fill(&["beam_1_upper_r"]);
-    let from = [ends(1_082, (-2_040, -1_450))];
+    k.climb_down();
     let lies = ends(1_082, (-4_600, 200));
+    let from = [(-2_035, -1_450)];
     k.hand_up(1, "joist_1_3_upper", lies, &from, &JOIST_WEST);
     k.fill(&["joist_1_1_upper", "joist_1_2_upper"]);
-    let off = ends(1_200, (-2_400, -2_060));
-    let near = |a: i64, b: i64| [(a, -2_060), (b, -2_060)];
-    let from = [near(-960, -3_360), off, near(-940, -3_310), off, near(-940, -3_280)];
+    k.climb_down();
     let lies = ends(1_200, (-4_600, -3_600));
+    let from = SHEET_FROM.map(|x| (x, -2_060));
     k.hand_up(2, "sheet_1_1_upper", lies, &from, &SHEET_WEST);
     k.nobody_jumped();
 }
