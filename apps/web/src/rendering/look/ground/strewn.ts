@@ -96,7 +96,7 @@ export function faceOf(pos: ArrayLike<number>, index: ArrayLike<number>, first: 
   }
   if (out.filter((v) => v > 0.05).length < AROUND / 2) return null;
   for (let k = 0; k < AROUND; k++) if (out[k] <= 0.05) { let a = 1, b = 1; while (out[(k + AROUND - a) % AROUND] <= 0.05) a++; while (out[(k + b) % AROUND] <= 0.05) b++; const p = out[(k + AROUND - a) % AROUND]; out[k] = p + (out[(k + b) % AROUND] - p) * a / (a + b); }
-  return out;
+  return out.map((r, k) => Math.min(r, 1.3 * Math.max(out[(k + 1) % AROUND], out[(k + AROUND - 1) % AROUND]))); // no single splinter
 }
 /** The same a row at a time, for a frame that has little time. */
 function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone: number | undefined, inset: number): Generator<void, THREE.BufferGeometry> {
