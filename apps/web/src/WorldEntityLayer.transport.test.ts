@@ -68,3 +68,15 @@ test('#9849: looking back, a thing is where it was then and hidden while it is i
   assert.equal(copy(null)!.visible,false);assert.equal(copy(then),o);layer.pastThings();assert.deepEqual([made,gone,o.parent],[1,1,null]);undo();layer.dispose();
  }
 });
+
+test('looking back, a picture that is lent is drawn while it is told, and is its keeper\'s when the past ends', async () => {
+ const index=new URL('./gen-mesh/index.ts',import.meta.url).href,h=registerHooks({load(url,c,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,c);}});
+ const {WorldEntityLayer}=await import('./WorldEntityLayer.ts').finally(()=>h.deregister());
+ const layer=new WorldEntityLayer(p=>p);layer.active=true;const a=layer as any;let gone=0;
+ const picture=()=>{const object=new THREE.Group();return{object,dispose(){gone++;object.removeFromParent();}};},one=picture(),two=picture(),pose={p:[1,0,2] as [number,number,number],q:[1,0,0,0] as [number,number,number,number]};
+ const shown=(o:THREE.Object3D)=>o.parent===a.thingsGroup&&o.visible,still=layer.staticRevision;
+ layer.pastThings({'x@then':{pose,made:one}});assert.deepEqual([shown(one.object),one.object.position.toArray()],[true,[1,0,2]]);assert.ok(layer.staticRevision>still,'its shadow is drawn');
+ layer.pastThings({'x@then':{pose,made:two}});assert.deepEqual([shown(one.object),shown(two.object)],[false,true],'another shape takes its place in one step');
+ layer.pastThings();assert.deepEqual([shown(two.object),gone,a.past.size],[false,0,0],'out of the scene, and not thrown away');
+ layer.pastThings({'x@then':{pose,made:two}});assert.ok(shown(two.object),'shown again as it was made');layer.dispose();
+});
