@@ -59,7 +59,7 @@ fn grow(keep: &str) -> (Option<Value>, Option<Value>) {
             now += 50_000;
             tick += 1;
             let _ = b.step(now);
-            acts.tick(r.tree(), Some(&mut b), tick, now);
+            acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
             let mut out = acts.out();
             for (k, e) in out.iter_mut().enumerate() {
                 e.envelope.sequence = r.version() + k as u64;

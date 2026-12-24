@@ -134,6 +134,9 @@ fn kinds() -> Vec<(&'static str, String)> {
         BODY,
         // #9728: a thing that borrows a shipped entry.
         "test:borrower",
+        // #3915: a cart with a place on it, and a sign to tie to one.
+        "test:cart",
+        "test:sign",
     ]
     .iter()
     .enumerate()
@@ -404,6 +407,8 @@ fn tree_rules() -> TreeRules {
             // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
             (fullname("test:cup_rail"), only(&[&["test:cup"]])),
             (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
+            (fullname("test:cart"), k("thing", &[], &[1], None)),
+            (fullname("test:sign"), k("thing", &[], &[], None)),
             (
                 fullname(WHEEL),
                 Kind {
@@ -1749,7 +1754,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         now += 50_000;
         tick += 1;
         let _ = b.step(now);
-        acts.tick(r.tree(), Some(&mut b), tick, now);
+        acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
         let mut out = acts.out();
         for (k, e) in out.iter_mut().enumerate() {
             e.envelope.sequence = r.version() + k as u64;
@@ -1835,7 +1840,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
             *now += 50_000;
             *tick += 1;
             let _ = b.step(*now);
-            acts.tick(r.tree(), Some(&mut *b), *tick, *now);
+            acts.tick(r.tree(), Some(&mut *b), *tick, *now, |_| false);
             let mut out = acts.out();
             for (k, e) in out.iter_mut().enumerate() {
                 e.envelope.sequence = r.version() + k as u64;
@@ -1980,7 +1985,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
         now += 50_000;
         tick += 1;
         let _ = b.step(now);
-        acts.tick(r.tree(), Some(&mut b), tick, now);
+        acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
         most = most.max(acts.fired.len());
         total += acts.fired.len();
         let mut out = acts.out();

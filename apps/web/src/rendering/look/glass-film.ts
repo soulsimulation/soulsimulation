@@ -48,11 +48,11 @@ const wearing = { glass: new Set<Worn>(), orbs: new Set<Worn>() };
 const mirrored = { glass: null as THREE.Texture | null, orbs: null as THREE.Texture | null };
 /** x: strength of the mirrored surroundings at the rim, 1 as the lighting has them (the middle keeps `mirrorCentre`, and the glints of lights are not touched); y: `colours`;
  *  z: how much of the material's own light is seen now; w: `mirrorCentre`. */
-const mirrors = { glass: { value: new THREE.Vector4(1, 0, 1, 1) }, orbs: { value: new THREE.Vector4(1, 0, 1, 1) } };
+export const filmMirror = { glass: { value: new THREE.Vector4(1, 0, 1, 1) }, orbs: { value: new THREE.Vector4(1, 0, 1, 1) } };
 /** What these bodies mirror instead of the scene's environment, for three's own envMap slot; null, as it is until someone
  *  calls this, leaves the materials as they are and adds no sampler. `strength` is the rim's: the clear middle stays clear. */
 export function setFilmReflection(group: 'glass' | 'orbs', map: THREE.Texture | null, strength = 1) {
-  mirrors[group].value.x = strength;
+  filmMirror[group].value.x = strength;
   if (mirrored[group] === map) return;
   mirrored[group] = map; if (map) given.add(map);
   for (const m of wearing[group]) { m.envMap = map ?? own.get(m) ?? null; m.needsUpdate = true; }
@@ -90,6 +90,13 @@ const BODY = /* glsl */`{
 	gl_FragColor = vec4( ( filmThrough + filmAdd ) / max( filmCover, 1e-4 ), filmCover );
 }`;
 
+/** The material mirrors what its group mirrors from now on; returns the undo. */
+export function wearFilm(group: 'glass' | 'orbs', material: THREE.Material): () => void {
+  const worn = material as Worn, envMap = worn.envMap && given.has(worn.envMap) ? null : worn.envMap;
+  own.set(worn, envMap); wearing[group].add(worn); worn.envMap = mirrored[group] ?? envMap;
+  return () => { wearing[group].delete(worn); worn.envMap = envMap; };
+}
+
 /** World size of the largest extent, metres; instanced bodies are never one large shell. */
 function across(object: THREE.Object3D | null): number {
   const mesh = object as THREE.Mesh | null;
@@ -103,30 +110,30 @@ function across(object: THREE.Object3D | null): number {
 export const isFilm = (group: 'glass' | 'orbs', material: THREE.Material, object: THREE.Object3D | null, { subjects }: LookRecord) => material.transparent && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true
   && lookMatches(subjects[group], material, object) && (group === 'orbs' || !lookMatches(subjects.orbs, material, object));
 
-/** The film for the bodies a subject names, with the values of the group of the same name. */
-export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values: (record: LookRecord) => GlassFilm) {
+/** The film for the bodies a subject names, with the values of the group of the same name; not for those `except` takes. */
+export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values: (record: LookRecord) => GlassFilm,
+  except: (material: THREE.Material, object: THREE.Object3D | null, record: LookRecord) => boolean = () => false) {
   const film = { value: new THREE.Vector4(1, 1, 3, 1) };
   registerLookPatch({
-    id: `film-${group}`, order, uniforms: { uGlassFilm: film, uGlassGlow: filmLight[group], uGlassTight: filmLight.tight, uGlassMirror: mirrors[group] },
+    id: `film-${group}`, order, uniforms: { uGlassFilm: film, uGlassGlow: filmLight[group], uGlassTight: filmLight.tight, uGlassMirror: filmMirror[group] },
     // a body named as both is an orb
-    applies: (material, object, record) => isFilm(group, material, object, record),
+    applies: (material, object, record) => isFilm(group, material, object, record) && !except(material, object, record),
     patch: (shader) => shader.fragmentShader.includes('#include <lights_fragment_begin>')
       && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine\nuniform vec4 uGlassGlow; // filmLight\nuniform vec4 uGlassMirror;\nuniform float uGlassTight;')
       && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY),
     enter: (material, object, { record }) => {
       const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;
       material.premultipliedAlpha = true;
-      const worn = material as Worn, envMap = worn.envMap && given.has(worn.envMap) ? null : worn.envMap;
-      own.set(worn, envMap); wearing[group].add(worn); worn.envMap = mirrored[group] ?? envMap;
+      const takeOff = wearFilm(group, material);
       if (from > 0 && side === THREE.FrontSide && across(object) >= from) {
         material.side = THREE.DoubleSide; // three draws a see-through one far side first
         material.shadowSide = shadowSide ?? THREE.BackSide; // its shadow stays the one a front side casts
       }
-      return () => { wearing[group].delete(worn); worn.envMap = envMap; material.premultipliedAlpha = premultipliedAlpha; material.side = side; material.shadowSide = shadowSide; };
+      return () => { takeOff(); material.premultipliedAlpha = premultipliedAlpha; material.side = side; material.shadowSide = shadowSide; };
     },
   });
   registerLookFrame({ id: `film-${group}`, frame: ({ record, changed, night }) => {
-    const v = values(record), m = mirrors[group].value;
+    const v = values(record), m = filmMirror[group].value;
     m.z = v.glowByDay + (1 - v.glowByDay) * Math.min(1, Math.max(0, night || 0));
     if (!changed) return;
     film.value.set(v.centre, v.rim, v.power, v.shine); m.y = v.colours; m.w = v.mirrorCentre;
