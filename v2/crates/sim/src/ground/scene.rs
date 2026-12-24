@@ -3459,7 +3459,7 @@ mod legs {
         }
         let mut covered = Vec::new();
         for (&(tx, tz), tile) in &land.tiles {
-            let size = self
+            let size = land
                 .side
                 .checked_div(tile.n as i64)
                 .filter(|s| *s > 0)
@@ -3660,20 +3660,67 @@ mod legs {
     fn grounds() -> Vec<(&'static str, Terrain, Vec<i64>)> {
         let hills = |x: i64, z: i64| i64::from((x * 5 + z * 3).rem_euclid(23) == 0) * 400_000;
         let covers = [
-            cover(150_000, &[[-6_000_000, -6_000_000], [4_000_000, -6_000_000], [4_000_000, 3_000_000], [-6_000_000, 3_000_000]]),
+            cover(
+                150_000,
+                &[
+                    [-6_000_000, -6_000_000],
+                    [4_000_000, -6_000_000],
+                    [4_000_000, 3_000_000],
+                    [-6_000_000, 3_000_000],
+                ],
+            ),
             // Turned, and lower: it lies partly under the first.
-            cover(90_000, &[[5_000_000, 0], [9_000_000, 4_000_000], [5_000_000, 8_000_000], [1_000_000, 4_000_000]]),
+            cover(
+                90_000,
+                &[
+                    [5_000_000, 0],
+                    [9_000_000, 4_000_000],
+                    [5_000_000, 8_000_000],
+                    [1_000_000, 4_000_000],
+                ],
+            ),
             // As high as the first and edge to edge with it, along a line of cells.
-            cover(150_000, &[[4_000_000, -6_000_000], [SIDE, -6_000_000], [SIDE, 0], [4_000_000, 0]]),
+            cover(
+                150_000,
+                &[
+                    [4_000_000, -6_000_000],
+                    [SIDE, -6_000_000],
+                    [SIDE, 0],
+                    [4_000_000, 0],
+                ],
+            ),
             // Too high to step on, and one far from every leg.
-            cover(2_000_000, &[[-9_000_000, 5_000_000], [-7_000_000, 5_000_000], [-7_000_000, 7_000_000], [-9_000_000, 7_000_000]]),
-            cover(150_000, &[[90_000_000, 90_000_000], [95_000_000, 90_000_000], [95_000_000, 95_000_000]]),
+            cover(
+                2_000_000,
+                &[
+                    [-9_000_000, 5_000_000],
+                    [-7_000_000, 5_000_000],
+                    [-7_000_000, 7_000_000],
+                    [-9_000_000, 7_000_000],
+                ],
+            ),
+            cover(
+                150_000,
+                &[
+                    [90_000_000, 90_000_000],
+                    [95_000_000, 90_000_000],
+                    [95_000_000, 95_000_000],
+                ],
+            ),
         ];
         vec![
             ("flat", land(|_, _| 0), vec![0, 1]),
             ("hilly", land(hills), vec![0, 400_000]),
-            ("covered", land(|_, _| 0).with_tops(&covers), vec![0, 90_000, 150_000]),
-            ("covered hills", land(hills).with_tops(&covers), vec![0, 150_000]),
+            (
+                "covered",
+                land(|_, _| 0).with_tops(&covers),
+                vec![0, 90_000, 150_000],
+            ),
+            (
+                "covered hills",
+                land(hills).with_tops(&covers),
+                vec![0, 150_000],
+            ),
         ]
     }
 
@@ -3693,7 +3740,11 @@ mod legs {
     fn a_leg_asks_only_the_cells_it_meets_and_is_judged_as_by_all_of_them() {
         let mut dice = Dice(7);
         let marks = marks();
-        let huge = [[-90_000_000, -90_000_000], [90_000_000, -90_000_000], [0, 90_000_000]];
+        let huge = [
+            [-90_000_000, -90_000_000],
+            [90_000_000, -90_000_000],
+            [0, 90_000_000],
+        ];
         for (name, land, levels) in grounds() {
             let mut seen = [0, 0];
             let mut ask = |from: [i64; 2], to: [i64; 2], tri: [[i64; 2]; 3]| {
@@ -3735,7 +3786,10 @@ mod legs {
                 ask(from, to, huge);
                 ask(from, to, tri);
             }
-            assert!(seen.iter().all(|n| *n > 400), "{name}: refused and certified {seen:?}");
+            assert!(
+                seen.iter().all(|n| *n > 400),
+                "{name}: refused and certified {seen:?}"
+            );
         }
     }
 }
