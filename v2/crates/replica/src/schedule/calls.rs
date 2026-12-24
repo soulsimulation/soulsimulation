@@ -5,11 +5,11 @@
 //! - **Stored** as `{1: [[station, stop], ...], 2: at, 3: next, 4: [who, until], 5: name, 6: words}`: 1, the calls of
 //!   one lap in the order it makes them, each the station of its course and the thing it stands at there (there and back,
 //!   a stop between the ends comes twice); 2, the call it stands at, by its place in 1, absent on its way; 3, the call it
-//!   makes next; 4, the body it waits for, [`SOMEBODY`] for one that not everybody may be told of, and until when at
-//!   most (no `until`: as long as that body gets on or off, or is in its way); 5 and 6, why it runs no line, in a
-//!   refusal's name and words, both as bytes, with nothing else.
-//!   A line that stands between two stops says for whom or what (4): with an `until`, it is put down there then, if it
-//!   still stands; without one it has been, and its riders may get off.
+//!   makes next; 4, whom or what it waits for, [`SOMEBODY`] for one that not everybody may be told of, and `until`; 5 and
+//!   6, why it runs no line, in a refusal's name and words, both as bytes, with nothing else.
+//!   At a stop, `until` is when it leaves without the one who walks to it; without one that body is getting on or off, or
+//!   something is in its way, and it stays for as long as that lasts. Between two stops, `until` is when it is put down
+//!   there, if it still stands; without one it has been, and its riders may get off.
 //! - **Ids only.** A stop's name is its own, read from its node by who may see it.
 //!
 //! A node without the field, or with an empty map, is no line.
