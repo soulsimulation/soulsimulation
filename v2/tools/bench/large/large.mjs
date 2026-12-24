@@ -2,14 +2,15 @@
 // What a world's size costs (scaling.md): today's Mars on a flat ground 1.2, 4 or 8 km a side (facts.mjs), seeded and
 // served as run.sh serves any world, with the released client. For each world: its start and its start again, its
 // memory, the first download of a page and of a client, its ticks at rest and with walking Souls, a walk from corner to
-// corner, and land edits with their undos. Linux (it reads /proc). Local worlds only; no model.
+// corner, and land edits with their undos; then an edit kept over two starts, one that replays it and one from a
+// checkpoint that holds it, and its undo. Linux (it reads /proc). Local worlds only; no model.
 //
 //   node v2/tools/bench/large/large.mjs --sizes 1200,4000,8000 [--layouts camp,far] [--souls 20] [--arms even,uneven]
 //        [--rest 60] [--walk 120] [--repeats 1] [--ground flat|rolling] [--out <folder>] [--work <short folder>]
 //
 // `even`: the Souls walk to places all over the camp. `uneven`: they all walk to one place at once.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,15 @@ function bytesIn(port, pid) {
 /** The start's stages in worldd's log from `from` on: [stage, ms since its start]. */
 const stages = (log, from = 0) => [...read(log).slice(from).matchAll(/^start-up: (.*) at (\d+) ms$/gm)].map((m) => [m[1], Number(m[2])]);
 
+/** A folder of the engine's programs `bin` whose worldd takes the words in the file `more` too, once that is there. */
+function binWith(bin, at, more) {
+  mkdirSync(at, { recursive: true });
+  for (const f of readdirSync(bin)) if (f !== 'worldd') symlinkSync(join(bin, f), join(at, f));
+  writeFileSync(join(at, 'worldd'), `#!/bin/bash\nif [ "$1" = serve ] && [ -f '${more}' ]; then set -- "$@" $(cat '${more}'); fi\nexec '${join(bin, 'worldd')}' "$@"\n`);
+  chmodSync(join(at, 'worldd'), 0o755);
+  return at;
+}
+
 /** One world, start to end. → its row */
 async function measure({ size, layout, arm, repeat }, o) {
   const id = `${size}-${layout}-${arm}-${repeat}`, dir = join(o.work, `large-${process.pid}-${id}`), out = join(o.out, id), row = { size, layout, arm, repeat };
@@ -57,20 +67,22 @@ async function measure({ size, layout, arm, repeat }, o) {
   try {
     const facts = makeFacts({ size, layout, ground: o.ground, out: join(dir, 'facts.json') });
     note('factsMb', mb(statSync(facts).size));
-    world = await startWorld({ facts, dir: join(dir, 'w'), log: join(out, 'run.log'), readyMs: 1_800_000 });
+    const more = join(dir, 'worldd-args'), env = process.env.V2_BIN ? { V2_BIN: binWith(process.env.V2_BIN, join(dir, 'bin'), more) } : {};
+    world = await startWorld({ facts, dir: join(dir, 'w'), log: join(out, 'run.log'), readyMs: 1_800_000, env });
     note('seedStartReadyS', Math.round(world.bootMs / 100) / 10);
     note('firstStart', stages(wlog));
     let p = programs(world.pid);
     await sleep(20_000);
     note('memoryAtRestMb', Object.fromEntries(Object.entries(p).map(([k, pid]) => [k, [rss(pid), peak(pid)]])));
     // Started again on its folder, as every release and restart does.
-    await tried('startAgain', async () => {
+    const startAgain = async () => {
       const from = read(wlog).length, old = p.worldd, t0 = Date.now();
       process.kill(world.pid, 'SIGUSR1');
       while (!(p = programs(world.pid)).worldd || p.worldd === old || !/^start-up: listening/m.test(read(wlog).slice(from))) { if (Date.now() - t0 > 900_000) throw new Error('not back in 15 min'); await sleep(250); }
       const s = stages(wlog, from); await sleep(20_000);
       return { wallS: Math.round((Date.now() - t0 - 20_000) / 100) / 10, stages: s, rssMb: rss(p.worldd), peakMb: peak(p.worldd) };
-    });
+    };
+    await tried('startAgain', startAgain);
     note('worldFolderMb', mb(Number(execFileSync('du', ['-sb', join(dir, 'w/world')], { encoding: 'utf8' }).split('\t')[0])));
 
     // A page's first download of the world: the stream's pointer, header, baseline and its words, as the origin sends them.
@@ -149,6 +161,25 @@ async function measure({ size, layout, arm, repeat }, o) {
       }
       await go('pond beside the camp', 'land', 'pond', '--circle', '170,60,8');
       await go('undo pond', 'undo');
+      return got;
+    });
+    // An edit kept over a start that replays it from the log, then over one from a checkpoint that holds it; and its undo.
+    if (god && Object.keys(env).length) await tried('editKept', async () => {
+      const at = join(dir, 'w/world/checkpoints'), newest = () => readdirSync(at).filter((f) => /^ckpt-\d+$/.test(f)).sort().at(-1) ?? null;
+      const said = (t, a) => ({ ms: Date.now() - t, ok: a.ok !== false, code: a.code ?? null, detail: String(a.detail ?? a.error ?? '').slice(0, 300) }), got = {};
+      const act = async (...words) => { for (let k = 0; ; k++) { const t = Date.now(), a = await god(...words); if (a.ok !== false || k > 5 || !/away|reach|connect/.test(`${a.code} ${a.error}`)) return said(t, a); await sleep(2000); } };
+      got.hill = await act('land', 'hill', '--at', '170,60', '--radius', '30', '--height', '8');
+      const before = newest();
+      writeFileSync(more, '--checkpoint-every 4096');
+      got.replayed = await startAgain();
+      souls.filter(Boolean).slice(0, 5).forEach((s, k) => { walk(s, `${-20 - k * 4},-30`).catch(() => null); }); // so the log grows
+      for (const end = Date.now() + 120_000; Date.now() < end && newest() === before;) await sleep(500);
+      const now = newest(); got.checkpoint = { before, now, mb: now ? mb(Number(execFileSync('du', ['-sb', join(at, now)], { encoding: 'utf8' }).split('\t')[0])) : null, folderMb: mb(Number(execFileSync('du', ['-sb', at], { encoding: 'utf8' }).split('\t')[0])), tickMaxMs: (await health())?.ticks.max_us / 1000 };
+      got.restored = await startAgain();
+      got.states = [...read(wlog).matchAll(/^worldd: started at tick \d+ state [0-9a-f]+$/gm)].map((m) => m[0].slice(8)).slice(-2);
+      const look = await souls[0].seat.cli('look'); got.look = { ok: look.ok !== false, at: look.at ?? null };
+      got.undo = await act('undo');
+      got.hillAgain = await act('land', 'hill', '--at', '170,60', '--radius', '30', '--height', '8');
       return got;
     });
     note('memoryAtEndMb', Object.fromEntries(Object.entries(programs(world.pid)).map(([k, pid]) => [k, [rss(pid), peak(pid)]])));
