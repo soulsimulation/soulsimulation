@@ -208,7 +208,7 @@ fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
         .is_none_or(|m| match m.pose.frame.node == node {
             true => b.town.may_walk_to(m, at),
             // #9142: up a ladder onto a floor of the build, and down again.
-            false => (b.town.walk_spot(m, node, at)).is_some_and(|p| apart(p, at) <= ON_PLACE),
+            false => (b.town.walk_spot(m, node, at)).is_some_and(|p| apart(p, at) <= crate::bodies::ON_PLACE),
         })
 }
 
