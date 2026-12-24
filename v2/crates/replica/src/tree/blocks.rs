@@ -72,7 +72,8 @@ pub struct Of {
     pub field: u64,
 }
 
-fn number(v: &Value) -> Option<i64> {
+/// A whole number as it is encoded, either sign; none for any other value.
+pub(crate) fn number(v: &Value) -> Option<i64> {
     match v {
         Value::Uint(n) => i64::try_from(*n).ok(),
         Value::Nint(n) => i64::try_from(*n).ok().map(|n| -1 - n),
@@ -367,6 +368,22 @@ impl Kept {
     /// The field's record's hash, when nothing changed since it was cut.
     pub fn hash(&self) -> Option<Hash> {
         self.top.as_ref().filter(|_| self.whole).map(|t| t.hash)
+    }
+
+    /// These with no record's bytes: all that naming the field again needs ([`Kept::cut`]).
+    pub fn names(&self) -> Kept {
+        let name = |r: &Record| Record {
+            bytes: None,
+            ..*r
+        };
+        let blocks = self.blocks.iter();
+        Kept {
+            of: self.of,
+            blocks: blocks
+                .map(|(at, (places, r))| (*at, (places.clone(), name(r))))
+                .collect(),
+            ..Kept::default()
+        }
     }
 
     /// The field changed: in the rows of these squares alone, or anywhere.
