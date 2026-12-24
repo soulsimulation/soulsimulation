@@ -831,13 +831,32 @@ pub(crate) mod support_tests {
         entry: Option<&replica::rules::json::Value>,
         turn: Option<Quat>,
     ) -> (Engine, Tree, Controller, Act) {
+        let zs = [z];
+        let (e, tree, c, mut acts) =
+            crews_fixture(stranger, reach, hover_mm, &zs, solid, receiver, entry, turn);
+        (e, tree, c, acts.remove(0))
+    }
+
+    /// As [`board_fixture`], with a crew, its load and a third body at each of `zs`; `stranger` is where the first's is.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::engine) fn crews_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        zs: &[i64],
+        solid: bool,
+        receiver: bool,
+        entry: Option<&replica::rules::json::Value>,
+        turn: Option<Quat>,
+    ) -> (Engine, Tree, Controller, Vec<Act>) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
         let mut mint = Minter::new(Scope([0x71; 16]));
-        let bodies: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
-        let souls: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
-        let board = mint.mint().unwrap();
+        let three = 0..3 * zs.len();
+        let bodies: Vec<_> = three.clone().map(|_| mint.mint().unwrap()).collect();
+        let souls: Vec<_> = three.map(|_| mint.mint().unwrap()).collect();
+        let boards: Vec<_> = zs.iter().map(|_| mint.mint().unwrap()).collect();
         let gk = tree
             .node(tree.handle(ground).unwrap())
             .unwrap()
@@ -866,11 +885,16 @@ pub(crate) mod support_tests {
         rules.kinds.insert(WALKER.into(), kind("family"));
         rules.souls.extend(souls.iter().copied());
         let header = header(root, &gk);
-        let feet = [
-            Vec3::new(1_500_000, 0, z),
-            Vec3::new(-1_500_000, 0, z),
-            stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
-        ];
+        let third = stranger.unwrap_or(Vec3::new(8_000_000, 0, 0));
+        let feet: Vec<_> = (zs.iter())
+            .flat_map(|&z| {
+                [
+                    Vec3::new(1_500_000, 0, z),
+                    Vec3::new(-1_500_000, 0, z),
+                    Vec3::new(third.x, third.y, third.z + z - zs[0]),
+                ]
+            })
+            .collect();
         let pose = |at| Pose {
             frame: Frame {
                 node: ground,
@@ -885,21 +909,21 @@ pub(crate) mod support_tests {
         };
         let creates = bodies
             .iter()
-            .zip(feet)
-            .map(|(b, at)| (*b, WALKER, at))
-            .chain([(board, BOARD, Vec3::new(0, 0, z))])
+            .zip(feet.iter())
+            .map(|(b, at)| (*b, WALKER, *at))
+            .chain((boards.iter().zip(zs)).map(|(b, z)| (*b, BOARD, Vec3::new(0, 0, *z))))
             .map(|(node, kind, at)| ChangeRec {
                 change: Change::Create {
                     node,
                     kind: n(kind),
                     pose: pose(at),
                     audience: Audience::Everyone,
-                    fields: if let Some(entry) = entry.filter(|_| node == board) {
+                    fields: if let Some(entry) = entry.filter(|_| kind == BOARD) {
                         let solids = sim::ground::scene::solids_for_entry(entry)
                             .unwrap()
                             .unwrap();
                         BTreeMap::from([(sim::ground::scene::F_SOLIDS, solids)])
-                    } else if solid && node == board {
+                    } else if solid && kind == BOARD {
                         let row =
                             Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
                         BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
@@ -924,6 +948,7 @@ pub(crate) mod support_tests {
             rest: Rest::new(),
         };
         tree.commit(&header, &part(&header, &[e]), &rules).unwrap();
+        let z = zs.iter().max().unwrap();
         let corners = vec![
             [-20_000, 0, -20_000],
             [20_000, 0, -20_000],
@@ -940,7 +965,7 @@ pub(crate) mod support_tests {
             }],
         );
         let mut c = Controller::new();
-        for (b, at) in bodies.iter().zip(feet) {
+        for (b, &at) in bodies.iter().zip(&feet) {
             use replica::kinds::sizes::Build;
             let build = Build {
                 hover_mm: if *b == bodies[0] { hover_mm } else { 0 },
@@ -961,6 +986,31 @@ pub(crate) mod support_tests {
             vec![carry_kind(receiver)],
             Scope([0x72; 16]),
         );
+        let acts = (zs.iter().enumerate())
+            .map(|(k, &z)| {
+                let (of, first) = (3 * k..3 * k + 3, 100 + 10 * k as u64);
+                let crew = (
+                    &bodies[of.clone()],
+                    &souls[of.clone()],
+                    boards[k],
+                    &feet[of],
+                );
+                let made = (&mut engine, &mut tree, &mut mint, &mut c);
+                let with = (header.clone(), rules.clone(), ground);
+                one_crew(made, with, crew, (z, reach, receiver, first), (entry, turn))
+            })
+            .collect();
+        (engine, tree, c, acts)
+    }
+
+    /// One crew of two of [`crews_fixture`] with its load up: `(bodies, souls, load, feet)`, its intents from `first` on.
+    fn one_crew(
+        (engine, tree, mint, c): (&mut Engine, &mut Tree, &mut Minter, &mut Controller),
+        (header, rules, ground): (Header, replica::tree::Rules, Id),
+        (bodies, souls, board, feet): (&[Id], &[Id], Id, &[Vec3]),
+        (z, reach, receiver, first): (i64, i64, bool, u64),
+        (entry, turn): (Option<&replica::rules::json::Value>, Option<Quat>),
+    ) -> Act {
         let ask = |who: usize, intent| Ask {
             soul: souls[who],
             intent,
@@ -969,13 +1019,7 @@ pub(crate) mod support_tests {
         engine.activities.next = tree.next();
         let a = engine
             .activities
-            .propose(
-                &mut tree,
-                &mut mint,
-                ask(0, mint_id(100)),
-                &n(ACTIVITY),
-                ground,
-            )
+            .propose(tree, mint, ask(0, mint_id(first)), &n(ACTIVITY), ground)
             .unwrap();
         let mut roles = vec!["souls:carry-front", "souls:carry-back"];
         if receiver {
@@ -988,10 +1032,10 @@ pub(crate) mod support_tests {
             engine
                 .activities
                 .join(
-                    &mut tree,
-                    &mut mint,
-                    &mut c,
-                    ask(who, mint_id(101 + who as u64)),
+                    tree,
+                    mint,
+                    c,
+                    ask(who, mint_id(first + 1 + who as u64)),
                     bodies[who],
                     a,
                     &n(role),
@@ -1009,7 +1053,7 @@ pub(crate) mod support_tests {
         }
         carry
             .lift(
-                &mut tree,
+                tree,
                 0,
                 feet[0],
                 feet[1],
@@ -1018,7 +1062,7 @@ pub(crate) mod support_tests {
             )
             .unwrap();
         carry
-            .step(&mut tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
+            .step(tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
             .unwrap();
         let held = carry.load.held().unwrap();
         let mut holds = Holds {
@@ -1055,16 +1099,11 @@ pub(crate) mod support_tests {
         engine.activities.next = tree.next();
         engine
             .activities
-            .carry_grips(
-                &mut tree,
-                a,
-                &holds,
-                (5_000_000, Actor::World, Cause::World),
-            )
+            .carry_grips(tree, a, &holds, (5_000_000, Actor::World, Cause::World))
             .unwrap();
         engine.carries.insert(a, carry);
         engine.out.clear();
-        let act = Act {
+        Act {
             id: mint.mint().unwrap(),
             soul: souls[0],
             body: bodies[0],
@@ -1074,8 +1113,7 @@ pub(crate) mod support_tests {
                 3,
                 Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(1_000_000)]),
             )]),
-        };
-        (engine, tree, c, act)
+        }
     }
     #[test]
     fn i9386_a_moved_ancestor_displaces_the_material_of_its_child() {

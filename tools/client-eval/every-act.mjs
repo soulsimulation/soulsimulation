@@ -391,6 +391,7 @@ export function argsFromFacts(entry, name, offer, parts = [], given = null) {
   for (const [k, t] of Object.entries(form?.takes ?? {})) {
     if (filled.has(k) || t?.select || optional.includes(k)) continue;
     if (Object.hasOwn(stepArgs, k)) out.push(`${k}=${stepArgs[k]}`);
+    else if (t?.default !== undefined) continue; // the world gives it (#10154)
     else if (Array.isArray(t?.of) && t.of.length) out.push(`${k}=${t.of[0]}`);
     else if (t?.type === 'text' || t?.type === 'part') continue;
     else if (t?.type === 'thing' || t?.type === 'slot') return { args: out, missing: `${name}'s ${k}: a ${t.type} its entry neither selects (\`select\`) nor names the kind of` };
