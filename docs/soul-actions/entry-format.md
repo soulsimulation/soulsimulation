@@ -1607,7 +1607,8 @@ for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; 
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
 only, so Engine v2's encoding accepts them. `looks(input)` in `packages/form-rules/src/looks.ts` is the one plain
 function that turns a table, a state and the time since it changed into each part's placement, in whole numbers; its
-cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks.
+cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks. How far a row moves or stretches a
+part has no limit in the format: the page draws it, and the page's own grids are cut at the world's extent.
 
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it

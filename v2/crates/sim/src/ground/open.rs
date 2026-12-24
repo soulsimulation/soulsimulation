@@ -454,12 +454,15 @@ pub fn off_ground(
         }
         return Ok(first.and_then(|b| {
             let [w, d] = [0, 1].map(|k| b[k + 2].saturating_sub(b[k]));
+            // Whole metres, rounded up: what is over the most reads as more than it.
+            let m = |v: i64| v / 1_000_000 + i64::from(v % 1_000_000 > 0);
             (w > FIRST_SPAN || d > FIRST_SPAN).then(|| {
                 format!(
-                    "the first things on the open ground span {} mm by {} mm; on one with no terrain they may span {} mm at most",
-                    w / 1000,
-                    d / 1000,
-                    FIRST_SPAN / 1000
+                    "the first things on the open ground span {} m by {} m; with no terrain they span at most {} m; \
+                     next: place them nearer to each other",
+                    m(w),
+                    m(d),
+                    m(FIRST_SPAN)
                 )
             })
         }));

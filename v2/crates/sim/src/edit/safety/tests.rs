@@ -1163,9 +1163,14 @@ fn i10471_the_first_things_on_an_empty_ground_have_a_span_at_most() {
     assert_eq!(off(&mut w, &[0], 1_000_000), None, "2 km across");
     assert_eq!(off(&mut w, &[50_000 * M], 500), None, "wherever it is");
     assert_eq!(off(&mut w, &[0, 3_000 * M], 500), None, "3 km apart");
-    for (at, half) in [(&[0][..], 2_000_001), (&[0, 4_000 * M][..], 500)] {
+    for (at, half, span) in [
+        (&[0][..], 2_000_001, "4001 m by 4001 m"),
+        (&[0, 4_000 * M][..], 500, "4001 m by 1 m"),
+    ] {
         let why = off(&mut w, at, half).expect("too far across");
-        assert!(why.starts_with("the first things on the open"), "{why}");
+        let said = format!("the first things on the open ground span {span}; ");
+        assert!(why.starts_with(&said), "{why}");
+        assert!(why.contains("at most 4000 m; next: place them nearer"), "{why}");
     }
 }
 
