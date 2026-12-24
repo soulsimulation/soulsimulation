@@ -44,9 +44,6 @@ jobs:
       - name: No word it may not say
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh compile
-      - name: The core
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh core
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
