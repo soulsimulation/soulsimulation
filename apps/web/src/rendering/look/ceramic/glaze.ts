@@ -53,7 +53,7 @@ const PLACE = /* glsl */`
 
 const SURFACE = /* glsl */`{${PLACE}
 	float cNV = saturate( dot( cN, normalize( cameraPosition - cP ) ) );
-	// two nets of cracks laid over each other would read as broken glass: the near map changes from plane to plane over a short way
+	// specks and pinholes laid over each other from two sides would be twice as many: the near map changes from plane to plane over a short way
 	vec3 cSharp = max( pow( cShare, vec3( 4.0 ) ) - 0.01, 0.0 ); cSharp /= cSharp.x + cSharp.y + cSharp.z;
 	vec3 cBroad, cFine = vec3( 0.0 ); vec2 cSlow, cMarks = vec2( 0.0, 0.5 );
 	ceramicBroad( cP, cDx, cDy, cShare, cBroad, cSlow );
