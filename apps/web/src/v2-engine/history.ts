@@ -114,11 +114,11 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    // and so are the looks of the Souls with none of their own: a past chunk is made once and kept, so it cannot be put right later
-    const [{ feedBundle, thingsHeld }] = await Promise.all([import('./history-feed.ts'), seededLooksReady().catch(() => {})]);
+    const { feedBundle, thingsHeld } = await import('./history-feed.ts');
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
-    bridge.listsSouls = false;
     if (this.catalogue) bridge.looks(this.catalogue);
+    bridge.listsSouls = false;
+    await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
     const parts=this.parts?.fork(),bodies=new Map<string,string>();
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null;
