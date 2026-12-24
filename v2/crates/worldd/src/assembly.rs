@@ -6628,6 +6628,39 @@ impl Assembly {
         self.setting.insert(activity, s);
     }
 
+    /// Crew `activity`'s `part` on its way back over `ground`, stopped at `here` by `why` since `since`, `apart` having
+    /// taken hold of it on its way in: for a test of how such a way ends.
+    #[cfg(test)]
+    pub(crate) fn stopped_on_its_way_back(
+        &mut self,
+        (activity, part, ground): (Id, Id, Id),
+        apart: Option<Id>,
+        here: (Vec3, Quat),
+        (since, why): (Micros, Stated),
+    ) {
+        let target = Target {
+            to: Frame {
+                node: ground,
+                slot: None,
+            },
+            place: Vec3::ZERO,
+            turn: Quat::IDENTITY,
+            at: Vec3::ZERO,
+            joins: Vec::new(),
+            hold: false,
+        };
+        let (by, way) = ((activity, activity), (here, since));
+        let s = Setting {
+            explicit: true,
+            refused_return: Some((since, why)),
+            taken: (apart.iter())
+                .map(|b| (*b, Vec3::ZERO, since, None))
+                .collect(),
+            ..Setting::new(part, target, by, ground, 0, way, way, 0, Vec::new())
+        };
+        self.returning.insert(activity, (s, since, here, since));
+    }
+
     /// Where each crew's node is on its set-in track or its way back at `now` (#5067 item 3).
     pub fn tracks(&self, now: Micros) -> Vec<OnTrack<'_>> {
         let on = |from, to, times| between(from, to, times, now).unwrap_or(to);
