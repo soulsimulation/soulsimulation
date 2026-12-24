@@ -4649,7 +4649,11 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
     assert!(lands_on > 1_000 && off.len() > 200 && lands_off < off.len() / 2);
     assert!(lands_beside > 0);
     // Off it, each lands where the nearest point of every triangle says.
-    for (p, landed) in off.iter().chain(&beside).zip(lands[1].iter().chain(&lands[2])) {
+    for (p, landed) in off
+        .iter()
+        .chain(&beside)
+        .zip(lands[1].iter().chain(&lands[2]))
+    {
         let (_, q) = crate::ground::exits::nearest(ground.pieces(), *p).expect("there is ground");
         let near = flat2(q, *p) <= i128::from(LAND).pow(2) && ground.land(&body, q).is_ok();
         let there = ground.land(&body, *p).is_ok().then_some(*p);
