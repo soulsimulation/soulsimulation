@@ -1,0 +1,95 @@
+diff --git a/v2/crates/sim/src/mover/mod.rs b/v2/crates/sim/src/mover/mod.rs
+index 84cc8e4ca9..5dbb422392 100644
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -1041,7 +1041,17 @@ impl Surface {
+             return refuse("out-of-range", "a position past 64 bits");
+         };
+         let position = Vec3::new(x, y as i64, z);
+-        self.check_headroom(body, position)?;
++        if let Err(r) = self.check_headroom(body, position) {
++            let o = body.pose.position;
++            let still = self.check_headroom(body, o).is_ok();
++            eprintln!(
++                "DBG step {} refused from {:?} to {:?} (own place free {still})",
++                body.id.counter(),
++                [o.x - 65_000_000, o.z + 24_000_000],
++                [position.x - 65_000_000, position.z + 24_000_000],
++            );
++            return Err(r);
++        }
+         let old = body.pose.position;
+         let v = |d: i128| fit(div_round(d * m, dt)).unwrap_or(0);
+         let linear = Vec3::new(v(e[0] - p[0]), v(y - i128::from(old.y)), v(e[1] - p[1]));
+diff --git a/v2/crates/sim/src/walk/town.rs b/v2/crates/sim/src/walk/town.rs
+index 7cd427a6cf..8d87e467fb 100644
+--- a/v2/crates/sim/src/walk/town.rs
++++ b/v2/crates/sim/src/walk/town.rs
+@@ -6092,7 +6092,18 @@ impl<'a> View<'a> {
+             self.walks(body, a, b) && (a == from || beside.into_iter().all(|a| head(a, b)))
+         };
+         let way = |end| Some((super::under::round(from, end, &by, walks)?, end == to));
+-        ends.into_iter().find_map(way)
++        let got = ends.clone().into_iter().find_map(way);
++        let f = |p: &[i64; 2]| [p[0] / 1000 - 65_000, p[1] / 1000 + 24_000];
++        eprintln!(
++            "DBG way {} line {:?} to {:?} rings {:?} by {:?} gets {:?}",
++            body.id.counter(),
++            points.iter().map(f).collect::<Vec<_>>(),
++            f(&to),
++            rings.iter().map(|r| r.iter().map(f).collect::<Vec<_>>()).collect::<Vec<_>>(),
++            by.iter().map(f).collect::<Vec<_>>(),
++            got.as_ref().map(|(w, all)| (w.iter().map(f).collect::<Vec<_>>(), *all)),
++        );
++        got
+     }
+ 
+     /// What lies loose underfoot about the way `points` of `body` (#8555): none off the dry open ground.
+diff --git a/v2/crates/worldd/src/steps.rs b/v2/crates/worldd/src/steps.rs
+index d886fd7f71..2b62799adc 100644
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -2168,6 +2168,43 @@ impl Engine {
+                             (next, free) = (Ok(work), turn);
+                         }
+                     }
++                    if now.rem_euclid(1_000_000) < 50_000 {
++                        let f = |v: Vec3| (v.x / 1000 - 65_000, v.z / 1000 + 24_000);
++                        let who: Vec<_> = (free.iter())
++                            .filter_map(|m| Some((m.body, c.body(m.body)?)))
++                            .map(|(id, p)| {
++                                let four = [(0, 1740), (0, -1740), (-1400, -700), (1400, -250)]
++                                    .map(|(x, z)| {
++                                        let at = Vec3::new(
++                                            (x + 65_000) * 1000,
++                                            p.pose.position.y,
++                                            (z - 24_000) * 1000,
++                                        );
++                                        u8::from(comes_to(b, id, b.town.ground, at))
++                                    });
++                                let at = p.pose.position;
++                                (
++                                    id.counter(),
++                                    [at.x - 65_000_000, at.z + 24_000_000],
++                                    class_radius(c, id),
++                                    b.moving(id).is_some(),
++                                    b.town.may_walk_to(p, at),
++                                    four,
++                                )
++                            })
++                            .collect();
++                        let kept: Vec<_> = (off.into_iter().flatten())
++                            .map(|s| (s.body.counter(), f(s.at), s.low(), s.kept.due(now)))
++                            .collect();
++                        let got = match &next {
++                            Ok(w) => format!(
++                                "{:?}",
++                                w.1.iter().map(|(_, p, _)| f(*p)).collect::<Vec<_>>()
++                            ),
++                            Err(r) => r.refusal.detail.clone(),
++                        };
++                        eprintln!("DBG {} asks {who:?} off {kept:?} gets {got}", now / 50_000);
++                    }
+                     next
+                 }
+             };
