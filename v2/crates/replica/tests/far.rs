@@ -265,7 +265,7 @@ fn an_edit_makes_anew_only_what_it_touched_and_the_same_files_as_a_start() {
         at = (at * 7919 + 13) % rows.len();
         match k % 3 {
             0 => drop(rows.remove(at)),
-            1 => rows.push(tile((16 + k as i64, 3), cells, &raised(k as i32))),
+            1 => rows.push(tile((16 + i64::from(k), 3), cells, &raised(k))),
             _ => rows.swap(at, 0),
         }
         let field = far.field(id(), &fields(rows.clone()), true).unwrap();
