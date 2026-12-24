@@ -3383,7 +3383,7 @@ fn sweep() -> (BTreeMap<String, Vec<String>>, Vec<String>) {
                         now += 50_000;
                         tick += 1;
                         let _ = bodies.step(now);
-                        acts.tick(&tree, Some(&mut bodies), tick, now, |_| false);
+                        acts.tick(&tree, Some(&mut bodies), tick, now);
                         let _ = acts.out();
                         how = acts
                             .ended(&tree)
@@ -6023,31 +6023,31 @@ fn i3691_the_balloons_fly_their_loops_and_a_soul_rides_one() {
     {
         use replica::stream::{Pointer, public::PublicPlayer};
         let stream = public_stream(&dir, &mut served);
-        // worldd listens before its stream publishes its first part (#8424): wait for one while worldd runs.
-        let (pointer, pointer_bytes) = loop {
+        // worldd listens before its stream holds the world (#8424): wait for that while worldd runs. A large new world
+        // is in its second generation's baseline, a small one in its first part; the baseline before either is empty.
+        let (pointer, parts, baseline) = loop {
             let bytes = std::fs::read(stream.join("pointer")).unwrap();
             let pointer = Pointer::read(&bytes).unwrap();
-            if pointer.newest.is_some() {
-                break (pointer, bytes);
+            let Value::Map(fields) = decode(&bytes).unwrap().value else {
+                panic!("the pointer is a map")
+            };
+            let Some(Value::Bytes(generation)) = fields.get(&8) else {
+                panic!("a baseline")
+            };
+            let parts = stream.join("g").join(replica::encode::to_hex(generation));
+            let baseline = std::fs::read(parts.join("baseline")).unwrap();
+            if pointer.newest.is_some() || baseline.len() > 10_000 {
+                break (pointer, parts, baseline);
             }
             if let Some(status) = served.0.try_wait().expect("worldd's state") {
-                panic!("worldd ended ({status}) before its public stream published a part");
+                panic!("worldd ended ({status}) before its public stream held the world");
             }
             std::thread::sleep(Duration::from_millis(50));
         };
         let headers = stream.ancestors().nth(3).unwrap().join("headers");
         let header = std::fs::read(headers.join(replica::encode::to_hex(&pointer.header))).unwrap();
-        let Value::Map(fields) = decode(&pointer_bytes).unwrap().value else {
-            panic!("the pointer is a map")
-        };
-        let Some(Value::Bytes(generation)) = fields.get(&8) else {
-            panic!("a baseline")
-        };
-        let parts = stream.join("g").join(replica::encode::to_hex(generation));
-        let mut player =
-            PublicPlayer::start(&header, &std::fs::read(parts.join("baseline")).unwrap())
-                .expect("the public reader");
-        for n in 0..=pointer.newest.expect("a published part") {
+        let mut player = PublicPlayer::start(&header, &baseline).expect("the public reader");
+        for n in 0..pointer.newest.map_or(0, |n| n + 1) {
             player
                 .play(&std::fs::read(parts.join(n.to_string())).unwrap())
                 .expect("the public reader plays the part");

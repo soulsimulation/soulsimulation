@@ -94,11 +94,6 @@ pub const F_SHORT: u64 = 49;
 /// it passes a still body the world named ([`F_SHOULDER`]). Empty once it walks on.
 pub const F_GIVES_WAY: u64 = 51;
 
-/// A field the world shows on a body that wants to go on and is kept where it stands, because something on its way goes
-/// over the ground before it (#4932): `{1: that thing, 2: since when, 3: until when at most}`, world time µs, 1 only
-/// where everybody may be told of that thing. Said anew should that time pass; empty once the body may go on.
-pub const F_LETS_BY: u64 = 52;
-
 /// How a skill's step ended (rule 7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Progress {
