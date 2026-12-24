@@ -1,0 +1,97 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-lying-cost-5]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 40 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        env: { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true' }
+        run: |
+          set +e
+          cat >> crates/worldd/tests/acts/lying_room.rs <<'RS'
+
+          /// What a step costs among those who lie: 100 lie in ten rows, 100 walk to and fro through them for a minute; and the
+          /// same 100 with nobody lying.
+          #[test]
+          #[ignore = "a measurement"]
+          fn i10258_what_it_costs() {
+              for lying in [0usize, 100] {
+                  let beds: Vec<Bed> = (0..lying as i64)
+                      .map(|k| bed(2_200 * (k % 10) - 9_900, 2_600 * (k / 10) - 11_700, 0))
+                      .collect();
+                  let start = |k: i64| at(1_100 * (k % 20) - 10_450 + 550, if k % 2 == 0 { -15_000 } else { 15_000 } + 700 * (k / 20));
+                  let standing: Vec<Vec3> = (0..100).map(start).collect();
+                  let mut b = scene(&standing, &beds);
+                  lie_down(&mut b, standing.len(), &beds);
+                  let far = |k: i64, trip: u64| {
+                      let p = start(k);
+                      if trip % 2 == 0 { Vec3::new(p.x, p.y, 2 * mid().z - p.z) } else { p }
+                  };
+                  let mut trips = vec![0u64; 100];
+                  for k in 0..100 {
+                      send(&mut b, who(k), 1_000 + k as u64, far(k as i64, 0));
+                  }
+                  let mut took = Vec::new();
+                  let mut arrived = 0;
+                  for _ in 0..1_200 {
+                      let t = std::time::Instant::now();
+                      let ended = b.step(b.runner.now + b.runner.tick);
+                      took.push(t.elapsed().as_nanos() as u64);
+                      for (intent, _) in ended {
+                          let k = (intent.counter() % 1_000) as usize;
+                          if intent.counter() >= 1_000 && k < 100 {
+                              arrived += 1;
+                              trips[k] += 1;
+                              send(&mut b, who(k), 1_000 * (trips[k] + 1) + k as u64, far(k as i64, trips[k]));
+                          }
+                      }
+                  }
+                  let mean = took.iter().sum::<u64>() as f64 / took.len() as f64 / 1e6;
+                  took.sort_unstable();
+                  println!(
+                      "COST {lying} lie, 100 walk: mean {mean:.3} ms a step, 99 of 100 under {:.3}, most {:.3}; {arrived} walks ended",
+                      took[took.len() * 99 / 100] as f64 / 1e6,
+                      took[took.len() - 1] as f64 / 1e6
+                  );
+              }
+          }
+
+          RS
+          M=$(git merge-base origin/main HEAD 2>/dev/null || git rev-parse HEAD~4)
+          git fetch -q --depth 60 origin main; M=$(git merge-base FETCH_HEAD HEAD); echo "main's side: $M"
+          git worktree add -q ../../side $M; cp crates/worldd/tests/acts/*.rs ../../side/v2/crates/worldd/tests/acts/; cp crates/worldd/tests/acts.rs ../../side/v2/crates/worldd/tests/acts.rs
+          cargo test --release -p worldd --test acts --no-run 2>&1 | tail -2
+          (cd ../../side/v2 && CARGO_TARGET_DIR=$PWD/target cargo test --release -p worldd --test acts --no-run 2>&1 | tail -2)
+          ls target/release/deps/acts-* > /dev/null || exit 1; A=$(ls -t target/release/deps/acts-* | grep -v '\.d$' | head -1); B=$(ls -t ../../side/v2/target/release/deps/acts-* | grep -v '\.d$' | head -1); sha256sum $A $B | cut -c1-16
+          x=0; for i in 1 2 3; do
+            echo "== with"; $A --ignored --nocapture --exact lying_room::i10258_what_it_costs | grep COST || x=1
+            echo "== main"; (cd ../../side/v2/crates/worldd && ../../target/release/deps/$(basename $B) --ignored --nocapture --exact lying_room::i10258_what_it_costs) | grep COST || x=1
+          done
+          echo "EXITS cost=$x"; test $x = 0
