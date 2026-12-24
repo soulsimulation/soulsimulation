@@ -5459,11 +5459,12 @@ fn select_thing_at(
     if select.get("of").and_then(Json::str) != Some("things") {
         return Err(());
     }
-    let (mut ranked, rank) = ranked_things_at(tree, kinds, near, select, node, body, at, now)?;
-    ranked.retain(|(_, id)| !left_out(*id));
+    let (ranked, rank) = ranked_things_at(tree, kinds, near, select, node, body, at, now)?;
+    let mut ids = ranked.iter().map(|(_, id)| *id);
     Ok(match rank {
-        Some(r) => ranked.get(r - 1).map(|(_, id)| *id),
-        None => ranked.last().map(|(_, id)| *id),
+        // (asked one by one, up to the one it takes)
+        Some(r) => ids.filter(|id| !left_out(*id)).nth(r - 1),
+        None => ids.rev().find(|id| !left_out(*id)),
     })
 }
 
@@ -6556,6 +6557,13 @@ impl Acts {
     /// an engine act.
     pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         hidden_from(tree, &self.closed, id, body)
+    }
+
+    /// Whether form `form` of `this` only leaves it, or only puts down what `body` holds ([`sim::forms::lets_go`]).
+    pub(crate) fn lets_go(&self, tree: &Tree, this: Id, body: Id, form: &str) -> bool {
+        let n = tree.handle(this).and_then(|h| tree.node(h));
+        n.and_then(|n| entry_in(&self.kinds, tree, &n))
+            .is_some_and(|entry| sim::forms::lets_go(tree, this, body, &entry, form))
     }
 
     /// Whether an answer to `to` may name the body `id` ([`Closed::tells_of`]); else it says "somebody".
@@ -8963,7 +8971,7 @@ impl Acts {
                     form,
                     args: &all,
                 };
-                forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
+                forms.note(w.tree, (intent.id, body), &act, Some((&steps, &effects)));
                 forms.start(
                     w,
                     body,

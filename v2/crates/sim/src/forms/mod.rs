@@ -704,6 +704,8 @@ struct Noted {
     named: BTreeSet<Id>,
     /// It is a leave ([`amounts::lets_go`], #9728).
     leave: bool,
+    /// It lets go of its own thing ([`lets_go`]), which is not asked again for whose it is.
+    lets_go: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -1280,41 +1282,92 @@ struct Over {
     told: BTreeSet<Id>,
 }
 
-/// The things `effects` of an act at `node` move, take away, or move an amount out of or into, and those they put one
-/// in, whichever way the act names a thing, as its own or as an argument; each with whether the thing is only moved.
-fn used(effects: &[form_runner::Effect], node: Id) -> impl Iterator<Item = (Id, bool)> {
+/// What an effect does with a thing it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    /// It is only moved: out of the hand, that lets go of it.
+    Moved,
+    /// Something is put into it.
+    Into,
+    /// It is removed, drawn from, or tied to.
+    Used,
+}
+
+/// The things `effects` of an act at `node` use, whichever way the act names a thing, as its own or as an argument, each
+/// with what is done with it. What a leave gives back of a kind the body holds (`TransferHeld`, `RemoveHeld`) names no
+/// thing: it is only ever out of the actor's own hand.
+fn used(effects: &[form_runner::Effect], node: Id) -> impl Iterator<Item = (Id, Use)> {
     use form_runner::{Effect, Of};
     let id = move |of: &Of| match of {
         Of::This => node,
         Of::Node(id) => *id,
     };
     let each = effects.iter().flat_map(move |e| match e {
-        Effect::Transfer { from, into, .. } => [Some((id(from), false)), Some((id(into), false))],
-        Effect::Remove { what } => [Some((id(what), false)), None],
-        Effect::Take { what } => [Some((id(what), true)), None],
-        Effect::Put { what, on, .. } => {
-            [Some((id(what), true)), Some((on.unwrap_or(node), false))]
+        Effect::Transfer { from, into, .. } => {
+            [Some((id(from), Use::Used)), Some((id(into), Use::Into))]
         }
+        Effect::Remove { what } => [Some((id(what), Use::Used)), None],
+        Effect::Tie { to, .. } => [Some((*to, Use::Used)), None],
+        Effect::Take { what } => [Some((id(what), Use::Moved)), None],
+        Effect::Put { what, on, .. } => [
+            Some((id(what), Use::Moved)),
+            Some((on.unwrap_or(node), Use::Into)),
+        ],
         _ => [None, None],
     });
     each.flatten()
 }
 
 /// The first thing `effects` use ([`used`]) that is private to somebody else than the asker, and the words of whose it
-/// is, for an act of `body` at `node` ([`may`] asks it of the act's own thing before any other rule). Asked as the act
-/// starts and as its effects land. What the body holds is its own ([`replica::who_may::kept_from`]); a thing in its hand
-/// marked as another's it may put down or pass on, not use up.
+/// is, for an act of `body` at `node`. Asked as the act starts and as its effects land; `own`: its own thing too, as
+/// they land ([`may`] asks it at the start, before any other rule), but of one that lets go ([`lets_go`]). What the body
+/// holds is its own ([`replica::who_may::kept_from`]); a thing in its hand marked as another's it may put down or pass
+/// on, not use up. A `leave` is not asked of what it gives back into the thing it leaves.
 fn anothers(
     tree: &Tree,
     effects: &[form_runner::Effect],
-    node: Id,
-    body: Id,
+    (node, body): (Id, Id),
+    own: bool,
+    leave: bool,
 ) -> Option<(Id, String)> {
     use replica::who_may::{in_hand, kept_from};
     let asker = soul_of(tree, body);
-    used(effects, node)
-        .filter(|(id, moved)| !(*moved && in_hand(tree, *id, body)))
+    (own.then_some((node, Use::Used)).into_iter())
+        .chain(used(effects, node))
+        .filter(|(id, u)| !(*u == Use::Moved && in_hand(tree, *id, body)))
+        .filter(|(id, u)| !(leave && *id == node && *u == Use::Into))
         .find_map(|(id, _)| Some((id, kept_from(tree, id, (asker, body))?)))
+}
+
+/// Whether form `form` of `entry`, the kind of `node`, lets go of `node`: it puts down or passes on what `body` holds, or
+/// it is a leave ([`amounts::lets_go`]) of one who has a role there (`who` asks which) or is in it. That is never
+/// refused for whose the thing or the place is. What else it uses is asked as of any act ([`anothers`]).
+pub fn lets_go(
+    tree: &Tree,
+    node: Id,
+    body: Id,
+    entry: &replica::rules::json::Value,
+    form: &str,
+) -> bool {
+    use replica::rules::json::Value as J;
+    let f = entry.get("forms").and_then(|fs| fs.get(form));
+    if replica::who_may::in_hand(tree, node, body) {
+        let effects = f.and_then(|f| f.get("effects")).and_then(J::arr);
+        let moves = |e: &J| e.get("change").and_then(J::str) == Some("reparent");
+        return effects.is_some_and(|all| !all.is_empty() && all.iter().all(moves));
+    }
+    let up = |n: &Id| tree.handle(*n).and_then(|h| tree.node(h)?.parent());
+    let depth = replica::world_model::DEPTH_LIMIT as usize;
+    let within = || {
+        (std::iter::successors(Some(body), up).skip(1).take(depth)).any(|n| n == node)
+    };
+    let role = f.and_then(|f| f.get("who")?.get("link")).is_some();
+    // (a leave is given nothing: a form that takes an argument is none)
+    let none = form_runner::Args::new();
+    let bound = form_runner::bind_with(entry, form, &none)
+        .and_then(|s| Ok((s, form_runner::bind_effects_args(entry, form, &none)?)));
+    (role || within())
+        && bound.is_ok_and(|(steps, effects)| amounts::lets_go(entry, form, &steps, &effects))
 }
 
 /// The refusal of an act that uses `thing`, whose marks say `words` ([`anothers`]). To an asker that may not see it by
@@ -1333,14 +1386,6 @@ fn anothers_refusal((thing, words): (Id, String), unseen: bool) -> Refusal {
             show(thing)
         ),
     }
-}
-
-/// Whether all that form `f` does is move things: a thing held for another is let go of by such a one.
-fn only_moves(f: &replica::rules::json::Value) -> bool {
-    use replica::rules::json::Value as J;
-    let effects = f.get("effects").and_then(J::arr).unwrap_or(&[]);
-    !effects.is_empty()
-        && (effects.iter()).all(|e| e.get("change").and_then(J::str) == Some("reparent"))
 }
 
 /// The Soul whose body `body` is, or the body itself with none.
@@ -2311,8 +2356,7 @@ impl Forms {
                 _ => refuse("intent-key-reused"),
             };
         }
-        // (a leave is always taken: what it gives back or lets go of is never asked)
-        if let Some(theirs) = anothers(w.tree, &effects, node, body).filter(|_| !noted.leave) {
+        if let Some(theirs) = anothers(w.tree, &effects, (node, body), false, noted.leave) {
             return Err(self.theirs(w, body, theirs));
         }
         self.open(
@@ -3223,7 +3267,7 @@ impl Forms {
         let binding = bound.as_ref().ok();
         self.note(
             w.tree,
-            intent.id,
+            (intent.id, body),
             &act,
             binding.map(|(s, e)| (&s[..], &e[..])),
         );
@@ -3291,7 +3335,7 @@ impl Forms {
     pub fn note(
         &mut self,
         tree: &Tree,
-        intent: Id,
+        (intent, body): (Id, Id),
         act: &touch::Act<'_>,
         bound: Option<(&[Step], &[form_runner::Effect])>,
     ) {
@@ -3344,6 +3388,7 @@ impl Forms {
         let asked = again.then(|| (act.form.to_owned(), act.args.clone()));
         let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
         let leave = bound.is_some_and(|(s, e)| amounts::lets_go(act.entry, act.form, s, e));
+        let lets_go = leave || lets_go(tree, act.node, body, act.entry, act.form);
         self.noted.insert(
             intent,
             Noted {
@@ -3356,6 +3401,7 @@ impl Forms {
                 pushes,
                 named: BTreeSet::new(),
                 leave,
+                lets_go,
             },
         );
     }
@@ -3944,15 +3990,18 @@ impl Forms {
         );
         let (lands, body, node) = (fr.runner.take_effect(), fr.body, fr.node);
         let sets = sets_of(&fr.effects);
-        let theirs = (lands && !fr.noted.leave)
-            .then(|| anothers(w.tree, &fr.effects, node, body))
+        let theirs = lands
+            .then(|| {
+                let (own, leave) = (!fr.noted.lets_go, fr.noted.leave);
+                anothers(w.tree, &fr.effects, (node, body), own, leave)
+            })
             .flatten();
         let effect = match lands {
             // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
             // move's start does, and the thing stays as it was.
             // #9214: and what the act needs of its thing, when another has changed it since; and whose the things are
-            // that it moves or draws from, which may have been made private since.
+            // that it uses, its own thing's too, which may have been made private since.
             true => match self
                 .lost_sight(w, run)
                 .or_else(|| swing_refusal(w, body, node, &sets))
@@ -5644,11 +5693,10 @@ pub fn may(
         .map(|e| e.other);
     let asker = soul.unwrap_or(body);
     // #3700: a private thing (its own mark, or its nearest marked ancestor's) is its owner's alone, whatever its form.
-    // The asker's own body and what it holds are the asker's, whoever's the place is; and a thing in its hand that is
-    // another's it may let go of.
-    let lets_go = replica::who_may::in_hand(tree, node, body) && only_moves(f);
-    if let Some(words) =
-        replica::who_may::kept_from(tree, node, (asker, body)).filter(|_| !lets_go)
+    // The asker's own body and what it holds are the asker's, whoever's the place is; and letting go of a thing is
+    // nobody's to forbid.
+    if let Some(words) = replica::who_may::kept_from(tree, node, (asker, body))
+        && !lets_go(tree, node, body, entry, form)
     {
         return refuse("object.private", format!("who may: {words}"));
     }
