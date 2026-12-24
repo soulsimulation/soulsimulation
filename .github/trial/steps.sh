@@ -6,6 +6,7 @@ case "$1" in
     say wasm-check cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings ;;
   way) say sim-driven cargo test -p sim --lib --locked --no-fail-fast -- courses::driven --nocapture ;;
   ride) say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=5 ;;
+  cost) say sim-release cargo test --release -p sim --lib --locked -- courses::driven --nocapture --test-threads=1 ;;
   same)
     say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses::rides courses::punts courses::tests setdown slots links ground
     say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- course carrier steer driven

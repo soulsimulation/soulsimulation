@@ -43,3 +43,5 @@ jobs:
         run: bash .github/trial/run.sh way
       - name: What was there before
         run: bash .github/trial/run.sh same
+      - name: How long a search takes, built for release
+        run: bash .github/trial/run.sh cost
