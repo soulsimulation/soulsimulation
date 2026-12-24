@@ -861,7 +861,9 @@ impl Index {
         let mut by: Vec<[i64; 4]> = terrain_at.clone();
         for of in [&*self.parts, &parts] {
             for (_, p) in of.iter().filter(|(k, _)| touched(k)) {
-                by.extend(p.scene.covers.iter().filter_map(|c| ring_bounds(&c.ring)));
+                for c in &p.scene.covers {
+                    along(&c.ring, &mut by);
+                }
                 by.extend(p.bb.filter(|_| !p.scene.waters.is_empty()));
             }
         }
@@ -873,7 +875,18 @@ impl Index {
                 let Some(b) = ring_bounds(&c.ring).map(|b| grow(b, EDGE_REACH)) else {
                     continue;
                 };
-                if !by.iter().any(|x| meets(&b, x)) {
+                // By where it lies, not by the box about it alone: every road of a town may cross that of a long one, and
+                // to read an edge takes its whole length (#10541).
+                let close: Vec<_> = by.iter().filter(|x| meets(&b, x)).collect();
+                let mut own = Vec::new();
+                if !close.is_empty() {
+                    along(&c.ring, &mut own);
+                }
+                let beside = |b: &[i64; 4]| {
+                    let b = grow(*b, EDGE_REACH);
+                    close.iter().any(|x| meets(&b, x))
+                };
+                if !own.iter().any(beside) {
                     continue;
                 }
                 let (was, is) = (old.high(c), new.high(c));

@@ -99,7 +99,16 @@
      let mut out: Vec<[i64; 4]> = Vec::new();
      out.extend(s.solids.iter().filter_map(|b| ring_bounds(&b.ring)));
      for f in s.footprints.iter().chain(&s.covers) {
-@@ -972,6 +977,12 @@
+@@ -401,7 +406,7 @@
+     let Some(bb) = ring_bounds(ring) else {
+         return;
+     };
+-    if bb[2] - bb[0] <= sq && bb[3] - bb[1] <= sq {
++    if BOX.get() || bb[2] - bb[0] <= sq && bb[3] - bb[1] <= sq {
+         out.push(bb);
+         return;
+     }
+@@ -985,6 +990,12 @@
                  }
                  met.append(&mut of);
              }
