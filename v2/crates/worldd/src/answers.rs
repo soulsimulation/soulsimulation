@@ -2233,8 +2233,8 @@ struct Clock {
     /// #9369: the loads let go without the walkers' map, and their maps back since the last tick.
     owed: owed_map::Owing,
     owed_back: Vec<owed_map::Back>,
-    /// The walkers' map as the last tick left it, and the tick it came in; and whether this tick writes none
-    /// ([`Clock::ways_first`], #10418).
+    /// The walkers' map as the last tick left it, and the tick it came in; and whether one is back that this tick did not
+    /// write ([`Clock::ways_first`], #10418).
     last_map: Option<(Arc<sim::ground::Versions>, i64)>,
     maps_wait: bool,
     /// The forms' ways asked for on that map that are found before the next one is written.
@@ -2553,6 +2553,18 @@ impl Turns {
         let its = |w: &InLine| w.job.turn().is_some_and(|t| t.act() == id);
         self.line.iter().any(its).then_some(None)
     }
+}
+
+/// #10418: what is back with a new map of the walkers' in a tick that writes none ([`Clock::ways_first`]), by the list
+/// it goes back to.
+#[derive(Default)]
+struct MapsKept {
+    edited: Vec<(Id, Result<Checked, Refused>)>,
+    undone: Vec<(Id, Result<crate::undo::Checked, Refused>)>,
+    set_down: Vec<(Id, Result<SetDownChecked, Told>)>,
+    held: Vec<(Id, R<Option<buildsafe::PreparedMaps>>)>,
+    seated: Vec<PartChecked>,
+    owed: Vec<owed_map::Back>,
 }
 
 /// #10418: an open edit, undo or redo, to be asked again when the world went on while it was looked at.
@@ -5615,21 +5627,54 @@ impl Clock {
         !self.ways_first.is_empty()
     }
 
-    /// Whether a new map of the walkers' is back and not yet written or refused.
-    fn map_is_back(&self) -> bool {
-        let part = |r: &crate::assembly::Ready| r.step != crate::assembly::Step::Probe;
-        !(self.edited.is_empty()
-            && self.undone.is_empty()
-            && self.set_down.is_empty()
-            && self.held_back.is_empty()
-            && self.owed_back.is_empty())
-            || self.seated.iter().any(|(r, ..)| part(r))
+    /// What is back with a new map of the walkers' goes apart, in a tick that writes none; what came without one, or was
+    /// refused, stays and is done.
+    fn maps_apart(&mut self) -> MapsKept {
+        fn apart<T>(list: &mut Vec<T>, maps: impl Fn(&T) -> bool) -> Vec<T> {
+            let (with, without) = std::mem::take(list).into_iter().partition(maps);
+            *list = without;
+            with
+        }
+        let written = |r: &crate::assembly::Ready| r.step != crate::assembly::Step::Probe;
+        MapsKept {
+            edited: apart(&mut self.edited, |(_, k)| {
+                matches!(k, Ok((_, _, _, _, Some(_), ..)))
+            }),
+            undone: apart(&mut self.undone, |(_, k)| {
+                k.as_ref().is_ok_and(|k| k.maps.is_some())
+            }),
+            set_down: apart(&mut self.set_down, |(_, k)| matches!(k, Ok((_, Some(_))))),
+            held: apart(&mut self.held_back, |(_, k)| matches!(k, Ok(Some(_)))),
+            seated: apart(&mut self.seated, |(r, k, _)| {
+                written(r) && matches!(k, Ok(Some(pm)) if pm.maps.is_some())
+            }),
+            owed: std::mem::take(&mut self.owed_back),
+        }
+    }
+
+    /// Those come back in their places, for the next tick.
+    fn maps_kept(&mut self, kept: MapsKept) {
+        fn first<T>(list: &mut Vec<T>, kept: Vec<T>) -> bool {
+            let any = !kept.is_empty();
+            let rest = std::mem::replace(list, kept);
+            list.extend(rest);
+            any
+        }
+        self.maps_wait = [
+            first(&mut self.edited, kept.edited),
+            first(&mut self.undone, kept.undone),
+            first(&mut self.set_down, kept.set_down),
+            first(&mut self.held_back, kept.held),
+            first(&mut self.seated, kept.seated),
+            first(&mut self.owed_back, kept.owed),
+        ]
+        .contains(&true);
     }
 
     /// The next job that makes the walkers a new map, once the last one's is written or refused (#10418): the line's and
     /// an owed map take turns. One whose asker was answered meanwhile (its time was up) is passed over.
     fn map_turn(&mut self) -> Option<CheckJob> {
-        if self.maps_wait && self.map_is_back() {
+        if self.maps_wait {
             return None;
         }
         loop {
@@ -5671,7 +5716,7 @@ impl Clock {
         let of = |r: &crate::assembly::Ready| r.answer_intent() == Some(id);
         let with = self.together.iter().find(|(_, m)| m.iter().any(of));
         let id = with.map_or(id, |(first, _)| *first);
-        // Back, it is written or refused in this tick.
+        // Back, it is written or refused within a few ticks ([`Clock::ways_first`]).
         let back = self.held_back.iter().any(|(k, _)| *k == id)
             || self.set_down.iter().any(|(k, _)| *k == id)
             || self.seated.iter().any(|(r, ..)| Turn::part(r).act() == id);
@@ -12724,22 +12769,21 @@ impl Clock {
             }
         }
         // 4b. Checked edits (G1b): committed through `sim::edit`, or refused whole.
-        self.maps_wait = self.ways_first(n);
-        if !self.maps_wait {
-            self.edits(now);
-            self.undos(now);
-        }
+        // In a tick that writes no new map of the walkers', what is back with one waits (#10418).
+        let kept = match self.ways_first(n) {
+            true => self.maps_apart(),
+            false => MapsKept::default(),
+        };
+        self.edits(now);
+        self.undos(now);
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
-        if !self.maps_wait {
-            self.set_downs(now);
-        }
+        self.set_downs(now);
         self.left_put(now);
-        if !self.maps_wait {
-            self.helds(now);
-            self.crews_parts(now);
-            self.owed_maps(now);
-        }
+        self.helds(now);
+        self.crews_parts(now);
+        self.owed_maps(now);
+        self.maps_kept(kept);
         if let Some(b) = &self.bodies
             && !matches!(&self.last_map, Some((map, _)) if Arc::ptr_eq(map, &b.form_map))
         {
