@@ -358,7 +358,10 @@ fn i4932_a_thing_given_another_entry_offers_that_ones_places_at_once() {
     both(&mut ada, &mut bea);
     let got = s.asks(&Asked::Redo);
     assert_eq!(got.kind, 2, "both are on it: {got:?}");
-    println!("#4932 a redo with both on it: {} {}", got.reason, got.detail);
+    println!(
+        "#4932 a redo with both on it: {} {}",
+        got.reason, got.detail
+    );
     home(&mut ada, &mut bea);
     s.edit(&less);
     one(&mut ada, &mut bea);
