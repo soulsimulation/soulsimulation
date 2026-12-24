@@ -5284,12 +5284,15 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
         read = supervisor::deploy::entries_digest(&dir.join("entries"));
     }
-    let mut unread = Vec::new();
+    let (mut unread, mut stood) = (Vec::new(), Vec::new());
     if dir.join("entries").is_dir() {
         entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
             Ok(crate::missing_entries::text(p, &mut unread))
         })?;
         crate::missing_entries::tell(&unread);
+        if meta.get("fork") == Some(&Json::Bool(true)) {
+            stood = crate::entries_mend::stood(&dir, &mut kinds);
+        }
     }
     let lost = {
         use worldd::closed::kept::Lost;
@@ -5603,6 +5606,7 @@ fn serve(args: &[String]) -> R<()> {
             entries: &kinds,
             kinds: &own_kinds(&dir, &built, &town.tree),
             lost: &lost,
+            stood: &stood,
             places: &places,
         };
         start(&dir, &read);

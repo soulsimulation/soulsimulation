@@ -66,8 +66,9 @@
 //!   is the one that was checked with them. With nothing to change it removes a stale `entries.next`. Every line
 //!   printed is the log: `entries: <world>: change <kind> <old>..<new>`, with the entry's SHA-256 (first 12 hex)
 //!   before and after, `entries: <world>: who is told what is in <kind>, of the past as well: was ..., now ...` where that
-//!   changes (an entry's `closed`: each start makes the kept history again from the world's records, and tells it by the
-//!   entries the world has then), `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a
+//!   changes, and so for each state field, `who is told the <field> of <kind>, ...` (an entry's `closed` and its fields'
+//!   audiences: each start makes the kept history again from the world's records, and tells it by the entries the world
+//!   has then), `entries: <world>: add <kind> <new>`, `kept: entries.<name>: <world>: <kind>: <why>` (a
 //!   held change, one line per reason), or `refused: entries.<name>: <world>: <why>`.
 //!
 //! `worldd entries take --dir <world folder> --kinds <a folder of entries> [--start-within-s <n>]` (#9462) is for whoever
@@ -473,12 +474,34 @@ fn with_state(entry: &Json, other: &Json) -> Json {
     Json::Obj(sections)
 }
 
-/// What a change from `old` to `new` does to who is told what is in a thing of the kind (an entry's `closed` section;
-/// without one, everyone), in the kept history as well, which each start tells anew: none where it is the same.
-fn told_inside(old: &Json, new: &Json) -> Option<String> {
-    let of = |e: &Json| e.get("closed").map_or("everyone".into(), Json::to_json);
-    let (was, now) = (of(old), of(new));
-    (was != now).then(|| format!("was {was}, now {now}"))
+/// What a change of `kind` from `old` to `new` does to who is told what, in the kept history as well, which each start
+/// tells anew: a line for what is in a thing of the kind (an entry's `closed` section; without one, everyone), and one
+/// for each state field of `old` (its audience; without one, or with the field gone, everyone). None where it is the same.
+fn told(kind: &str, old: &Json, new: &Json) -> Vec<String> {
+    let of = |rule: Option<&Json>| match rule {
+        Some(r) if r.str().or_else(|| r.get("rule")?.str()) != Some("everyone") => r.to_json(),
+        _ => "everyone".to_owned(),
+    };
+    let mut out = Vec::new();
+    let mut line = |what: String, was: Option<&Json>, now: Option<&Json>| {
+        let (was, now) = (of(was), of(now));
+        if was != now {
+            out.push(format!(
+                "who is told {what}, of the past as well: was {was}, now {now}"
+            ));
+        }
+    };
+    let (was, now) = (old.get("closed"), new.get("closed"));
+    line(format!("what is in {kind}"), was, now);
+    let now = replica::unnamed::field_audiences(new);
+    for (n, was) in replica::unnamed::field_audiences(old) {
+        let mut names = obj(old, "state").iter();
+        let named = names.find(|(_, f)| int(f, "n") == Some(n.into()));
+        let field = named.map_or("", |(name, _)| name.as_str());
+        let now = now.iter().find(|(m, _)| *m == n).and_then(|(_, a)| *a);
+        line(format!("the {field} of {kind}"), was, now);
+    }
+    out
 }
 
 /// How slot `now` admits less than `was` did, if it does: what it admits, which kinds, how many, how large, or how
@@ -1346,11 +1369,8 @@ fn plan_or_stage(act: &str, dir: &Path, world: &str, kinds: &Path, left: &mut Le
             rev(&c.new),
             name_of(&c.path)
         );
-        if let Some(said) = told_inside(&c.old, &c.new) {
-            println!(
-                "entries: {world}: who is told what is in {}, of the past as well: {said}",
-                c.kind
-            );
+        for said in told(&c.kind, &c.old, &c.new) {
+            println!("entries: {world}: {said}");
         }
     }
     if !p.own.is_empty() {
@@ -1949,6 +1969,51 @@ mod tests {
             assert!(why.contains("entries.made/changes: "), "{why}");
         }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #10234: who is told what is in a thing, and who is told each of its state fields, is said where it changes, and
+    /// nowhere else.
+    #[test]
+    fn who_is_told_is_said_of_what_is_in_a_thing_and_of_each_field() {
+        let of = |text: &str| json::parse(text).unwrap();
+        let entry = |closed: &str, phase: &str| {
+            of(&format!(
+                r#"{{"owner": "thing"{closed}, "state": {{"count": {{"n": 28, "type": "int"}},
+                "phase": {{"n": 62, "type": "int"{phase}}}}}}}"#
+            ))
+        };
+        let shut = r#", "closed": {"audience": {"rule": "owner"}, "fields": ["count"]}"#;
+        let to = |rule: &str| format!(r#", "audience": {{"rule": "{rule}"}}"#);
+        let (open, all) = (entry("", ""), entry("", &to("everyone")));
+        assert_eq!(told("a:b", &open, &all), Vec::<String>::new());
+        let creators = entry(shut, &to("creator"));
+        assert_eq!(told("a:b", &creators, &creators), Vec::<String>::new());
+        let (rule, closed) = (
+            |r: &str| format!(r#"{{"rule":"{r}"}}"#),
+            creators.get("closed").unwrap().to_json(),
+        );
+        let was = |what: &str, was: &str, now: &str| {
+            format!("who is told {what}, of the past as well: was {was}, now {now}")
+        };
+        let (owners, creator) = (rule("owner"), rule("creator"));
+        assert_eq!(
+            told("a:b", &all, &creators),
+            [
+                was("what is in a:b", "everyone", &closed),
+                was("the count of a:b", "everyone", &owners),
+                was("the phase of a:b", "everyone", &creator),
+            ]
+        );
+        assert_eq!(
+            told("a:b", &creators, &all)[2],
+            was("the phase of a:b", &creator, "everyone")
+        );
+        // A field that is gone has no rule: what a thing holds under its number is everyone's.
+        let none = of(r#"{"owner": "thing"}"#);
+        assert_eq!(
+            told("a:b", &entry("", &to("creator")), &none),
+            [was("the phase of a:b", &creator, "everyone")]
+        );
     }
 
     /// #10234: where a release's entry was the world's for a while and the one it was made with came back, the next is
