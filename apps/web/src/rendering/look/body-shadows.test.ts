@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { BodyShadows, coarseCopy } from './body-shadows.ts';
+import { bakedSunShadowChunk } from '../WorldLook.ts';
+import { askStillMap, BodyShadows, coarseCopy, stillShade } from './body-shadows.ts';
+import type { LookRecord } from './record.ts';
 
 const holder = (model: string, triangles: 'few' | 'many') => {
   const h = new THREE.Group(), tilt = new THREE.Group(), m = new THREE.Mesh(triangles === 'many' ? new THREE.SphereGeometry(0.28, 160, 120) : new THREE.SphereGeometry(0.28, 12, 8), new THREE.MeshStandardMaterial());
@@ -45,4 +47,19 @@ test('at most one coarse copy is made a frame, and all at once while nobody sees
   assert.equal(twin.m.children.length, 1, 'a second body of the same shape needs no copy of its own');
   bodies.dispose(); assert.equal(stands(), 0);
   const first = new BodyShadows(scene); first.update(['body:*'], true); assert.equal(stands(), 4); first.dispose();
+});
+
+test('a named body asks the still map for shade, with no texture more', () => {
+  const lights = bakedSunShadowChunk(THREE.ShaderChunk.lights_fragment_begin), of = (t: string) => t.replace(/^[ \t]*#include +<([\w./]+)>/gm, (_, n: string) => THREE.ShaderChunk[n as 'common']);
+  const shader = { vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader, uniforms: {} }, before = of(shader.fragmentShader).match(/uniform [^;]*sampler/g)!.length;
+  assert.equal(askStillMap(shader as never, lights), true);
+  const line = shader.fragmentShader.split('\n').find((l) => l.includes('directLight.color *=') && l.includes('min( getShadow( directionalShadowMap[ i ]'))!;
+  assert.match(line, /receiveShadow \) \? min\( .* \) : getShadow\( directionalShadowMap\[ 1 \][^;]* vDirectionalShadowCoord\[ 1 \] \);$/, 'not received: the still map alone, never the one with the bodies in it');
+  assert.equal((line.match(/\(/g) ?? []).length, (line.match(/\)/g) ?? []).length); assert.equal(of(shader.fragmentShader).match(/uniform [^;]*sampler/g)!.length, before);
+  assert.equal(askStillMap({ ...shader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as never, THREE.ShaderChunk.lights_fragment_begin), false, 'a page without the still map: left alone');
+});
+
+test('only named bodies, and none on phones', () => {
+  const { h, m } = holder('kalama', 'few'), other = new THREE.Mesh(m.geometry, m.material), asks = (o: THREE.Object3D, bodies: string[], tier: 'full' | 'phone' = 'full') => stillShade.applies(m.material, o, { subjects: { bodies } } as unknown as LookRecord, tier);
+  assert.ok(h.children.length); assert.equal(asks(m, ['body:*']), true); assert.equal(asks(m, ['body:ada']), false); assert.equal(asks(m, []), false); assert.equal(asks(other, ['body:*']), false); assert.equal(asks(m, ['body:*'], 'phone'), false);
 });

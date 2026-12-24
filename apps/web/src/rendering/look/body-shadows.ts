@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { ShadowProxyMesh, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { lookMatches } from './groups/subjects.ts';
+import type { LookPatch, LookShader } from './registry.ts';
 
 /** More triangles than this in one mesh: a coarse copy casts. */
 const HEAVY = 4000;
@@ -77,4 +78,28 @@ export class BodyShadows {
     return () => { stand.removeFromParent(); };
   }
   dispose() { this.update([]); for (const g of this.coarse.values()) g.dispose(); this.coarse.clear(); this.unseen.dispose(); }
+}
+
+/** What a named body's surface wears: it stands in the shade of what stands still (#10272).
+ *
+ *  The page draws these bodies with `receiveShadow` off, which in three is a switch inside the shader: both of the sun's maps
+ *  are there and nobody asks them. This asks the second one, which keeps the still things (WorldLook.bakedSunShadowChunk) and
+ *  never a body, so none can shade itself with the coarse copy above. Each point asks for itself, through the same soft
+ *  filter as the ground: a shadow's edge runs from the floor over the body. It takes no texture more. */
+export const stillShade: LookPatch = {
+  id: 'body-still-shade', order: 40,
+  applies: (material, object, { subjects: { bodies } }, tier) => {
+    if (tier !== 'full' || !bodies.length || !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial) return false;
+    for (let o = object; o; o = o.parent) if (typeof o.userData.bodyModel === 'string') return named(bodies, nameOf(o));
+    return false;
+  },
+  patch: (shader) => askStillMap(shader),
+};
+const LIGHTS = '#include <lights_fragment_begin>';
+/** Both maps where a surface receives shadows, else the still one alone. False where the page has no such map. */
+export function askStillMap(shader: LookShader, lights: string = THREE.ShaderChunk.lights_fragment_begin): boolean {
+  const both = /\? min\( (getShadow\( directionalShadowMap\[ i \][^;]*\)), (getShadow\( directionalShadowMap\[ 1 \][^;]*\)) \) : 1\.0;/;
+  if (!shader.fragmentShader.includes(LIGHTS) || !both.test(lights)) return false;
+  shader.fragmentShader = shader.fragmentShader.replace(LIGHTS, () => lights.replace(both, (_, own: string, still: string) => `? min( ${own}, ${still} ) : ${still};`));
+  return true;
 }
