@@ -2230,7 +2230,7 @@ impl Geometry for Sight<'_> {
                 Some(Answer::Near(
                     self.near
                         .get(&body)
-                        .map(|n| n.iter().filter(|n| within(n.position)).copied().collect())
+                        .map(|n| sim::host::of_near(n, within))
                         .unwrap_or_default(),
                 ))
             }

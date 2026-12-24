@@ -35,6 +35,7 @@ fn standing(controller: &Controller, town: &View<'_>, me: &Moved) -> Vec<replica
             let d = delta([n.position.x, n.position.z], at);
             (dot(d, d), n.id)
         })
+        .filter(|(d, _)| *d < i128::from(RANGE).pow(2))
         .collect();
     if near.is_empty() || !town.low_near(me, RANGE) {
         return Vec::new();

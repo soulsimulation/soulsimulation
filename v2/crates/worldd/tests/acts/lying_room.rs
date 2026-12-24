@@ -6,8 +6,15 @@
 use super::blocked_by_whom::town_walled;
 use super::listed::{arrive, run_to};
 use super::*;
-use replica::host::Progress;
+use replica::bodies::SkillShape;
+use replica::effects::Refusal;
+use replica::host::{Answer, Ask as Asks, Host, Progress, Seen, Skill};
+use replica::kinds::sizes::Build;
+use replica::pose::ControllerInput;
 use sim::controller::{Part as Of, Stance};
+use sim::walk::stall::Watch;
+use std::cell::Cell;
+use std::rc::Rc;
 use worldd::bodies::{Ask, Asked};
 
 /// The points one who lies is kept off by: its middle, and 570 mm toward the feet and the head.
@@ -358,7 +365,96 @@ fn lies_on_the_ground(b: &mut Bodies, body: Id) {
         .expect("it lies down");
 }
 
-/// How a walk is asked for: by an order, or as an act's own walk to where its next step is done (a sit).
+/// A tick of a walk that asks its way: where it stands, the corner it aims at and its leg's end.
+type Way = ([i64; 2], [i64; 2], [i64; 2]);
+
+/// An act's walk that tells where it aims, so that the test watches it as the world does.
+struct Told {
+    walk: skills::route::Route,
+    way: Rc<Cell<Option<Way>>>,
+}
+
+impl Skill for Told {
+    fn shape(&self) -> SkillShape {
+        self.walk.shape()
+    }
+    fn step(&mut self, host: &mut dyn Host) -> Progress {
+        let way = &self.way;
+        self.walk.step(&mut Tells { host, way })
+    }
+}
+
+struct Tells<'a> {
+    host: &'a mut dyn Host,
+    way: &'a Cell<Option<Way>>,
+}
+
+impl Host for Tells<'_> {
+    fn now(&self) -> i64 {
+        self.host.now()
+    }
+    fn body(&self) -> Id {
+        self.host.body()
+    }
+    fn read(&self, node: Id) -> Option<Seen> {
+        self.host.read(node)
+    }
+    fn field(&self, node: Id, field: u64) -> Option<Value> {
+        self.host.field(node, field)
+    }
+    fn position(&self, node: Id) -> Option<Vec3> {
+        self.host.position(node)
+    }
+    fn placed(&self, node: Id) -> Option<(Option<Id>, Vec3)> {
+        self.host.placed(node)
+    }
+    fn ask(&self, q: &Asks) -> Option<Answer> {
+        let answer = self.host.ask(q);
+        if let (Asks::Toward { from, to }, Some(Answer::Point(aim))) = (q, &answer)
+            && let Some(p) = self.host.position(*from)
+        {
+            self.way.set(Some(([p.x, p.z], [aim.x, aim.z], [to.x, to.z])));
+        }
+        answer
+    }
+    fn stand_near(&self, at: Vec3, reach: i64) -> Option<Vec3> {
+        self.host.stand_near(at, reach)
+    }
+    fn apart(&self, other: Id) -> Option<i64> {
+        self.host.apart(other)
+    }
+    fn in_passage(&self, at: Vec3, more: i64) -> bool {
+        self.host.in_passage(at, more)
+    }
+    fn step_position(&self, input: ControllerInput, dt: i64) -> Option<Vec3> {
+        self.host.step_position(input, dt)
+    }
+    fn set_timer(&mut self, after: i64, name: Name) -> Id {
+        self.host.set_timer(after, name)
+    }
+    fn clear_timer(&mut self, timer: Id) {
+        self.host.clear_timer(timer);
+    }
+    fn draw(&mut self) -> u64 {
+        self.host.draw()
+    }
+    fn control(&mut self, input: ControllerInput) {
+        self.host.control(input);
+    }
+    fn cross(&mut self, link: Id, speed: i64) {
+        self.host.cross(link, speed);
+    }
+    fn emit(
+        &mut self,
+        changes: Vec<Change>,
+        meaning: Option<replica::effects::Event>,
+    ) -> Result<(), Refusal> {
+        self.host.emit(changes, meaning)
+    }
+}
+
+/// How a walk is asked for: by an order, or as an act's own walk to where its next step is done (a sit), which the
+/// world's stall watch ends `walk.blocked`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum By {
     Order,
@@ -369,29 +465,47 @@ enum By {
 /// came to a point of those lying in `beds`, mm.
 fn goes(
     b: &mut Bodies,
-    (body, by): (Id, By),
+    walker: (Id, By),
     intent: u64,
     to: Vec3,
     beds: &[Bed],
 ) -> (Result<i64, String>, i64, i64) {
+    let points: Vec<Vec3> = beds.iter().flat_map(|b| b.points()).collect();
+    goes_while(b, walker, intent, to, &points, |_, _| {})
+}
+
+/// [`goes`] past `points`, with `then` done before each tick (its number).
+fn goes_while(
+    b: &mut Bodies,
+    (body, by): (Id, By),
+    intent: u64,
+    to: Vec3,
+    points: &[Vec3],
+    mut then: impl FnMut(&mut Bodies, i64),
+) -> (Result<i64, String>, i64, i64) {
     let from = b.runner.now;
+    let way = Rc::new(Cell::new(None));
     match by {
         By::Order => send(b, body, intent, to),
         By::Act => {
             let legs = vec![skills::route::Leg { to, link: None }];
             let mut walk = skills::route::Route::new(legs, worldd::bodies::WALK, TICK);
             walk.short_within = skills::route::AT_GOAL;
-            b.runner.start(body, Box::new(walk)).expect("it sets out");
+            let way = Rc::clone(&way);
+            let told = Told { walk, way };
+            b.runner.start(body, Box::new(told)).expect("it sets out");
         }
     }
+    let (mut watch, mut made_way) = (Watch::new(), false);
     let mut least = i64::MAX;
-    loop {
+    for k in 0.. {
+        then(b, k);
         let ended = tick(b);
         let p = place(b, body);
-        for q in beds.iter().flat_map(|b| b.points()) {
-            least = least.min(gap(p, q));
+        for q in points {
+            least = least.min(gap(p, *q));
         }
-        let how = match by {
+        let mut how = match by {
             By::Order => ended
                 .into_iter()
                 .find(|(i, _)| *i == id(intent))
@@ -401,12 +515,32 @@ fn goes(
                 other => Err(format!("{other:?}")),
             }),
         };
-        let took = b.runner.now - from;
+        // As the world's acts do each tick: a walk that stalls has those who stand in its way stepped aside, once.
+        let now = b.runner.now;
+        let told: Option<Way> = way.take();
+        watch.keep(&told.iter().map(|_| body).collect(), now);
+        if let Some((here, aim, end)) = told
+            && how.is_none()
+            && watch.seen(body, here, aim, end, now)
+        {
+            if !made_way && !b.make_way(body).is_empty() {
+                watch.forget(body);
+            } else {
+                how = Some(Err("walk.blocked".to_owned()));
+            }
+            made_way = true;
+        }
+        let took = now - from;
         let how = how.or_else(|| (took >= LONG).then(|| Err("no end in 30 s".to_owned())));
         if let Some(how) = how {
-            return (how.map(|()| took / 1000), gap(p, to) / 1000, least / 1000);
+            return (
+                how.map(|()| took / 1000),
+                gap(p, to) / 1000,
+                least / 1000,
+            );
         }
     }
+    unreachable!("it ends within {LONG} us")
 }
 
 /// Walls either side of a passage `wide` mm wide along z, from 4 m before the middle to 8 m past it.
@@ -615,4 +749,228 @@ fn i10258_one_who_lies_in_the_way_is_named() {
             );
         }
     }
+}
+
+/// A number from `lo` to `hi`, the `k`th of case `n`.
+fn some(n: u64, k: u64, lo: i64, hi: i64) -> i64 {
+    let mut x = ((n << 8) | k).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    let of = u64::try_from(hi - lo + 1).expect("lo to hi");
+    lo + i64::try_from((x ^ (x >> 31)) % of).expect("below it")
+}
+
+/// People strewn about: who lies where (x and z, mm, and how far turned, degrees), between `walls`, who goes from where
+/// to where, and what somebody does meanwhile.
+#[derive(Debug)]
+struct Strewn {
+    walls: Vec<[i64; 4]>,
+    lie: Vec<(i64, i64, i64)>,
+    from: (i64, i64),
+    to: (i64, i64),
+    /// The first of them lies down only at this tick, or gets up at it.
+    does: Option<(i64, Stance)>,
+}
+
+/// Case `n` of a kind of ground: open, with one, two, or a camp; a straight passage; one with a niche; one round a corner;
+/// and somebody who lies down or gets up on the walker's way.
+fn strewn(kind: &str, n: u64) -> Strewn {
+    let r = |k: u64, lo: i64, hi: i64| some(n, k, lo, hi);
+    let turn = |k: u64| r(k, 0, 23) * 15;
+    // Anywhere across a way `w` mm wide where a body lies between its walls.
+    let across = |k: u64, w: i64| r(k, 360 - w / 2, w / 2 - 360);
+    let open = |lie: Vec<(i64, i64, i64)>| Strewn {
+        walls: Vec::new(),
+        lie,
+        from: (r(1, -1_200, 1_200), -3_500),
+        to: (r(2, -1_200, 1_200), 3_500),
+        does: None,
+    };
+    let second = || {
+        let (far, way) = (r(10, 500, 2_200), r(11, 0, 7));
+        let (x, z) = [
+            (1_000, 0),
+            (707, 707),
+            (0, 1_000),
+            (-707, 707),
+            (-1_000, 0),
+            (-707, -707),
+            (0, -1_000),
+            (707, -707),
+        ][usize::try_from(way).expect("one of eight")];
+        (far * x / 1_000, far * z / 1_000, turn(12))
+    };
+    match kind {
+        "one" => open(vec![(0, 0, turn(3))]),
+        "two" => open(vec![(0, 0, turn(3)), second()]),
+        "camp" => open(
+            (0..3 + n % 3)
+                .map(|k| (r(20 + k, -1_500, 1_500), r(30 + k, -2_000, 2_000), turn(40 + k)))
+                .collect(),
+        ),
+        "does" => Strewn {
+            does: Some((
+                r(5, 5, 60),
+                if r(6, 0, 1) == 0 { Stance::Lie } else { Stance::Stand },
+            )),
+            ..open(vec![(r(7, -400, 400), r(8, -500, 500), turn(3))])
+        },
+        "straight" => {
+            let w = r(3, 10, 26) * 100;
+            let mut lie = vec![(across(4, w), 0, turn(5))];
+            if r(6, 0, 2) == 0 {
+                lie.push((across(7, w), r(8, 600, 2_500), turn(9)));
+            }
+            Strewn {
+                walls: passage(w),
+                lie,
+                from: (0, -3_000),
+                to: (0, r(10, 1_200, 6_000)),
+                does: None,
+            }
+        }
+        "niche" => {
+            let w = r(3, 10, 20) * 100;
+            let (deep, half) = (r(4, 300, 1_300), r(5, 400, 1_400));
+            let (z, x) = (r(6, -900, 900), w / 2 + 50);
+            let (below, above) = (z - half, z + half);
+            Strewn {
+                walls: vec![
+                    [-x, 2_000, 50, 6_000],
+                    [x, (below - 4_000) / 2, 50, (below + 4_000) / 2],
+                    [x, (above + 8_000) / 2, 50, (8_000 - above) / 2],
+                    [x + deep, z, 50, half + 100],
+                    [x + deep / 2, below - 50, deep / 2, 50],
+                    [x + deep / 2, above + 50, deep / 2, 50],
+                ],
+                lie: vec![(across(7, w), r(8, -400, 400), turn(9))],
+                from: (0, -3_000),
+                to: (0, r(10, 1_500, 5_000)),
+                does: None,
+            }
+        }
+        "corner" => {
+            let w = r(3, 12, 26) * 100;
+            let h = w / 2;
+            let along = r(4, -1_800, 1_800);
+            let (x, z) = match along {
+                ..0 => (across(5, w), along),
+                _ => (along, across(5, w)),
+            };
+            Strewn {
+                walls: vec![
+                    [-h - 50, (h - 4_000) / 2, 50, (h + 4_100) / 2],
+                    [h + 50, (-h - 4_000) / 2, 50, (4_000 - h) / 2],
+                    [(6_000 - h) / 2, h + 50, (6_000 + h) / 2, 50],
+                    [(6_000 + h) / 2, -h - 50, (6_000 - h) / 2, 50],
+                ],
+                lie: vec![(x, z, turn(6))],
+                from: (0, -3_500),
+                to: (r(10, 2_500, 5_000), 0),
+                does: None,
+            }
+        }
+        other => panic!("no {other}"),
+    }
+}
+
+/// How far who walks a [`Strewn`] gets: how it ends, how short of its goal and how near a head or feet it came, mm. Those
+/// who lie are as `long` as a body, or no longer than wide: then others keep off their middle alone, as they did before
+/// #10258.
+fn strewn_walk(s: &Strewn, by: By, long: bool) -> (Result<i64, String>, i64, i64) {
+    let (town, ground) = if s.walls.is_empty() { town() } else { town_walled(mid(), &s.walls) };
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let lying: Vec<(Vec3, Quat)> = s
+        .lie
+        .iter()
+        .map(|(x, z, turn)| (at(*x, *z), Quat::from_yaw_mdeg(turn * 1_000).expect("a turn")))
+        .collect();
+    let on = |k: usize, p: Vec3, turned: Quat| {
+        let surface = &town.surfaces[&ground];
+        surface.place(who(k), frame, p, turned).expect("on the ground")
+    };
+    let walker = on(0, at(s.from.0, s.from.1), Quat::IDENTITY);
+    let there: Vec<_> = (lying.iter().enumerate())
+        .map(|(k, (p, turned))| on(k + 1, *p, *turned))
+        .collect();
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body(humanoid(), walker).expect("a body");
+    let build = Build {
+        height_mm: if long { 1_750 } else { 500 },
+        ..Build::STANDARD
+    };
+    for one in there {
+        b.add_body_built(humanoid(), one, build).expect("a body");
+    }
+    let shape = SkillShape {
+        name: name("test:lie"),
+        claims: vec![replica::bodies::Want::All(Class::Locomotion)],
+        blocks: vec![],
+        cancelled_by: vec![],
+    };
+    let mut legs = Vec::new();
+    for k in 1..=lying.len() {
+        let c = &mut b.runner.controller;
+        let held = c.claim(who(k), &shape).expect("nothing else holds it");
+        if k > 1 || !matches!(s.does, Some((_, Stance::Lie))) {
+            c.set(who(k), held, Of::Stance(Stance::Lie)).expect("it lies down");
+        }
+        legs.push(held);
+    }
+    let ends: Vec<Vec3> = lying
+        .iter()
+        .flat_map(|(p, turned)| {
+            let u = turned.rotate(Vec3::new(ENDS, 0, 0)).expect("a way");
+            [1, -1].map(|k| Vec3::new(p.x + k * u.x, 0, p.z + k * u.z))
+        })
+        .collect();
+    let to = at(s.to.0, s.to.1);
+    goes_while(&mut b, (who(0), by), 7, to, &ends, |b, k| {
+        if let Some((at, stance)) = s.does.filter(|(at, _)| *at == k) {
+            let c = &mut b.runner.controller;
+            c.set(who(1), legs[0], Of::Stance(stance)).expect("it does");
+        }
+    })
+}
+
+/// #10258: however people lie, a walk that gets there past their middles gets there past their heads and feet too, no more
+/// than two seconds later: on open ground past one, two or a camp of them, along passages, by niches and round corners,
+/// and past one who lies down or gets up as somebody comes; by an order, and as an act's walk under the stall watch.
+#[test]
+fn i10258_no_walk_is_lost_by_heads_and_feet_however_they_lie() {
+    let each: u64 = std::env::var("LYING_CASES").map_or(12, |n| n.parse().expect("a number"));
+    let (mut wrong, mut nearer) = (Vec::new(), [0; 2]);
+    let kinds = ["one", "two", "camp", "does", "straight", "niche", "corner"];
+    let only = std::env::var("LYING_KIND").ok();
+    for kind in kinds.into_iter().filter(|k| only.as_deref().is_none_or(|o| o == *k)) {
+        let (mut walks, mut later, mut most) = (0, 0, 0);
+        for n in 0..each {
+            let s = strewn(kind, n);
+            for by in [By::Order, By::Act] {
+                let within = if by == By::Order { 60 } else { 300 };
+                let [short, long] = [false, true].map(|long| strewn_walk(&s, by, long));
+                println!("SWEEP {kind} {n} {by:?}: {short:?} {long:?}");
+                nearer[0] += i64::from(short.2 < 250);
+                nearer[1] += i64::from(long.2 < 250);
+                let arrives = |w: &(Result<i64, String>, i64, i64)| {
+                    w.0.as_ref().ok().filter(|_| w.1 <= within).copied()
+                };
+                let Some(before) = arrives(&short) else { continue };
+                let now = arrives(&long);
+                walks += 1;
+                later += now.unwrap_or(before) - before;
+                most = most.max(now.unwrap_or(before) - before);
+                if now.is_none_or(|now| now > before + 2_000) {
+                    wrong.push(format!("{kind} {n} {by:?}: {short:?}, now {long:?}, {s:?}"));
+                }
+            }
+        }
+        println!("#10258 {kind}: {walks} walks, {} ms later on average, {most} at most", later / walks.max(1));
+    }
+    println!("#10258 within 250 mm of a head or feet: {} before, {} now", nearer[0], nearer[1]);
+    let some = &wrong[..wrong.len().min(40)];
+    assert!(wrong.is_empty(), "{} walks: {some:#?}", wrong.len());
 }
