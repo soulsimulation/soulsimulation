@@ -3424,8 +3424,9 @@ impl Bodies {
             ));
         }
         while self.runner.now + self.runner.tick <= now {
-            // The planner's answers to the last tick's wants (K18b): this tick reads them.
+            replica::laps::lap("before the bodies");
             self.take();
+            replica::laps::lap("plans taken");
             if !self.on_holds.is_empty() {
                 self.down_when_clear(self.runner.now);
             }
@@ -3482,6 +3483,7 @@ impl Bodies {
             }
             // A refusal of one body's input is the controller's and leaves the others going; its walk ends by name.
             // A skill that panics is ended by K11's wrapper in the runner (`unit-panicked`); the tick goes on.
+            replica::laps::lap("places");
             let order_lines = crate::orders::step(self, at, world.map(|w| w.tree));
             self.wind_step(at);
             self.step_back_now();
@@ -3502,9 +3504,11 @@ impl Bodies {
                     Some((id, b.pose, b.linear))
                 })
                 .collect();
+            replica::laps::lap("orders, wind, unstuck");
             let (mut wants, _) =
                 self.runner
                     .tick_planned_jointly(&mut self.town, &planned, &mut *joint);
+            replica::laps::lap("legs");
             for (id, pose, linear) in before {
                 let Some(b) = self.runner.controller.body(id) else {
                     self.motion_starts.remove(&id);

@@ -8972,6 +8972,7 @@ impl Clock {
             }
             None => b.step_jointly_in(self.replica.tree(), now, &mut sim::controller::Alone),
         };
+        replica::laps::lap("after the legs");
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
@@ -9044,8 +9045,10 @@ impl Clock {
         for (key, checked) in std::mem::take(&mut self.made) {
             self.forms.made(key, checked);
         }
+        replica::laps::lap("what came of the walks");
         self.forms
             .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
+        replica::laps::lap("the forms");
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
@@ -11820,8 +11823,12 @@ impl Clock {
         }
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
+        replica::laps::start();
         self.step_bodies(now);
+        replica::laps::lap("the engine's");
         self.write_motion(now);
+        replica::laps::lap("motion written");
+        replica::laps::done("bodies-parts");
         at[4] = mark();
         // 4. Committed acts: the checks back since the last tick, then the moves taken. In the order the acts were
         // taken (their ids), not the order the checker threads finished them in, which no two runs share (#8788).
