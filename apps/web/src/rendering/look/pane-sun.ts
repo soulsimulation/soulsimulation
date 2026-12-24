@@ -19,7 +19,10 @@ import { registerLookFrame, registerLookPatch } from './registry.ts';
 const SIZE = 1024;
 /** Strength of the lamps between which the picture gives way to the mean colour, and between which the lamps are let in. */
 const PICTURE_ENDS = [0.1, 0.22] as const, LAMPS_BEGIN = [0.22, 0.4] as const;
-const uniforms = {
+/** For another shader that lights something with the sun (shafts in the air): spread these into its uniforms, put PANE_SUN_GLSL
+ *  after its precision lines, and multiply the sun's colour at a place of the world by `paneSunlight( place )`. Runs after order
+ *  61 in the frame: before that the volume's unit still holds the lamps. */
+export const paneSunUniforms = {
   /** World to the picture: across 0 to 1, along the ray 0 to 1. */
   uPaneSun: { value: new THREE.Matrix4() },
   /** How much of the picture is used; its soft step behind a pane, as a share of the way; the whole effect, 0 to 1. */
@@ -27,7 +30,8 @@ const uniforms = {
   /** The panes' mean colour, and the box all of them stand in. */
   uPaneSunMean: { value: new THREE.Color(1, 1, 1) }, uPaneSunMin: { value: new THREE.Vector3() }, uPaneSunMax: { value: new THREE.Vector3() },
 };
-const PARS_SUN = /* glsl */`
+/** Needs `uniform sampler3D uVolume;` above it (`volumeUniforms()` in ./air-light.ts has the uniform). */
+export const PANE_SUN_GLSL = /* glsl */`
 uniform mat4 uPaneSun; uniform vec3 uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
 // what panes leave of the sun's light on its way to this place
 vec3 paneSunlight( vec3 at ) {
@@ -48,14 +52,14 @@ export const sunThroughPanes = (chunk: string) => chunk.includes(INFO) ? chunk.r
 		#endif`) : null;
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
 registerLookPatch({
-  id: 'pane-sun', order: 155, uniforms, // after the volume, whose texture it reads
+  id: 'pane-sun', order: 155, uniforms: paneSunUniforms, // after the volume, whose texture it reads
   applies: (m: Lit, object, record, tier) => tier === 'full' && record.glass.sunlight > 0 && record.glass.thickness > 0 && !!record.subjects.box && record.volume.strength > 0
     && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial) && !isPane(m, object, record),
   patch: (shader) => {
     const chunk = sunThroughPanes(THREE.ShaderChunk.lights_fragment_begin), { fragmentShader: text } = shader;
     if (!text.includes('uniform sampler3D uVolume;')) return true; // the volume was left out, and said so
     if (!chunk || !text.includes(ANCHOR)) return false;
-    shader.fragmentShader = text.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PARS_SUN}`).replace(ANCHOR, () => `vec3 paneSunColour = paneSunlight( vEdenNightWorld );\n${chunk}`);
+    shader.fragmentShader = text.replace('uniform sampler3D uVolume;', () => `uniform sampler3D uVolume;\n${PANE_SUN_GLSL}`).replace(ANCHOR, () => `vec3 paneSunColour = paneSunlight( vEdenNightWorld );\n${chunk}`);
   },
 });
 
@@ -92,7 +96,7 @@ const UNIT = new THREE.Matrix4().makeScale(0.5, 0.5, 0.5).setPosition(0.5, 0.5, 
 
 function letGo() {
   for (const m of flat.children as THREE.Mesh[]) (m.material as THREE.Material).dispose(); flat.clear();
-  target?.dispose(); target = null; drawnFor = -1; uniforms.uPaneSunHow.value.set(0, 0, 0);
+  target?.dispose(); target = null; drawnFor = -1; paneSunUniforms.uPaneSunHow.value.set(0, 0, 0);
 }
 /** One draw of each mesh of panes, as the sun sees them. */
 function setUp(panes: readonly THREE.Mesh[]) {
@@ -152,16 +156,16 @@ registerLookFrame({
     const { meshes: panes, version } = panesNow, lamps = volumeUniforms();
     if (!(v.sunlight > 0) || !(v.thickness > 0) || !subjects.box || !(volume.strength > 0) || tier !== 'full' || !panes.length || !lamps) { if (drawnFor >= 0) letGo(); return; }
     const dark = night || 0, picture = 1 - THREE.MathUtils.smoothstep(dark, ...PICTURE_ENDS), anew = version !== drawnFor || changed;
-    if (anew) { setUp(panes); uniforms.uPaneSunMin.value.copy(box.min); uniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, uniforms.uPaneSunMean.value); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
-    uniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
+    if (anew) { setUp(panes); paneSunUniforms.uPaneSunMin.value.copy(box.min); paneSunUniforms.uPaneSunMax.value.copy(box.max); paneMean(panes, v.thickness, paneSunUniforms.uPaneSunMean.value); ripple.value = v.ripple; drawnFor = version; drawnAt.setScalar(0); }
+    paneSunUniforms.uPaneSunHow.value.set(picture, 0, Math.min(1, v.sunlight));
     lamps.uVolumeLight.value.multiplyScalar(THREE.MathUtils.smoothstep(dark, ...LAMPS_BEGIN)); // one texture, one content
     if (!(picture > 0)) return;
     sun.copy(light.sun.position).sub(light.sun.target.position).normalize();
     if (!target || sun.distanceToSquared(drawnAt) > 1e-10) {
-      deep = lookFromSun(box, sun, eye); uniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
+      deep = lookFromSun(box, sun, eye); paneSunUniforms.uPaneSun.value.multiplyMatrices(UNIT, eye.projectionMatrix).multiply(eye.matrixWorldInverse);
       toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
     }
-    uniforms.uPaneSunHow.value.y = 0.15 / deep;
+    paneSunUniforms.uPaneSunHow.value.y = 0.15 / deep;
     kept = { texture: lamps.uVolume.value }; lamps.uVolume.value = target!.texture as unknown as THREE.Data3DTexture;
   },
 });
