@@ -143,7 +143,7 @@ impl Row {
                         said.push(format!("{} {}", text(2), text(3)).trim().to_owned());
                     }
                     "souls:carry-track" if text(3) == "souls:lifted" => {
-                        lifted = lifted.or(read_id(&ev.fields[&2]));
+                        lifted = lifted.or(read_id(&ev.fields[&2]).ok());
                     }
                     _ => {}
                 }
