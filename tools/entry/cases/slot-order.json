@@ -95,6 +95,7 @@
     "eden:nod_to_each_other": ["one", "other"],
     "eden:office_chair": ["seat"],
     "eden:open_bus": ["seat_1", "seat_2", "seat_3", "seat_4"],
+    "eden:open_car": ["driver", "front", "back_left", "back_right"],
     "eden:open_leather_pouch": ["inside"],
     "eden:panel_table": ["moderator_seat", "seat_1", "seat_2", "seat_3", "seat_4"],
     "eden:pantry": ["place_1", "place_2", "place_3", "place_4"],
