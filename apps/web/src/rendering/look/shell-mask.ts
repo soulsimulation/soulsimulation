@@ -16,8 +16,8 @@ export class ShellMask {
   /** Is there a place the ball would fit and cannot reach? If not (the shell is still loading, or too open), the box alone
    *  is all there is to go by; corners too tight for the ball do not count. */
   closed = false;
-  private readonly box: VolumeBox;
-  private readonly grid: VolumeGrid;
+  readonly box: VolumeBox;
+  readonly grid: VolumeGrid;
   /** Cells added at the sides and the top, so that the ball can go round a shell that fills the box. */
   private readonly pad: number;
   private readonly size: readonly [number, number, number];

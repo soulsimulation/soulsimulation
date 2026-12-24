@@ -33,70 +33,55 @@ fn comers() -> Vec<(Id, Vec3)> {
     all
 }
 
-fn crowd() -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = super::blocked_by_whom::town_walled(board_at(), &[[0, 0, 800, 50]]);
-    let frame = Frame {
-        node: ground,
-        slot: None,
-    };
-    let mut b = Bodies::new(town, 50_000)?;
-    for (who, at) in comers() {
-        let placed = b.town.surfaces[&ground].place(who, frame, at, Quat::IDENTITY)?;
-        b.add_body(humanoid(), placed)?;
-    }
-    Ok(b)
+/// Those of `who` on the test world's open ground with the board there, those of `staying` by their own orders to stay.
+fn about_board(
+    who: &[(Id, Vec3)],
+    staying: &[Id],
+) -> Result<Bodies, replica::effects::Refusal> {
+    let town = super::blocked_by_whom::town_walled(board_at(), &[[0, 0, 800, 50]]);
+    super::blocked_by_whom::standing(town, who, staying)
 }
 
-/// Every one of them uses the board, one after the other, and stays where it ended: each one's answer, its words, and
-/// where it stands.
-fn in_turn() -> Vec<(Id, Result<Vec<u64>, String>, Vec3)> {
+/// What is asked: from which tick, by whom, the act and at what, and what it is given.
+type Asked = (i64, Id, &'static str, Id, BTreeMap<u64, Value>);
+
+/// `who` about the board, `asks` played in turn until tick `until`: the last word on each, and where everyone stands.
+fn played(
+    make: fn() -> Result<Bodies, replica::effects::Refusal>,
+    who: &[(Id, Vec3)],
+    asks: Vec<Asked>,
+    until: i64,
+) -> (Vec<Vec<u8>>, BTreeMap<Id, Vec3>) {
     let g = ground();
     let mut built = vec![
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         create(vessel(), VESSEL, g, board_at()),
     ];
-    built.extend(
-        comers()
-            .iter()
-            .map(|(who, at)| create(*who, WALKER, g, *at)),
-    );
+    built.extend(who.iter().map(|(b, at)| create(*b, WALKER, g, *at)));
     let kinds = Json::Obj(vec![(VESSEL.into(), board_entry())]);
-    let run = lockstep_kinds(
-        world_of(zone_place(), built),
-        crowd,
-        Mem::with(Vec::new()),
-        kinds,
-    );
-    let mut answers = Vec::new();
-    for (k, (who, _)) in comers().iter().enumerate() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let tick = 1 + 400 * k as i64;
-        let bytes = intent_bytes(*who, 1, "test:post", Some(vessel()), BTreeMap::new());
-        let events = &run.world.events;
-        events
-            .send(answers::Event::ArrivalAt {
-                tick,
-                bytes,
-                reply: tx,
-            })
-            .unwrap();
-        let (done, ran) = std::sync::mpsc::channel();
-        events
-            .send(answers::Event::RunTo {
-                tick: tick + 399,
-                done,
-            })
-            .unwrap();
-        ran.recv().unwrap();
-        let last = (rx.try_iter())
-            .filter(|f| answers::progress_of(f).is_none())
-            .last();
-        let frame = last.expect("answered within 20 s");
-        println!("{who:?}: {:?}", String::from_utf8_lossy(&frame));
-        answers.push((*who, answer_in(&frame).1));
+    let store = Mem::with(Vec::new());
+    let run = lockstep_kinds(world_of(zone_place(), built), make, store, kinds);
+    let events = &run.world.events;
+    let mut replies = Vec::new();
+    for (tick, by, verb, target, given) in asks {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let bytes = intent_bytes(by, 1, verb, Some(target), given);
+        let ask = answers::Event::ArrivalAt { tick, bytes, reply };
+        events.send(ask).unwrap();
+        replies.push(rx);
     }
+    let (done, ran) = std::sync::mpsc::channel();
+    let end = answers::Event::RunTo { tick: until, done };
+    events.send(end).unwrap();
+    ran.recv().unwrap();
+    let last = (replies.iter())
+        .map(|rx| {
+            let said = rx.try_iter().filter(|f| answers::progress_of(f).is_none());
+            said.last().expect("answered in time")
+        })
+        .collect();
     let log = run.store.0.lock().unwrap().bytes.clone();
-    let mut at = BTreeMap::new();
+    let mut at: BTreeMap<Id, Vec3> = who.iter().copied().collect();
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
             continue;
@@ -108,44 +93,125 @@ fn in_turn() -> Vec<(Id, Result<Vec<u64>, String>, Vec3)> {
         }
     }
     run.stop();
-    (answers.into_iter())
-        .map(|(who, a)| (who, a, at[&who]))
-        .collect()
+    (last, at)
 }
 
-#[test]
-fn whoever_comes_to_a_board_with_one_standing_point_uses_it_beside_those_who_stay() {
+/// From the board, mm.
+fn of_board(p: Vec3) -> [i64; 2] {
     let b = board_at();
-    let all = in_turn();
-    let from = |p: Vec3| Vec3::new((p.x - b.x) / 1000, 0, (p.z - b.z) / 1000);
-    for (who, answer, at) in &all {
-        let p = from(*at);
-        println!("{who:?} {answer:?} at ({}, {}) mm of the board", p.x, p.z);
+    [(p.x - b.x) / 1000, (p.z - b.z) / 1000]
+}
+
+/// `who` posts from tick `tick`.
+fn posts(tick: i64, who: Id) -> Asked {
+    (tick, who, "test:post", vessel(), BTreeMap::new())
+}
+
+/// Everyone who comes uses the board, one after the other, and stays where it ended.
+fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>) {
+    let who = comers();
+    let asks = (who.iter().enumerate())
+        .map(|(k, (b, _))| posts(1 + 400 * k as i64, *b))
+        .collect();
+    let (last, at) = played(make, &who, asks, 400 * who.len() as i64);
+    let all: Vec<_> = (who.iter().zip(&last))
+        .map(|((b, _), f)| (*b, answer_in(f).1, of_board(at[b])))
+        .collect();
+    for (b, answer, p) in &all {
+        println!("{b:?} {answer:?} at {p:?} mm of the board");
     }
-    let used: Vec<Vec3> = (all.iter())
+    let used: Vec<[i64; 2]> = (all.iter())
         .filter(|(_, a, _)| a.is_ok())
-        .map(|(_, _, at)| from(*at))
+        .map(|(_, _, p)| *p)
         .collect();
     assert!(
         all[..5].iter().all(|(_, a, _)| a.is_ok()),
         "the first five use it, the one from behind it among them"
     );
     assert!(
-        used.iter().all(|p| p.z > 65),
+        used.iter().all(|p| p[1] > 65),
         "each before the board: {used:?}"
     );
     for (k, p) in used.iter().enumerate() {
         for q in &used[..k] {
-            let gap = ((p.x - q.x).pow(2) + (p.z - q.z).pow(2)).isqrt();
-            assert!(
-                gap >= 500,
-                "two who use it stand {gap} mm apart: {p:?} {q:?}"
-            );
+            let gap = ((p[0] - q[0]).pow(2) + (p[1] - q[1]).pow(2)).isqrt();
+            assert!(gap >= 500, "two stand {gap} mm apart: {p:?} {q:?}");
         }
     }
-    for (who, answer, _) in &all {
+    for (b, answer, _) in &all {
         if let Err(name) = answer {
-            assert_eq!(name, "place.none-free", "{who:?}");
+            assert_eq!(name, "place.none-free", "{b:?}");
         }
     }
+}
+
+#[test]
+fn whoever_comes_to_a_board_with_one_standing_point_uses_it_beside_those_who_stay() {
+    in_turn(|| about_board(&comers(), &[]));
+}
+
+/// As above, and nobody who stands there makes way for anyone.
+#[test]
+fn whoever_comes_uses_it_beside_those_who_stay_by_their_own_orders() {
+    in_turn(|| about_board(&comers(), &comers().iter().map(|(b, _)| *b).collect::<Vec<_>>()));
+}
+
+/// The front of the board full of those who stay, half a metre apart, one of them on its point; and one who comes.
+fn front_full() -> Vec<(Id, Vec3)> {
+    let b = board_at();
+    let place = |x: i64, z: i64| Vec3::new(b.x + x * 1000, 0, b.z + z * 1000);
+    let mut all: Vec<(Id, Vec3)> = (-3..=3)
+        .flat_map(|x| [(x * 500, 800), (x * 500, 300)])
+        .enumerate()
+        .map(|(k, (x, z))| (id(330 + k as u64), place(x, z)))
+        .collect();
+    all.push((id(360), place(0, 5_000)));
+    all
+}
+
+/// With no place left the act is refused at once, by name and with who stands on the point, and nobody walks.
+#[test]
+fn with_no_place_left_before_it_the_act_is_refused_and_says_who_stands_there() {
+    let who = front_full();
+    let on_point = who.iter().find(|(_, p)| of_board(*p) == [0, 800]).unwrap().0;
+    let (comer, from) = *who.last().unwrap();
+    let make = || {
+        let who = front_full();
+        let stay: Vec<Id> = who.iter().map(|(b, _)| *b).collect();
+        about_board(&who, &stay)
+    };
+    let (last, at) = played(make, &who, vec![posts(1, comer)], 400);
+    let words = String::from_utf8_lossy(&last[0]).into_owned();
+    println!("{:?} {words:?}", answer_in(&last[0]).1);
+    assert_eq!(answer_in(&last[0]).1, Err("place.none-free".to_owned()));
+    let says = format!(
+        "{} stands where this is done from",
+        replica::world_model::show(on_point)
+    );
+    assert!(words.contains(&says), "{words}");
+    assert_eq!(of_board(at[&comer]), of_board(from), "nobody walks");
+}
+
+/// One who posts from 12 m off, and one who walks onto the board's point meanwhile and stays there.
+fn meanwhile() -> [(Id, Vec3); 2] {
+    let b = board_at();
+    let before = |z: i64| Vec3::new(b.x, 0, b.z + z);
+    [(id(370), before(12_000_000)), (id(371), before(3_000_000))]
+}
+
+/// Somebody comes to rest on the point only once the walk to it is under way: it is planned once more, past them.
+#[test]
+fn a_point_taken_while_somebody_walks_to_it_is_passed_over_too() {
+    let [poster, other] = meanwhile().map(|(b, _)| b);
+    let make = || about_board(&meanwhile(), &[meanwhile()[1].0]);
+    let b = board_at();
+    let onto = point(Vec3::new(b.x, 0, b.z + 800_000));
+    let asks = vec![(1, other, "eden:walk", ground(), onto), posts(2, poster)];
+    let (last, at) = played(make, &meanwhile(), asks, 800);
+    let said: Vec<_> = last.iter().map(|f| answer_in(f).1).collect();
+    let [p, o] = [poster, other].map(|b| of_board(at[&b]));
+    println!("{said:?}: poster at {p:?}, the other at {o:?} mm of the board");
+    assert!(said.iter().all(Result::is_ok), "{said:?}");
+    assert!(o[0].abs() <= 60 && (o[1] - 800).abs() <= 60, "on its point: {o:?}");
+    assert!(p[1] > 65, "before the board: {p:?}");
 }

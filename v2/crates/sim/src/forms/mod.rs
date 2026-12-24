@@ -4739,13 +4739,25 @@ impl Forms {
             .removed(fr.node);
         // #10068: an act that changes nothing is done where its thing is: with the thing taken out of the world while it
         // waited there, its answer says that, as one that would have changed it does. A leave is done all the same.
-        let still = how.as_str() != "done" || !removed || fr.long.is_some();
-        let how = if still || fr.noted.leave || !fr.effects.is_empty() {
-            how
+        // Where its asker named the thing, it is done where its asker sees it (#3915), but for a body in a place of it:
+        // a sit goes on once the body is there.
+        let changes = fr.long.is_some() || !fr.effects.is_empty();
+        let lost = if how.as_str() != "done" || changes || fr.noted.leave {
+            None
         } else {
-            let r = crate::slots::gone(fr.node, fr.kinds.get(&fr.node).map(Name::as_str));
-            self.refusal = Some((run, name(r.name), r.detail, None));
-            name(r.name)
+            let in_it = w.places.as_ref().and_then(|p| p.slots.held_by(fr.body)) == Some(fr.node);
+            let own = fr.noted.named.get(&fr.node).filter(|_| !in_it);
+            let own: BTreeSet<Id> = own.copied().into_iter().collect();
+            let unseen = w.reach.out_of_sight(&self.out, fr.body, &own);
+            let kind = fr.kinds.get(&fr.node).map(Name::as_str);
+            unseen.or_else(|| removed.then(|| crate::slots::gone(fr.node, kind)))
+        };
+        let how = match lost {
+            Some(r) => {
+                self.refusal = Some((run, name(r.name), r.detail, None));
+                name(r.name)
+            }
+            None => how,
         };
         let o = Open {
             run,

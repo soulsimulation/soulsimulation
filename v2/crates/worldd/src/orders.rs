@@ -424,6 +424,8 @@ pub fn step(
         // (none, in most worlds): a link's end is written by many paths, and each of them is seen here. A body of
         // the line that holds the role has taken it by its own act: its order is done.
         let roles = b.orders.role_lines();
+        // Whose entry an end is goes by what may be named now (#9076).
+        b.orders.keep_own(&w);
         if let Some(tree) = world {
             for (thing, link) in b.orders.takings() {
                 let held = holders(tree, thing, &link);
@@ -463,7 +465,11 @@ pub fn step(
                 b.orders.freed(&w, slot);
             } else if no_ground_at_all(&b.slots, slot) {
                 // #8871: nobody can stand at any place of it now: each in its line is told so, not left to wait.
+                // One that ends by the rule of sitting there directly ends by that (`stage`, #3915).
                 for body in b.orders.line(slot) {
+                    if b.orders.unseen(&w, body).is_some() {
+                        continue;
+                    }
                     let (c, name) = (&mut b.runner.controller, sim::slots::PLACE_NO_GROUND);
                     b.orders.end_by(c, &w, body, name, now);
                 }
@@ -506,7 +512,7 @@ pub fn step(
             Ask::Sit { thing: t.slot }
         };
         // Takes pass through the same reach, ownership, admission and move path as an ordinary sit.
-        let _ = b.start(vec![(
+        let _ = b.start_own(vec![(
             t.intent,
             Asked {
                 body: t.body,

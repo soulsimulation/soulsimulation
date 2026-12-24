@@ -12,9 +12,11 @@
 //! - **The words** are Soul Actions' one list (`replica::kinds::place::Word`, `packages/form-rules/placements.json`).
 //!   `next_to`, `in_front_of`, `behind`, `against`, `in` and `middle` are E2's described spots (`replica::select`:
 //!   by, front, behind, by, middle), resolved on the tree as the client resolves them; `here` is where the body
-//!   stands; `on` is the anchor's top (the highest of its boxes the thing fits wholly on, or a window's sill), at a
+//!   stands; `on` is the anchor's top (the highest of its tops the thing fits wholly on, or a window's sill), at a
 //!   place where the thing rests in none of the anchor's other boxes (`rests_in`, #8503); `facing` turns the thing
-//!   where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
+//!   where it rests. A thing's tops are those its entry states (`geometry.tops`, #10175), measured from what is drawn;
+//!   where it states none, the tops of its boxes ([`tops_for`]). E2's refusals stand (`spot.no-front` for in front
+//!   of or behind a thing with none).
 //! - **The engine's choice, recorded.** From the spot the words give, the nearest place that fits is taken
 //!   ([`Chosen`]: its ring and place, as N9's tables number them): on the ground, rings [`PITCH`] apart out to
 //!   [`RINGS`], a place whose middle a body could stand on (N3's ground, never in a doorway or on a stair:
@@ -240,8 +242,8 @@ impl Foot {
 
 fn um(v: &Value) -> Option<i64> {
     match v {
-        Value::Uint(u) => i64::try_from(*u).ok().map(|n| n * 1000),
-        Value::Nint(n) => i64::try_from(*n).ok().map(|n| (-1 - n) * 1000),
+        Value::Uint(u) => i64::try_from(*u).ok()?.checked_mul(1000),
+        Value::Nint(n) => (-1 - i64::try_from(*n).ok()?).checked_mul(1000),
         _ => None,
     }
 }
@@ -269,8 +271,9 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
     rows(&v)
         .iter()
         .filter_map(|r| {
-            let n: Vec<i64> = rows(r).iter().filter_map(um).collect();
-            let [cx, cz, hx, hz, yaw_um, y0, y1, ..] = n[..] else {
+            // One value too large to count leaves the box out, never the next value in its stead.
+            let n: Vec<i64> = rows(r).iter().take(7).map(um).collect::<Option<_>>()?;
+            let [cx, cz, hx, hz, yaw_um, y0, y1] = n[..] else {
                 return None;
             };
             Some((
@@ -283,6 +286,89 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
             ))
         })
         .collect()
+}
+
+/// A top of a thing, in its own frame, µm: its middle and turn on the plan, its half sizes and its height.
+type Top = (Xform, [i64; 2], i64);
+
+/// The tops of a thing's boxes: what it is set down on where its entry states no top.
+fn box_tops(tree: &Tree, h: Handle) -> Vec<Top> {
+    let own = boxes(tree, h).into_iter();
+    own.map(|(x, half, ys)| (x, half, ys[1])).collect()
+}
+
+/// The tops a thing's entry states (#10175). One too large to count is none.
+fn stated_tops(rules: &Rules, tree: &Tree, h: Handle) -> Vec<Top> {
+    let um = |mm: i64| mm.checked_mul(1000);
+    let read = |t: &replica::kinds::ways::Top| {
+        let x = Xform {
+            pos: Vec3::new(um(t.at[0])?, 0, um(t.at[1])?),
+            rot: Quat::IDENTITY,
+        };
+        let half = [um(t.size[0])? / 2, um(t.size[1])? / 2];
+        Some((x, half, um(t.top)?))
+    };
+    tree.node(h)
+        .and_then(|n| rules.sizes_of(tree, n.id()))
+        .map(|s| s.tops.iter().filter_map(read).collect())
+        .unwrap_or_default()
+}
+
+/// Whether the overlap rule judges `thing` a solid (`crate::edit::safety::overlaps`): its boxes together span
+/// [`safety::LOW`] or more in height.
+fn judged_solid(tree: &Tree, thing: Id) -> bool {
+    let own = tree.handle(thing).map(|h| boxes(tree, h));
+    let own = own.unwrap_or_default();
+    let foot = own.iter().map(|(_, _, ys)| ys[0]).min();
+    let top = own.iter().map(|(_, _, ys)| ys[1]).max();
+    match (foot, top) {
+        (Some(y0), Some(y1)) => y1.saturating_sub(y0) >= safety::LOW,
+        _ => false,
+    }
+}
+
+/// How far in from a stated top's sides it is asked whether a box covers the whole of it ([`covers`]), µm.
+const TOP_SIDE: i64 = 30_000;
+
+/// Whether box `s` covers the whole of the top about `x` (the root's frame), `half` wide and deep, but for
+/// [`TOP_SIDE`]: such a box is the thing's outer box, as high as the highest thing on it, and nothing that stands on
+/// that top.
+fn covers(s: &solid::Solid, x: &Xform, half: [i64; 2]) -> bool {
+    let [u, v] = half.map(|h| (h - TOP_SIDE).max(0));
+    [(-u, -v), (u, -v), (u, v), (-u, v)]
+        .into_iter()
+        .all(|(u, v)| {
+            x.point(Vec3::new(u, 0, v))
+                .is_ok_and(|p| in_ring(&s.ring, [p.x, p.z]))
+        })
+}
+
+/// The tops `thing` is set down on of the thing `h`, which stands at `at` (its place and whether it is tilted), and
+/// whether its entry states them (#10175): the stated ones, and then no other, since a box may be a table's leg, or as
+/// high as the lamp on it; else each of its boxes'. A tilted thing's stated tops are not level, so they are not asked.
+/// Nor are they for a thing the overlap rule judges, where one of the boxes `own` covers a stated top and reaches over
+/// it: that rule reads the box, and would refuse what is planned inside it, so such a thing goes on the box.
+fn tops_for(
+    rules: &Rules,
+    tree: &Tree,
+    h: Handle,
+    (at, tilted): (&Xform, bool),
+    thing: Id,
+    own: &[(solid::Solid, [i64; 4])],
+) -> (Vec<Top>, bool) {
+    let stated = match tilted {
+        true => Vec::new(),
+        false => stated_tops(rules, tree, h),
+    };
+    let under_a_box = |(x, half, y): &Top| {
+        let Ok(x) = then(at, x) else { return false };
+        let y = x.pos.y.saturating_add(*y).saturating_add(safety::TOUCH);
+        own.iter().any(|(s, _)| s.y1 > y && covers(s, &x, *half))
+    };
+    if stated.is_empty() || (judged_solid(tree, thing) && stated.iter().any(under_a_box)) {
+        return (box_tops(tree, h), false);
+    }
+    (stated, true)
 }
 
 /// Where a thing put in `node` at `p` (its own frame, µm) with no slot and no support rests (#7503, a creator's place in
@@ -384,7 +470,7 @@ fn through_plan(a: &Quad, b: &Quad) -> bool {
 fn rests_in(own: &[(solid::Solid, [i64; 4])], foot: &Quad, y: i64, h: i64) -> bool {
     let fb = ring_bounds(foot);
     own.iter().any(|(s, sb)| {
-        (y + h).min(s.y1) - y.max(s.y0) > safety::TOUCH
+        y.saturating_add(h).min(s.y1).saturating_sub(y.max(s.y0)) > safety::TOUCH
             && fb[0] < sb[2]
             && sb[0] < fb[2]
             && fb[1] < sb[3]
@@ -1872,12 +1958,30 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
     let ah = tree.handle(anchor).ok_or_else(|| err(show(anchor)))?;
     let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
     let ax = root_of(tree, anchor)?;
-    // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
+    // Its tops: each (middle and turn, half sizes, height), highest first; or a window's sill.
     // A physical box without horizontal faces must not fall through to sill metadata.
-    let selected = solid::tilted(ax.rot).map_err(err)?
+    let tilted = solid::tilted(ax.rot).map_err(err)?;
+    let selected = tilted
         && !solid::now(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .is_empty();
+    // The anchor's own boxes where it stands, each with its plan bounds, which a thing on one of its tops may lie
+    // beside (#8503). A turned anchor's are envelopes of sloping boxes, read as before; so is one whose rows cannot
+    // be read.
+    let own_boxes: Vec<(solid::Solid, [i64; 4])> = if selected {
+        Vec::new()
+    } else {
+        solid::now(n.fields(), ax.pos, ax.rot)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| s.y1 > s.y0)
+            .map(|s| {
+                let b = ring_bounds(&s.ring);
+                (s, b)
+            })
+            .collect()
+    };
+    let mut stated = false;
     let mut tops: Vec<(Xform, [i64; 2], i64, Option<solid::Solid>)> = if selected {
         solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
@@ -1900,9 +2004,11 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
             })
             .collect::<R<_>>()?
     } else {
-        boxes(tree, ah)
+        let (found, by_entry) = tops_for(w.rules, tree, ah, (&ax, tilted), thing, &own_boxes);
+        stated = by_entry;
+        found
             .into_iter()
-            .map(|(x, half, ys)| (x, half, ys[1], None))
+            .map(|(x, half, y)| (x, half, y, None))
             .collect()
     };
     if tops.is_empty() && !selected {
@@ -1921,25 +2027,19 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
     }
     let mut far: Option<Choice> = None;
     let spots = rings(SURFACE_PITCH, 40)?;
-    // The anchor's own boxes where it stands, each with its plan bounds, which a thing on one of its tops may lie
-    // beside (#8503). A turned anchor's are envelopes of sloping boxes, read as before; so is one whose rows cannot
-    // be read.
-    let own_boxes: Vec<(solid::Solid, [i64; 4])> = if selected {
-        Vec::new()
-    } else {
-        solid::now(n.fields(), ax.pos, ax.rot)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|s| s.y1 > s.y0)
-            .map(|s| {
-                let b = ring_bounds(&s.ring);
-                (s, b)
-            })
-            .collect()
-    };
     for (bx, half, top, support) in tops {
         let x = if selected { bx } else { then(&ax, &bx)? };
-        let y = x.pos.y + top;
+        // A top too far out to count takes nothing.
+        let counted = |y: &i64| y.unsigned_abs() <= COUNTED;
+        let Some(y) = x.pos.y.checked_add(top).filter(counted) else {
+            continue;
+        };
+        // On a stated top, the thing's outer box is not one of those that stand on it (#10175).
+        let own_boxes: Vec<(solid::Solid, [i64; 4])> = own_boxes
+            .iter()
+            .filter(|(s, _)| !(stated && covers(s, &x, half)))
+            .cloned()
+            .collect();
         // Square to the top: the quarter turn nearest the facing asked.
         let want = turn(w, a, o, x.pos, now)?;
         let mut best: Option<(i128, i64)> = None;
@@ -2065,7 +2165,7 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
         }
         let near: Vec<&Foot> = all
             .iter()
-            .filter(|f| f.y1 > y + 1_000 && f.y0 < y + h && (fits || !f.sized))
+            .filter(|f| f.y1 > y + 1_000 && f.y0 < y.saturating_add(h) && (fits || !f.sized))
             .collect();
         for &(ring, k, off) in &spots {
             let Some((p, (lo, hi))) = at(clear, h, off)? else {
