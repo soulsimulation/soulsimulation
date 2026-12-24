@@ -2,7 +2,7 @@
 // else. Two groups of three legs take turns. A foot that is down is a place on the ground, kept until it is lifted, so
 // it cannot slide; where it comes down is worked out from where the body WILL be, by reading the way ahead (`at`).
 // The step runs on ground covered, not on time: `went`, and the arc the feet turn through while it turns on the spot.
-import { add, angleTo, at as put, clamp, deg, euler, len, mix, mix3, smooth, sub, times, undo, type V } from './math.ts';
+import { angleTo, at as put, clamp, deg, euler, len, mix, mix3, smooth, sub, times, undo, type V } from './math.ts';
 import { alive, chance } from './alive.ts';
 import { ANTENNA_BONES, BODY, FEMUR, LEGS, reach, TIBIA, type Bone } from './rig.ts';
 
@@ -73,9 +73,11 @@ export class Walk {
     return [x, this.ground(x, z, this.place.y), z];
   }
   private cycle(v: number) { return mix(CYCLE, CYCLE_HURRY, smooth(0.30, 0.65, v / this.size)) * this.size; }
+  /** Whether it stands, so that what moves or turns it between two moments is what it stands on: a boat, a lift. */
+  private borne(a: State, b: State) { return !a.speed && !b.speed && a.doing !== 'turns' && b.doing !== 'turns'; }
   /** Ground covered between two moments, in cycles. */
-  private cover(a: State, b: State) {
-    const w = b.went >= a.went ? b.went - a.went : b.went, r = Math.abs(angleTo(yawOf(b), yawOf(a)));
+  private cover(a: State, b: State, borne = this.borne(a, b)) {
+    const w = b.went >= a.went ? b.went - a.went : b.went, r = borne ? 0 : Math.abs(angleTo(yawOf(b), yawOf(a)));
     return (w / 1000 + r * TURN_R * this.size) / this.cycle(b.speed / 1000);
   }
   /** The way ahead as far as it is known, and where (in cycles) the body comes to rest on it. */
@@ -119,19 +121,26 @@ export class Walk {
   }
   private part(now: State, dt: number, at: Ahead) {
     const was = this.last!, g = this.place, yaw0 = g.yaw;
-    // It stands, and what it stands on goes somewhere, a boat or a lift: its feet are places on that and go along.
-    const by = was.speed || now.speed ? null : [now.x - was.x, now.y - was.y, now.z - was.z].map((d) => d / 1000);
-    if (by?.some((d) => d !== 0)) for (const f of this.feet) { f.at = add(f.at, by); f.from = add(f.from, by); f.to = add(f.to, by); }
-    const y0 = g.y + (by?.[1] ?? 0);
-    this.p += this.cover(was, now); this.last = now;
+    // Just before its own turn begins its heading is on the way there already: that is its own.
+    const borne = this.borne(was, now) && (now.heading === was.heading || at(now.t + 100)?.doing !== 'turns'), y0 = g.y + (borne ? this.bear(was, now) : 0);
+    this.p += this.cover(was, now, borne); this.last = now;
     g.x = now.x / 1000; g.z = now.z / 1000; g.yaw += angleTo(yawOf(now), g.yaw); g.y = this.ground(g.x, g.z, now.y / 1000);
     // At the edge of something laid down the ground under the body steps: the body does not, its feet lift it.
     if (Math.abs(g.y - y0) > STEP) this.slope[2].x -= (g.y - y0) / this.size;
-    const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 ? (g.yaw - yaw0) / dt : 0; this.speed = v;
+    const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 && !borne ? (g.yaw - yaw0) / dt : 0; this.speed = v;
     const { list, rest } = this.look(now, at), resting = rest - this.p < 0.012;
     this.still = resting ? this.still + dt : 0; if (resting) this.began = this.p;
     this.walk(list, rest, resting, dt);
     this.carry(now, list, push, spin, dt, at);
+  }
+
+  /** The feet are places on what it stands on, and go and turn with that. How far that rose under it, metres. */
+  private bear(was: State, now: State) {
+    if (was.x === now.x && was.y === now.y && was.z === now.z && was.heading === now.heading) return 0;
+    const [x, z] = [was.x / 1000, was.z / 1000], up = this.ground(x, z, now.y / 1000) - this.ground(x, z, was.y / 1000), a = angleTo(yawOf(now), yawOf(was)), c = Math.cos(a), s = Math.sin(a);
+    const go = ([fx, fy, fz]: V): V => [now.x / 1000 + (fx - x) * c + (fz - z) * s, fy + up, now.z / 1000 - (fx - x) * s + (fz - z) * c];
+    for (const f of this.feet) { f.at = go(f.at); f.from = go(f.from); f.to = go(f.to); }
+    return up;
   }
 
   /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */

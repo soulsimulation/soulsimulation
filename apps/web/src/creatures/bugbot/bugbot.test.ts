@@ -124,14 +124,21 @@ test('where nothing says how it walks, it stands: at its place, on six feet, ali
 });
 
 test('it stands on a boat or a lift that goes: its feet go along, each at its place', () => {
-  for (const size of [1, 0.7]) for (const [x, y, z] of [[2, 0, 0], [-0.6, 0, 1.9], [0, 1, 0]]) {
-    const at = (t: number): State => { const s = Math.max(0, t - 1000); return { t, x: x * s, y: 40 + y * s, z: z * s, heading: 30000, speed: 0, went: 0, doing: 'stands', sees: null }; }, walk = new Walk(RIG, 7, size); let first: number[][] | null = null;
-    for (let t = 0; t < 6000; t += 1000 / 30) {
-      const pose = walk.step({ ...at(t), fresh: t === 0 }, 1 / 30, at), g = walk.place, feet = walk.feet.map((f) => [f.at[0] - g.x, f.at[1] - g.y, f.at[2] - g.z]); first ??= feet;
+  // Metres a second along x, y and z, and degrees a second it turns: along its own way, in a curve; about a place 1 m aside.
+  for (const size of [1, 0.7]) for (const [x, y, z, turn, aside] of [[2, 0, 0, 0, 0], [-0.6, 0, 1.9, 0, 0], [0, 1, 0, 0, 0], [0, 0, 0, 20, 2 / (20 * deg)], [0, 0, 0, -20, 1]]) {
+    const at = (t: number): State => { const s = Math.max(0, t - 1000), h = 30 + turn * s / 1000; return { t, x: x * s - 1000 * aside * Math.cos(h * deg), y: 40 + y * s, z: z * s + 1000 * aside * Math.sin(h * deg), heading: h * 1000, speed: 0, went: 0, doing: 'stands', sees: null }; }, walk = new Walk(RIG, 7, size); let first: number[][] | null = null;
+    for (let t = 0; t < 11000; t += 1000 / 30) {
+      const pose = walk.step({ ...at(t), fresh: t === 0 }, 1 / 30, at), feet = walk.soles().at; first ??= feet;
       const off = Math.max(...feet.flatMap((f, i) => f.map((v, k) => Math.abs(v - first![i][k])))); assert.ok(off < 1e-6, `a foot is ${off} m from its place at ${t}`);
       assert.ok(walk.feet.every((f) => !f.up) && walk.stretch < 0.99 && pose[1][13] > 0.15, `it stands as it stood at ${t}`);
     }
   }
+});
+
+test('a yard is raised under it on a page with ground of its own: it stands there and does not hop', () => {
+  const at = (t: number): State => ({ t, x: 0, y: t < 1000 ? 0 : 1000, z: 0, heading: 0, speed: 0, went: 0, doing: 'stands', sees: null }), walk = new Walk(RIG, 7, 1, () => 0); let low = Infinity, high = -Infinity;
+  for (let t = 0; t < 3000; t += 1000 / 60) { const y = walk.place.y + walk.step({ ...at(t), fresh: t === 0 }, 1 / 60, at)[1][13]; low = Math.min(low, y); high = Math.max(high, y); assert.ok(walk.feet.every((f) => !f.up && Math.abs(f.at[1]) < 1e-9)); }
+  assert.ok(high - low < 0.01, `from ${low} to ${high}`);
 });
 
 test('what casts is drawn into the sun\'s map as much nearer to it as surfaces ask from; nothing else moves', async () => {
