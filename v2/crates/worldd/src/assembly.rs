@@ -366,12 +366,14 @@ pub fn held_box_kinds(entries: &replica::rules::json::Value) -> std::collections
 /// The kinds that are closed containers ([`crate::closed::Closed::closes`]): what is in one is kept from the public,
 /// so a refusal never names it (#8717).
 pub fn closed_kinds(entries: &replica::rules::json::Value) -> std::collections::BTreeSet<String> {
+    let entries = entries.obj().unwrap_or(&[]);
+    let kind = |e: &replica::rules::json::Value| Some(e.get("kind")?.str()?.to_owned());
+    let has = |k: &str| entries.iter().any(|(_, e)| kind(e).as_deref() == Some(k));
     entries
-        .obj()
-        .unwrap_or(&[])
         .iter()
         .filter(|(_, e)| crate::closed::Closed::closes(e))
-        .filter_map(|(_, e)| Some(e.get("kind")?.str()?.to_owned()))
+        .filter_map(|(_, e)| kind(e))
+        .chain(crate::closed::kept::closed(has))
         .collect()
 }
 

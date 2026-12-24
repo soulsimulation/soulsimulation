@@ -8,6 +8,7 @@ import { volumeUniforms } from './air-light.ts';
 import { registerLookPatch } from './registry.ts';
 import { lookFromSun, PANE_SUN_GLSL, paneMean, paneSunUniforms, sunThroughPanes } from './pane-sun.ts';
 
+performance.now = () => 0; // work that is spread over frames by the clock is done in the first one, however busy the machine
 const world: WorldLookEntry = { subjects: { glass: ['pane*'], box: [-30, 0, -30, 30, 30, 30] }, volume: { strength: 1 }, glass: { bothSidesFrom: tiered(20, 0), thickness: 0.1, sunlight: 1 } };
 function pane(x: number, colour: number) {
   const g = new THREE.BoxGeometry(8, 0.2, 8), n = g.attributes.position.count, m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'pane', transparent: true, vertexColors: true }));
@@ -81,6 +82,12 @@ void test('where the sun\'s light ends at the horizon, the lamps take over there
   const [, full] = at(-5), [, some] = at(-2); assert.ok(full > 0 && at(-9)[1] === full); assert.ok(some > 0.4 * full && some < 0.6 * full, `${some} of ${full}`); look.dispose();
 });
 
+void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
+  const { look, drawn, frame, sun } = view('full', pane(0, 0.5)); look.values({ glass: { ...world.glass, sunSoft: true } }); drawn.length = 0; frame(); frame();
+  assert.equal(drawn.length, 2, JSON.stringify(drawn.map((d) => d.children))); assert.ok(drawn[0].target && drawn[1].target && drawn[0].target !== drawn[1].target); assert.ok((drawn[1].target as { isWebGL3DRenderTarget?: boolean }).isWebGL3DRenderTarget);
+  sun.position.set(20, 40, 5); frame(); assert.equal(drawn.length, 4); look.dispose();
+});
+
 void test('a pale body gets no more of clear sunlight than any other, and in a patch under a low sun the strength of a high one', () => {
   const glass = { ...world.glass, sunMiddle: 0.33, lowSunMiddle: 2.2, sunBright: 1.05, lowSunBright: 0.75, sunOnThings: 0.7 }, { frame, sun, look } = view('full', pane(0, 0.5)); look.values({ glass });
   const [, said] = /gain = (.*?);/.exec(PANE_SUN_GLSL)!, gain = new Function('left', 'uPaneSunOnThings', 'clamp', `return ${said};`), // the shader's own words
@@ -91,6 +98,19 @@ void test('a pale body gets no more of clear sunlight than any other, and in a p
   for (let left = 0.75; left < 1; left += 0.05) assert.ok(on(left) > 0.99 && on(left) < 1.06, `no bright line at the edge of a patch: ${on(left)}`);
   look.values({ glass: { ...glass, lowSunBright: 1.1 } }); frame(); // where the ground's patches are brighter than clear sunlight
   assert.deepEqual([on(0.5), on(1)], [0.5, 1]); assert.ok(Math.abs(on(1.1) - 1.05) < 1e-6); assert.ok(on(1.05) > 1 && on(1.05) < 1.05);
+  // the shader's own words again: on pale clay no patch is brighter than the clear sunlight beside it, also in the net of light
+  const [, cap] = /most = (.*?);/.exec(PANE_SUN_GLSL)!, { smoothstep, lerp } = THREE.MathUtils, most = new Function('c', 'mix', 'smoothstep', 'min', 'max', `return ${cap};`),
+    ceiling = (r: number, g: number, b: number): number => most({ r, g, b }, lerp, (a: number, z: number, x: number) => smoothstep(x, a, z), Math.min, Math.max);
+  assert.equal(ceiling(1, 1, 1), 1, 'clear sunlight stays what it is'); assert.ok(ceiling(0.6, 1.4, 1.2) === 0.95 && ceiling(1, 0.99, 0.98) > 0.95);
+  assert.match(PANE_SUN_GLSL, /min\( left \* gain, most \)/);
+  look.dispose();
+});
+
+void test('the hue of patches has a value for a high and one for a low sun', () => {
+  const coloured = pane(0, 0.5), c = coloured.geometry.attributes.color; for (let i = 0; i < c.count; i++) c.setXYZ(i, 0.1, 0.6, 0.5);
+  const { frame, sun, look } = view('full', coloured), mean = () => paneSunUniforms.uPaneSunMean.value.clone(); look.values({ glass: { ...world.glass, lowSunHue: 1 } }); frame(); const own = mean();
+  look.values({ glass: { ...world.glass, lowSunHue: 0 } }); sun.position.set(40, 5, 0); frame(); const pale = mean();
+  assert.ok(own.g - own.r > 0.05, `the pane's own hue: ${own.toArray()}`); assert.ok(Math.abs(pale.r - pale.g) < 1e-6 && Math.abs(pale.r - pale.b) < 1e-6);
   look.dispose();
 });
 
