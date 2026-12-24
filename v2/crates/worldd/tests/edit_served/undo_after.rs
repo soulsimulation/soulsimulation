@@ -368,6 +368,63 @@ fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
     drop(y.served);
 }
 
+/// Three stools in a row are taken away, and in one tick a Soul sets a fourth down where they stood and the creator takes
+/// the removal back. The undo waits in the line behind the set-down (#10418), and is looked at on the world as it is when
+/// its turn comes: what stands in the fourth's place by then comes back beside it.
+#[test]
+fn i10418_what_came_while_an_undo_waited_in_the_line_is_stood_beside() {
+    let y = Yard::new("i10418-undo-waits");
+    let fourth = y.place("eden:stool", FIRST);
+    let row = [-400, 0, 400].map(|x| y.place("eden:stool", [THERE[0] + x, THERE[1]]));
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    walks(&y, &mut ada, [FIRST[0], FIRST[1] - 700]);
+    let thing = vec![Value::Bytes(b"thing".to_vec()), fourth.to_value()];
+    let named = Value::Array(vec![Value::Array(thing)]);
+    let me = body_of(&y.w, ada.soul);
+    let got = ada.act("eden:pick_up", me, BTreeMap::from([(1, named)]));
+    assert_eq!(got.kind, 1, "it is picked up: {got:?}");
+    let gone = row.map(|id| Op::Remove {
+        node: Ref::Node(id),
+    });
+    let gone = member_bay::try_edit_from(&y.w, &y.socket, y.author, y.seq(), &gone, true);
+    assert_eq!(gone.kind, 1, "the row is taken away: {gone:?}");
+    // Straight up to where they stood, so it goes down there.
+    for off in [3_000, 700] {
+        walks(&y, &mut ada, [THERE[0], THERE[1] - off]);
+    }
+
+    let mut creator = connect_socket(&y.socket);
+    let within = Some(Duration::from_secs(60));
+    creator.set_read_timeout(within).unwrap();
+    let here = Value::Text(Name::new("place:here").unwrap());
+    ada.send("hands:set-down", fourth, BTreeMap::from([(1, here)]));
+    let sequence = y.seq();
+    let asked = asked_intent(&y.w, y.author.1, sequence, gone.version, &Asked::Undo);
+    let length = u32::try_from(asked.len()).unwrap().to_be_bytes();
+    creator.write_all(&length).unwrap();
+    creator.write_all(&asked).unwrap();
+    let clock = clock_of(&y.w.dir);
+    clock_sent(&creator, clock.as_ref(), y.author.0, sequence);
+    let down = socket_end(&mut ada.s);
+    let back = socket_end(&mut creator);
+    let at = |id| where_is(&y.w, id).2;
+    let (its, theirs) = (at(fourth), row.map(|id| y.stands(id).then(|| at(id))));
+    println!("WAITED {down:?}, at {its:?}; {back:?}, at {theirs:?}");
+    assert_eq!((down.kind, back.kind), (1, 1));
+    assert!(!back.left.is_empty(), "it went down where they stood");
+    for (id, fact, _, why, other) in &back.left {
+        let said = (row.contains(id), fact.as_str(), why.as_str(), *other);
+        assert_eq!(said, (true, "place", "beside", Some(fourth)));
+    }
+    for there in theirs {
+        let there = there.expect("all three are back");
+        let off = [there.x - its.x, there.z - its.z].map(|v| (v / 1_000).pow(2));
+        let off = off.iter().sum::<i64>().isqrt();
+        assert!(off >= 355, "clear of the fourth, 360 mm wide: {off} mm");
+    }
+    drop(y.served);
+}
+
 const PLACE: (&str, Option<u64>, &str) = ("place", None, "changed");
 
 #[test]

@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AHEAD_US, MOST, Moving, ROW, STEP_US, roamOf, type RoamAt } from './source/moving.ts';
 import { MovedBodies, movedLook, onAFloor, seedOf, type Frame } from './moved-bodies.ts';
+import { V2Bridge } from './bridge.ts';
 
 const S = 1_000_000;
 const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v, (_, x) => (x instanceof Map ? [...x] : x)));
@@ -125,4 +126,37 @@ test('a kind says how it looks and how big it is; a body has its own number', ()
   assert.deepEqual(movedLook('yard:small', undefined).look, null);
   assert.equal(seedOf('a:1'), seedOf('a:1'));
   assert.notEqual(seedOf('a:1'), seedOf('a:2'));
+});
+
+/** A live page: the ground, a yard on it or a punt, one of them in it, 1 m from its middle, whose rows are read `ahead` s past each word. */
+function live(on: string, extra: object = {}) {
+  const T0 = 1_000_000 * S, bridge = new V2Bridge({ rulesVersion: 'test/1' }), turn = 2 ** 30;
+  const node = (id: string, parent: string | null, pos: [number, number, number], more: object = {}) => ({ id, kind: 'yard:thing@1', parent, slot: null, pos, rot: [turn, 0, 0, 0] as [number, number, number, number], at: null, ...more });
+  const rows = (s: number, count: number) => ({ 'a.1': { from: T0 + s * S, rows: Float64Array.from(Array(count).fill([1_000_000, 0, 0, 0, 1_000_000, 0, 0, 2, 0, 0]).flat()) } });
+  const under = (pos: [number, number, number], more: object = {}) => node('y.1', 'w.0', pos, { kind: on, ...more });
+  bridge.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, [0, 0, 0], { kind: 'souls:place@1' }), under([0, 0, 0], extra), node('a.1', 'y.1', [1_000_000, 0, 0], { roam: { walk } })], removed: [] } });
+  const part = (from: number, to: number, more: object = {}) => bridge.receive({ t: 'part', p: { number: from, from: T0 + from * S, to: T0 + to * S, nodes: [], removed: [], samples: [], ...more } });
+  /** How far east it is drawn at `s`, m, and whether the world's height is its own. */
+  const at = (s: number) => { const b = bridge.movers.at(T0 / 1000 + s * 1000)[0]; return [Math.round(b.at(T0 / 1000 + s * 1000).x) / 1000, !!b.floor]; };
+  return { T0, part, rows, under, at };
+}
+
+test('a yard that is moved has what walks in it with it from that moment on, though its rows were read before', () => {
+  const { part, rows, under, at } = live('yard:plot@1');
+  part(0, 0.5, { moved: rows(0, 36) });
+  part(0.5, 1, { nodes: [under([20 * S, 0, 0])], moved: rows(3.6, 5) });
+  part(1, 1.5, { moved: rows(4.1, 5) });
+  assert.deepEqual([0.2, 0.9, 1, 1.2, 3, 4].map(at), [[1, false], [1, false], [21, false], [21, false], [21, false], [21, false]]);
+});
+
+test('what stands on a thing that sets out goes along with it, and is where that is put down', () => {
+  const { T0, part, rows, under, at } = live('yard:punt@1');
+  const way = (from: number, to: number) => ({ 'y.1': Array.from({ length: Math.round((to - from) * 10) + 1 }, (_, i) => from + i / 10).flatMap((s) => [T0 + s * S, (s - 0.7) * 2 * S, 0, 0]) });
+  part(0, 0.5, { moved: rows(0, 36) });
+  // under way from 0.7 s on, 2 m a second, and put down at 2 s
+  part(0.5, 1, { nodes: [under([0, 0, 0], { course: Uint8Array.of(1) })], courses: way(0.7, 1), moved: rows(0.7, 34) });
+  part(1, 1.5, { courses: way(1, 1.5), moved: rows(4.1, 5) });
+  assert.deepEqual([0.5, 0.7, 0.8, 1, 1.45].map(at), [[1, true], [1, true], [1.2, true], [1.6, true], [2.5, true]]);
+  part(1.5, 2, { nodes: [under([2.6 * S, 0, 0])], courses: way(1.5, 2), moved: rows(4.6, 5) });
+  assert.deepEqual([1.45, 1.8, 2, 2.5].map(at), [[2.5, false], [3.2, false], [3.6, false], [3.6, false]]);
 });

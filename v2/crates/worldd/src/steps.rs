@@ -2529,7 +2529,6 @@ impl Engine {
             if members.len() > 1 && self.release_workers(&mut tree, b, activity, now, queued) {
                 continue;
             }
-            let c = &b.runner.controller;
             let taken = |id: Id| {
                 assigned.contains(&id) || busy(activity, id) || todo.iter().any(|t| t.1 == id)
             };
@@ -4288,8 +4287,7 @@ impl Engine {
             (p.part, p.ground, p.by, ways)
         };
         let lowered = |(part, ground, by, way)| (part, ground, by, vec![way]);
-        let held = (paused.map(walks))
-            .or_else(|| self.lowering_held_by(c, crew).map(lowered));
+        let held = (paused.map(walks)).or_else(|| self.lowering_held_by(c, crew).map(lowered));
         let Some((part, ground, by, ways)) = held else {
             return;
         };

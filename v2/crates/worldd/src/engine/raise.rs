@@ -1599,6 +1599,13 @@ impl Engine {
         self.raising.get(&activity).is_some_and(|ra| !ra.up)
     }
 
+    /// Whether crew `activity` raises or lowers a part by the act `by`, an intent and its Soul (#10418).
+    pub(super) fn raises_by(&self, activity: Id, by: Option<(Id, Id)>) -> bool {
+        self.raising
+            .get(&activity)
+            .is_some_and(|ra| Some(ra.by) == by)
+    }
+
     /// The part of crew `activity` stopped held where it leans, if it is one: its raise given up (#9144), or stopped by a
     /// body on its way down (#8500).
     pub(super) fn raise_given_up_held(&self, activity: Id) -> Option<Id> {
@@ -1872,9 +1879,17 @@ impl Engine {
         true
     }
 
+    /// The crews whose raise is on its way: its part taken, and not yet put in its place, laid down again or stopped held.
+    pub(crate) fn raises_on_their_way(&self) -> impl Iterator<Item = Id> + '_ {
+        let on = |ra: &Raising| ra.carry.is_some() && !ra.parked;
+        let all = self.raising.iter().filter(move |(_, ra)| on(ra));
+        all.map(|(activity, _)| *activity)
+    }
+
     /// Crew `activity`'s raise, if it is one, has its end's commit out again (FOR-FABLE 15: prepared again for a stale
-    /// map): it has come back, so the wait for it starts again.
-    pub(super) fn raise_waits(&mut self, activity: Id) {
+    /// map): it has come back, so the wait for it starts again. Or its take or its end stands in the line for the
+    /// checker (#10418): nothing of it is out yet.
+    pub(crate) fn raise_waits(&mut self, activity: Id) {
         if let Some(ra) = self.raising.get_mut(&activity) {
             ra.waited.clear();
         }
@@ -3037,6 +3052,87 @@ mod out_tests {
             .find(|n| out.tick(n * TICK, || n * TICK))
             .unwrap();
         assert_eq!(n, 1 + i64::from(WAIT), "on time now: its ticks and no more");
+    }
+}
+
+#[cfg(test)]
+mod take_tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #10418: a take that is tried again for another map uses up nothing of the wait for it, however many tries it
+    /// needs. Once its raise is given up it is not written: nothing would go on with the part, and its crew would hold it
+    /// for ever. Nor does its refusal end what its crew asked for since.
+    #[test]
+    fn i10418_a_take_keeps_its_raise_between_tries_and_is_not_written_without_it() {
+        let place = Some(Vec3::new(8 * M, 0, 0));
+        let (mut e, tree, _, a) = super::super::turning::support_tests::fixture(place, 400_000);
+        let activity = a.target.unwrap();
+        let part = e.carries.remove(&activity).unwrap().board;
+        let crew: Vec<Id> = e.holders(activity);
+        let spec = Spec {
+            height: 2_438_000,
+            half_width: 500_000,
+            half_thick: 40_000,
+            crew: 2,
+            symmetric: false,
+        };
+        let toward = Vec3::new(M, 0, 0);
+        let geo = Raise::down(spec, Vec3::ZERO, Quat::IDENTITY, None, toward).unwrap();
+        let ra = Raising {
+            geo,
+            part,
+            ground: activity,
+            lifter: crew[0],
+            footer: crew[1],
+            up: true,
+            r: 0,
+            by: (a.id, a.soul),
+            reach: 0,
+            carry: None,
+            walking: false,
+            settling: false,
+            still: 0,
+            driven: false,
+            waited: Out::default(),
+            failed: 0,
+            since: 0,
+            grip: ("foot".to_owned(), Vec3::ZERO),
+            into: None,
+            slide: None,
+            parked: false,
+            given_up: false,
+            blocked: None,
+            lead: Place::lead(&spec),
+            more: Vec::new(),
+        };
+        e.raising.insert(activity, ra);
+        let take = |act: Id| Ready {
+            by: Some((act, a.soul)),
+            activity,
+            step: Step::Taken,
+            effects: Vec::new(),
+            holders: Vec::new(),
+        };
+        for _ in 0..3 {
+            e.raising.get_mut(&activity).unwrap().waited.ticks = WAIT;
+            e.retry(take(a.id), 0, &tree);
+            assert_eq!(e.raising[&activity].waited.ticks, 0, "it came back");
+        }
+        assert!(e.ready_current(&take(a.id)).is_ok(), "its raise waits");
+        // One of an act before this one, whose raise was given up.
+        let before = take(Id::new(Scope([0x18; 16]), 1).unwrap());
+        assert_eq!(
+            e.ready_current(&before).unwrap_err().name,
+            "part.turned-back"
+        );
+        e.part_committed(&before, false, 0, &tree, None);
+        assert!(e.raising.contains_key(&activity), "this one goes on");
+        e.raising.remove(&activity);
+        assert_eq!(
+            e.ready_current(&take(a.id)).unwrap_err().name,
+            "part.turned-back"
+        );
     }
 }
 

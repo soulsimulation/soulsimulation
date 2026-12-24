@@ -637,6 +637,77 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
     );
 }
 
+/// #10418: a way whose answer was lost to [`WAY_LOST_MOST`] maps in a row is one the next map waits for, until it is
+/// found; a way asked for anew is not, nor one asked for again on the same map.
+#[test]
+fn i10418_a_way_lost_to_many_maps_is_waited_for() {
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).unwrap();
+    let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let at = Vec3::new(0, 0, 40_000_000);
+    let body = town.surfaces[&ground]
+        .place(id, frame, at, Quat::IDENTITY)
+        .unwrap();
+    let key = FormKey {
+        body: id,
+        intent: Id::new(Scope([0xc9; 16]), 2).unwrap(),
+        stage: 1,
+        step: 2,
+        kind: FormKind::Walk,
+    };
+    let walk = |x| FormQuery::Walk {
+        node: ground,
+        at: Vec3::new(x, 0, 0),
+        reach: 0,
+        door: None,
+        ring: None,
+        aim: None,
+        taken: None,
+    };
+    let most = WAY_LOST_MOST;
+    let maps: Vec<_> = (0..2 * most + 2)
+        .map(|_| Arc::new(town.versions.clone()))
+        .collect();
+    let mut planning = Planning::default();
+    let asks = |planning: &mut Planning, map: usize, x: i64| {
+        let found = planning.ask(key, body, walk(x), &maps[map]).is_some();
+        (found, planning.asked(&maps[map]).len())
+    };
+    assert_eq!(asks(&mut planning, 0, 0), (false, 0), "asked anew");
+    assert_eq!(asks(&mut planning, 0, 1), (false, 0), "on the same map");
+    for lost in 1..most {
+        assert_eq!(asks(&mut planning, lost, 1), (false, 0), "{lost} lost");
+    }
+    assert_eq!(asks(&mut planning, most, 1), (false, 1), "{most} lost");
+    let way = planning.asked(&maps[most])[0];
+    assert!(planning.waits(&way));
+    // Its time is over and it isn't found: the maps after it do not wait each, only the one after as many again.
+    planning.late(&[way]);
+    assert_eq!(planning.asked(&maps[most]).len(), 0);
+    for lost in 1..most {
+        let map = most + lost;
+        assert_eq!(asks(&mut planning, map, 1), (false, 0), "{lost} lost again");
+    }
+    assert_eq!(asks(&mut planning, 2 * most, 1), (false, 1));
+    let way = planning.asked(&maps[2 * most])[0];
+    let answer = FormAnswer {
+        generation: way.1,
+        map: Arc::clone(&maps[2 * most]),
+        result: FormResult::Walk(Ok(Vec::new())),
+    };
+    planning.receive(BTreeMap::from([(key, answer)]));
+    assert!(!planning.waits(&way), "found");
+    assert_eq!(asks(&mut planning, 2 * most, 1), (true, 0));
+    assert_eq!(asks(&mut planning, 2 * most + 1, 1), (false, 0), "anew");
+}
+
 /// S8: a form's walk question ("where to stand near this thing", C7's 95 % of the planner at 750 agents) is queued
 /// by its form every tick until answered, and sent to the planner once while that request is out: counted over ten
 /// ticks with the batches not taken, once more after its batch was taken without the answer; a new generation (the
