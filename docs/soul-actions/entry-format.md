@@ -42,6 +42,10 @@ format's whole vocabulary; this page explains them. Examples: [the kettle](../..
    second (`<unit>/s`). The validator reads each number's source, so `1.0` is refused too.
    A number lies from -9007199254740991 to 9007199254740991, what a page and the world both hold exactly; the world
    refuses a new or changed definition with another `kind.invalid`, naming where it stands (#10434).
+   What a number is, its name says, and that has a most of its own (#10440): a length (`_mm`) 100 km, one of the thing
+   itself (in `geometry`, `points`, `slots`, `areas` or `crew`) 1 km, a speed (`_mm_s`) 100 m/s, a time (`us`, `_us`)
+   a year, a wait in a step and a time in `_ms` or `_s` a day. A point in time (`set_us`, `from_us`, `to_us`) has none.
+   How far off somebody may be (`within_mm`) is 1 mm or more.
 2. **Nothing in ticks.** A key or unit that counts ticks is refused (contract T5).
 3. **A relation is a link, never an id in a field.** A field cannot hold a Soul, body or node, and no value may be a
    Soul's id. Who speaks, who owns, whose turn it is: a typed link (contract T2).
@@ -598,7 +602,7 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
-from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
 keeps the words on the stand. A role with a place has its own distance rule.
 
@@ -855,7 +859,8 @@ and `roll` (millidegrees), `scale`, `tint` (a key of `palette`, `{"<key>": "#rrg
 `role`: the part's role in the model, which a `looks.table` row names as its `part` (below: the kettle's cap is
 `"role": "lid"`, and a row moves the `lid`). `round` beside `shapes` rounds every box's edges; `tags` say what the
 thing is to the gallery (a tag it skips draws nothing, and the gate says so). `content/kinds/kitchen/kettle.json` is a short
-example. One exception (#5766): `faces`, a list
+example. A part's lengths are at most 1 km and its `scale` ten times (10000), else the world refuses a new or changed
+definition `kind.invalid`, naming where the number stands (#10471). One exception (#5766): `faces`, a list
 beside `shapes`, each a flat face that shows one text field as a slide (the first line its title, up to five short lines
 below, a line ending at a line break or a `|`, plain text only, capped on the page): `{"shows": "<text field>", "at": [x, y, z], "width", "height"}` in mm, its
 centre and size, with optional `pitch`/`yaw` (millidegrees), `lit` (it glows while it shows words), `bg`/`ink` while it
@@ -1608,7 +1613,8 @@ for shoots that go one by one), raked sand or soil on `furrow.1` to `furrow.4`; 
 `over_us` makes a part take that long to get there. Part names and look ids use letters, digits and `_ - . : / @`
 only, so Engine v2's encoding accepts them. `looks(input)` in `packages/form-rules/src/looks.ts` is the one plain
 function that turns a table, a state and the time since it changed into each part's placement, in whole numbers; its
-cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks.
+cases are `packages/form-rules/cases/looks/`. Collision shapes never follow looks. How far a row moves or stretches a
+part has no limit in the format: the page draws it, and the page's own grids are cut at the world's extent.
 
 A `sound` row says what is heard (SA-D7). `sound` is one of the page's own synthesised set (`sound-plan.ts`: water, bell, hum,
 chime, kettle and the rest) or `tune`; there are no audio files. `mode` is `loop` (default) or `once`. `reach_mm`, how far it
