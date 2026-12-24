@@ -276,6 +276,8 @@ pub struct Route {
     /// end meanwhile ([`LOST_BY_ENDS`]).
     lost: Micros,
     nearest: Option<(usize, i64)>,
+    /// Whether somebody's head or feet ever counted in this walk.
+    by_ends: bool,
     /// Before this, a walk in the way of a link that found no room to stand looks for none again (#9251).
     look_after: Micros,
     /// Where it last landed from a link.
@@ -344,6 +346,7 @@ impl Route {
             lying: Vec::new(),
             lost: 0,
             nearest: None,
+            by_ends: false,
             look_after: Micros::MIN,
             landed: None,
             crowd: 0,
@@ -1479,6 +1482,17 @@ impl Skill for Route {
         {
             step = surface_step(host, p, step, self.tick, &kept, clearance);
         }
+        // A step the world refuses ends a walk. Not one in which somebody's head or feet counted (#10258), where whoever is
+        // near bent that step: it may be where they sent it that leaves no room. It stands, they count no more, and a way
+        // round has its turn as for any walk that is held.
+        if self.by_ends
+            && step != [0, 0]
+            && (step != want || self.detour.is_some())
+            && host.step_refused(walking(step), self.tick)
+        {
+            self.ends_count_no_more();
+            step = [0, 0];
+        }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
         // Judged over a window of HOLD ticks: a walker that got under a quarter of its free way, while a lower id
@@ -1829,14 +1843,6 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
-        // A step the world refuses ends a walk, but none that somebody's head or feet bent (#10258): from here on they count
-        // no more, and it goes on without them in the next tick.
-        let bent = self.lost < LOST_BY_ENDS
-            && (kept.iter().any(|n| n.end) || self.lying.iter().any(|(_, keeps)| *keeps));
-        if bent && step != [0, 0] && host.step_refused(walking(step), self.tick) {
-            self.ends_count_no_more();
-            step = [0, 0];
-        }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -1905,21 +1911,26 @@ impl Route {
                 kept.push(*n);
             }
         }
+        self.by_ends |= !kept.is_empty();
         if !kept.is_empty() && !self.gains(p, to) {
-            self.lost += self.tick;
-            if self.lost >= LOST_BY_ENDS {
+            if self.lost + self.tick >= LOST_BY_ENDS {
                 self.ends_count_no_more();
                 return Vec::new();
             }
+            self.lost += self.tick;
         }
         kept
     }
 
-    /// From here on it walks as if those who lie had no heads and no feet: nor does it go on round one.
+    /// From here on it walks as if those who lie had no heads and no feet; the way round it is on, one of them it may be, is
+    /// dropped.
     fn ends_count_no_more(&mut self) {
-        self.lost = self.lost.max(LOST_BY_ENDS);
+        if self.lost < LOST_BY_ENDS {
+            self.lost = LOST_BY_ENDS;
+            (self.retry, self.blocked) = (None, 0);
+        }
         if !self.out {
-            (self.detour, self.exit, self.retry, self.blocked) = (None, None, None, 0);
+            (self.detour, self.exit) = (None, None);
         }
     }
 
