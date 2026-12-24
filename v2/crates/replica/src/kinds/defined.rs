@@ -34,7 +34,8 @@
 //!   that does not admit things, or without `fits_mm` ([`slot_places_within`], a new definition only: [`read_new`]);
 //! - `kind.too-many`: over [`SLOT_PLACES_MOST`] places in one slot for things, over [`PLACES_MOST`] in all such slots, or
 //!   over [`SOLIDS_MOST`] rows in `geometry.solids_mm` (a new definition only: [`read_new`]);
-//! - `kind.invalid`, a new definition only ([`read_new`]): a number anywhere in it past [`NUMBER_MOST`];
+//! - `kind.invalid`, a new definition only ([`read_new`]): a number anywhere in it past [`NUMBER_MOST`], or a length,
+//!   a speed or a time past what a world can hold ([`most_of`]);
 //! - `kind.namespace`: `souls:` and `eden:`, and every namespace a boot kind uses, are not the creator's;
 //! - `kind.field-reserved`: a state field numbered like a field the engine keeps on things ([`crate::fields`]: the
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
@@ -601,8 +602,9 @@ pub fn full_name(kind: &str, bytes: &[u8]) -> String {
 }
 
 /// Reads a record as sent (JSON text, any key order), checks it and gives its canonical form (see the module's notes).
-/// `boot` holds the namespaces the world's boot kinds use. Its entry's numbers are within [`NUMBER_MOST`]: one past it, in
-/// a record a world holds from before, is read as that; its bytes and its full name stay as they are.
+/// `boot` holds the namespaces the world's boot kinds use. Its entry's numbers are each within the most of its
+/// kind ([`most_of`]): one past it, in a record a world holds from before, is read as that; its bytes and its full name
+/// stay as they are.
 pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     read_as(sent, boot, false)
 }
@@ -783,9 +785,9 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     let cover = cover_in(&entry, name)?;
     let full = full_name(name, &bytes);
     if new {
-        numbers_within(&entry, "")?;
+        numbers_within(&entry, "", ("", false))?;
     }
-    within_most(&mut entry);
+    within_most(&mut entry, ("", false));
     Ok(Defined {
         full,
         bytes,
@@ -821,8 +823,8 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// A new definition as a creator sends it (an edit's define, a form's make of one): [`read`], then the rules that came
 /// after records were first stored, which only a new definition meets (#7748, [`slot_places_within`]: a thing slot of
 /// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
-/// [`not_too_many`]: no more places and boxes than a kind may have; #10434, [`numbers_within`]: no number past
-/// [`NUMBER_MOST`]). A stored record is read by [`read`] alone, so a
+/// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
+/// [`numbers_within`]: no number past the most of its kind). A stored record is read by [`read`] alone, so a
 /// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read_as(sent, boot, true)?;
@@ -836,34 +838,74 @@ pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why
 /// a page's as well as the world's, holds exactly.
 pub const NUMBER_MOST: i128 = 9_007_199_254_740_991;
 
-/// `kind.invalid` (#10434): every number of a record is within [`NUMBER_MOST`]; one that is not is named by where it
-/// stands (`forms.pour.needs.0.at_least`).
-fn numbers_within(v: &Json, at: &str) -> Result<(), Why> {
+/// The most a length of a record is (#10440), mm, a number named `..._mm`: 100 km, farther than a world reaches across.
+pub const LENGTH_MOST_MM: i128 = 100_000_000;
+/// The most a speed is, mm a second (`..._mm_s`): 100 m/s.
+pub const SPEED_MOST_MM_S: i128 = 100_000;
+/// The most a time is, µs (`us`, `..._us`): a year. A point in time (`set_us`, `from_us`, `to_us`) isn't one.
+pub const TIME_MOST_US: i128 = 365 * DAY_S * 1_000_000;
+/// The most a step of an act waits (`us` in a step), and what a record says in ms or s (`..._ms`, `lasts_s`, `for_s`): a
+/// day.
+const DAY_S: i128 = 24 * 60 * 60;
+
+/// The most a number of a record is, either way from 0, and what it is, by the name it stands under (`key`; in a step of
+/// an act, `step`): its unit is in its name (#10440).
+pub fn most_of(key: &str, step: bool) -> (i128, &'static str) {
+    match key {
+        "set_us" | "from_us" | "to_us" => (NUMBER_MOST, "a whole number"),
+        "us" if step => (DAY_S * 1_000_000, "a wait of a day at most"),
+        "lasts_s" | "for_s" => (DAY_S, "a time of a day at most"),
+        k if k.ends_with("_mm_s") => (SPEED_MOST_MM_S, "a speed of 100 m/s at most"),
+        k if k.ends_with("_mm") => (LENGTH_MOST_MM, "a length of 100 km at most"),
+        k if k == "us" || k.ends_with("_us") => (TIME_MOST_US, "a time of a year at most"),
+        k if k.ends_with("_ms") => (DAY_S * 1_000, "a time of a day at most"),
+        _ => (NUMBER_MOST, "a whole number"),
+    }
+}
+
+/// `kind.invalid` (#10434, #10440): every number of a record is within the most of its kind ([`most_of`]); one that is
+/// not is named by where it stands (`forms.pour.needs.0.at_least`). `key` is the name it, or the list it is in, stands
+/// under.
+fn numbers_within(v: &Json, at: &str, (key, step): (&str, bool)) -> Result<(), Why> {
     let under = |k: &str| match at {
         "" => k.to_owned(),
         _ => format!("{at}.{k}"),
     };
     match v {
-        Json::Int(n) if !(-NUMBER_MOST..=NUMBER_MOST).contains(n) => invalid(format!(
-            "{at}: {n} is not a whole number from -{NUMBER_MOST} to {NUMBER_MOST}"
-        )),
+        Json::Int(n) => {
+            let (most, what) = most_of(key, step);
+            if (-most..=most).contains(n) {
+                return Ok(());
+            }
+            invalid(format!("{at}: {n} is not {what}, from -{most} to {most}"))
+        }
         Json::Arr(a) => {
             for (i, v) in a.iter().enumerate() {
-                numbers_within(v, &under(&i.to_string()))?;
+                numbers_within(v, &under(&i.to_string()), (key, step))?;
             }
             Ok(())
         }
-        Json::Obj(o) => o.iter().try_for_each(|(k, v)| numbers_within(v, &under(k))),
+        Json::Obj(o) => {
+            let step = v.get("step").is_some();
+            o.iter()
+                .try_for_each(|(k, v)| numbers_within(v, &under(k), (k, step)))
+        }
         _ => Ok(()),
     }
 }
 
-/// Each number of a record past [`NUMBER_MOST`] as that ([`read`]).
-fn within_most(v: &mut Json) {
+/// Each number of a record past the most of its kind ([`most_of`]) as that ([`read`]).
+fn within_most(v: &mut Json, (key, step): (&str, bool)) {
+    let steps = v.get("step").is_some();
     match v {
-        Json::Int(n) => *n = (*n).clamp(-NUMBER_MOST, NUMBER_MOST),
-        Json::Arr(a) => a.iter_mut().for_each(within_most),
-        Json::Obj(o) => o.iter_mut().for_each(|(_, v)| within_most(v)),
+        Json::Int(n) => {
+            let (most, _) = most_of(key, step);
+            *n = (*n).clamp(-most, most);
+        }
+        Json::Arr(a) => a.iter_mut().for_each(|v| within_most(v, (key, step))),
+        Json::Obj(o) => o
+            .iter_mut()
+            .for_each(|(k, v)| within_most(v, (k.as_str(), steps))),
         _ => {}
     }
 }
@@ -2244,6 +2286,49 @@ mod tests {
                 }
                 assert_eq!(v, &Json::Int(read_to), "{at}");
             }
+        }
+    }
+
+    /// #10440: a length, a speed, a wait and a time each have a most of their own; one past it is refused by where it
+    /// stands and what it is, and in a record from before read as the most. A point in time is none of them.
+    #[test]
+    fn a_new_definitions_lengths_speeds_and_times_have_a_most() {
+        let sent = |roles: &str, us: i128, after: i128| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "forms": {{"pour": {{"who": "anyone", "starts": "act", "steps": [{{"step": "wait", "us": {us}}}], "effects": [{{"change": "timer", "form": "pour", "after_us": {after}, "event": "poured"}}]}}}}, "links": {{"guest": {{"n": 1, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}, "within_mm": {roles}}}}}}}"#
+            )
+        };
+        let mm = |n: i128| n.to_string();
+        let day = DAY_S * 1_000_000;
+        let full = sent(&mm(LENGTH_MOST_MM), day, TIME_MOST_US);
+        assert!(read_new(full.as_bytes(), &|_| false).is_ok());
+        for (bad, at, what) in [
+            (
+                sent(&mm(LENGTH_MOST_MM + 1), 1, 1),
+                "links.guest.within_mm: 100000001 ",
+                "a length of 100 km",
+            ),
+            (
+                sent("1", day + 1, 1),
+                "forms.pour.steps.0.us: 86400000001 ",
+                "a wait of a day",
+            ),
+            (
+                sent("1", 1, TIME_MOST_US + 1),
+                "forms.pour.effects.0.after_us: 31536000000001 ",
+                "a time of a year",
+            ),
+        ] {
+            let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.starts_with(at) && detail.contains(what), "{detail}");
+            let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+            assert_ne!(old.entry.to_json().into_bytes(), old.bytes, "at the most");
+            assert!(numbers_within(&old.entry, "", ("", false)).is_ok());
+        }
+        assert_eq!(most_of("speed_mm_s", false).0, SPEED_MOST_MM_S);
+        for at in ["set_us", "from_us", "to_us"] {
+            assert_eq!(most_of(at, false).0, NUMBER_MOST, "{at} is a point in time");
         }
     }
 
