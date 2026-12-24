@@ -1,0 +1,125 @@
+name: trial-n23-round-2
+on:
+  push:
+    branches: [trial/n23-round-2]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BASE: 6e37ff0e4a5baaa3b8fa34d668eb03b7f7c2022f
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 40 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          cargo test --locked -p skills 2>&1 | grep -v 'Compiling\| ok$\|^$' | tail -60; k=${PIPESTATUS[0]}
+          cargo test --locked -p sim --test walk_host --test walk --test crossers -- --nocapture 2>&1 | grep -v 'Compiling\|^$' | tail -160; s=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --test acts -- --nocapture 9252 i10258 round_a_holder blocked_by_whom 2>&1 | grep -v 'Compiling\|^$\|SWEEP' | tail -260; w=${PIPESTATUS[0]}
+          cargo clippy --locked -p skills -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          echo "ARM: the walk as #10258's branch has it"
+          git checkout -q "$BASE" -- crates/skills/src/route.rs
+          cargo test --locked -p worldd --test acts -- --nocapture 9252 round_a_holder 2>&1 | grep -v 'Compiling\|^$' | tail -120
+          echo "EXITS fmt=$f skills=$k sim=$s worldd=$w clippy=$c"
+          test "$f$k$s$w$c" = 00000
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 40 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: The same walks with and without the way round a body at rest
+        working-directory: v2
+        run: |
+          set +e
+          L=crates/worldd/tests/acts/lying_room.rs; R=crates/skills/src/route.rs
+          for a in 20 50; do test "$(grep -cF "walk(Counts::Middle, $a)," $L)" = 1 || exit 1; sed -i "s/walk(Counts::Middle, $a),/first.clone(),/" $L; done
+          build() {
+            touch $R; cargo test --locked -p worldd --test acts --no-run > $RUNNER_TEMP/err-$1 2>&1; b=$?
+            x=$(sed -n 's/.*Executable.*(\(.*\)).*/\1/p' $RUNNER_TEMP/err-$1 | tail -1); case "$x" in /*) ;; *) x="$PWD/$x";; esac
+            test $b = 0 -a -f "$x" || { echo "EXITS build-$1=$b"; tail -40 $RUNNER_TEMP/err-$1; exit 1; }
+            cp "$x" $RUNNER_TEMP/bin-$1; echo "BUILT $1 $(sha256sum $RUNNER_TEMP/bin-$1 | cut -c1-12) $(date -u +%T)"; }
+          cp $R $RUNNER_TEMP/route-mine.rs; build mine
+          test "$(grep -cF 'self.rounded.clear();' $R)" = 1 || exit 1
+          sed -i '/self\.rounded\.clear();/d' $R; build noclear
+          git show "$BASE:v2/$R" > $R; build base
+          cd crates/worldd; export RUNNER_TEMP
+          for a in mine base noclear; do
+            for k in bend niche camp two straight one does; do echo "$a $k 900"; done | xargs -P 4 -L 1 bash -c 'LYING_CASES=1060 LYING_KIND=$1 timeout $2 $RUNNER_TEMP/bin-$0 i10258_heads_and_feet_lose --nocapture --test-threads=1 2>&1 | grep "SWEEP\|^#10258\|panicked\|result:" > $RUNNER_TEMP/out-$0-$1; true'
+            echo "SWEPT $a $(date -u +%T)"; grep -h '^#10258\|result:' $RUNNER_TEMP/out-$a-*
+          done
+          python3 - "$RUNNER_TEMP" <<'P'
+          import re,sys,collections,os
+          T=sys.argv[1]; W=r'\((?:Ok\((\d+)\)|Err\("(.*?)"\)), (\d+), (\d+)\)'
+          def read(a,k):
+              out={}
+              p=f"{T}/out-{a}-{k}"
+              if not os.path.exists(p): return out
+              for l in open(p):
+                  i=l.find("SWEEP")
+                  if i<0: continue
+                  h=l[i:].split()[:4]; w=[(int(m[0]) if m[0] else None,m[1],int(m[2]),int(m[3])) for m in re.findall(W,l[i:])]
+                  if len(w)==4: out[int(h[2]),h[3]]=w
+              return out
+          kinds="one two camp does straight niche bend".split()
+          def okf(key): 
+              lim=60 if key[1]=="Order" else 300
+              return lambda x: x[0] is not None and x[2]<=lim
+          for a in ("base","mine","noclear"):
+              for k in kinds:
+                  got=read(a,k); c=collections.Counter(); bad=[]
+                  for key,w in got.items():
+                      ok=okf(key); c["walks"]+=1
+                      c["lost_middle"]+=not ok(w[0]); c["lost_now"]+=not ok(w[3])
+                      if ok(w[0]):
+                          c["first_ok"]+=1; c["LOST_now"]+=not ok(w[3]); c["over2_now"]+=ok(w[3]) and w[3][0]-w[0][0]>2000
+                          if not ok(w[3]): bad.append((key,w[0],w[3]))
+                  print("SUM",a,k,dict(c)); print("LOST",a,k,bad[:12])
+          for a,b in (("base","mine"),("noclear","mine")):
+              for k in kinds:
+                  A,B=read(a,k),read(b,k)
+                  for i,n in ((0,"middle"),(3,"now")):
+                      c=collections.Counter(); d=[]; worse=[]; won=[]
+                      for key in A.keys()&B.keys():
+                          ok=okf(key); x,y=A[key][i],B[key][i]
+                          c["both"]+=1; c["same"]+=x==y
+                          if ok(x) and not ok(y): c["lost"]+=1; worse.append((key,x,y))
+                          elif ok(y) and not ok(x): c["won"]+=1; won.append((key,x,y))
+                          elif ok(x) and ok(y) and x!=y:
+                              d.append(y[0]-x[0]); c["over2_longer"]+=y[0]-x[0]>2000; c["over2_shorter"]+=x[0]-y[0]>2000
+                              if y[0]-x[0]>2000: worse.append((key,x,y))
+                      d.sort()
+                      print("PAIR",b,"against",a,k,n,dict(c),"differ",len(d),"mean",sum(d)//max(1,len(d)),"least",d[0] if d else None,"most",d[-1] if d else None)
+                      print("WORSE",b,"against",a,k,n,worse[:14]); print("WON",b,"against",a,k,n,won[:6])
+          P
