@@ -4838,7 +4838,10 @@ mod station_tests {
             assert!(short_of_its_place(Some((id(3), why)), id(3)), "{why}");
             assert!(!short_of_its_place(Some((id(2), why)), id(3)), "{why}");
         }
-        assert!(!short_of_its_place(Some((id(3), sim::orders::REPLACED)), id(3)));
+        assert!(!short_of_its_place(
+            Some((id(3), sim::orders::REPLACED)),
+            id(3)
+        ));
         assert!(!short_of_its_place(None, id(3)));
     }
 
