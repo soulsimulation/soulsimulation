@@ -95,7 +95,7 @@ const BEFORE_START_SAYS: &str = "the world has started again since: undo and red
 
 /// What a refused undo says to do. Never to change something first and to ask again: that change is the creator's newest
 /// edit then, so the next undo takes it back, and the one after is refused as before.
-pub const BY_HAND: &str = "bring it back by hand at another place";
+pub const BY_HAND: &str = "change by hand what should be otherwise";
 
 /// The named events of an undo's and a redo's effects (#5006 row 14).
 pub const EV_UNDONE: &str = "souls:undone";
@@ -1404,7 +1404,7 @@ impl History {
             op: None,
             name: "undo.conflict",
             detail: format!(
-                "it can't go back as it was: {} ({}); next: {BY_HAND}",
+                "it can't go back as it was: {} ({}); next: ask again; if it is refused as before, {BY_HAND}",
                 r.detail, r.name
             ),
         })?;
