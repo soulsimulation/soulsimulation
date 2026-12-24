@@ -30,7 +30,7 @@ const HELD: [i64; 2] = [28_000, -18_000];
 const HOLDS: [i64; 2] = [21_000, -18_900];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
-const CARPET: [i64; 2] = [20_000, -20_000];
+const CARPET: [i64; 2] = [20_000, -8_000];
 const MAT: [i64; 2] = [19_200, -42_000];
 /// Where the mat lies beside the bicycle as it stands, along it: nearer than half the length of whoever lies there.
 const NEAR: [i64; 2] = [START[0] + 1_000, START[1]];
@@ -799,7 +799,7 @@ fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
     goes(&y, &mut cal, [MAT[0] + 2_000, MAT[1]]);
     let got = cal.act("eden:sleep", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "asleep on the mat: {got:?}");
-    goes(&y, &mut bea, [CARPET[0] + 4_000, CARPET[1]]);
+    goes(&y, &mut bea, [CARPET[0] + 3_000, CARPET[1]]);
     rides(&y, &mut ada);
     bea.send("eden:lie_down", carpet, BTreeMap::new());
     let lies = [1, 2].map(|k| body_of(&y.w, y.w.souls[k]));
