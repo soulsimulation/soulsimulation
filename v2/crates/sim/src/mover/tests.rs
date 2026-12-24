@@ -70,7 +70,7 @@ fn the_nearest_point_from_the_cells_about_is_the_nearest_of_all() {
         pieces.push(piece(&[a, [a[0] + e[0], a[1] + e[1]], far], 0));
     }
     let mut surface = surface(pieces);
-    let (mut held, mut near, mut far, mut kept, mut none) = (0, 0, 0, 0, 0);
+    let (mut held, mut near, mut far, mut kept, mut none, mut within) = (0, 0, 0, 0, 0, 0);
     for case in 0..6_000 {
         if case == 3_000 {
             // Eight squares cut again, each as two pieces, the last with a part missing.
@@ -130,11 +130,28 @@ fn the_nearest_point_from_the_cells_about_is_the_nearest_of_all() {
             assert_eq!(surface.nearest_where(at, &|_| false), None);
             none += 1;
         }
+        // A caller that takes nothing farther than `most` gets what it got when the search went on past it.
+        let most = [0, 300_000, 3_000_000, 20_000_000][case / 4 % 4];
+        let takes = |p: Vec3| {
+            let [x, z] = [p.x - at.x, p.z - at.z].map(|v| i128::from(v).pow(2));
+            x + z <= i128::from(most).pow(2)
+        };
+        let whole = exits::nearest(surface.pieces(), at).filter(|(_, p)| takes(*p));
+        let found = surface.nearest_within(at, most, &|_| true);
+        let found = found.filter(|(_, p)| takes(*p));
+        assert_eq!(found, whole, "case {case}, {at:?}, {most}");
+        if case % 8 == 3 {
+            let ok = |p: Vec3| takes(p) && p.x.div_euclid(700_000) % 2 != 0;
+            let whole = exits::nearest_where(surface.pieces(), at, &ok);
+            let found = surface.nearest_within(at, most, &ok);
+            assert_eq!(found, whole, "case {case}, {at:?}, {most}");
+            within += usize::from(whole.is_some());
+        }
     }
     println!(
-        "{held} held, {near} within 0.3 m, {far} farther; {kept} moved on by the rule; {none} with none"
+        "{held} held, {near} within 0.3 m, {far} farther; {kept} moved on by the rule; {none} with none; {within} within a bound"
     );
-    assert!(held > 1_000 && near > 100 && far > 1_000 && kept > 100);
+    assert!(held > 1_000 && near > 100 && far > 1_000 && kept > 100 && within > 100);
     assert_eq!(self::surface(Vec::new()).nearest(Vec3::ZERO), None);
 }
 
@@ -157,4 +174,23 @@ fn the_nearest_point_reads_the_pieces_about_it_however_large_the_ground_is() {
     assert_eq!(small, large);
     // The nine cells about it, and the squares that touch them.
     assert!(small.iter().all(|&n| n <= 16), "{small:?}");
+}
+
+/// A search that a rule sends on and on ends at the distance its caller can use, on a ground of any size: with none of
+/// the points near it kept, it reads the pieces about it once for each of them and no more.
+#[test]
+fn a_bounded_search_reads_the_pieces_within_its_bound_alone() {
+    let [small, large] = [40, 250].map(|n| {
+        let ground = surface(ground(n, |_, _| false));
+        // In the middle of a piece, and 2 m from its edge: that piece, and the one past the edge.
+        [8_000_000, 2_000_000].map(|x| {
+            PIECES_READ.set(0);
+            let at = Vec3::new(x, 0, 8_000_000);
+            assert_eq!(ground.nearest_within(at, 3_000_000, &|_| false), None);
+            PIECES_READ.get()
+        })
+    });
+    println!("pieces read: {small:?} of 1,600, {large:?} of 62,500");
+    assert_eq!(small, large);
+    assert!(large[0] <= 16 && large[1] <= 32, "{large:?}");
 }
