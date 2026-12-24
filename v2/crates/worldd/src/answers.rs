@@ -12287,6 +12287,10 @@ impl Clock {
             && self.engine.as_ref().is_none_or(|e| !e.withdrawing())
             // #4932: nor while anything is driven: it looks where it goes at every tick.
             && self.engine.as_ref().is_none_or(|e| !e.driving())
+            // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
+            && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
+                !e.lines_awake(&b.runner.controller, b.town.ground)
+            })
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())

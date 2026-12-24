@@ -143,6 +143,7 @@ use replica::effects::{Body, Change, Part, Refusal, TransferRec};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Quat, Vec3};
+use replica::schedule::calls::{F_CALLS, on_its_way};
 use replica::tree::Tree;
 use replica::world_model::plain;
 pub use scene::{Doorway, Scene, Solid, Surface, Terrain, Water};
@@ -1541,6 +1542,16 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                     let was = before.handle(*node).and_then(|h| before.node(h));
                     let was = was.is_some_and(|n| scene::under_way(n.fields()));
                     if was != scene::goes_somewhere(to) {
+                        ids.push(*node);
+                    }
+                }
+                // #10182: nor is one that has left its stop, or was put down between two.
+                Change::Set {
+                    node, field, to, ..
+                } if *field == F_CALLS => {
+                    let was = before.handle(*node).and_then(|h| before.node(h));
+                    let was = was.is_some_and(|n| n.fields().get(&F_CALLS).is_some_and(on_its_way));
+                    if was != on_its_way(to) {
                         ids.push(*node);
                     }
                 }

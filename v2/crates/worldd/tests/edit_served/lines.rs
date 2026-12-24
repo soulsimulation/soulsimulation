@@ -2,13 +2,16 @@
 //! entries of a bus and of a stop, a way drawn round open ground and four stops beside it, two Souls who do not know each
 //! other get on at different stops and get off at different ones; it waits for the one who is getting on; the world is
 //! stopped and served again twice while it is between two stops, from its log and from a checkpoint, and both ride on;
-//! a creator takes the stop away it goes to, and moves the way from under it, with a rider in it.
+//! a creator takes the stop away it goes to, and moves the way from under it, with a rider in it. And a Soul stands on
+//! the way, and something is put down on it: it comes to stand before them, says for whom, and touches nobody.
 
 use super::*;
 use replica::effects::{Body, Change};
 use replica::schedule::F_COURSE;
 use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, Table};
+use sim::courses::driven::{Make, Swept, pose_of};
+use sim::ground::scene::Solid;
 
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
@@ -24,6 +27,11 @@ const STOPS: [(&str, [i64; 2], i64); 4] = [
     ("stop_4", [0, EDGES[3] + ASIDE], -90_000),
 ];
 const ALL: [&str; 4] = ["stop_1", "stop_2", "stop_3", "stop_4"];
+
+/// Half the thing's width and half its length, µm; and something that lies in the middle of its round until a creator puts
+/// it on its way.
+const HALF: [i64; 2] = [1_280_000, 5_065_000];
+const BOX: [i64; 2] = [0, -100_000];
 
 /// The way's points, once round from before the first stop, with every stop on the side its riders step off to.
 fn way() -> String {
@@ -84,12 +92,21 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
             EDGES[1]
         ),
     ];
+    things.push(format!(
+        r#"{{"id":"box","def":"core-plinth@1","ref":"core-plinth@1","parent":null,"pose":[{},0,{},0],"scale_ppm":1000000,"name":"box","solids":[[0,0,600,600,0,0,1000,0,0]]}}"#,
+        BOX[0], BOX[1]
+    ));
     for (id, [x, z], yaw) in STOPS.iter().filter(|s| stops.contains(&s.0)) {
         things.push(format!(
             r#"{{"id":"{id}","def":"core-tram-stop@1","ref":"core-tram-stop@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[[880,0,20,1400,0,0,2500,0,0]]}}"#
         ));
     }
-    let kinds = [("road", "path"), ("bus", "point"), ("tram-stop", "point")];
+    let kinds = [
+        ("road", "path"),
+        ("bus", "point"),
+        ("tram-stop", "point"),
+        ("plinth", "point"),
+    ];
     let kinds = kinds.iter().zip(0x1018_2000_u64..).map(|((k, form), n)| {
         let row = format!(
             r#"{{"ref":"core-{k}@1","hash":"{n:064x}","name":"core:{k}","form":"{form}"}}"#
@@ -110,7 +127,7 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
     }
     let text = f.to_json();
     let nodes = import_eden::load(&text).expect("the facts load").nodes;
-    let ids: BTreeMap<String, Id> = (stops.iter().copied().chain(["way", "bus"]))
+    let ids: BTreeMap<String, Id> = (stops.iter().copied().chain(["way", "bus", "box"]))
         .map(|k| (k.to_owned(), nodes[k]))
         .collect();
     let w = seed_entries(&d, &text, 2, (56, -96), Some(&entries));
@@ -266,6 +283,62 @@ impl Line {
                 _ => None,
             })
             .collect()
+    }
+
+    /// How near the thing came to `body` while that was on the ground, µm, at every tick the log has of the two.
+    fn nearest(&self, body: Id) -> i64 {
+        let [x, z] = HALF;
+        let size = Solid {
+            ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
+            y0: 0,
+            y1: 0,
+            loose: false,
+            lying: false,
+        };
+        let make = Make::new(&[size], Vec::new(), None, 8 * M).expect("its size");
+        let (mut table, mut on, mut last) = (None::<Table>, None::<[i64; 2]>, 0);
+        let mut near = i64::MAX;
+        for p in logged_all(&self.w) {
+            let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
+                continue;
+            };
+            let t = *tick as i64 * TICK_US;
+            // As both were until this tick, and as they are at it.
+            let mut look = |table: &Option<Table>, on: Option<[i64; 2]>, times: std::ops::RangeInclusive<i64>| {
+                let (Some(table), Some(q)) = (table, on) else {
+                    return;
+                };
+                for t in times.step_by(TICK_US as usize) {
+                    let Ok((phase, _)) = table.phase(t) else { continue };
+                    let here = Swept::standing(&make, pose_of(table, 0, phase));
+                    near = near.min(here.nearer(q, near).unwrap_or(near));
+                }
+            };
+            look(&table, on, last..=t - TICK_US);
+            for e in &p.effects {
+                let Body::Changes(cs) = &e.body else { continue };
+                for c in cs {
+                    if let Change::Set {
+                        node, field, to, ..
+                    } = &c.change
+                        && (*node, *field) == (self.bus, F_COURSE)
+                    {
+                        table = Course::read(to).map(|c| c.load().expect("it loads"));
+                    }
+                }
+            }
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if b == body {
+                        let ground = pose.frame.node == self.w.ground && pose.frame.slot.is_none();
+                        on = ground.then_some([pose.position.x, pose.position.z]);
+                    }
+                }
+            }
+            look(&table, on, t..=t);
+            last = t;
+        }
+        near
     }
 
     /// The creator's edit `op`, its first number `seq`.
@@ -502,4 +575,87 @@ fn i10182_a_way_moved_from_under_a_line_moves_no_rider() {
     stands("line-no-way");
     moved(60, -M);
     l.until("it goes again", |c| c.next.is_some());
+}
+
+/// A Soul stands on the way with somebody in the thing that comes: it brakes, stands before her, says for whom and until
+/// when, is put down there so its rider gets off, and is served again so; when she has gone it goes on, later by what it
+/// waited. The same for something a creator puts on the way. Nobody is touched or moved.
+#[test]
+fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
+    let l = seeded("line-held", &ALL);
+    let (server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    // Across the way the line goes, and onto its middle between the first stop and the second.
+    let b = goes(&l, &mut bea, [20_000, EDGES[2]]);
+    let stood = l.seat(b);
+    let holds = |who: Id, down: bool| {
+        move |c: &Calls| c.waits.is_some_and(|(w, until)| w == who && c.at.is_none() && until.is_none() == down)
+    };
+    l.until("it waits for her", holds(b, false));
+    let clock = l.course().and_then(|c| c.going.clock).expect("it brakes");
+    assert_eq!(clock.to, 0);
+    let stands = clock.since + clock.over;
+    println!("#10182 it brakes for {} ms", clock.over / 1_000);
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.reason, "boarding-frame-away", "not before it is put down: {rose:?}");
+    let said = l.until("it is put down there", holds(b, true));
+    println!("#10182 put down {} ms after it stood", (l.now() - stands) / 1_000);
+    assert!(l.now() - stands < 22 * M, "as long as a stop lasts");
+    // Nobody gets on there, and somebody gets off; after a restart too.
+    let got = bea.act("eden:board", l.bus, BTreeMap::new());
+    assert_eq!(got.reason, "boarding-frame-away", "nobody gets on there: {got:?}");
+    println!("#10182 {}", got.detail);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    assert_eq!(l.says(), said, "it goes on as it was");
+    let [mut ada, mut bea] = [&ada, &bea].map(|s| {
+        let mut again = Hand::new(&l.socket, &l.w, s.soul);
+        again.sequence = s.sequence;
+        again
+    });
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off there: {rose:?}");
+    assert_eq!(l.seat(a).0, l.w.ground);
+    assert_eq!(l.seat(b), stood, "nobody moved her");
+    let near = l.nearest(b);
+    println!("#10182 it stands {near} um from her");
+    assert!(near >= 280_000 && near < 3 * M, "before her, not against her");
+
+    // She goes; it goes on.
+    goes(&l, &mut bea, [20_000, EDGES[2] - 8_000]);
+    l.until("it goes on", |c| c.waits.is_none());
+    l.at("stop_2");
+    // Something is put down between the second stop and the third.
+    let put = |seq: u64, [x, z]: [i64; 2]| {
+        let at = Spot {
+            slot: None,
+            position: v3(x * 1_000, 0, z * 1_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: l.w.ground,
+                height: 0,
+            },
+        };
+        let node = Ref::Node(l.ids["box"]);
+        l.edit(seq, Op::Move { node, at });
+    };
+    put(1, [-30_000, EDGES[2]]);
+    let what = l.ids["box"];
+    l.until("it waits for that", holds(what, false));
+    l.until("it is put down there", holds(what, true));
+    let (at, _) = l.table().at(l.now()).expect("where it stands");
+    let gap = (at.x + 30 * M).abs() - HALF[1] - 600_000;
+    println!("#10182 it stands {gap} um from what was put down");
+    assert!(gap >= 0 && gap < 3 * M, "before it, not in it");
+    put(30, BOX);
+    l.until("it goes on", |c| c.waits.is_none());
+    l.at("stop_3");
+    for (who, body) in [("Ada", a), ("Bea", b)] {
+        let near = l.nearest(body);
+        println!("#10182 nearest to {who}: {near} um");
+    }
+    assert!(l.nearest(b) >= 280_000, "it touched her");
 }
