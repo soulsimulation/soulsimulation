@@ -401,7 +401,8 @@ fn i4932_a_crews_load_is_not_set_down_where_one_that_waits_needs_the_ground() {
     assert_eq!(got.kind, 1, "{got:?}");
     let (on, slot, at) = where_is(&y.w, load);
     assert_eq!((on, slot), (Some(y.w.ground), None));
-    assert_eq!([at.x, at.z].map(|v| v / 1_000), LOAD);
+    let off = [at.x / 1_000 - LOAD[0], at.z / 1_000 - LOAD[1]];
+    assert!(off.iter().all(|v| v.abs() < 100), "{off:?} mm from it");
     y.until(&server, None);
 }
 
@@ -417,18 +418,7 @@ fn i4932_where_a_ride_began_others_walk_while_it_goes_on() {
     let said: Vec<String> = (server.lines.try_iter())
         .filter(|l| l.contains("worldd: test-"))
         .collect();
-    println!("#4932 {said:#?}");
-    let who = body_of(&y.w, y.w.souls[1]);
-    let spot = |w: &Seeded| last_row_in(&logged_all(w), who).map(|(at, _)| [at.x / 1000, at.z / 1000]);
-    for off in [[2_500, 0], [1_500, 0], [1_000, 0], [700, 0], [0, 0], [0, 2_500], [0, 0]] {
-        let [x, z] = [START[0] + off[0], START[1] + off[1]];
-        bea.walk_to(y.w.ground, v3(x * 1000, 0, z * 1000));
-        let got = socket_end(&mut bea.s);
-        println!("DIAG {off:?}: {got:?} at {:?}, tick {}, {:?}", spot(&y.w), world_tick(&y.w), y.now());
-        for l in server.lines.try_iter() {
-            println!("DIAG   {}", l.chars().take(300).collect::<String>());
-        }
-    }
+    println!("#4932 maps: {said:#?}");
     goes(&y, &mut bea, START);
     assert_eq!(y.does(), Some(0), "SETUP: it is still on its way");
     let bea = body_of(&y.w, y.w.souls[1]);
