@@ -39,6 +39,10 @@ jobs:
           cargo clippy --keep-going --workspace --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -400
           if [ $c != 0 ]; then echo "EXITS kinds=$k arch=$h clippy=$c, nothing else was run"; exit 1; fi
-          cargo test -p worldd --test edit_served --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; e=${PIPESTATUS[0]}
-          echo "EXITS kinds=$k arch=$h clippy=$c edits=$e"
-          [ $k$h$c$e = 0000 ]
+          cargo test -p worldd --test acts --locked --no-fail-fast -- --nocapture --test-threads 1 i3915 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; m=${PIPESTATUS[0]}
+          cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; t=${PIPESTATUS[0]}
+          cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; w=${PIPESTATUS[0]}
+          cargo test -p sim --lib --locked --no-fail-fast -- forms 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; s=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served --locked --no-fail-fast -- member_ closed_ tied_ 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; e=${PIPESTATUS[0]}
+          echo "EXITS kinds=$k arch=$h clippy=$c mine=$m acts=$t worldd=$w sim=$s edits=$e"
+          [ $k$h$c$m$t$w$s$e = 00000000 ]

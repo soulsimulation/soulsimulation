@@ -393,6 +393,7 @@ impl Acts {
         let words = |w: &str| Err((w.to_owned(), None));
         let (body_at, node_at) = self.stand(on, act);
         let mut all = act.args.clone();
+        skills::form_runner::fill_stated(act.entry, act.form, &mut all);
         let f = form_of(act.entry, act.form).unwrap_or(&Json::Null);
         let slots = act.entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
         for (key, take) in f.get("takes").and_then(Json::obj).unwrap_or(&[]) {
@@ -564,9 +565,9 @@ impl Acts {
         let takes = f.and_then(|f| f.get("takes")).and_then(Json::obj);
         let of = |(k, t): &(String, Json)| {
             let out = !act.args.contains_key(k);
-            // One the world chooses itself is asked for only when the refusal names it.
+            // One the world chooses itself, or that states its value, is asked for only when the refusal names it.
             let asked = named == Some(k.as_str())
-                || (t.get("select").is_none() && f.is_some_and(|f| reads(f, k)));
+                || (replica::rules::must_be_given(Some(t)) && f.is_some_and(|f| reads(f, k)));
             (out && asked).then(|| (k.clone(), self.takes(on, act, k, t)))
         };
         let mut missing: Vec<_> = takes.unwrap_or(&[]).iter().filter_map(of).collect();

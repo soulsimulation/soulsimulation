@@ -50,6 +50,7 @@ fn entry_of(kind: &str) -> Json {
         }
         "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
         "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        "eden:hand_spindle" => include_str!("../../../../../content/kinds/fibre/hand_spindle.json"),
         ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
             include_str!("../../../../../content/kinds/calendar/notice_board.json")
@@ -433,6 +434,32 @@ fn a_full_ash_bucket_is_taken_off_the_hearth_emptied_and_set_back() {
         ]
     );
     assert_eq!(r.field(bucket, 28), Some(Value::Uint(4)), "full again");
+    r.world.stop();
+}
+
+/// #10154: the spindle's `amount` states that it is 1 when the act leaves it out. One said is as it is said.
+#[test]
+fn i10154_a_portion_is_spun_with_no_amount_said() {
+    println!("a hand spindle with three portions of fibre");
+    let mut r = Round::new(vec![(
+        it(),
+        "eden:hand_spindle",
+        it_at(),
+        count(28, 3),
+        None,
+    )]);
+    r.act(it(), "spin_soft", &[], 20);
+    assert_eq!(r.ends(), ["spin_soft: yes"]);
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(2)), "one portion less");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(1)), "one more spun");
+    r.act(it(), "spin_soft", &[("amount", Value::Uint(2))], 20)
+        .act(it(), "spin_soft", &[], 20);
+    assert_eq!(
+        r.ends(),
+        ["spin_soft: yes", "spin_soft: yes", "spin_soft: not_enough"]
+    );
+    assert_eq!(r.field(it(), 28), Some(Value::Uint(0)), "two as said");
+    assert_eq!(r.field(it(), 29), Some(Value::Uint(3)));
     r.world.stop();
 }
 

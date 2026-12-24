@@ -1482,7 +1482,7 @@ impl Asked<'_> {
         let ready = f.get("starts").and_then(Value::str) == Some("act")
             && takes
                 .iter()
-                .all(|(k, t)| given(k) || t.get("select").is_some());
+                .all(|(k, t)| given(k) || !replica::rules::must_be_given(Some(t)));
         // A count over this thing's siblings (`most_per`) is a yes when the input states none, which only a refused act
         // with such a need has it state.
         let counts = f.get("needs").and_then(Value::arr).is_some_and(|ns| {

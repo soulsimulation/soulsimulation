@@ -85,7 +85,7 @@ export type Need = {
   by?: string;
 };
 /** An argument's type. A `field` or `value` argument is a choice from the form's own closed list, `of`. */
-export type Takes = Record<string, { type: string; of?: string[]; select?: Select }>;
+export type Takes = Record<string, { type: string; of?: string[]; select?: Select; default?: unknown }>;
 /** A selector (E2's closed list): the candidate set, an anchor, an order and a rank; `has` keeps only things with that field (#8585). */
 export type Select = { of?: string; kind?: string | string[]; has?: string; in?: string; anchor?: string; order?: string; rank?: number | string };
 export type Form = {
@@ -592,7 +592,7 @@ export function decide(input: Input): Verdict {
       if (via === null) continue;
       const g = entry.forms![via];
       const takes = g.takes && typeof g.takes === 'object' && !Array.isArray(g.takes) ? g.takes : {};
-      const needed = sorted(takes).filter((k) => !has(takes[k], 'select'));
+      const needed = sorted(takes).filter((k) => !has(takes[k], 'select') && statedValue(takes[k]) === undefined);
       const fix: Fix = needed.length ? { form: via, takes: needed } : { form: via };
       if (stands === 'last') instead ??= fix;
       else if (!needed.length) return fix;
@@ -831,7 +831,7 @@ export function decide(input: Input): Verdict {
             const via = startBy(name, f);
             if (via !== name) continue;
             const takes = f.takes && typeof f.takes === 'object' && !Array.isArray(f.takes) ? f.takes : {};
-            const needed = sorted(takes).filter((x) => !has(takes[x], 'select'));
+            const needed = sorted(takes).filter((x) => !has(takes[x], 'select') && statedValue(takes[x]) === undefined);
             const fix: Fix = needed.length ? { form: name, takes: needed } : { form: name };
             if (!needed.length) { instead = fix; break; }
             instead ??= fix;
@@ -1342,6 +1342,17 @@ function selectsBodySlot(form: Form, key: string): boolean {
 }
 
 /**
+ * #10154: the value an argument states for an act that leaves it out (`default`): a whole number for a `count` or a
+ * `duration`, one of its choices for a `value` or a `field`. Undefined when it states none that it could be given.
+ */
+export function statedValue(take: unknown): number | string | undefined {
+  if (!take || typeof take !== 'object' || !has(take, 'default')) return undefined;
+  const { type, of, default: v } = take as { type?: unknown; of?: unknown; default?: unknown };
+  if (type === 'count' || type === 'duration') return Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : undefined;
+  return (type === 'value' || type === 'field') && typeof v === 'string' && Array.isArray(of) && of.includes(v) ? v : undefined;
+}
+
+/**
  * The act's arguments with each body slot the caller left out chosen as the engine chooses it (worldd `Acts`, #3802):
  * the free body slot of this thing nearest the actor, measured from the slot's stand point (else the slot) when the
  * input places both the actor and this thing (`at_mm`, one frame, the thing unturned), else the first free one in the
@@ -1353,6 +1364,10 @@ export function chosenSlots(kinds: Record<string, Entry>, act: Input['act'], sta
   const entry = self?.kind && has(kinds, self.kind) ? kinds[self.kind] : undefined;
   const form = entry && has(entry.forms, act.form) ? entry.forms![act.form] : undefined;
   if (!self || !entry || !form || !form.takes || typeof form.takes !== 'object') return { args };
+  for (const key of sorted(form.takes)) {
+    const v = statedValue(form.takes[key]);
+    if (v !== undefined && !has(args, key)) args[key] = v;
+  }
   const actor = has(nodes, state.actor) ? nodes[state.actor] : undefined;
   const sq = (a: number[], b: number[]) => [0, 1, 2].reduce((n, k) => { const d = BigInt(a[k] ?? 0) - BigInt(b[k] ?? 0); return n + d * d; }, 0n);
   for (const key of sorted(form.takes)) {
