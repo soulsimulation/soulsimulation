@@ -13,7 +13,7 @@ const CAR: [i64; 2] = [830_000, 2_020_000];
 const APART: [i64; 2] = [6_345, 4_340];
 const CARS: [&str; 2] = ["car_1", "car_2"];
 
-fn seeded(tag: &str) -> Line {
+pub(super) fn seeded(tag: &str) -> Line {
     seeded_long(tag, &CARS, 2)
 }
 
@@ -109,7 +109,7 @@ fn seeded_among(
 }
 
 /// Every one of its things, the first one first.
-fn all(l: &Line) -> [Id; 3] {
+pub(super) fn all(l: &Line) -> [Id; 3] {
     [l.bus, l.ids[CARS[0]], l.ids[CARS[1]]]
 }
 

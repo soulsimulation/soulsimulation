@@ -186,17 +186,22 @@ fn asked(args: &[String], usage: &str) -> R<Asked> {
     })
 }
 
-/// How many of the log's pieces are read at once, and how many are held.
+/// How many of the log's pieces are read at once, how many are held, and how many bytes of them: a piece may be 8 MiB, and
+/// the machine has living worlds beside this. Reads under way when the bytes are reached are still finished.
 const AT_ONCE: usize = 16;
 const HELD: usize = 64;
+const HELD_BYTES: usize = 64 << 20;
 
 /// A store whose objects under one prefix are read ahead: a log has thousands of pieces, in the order of their keys, and
 /// one after the other they take a round trip each. What is listed at the start is read [`HELD`] at a time, [`AT_ONCE`] at
-/// once; any other key is asked for by itself, and so is one that gave no answer here. Says once a minute how far it is.
+/// once, and no more once [`HELD_BYTES`] are held; any other key is asked for by itself, and so is one that gave no answer
+/// ahead. It only fetches: a write is refused. Says once a minute how far it is.
 struct Ahead<S> {
     store: S,
     keys: Vec<String>,
     held: RefCell<BTreeMap<String, Object>>,
+    /// [`HELD_BYTES`]; a test sets it small.
+    most: usize,
     said: Cell<Instant>,
 }
 
@@ -211,6 +216,7 @@ impl<S: Store + Sync> Ahead<S> {
             keys: store.list(prefix)?,
             store,
             held: RefCell::default(),
+            most: HELD_BYTES,
             said: Cell::new(clock()),
         })
     }
@@ -230,13 +236,21 @@ impl<S: Store + Sync> Ahead<S> {
             .iter()
             .filter(|k| !held.contains_key(*k))
             .collect();
-        let (store, next) = (&self.store, AtomicUsize::new(0));
+        let (store, most, next) = (&self.store, self.most, AtomicUsize::new(0));
+        let bytes = AtomicUsize::new(held.values().map(|o| o.bytes.len()).sum());
+        // The first is the one asked for: it is read however much is held.
+        let more = || next.load(Ordering::Relaxed) == 0 || bytes.load(Ordering::Relaxed) < most;
         let read = Mutex::new(Vec::with_capacity(keys.len()));
         std::thread::scope(|s| {
             for _ in 0..AT_ONCE.min(keys.len()) {
                 s.spawn(|| {
-                    while let Some(&key) = keys.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    while more()
+                        && let Some(&key) = keys.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
                         let answer = store.get(key);
+                        if let Ok(Some(object)) = &answer {
+                            bytes.fetch_add(object.bytes.len(), Ordering::Relaxed);
+                        }
                         read.lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .push((key, answer));
@@ -244,15 +258,16 @@ impl<S: Store + Sync> Ahead<S> {
                 });
             }
         });
-        let mut found = Ok(None);
+        let mut found = None;
         for (key, answer) in read.into_inner().unwrap_or_else(|e| e.into_inner()) {
             if key == asked {
-                found = answer;
+                found = Some(answer);
             } else if let Ok(Some(object)) = answer {
                 held.insert(key.clone(), object);
             }
         }
-        found
+        // Not read is never "not there".
+        found.unwrap_or_else(|| self.store.get(asked))
     }
 }
 
@@ -266,8 +281,8 @@ impl<S: Store + Sync> Store for Ahead<S> {
         }
     }
 
-    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
-        self.store.put(key, bytes, when)
+    fn put(&self, key: &str, _: &[u8], _: When) -> R<String> {
+        refuse("read-only", format!("a write to {key}"))
     }
 }
 
