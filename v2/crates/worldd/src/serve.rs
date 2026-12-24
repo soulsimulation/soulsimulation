@@ -1023,11 +1023,20 @@ pub(crate) fn owners(dir: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Keeps `built`'s header as the world's own (K16): `header.kinds`, then `header`, each written whole.
-fn keep_header(dir: &Path, built: &Built) -> R<()> {
+/// Keeps `header`, of `built`'s kinds, as the world's own (K16): `header.kinds`, then `header`, each written whole.
+fn keep_header(dir: &Path, built: &Built, header: &Header) -> R<()> {
     view_out::write_whole(&dir.join("header.kinds"), owners_text(built).as_bytes())
         .map_err(refusal)?;
-    view_out::write_whole(&dir.join("header"), built.header.stored()).map_err(refusal)
+    view_out::write_whole(&dir.join("header"), header.stored()).map_err(refusal)
+}
+
+/// This build's header as a seed wrote it for a world whose log began with `records` records ([`worldd::seed_parts`]),
+/// or, for none, as it was before a header said how many.
+fn as_seeded(built: &Built, records: Option<u64>) -> R<Header> {
+    match records {
+        Some(n) => built.header.beginning(n).map_err(refusal),
+        None => Ok(built.header.clone()),
+    }
 }
 
 /// The world's own header (K16, 0.133): the one its log's parts name, kept in `<dir>/header` since the seed wrote it.
@@ -1056,17 +1065,24 @@ fn own_header(
     let header = match std::fs::read(&path) {
         Ok(bytes) => Header::read(&bytes).map_err(refusal)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if named.as_ref() != Some(&built.header.hash().to_bytes()) {
+            // A header does not say it is lost: whichever this build seeds that the log names. A log begins with few
+            // records, each of its import's largest size (`seed_parts`).
+            let mut seeds = std::iter::once(None).chain((1..=64).map(Some));
+            let Some(header) = seeds.find_map(|n| {
+                as_seeded(built, n)
+                    .ok()
+                    .filter(|h| named.as_ref() == Some(&h.hash().to_bytes()))
+            }) else {
                 return Err(format!(
                     "header-missing: the log names header {}, the world keeps none, and this build's is {}: \
                      reseed the world",
                     named.as_deref().map_or("none".into(), to_hex),
                     to_hex(&built.header.hash().to_bytes())
                 ));
-            }
-            keep_header(dir, built)?;
+            };
+            keep_header(dir, built, &header)?;
             println!("header: kept this build's, the one the log names");
-            built.header.clone()
+            header
         }
         Err(e) => return Err(io(&path)(e)),
     };
@@ -1101,7 +1117,8 @@ pub(crate) fn adopt(
     header: Header,
     owners: &BTreeMap<String, String>,
 ) -> Vec<String> {
-    if header.stored() == built.header.stored() {
+    if as_seeded(built, header.begins_with()).is_ok_and(|h| h.stored() == header.stored()) {
+        built.header = header;
         return Vec::new();
     }
     let unmatched = |of: &Header, by: &Header| -> BTreeMap<String, Vec<String>> {
@@ -1855,7 +1872,7 @@ fn seed_in(args: &[String]) -> R<String> {
     let stock = arg(args, "--stock")
         .map(|p| worldd::stock::Data::load(Path::new(p)))
         .transpose()?;
-    let built = build_stocked(&text, &found, stock.as_ref(), true)?;
+    let mut built = build_stocked(&text, &found, stock.as_ref(), true)?;
     // The place Souls arrive at (`--arrival`), checked against the facts now: a seed never names one they lack.
     let arrival_field = match arg(args, "--arrival") {
         Some(place) => {
@@ -1937,13 +1954,16 @@ fn seed_in(args: &[String]) -> R<String> {
     let (mut log, _) =
         Log::open(FileStore::open(&dir.join("log")).map_err(refusal)?, EPOCH).map_err(refusal)?;
     let mut n = 0;
-    for part in worldd::seed_parts::of(built.part.clone()).map_err(refusal)? {
+    let (header, parts) =
+        worldd::seed_parts::of(&built.header, &std::mem::take(&mut built.part)).map_err(refusal)?;
+    built.header = header;
+    for part in parts {
         n = log.append(part).map_err(refusal)?;
     }
     log.wait_durable(n + 1).map_err(refusal)?;
     drop(log.close());
     // Its header, the one the part names (K16): every start serves the world under it.
-    keep_header(&dir, &built)?;
+    keep_header(&dir, &built, &built.header)?;
     // The world's one creator (G7b), if named: `serve` takes its edits.
     let creator = match arg(args, "--creator") {
         Some(c) => format!(", \"creator\": \"{c}\"", c = creator_of(c).map(|_| c)?),
@@ -3838,6 +3858,7 @@ pub(crate) fn on_disk(dir: &Path) -> Result<Replica, String> {
             world.apply(&part).map_err(refusal)?;
         }
         if records.is_empty() && log.at == was {
+            worldd::seed_parts::all_there(world.header(), from).map_err(refusal)?;
             return Ok(world);
         }
         from = from.max(reached);
@@ -5222,6 +5243,9 @@ fn serve(args: &[String]) -> R<()> {
             &earlier
         };
         let (header, owners) = own_header(&dir, &built, named)?;
+        // A checkpoint holds the import, whatever is left of the log.
+        let reached = place.map_or(disk.end, |at| at.record.max(disk.end));
+        worldd::seed_parts::all_there(&header, reached).map_err(refusal)?;
         let unknown = adopt(&mut built, header, &owners);
         crate::missing_entries::say(&dir, read.as_ref(), &unknown);
     }

@@ -708,7 +708,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
             // #8380: a field the batch wrote as rows goes back as the rows it changed.
             let rows = here
                 .filter(|_| rowed.contains(&(*id, *field)))
-                .and_then(|h| replica::edit::changed_to(h, to));
+                .and_then(|h| tree.changed_to(*field, h, to));
             let change = match rows {
                 Some((rows, len)) => Change::Rows {
                     node: *id,

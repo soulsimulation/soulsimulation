@@ -4,7 +4,7 @@
 
 use replica::apply::Replica;
 use replica::effects::{
-    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, Refusal, Rest,
+    Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, Header, Refusal, Rest,
     fixture_bytes,
 };
 use replica::encode::{Name, Value, decode, encode, encoded_len};
@@ -97,10 +97,13 @@ struct World {
 
 impl World {
     fn new(audience: Audience, cut: bool, tiles: Value) -> World {
-        let mut replica = Replica::start(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
-        let h = replica.header();
+        let mut h = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        assert!(!h.tiles_in_blocks(), "a header from before there were any");
+        if cut {
+            h = h.beginning(1).unwrap();
+        }
         let (root, kind, header_hash) = (h.zone, h.kinds[0].clone(), h.hash().to_bytes());
-        replica.tree_for_seal().cut_fields(cut);
+        let replica = Replica::start(h.stored()).unwrap();
         let mut w = World {
             replica,
             header_hash,
@@ -805,4 +808,34 @@ fn a_block_that_is_gone_is_let_go() {
     }
     assert_eq!(served(&w), Err("sync-unknown-hash"));
     w.follow();
+}
+
+/// A field whose blocks lay in one square of 8 by 8 has the same record at its top as under it once it grows past that
+/// square: the index over the first blocks. A world that has kept a grown ground longer than a replaced record is kept
+/// still answers whoever joins it.
+#[test]
+fn a_ground_that_grows_past_its_first_square_is_given_to_who_joins_later() {
+    let small = |x: i64, z: i64| {
+        let b = (0..1100).map(|k| ((x * 31 + z * 17 + k) % 251) as u8);
+        Value::Array(vec![int(x), int(z), Value::Bytes(b.collect())])
+    };
+    let first = (0..32 * 32).map(|k| small(k % 32, k / 32));
+    let mut w = World::new(Audience::Everyone, true, Value::Array(first.collect()));
+    w.seal();
+    let top = w.field_hash();
+    w.write(vec![small(32, 0)], Some(32 * 32 + 1));
+    let grown = w.seal();
+    assert_ne!(w.field_hash(), top);
+    assert!(
+        grown.nodes.iter().any(|(h, _)| h.to_bytes() == top),
+        "the index that was the field's record is under it now"
+    );
+    for _ in 0..replica::sync::SMALL_SEALS + 2 {
+        let sealed = w.replica.tree_for_seal().seal().unwrap();
+        w.records.keep(&sealed);
+    }
+    assert!(w.copy.roots().is_empty(), "a copy that joins now");
+    w.follow();
+    let ground = map(w.copy.record(&w.copy.roots()[&w.ground]).unwrap());
+    assert!(w.copy.field(&ground, TILES) == Some(w.tiles()));
 }

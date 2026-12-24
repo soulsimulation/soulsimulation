@@ -1005,6 +1005,8 @@ impl Withhold {
                         held.extend(f.keys().copied());
                     }
                 }
+                // A field in blocks: each of its records holds some of it, or names what does. Its rows name no node.
+                held.extend(replica::tree::field_of(&m));
                 (
                     m.get(&1).and_then(|v| read_id(v).ok()),
                     !m.contains_key(&1) && m.contains_key(&10),
@@ -3258,6 +3260,18 @@ mod tests {
         };
         assert!(w.withholds_record(&tree, soul(other), &record(&[30, 31])));
         assert!(w.withholds_record(&tree, None, &record(&[30, 31])));
+        // And a block of the field, or an index over its blocks (`replica::tree`), which name it in key 12.
+        for keys in [[14, 15], [10, 11]] {
+            let part = |field: u64| {
+                let mut m = BTreeMap::from([(1, thing.to_value()), (12, Value::Uint(field))]);
+                m.extend(keys.map(|k| (k, Value::Array(Vec::new()))));
+                encode(&Value::Map(m)).unwrap()
+            };
+            assert!(w.withholds_record(&tree, soul(other), &part(30)));
+            assert!(w.withholds_record(&tree, None, &part(30)));
+            assert!(!w.withholds_record(&tree, soul(player), &part(30)));
+            assert!(!w.withholds_record(&tree, soul(other), &part(31)));
+        }
         assert!(!w.withholds_record(&tree, soul(player), &record(&[30, 31])));
         assert!(!w.withholds_record(&tree, god, &record(&[30, 31, 32])));
         assert!(!w.withholds_record(&tree, soul(other), &record(&[31, 33])));
@@ -3325,12 +3339,11 @@ mod tests {
     /// index of blocks and no record with fields of its own: a Soul whose ground were rewritten so had no ground.
     fn a_record_rewritten_for_a_name_keeps_the_nodes_field_of_tiles() {
         use replica::tree::BIG_FIELD;
-        let h = header();
+        let h = header().beginning(1).unwrap();
         let zone = h.zone;
         let id = |n: u64| Id::new(zone.scope(), 10_197_000 + n).unwrap();
         let (ground, thing) = (id(1), id(2));
-        let mut replica =
-            replica::apply::Replica::start(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let mut replica = replica::apply::Replica::start(h.stored()).unwrap();
         let tree = replica.tree_for_seal();
         let tile = |k: u64| {
             let rows = vec![k as u8; 2_000];

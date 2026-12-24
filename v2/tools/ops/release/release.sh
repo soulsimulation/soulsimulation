@@ -1596,8 +1596,11 @@ service() {
   "$fail" "release.$name-unhealthy: $unit answered $got, not $want, on ${h:0:16}…; back on its previous program it answers $again"
 }
 
+# Each world on its own: one the older build cannot read (`rollback.kept-unread`, `rollback.schema-unread`) is refused by
+# name and stays on the new build, and the others go back. The whole step then ends 3 although they did: its last line
+# names those that stayed. Their build stays on this machine: nothing here removes a folder of builds/.
 rollback() {
-  local to=$1 from=$2 w rel status=0
+  local to=$1 from=$2 w rel stayed=()
   shift 2
   [ $# -gt 0 ] || die "rollback <to> <from> <world>..."
   [ "$to" != "$from" ] || refuse "rollback.same: to and from are one build"
@@ -1618,17 +1621,17 @@ rollback() {
     # the old world's record, take its shipping over and stop on a restart gap at every start.
     if [ -f "$WORLDS_ROOT/worlds/$w/generation" ] && ! grep -qa 'generation-bad: ' "$WORLDS_ROOT/builds/$to/worldd"; then
       echo "refused: rollback.generation: $w is on store generation g/$(tr -d '[:space:]' < "$WORLDS_ROOT/worlds/$w/generation")/, which ${to:0:16}… cannot read (a build from before #4954)"
-      status=3
+      stayed+=("$w")
       continue
     fi
     # a sleeper is pinned back and stays asleep (#6586)
     if "$rel/bin/deploy" rollback "$w" "$to" --from "$from" --leave-asleep --entries-within-s "$ENTRIES_WITHIN_S" ${kinds[@]+"${kinds[@]}"}; then
       rm -f "$rel/moved/$w"
     else
-      status=3
+      stayed+=("$w")
     fi
   done
-  return $status
+  [ ${#stayed[@]} -eq 0 ] || refuse "rollback.stayed: ${stayed[*]} did not go back (why is above, at each); every other world did"
 }
 
 # 0.133 R13: Eden's reseed as a release step, by the scripts, world-aside and kinds this release staged. The script

@@ -320,13 +320,24 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
-a world in (`rollback.kept-unread`), then the pin goes back, the world
-restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
+this world in (`rollback.kept-unread`: such a world is named and stays, the others go back), then the pin goes back, the
+world restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
 new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
 new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
 build that reads its stream ([world-restarting.md](runbook/world-restarting.md)). `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
+
+**A run that ends with status 3 is not a failed rollback of every world.** The worlds go back one after the other, and
+one that cannot does not stop the rest: it stays on the new build, keeps running, and the run's last line names it
+(`rollback.stayed`). A world made by a build of checkpoint format 2 (`worldd schemas`) stays so for any build from before
+that format (`rollback.kept-unread`); a world from before goes back. The gateway and the served client from before
+cannot read such a world, so nobody can join it through them: leave those two on the new release, unless the fault is
+theirs. If the new build is so broken that the world cannot run on it, it stands still until a mended build is out: no
+older one can take it.
+
+No release or rollback removes a build from the machine. Whoever makes room by hand keeps every `builds/<hash>` that a
+world's `build` file still names.
 
 The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
 library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
