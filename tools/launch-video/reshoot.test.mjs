@@ -100,7 +100,7 @@ test('R4: the subject off the frame under 3 s passes, 3 s or more fails; an eye 
 
 test('Also fixed: the history reader sends the worker the world\'s time now, which its walk over days needs (#5144)', () => {
   const worker = readFileSync(new URL('../../apps/web/src/v2-engine/history-worker.ts', import.meta.url), 'utf8');
-  assert.match(worker, /const \{ base, seq, at, now, floor, ahead \} = e\.data;/, 'the worker still reads now from a seek');
+  assert.match(worker, /const \{ base, seq, at, now, floor, ahead, until \} = e\.data;/, 'the worker still reads now from a seek');
   assert.deepEqual(seekMessage({ base: 'file:///h/', seq: 1, at: 5, toUs: 9, nowMs: 2 }), { base: 'file:///h/', seq: 1, at: 5, now: 2000 });
   assert.equal(seekMessage({ base: 'b', seq: 1, at: 5, toUs: 9_000, nowMs: 2 }).now, 9_000, 'never before the span\'s end');
   assert.ok(seekMessage({ base: 'b', seq: 1, at: 5, toUs: 9 }).now >= Date.now() * 1000 - 1e6, 'by default the wall clock');
