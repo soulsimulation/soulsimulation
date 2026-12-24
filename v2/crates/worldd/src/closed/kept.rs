@@ -8,6 +8,7 @@
 //!   the careful rule stands: what is in a thing of the kind, and the thing's state ([`ENTRY_FIELDS`]), are its creator's
 //!   to see. What is in a place, or in a thing with a floor or a room, stays in view.
 //! - [`super::Closed::of`] adds these to the entries it is given, so whoever asks it is told by them.
+//! - A kind whose entry file was put back goes by its entry and by the rule that stood for it ([`under`], #10234).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -25,7 +26,8 @@ const FORMAT: &str = "souls/entries-shown/1";
 /// The rules by plain kind, each written as an entry is.
 type Rules = BTreeMap<String, Json>;
 
-/// The rules of the kinds this process's world has no entry of; none until a world is started ([`start`]).
+/// The rules of the kinds this process's world has no entry of, and of those whose entry was put back; none until a world
+/// is started ([`start`]).
 static STANDING: OnceLock<Vec<(String, Json)>> = OnceLock::new();
 
 pub(super) fn standing() -> &'static [(String, Json)] {
@@ -53,6 +55,9 @@ pub struct Read<'a> {
     /// The world's kinds by full name, a creator's own aside, each with its owner where that is known.
     pub kinds: &'a [(String, Option<String>)],
     pub lost: &'a Lost,
+    /// The kinds whose entry file was put back with an earlier text, each with the rule that stands for it: their
+    /// entries go by it already ([`under`]).
+    pub stood: &'a [(String, Json)],
     /// The plain kinds of floors and rooms, and of the things that have one.
     pub places: &'a BTreeSet<String>,
 }
@@ -77,7 +82,7 @@ pub fn start(dir: &Path, read: &Read) {
 fn take(dir: &Path, read: &Read) -> Vec<(String, Json)> {
     let text = std::fs::read_to_string(dir.join(ENTRIES_SHOWN)).ok();
     let mut kept = text.as_deref().and_then(parse).unwrap_or_default();
-    let (stand, careful) = stands(read, &kept);
+    let (mut stand, careful) = stands(read, &kept);
     if !stand.is_empty() {
         let list: Vec<&str> = stand.iter().map(|(k, _)| k.as_str()).collect();
         say(&format!(
@@ -87,6 +92,7 @@ fn take(dir: &Path, read: &Read) -> Vec<(String, Json)> {
         ));
     }
     keep(read, &mut kept);
+    stand.extend(stood(read, &mut kept));
     let now = written(&kept);
     if text.as_ref() != Some(&now)
         && let Err(e) = write_whole(dir, ENTRIES_SHOWN, &now)
@@ -178,6 +184,72 @@ fn keep(read: &Read, kept: &mut Rules) {
     if *read.lost == Lost::Nothing {
         for (k, _) in read.without() {
             kept.entry(k.to_owned()).or_insert_with(nothing);
+        }
+    }
+}
+
+/// Of the kinds whose entry files were put back, what is kept from view: what their entries keep, going by the rules that
+/// stand for them, and each field those rules keep that the entries do not have. It is kept so for the next start too.
+fn stood(read: &Read, kept: &mut Rules) -> Vec<(String, Json)> {
+    let mut out = Vec::new();
+    for (kind, stands) in read.stood {
+        let Some(Json::Obj(whole)) = kept.get_mut(plain(kind)) else {
+            continue;
+        };
+        let has = |state: &[(String, Json)], part: &Json| {
+            state.iter().any(|(_, def)| def.get("n") == part.get("n"))
+        };
+        for (name, part) in stands.get("state").and_then(Json::obj).unwrap_or(&[]) {
+            if whole.iter().all(|(k, _)| k != "state") {
+                whole.push(("state".to_owned(), nothing()));
+            }
+            let state = whole.iter_mut().find(|(k, _)| k == "state");
+            if let Some((_, Json::Obj(state))) = state
+                && !has(state, part)
+            {
+                state.push((name.clone(), part.clone()));
+            }
+        }
+        out.push((plain(kind).to_owned(), Json::Obj(whole.clone())));
+    }
+    if !out.is_empty() {
+        let list: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
+        say(&format!(
+            "{} kinds [{}], their entries put back, go by the rule that stood",
+            list.len(),
+            list.join(", ")
+        ));
+    }
+    out
+}
+
+/// The rules kept with the world at `dir`, by plain kind; none where they do not read.
+pub fn rules(dir: &Path) -> BTreeMap<String, Json> {
+    let text = std::fs::read_to_string(dir.join(ENTRIES_SHOWN)).ok();
+    text.as_deref().and_then(parse).unwrap_or_default()
+}
+
+/// `entry` goes by `rule` too, one kept of its kind: what the rule keeps from view is kept as the rule says, and what only
+/// the entry keeps, as it says. A field the entry does not have is [`start`]'s to keep ([`Read::stood`]).
+pub fn under(entry: &mut Json, rule: &Json) {
+    fn set(of: &mut Vec<(String, Json)>, key: &str, value: &Json) {
+        match of.iter_mut().find(|(k, _)| k == key) {
+            Some((_, is)) => *is = value.clone(),
+            None => of.push((key.to_owned(), value.clone())),
+        }
+    }
+    let Json::Obj(sections) = entry else { return };
+    if let Some(closed) = rule.get("closed") {
+        set(sections, "closed", closed);
+    }
+    let state = sections.iter_mut().find(|(k, _)| k == "state");
+    let Some((_, Json::Obj(state))) = state else {
+        return;
+    };
+    for (_, part) in rule.get("state").and_then(Json::obj).unwrap_or(&[]) {
+        let def = state.iter_mut().find(|(_, d)| d.get("n") == part.get("n"));
+        if let (Some((_, Json::Obj(def))), Some(audience)) = (def, part.get("audience")) {
+            set(def, "audience", audience);
         }
     }
 }
