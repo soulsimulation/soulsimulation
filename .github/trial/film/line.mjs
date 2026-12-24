@@ -125,6 +125,8 @@ try {
   words('ada got on', on[0]);
   const way = await told(ada, 'under way'), told_s = Number(way.join(' ').match(/next stop [^;]*? in (\d+) s/)?.[1] ?? NaN), asked = Date.now();
   must('under way the next stop is named with its time', Number.isFinite(told_s));
+  const looks = await ada.cli('look'); say('WORDS ada looks round on the way', { doing: looks?.doing ?? null, ride: looks?.ride ?? null });
+  must('look says the next stop, when, and how to get off', /next stop \S+ in \d+ s: rise there to get off/.test(looks?.ride ?? ''));
   const early = await ada.cli('act', 'rise', '--wait'); words('ada asks to get off on the way', early);
   must('between two stops nobody gets off, and it says at which stop and when', early?.ok !== true && /\d+ ?s/.test(JSON.stringify(early)));
   await until('it stands at the next stop', () => by(scene.next), 90_000);
@@ -134,6 +136,7 @@ try {
   await told(ada, 'at the next stop');
   must('at the stop it says that she can get off', (await ada.cli('can', 'rise'))?.verdict === 'yes');
   const off = await ada.cli('act', 'rise', '--wait'); words('ada gets off at the stop', off); say('ada gets off', { answer: code(off), at: now() }); bad ||= off?.ok !== true ? 1 : 0;
+  must('off it, she is told where she stands and that it goes on', /on the ground at \S+; it (goes on|waits)/.test(off?.off ?? ''));
   await sleep(3000);
   const to = Date.now(), fromUs = from * 1000, toUs = to * 1000;
   say('the ride is over', { seconds: (to - from) / 1000 });
