@@ -37,6 +37,7 @@ void test('the light level is asked for, only ever lowers what a world has, and 
     for (const g of ['strength', 'beams', 'glow'] as const) for (const n of ['air', 'occlusion'] as const) assert.equal((light[n] as Record<string, unknown>)[g], (full[n] as Record<string, unknown>)[g], `${id}: no effect goes or gets weaker`);
     for (const [g, fields] of Object.entries(full)) if (!NAMES.includes(g)) assert.equal(light[g as keyof typeof light], fields, `${id}, ${g}: as it was`);
   }
+  const heavy = { file: 'a', triangles: 9, whole: true }, slim = { file: 'b', triangles: 2 }, shapes = resolveLook('full', { detail: { levels: [{ of: 'x', levels: [heavy, slim] }] } }); assert.deepEqual([shapes, lighter(shapes)].map((r) => r.detail.levels[0].levels), [[heavy, slim], [slim]], 'a file for the whole look only');
   const { look } = view('?look=next&level=light', { w: { glints: { lamps: 6 } } }); assert.deepEqual([look.record.glints.lamps, look.values({ glints: { lamps: 5 } }).glints.lamps], [3, 3], 'under values too');
   look.setLevel('full'); assert.equal(look.record.glints.lamps, 5); look.setLevel('light'); assert.equal(look.record.glints.lamps, 3); look.dispose();
   const phone = new LookNext({ worldId: 'w', tier: 'phone', search: '?look=next&level=light', renderer: {} as THREE.WebGLRenderer, scene: new THREE.Scene(), available: false, worlds: {} }), was = phone.record;

@@ -3,9 +3,11 @@
 import type { LookRecord } from './record.ts';
 
 export function lighter(record: LookRecord): LookRecord {
-  const { air, glints, ground, light, occlusion, picture, plants } = record, most = Math.min, least = Math.max;
+  const { air, detail, glints, ground, light, occlusion, picture, plants } = record, most = Math.min, least = Math.max;
   return {
     ...record,
+    // shapes that weigh more than a weak card should hold are never fetched
+    detail: detail.levels.some((a) => a.levels.some((l) => l.whole)) ? { ...detail, levels: detail.levels.map((a) => ({ ...a, levels: a.levels.filter((l) => !l.whole) })) } : detail,
     // half the samples along a ray, and a quarter of the rays
     air: { ...air, steps: most(air.steps, 6), rows: most(air.rows, 216) },
     // one line of samples for each pixel in place of two

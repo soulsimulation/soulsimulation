@@ -33,8 +33,8 @@ import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
-/** `file`: a stored asset's sha, or an address. */
-export type LevelFile = { file: string; triangles: number };
+/** `file`: a stored asset's sha, or an address. `whole`: only for a computer that draws the whole look, not for the `light` level (light-level.ts). */
+export type LevelFile = { file: string; triangles: number; whole?: boolean };
 export type AssetLevels = { of: string; levels: readonly LevelFile[] };
 type Rule = { edgePx: number; hysteresis: number };
 
