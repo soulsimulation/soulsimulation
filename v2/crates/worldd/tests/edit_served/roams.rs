@@ -285,10 +285,15 @@ async fn a_thing_the_world_moves_is_placed_through_the_gateway_and_read_from_the
     let on = Moved::of(n.fields()).expect("its walk after a restart");
     let had = before.last().and_then(moved).expect("its walk at the stop");
     let when = all.get(before.len()).map_or(stopped, |s| s.0);
-    let now = all.get(before.len()).map_or(on, |s| moved(s).expect("a walk"));
+    let now = all
+        .get(before.len())
+        .map_or(on, |s| moved(s).expect("a walk"));
     let (was, is) = (had.at(when).at, now.at(when).at);
     let off = [is.x - was.x, is.z - was.z].map(i64::abs);
-    println!("roams served: at {} ms it is at {is:?}, before the start {was:?}", when / 1_000);
+    println!(
+        "roams served: at {} ms it is at {is:?}, before the start {was:?}",
+        when / 1_000
+    );
     assert!(
         off.iter().all(|d| *d < 1_000),
         "{off:?} um off after a restart"
