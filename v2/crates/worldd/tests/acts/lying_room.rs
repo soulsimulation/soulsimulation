@@ -430,6 +430,9 @@ impl Host for Tells<'_> {
     fn step_position(&self, input: ControllerInput, dt: i64) -> Option<Vec3> {
         self.host.step_position(input, dt)
     }
+    fn step_refused(&self, input: ControllerInput, dt: i64) -> bool {
+        self.host.step_refused(input, dt)
+    }
     fn set_timer(&mut self, after: i64, name: Name) -> Id {
         self.host.set_timer(after, name)
     }
