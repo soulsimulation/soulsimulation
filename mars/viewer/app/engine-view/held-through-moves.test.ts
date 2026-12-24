@@ -114,9 +114,8 @@ test('#10451: the hand that holds goes back to its hold without a jump as anothe
   } finally {setHumanGround(null);}
 });
 
-/** Animations the page has for the right arm only: with that hand holding, the free left one does nothing yet. And listening, which
- *  goes over into its other animation. */
-const NO_FREE_HAND=new Set(['clip:craft','clip:fill','clip:pour','listen']);
+/** Listening goes over into its other animation, made with neither. */
+const NO_FREE_HAND=new Set(['listen']);
 test('#10451: the free hand makes the move while the other one holds, as it does with both empty', async t => {
   setHumanGround(()=>0);
   try {

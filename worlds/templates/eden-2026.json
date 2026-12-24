@@ -114492,7 +114492,7 @@
                 0
               ],
               [
-                -29.6,
+                -30,
                 0
               ]
             ]
@@ -116096,23 +116096,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-1",
           "shape": {
             "area": [
               [
-                -30.52,
-                -1.3
-              ],
-              [
-                -29.6,
-                -1.3
-              ],
-              [
-                -29.6,
+                -30.0,
                 1.3
               ],
               [
-                -30.52,
+                -30.0,
+                -1.3
+              ],
+              [
+                -30.63,
+                -1.3
+              ],
+              [
+                -30.63,
                 1.3
               ]
             ]
@@ -116127,23 +116126,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-2",
           "shape": {
             "area": [
               [
-                -31.13,
-                -1.3
-              ],
-              [
-                -30.52,
-                -1.3
-              ],
-              [
-                -30.52,
+                -30.63,
                 1.3
               ],
               [
-                -31.13,
+                -30.63,
+                -1.3
+              ],
+              [
+                -31.18,
+                -1.3
+              ],
+              [
+                -31.18,
                 1.3
               ]
             ]
@@ -116158,23 +116156,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-3",
           "shape": {
             "area": [
               [
-                -31.58,
-                -1.3
-              ],
-              [
-                -31.13,
-                -1.3
-              ],
-              [
-                -31.13,
+                -31.18,
                 1.3
               ],
               [
-                -31.58,
+                -31.18,
+                -1.3
+              ],
+              [
+                -31.61,
+                -1.3
+              ],
+              [
+                -31.61,
                 1.3
               ]
             ]
@@ -116189,42 +116186,14 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-4",
           "shape": {
             "area": [
               [
-                -32.03,
-                -1.3
-              ],
-              [
-                -31.58,
-                -1.3
-              ],
-              [
-                -31.58,
+                -31.61,
                 1.3
               ],
               [
-                -32.03,
-                1.3
-              ]
-            ]
-          },
-          "params": {
-            "height": 0.02,
-            "rails": false,
-            "material": "wood",
-            "color": "#98724b"
-          }
-        },
-        {
-          "op": "place",
-          "def": "core/deck@1",
-          "name": "land-west-shore-step-5",
-          "shape": {
-            "area": [
-              [
-                -32.4,
+                -31.61,
                 -1.3
               ],
               [
@@ -116234,9 +116203,35 @@
               [
                 -32.03,
                 1.3
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -32.03,
+                1.3
               ],
               [
-                -32.4,
+                -32.03,
+                -1.3
+              ],
+              [
+                -32.38,
+                -1.3
+              ],
+              [
+                -32.38,
                 1.3
               ]
             ]
@@ -116251,23 +116246,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-6",
           "shape": {
             "area": [
               [
-                -32.77,
-                -1.3
-              ],
-              [
-                -32.4,
-                -1.3
-              ],
-              [
-                -32.4,
+                -32.38,
                 1.3
               ],
               [
-                -32.77,
+                -32.38,
+                -1.3
+              ],
+              [
+                -32.73,
+                -1.3
+              ],
+              [
+                -32.73,
                 1.3
               ]
             ]
@@ -116282,23 +116276,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-7",
           "shape": {
             "area": [
               [
-                -33.13,
-                -1.3
-              ],
-              [
-                -32.77,
-                -1.3
-              ],
-              [
-                -32.77,
+                -32.73,
                 1.3
               ],
               [
-                -33.13,
+                -32.73,
+                -1.3
+              ],
+              [
+                -33.08,
+                -1.3
+              ],
+              [
+                -33.08,
                 1.3
               ]
             ]
@@ -116313,23 +116306,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-8",
           "shape": {
             "area": [
               [
-                -33.47,
-                -1.3
-              ],
-              [
-                -33.13,
-                -1.3
-              ],
-              [
-                -33.13,
+                -33.08,
                 1.3
               ],
               [
-                -33.47,
+                -33.08,
+                -1.3
+              ],
+              [
+                -33.4,
+                -1.3
+              ],
+              [
+                -33.4,
                 1.3
               ]
             ]
@@ -116344,23 +116336,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-9",
           "shape": {
             "area": [
               [
-                -33.81,
-                -1.3
-              ],
-              [
-                -33.47,
-                -1.3
-              ],
-              [
-                -33.47,
+                -33.4,
                 1.3
               ],
               [
-                -33.81,
+                -33.4,
+                -1.3
+              ],
+              [
+                -33.72,
+                -1.3
+              ],
+              [
+                -33.72,
                 1.3
               ]
             ]
@@ -116375,23 +116366,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-10",
           "shape": {
             "area": [
               [
-                -34.15,
-                -1.3
-              ],
-              [
-                -33.81,
-                -1.3
-              ],
-              [
-                -33.81,
+                -33.72,
                 1.3
               ],
               [
-                -34.15,
+                -33.72,
+                -1.3
+              ],
+              [
+                -34.04,
+                -1.3
+              ],
+              [
+                -34.04,
                 1.3
               ]
             ]
@@ -116406,23 +116396,22 @@
         {
           "op": "place",
           "def": "core/deck@1",
-          "name": "land-west-shore-step-11",
           "shape": {
             "area": [
               [
-                -34.4,
-                -1.3
-              ],
-              [
-                -34.15,
-                -1.3
-              ],
-              [
-                -34.15,
+                -34.04,
                 1.3
               ],
               [
-                -34.4,
+                -34.04,
+                -1.3
+              ],
+              [
+                -34.36,
+                -1.3
+              ],
+              [
+                -34.36,
                 1.3
               ]
             ]
@@ -116432,6 +116421,638 @@
             "rails": false,
             "material": "wood",
             "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -34.36,
+                1.3
+              ],
+              [
+                -34.36,
+                -1.3
+              ],
+              [
+                -34.8,
+                -1.3
+              ],
+              [
+                -34.8,
+                1.3
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/zone@1",
+          "name": "commons-steps-down-to-the-punt",
+          "shape": {
+            "area": [
+              [
+                -30.0,
+                1.3
+              ],
+              [
+                -30.0,
+                -1.3
+              ],
+              [
+                -34.8,
+                -1.3
+              ],
+              [
+                -34.8,
+                1.3
+              ]
+            ]
+          },
+          "params": {
+            "use": "park"
+          }
+        },
+        {
+          "op": "set",
+          "id": "commons-steps-down-to-the-punt",
+          "about": {
+            "title": "Steps to the Commons Punt",
+            "what": "Low wooden steps down the bank of the Commons pond to the water, where a rowing punt lies.",
+            "aliases": [
+              "steps down to the punt",
+              "punt landing",
+              "commons landing"
+            ],
+            "kind": "steps",
+            "role": "landmark",
+            "in": "place-shore-bank",
+            "salience": 2
+          }
+        }
+      ]
+    },
+    {
+      "note": "#10448: a path and wooden steps down to the West Lake where its shore is gentle, for its punt: it lay below the jetty, two metres under the deck and behind the rail.",
+      "ops": [
+        {
+          "op": "place",
+          "def": "core/footpath@1",
+          "name": "land-west-lake-landing",
+          "shape": {
+            "path": [
+              [
+                -130.2,
+                51.3
+              ],
+              [
+                -131.1,
+                42.75
+              ],
+              [
+                -131.56,
+                41.64
+              ]
+            ]
+          },
+          "params": {
+            "width": 2.6,
+            "material": "gravel",
+            "maxGrade": 0,
+            "autoBridge": false,
+            "edging": false
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -132.76,
+                42.14
+              ],
+              [
+                -130.36,
+                41.15
+              ],
+              [
+                -130.51,
+                40.78
+              ],
+              [
+                -132.92,
+                41.77
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -132.92,
+                41.77
+              ],
+              [
+                -130.51,
+                40.78
+              ],
+              [
+                -130.64,
+                40.48
+              ],
+              [
+                -133.04,
+                41.48
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.04,
+                41.48
+              ],
+              [
+                -130.64,
+                40.48
+              ],
+              [
+                -130.75,
+                40.21
+              ],
+              [
+                -133.15,
+                41.21
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.15,
+                41.21
+              ],
+              [
+                -130.75,
+                40.21
+              ],
+              [
+                -130.85,
+                39.97
+              ],
+              [
+                -133.25,
+                40.97
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.25,
+                40.97
+              ],
+              [
+                -130.85,
+                39.97
+              ],
+              [
+                -130.94,
+                39.76
+              ],
+              [
+                -133.34,
+                40.76
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.34,
+                40.76
+              ],
+              [
+                -130.94,
+                39.76
+              ],
+              [
+                -131.02,
+                39.56
+              ],
+              [
+                -133.42,
+                40.55
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.42,
+                40.55
+              ],
+              [
+                -131.02,
+                39.56
+              ],
+              [
+                -131.1,
+                39.35
+              ],
+              [
+                -133.51,
+                40.35
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.51,
+                40.35
+              ],
+              [
+                -131.1,
+                39.35
+              ],
+              [
+                -131.18,
+                39.16
+              ],
+              [
+                -133.59,
+                40.16
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.59,
+                40.16
+              ],
+              [
+                -131.18,
+                39.16
+              ],
+              [
+                -131.26,
+                38.98
+              ],
+              [
+                -133.66,
+                39.97
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.66,
+                39.97
+              ],
+              [
+                -131.26,
+                38.98
+              ],
+              [
+                -131.34,
+                38.79
+              ],
+              [
+                -133.74,
+                39.79
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.74,
+                39.79
+              ],
+              [
+                -131.34,
+                38.79
+              ],
+              [
+                -131.41,
+                38.61
+              ],
+              [
+                -133.82,
+                39.6
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.82,
+                39.6
+              ],
+              [
+                -131.41,
+                38.61
+              ],
+              [
+                -131.49,
+                38.42
+              ],
+              [
+                -133.89,
+                39.42
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/deck@1",
+          "shape": {
+            "area": [
+              [
+                -133.89,
+                39.42
+              ],
+              [
+                -131.49,
+                38.42
+              ],
+              [
+                -131.64,
+                38.05
+              ],
+              [
+                -134.05,
+                39.05
+              ]
+            ]
+          },
+          "params": {
+            "height": 0.02,
+            "rails": false,
+            "material": "wood",
+            "color": "#98724b"
+          }
+        },
+        {
+          "op": "place",
+          "def": "core/zone@1",
+          "name": "west-lake-steps-down-to-the-punt",
+          "shape": {
+            "area": [
+              [
+                -132.76,
+                42.14
+              ],
+              [
+                -130.36,
+                41.15
+              ],
+              [
+                -131.64,
+                38.05
+              ],
+              [
+                -134.05,
+                39.05
+              ]
+            ]
+          },
+          "params": {
+            "use": "park"
+          }
+        },
+        {
+          "op": "set",
+          "id": "west-lake-steps-down-to-the-punt",
+          "about": {
+            "title": "Steps to the West Lake Punt",
+            "what": "Low wooden steps down the bank of West Lake to the water, where a rowing punt lies.",
+            "aliases": [
+              "steps down to the punt",
+              "punt landing",
+              "west lake landing"
+            ],
+            "kind": "steps",
+            "role": "landmark",
+            "in": "land-west-lake",
+            "salience": 2
+          }
+        }
+      ]
+    },
+    {
+      "note": "#10448: three paths end where the ground falls away; their last metres hung up to 1.5 m over it.",
+      "ops": [
+        {
+          "op": "move",
+          "id": "land-river-west-road",
+          "shape": {
+            "path": [
+              [
+                -253.9,
+                -59.3
+              ],
+              [
+                -271,
+                -44
+              ],
+              [
+                -270,
+                40
+              ],
+              [
+                -258,
+                92
+              ],
+              [
+                -250,
+                131
+              ],
+              [
+                -238.2,
+                140.2
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-canal-east-quay",
+          "shape": {
+            "path": [
+              [
+                146.5,
+                -33
+              ],
+              [
+                146.5,
+                2
+              ],
+              [
+                146.5,
+                29
+              ],
+              [
+                146.5,
+                49.6
+              ]
+            ]
+          }
+        },
+        {
+          "op": "move",
+          "id": "land-canal-west-quay",
+          "shape": {
+            "path": [
+              [
+                132.3,
+                -37
+              ],
+              [
+                129,
+                -34.3
+              ],
+              [
+                127.5,
+                -33
+              ],
+              [
+                127.5,
+                -31
+              ],
+              [
+                127.5,
+                48.8
+              ]
+            ]
           }
         }
       ]

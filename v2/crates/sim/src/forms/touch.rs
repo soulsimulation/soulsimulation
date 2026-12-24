@@ -116,6 +116,13 @@ pub fn chosen<'a>(form: &'a Json, args: &Args) -> Vec<(&'a str, Id, &'a Json)> {
         .collect()
 }
 
+/// Whether form `form` moves the thing named for argument `key`, takes it away, or moves an amount out of it or into it.
+pub fn moves(form: &Json, key: &str) -> bool {
+    let is = |v: Option<&Json>| v.and_then(|v| v.get("arg")).and_then(Json::str) == Some(key);
+    let effects = form.get("effects").and_then(Json::arr).unwrap_or(&[]);
+    (effects.iter()).any(|e| ["what", "from", "into"].iter().any(|k| is(e.get(k))))
+}
+
 /// Whether form `form` can tell by itself what a thing named for argument `key` has to be, when its selector's `kind`
 /// does not list it: the list is what the world picks among, and it cannot name a creator's kind. It can when all it
 /// does with the thing is:
