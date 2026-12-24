@@ -8,6 +8,17 @@ concurrency:
   group: trial-n5-look-count
   cancel-in-progress: true
 jobs:
+  landing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - name: The landings' own tests
+        run: cd v2 && cargo test --locked -p worldd --test landing_bounds --test landing_stranger
   worldd:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -37,7 +48,7 @@ jobs:
       - name: The bodies asked for at each place, each look is red
         if: always()
         run: |
-          cd v2 && sed -i 's/let known = \*missing.get_or_init(|| of(tree));/let known = of(tree); let _ = missing.set(known);/' crates/worldd/src/engine.rs
+          cd v2 && sed -i 's/true => self.blockers_about(&around, tree/true => self.blockers_about(\&Default::default(), tree/' crates/worldd/src/engine.rs
           git diff -- crates/worldd | grep '^[-+]'
           if cargo test --locked -p worldd --lib i10083_a_look -- --nocapture > out.txt 2>&1; then cat out.txt; exit 1; fi
           grep -E "^error|K10083|panicked|test result" out.txt; grep -q "0 passed; 2 failed" out.txt
