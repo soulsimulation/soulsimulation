@@ -31,6 +31,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         held: None,
         sides: Vec::new(),
         radius: 280 * MM,
+        high: 1_800 * MM,
         from,
         to,
         began: None,
@@ -291,6 +292,38 @@ fn a_carrier_keeps_the_walkers_room_off_a_post() {
     assert!(!clear(1_621, to(1_621, 3_050)), "into it");
 }
 
+/// #8145: what a usual body walks under is in the way of one whose head is higher. Its crew is led round it, and has no way
+/// to a place under it.
+#[test]
+fn what_hangs_too_low_for_a_head_is_gone_round() {
+    let tie = rect(-50, -1_400, 0, 1_400);
+    let fixed = Fixed::with_heights(vec![tie], vec![[1_800 * MM, 1_902 * MM]]);
+    let load = load("two_by_four.json");
+    let at = |x: i64| ends([x, 1_082], [x, -1_082]);
+    let asked = |high: i64, to: i64| Ask {
+        high: high * MM,
+        ..ask(load, (at(1_500), at(to)))
+    };
+    let usual = asked(1_800, -1_500);
+    assert_eq!(room_way(&usual, &fixed, BUDGET), Ok(vec![usual.from, usual.to]));
+    assert!(walk_clear(&asked(1_800, 100), &fixed));
+
+    let tall = asked(2_000, -1_500);
+    assert!(!walk_clear(&tall, &fixed));
+    assert_eq!(stopped_by(&tall, &fixed), Some(Stop::Carrier(0, tie)));
+    let way = room_way(&tall, &fixed, BUDGET).expect("a way round it");
+    assert_eq!((way[0], way[way.len() - 1]), (tall.from, tall.to));
+    for w in way.windows(2) {
+        for (front, back) in led(w[0], w[1], 100).unwrap() {
+            for p in [front, back] {
+                assert!(quad_distance(&tie, p) >= 280 * MM, "{p:?} is under it");
+            }
+        }
+    }
+    let why = room_way(&asked(2_000, 100), &fixed, BUDGET).unwrap_err();
+    assert_eq!(why.name, "carry-load-blocked", "{}", why.detail);
+}
+
 /// A row of `n` bays as the deck's stands: two posts and a web at each end of a bay, and beams at two heights along it.
 fn row(n: i64) -> Fixed {
     let mut quads = Vec::new();
@@ -431,7 +464,6 @@ fn a_load_that_swings_into_a_holder_is_led_round_it() {
 
 #[test]
 fn a_distant_box_can_be_ruled_out_before_measuring_its_edges() {
-    use sim::activity::carry::room::{quad_distance, walks_into};
     let q = [[-8, 1], [0, -5], [6, 3], [-2, 9]];
     for x in -16..=16 {
         for z in -16..=16 {

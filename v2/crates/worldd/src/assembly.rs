@@ -2986,7 +2986,7 @@ pub fn fed<T>(
     to: (Vec3, Quat),
     feed: &Feed<T>,
 ) -> R<Fed> {
-    fed_stating(t, carriers, from, to, feed, &mut None)
+    fed_stating(t, carriers, from, to, feed, NOBODY_UNDER, &mut None)
 }
 
 /// What at rest a feed was refused for (#8717). The thing met there is the caller's to name.
@@ -2998,13 +2998,22 @@ enum Unfed {
     Load([(Vec3, Quat); 2]),
 }
 
-/// [`fed`], and in `unfed` what at rest it was refused for, where that is what refused it (#8717).
+/// Whether a body with its feet at a point would have the part, seated, too low over its head there, though it is over a
+/// usual one (#8145).
+type Under<'a> = &'a dyn Fn(Id, Vec3) -> bool;
+const NOBODY_UNDER: Under<'static> = &|_, _| false;
+/// How much sooner each end is that is tried for a carrier who would end `under` the part, µm.
+const SHORT_STEP: i64 = 50_000;
+
+/// [`fed`], and in `unfed` what at rest it was refused for, where that is what refused it (#8717). A carrier who would be
+/// `under` the part once it is in walks beside it as far as it has its head clear and its hold in reach (#8145).
 fn fed_stating<T>(
     t: &T,
     carriers: &[Carrier],
     from: (Vec3, Quat),
     to: (Vec3, Quat),
     feed: &Feed<T>,
+    under: Under,
     unfed: &mut Option<Unfed>,
 ) -> R<Fed> {
     let walkable = |body, a, b| (feed.walk)(t, body, a, b);
@@ -3113,6 +3122,32 @@ fn fed_stating<T>(
     let mut walks = Vec::new();
     let mut walked: Vec<(Id, Vec<Vec3>)> = Vec::new();
     let mut stuck = None;
+    // #8145: the walk of `c` toward `beside` to the furthest point it is not under the part at, its hold in reach at
+    // every tick.
+    let out_from_under = |c: &Carrier, beside: Vec3| {
+        let far = i64::try_from(on_plan(c.feet, beside)).unwrap_or(0);
+        let short = |left: i64| {
+            let k = |a: i64, b: i64| a + (i128::from(b - a) * i128::from(left) / i128::from(far)) as i64;
+            Vec3::new(k(c.feet.x, beside.x), c.feet.y, k(c.feet.z, beside.z))
+        };
+        let ends = (1..=far).rev().step_by(SHORT_STEP as usize).map(short);
+        ends.filter(|p| !under(c.body, *p) && walkable(c.body, c.feet, *p))
+            .find_map(|to| {
+                let walk = Walk {
+                    body: c.body,
+                    from: c.feet,
+                    to,
+                    speed: pace(c.feet, to, slide),
+                };
+                let feet = steps_of(&walk, n).ok()?;
+                (0..=n)
+                    .zip(&feet)
+                    .all(|(j, feet)| {
+                        at(j).is_ok_and(|p| out_of_reach(&[Carrier { feet: *feet, ..*c }], p).is_ok())
+                    })
+                    .then_some((walk, feet))
+            })
+    };
     for c in carriers {
         let mut out = false;
         for k in 0..=up + 1 + n {
@@ -3121,10 +3156,17 @@ fn fed_stating<T>(
                 break;
             }
         }
+        let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
+        if under(c.body, if out { beside } else { c.feet })
+            && let Some((walk, feet)) = out_from_under(c, beside)
+        {
+            walks.push(walk);
+            walked.push((c.body, feet));
+            continue;
+        }
         if !out {
             continue;
         }
-        let beside = Vec3::new(c.feet.x + dx, c.feet.y, c.feet.z + dz);
         if !walkable(c.body, c.feet, beside) {
             stuck.get_or_insert((c.body, c.feet, beside));
             continue;
@@ -3202,6 +3244,14 @@ fn fed_stating<T>(
     // One who lets go on the first leg stands where it is: nobody is walked in beside a part that has not slid yet.
     let sliding: Vec<(Id, Micros)> = lets.iter().copied().filter(|l| l.1 >= 0).collect();
     let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?;
+    let ends = |c: &&Carrier| {
+        let mut all = asides.iter().map(|(w, _)| w).chain(&walks);
+        all.find(|w| w.body == c.body).map_or(c.feet, |w| w.to)
+    };
+    if let Some(c) = carriers.iter().find(|c| under(c.body, ends(c))) {
+        let why = format!("{} would stand under it, its head too high for that", show(c.body));
+        return Err(refusal(OCCUPIED, why));
+    }
     Ok(Fed {
         via,
         rise,
@@ -3608,6 +3658,7 @@ fn opposite_feed<T>(
     from: (Vec3, Quat),
     end: (Vec3, Quat),
     feed: &Feed<T>,
+    under: Under,
 ) -> Option<Vec3> {
     let (_, side, distance) = starts_along(from.0, end, feed).next()?;
     let q = fed_at(t, end, from.0.y, feed, -side, distance)?;
@@ -3616,7 +3667,7 @@ fn opposite_feed<T>(
     if !crew.iter().all(|c| (feed.walk)(t, c.body, c.feet, c.feet)) {
         return None;
     }
-    fed_stating(t, &crew, at, end, feed, &mut None).ok()?;
+    fed_stating(t, &crew, at, end, feed, under, &mut None).ok()?;
     Some(q)
 }
 
@@ -4995,6 +5046,21 @@ impl Assembly {
             )
             .map_err(|e| refusal("seating.unread", e))
         };
+        // #8145: whether the part would be too low over `body` at `at`, though over a usual head.
+        let under = |body: Id, at: Vec3| {
+            let room = room_of(around, body);
+            let usual = Room {
+                high: sim::ground::BODY_HIGH,
+                ..room
+            };
+            if room == usual {
+                return false;
+            }
+            if let Some(w) = world {
+                w.record.site_boxes();
+            }
+            cut_by(room, at).unwrap_or(true) && !cut_by(usual, at).unwrap_or(false)
+        };
         type Way = Result<Vec3, Option<replica::kinds::sizes::Size>>;
         let retake = |c: &Carrier, base: Vec3| -> R<Way> {
             let own = room_of(around, c.body);
@@ -5241,7 +5307,7 @@ impl Assembly {
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
             (Err(mut r), Some(feed)) => {
-                match fed_stating(&*tree, carriers, from, end, feed, &mut unfed) {
+                match fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed) {
                     Ok(f) => {
                         let f = match end.0.y < from.0.y {
                             true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
@@ -5307,7 +5373,8 @@ impl Assembly {
                                 let mut stops = None;
                                 let mut goes = || {
                                     tried.more.set(FEED_JUDGED);
-                                    fed_stating(&*tree, &crew, at, end, feed, &mut stops).is_ok()
+                                    fed_stating(&*tree, &crew, at, end, feed, &under, &mut stops)
+                                        .is_ok()
                                 };
                                 let will = match along.contains(&[x, z]) {
                                     true => {
@@ -5326,7 +5393,7 @@ impl Assembly {
                                                 if arrived && along.first() == Some(&[x, z]) {
                                                     return Some(tried.opposite(p, || {
                                                         opposite_feed(
-                                                            tree, &judged, from, end, feed,
+                                                            tree, &judged, from, end, feed, &under,
                                                         )
                                                     }));
                                                 }
@@ -8695,6 +8762,16 @@ mod tests {
             "{} mm apart at the end",
             apart / 1000
         );
+        // #8145: for bodies whose heads are higher than the part goes in, the walker stops at the first of its steps
+        // clear of it, its hold in reach all the way. Where it could not hold on from there, the feed is refused by name.
+        let under = |room: i64| move |_: Id, p: Vec3| p.x.abs() < 914_000 + room && p.z.abs() < 300_000;
+        let short = fed_stating(&(), &crew, from, to, &feed, &under(290_000), &mut None);
+        let short = short.expect("fed to a taller crew");
+        assert_eq!(short.walks.len(), 1);
+        assert_eq!(short.walks[0].to, Vec3::new(1_232_000, 0, 0));
+        assert_eq!((short.lets.len(), short.asides.len()), (1, 1));
+        let r = fed_stating(&(), &crew, from, to, &feed, &under(900_000), &mut None);
+        assert_eq!(r.expect_err("under it, or out of reach").name, OCCUPIED);
         // With no ground either side of the line where it lets go, it is refused by name before anyone moves.
         let pinned = Feed {
             walk: &|_, _, _, b| b.x > 900_000 && b.z == 0,
@@ -11692,7 +11769,7 @@ mod tests {
                 at,
                 true,
                 (up, 2_060_000),
-                &|_| 280,
+                &|_| 280.into(),
             );
             got.unwrap_or_else(|r| panic!("its ground at {up}: {r:?}"));
         }
@@ -11727,7 +11804,7 @@ mod tests {
                 (at, Quat::IDENTITY),
                 false,
                 (0, 2_060_000),
-                &|_| 280,
+                &|_| 280.into(),
             );
             got.unwrap_or_else(|r| panic!("a floor at {up:?}: {r:?}"));
             let is = |id: Id| {

@@ -5936,10 +5936,62 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
+        if let Some(by) = self.round_low(body, [to.x, to.z], &points) {
+            whole |= by.last() == Some(&[to.x, to.z]);
+            return Ok(line(by, whole));
+        }
         let (past, led) = self.round_lying(body, &mut points, past);
         let mut l = line(points, whole);
         (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
+    }
+
+    /// The line `points` of a body whose head is higher than its ground is cut for, led round what hangs too low for it
+    /// ([`super::under`], #8145): to `to`, or to where the line ends. None where nothing hangs over it, and where no such
+    /// way is found: then it goes on as it did, and a step it cannot take is refused by name.
+    fn round_low(&self, body: &Body, to: [i64; 2], points: &[[i64; 2]]) -> Option<Vec<[i64; 2]>> {
+        // Room for a way round the end of what is built here, and how far off `to` may be for the way to go all of it.
+        const ABOUT: i64 = 4_000_000;
+        const NEAR: i64 = 16_000_000;
+        if body.extent() <= crate::ground::BODY_HIGH * 1000 || node_of(body) != self.ground {
+            return None;
+        }
+        let s = self.surface_of(body)?;
+        let v = |[x, z]: [i64; 2]| Vec3::new(x, body.pose.position.y, z);
+        if points.windows(2).all(|w| s.head_clear(body, v(w[0]), v(w[1]))) {
+            return None;
+        }
+        let (from, last) = (*points.first()?, *points.last()?);
+        let mut ends = vec![last];
+        if last != to {
+            let near = dist2_xz(from, to) <= sq(NEAR);
+            ends.insert(usize::from(!near), to);
+        }
+        let mut line = points.to_vec();
+        line.extend((ends[0] == to && last != to).then_some(to));
+        let about = |i: usize| {
+            let on = || line.iter().map(|p| p[i]);
+            [on().min().unwrap_or(0) - ABOUT, on().max().unwrap_or(0) + ABOUT]
+        };
+        let ([x, u], [z, w]) = (about(0), about(1));
+        let rings = super::under::nearest(s.low_over(body, [x, z, u, w]), &line);
+        let stands = |p: &[i64; 2]| {
+            let on = s.land(body, v(*p));
+            on.is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == *p)
+        };
+        // As far out from a corner as a walker's own ([`View::round`]).
+        let out = |c: [i64; 2], u: [i128; 2]| {
+            let by = |r: i64| [0, 1].map(|i| c[i] + (u[i] * i128::from(r) / UNIT) as i64);
+            [ROUND, AT_CORNER].map(by).into_iter().find(&stands)
+        };
+        let corners = rings.iter().flat_map(|r| {
+            let n = r.len();
+            (0..n).filter_map(move |k| Some((r[k], outward(r[(k + n - 1) % n], r[k], r[(k + 1) % n])?)))
+        });
+        let mut by: Vec<[i64; 2]> = corners.filter_map(|(c, u)| out(c, u)).collect();
+        by.extend(points[1..points.len() - 1].iter().filter(|p| stands(p)));
+        ends.into_iter()
+            .find_map(|end| super::under::round(from, end, &by, |a, b| self.walks(body, a, b)))
     }
 
     /// What lies loose underfoot about the way `points` of `body` (#8555): none off the dry open ground.

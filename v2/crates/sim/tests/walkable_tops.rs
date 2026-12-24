@@ -1555,6 +1555,32 @@ fn headroom_on_the_only_way_ends_the_walk_by_name() {
     }
 }
 
+/// #8145: nothing is between a body and its goal but what hangs 1.88 m up. One of 1.75 m walks straight under it; one of
+/// 1.9 m goes round it and is never under it. Before, it stood where the thing began until its walk ended.
+#[test]
+fn headroom_is_gone_round_where_the_ground_under_it_is_open() {
+    let things = [boxes(
+        "low",
+        [0, 0],
+        [300, 3000],
+        1980,
+        "[0,0,300,3000,0,1880,1980]",
+    )];
+    let (from, to) = ([-3000, 0], [3000, 0]);
+    let usual = went(&things, 1750, from, to);
+    assert!(usual.arrived, "{:?} {}", usual.ended, usual.skill);
+    assert!(usual.places.iter().all(|p| p.z.abs() < 50_000));
+    let w = went(&things, 1900, from, to);
+    assert!(w.arrived, "{:?} {}", w.ended, w.skill);
+    assert!(w.searches <= 5, "{} searches", w.searches);
+    for p in &w.places {
+        assert!(
+            p.x.abs() > 300_000 || p.z.abs() > 3_000_000,
+            "under it at {p:?}"
+        );
+    }
+}
+
 #[test]
 fn headroom_preflights_track_and_glide_landings_before_departure() {
     use replica::kinds::sizes::Build;
