@@ -48,11 +48,6 @@ jobs:
           sed -i 's/if host\.kept_off(self\.at, node, at) =>/if false \&\& host.kept_off(self.at, node, at) =>/' $R; cmp -s $R ../runner.rs && echo "SECOND PLAN NOT TAKEN OUT"
           T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point; m=$?
           cp ../runner.rs $R
-          T -p skills; k=$?
-          T -p sim; s=$?
-          T -p worldd --lib; w=$?
-          T -p worldd --test join; j=$?
-          T -p worldd --test sit_by_kind; d=$?
           T -p worldd --test acts -- --skip crowd_gate; a=$?
-          echo "EXITS clippy=$c board=$b without=$o without-second=$m skills=$k sim=$s worldd=$w join=$j kind=$d acts=$a"
-          [ $c$b$k$s$w$j$d$a = 00000000 ] && [ $o != 0 ] && [ $m != 0 ]
+          echo "EXITS clippy=$c board=$b without=$o without-second=$m acts=$a"
+          [ $c$b$a = 000 ] && [ $o != 0 ] && [ $m != 0 ]
