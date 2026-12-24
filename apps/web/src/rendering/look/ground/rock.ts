@@ -10,11 +10,14 @@ export function noise3(x: number, y: number, z: number, s: number): number {
   const low = (hash(i, j, a) * (1 - u) + hash(i + 1, j, a) * u) * (1 - v) + (hash(i, j + 1, a) * (1 - u) + hash(i + 1, j + 1, a) * u) * v;
   return low * (1 - w) + ((hash(i, j, b) * (1 - u) + hash(i + 1, j, b) * u) * (1 - v) + (hash(i, j + 1, b) * (1 - u) + hash(i + 1, j + 1, b) * u) * v) * w;
 }
+const NEXT = [13, 4, 10, 12, 14, 16, 22, 1, 3, 5, 7, 9, 11, 15, 17, 19, 21, 23, 25, 0, 2, 6, 8, 18, 20, 24, 26];
 /** What a break leaves: each piece of the surface tilts a way of its own, with a low step to the next. */
 function broken(x: number, y: number, z: number, s: number): number {
   const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z); let near = 9, A = 0, B = 0, C = 0, D = 0;
-  for (let c = 0; c < 27; c++) {
-    const a = i + c % 3 - 1, b = j + Math.floor(c / 3) % 3 - 1, e = k + Math.floor(c / 9) - 1, d = s + e * 131, dx = x - a - hash(a, b, d), dy = y - b - hash(a, b, d + 1), dz = z - e - hash(a, b, d + 2), l = dx * dx + dy * dy + dz * dz;
+  const u = x - i, v = y - j, w = z - k;
+  for (const c of NEXT) { // its own cell first: most of the others are farther off than what that one holds
+    const p = c % 3 - 1, q = Math.floor(c / 3) % 3 - 1, r = Math.floor(c / 9) - 1, fx = p === 0 ? 0 : p < 0 ? u : 1 - u, fy = q === 0 ? 0 : q < 0 ? v : 1 - v, fz = r === 0 ? 0 : r < 0 ? w : 1 - w; if (fx * fx + fy * fy + fz * fz >= near) continue;
+    const a = i + p, b = j + q, e = k + r, d = s + e * 131, dx = u - p - hash(a, b, d), dy = v - q - hash(a, b, d + 1), dz = w - r - hash(a, b, d + 2), l = dx * dx + dy * dy + dz * dz;
     if (l < near) { near = l; A = a; B = b; C = e; D = dx * (hash(a, b, d + 3) - 0.5) + dy * (hash(a, b, d + 4) - 0.5) + dz * (hash(a, b, d + 5) - 0.5); }
   }
   return D + 0.22 * (hash(A, B, s + C * 131 + 6) - 0.5);
