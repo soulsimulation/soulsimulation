@@ -4440,10 +4440,10 @@ mod roams;
 mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
-#[path = "edit_served/take_entry.rs"]
-mod take_entry;
 #[path = "edit_served/take_apart.rs"]
 mod take_apart;
+#[path = "edit_served/take_entry.rs"]
+mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 #[path = "edit_served/undo_after.rs"]

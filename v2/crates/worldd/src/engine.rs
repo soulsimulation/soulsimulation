@@ -3060,8 +3060,7 @@ fn way_out(
     (crew, part): (Id, Id),
     load: &Load,
     taken: &crate::assembly::Taken,
-    slot: (Vec3, replica::pose::Quat),
-    joined_take: bool,
+    (slot, joined_take): ((Vec3, replica::pose::Quat), bool),
 ) -> R<sim::assembly::Way> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
@@ -6923,8 +6922,7 @@ impl Engine {
                             (activity, part),
                             l,
                             &check,
-                            slot,
-                            joined_take,
+                            (slot, joined_take),
                         ) {
                             Ok(way) => way,
                             // #9169: no clear way from where its crew stands, and it is fed out from elsewhere:

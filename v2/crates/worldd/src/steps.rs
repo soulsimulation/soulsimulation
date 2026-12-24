@@ -977,6 +977,29 @@ fn holder_to_wait(feet: [Vec3; 2], to: [Vec3; 2], room: i64) -> Option<usize> {
     }
 }
 
+/// Two going to the two ends of a part in its place, with what it is part of between them: the way round to the far
+/// end passes the near one, and two who meet there on their ways stop each other. The one with the shorter way waits
+/// until the other is nearer its own end than the ends are to each other.
+fn nearer_to_wait(feet: [Vec3; 2], to: [Vec3; 2]) -> Option<usize> {
+    let far = [0, 1].map(|i| apart(feet[i], to[i]));
+    let near = if far[0] <= far[1] { 0 } else { 1 };
+    let there = far.iter().any(|d| *d <= crate::bodies::ON_PLACE);
+    (!there && far[1 - near] > apart(to[0], to[1])).then_some(near)
+}
+
+#[test]
+fn i7794_the_one_with_the_shorter_way_lets_the_other_pass_first() {
+    let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let ends = [p(1_254, 607), p(-1_254, 607)];
+    let wait = |a, b| nearer_to_wait([a, b], ends);
+    // Both west of it: the one bound for the east end goes first, and the other once it is round.
+    assert_eq!(wait(p(-3_000, -1_200), p(-3_000, -400)), Some(1));
+    assert_eq!(wait(p(0, 2_000), p(-3_000, -400)), None);
+    // Each on its own side, or one there already: nobody waits.
+    assert_eq!(wait(p(3_000, 0), p(-3_000, 0)), None);
+    assert_eq!(wait(p(-3_000, 0), ends[1]), None);
+}
+
 #[test]
 fn i7793_two_holders_approaching_a_screen_leave_one_another_room() {
     let p = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
@@ -2650,16 +2673,20 @@ impl Engine {
                         .then_some(BuildWait::CheckingRoom)
                 });
             self.build_wait(&mut tree, activity, short, now);
-            // A take-down may bring both holders from the same side. Only the near holder waits, only
-            // while its stance cuts the other's approach, for at most ten seconds for this pair of places.
+            // A take-down may bring both from the same side. Only the near one waits, only while its stance cuts the
+            // other's approach, for at most ten seconds for this pair of places.
             let wait = if out
-                && job.is_some_and(|(part, _)| self.part_stands(&tree, part))
+                && let Some((part, _)) = job
                 && let ([a, b, ..], [(_, left, _), (_, right, _)]) =
                     (free.as_slice(), places.as_slice())
                 && let (Some(f), Some(g)) = (c.body(a.body), c.body(b.body))
             {
                 let room = body_class(c, a.body).apart_mm(body_class(c, b.body)) * 1000;
-                holder_to_wait([f.pose.position, g.pose.position], [*left, *right], room)
+                let (feet, to) = ([f.pose.position, g.pose.position], [*left, *right]);
+                match self.part_stands(&tree, part) {
+                    true => holder_to_wait(feet, to, room),
+                    false => nearer_to_wait(feet, to),
+                }
                     .filter(|_| !self.takes_held_up(activity, *left, *right, now))
                     .map(|i| free[i].body)
             } else {

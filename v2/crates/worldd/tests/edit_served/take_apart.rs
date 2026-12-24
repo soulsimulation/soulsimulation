@@ -572,6 +572,14 @@ fn all_down(y: &Yard) {
             println!("{:?}: {why:?}", world_since(&y.w, from));
             said = why;
         }
+        if world_since(&y.w, from).as_secs().is_multiple_of(4) {
+            let feet = y.bodies.iter().take(4).map(|b| {
+                let (on, _, p) = where_is(&y.w, *b);
+                let away = if on == Some(y.w.ground) { "" } else { "*" };
+                format!("{away}({}, {})", p.x / 1000 - testworld::SITE_X, p.z / 1000 - testworld::YARD_Z)
+            });
+            println!("{:?}: {}", world_since(&y.w, from), feet.collect::<Vec<_>>().join(" "));
+        }
         for k in y.down() {
             if home(&k) && seen.insert(k.clone()) {
                 println!("{k} down after {:?}", world_since(&y.w, from));
