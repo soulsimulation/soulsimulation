@@ -928,3 +928,39 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
         long[0], long[1]
     );
 }
+
+/// TRIAL ONLY: how long a search takes past one and past five on their way, with all measured and with only what is near.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn trial_past_one_and_past_five() {
+    let (make, ground) = (car(), yard(120, &[]));
+    let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), [80 * M, 0]) else {
+        panic!("a way");
+    };
+    let m = Moving {
+        make: make.clone(),
+        table: course(&way, &make, |_| 0, 0).unwrap().load().unwrap(),
+        placed: 0,
+    };
+    let (points, r) = m.over(m.span(100_000)).points();
+    for n in [0, 1, 5] {
+        let mut ground = ground.clone();
+        for k in 0..n {
+            let on = |p: &Xz| ([p[0] + k * 18 * M, p[1] - 6 * M], r);
+            ground.about.extend(points.iter().map(on));
+        }
+        let mut found = Vec::new();
+        for plain in [true, false] {
+            PLAIN.store(plain, std::sync::atomic::Ordering::Relaxed);
+            let begun = std::time::Instant::now();
+            found.push(seek(&ground, &make, at(-10, -15, 90_000), [90 * M, 12 * M]));
+            println!(
+                "FIVE {n} on their way, {} points, all measured {plain}: {:?}",
+                ground.about.len(),
+                begun.elapsed()
+            );
+        }
+        assert_eq!(found[0], found[1], "the same is found");
+    }
+    PLAIN.store(false, std::sync::atomic::Ordering::Relaxed);
+}
