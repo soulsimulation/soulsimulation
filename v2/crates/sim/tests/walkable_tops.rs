@@ -1219,7 +1219,10 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                     let p = runner.controller.body(who).unwrap().pose.position;
                     assert!(p.x.abs() > 1_200_000 || p.z.abs() > 1_200_000, "{p:?}");
                 }
-                assert!(arrived(&runner, who).is_some(), "{height}, {side}, {build:?}");
+                assert!(
+                    arrived(&runner, who).is_some(),
+                    "{height}, {side}, {build:?}"
+                );
                 continue;
             }
             walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
@@ -1600,7 +1603,11 @@ fn headroom_is_gone_round_from_close_by() {
     ] {
         let w = went(&things, 2000, from, to);
         assert!(w.arrived, "{from:?} to {to:?}: {:?} {}", w.ended, w.skill);
-        assert!(w.searches <= 8, "{from:?} to {to:?}: {} searches", w.searches);
+        assert!(
+            w.searches <= 8,
+            "{from:?} to {to:?}: {} searches",
+            w.searches
+        );
         for p in &w.places {
             let off = [(p.x - 150_000).abs() - 50_000, p.z.abs() - 1_550_000].map(|d| d.max(0));
             let far = off[0].pow(2) + off[1].pow(2) >= 280_000_i64.pow(2);
@@ -1655,7 +1662,11 @@ fn headroom_preflights_track_and_glide_landings_before_departure() {
             }
             let edge = -(1_200 + 341) * 1000;
             let under = Vec3::new(edge + 20_000, 0, 0);
-            let beside = if fits { under } else { Vec3::new(edge - 2_000, 0, 0) };
+            let beside = if fits {
+                under
+            } else {
+                Vec3::new(edge - 2_000, 0, 0)
+            };
             assert_eq!(t.may_walk_to(&body, under), fits);
             assert_eq!(t.beside_low(&body, g, under), beside);
             assert!(t.may_walk_to(&body, beside));

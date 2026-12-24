@@ -79,7 +79,9 @@ pub(super) fn out_from(
         .filter_map(|(a, b)| {
             let on = super::town::nearest_on(p, a, b);
             let l = length(p, on);
-            let past = |k: usize| on[k] + (i128::from(on[k] - p[k]) * i128::from(PAST) / i128::from(l)) as i64;
+            let past = |k: usize| {
+                on[k] + (i128::from(on[k] - p[k]) * i128::from(PAST) / i128::from(l)) as i64
+            };
             (l > 0).then(|| (l + PAST, [past(0), past(1)]))
         })
         .filter(|(l, _)| *l <= within)

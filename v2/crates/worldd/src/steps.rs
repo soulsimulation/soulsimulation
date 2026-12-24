@@ -3598,11 +3598,17 @@ impl Engine {
             let hangs = || {
                 let ph = tree.handle(plan)?;
                 let at = sim::ground::scene::slot_point(tree, ph, slot)?;
-                sim::ground::scene::xform_to(tree, ph, gh).ok()?.point(at).ok()
+                sim::ground::scene::xform_to(tree, ph, gh)
+                    .ok()?
+                    .point(at)
+                    .ok()
             };
-            let hangs = hangs().filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
+            let hangs =
+                hangs().filter(|at| at.y.saturating_sub(origin.y) >= sim::ground::BODY_HIGH * 1000);
             let under = |m: &&Member| {
-                hangs.is_some_and(|at| at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000)
+                hangs.is_some_and(|at| {
+                    at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000
+                })
             };
             let mut stock: Vec<_> = tree
                 .children(gh)

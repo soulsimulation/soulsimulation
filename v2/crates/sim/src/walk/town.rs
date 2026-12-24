@@ -1487,7 +1487,9 @@ impl Town {
     /// ([`crate::orders::ARRIVED`], #8145).
     pub fn beside_low(&self, body: &Body, node: Id, to: Vec3) -> Vec3 {
         let on = self.surfaces_for(self.size_of(body.id));
-        let Some(s) = on.and_then(|s| s.get(&node)).filter(|_| !self.head_fits(body, node, to))
+        let Some(s) = on
+            .and_then(|s| s.get(&node))
+            .filter(|_| !self.head_fits(body, node, to))
         else {
             return to;
         };
@@ -6034,7 +6036,10 @@ impl<'a> View<'a> {
             let [x, z] = [b[0] - a[0], b[1] - a[1]];
             let l = (sq(x) + sq(z)).isqrt().max(1);
             let off = |d: i64| (i128::from(d) * i128::from(AT_CORNER) / l) as i64;
-            let beside = [[a[0] - off(z), a[1] + off(x)], [a[0] + off(z), a[1] - off(x)]];
+            let beside = [
+                [a[0] - off(z), a[1] + off(x)],
+                [a[0] + off(z), a[1] - off(x)],
+            ];
             self.walks(body, a, b) && (a == from || beside.into_iter().all(|a| head(a, b)))
         };
         let way = |end| Some((super::under::round(from, end, &by, walks)?, end == to));
