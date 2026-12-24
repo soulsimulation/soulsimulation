@@ -49,13 +49,18 @@ const GROUND_SLACK = 0.05;
  *  allocates nothing): ±8192 tiles each way, ±262 km of 32 m tiles. */
 export const KEY_SPAN = 16384;
 export const tileKey = (tx: number, tz: number) => ((tx + 8192) * KEY_SPAN + (tz + 8192)) | 0;
+/** The tile (tx, tz) of a key. */
+export const tileOf = (k: number): [number, number] => [Math.floor(k / KEY_SPAN) - KEY_SPAN / 2, (k % KEY_SPAN) - KEY_SPAN / 2];
 
+/** An array that is only read. A tile's arrays are never written once it is drawn, as tiles of open water share theirs
+ *  (`openWater`): an edit gives a tile that is drawn anew, with arrays of its own. */
+type Fixed<A extends Int16Array | Uint16Array | Uint8Array | Float32Array> = Omit<A, 'fill' | 'set' | 'sort' | 'reverse' | 'copyWithin' | number> & { readonly [i: number]: number };
 export type Tile = {
   tx: number; tz: number; base: number;
-  ground: Int16Array; bottom: Int16Array; top: Int16Array; flags: Uint8Array; room: Uint16Array;
-  c2: Float32Array; c8: Float32Array; c32: number;
+  ground: Fixed<Int16Array>; bottom: Fixed<Int16Array>; top: Fixed<Int16Array>; flags: Fixed<Uint8Array>; room: Fixed<Uint16Array>;
+  c2: Fixed<Float32Array>; c8: Fixed<Float32Array>; c32: number;
   /** The rooms that reach this tile (room table indices). */
-  rooms: Uint16Array;
+  rooms: Fixed<Uint16Array>;
 };
 
 /** Rooms by index (0 unused): floor, ceiling and roof heights, outlines and node ids. */
@@ -66,8 +71,21 @@ export type Rooms = { y0: Float32Array; y1: Float32Array; roof: Float32Array; ri
 export type Terrain = { size: number; n: number; tiles: Map<number, Float32Array>; max: Map<number, Float32Array> };
 export const TB = 8;
 
-/** What a worker sends: tiles drawn (whole), tiles gone, and the room table when it changed. */
-export type TileUpdate = { tiles: Tile[]; gone: number[]; rooms?: Rooms; terrain?: Terrain | null };
+/** What a worker sends: tiles drawn (whole), tiles gone, and the room table when it changed. `water`: the keys of the tiles
+ *  that hold nothing but water at `level`, which `apply` makes of one set of arrays (a lake 4 km across has 15,000). */
+export type TileUpdate = { tiles: Tile[]; gone: number[]; water?: { level: number; keys: number[] }[]; rooms?: Rooms; terrain?: Terrain | null };
+
+/** Heights as a tile holds them: cm over its `base`. */
+export const cm = (v: number): number => Math.max(-32767, Math.min(32766, Math.round(v * 100)));
+
+/** Levels of open water whose arrays are kept for the next tiles (a level that changes leaves its old ones behind). */
+const OPEN_KEPT = 16;
+/** What a tile of open water at `level` holds, but where it lies: as `drawTile` draws one whose ground is all under it. */
+function openWater(level: number): Omit<Tile, 'tx' | 'tz'> {
+  const C = N * N, base = Math.floor(level) - 1, c32 = Math.fround(level);
+  return { base, ground: new Int16Array(C).fill(cm(c32 - base)), bottom: new Int16Array(C).fill(32767), top: new Int16Array(C).fill(-32768), flags: new Uint8Array(C).fill(WATER), room: new Uint16Array(C),
+    c2: new Float32Array(256).fill(level), c8: new Float32Array(16).fill(level), c32, rooms: new Uint16Array(0) };
+}
 
 export function emptyRooms(): Rooms {
   return { y0: new Float32Array(1), y1: new Float32Array(1), roof: new Float32Array(1), rings: [new Float64Array(0)], ids: [''] };
@@ -119,9 +137,17 @@ export class SpaceMap {
     return this.last;
   }
 
+  /** The arrays of open water at each level, which its tiles share (a tile's arrays are only read, `Fixed`). */
+  private readonly open = new Map<number, Omit<Tile, 'tx' | 'tz'>>();
+
   /** Takes a worker's update: whole tiles replace their old selves. */
   apply(u: TileUpdate): void {
     this.lastKey = -1; this.last = undefined;
+    for (const { level, keys } of u.water ?? []) {
+      let w = this.open.get(level); if (!w) { if (this.open.size >= OPEN_KEPT) this.open.clear(); this.open.set(level, (w = openWater(level))); }
+      for (const k of keys) { const [tx, tz] = tileOf(k); u.tiles.push({ tx, tz, ...w }); }
+    }
+    u.water = undefined;
     for (const k of u.gone) this.tiles.delete(k);
     for (const t of u.tiles) this.tiles.set(tileKey(t.tx, t.tz), t);
     if (u.rooms) this.rooms = u.rooms;
@@ -132,7 +158,8 @@ export class SpaceMap {
   /** Bytes held by the tiles, the room table and the terrain copy. */
   bytes(): number {
     let b = 0;
-    for (const t of this.tiles.values()) b += t.ground.byteLength * 3 + t.flags.byteLength + t.room.byteLength + t.c2.byteLength + t.c8.byteLength + t.rooms.byteLength + 64;
+    const seen = new Set<Tile['ground']>();
+    for (const t of this.tiles.values()) if (seen.has(t.ground)) b += 64; else { seen.add(t.ground); b += t.ground.byteLength * 3 + t.flags.byteLength + t.room.byteLength + t.c2.byteLength + t.c8.byteLength + t.rooms.byteLength + 64; }
     const r = this.rooms;
     b += r.y0.byteLength * 3 + r.rings.reduce((a, x) => a + x.byteLength, 0);
     if (this.terrain) for (const h of this.terrain.tiles.values()) b += h.byteLength;

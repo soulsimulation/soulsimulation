@@ -11,9 +11,9 @@ are `v2/tools/ops/src/drill.rs`; the ten-kill test is `v2/tools/ops/o3-kill.sh`.
 before the claim is held (R17): the claim is made on the shipping thread, tried with back-off while the store does not
 answer, and the records written meanwhile are shipped under it once it is held; the history archive writes nothing
 before then, and acts with stakes stay fenced, since the mark cannot move before it. A refusal of another kind
-(`restart-gap`, another writer's claim) ends the start by name. Each
-start claims again (`shipping::take_over`, as `ops world --restart`) and ships from the mark plus one, so the history
-read from record 0 holds every record once, in order (`crates/worldd/tests/serve.rs`, three SIGKILLs). It also
+(`restart-gap`, another writer's claim) ends the start by name; one refused `restart-gap` has taken no claim (#10475).
+Each start claims again (`shipping::take_over`, as `ops world --restart`) and ships from the mark plus one, so the
+history read from record 0 holds every record once, in order (`crates/worldd/tests/serve.rs`, three SIGKILLs). It also
 archives its history (V3) under `h/<world>/<lineage>/`, which the page's history plays
 (`v2/tools/ops/o3b-history.mjs`), with the open day's event index written as it stands every 5 s, and names it in
 `views/world.json` (`"history": "../../s/h/<world>/<lineage>/"`), where pairing finds it for a Soul's `history`
@@ -47,30 +47,40 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
 - **A piece seals** when its oldest record has waited 10 s less the slowest of the last 16 uploads and 0.1 s (two
   polls of 50 ms: the hand-over and the look), at 8 MiB, or at once when a record holds an act that cannot be undone.
   So no acknowledged act is older than 10 s when its piece lands, a busy world uploads a piece about every 10 s, and
-  **a world with no new records uploads nothing.**
+  **a world with no new records uploads nothing.** A piece holds 8 MiB of records at most, and one longer record goes
+  alone, so after the store was away what waited goes in pieces of the usual size (#10474).
+- **While the store is away** (#10474) the shipper keeps the one piece it tries, the same until it has landed, and up to
+  64 MiB of records wait in memory; the rest stay in the log on the disk, which the compactor keeps, and are read from
+  there once the store answers. Nothing is dropped.
 - **A stop ships what waits** (#9732). At SIGTERM or SIGINT the shipper is asked first and from then on seals at each
-  look, however young the records are. Once the stream's backup is drained, the stop waits for the records the log had
-  then, 3 s at most and inside the stop's own limit, and says one line: `worldd: the log's last records are in the store
-  before the stop`, or `... are not in the store before the stop: <n> wait, from record <k>` (or that this start never
-  held the world's claim). Those are in the world's folder alone until it starts again, and so is what the world wrote
-  after that wait began. A crash, a kill or a lost machine still loses up to the 10 s.
-- **How far behind it is** (#9769): `health.json`'s `shipping` has `waiting`, the records on the disk that are not in the
-  store yet, and `behind_s`, how long the oldest known to has waited. Both go on counting while the store gives no answer
-  and before the claim is held. Up to about 20 s is a world that keeps up; the watcher tells it from 15 minutes on
-  ([alerts.md](alerts.md)).
+  look, however young the records are. Once the stream's backup is drained, the stop waits until the records the log
+  had then have landed and the mark names them (#10474), 3 s at most and inside the stop's own limit, and says one
+  line: `worldd: the log's last records are in the store before the stop`, or `... are not in the store before the
+  stop: <n> wait, from record <k>` (or that this start never held the world's claim). Those are in the world's folder
+  alone until it starts again, and so is what the world wrote after that wait began. A crash, a kill or a lost machine
+  still loses up to the 10 s.
+- **How far behind it is** (#9769): `health.json`'s `shipping` has `waiting`, the records on the disk that are not in
+  the store yet, and `behind_s`, how long the oldest known to has waited. Both go on counting while the store gives no
+  answer and before the claim is held. `queued` and `queued_bytes` are those of them that wait in memory, `in_log`
+  those left in the log for later. A piece's age counts from when the shipper took its oldest record, so after the
+  store was away the last, small piece goes up to a seal age later than it would have. Up to about 20 s is a world that
+  keeps up; the watcher tells it from 15 minutes on ([alerts.md](alerts.md)).
 - **A piece is one object,** created only (`If-None-Match: *`), at T11's part name
   `part/<lineage>/<zone>/<epoch>/<token>/<record>`, its sequence the log record it starts at: `{1: format, 2: T6
   header bytes, 3: first record, 4: [record, ...]}`, then its CRC-32C, little-endian. A retry that finds its own bytes
   under the name goes on; other bytes there stop the ship (`part-exists`).
 - **Two marks.** `landed`: records in the bucket, moved on the provider's success. `recorded`: the directory record's
   mark (`world/<lineage>/<zone>`, field 6), moved by W8's `Directory::ship` when a landed record holds an act that
-  cannot be undone, each time the checkpoint pointer moves (O3b, #3458), and once 64 MiB of records have landed past it
-  (1 MiB while the disk is low; #10460), always to the last record landed. A move the store refuses is made with the
-  next piece. Such an act is acknowledged only below `recorded`, and the log on the disk is given back only up to it, so
-  the log is shortened by weight too, not only by time. Moving the record at every piece would double the uploads
-  (518,400 a month, $2.33), so it moves only when something waits on it, a checkpoint ships (at most one each ten
-  minutes), or that much has landed. Since it follows the pointer, a takeover (`from` = mark + 1) never starts before
-  the pointer, and a reader from record 0 reads the lost writer's pieces up to it.
+  cannot be undone, each time the checkpoint pointer moves (O3b, #3458), once 8 MiB of records, a piece's worth, have
+  landed past it (1 MiB while the disk is low; #10460, #10474), and at a stop once nothing waits any more, always to
+  the last record landed. So what a claim landed past the mark goes again whole in the first piece of the next claim,
+  which begins one past the mark: once that piece has landed, a reader no longer finds the older claim's. A move the
+  store refuses is made with the next piece. Such an act is acknowledged only below `recorded`, and the log on the disk
+  is given back only up to it, so the log is shortened by weight too, not only by time. Moving the record at every
+  piece would double the uploads (518,400 a month, $2.33), so it moves only when something waits on it, a checkpoint
+  ships (at most one each ten minutes), that much has landed, or the world stops. Since it follows the pointer, a
+  takeover (`from` = mark + 1) never starts before the pointer, and a reader from record 0 reads the lost writer's
+  pieces up to it.
 - **A takeover that landed nothing** (a restore or a restart that died after its claim and before its first upload)
   cuts nothing: a reader at its `from` finds no piece of it there and reads the claim before it
   (`shipping::piece_at`), so the next takeover keeps the records past the mark.
@@ -89,28 +99,30 @@ No store setting goes in `directory.env`: secrets.env is the one place, and ever
   that moved under it, fenced or not (#7696). A rebuild reads the directory record, the pointer, one checkpoint and
   the pieces from the one holding its record, not a world's whole life, except after a skipped pointer: then it reads
   every piece from record 0 until the takeover's first checkpoint replaces it.
-- **Two gauges** (`Mark::gauges`): seconds the oldest record not yet off the machine has waited, and its acts.
+- **Two gauges** (`Mark::gauges`), of the records the shipper has taken: seconds the oldest not yet off the machine has
+  waited since, and their acts. What still waits in its window or in the log is not in them; `health.json`'s `waiting`
+  and `behind_s` count every record on the disk.
 - **The bucket is private.** Pieces, checkpoints and the pointer sit beside V3's packed objects
   ([archive.md](../archive.md)) in the same bucket and are never served.
 
 ## What it costs
 
-R2 charges $4.50 a million writes. `cargo run -p ops --release -- ship-count <dir>` (from `v2/`) runs V3's busy
-hour (100 of 1,000 bodies stepping each 50 ms tick) on a fake clock through the shipper, V3's archiver and K5's
+R2 charges $4.50 a million writes. `cargo run -p ops --bin ops --release -- ship-count <dir>` (from `v2/`) runs V3's
+busy hour (100 of 1,000 bodies stepping each 50 ms tick) on a fake clock through the shipper, V3's archiver and K5's
 checkpoints (each 8 MiB of log) into the in-memory store, and scales the hour by 720:
 
 | Writes | An hour | A month | Cost |
 |---|---|---|---|
 | Pieces | 362 | 260,640 | $1.173 |
 | Checkpoints and pointers | 6 + 6 | 8,640 | $0.039 |
-| V3's objects, manifests, head, bundles, index | 52 | 37,440 | $0.168 |
-| Directory marks (no act with stakes in the busy load) | 0 | 0 | $0 |
-| Together | 426 | 306,720 | $1.380 |
+| V3's objects, manifests, head, bundles, indexes, views | 104 | 74,880 | $0.337 |
+| Directory marks (no act with stakes in the busy load) | 122 | 87,840 | $0.395 |
+| Together | 600 | 432,000 | $1.944 |
 
-Each 64 MiB of log adds one directory write (#10460): about 19 in this hour of 150 checkpoints of 8 MiB, $0.06 a month,
-reckoned. Each act that cannot be undone adds at most one, and none when its piece also carries another. A
-seal age of 5 s doubles the pieces; a checkpoint shipped at each of K5's checkpoints (about 150 an hour here) would
-add $0.97 a month, so they are thinned to one each ten minutes.
+The bar is $2 a month together. The mark moves once 8 MiB have landed past it (#10474); each 64 MiB it was 19 writes
+in this hour, $0.062 a month. Each act that cannot be undone adds at most one, and none when its piece also carries
+another. A seal age of 5 s doubles the pieces; a checkpoint shipped at each of K5's checkpoints (about 150 an hour
+here) would add $0.97 a month, so they are thinned to one each ten minutes.
 
 ## Running the drill
 
@@ -144,10 +156,14 @@ bucket or keys.
 
 - **Shipping from the clock thread,** or a clock thread that waits for an upload: world time stops while the bucket
   is slow.
+- **Sending all that waits as one piece,** or a piece that changes between two tries: a piece has one usual size, and
+  the store finds its own bytes at the next try (#10474).
 - **A seal age of a fixed 10 s:** the upload's own time pushes the oldest act past the loss bar.
 - **Releasing an act that cannot be undone on `landed`:** a takeover from the record's older mark rolls it back.
 - **Moving the directory record at every piece:** twice the writes, over the $2 bar.
 - **Moving it only with a checkpoint:** the log keeps ten minutes of records on the disk, whatever they weigh (#10460).
+- **Moving it only after more than a piece's worth:** a machine lost while a restarted world catches up leaves a restore
+  without what the first new piece does not hold (#10474).
 - **A checkpoint pointer naming a checkpoint whose records are not all landed:** a rebuild replays from a hole.
 - **A checkpoint pointer naming a piece not landed yet** (a takeover's first checkpoint, at its first record): a
   rebuild finds no piece and is refused `restore-nothing-shipped` though every record is in the store (#7660).
