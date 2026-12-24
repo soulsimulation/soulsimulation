@@ -56,6 +56,18 @@ export class V2History {
     }
     return [];
   }
+  /** #10378: the times whose own minutes the world no longer keeps, as the past windows read last met them: from the end
+   *  of a minute that stayed (`at` its start) to the next one. */
+  private readonly gaps: { at: number; from: number; to: number }[] = [];
+  /** The start (µs) of the minute the world is shown as at `at` (µs), when what happened after that minute is no longer
+   *  kept; null: the picture is `at`'s own. */
+  asItWasAt(at: number): number | null { return this.gaps.find((g) => g.from <= at && at < g.to)?.at ?? null; }
+  private met(s: Seeked): void {
+    const old = this.gaps.findIndex((g) => g.at === s.start);
+    if (old >= 0) this.gaps.splice(old, 1);
+    if (s.thinned) this.gaps.push({ at: s.start, from: s.start + s.length, to: s.next ?? Infinity });
+    if (this.gaps.length > 24) this.gaps.shift();
+  }
   /** The world's things as they were, on the page's picture (things-then.ts); null until a past window is read. */
   things: ThingsPast | null = null;
   private readonly parts:CarriedParts|undefined;
@@ -162,7 +174,7 @@ export class V2History {
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
-      weather.push(...weatherIn(s)); changes.push(...changesIn(s));
+      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s));
       // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
       const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
       feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read);
