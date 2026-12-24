@@ -532,8 +532,21 @@ pub struct Bodies {
     rooms: Rooms,
 }
 
-/// [`Bodies::rooms`]: (room, kind) to the things with a seat there.
-type Rooms = BTreeMap<(Id, String), BTreeSet<Id>>;
+/// [`Bodies::rooms`]: (room, kind) to the things with a seat there, and each of them to where it is filed, so taking one
+/// out reads no other (#4932).
+#[derive(Default)]
+struct Rooms {
+    of: BTreeMap<(Id, String), BTreeSet<Id>>,
+    at: BTreeMap<Id, BTreeSet<(Id, String)>>,
+}
+
+impl Rooms {
+    fn put(&mut self, room: Id, kind: &str, thing: Id) {
+        let key = (room, kind.to_owned());
+        self.at.entry(thing).or_default().insert(key.clone());
+        self.of.entry(key).or_default().insert(thing);
+    }
+}
 
 /// Files `thing`, its seat on `floor`, in `rooms` as `tree` holds it ([`Bodies::rooms`]).
 fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
@@ -549,7 +562,7 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
     for _ in 0..64 {
         let Some(r) = room else { break };
         for k in [&plain, &entry] {
-            rooms.entry((r, k.clone())).or_default().insert(thing);
+            rooms.put(r, k, thing);
         }
         room = up;
         up = up.and_then(|u| node(u)?.parent());
@@ -559,13 +572,17 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// Takes `things` out of every room of `rooms` they are filed in ([`Bodies::refile_seats`]); a room and kind left
 /// with no thing is dropped.
 fn unfile(rooms: &mut Rooms, things: &BTreeSet<Id>) {
-    if things.is_empty() {
-        return;
+    for thing in things {
+        for key in rooms.at.remove(thing).unwrap_or_default() {
+            let Some(filed) = rooms.of.get_mut(&key) else {
+                continue;
+            };
+            filed.remove(thing);
+            if filed.is_empty() {
+                rooms.of.remove(&key);
+            }
+        }
     }
-    rooms.retain(|_, filed| {
-        filed.retain(|t| !things.contains(t));
-        !filed.is_empty()
-    });
 }
 
 /// Where the log last had each body: its pose, and its stance when that pose is in a seat's slot (K18, #3160;
@@ -837,7 +854,7 @@ impl Bodies {
             places_off: BTreeMap::new(),
             places_again: BTreeMap::new(),
             sleeping: BTreeMap::new(),
-            rooms: BTreeMap::new(),
+            rooms: Rooms::default(),
         })
     }
 
@@ -1144,6 +1161,7 @@ impl Bodies {
     /// (#8920: one kept from it in a closed container is not there for it).
     pub fn has_kind(&self, room: Id, kind: &str, sees: &dyn Fn(Id) -> bool) -> bool {
         self.rooms
+            .of
             .get(&(room, kind.to_owned()))
             .is_some_and(|t| t.iter().any(|t| self.slots.place(*t).is_some() && sees(*t)))
     }
@@ -1168,9 +1186,10 @@ impl Bodies {
         let mut best: Option<(i128, Id)> = None;
         // A thing filed under two kinds (its plain kind and its entry's) is met twice with any kind: the same key.
         let things: Box<dyn Iterator<Item = Id> + '_> = match kind {
-            Some(k) => Box::new(self.rooms.get(&(room, k.to_owned()))?.iter().copied()),
+            Some(k) => Box::new(self.rooms.of.get(&(room, k.to_owned()))?.iter().copied()),
             None => Box::new(
                 self.rooms
+                    .of
                     .range((room, String::new())..)
                     .take_while(move |((r, _), _)| *r == room)
                     .flat_map(|(_, t)| t.iter().copied()),
@@ -1209,6 +1228,7 @@ impl Bodies {
         let pose = self.runner.controller.body(body)?.pose;
         let from = (pose.frame.node, pose.position, room == self.town.ground);
         self.rooms
+            .of
             .get(&(room, kind.to_owned()))?
             .iter()
             .filter(|t| may(**t))
@@ -3218,6 +3238,18 @@ impl Bodies {
         }
     }
 
+    /// #10423: who is in the way of the bare sit or lie that act `id` still waits to begin, with what to do next, named by
+    /// the hiding rule of the wait's own words. None for any other act, or with nobody in its way.
+    pub fn sit_held_by(&self, tree: &Tree, id: Id) -> Option<String> {
+        let w = self
+            .waiting
+            .iter()
+            .find(|w| w.id == id && w.stance.is_some())?;
+        let r = (self.slots).way_refused(&self.runner.controller, w.body, w.place?)?;
+        let words = sim::forms::way_waited(r).detail;
+        Some(self.way_unnamed(tree, w.body, (w.place?, None), words))
+    }
+
     /// Commits the sits and rises whose reach the planner has found since they were asked: the rises in the order
     /// asked, then the sits together in B3's stable order. A sit that waits on a body in its way reads who may see whom
     /// in `world`, the world's tree now, else in the walking map's (#8941: a body in a closed container now, not only
@@ -3332,9 +3364,10 @@ impl Bodies {
                         && self.still_sit.get(&id).is_some_and(|(end, _)| now >= *end) =>
                 {
                     let tree = world.map_or(&self.town.tree, |w| w.tree);
+                    let e = sim::forms::way_waited(e);
                     Err(Refusal {
-                        name: "place-way-taken",
                         detail: self.way_unnamed(tree, body, (thing, slot), e.detail),
+                        ..e
                     })
                 }
                 // #8746: a sit out of reach names the body in its way by the same rule.
@@ -5711,17 +5744,18 @@ mod refile_tests {
         let id = |n| Id::new(replica::ids::Scope([0x85; 16]), n).unwrap();
         let (hall, yard, moved, still) = (id(1), id(2), id(3), id(4));
         let key = |room: Id, kind: &str| (room, kind.to_owned());
-        let mut rooms = Rooms::new();
-        for kind in ["test:plain", "test:entry"] {
-            rooms.insert(key(hall, kind), BTreeSet::from([moved, still]));
-            rooms.insert(key(yard, kind), BTreeSet::from([moved]));
+        let kinds = ["test:entry", "test:plain"];
+        let mut rooms = Rooms::default();
+        for kind in kinds {
+            for (room, thing) in [(hall, moved), (hall, still), (yard, moved)] {
+                rooms.put(room, kind, thing);
+            }
         }
         unfile(&mut rooms, &BTreeSet::from([moved]));
-        let left: Rooms = ["test:entry", "test:plain"]
-            .into_iter()
-            .map(|kind| (key(hall, kind), BTreeSet::from([still])))
-            .collect();
-        assert_eq!(rooms, left);
+        let left = kinds.map(|kind| (key(hall, kind), BTreeSet::from([still])));
+        assert_eq!(rooms.of, BTreeMap::from(left));
+        let at = kinds.map(|kind| key(hall, kind));
+        assert_eq!(rooms.at, BTreeMap::from([(still, BTreeSet::from(at))]));
     }
 }
 
