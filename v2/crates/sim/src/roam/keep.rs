@@ -6,6 +6,8 @@
 //! moment and the walker goes on unhindered: this code makes the time short, it does not promise there is none. One who
 //! stops right on it has room again as soon as it can get away.
 
+use std::cell::Cell;
+
 use replica::pose::Vec3;
 use replica::roam::{self, Change, Moved, ONE, Reading, Rest, Roam, Run, TURN, Walk, unit};
 use replica::time::Micros;
@@ -37,6 +39,8 @@ const CLEAR: Micros = 3_000_000;
 const BETTER: i64 = 100_000;
 /// Room between it and somebody beyond both their own, once they have passed, µm.
 const PASSED: i64 = 300_000;
+/// How much way is asked for, in one look, for a way back to its walk, µm: past that its walk is chosen again.
+const BACK_MOST: i64 = 100_000_000;
 /// How far aside it may go, µm.
 const ASIDE: [i64; 3] = [600_000, 1_000_000, 1_500_000];
 /// Eight ways round, thousandths.
@@ -288,6 +292,7 @@ fn beginning(now: &Reading, t: Micros) -> Change {
         since: t,
         from: now.at,
         facing: now.facing,
+        heads: now.heads,
         glide: now.speed,
         went: now.went,
         runs: Vec::new(),
@@ -322,9 +327,18 @@ fn rejoin(
         hurries: false,
         sees: None,
     };
+    let left = Cell::new(BACK_MOST);
     let reaches = |a: Vec3, c: Vec3| {
-        flat(a) == flat(c) || (past(movers, a, c, wants.half) && ground.way(a, flat(c)).is_some())
+        if flat(a) == flat(c) {
+            return true;
+        }
+        if !past(movers, a, c, wants.half) {
+            return false;
+        }
+        left.set(left.get() - dist(flat(a), flat(c)));
+        left.get() >= 0 && ground.way(a, flat(c)).is_some()
     };
+    let mut round = None;
     // The same few places come again and again: each asked once.
     let mut by: Vec<(Vec3, Option<Vec<Run>>)> = Vec::new();
     for rest in roam.rests(change.since) {
@@ -332,7 +346,9 @@ fn rejoin(
         let k = known.unwrap_or_else(|| {
             let runs = if reaches(from, rest.at) {
                 Some(vec![run(rest.at)])
-            } else if reaches(from, begins) && reaches(begins, rest.at) {
+            } else if *round.get_or_insert_with(|| reaches(from, begins))
+                && reaches(begins, rest.at)
+            {
                 Some(vec![run(begins), run(rest.at)])
             } else {
                 None
@@ -376,6 +392,29 @@ pub fn onto(
         sees: None,
     }));
     rejoin(change, roam, wants, movers, ground)
+}
+
+/// Whether a thing on `moved` may go on for the next `for_s` µs from `t` on: that much of its way, straight, is open
+/// ground, or it stands. Asked while its walk is being checked on ground that was cut again.
+pub fn goes_on(moved: &Moved, t: Micros, for_s: Micros, ground: &impl Ground) -> bool {
+    let (a, c) = (moved.at(t).at, moved.at(t + for_s).at);
+    flat(a) == flat(c) || ground.way(a, flat(c)).is_some()
+}
+
+/// Whether what is left of `moved`'s change at `t` lies on open ground: from where it is to every end of a run to come.
+pub fn change_holds(moved: &Moved, t: Micros, ground: &impl Ground) -> bool {
+    let ahead = moved.change.as_ref().map(|c| c.ahead(t));
+    let mut at = moved.at(t).at;
+    ahead.unwrap_or_default().into_iter().all(|to| {
+        let open = flat(at) == flat(to) || ground.way(at, flat(to)).is_some();
+        at = to;
+        open
+    })
+}
+
+/// Where the glide of a thing that is as `now` ends when it stops.
+pub fn glides_to(now: &Reading) -> Vec3 {
+    beginning(now, 0).stands()
 }
 
 /// The walk of a thing that is as `now` at `t` and has nowhere to go: it stops, and rests there until another is chosen.

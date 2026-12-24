@@ -17,7 +17,8 @@
 //! - **Stored** as two fields of the thing's node, both written by the world alone: [`F_ROAM`], the walk, `{1: [[x, y, z],
 //!   ...], 2: speed, 3: [shortest, longest rest], 4: bow, 5: seed}`, and [`F_ROAM_NOW`], the last change, `{1: since, 2:
 //!   [x, y, z], 3: facing, 4: glide, 5: went, 6: [[[x, y, z], speed, stay, 1 when it hurries, facing it sees], ...], 7:
-//!   last facing}` (the last item of a run only when it stays for somebody). µm, µs and µm a second.
+//!   last facing, 9: the way it glides}` (the last item of a run only when it stays for somebody, 9 only when it is not 3). µm, µs and µm a second. A thing that has no
+//!   walk holds an empty map, or none, in the first, and may say in the second why ([`WHY`]).
 //!
 //! Whole numbers only (T4 rule 3), no platform `sin` or `cos`: every copy agrees to the micrometre. Choices come from
 //! the seed and counters, never from the world's random source. A facing is a unit vector on the ground, `[x, z]` in
@@ -36,6 +37,17 @@ use std::collections::BTreeMap;
 pub const F_ROAM: u64 = 112;
 /// Its last change: what it does until its walk holds again.
 pub const F_ROAM_NOW: u64 = 113;
+
+/// Whether the node of `fields` holds a walk: one that ceased to have any holds an empty one.
+pub fn has_walk(fields: &BTreeMap<u64, Value>) -> bool {
+    matches!(fields.get(&F_ROAM), Some(Value::Map(m)) if !m.is_empty())
+}
+
+/// The key of [`F_ROAM_NOW`] that says, beside an empty walk, why the thing stands where it was placed; and the one reason
+/// there is: neither there nor right beside it is ground it could walk on.
+pub const WHY: u64 = 8;
+pub const NO_GROUND: &str = "souls:no-open-ground";
+
 /// The refusal of anybody else's write of either.
 pub const WORLD_ONLY: &str = "edit.roam-walk";
 
@@ -43,7 +55,8 @@ pub const WORLD_ONLY: &str = "edit.roam-walk";
 pub const ROUND: Micros = 600_000_000;
 /// How long a resting thing takes to turn to its next way, µs.
 pub const TURN: Micros = 2_000_000;
-/// How long one that makes way takes for up to a quarter turn, µs; twice that for more, so it never whips round.
+/// How long one that makes way takes for up to a quarter turn, µs; twice that for more, so it never whips round. It goes as
+/// it turns: whoever sets out beside it is on it before it could have turned first.
 pub const HASTE: Micros = 800_000;
 /// How long it takes to come to its speed, and to stop from it, µs.
 pub const EASE: Micros = 600_000;
@@ -96,6 +109,8 @@ pub struct Reading {
     /// µm, in its parent's frame.
     pub at: Vec3,
     pub facing: [i64; 2],
+    /// The direction it moves in: its facing, but while it hurries and still turns.
+    pub heads: [i64; 2],
     /// Over the ground, µm a second.
     pub speed: i64,
     /// Walked on this way so far, µm along the way as walked; 0 at rest.
@@ -316,6 +331,7 @@ impl Way {
         Reading {
             at: self.point(d, self.off(u)),
             facing: self.facing(u),
+            heads: self.facing(u),
             speed: div_round(v * self.stretch(u), i128::from(self.len.max(1))),
             went: self.walked(u),
             doing,
@@ -670,6 +686,7 @@ fn still(at: Vec3, facing: [i64; 2], doing: Doing, sees: Option<[i64; 2]>) -> Re
     Reading {
         at,
         facing,
+        heads: facing,
         speed: 0,
         went: 0,
         doing,
@@ -683,10 +700,51 @@ pub struct Run {
     pub to: Vec3,
     pub speed: i64,
     pub stay: Micros,
-    /// It makes way for somebody: it turns fast.
+    /// It makes way for somebody: it turns fast, and as it goes.
     pub hurries: bool,
     /// It stays for somebody, who is in this direction.
     pub sees: Option<[i64; 2]>,
+}
+
+/// A run laid out: it turns for `turn` µs and sets out `first` µs into it.
+struct Leg {
+    turn: Micros,
+    first: Micros,
+    way: Way,
+    /// The facing it ends with.
+    to: [i64; 2],
+}
+
+impl Leg {
+    /// Until it is there and has turned, µs.
+    fn long(&self) -> Micros {
+        self.turn.max(self.first + self.way.dur())
+    }
+
+    /// `into` µs into it, from `at` facing `facing`.
+    fn read(&self, at: Vec3, facing: [i64; 2], run: &Run, into: Micros) -> Reading {
+        let now = if into < self.turn {
+            turned(facing, self.to, smooth(into, self.turn))
+        } else {
+            self.to
+        };
+        let gone = into - self.first;
+        if gone < 0 {
+            return still(at, now, Doing::Turns, None);
+        }
+        if gone >= self.way.dur() {
+            return still(run.to, now, Doing::Turns, None);
+        }
+        let doing = if run.hurries {
+            Doing::Hurries
+        } else {
+            Doing::Walks
+        };
+        Reading {
+            facing: now,
+            ..self.way.read(gone, doing)
+        }
+    }
 }
 
 /// What the world writes when somebody is in the way: from `since` on the thing glides to a stand (when it was moving),
@@ -694,9 +752,10 @@ pub struct Run {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub since: Micros,
-    /// Where it was then, how it faced, how fast it moved that way (µm a second) and how far it had walked.
+    /// Where it was then, how it faced, which way it moved, how fast (µm a second) and how far it had walked.
     pub from: Vec3,
     pub facing: [i64; 2],
+    pub heads: [i64; 2],
     pub glide: i64,
     pub went: i64,
     pub runs: Vec<Run>,
@@ -714,6 +773,7 @@ impl Change {
             || !(0..=SPEED_MOST).contains(&self.glide)
             || !(0..=APART_MOST).contains(&self.went)
             || !level(self.facing)
+            || !level(self.heads)
             || !level(self.last)
             || !in_bounds(self.from, self.from)
         {
@@ -748,9 +808,9 @@ impl Change {
         let (d, one) = (self.slid(t), i128::from(ONE));
         let along = |f: i64| div_round(d * i128::from(f), one * one);
         Vec3::new(
-            self.from.x + along(self.facing[0]),
+            self.from.x + along(self.heads[0]),
             self.from.y,
-            self.from.z + along(self.facing[1]),
+            self.from.z + along(self.heads[1]),
         )
     }
 
@@ -758,20 +818,44 @@ impl Change {
         if self.glide > 0 { GLIDE } else { 0 }
     }
 
-    /// Run `run` from `at`, facing `facing`: how long it turns first, its way and the facing it ends with.
-    fn leg(at: Vec3, facing: [i64; 2], run: &Run) -> (Micros, Way, [i64; 2]) {
-        let w = Way::new(at, run.to, run.speed, [0, 0]);
-        if w.len == 0 {
-            return (0, w, facing);
-        }
-        let to = w.facing(0);
+    /// Run `run` from `at`, facing `facing`.
+    fn leg(at: Vec3, facing: [i64; 2], run: &Run) -> Leg {
+        let way = Way::new(at, run.to, run.speed, [0, 0]);
+        let to = if way.len == 0 { facing } else { way.facing(0) };
         let ahead = facing[0] * to[0] + facing[1] * to[1] >= 0;
         let turn = match (run.hurries, ahead) {
+            _ if way.len == 0 => 0,
             (true, true) => HASTE,
             (true, false) => 2 * HASTE,
             (false, _) => TURN,
         };
-        (turn, w, to)
+        let first = if run.hurries { 0 } else { turn };
+        Leg {
+            turn,
+            first,
+            way,
+            to,
+        }
+    }
+
+    /// Where it still goes at world time `t`, in order: where its glide ends, while it glides, and the ends of its runs
+    /// that are not over. None once the change is over.
+    pub fn ahead(&self, t: Micros) -> Vec<Vec3> {
+        let (mut at, mut facing) = (self.stands(), self.facing);
+        let mut over = self.since + self.gliding();
+        let mut out = Vec::new();
+        if t < over {
+            out.push(at);
+        }
+        for run in &self.runs {
+            let leg = Change::leg(at, facing, run);
+            over += leg.long() + run.stay;
+            if t < over {
+                out.push(run.to);
+            }
+            (at, facing) = (run.to, leg.to);
+        }
+        out
     }
 
     /// World time it is over, µs.
@@ -790,9 +874,9 @@ impl Change {
         let (mut at, mut facing) = (self.stands(), self.facing);
         let mut t = self.since + self.gliding();
         for run in &self.runs[..n] {
-            let (turn, w, to) = Change::leg(at, facing, run);
-            t += turn + w.dur() + run.stay;
-            (at, facing) = (run.to, to);
+            let leg = Change::leg(at, facing, run);
+            t += leg.long() + run.stay;
+            (at, facing) = (run.to, leg.to);
         }
         t
     }
@@ -810,6 +894,7 @@ impl Change {
             return Some(Reading {
                 at: self.glided(into),
                 facing: self.facing,
+                heads: self.heads,
                 speed: div_round(left, i128::from(GLIDE)),
                 went: self.went + div_round(self.slid(into), i128::from(ONE)),
                 doing: Doing::Walks,
@@ -819,22 +904,12 @@ impl Change {
         into -= glide;
         let (mut at, mut facing) = (self.stands(), self.facing);
         for run in &self.runs {
-            let (turn, w, to) = Change::leg(at, facing, run);
-            if into < turn {
-                let now = turned(facing, to, smooth(into, turn));
-                return Some(still(at, now, Doing::Turns, None));
+            let leg = Change::leg(at, facing, run);
+            if into < leg.long() {
+                return Some(leg.read(at, facing, run, into));
             }
-            into -= turn;
-            if into < w.dur() {
-                let doing = if run.hurries {
-                    Doing::Hurries
-                } else {
-                    Doing::Walks
-                };
-                return Some(w.read(into, doing));
-            }
-            into -= w.dur();
-            (at, facing) = (run.to, to);
+            into -= leg.long();
+            (at, facing) = (run.to, leg.to);
             if into < run.stay {
                 let doing = run.sees.map_or(Doing::Stands, |_| Doing::Waits);
                 return Some(still(at, facing, doing, run.sees));
@@ -933,7 +1008,7 @@ impl Run {
 impl Change {
     /// The change as the thing's field [`F_ROAM_NOW`] stores it (the module's notes).
     pub fn to_value(&self) -> Value {
-        Value::Map(BTreeMap::from([
+        let mut m = BTreeMap::from([
             (1, int(self.since)),
             (2, point_value(self.from)),
             (3, facing_value(self.facing)),
@@ -944,7 +1019,11 @@ impl Change {
                 Value::Array(self.runs.iter().map(|r| r.to_value()).collect()),
             ),
             (7, facing_value(self.last)),
-        ]))
+        ]);
+        if self.heads != self.facing {
+            m.insert(9, facing_value(self.heads));
+        }
+        Value::Map(m)
     }
 
     /// The change a field holds, or `None` when it is not one. [`Change::load`] checks it.
@@ -953,10 +1032,12 @@ impl Change {
         let Value::Array(runs) = m.get(&6)? else {
             return None;
         };
+        let facing = ints(m.get(&3)?)?;
         Some(Change {
             since: as_int(m.get(&1)?)?,
             from: point_of(m.get(&2)?)?,
-            facing: ints(m.get(&3)?)?,
+            facing,
+            heads: m.get(&9).map_or(Some(facing), ints)?,
             glide: as_int(m.get(&4)?)?,
             went: as_int(m.get(&5)?)?,
             runs: runs.iter().map(Run::read).collect::<Option<_>>()?,

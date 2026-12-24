@@ -44,6 +44,7 @@ fn made_way(n: i64, roam: &Roam, t: Micros) -> Change {
         since: t,
         from: now.at,
         facing: now.facing,
+        heads: now.heads,
         glide: now.speed,
         went: now.went,
         runs: Vec::new(),
@@ -192,6 +193,7 @@ fn a_change_begins_and_ends_where_the_walk_is() {
             since: mid,
             from: now.at,
             facing: now.facing,
+            heads: now.heads,
             glide: now.speed,
             went: now.went,
             runs: Vec::new(),
@@ -203,6 +205,72 @@ fn a_change_begins_and_ends_where_the_walk_is() {
         };
         follows(&m.at(mid - 10_000), &m2.at(mid), 10_000, fastest).unwrap();
         no_jump("a change of a change", &m2, mid, mid + 2 * S, fastest);
+    }
+}
+
+/// One that is stopped as it still turns glides on the way it went, not the way it faced: its glide ends on that way.
+#[test]
+fn a_glide_ends_on_the_way_it_was_on() {
+    let mut turned = 0;
+    for n in 0..200 {
+        let roam = made_up(n);
+        let t = some(n, 45, 0, 1_000_000 * S);
+        let c = made_way(n, &roam, t);
+        let (from, run) = (c.stands(), c.runs[0]);
+        let way = Way::new(from, run.to, run.speed, [0, 0]);
+        if way.len < 100_000 {
+            continue;
+        }
+        for k in (10_000..way.dur()).step_by(30_000) {
+            let at = t + c.gliding() + k;
+            let now = c.read(at).expect("it is on its way");
+            turned += usize::from(now.heads != now.facing);
+            let again = Change {
+                since: at,
+                from: now.at,
+                facing: now.facing,
+                heads: now.heads,
+                glide: now.speed,
+                went: now.went,
+                runs: Vec::new(),
+                last: now.facing,
+            };
+            assert_eq!(Change::from_value(&again.to_value()), Some(again.clone()));
+            let end = again.stands();
+            let along = |p: Vec3| Way::new(from, p, 1, [0, 0]).len;
+            let left = Way::new(end, run.to, 1, [0, 0]).len;
+            assert!(along(end) >= along(now.at), "case {n}, {k} us: it goes on");
+            let longer = along(end) + left - way.len;
+            assert!(longer <= 10, "case {n}, {k} us: {longer} um off its way");
+        }
+    }
+    assert!(turned > 200, "{turned} moments as it turned");
+}
+
+/// One that hurries goes as it turns: right after the change began it is on its way, and it is there no later than a
+/// turn and then the way would take.
+#[test]
+fn one_that_hurries_goes_as_it_turns() {
+    for n in 0..200 {
+        let roam = made_up(n);
+        let t = some(n, 40, 0, 1_000_000 * S);
+        let c = made_way(n, &roam, t);
+        let run = &c.runs[0];
+        let from = c.stands();
+        let way = Way::new(from, run.to, run.speed, [0, 0]);
+        if way.len < 100_000 {
+            continue;
+        }
+        let begins = t + c.gliding();
+        let soon = c.read(begins + 400_000).expect("it is on its way").at;
+        assert!(Way::new(from, soon, 1, [0, 0]).len > 20_000, "case {n}");
+        let there = begins + way.dur().max(2 * HASTE);
+        assert_eq!(c.read(there).expect("it stays").at, run.to, "case {n}");
+        // Where it still goes, in order: the ends of its runs, the first left out once it is over.
+        let ends: Vec<Vec3> = c.runs.iter().map(|r| r.to).collect();
+        assert_eq!(c.ahead(begins), ends, "case {n}");
+        assert_eq!(c.ahead(there + run.stay + 1).first(), Some(&ends[1]));
+        assert_eq!(c.ahead(c.until()), Vec::new());
     }
 }
 
@@ -359,5 +427,31 @@ fn a_walk_out_of_bounds_does_not_load() {
     ];
     for (what, walk) in cases {
         assert_eq!(walk.load().unwrap_err().name, "roam-malformed", "{what}");
+    }
+}
+
+/// A walk taken away is an empty map, whatever stands beside it: no walk, and the thing is where it was placed.
+#[test]
+fn an_empty_walk_is_none() {
+    let roam = made_up(3);
+    let change = made_way(3, &roam, 50 * S);
+    let placed = Vec3::new(7, 8, 9);
+    let why = Value::Map(BTreeMap::from([(
+        WHY,
+        Value::Text(crate::encode::Name::new(NO_GROUND).unwrap()),
+    )]));
+    let empty = Value::Map(BTreeMap::new());
+    for (walk, now, has) in [
+        (Some(roam.walk().to_value()), Some(change.to_value()), true),
+        (Some(empty.clone()), Some(change.to_value()), false),
+        (Some(empty.clone()), Some(empty.clone()), false),
+        (Some(empty), Some(why), false),
+        (None, None, false),
+    ] {
+        let walk = walk.map(|v| (F_ROAM, v));
+        let now = now.map(|v| (F_ROAM_NOW, v));
+        let fields: BTreeMap<u64, Value> = walk.into_iter().chain(now).collect();
+        assert_eq!((has_walk(&fields), Moved::of(&fields).is_some()), (has, has));
+        assert_eq!(place_at(&fields, placed, 60 * S) == placed, !has);
     }
 }
