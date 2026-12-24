@@ -135,6 +135,25 @@ test('it stands on a boat or a lift that goes: its feet go along, each at its pl
   }
 });
 
+test('it turns by itself on a boat under way, straight on or in a curve: its feet are left behind no more than on still ground', () => {
+  // The boat sets out at 1 s; the bugbot turns by 90 degrees of its own from 4 s to 6 s. The farthest a foot that is down is from its place.
+  const farthest = (size: number, fast: number, turn: number) => {
+    const at = (t: number): State => {
+      const s = Math.max(0, t / 1000 - 1), h = turn * s * deg, own = Math.min(1, Math.max(0, t / 1000 - 4) / 2), r = turn ? fast / (turn * deg) : 0;
+      return { t, x: 1000 * r * (1 - Math.cos(h)), y: 40, z: 1000 * (r ? r * Math.sin(h) : fast * s), heading: turn * s * 1000 + 90000 * own, speed: 0, went: 0, doing: t >= 4000 && t < 6000 ? 'turns' : 'stands', sees: null };
+    }, walk = new Walk(RIG, 7, size); let lifted = 0, most = 0, first: number[][] | null = null;
+    for (let t = 0; t < 9000; t += 1000 / 60) {
+      walk.step({ ...at(t), fresh: t === 0 }, 1 / 60, at); const feet = walk.soles(); first ??= feet.at; lifted += feet.up.filter(Boolean).length;
+      most = Math.max(most, ...feet.at.map((f, i) => (feet.up[i] ? 0 : Math.hypot(...f.map((v, k) => v - first![i][k])) * size))); assert.ok(walk.stretch < 0.99);
+    }
+    assert.ok(lifted > 0, 'it turns by steps of its own'); return most;
+  };
+  for (const size of [1, 0.7]) {
+    const still = farthest(size, 0, 0), straight = farthest(size, 2, 0), curve = farthest(size, 2, 20);
+    assert.ok(Math.abs(straight - still) < 1e-6, `size ${size}, straight on: ${straight} m, on still ground ${still}`); assert.ok(curve < still + 0.01, `size ${size}, in a curve: ${curve} m, on still ground ${still}`);
+  }
+});
+
 test('a yard is raised under it on a page with ground of its own: it stands there and does not hop', () => {
   const at = (t: number): State => ({ t, x: 0, y: t < 1000 ? 0 : 1000, z: 0, heading: 0, speed: 0, went: 0, doing: 'stands', sees: null }), walk = new Walk(RIG, 7, 1, () => 0); let low = Infinity, high = -Infinity;
   for (let t = 0; t < 3000; t += 1000 / 60) { const y = walk.place.y + walk.step({ ...at(t), fresh: t === 0 }, 1 / 60, at)[1][13]; low = Math.min(low, y); high = Math.max(high, y); assert.ok(walk.feet.every((f) => !f.up && Math.abs(f.at[1]) < 1e-9)); }
