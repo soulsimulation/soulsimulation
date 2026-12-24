@@ -5,8 +5,9 @@ import type { GroundMap } from './map.ts';
 import { noise, quiet, smooth } from './stones.ts';
 
 /** Where a body stands in its shape's own frame, and how far its face stands out at the ground, `AROUND` ways from +x towards +z;
- *  `rings`: the same at each of `CUTS` that meets it, for no side is upright and the sand has to meet it at its own height. */
-export type Foot = { x: number; z: number; reach: number[]; rings?: { y: number; reach: number[] }[] };
+ *  `rings`: the same at each of `CUTS` that meets it, for no side is upright and the sand has to meet it at its own height.
+ *  `open`: it lies in the open, tipped over its sand: no crevice is drawn, for of that only single corners would show. */
+export type Foot = { x: number; z: number; reach: number[]; rings?: { y: number; reach: number[] }[]; open?: boolean };
 export const AROUND = 36;
 /** Heights in a rock's own frame, whose ground is about 0: on a slope, and where it is sunk, the sand meets it lower or higher. */
 export const CUTS = [-0.2, -0.1, 0, 0.08, 0.16, 0.25, 0.35];
@@ -30,7 +31,7 @@ export function rockFeet(placed: readonly Placed[], map: Pick<GroundMap, 'height
     const first = pos.length / 3, tall = Math.hypot(...matrix.elements.slice(4, 7)); let whole = true;
     for (let k = 0; k < AROUND; k++) {
       const a = k / AROUND * Math.PI * 2; at.set(x + Math.cos(a) * reach[k], 0, z + Math.sin(a) * reach[k]).applyMatrix4(matrix); const dx = at.x - mid.x, dz = at.z - mid.z, low = Math.hypot(dx, dz) || 1, lee = (dx * wx + dz * wz) / low;
-      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = MOST * Math.min(1, low / 0.8) * (0.75 + 0.35 * Math.max(0, -lee) + 0.15 * Math.max(0, lee)) * (0.12 + 0.88 * smooth(0.28, 0.68, uneven)), far = low * leans(foot, k, ((map.height(at.x, at.z) ?? base) + h - matrix.elements[13]) / tall), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), jump = Math.max(...[1, AROUND - 1].map((d) => Math.abs(reach[(k + d) % AROUND] / reach[k] - 1))), dark = SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16)) * (1 - smooth(0.25, 0.5, jump)); // where its outline leaps no crevice runs
+      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = MOST * Math.min(1, low / 0.8) * (0.75 + 0.35 * Math.max(0, -lee) + 0.15 * Math.max(0, lee)) * (0.12 + 0.88 * smooth(0.28, 0.68, uneven)), far = low * leans(foot, k, ((map.height(at.x, at.z) ?? base) + h - matrix.elements[13]) / tall), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), jump = Math.max(...[1, AROUND - 1].map((d) => Math.abs(reach[(k + d) % AROUND] / reach[k] - 1))), dark = foot.open ? 0 : SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16)) * (1 - smooth(0.25, 0.5, jump)); // where its outline leaps no crevice runs
       for (let r = 0; r <= RINGS; r++) { const d = r === 0 ? far * 0.6 : r === 1 ? Math.max(far * 0.7, far - 0.10) : far + (r === 2 ? Math.min(0.03, 0.1 * wide) : wide * OUT[r]), px = mid.x + dx / low * d, pz = mid.z + dz / low * d, y = map.height(px, pz); if (y === null) { whole = false; break; } const u = smooth(0, 1, Math.max(0, (d - far) / wide)); pos.push(px, y + h * (1 - u) ** 1.5 - 0.012 * u, pz); shade.push(dark * TOUCH[r]); }
       if (!whole) break;
     }

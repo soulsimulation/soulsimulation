@@ -132,7 +132,7 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     // where sand lies against it: what stands on the ground and is no plate
     if (Math.max(size.x, size.z) > 0.45 && size.y > 0.3 && !part.lean) {
       const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, rings = CUTS.flatMap((y) => { const reach = faceOf(pos, g.index!.array, before, x, y, z); return reach ? [{ y, reach }] : []; });
-      if (rings.length) feet.push({ x, z, reach: rings.reduce((a, b) => Math.abs(b.y) < Math.abs(a.y) ? b : a).reach, rings });
+      if (rings.length) feet.push({ x, z, reach: rings.reduce((a, b) => Math.abs(b.y) < Math.abs(a.y) ? b : a).reach, rings, open: alone === undefined });
     }
     g.dispose(); yield;
   }

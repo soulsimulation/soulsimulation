@@ -153,6 +153,7 @@ void test('sand lies at the feet of rocks: on the ground wherever that is, never
   for (let i = 0; i < p.count; i++) { const over = p.getY(i) - slope(p.getX(i), p.getZ(i)); most = Math.max(most, over); assert.ok(over > -0.0121 && over < 0.22); if (i % 7 === 6) assert.ok(over < 0); assert.ok(n.getY(i) > 0.3, 'its upper side is the outside'); } assert.ok(most > 0.04);
   assert.equal(rockFeet([{ feet, matrix: new THREE.Matrix4() }], { height: () => null }, 0), null);
   const shade = sand.attributes.shade; let deep = 0; for (let i = 0; i < p.count; i++) { const out = i % 7; deep = Math.max(deep, shade.getW(i)); if (out > 3) assert.equal(shade.getW(i), 0, 'dark only in the crevice'); } assert.ok(deep > 0.3 && deep < 0.8, `${deep}`);
+  const bare = rockFeet([{ feet: feet.map((f: object) => ({ ...f, open: true })), matrix: new THREE.Matrix4() }], { height: () => 0 }, 0.4)!.attributes.shade; for (let i = 0; i < bare.count; i++) assert.equal(bare.getW(i), 0, 'none at a rock that lies in the open');
 });
 void test('sand meets a leaning side at the height it lies there, and leaves no trench', () => {
   const cone = new THREE.CylinderGeometry(0.4, 1.2, 1.6, 48, 8).translate(0, 0.4, 0), at = (y: number) => faceOf(cone.attributes.position.array, cone.index!.array, 0, 0, y, 0)!; // 5 cm nearer for every 10 cm up
