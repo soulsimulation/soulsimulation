@@ -71,6 +71,12 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
   look.dispose();
 });
 
+void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
+  const { look, drawn, frame, sun } = view('full', pane(0, 0.5)); look.values({ glass: { ...world.glass, sunSoft: true } }); drawn.length = 0; frame(); frame();
+  assert.equal(drawn.length, 2, JSON.stringify(drawn.map((d) => d.children))); assert.ok(drawn[0].target && drawn[1].target && drawn[0].target !== drawn[1].target); assert.ok((drawn[1].target as { isWebGL3DRenderTarget?: boolean }).isWebGL3DRenderTarget);
+  sun.position.set(20, 40, 5); frame(); assert.equal(drawn.length, 4); look.dispose();
+});
+
 void test('a pale body gets no more of clear sunlight than any other, and in a patch under a low sun the strength of a high one', () => {
   const glass = { ...world.glass, sunMiddle: 0.33, lowSunMiddle: 2.2, sunBright: 1.05, lowSunBright: 0.75, sunOnThings: 0.7 }, { frame, sun, look } = view('full', pane(0, 0.5)); look.values({ glass });
   const [, said] = /gain = (.*?);/.exec(PANE_SUN_GLSL)!, gain = new Function('left', 'uPaneSunOnThings', 'clamp', `return ${said};`), // the shader's own words
