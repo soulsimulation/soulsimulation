@@ -5507,7 +5507,10 @@ impl Engine {
         // One that stands only while held and comes down cannot be braced any more. Another part set down short of its
         // place, as each in hand is after a restart, is taken up again.
         let stands = |a: &Id| {
-            let part = named_load(tree, *a).and_then(|p| tree.node(tree.handle(p)?));
+            // What it holds: the stock name it was given is cleared as it takes the part up.
+            let part = holds_on(tree, *a).map(|h| h.load);
+            let part = part.or_else(|| named_load(tree, *a));
+            let part = part.and_then(|p| tree.node(tree.handle(p)?));
             part.is_none_or(|n| asm.structure().stands(plain(n.kind().as_str())))
         };
         let down = |a: &Id| {
