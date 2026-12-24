@@ -177,7 +177,7 @@ export class Soup {
     }
   }
   /** Merge another soup in. */
-  add(o: Soup) { this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
+  add(o: Soup) { if (o.shared) throw new Error('a soup whose corners are shared already cannot be added to another'); this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
   geometry(): THREE.BufferGeometry {
     this.settle(true); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
     if (!this.shared) {

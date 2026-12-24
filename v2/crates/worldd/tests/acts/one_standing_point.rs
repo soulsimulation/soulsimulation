@@ -42,10 +42,12 @@ fn about_board(who: &[(Id, Vec3)], staying: &[Id]) -> Result<Bodies, replica::ef
 /// What is asked: from which tick, by whom, the act and at what, and what it is given.
 type Asked = (i64, Id, &'static str, Id, BTreeMap<u64, Value>);
 
-/// `who` about the board, `asks` played in turn until tick `until`: the last word on each, and where everyone stands.
+/// `who` about the board, the body `own` for its own Soul alone, `asks` played in turn until tick `until`: the last word
+/// on each, and where everyone stands.
 fn played(
     make: fn() -> Result<Bodies, replica::effects::Refusal>,
     who: &[(Id, Vec3)],
+    own: Option<Id>,
     asks: Vec<Asked>,
     until: i64,
 ) -> (Vec<Vec<u8>>, BTreeMap<Id, Vec3>) {
@@ -54,7 +56,15 @@ fn played(
         create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
         create(vessel(), VESSEL, g, board_at()),
     ];
-    built.extend(who.iter().map(|(b, at)| create(*b, WALKER, g, *at)));
+    built.extend(who.iter().map(|(b, at)| {
+        let mut made = create(*b, WALKER, g, *at);
+        if let Change::Create { audience, .. } = &mut made.1
+            && own == Some(*b)
+        {
+            *audience = Audience::Of(*b);
+        }
+        made
+    }));
     let kinds = Json::Obj(vec![(VESSEL.into(), board_entry())]);
     let store = Mem::with(Vec::new());
     let run = lockstep_kinds(world_of(zone_place(), built), make, store, kinds);
@@ -111,7 +121,7 @@ fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>, first: usize
     let asks = (who.iter().enumerate())
         .map(|(k, (b, _))| posts(1 + 400 * k as i64, *b))
         .collect();
-    let (last, at) = played(make, &who, asks, 400 * who.len() as i64);
+    let (last, at) = played(make, &who, None, asks, 400 * who.len() as i64);
     let all: Vec<_> = (who.iter().zip(&last))
         .map(|((b, _), f)| (*b, answer_in(f).1, of_board(at[b])))
         .collect();
@@ -181,7 +191,8 @@ fn front_full() -> Vec<(Id, Vec3)> {
         .collect()
 }
 
-/// With no place left the act is refused at once, by name and with who stands on the point, and nobody walks.
+/// With no place left the act is refused at once, by name and with who stands on the point, and nobody walks. One the
+/// asker is not told of is "somebody", as in every answer.
 #[test]
 fn with_no_place_left_before_it_the_act_is_refused_and_says_who_stands_there() {
     let who = front_full();
@@ -196,16 +207,17 @@ fn with_no_place_left_before_it_the_act_is_refused_and_says_who_stands_there() {
         let stay: Vec<Id> = who.iter().map(|(b, _)| *b).collect();
         about_board(&who, &stay)
     };
-    let (last, at) = played(make, &who, vec![posts(1, comer)], 400);
-    let words = String::from_utf8_lossy(&last[0]).into_owned();
-    println!("{:?} {words:?}", answer_in(&last[0]).1);
-    assert_eq!(answer_in(&last[0]).1, Err("place.none-free".to_owned()));
-    let says = format!(
-        "{} stands where this is done from",
-        replica::world_model::show(on_point)
-    );
-    assert!(words.contains(&says), "{words}");
-    assert_eq!(of_board(at[&comer]), of_board(from), "nobody walks");
+    let shown = replica::world_model::show(on_point);
+    for (own, says) in [(None, shown.as_str()), (Some(on_point), "somebody")] {
+        let (last, at) = played(make, &who, own, vec![posts(1, comer)], 400);
+        let words = String::from_utf8_lossy(&last[0]).into_owned();
+        println!("{:?} {words:?}", answer_in(&last[0]).1);
+        assert_eq!(answer_in(&last[0]).1, Err("place.none-free".to_owned()));
+        let says = format!("{says} stands where this is done from");
+        assert!(words.contains(&says), "{words}");
+        assert_eq!(own.is_none(), words.contains(&shown), "{words}");
+        assert_eq!(of_board(at[&comer]), of_board(from), "nobody walks");
+    }
 }
 
 /// One who posts from 12 m off, and one who walks onto the board's point meanwhile and stays there.
@@ -223,7 +235,7 @@ fn a_point_taken_while_somebody_walks_to_it_is_passed_over_too() {
     let b = board_at();
     let onto = point(Vec3::new(b.x, 0, b.z + 800_000));
     let asks = vec![(1, other, "eden:walk", ground(), onto), posts(2, poster)];
-    let (last, at) = played(make, &meanwhile(), asks, 800);
+    let (last, at) = played(make, &meanwhile(), None, asks, 800);
     let said: Vec<_> = last.iter().map(|f| answer_in(f).1).collect();
     let [p, o] = [poster, other].map(|b| of_board(at[&b]));
     println!("{said:?}: poster at {p:?}, the other at {o:?} mm of the board");

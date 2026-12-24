@@ -610,6 +610,7 @@ fn a_restart_beside_an_away_cabin_places_the_body_out_of_it_and_it_walks() {
         speed: S,
         t0: 0,
         within: 30 * S,
+        going: Default::default(),
     };
     let there = PlaceAt {
         turns: Vec::new(),

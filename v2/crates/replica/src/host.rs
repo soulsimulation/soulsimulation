@@ -197,6 +197,11 @@ pub trait Host {
     fn position(&self, node: Id) -> Option<Vec3> {
         self.read(node).map(|s| s.position)
     }
+    /// What a node stands in and its position there, as [`Host::read`] shows them: a world may answer without copying the
+    /// rest of the node.
+    fn placed(&self, node: Id) -> Option<(Option<Id>, Vec3)> {
+        self.read(node).map(|s| (s.parent, s.position))
+    }
     /// An answer about geometry, in integers, or none.
     fn ask(&self, q: &Ask) -> Option<Answer>;
     /// Where the body may stand within `reach` of `at` (µm, the frame of the node it stands on) to act there (C15,

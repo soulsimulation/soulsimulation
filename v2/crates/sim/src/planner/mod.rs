@@ -113,14 +113,15 @@ fn no_way(why: String) -> Refusal {
     }
 }
 
-/// A walk to a stand point `by` rests on, before a move no other free place reaches from.
-fn none_free(by: Id) -> Refusal {
+/// A walk to a stand point `by` rests on (`None`: one the asker is not told of), before a move no other free place
+/// reaches from.
+fn none_free(by: Option<Id>) -> Refusal {
     Refusal {
         name: crate::commit::bind::NONE_FREE,
         detail: format!(
             "{} stands where this is done from, and no other place that reaches is free; next: wait until they leave, or \
              do something else",
-            replica::world_model::show(by)
+            by.map_or_else(|| "somebody".to_owned(), replica::world_model::show)
         ),
     }
 }
