@@ -370,7 +370,7 @@ async fn a_place_a_release_adds_is_a_place_of_what_stands_and_of_what_comes() {
     // The limit: a creator's own place into it on a kind whose places the facts gave goes by the places its pin was
     // made with, and is refused.
     let got = r.place_into("test:crate", "old shelf", 3).await;
-    assert_eq!(got.reason, "child-not-admitted", "{got:?}");
+    assert_eq!(got.reason, "edit.child-not-admitted", "{got:?}");
 
     // Written once.
     let once = r.written();
