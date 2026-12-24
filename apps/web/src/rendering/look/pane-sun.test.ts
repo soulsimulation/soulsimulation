@@ -5,7 +5,7 @@ import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
 import type { WorldLookEntry } from './record.ts';
 import { volumeUniforms } from './air-light.ts';
-import { lookFromSun, paneMean, sunThroughPanes } from './pane-sun.ts';
+import { lookFromSun, PANE_SUN_GLSL, paneMean, paneSunUniforms, sunThroughPanes } from './pane-sun.ts';
 
 const world: WorldLookEntry = { subjects: { glass: ['pane*'], box: [-30, 0, -30, 30, 30, 30] }, volume: { strength: 1 }, glass: { bothSidesFrom: tiered(20, 0), thickness: 0.1, sunlight: 1 } };
 function pane(x: number, colour: number) {
@@ -72,6 +72,17 @@ void test('where the sun\'s light ends at the horizon, the lamps take over there
   assert.deepEqual(at(3), [1, 0]); assert.deepEqual(at(0.1), [1, 0]); // the picture as long as there is sun
   assert.deepEqual(at(-0.001).map((v) => +v.toFixed(4)), [0, 0]);
   const [, full] = at(-5), [, some] = at(-2); assert.ok(full > 0 && at(-9)[1] === full); assert.ok(some > 0.4 * full && some < 0.6 * full, `${some} of ${full}`); look.dispose();
+});
+
+void test('a pale body gets no more of clear sunlight than any other, and in a patch under a low sun the strength of a high one', () => {
+  const glass = { ...world.glass, sunMiddle: 0.33, lowSunMiddle: 2.2, sunBright: 1.05, lowSunBright: 0.75, sunOnPale: 0.7 }, { frame, sun, look } = view('full', pane(0, 0.5)); look.values({ glass });
+  const [, said] = /gain = (.*?);/.exec(PANE_SUN_GLSL)!, gain = new Function('left', 'uPaneSunOnPale', 'clamp', `return ${said};`), // the shader's own words
+    on = (left: number) => left * gain(left, paneSunUniforms.uPaneSunOnPale.value, THREE.MathUtils.clamp);
+  frame(); assert.equal(on(1), 1); assert.equal(paneSunUniforms.uPaneSunOnPale.value.x, 1); // a high sun: as on everything else
+  sun.position.set(40, 5, 0); frame(); assert.ok(Math.abs(paneSunUniforms.uPaneSunOnPale.value.x - 0.7 / 2.2) < 1e-6);
+  assert.equal(on(1), 1); assert.ok(Math.abs(on(0.75) - 1.05) < 1e-6);
+  for (let left = 0.75; left < 1; left += 0.05) assert.ok(on(left) > 0.99 && on(left) < 1.06, `no bright line at the edge of a patch: ${on(left)}`);
+  look.dispose();
 });
 
 void test('by night there is no picture: the texture is the lamps\' again', () => {

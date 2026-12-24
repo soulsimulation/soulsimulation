@@ -52,25 +52,28 @@ export const paneSunUniforms = {
   uPaneSunHow: { value: new THREE.Vector3() },
   /** `pale` of the record. */
   uPaneSunPale: { value: 0 },
-  /** For pale bodies: the power of the light's colour, 1 for as it is; its strength beside the others' light; from where to where
-   *  a body's darkest channel makes it pale. */
-  uPaneSunOnPale: { value: new THREE.Vector4(1, 1, 0, 1) },
+  /** For pale bodies: the power of the light's colour, 1 for as it is; how much stronger it is than the others' light where a
+   *  patch is as dark as its middle, and how much darker than clear sunlight that is. */
+  uPaneSunOnPale: { value: new THREE.Vector3(1, 0, 1) },
+  /** From where to where a body's darkest channel makes it pale. */
+  uPaneSunPaleBody: { value: new THREE.Vector2(0, 1) },
   /** The panes' mean colour, and the box all of them stand in. */
   uPaneSunMean: { value: new THREE.Color(1, 1, 1) }, uPaneSunMin: { value: new THREE.Vector3() }, uPaneSunMax: { value: new THREE.Vector3() },
 };
 /** Needs `uniform sampler3D uVolume;` above it (`volumeUniforms()` in ./air-light.ts has the uniform). */
 export const PANE_SUN_GLSL = /* glsl */`
-uniform mat4 uPaneSun; uniform float uPaneSunPale; uniform vec4 uPaneSunOnPale; uniform vec3 uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
+uniform mat4 uPaneSun; uniform float uPaneSunPale; uniform vec2 uPaneSunPaleBody; uniform vec3 uPaneSunOnPale, uPaneSunHow, uPaneSunMean, uPaneSunMin, uPaneSunMax;
 // the share of that light, coloured c, that a surface sends back as it came, without its own colour
 float paneSunShare( vec3 c ) { return uPaneSunPale * ( 1.0 - min( min( c.r, c.g ), c.b ) / max( max( c.r, c.g ), max( c.b, 1e-4 ) ) ); }
 // that light on a body of this colour: a pale one shows all of it and looks painted where red ground only looks lit, so it gets
-// the light of a thinner pane, colour to a power, at a strength of its own
+// the light of a thinner pane, colour to a power, and stronger, the more the pane took: clear sunlight stays what it is
 vec3 paneSunOn( vec3 body, vec3 c ) {
 	if ( uPaneSunOnPale.x == 1.0 ) return c;
 	const vec3 seen = vec3( 0.2126, 0.7152, 0.0722 );
 	vec3 thin = pow( max( c, vec3( 1e-4 ) ), vec3( uPaneSunOnPale.x ) );
-	thin *= dot( c, seen ) * uPaneSunOnPale.y / dot( thin, seen );
-	return mix( c, thin, smoothstep( uPaneSunOnPale.z, uPaneSunOnPale.w, min( min( body.r, body.g ), body.b ) ) );
+	float left = dot( c, seen ), gain = 1.0 + uPaneSunOnPale.y * clamp( ( 1.0 - left ) / uPaneSunOnPale.z, 0.0, 1.0 );
+	thin *= left * gain / dot( thin, seen );
+	return mix( c, thin, smoothstep( uPaneSunPaleBody.x, uPaneSunPaleBody.y, min( min( body.r, body.g ), body.b ) ) );
 }
 // what panes leave of the sun's light on its way to this place
 vec3 paneSunlight( vec3 at ) {
@@ -237,7 +240,7 @@ registerLookFrame({
       const high = THREE.MathUtils.smoothstep(sun.y, 0.25, 0.7), at = (low: number, noon: number) => THREE.MathUtils.lerp(low, noon, high);
       bright.value = at(v.lowSunBright, v.sunBright); paneSunUniforms.uPaneSunPale.value = at(v.lowSunPale, v.sunPale);
       const middle = at(v.lowSunMiddle, v.sunMiddle), thinner = v.sunOnPale !== 0 && middle > v.sunOnPale;
-      paneSunUniforms.uPaneSunOnPale.value.set(thinner ? v.sunOnPale / middle : 1, v.sunBright / Math.max(bright.value, 1e-3), v.sunPaleFrom, v.sunPaleTo);
+      paneSunUniforms.uPaneSunOnPale.value.set(thinner ? v.sunOnPale / middle : 1, v.sunBright / Math.max(bright.value, 1e-3) - 1, Math.max(1 - bright.value, 1e-3)); paneSunUniforms.uPaneSunPaleBody.value.set(v.sunPaleFrom, v.sunPaleTo);
       depth.value.set(middle, v.rimDepth, Math.max(v.sunRimWidth, 1e-3));
       toSun.value.copy(sun); draw(renderer); drawnAt.copy(sun);
     }
