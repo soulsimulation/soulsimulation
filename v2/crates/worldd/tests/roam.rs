@@ -25,8 +25,9 @@ use replica::kinds::defined;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, WORLD_ONLY, between, mix};
 use replica::rules::json::Value as Json;
-use replica::world_model::Audience;
+use replica::world_model::{Audience, plain};
 use sim::edit::{commit, plan};
+use sim::ground::scene::F_SOLIDS;
 use sim::walk::town::Town;
 use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
@@ -36,7 +37,7 @@ const M: i64 = 1_000_000;
 const TICK: i64 = 50_000;
 /// A walker's room, half of what two bodies keep between their middles, and the half sides of the two kinds, µm.
 const ROOM: i64 = 340_000;
-const BODY: i64 = 270_000;
+const BODY: i64 = 280_000;
 const SMALL: i64 = 215_000;
 const LARGE: i64 = 450_000;
 
@@ -118,11 +119,6 @@ impl W {
         let next = im.tree.to_state().next;
         let doors = sim::links::Doors::new(h.clone(), im.rules.clone(), next);
         let town = Town::new(im.tree.frozen(), ground, doors).expect("the world's walking");
-        let mut entries = Vec::new();
-        for bytes in [small(), large()] {
-            let d = defined::read(&bytes, &|_| false).expect("a record");
-            entries.push((replica::world_model::plain(&d.full).to_owned(), d.entry));
-        }
         let mut w = W {
             live: Replica::restored(h, im.tree, next),
             root,
@@ -133,7 +129,8 @@ impl W {
             },
             minter: Minter::new(Scope([0x77; 16])),
             intents: Minter::new(Scope([0x11; 16])),
-            entries: Arc::new(Json::Obj(entries)),
+            // As a served world's: a creator's kind that carries nothing and holds no parts is not among them.
+            entries: Arc::new(Json::Obj(Vec::new())),
             bodies: Bodies::new(town, TICK).expect("bodies"),
             roaming: Roaming::default(),
             now: 1_000 * M,
@@ -383,6 +380,35 @@ fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
         .map(|id| w.walk(*id).map(|m| m.at(w.now - 30 * M)))
         .collect();
     assert_eq!(was, is);
+}
+
+/// A kind of the world's own entries roams by its entry, as a creator's does by its definition.
+#[test]
+fn a_kind_of_the_worlds_own_entries_roams_by_its_entry() {
+    let mut w = W::new(0, 0);
+    let tree = w.live.tree();
+    let ground = tree.handle(w.ground).expect("the ground");
+    let fits = |n: &replica::tree::NodeRef<'_>| {
+        n.slot().is_none()
+            && !n.fields().contains_key(&F_SOLIDS)
+            && n.place()
+                .is_some_and(|p| w.stands(flat(p.position)).is_some())
+    };
+    let of = |h: &replica::tree::Handle| tree.node(*h).filter(&fits);
+    let (id, kind) = (tree.children(ground).expect("things").iter())
+        .find_map(of)
+        .map(|n| (n.id(), plain(n.kind().as_str()).to_owned()))
+        .expect("a thing on the open ground that is in nobody's way");
+    let entry = defined::read(&small(), &|_| false).expect("a record").entry;
+    println!("the world's own {kind} is given a walk");
+    w.entries = Arc::new(Json::Obj(vec![(kind, entry)]));
+    assert_eq!(w.walk(id), None);
+    w.settle();
+    assert!(w.walk(id).is_some_and(|m| m.roam.walk().places.len() > 1));
+    // Its entry says so no more: it is where it was placed.
+    w.entries = Arc::new(Json::Obj(Vec::new()));
+    w.tick(&[]);
+    assert_eq!((w.walk(id), w.roaming.len()), (None, 0));
 }
 
 #[test]
