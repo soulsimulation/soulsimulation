@@ -1,0 +1,28 @@
+name: trial-n5-look-reads-once
+on:
+  push:
+    branches: [trial/n5-look-reads-once]
+permissions:
+  contents: read
+concurrency:
+  group: trial-n5-look-reads-once
+  cancel-in-progress: true
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Format, as a patch
+        run: cd v2 && cargo fmt -p sim -p worldd && git diff -- . && git diff --quiet -- . || echo "format differs"
+      - name: Read once
+        run: cd v2 && cargo test --locked -p sim --test carry_whole -- --nocapture
+      - name: Loads that look for a place
+        run: cd v2 && cargo test --locked -p worldd --lib -- i10083 i9665 i9719 i7353 i9306 && cargo test --locked -p worldd --test landing_stranger
+      - name: Clippy
+        if: always()
+        run: cd v2 && cargo clippy --locked -p sim -p worldd --all-targets -- -D warnings
