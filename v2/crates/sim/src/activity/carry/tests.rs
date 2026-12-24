@@ -2724,6 +2724,24 @@ mod turning {
         );
         let open = Fixed::new(Vec::new());
         assert_eq!(turn::way_between(&load, &open, from, to, 1), Ok(None));
+        // #7794: a pose less than a step from where the crew stands, with a carrier in a frame, is no place to go to:
+        // refused at once. Straight away from the frame there is a way, and one from the other side ends where the rest
+        // of it is free.
+        let z = load.places()[1];
+        let at = |x: i64| ([x, z], [x, -z]);
+        let from = at(972_000);
+        let why = turn::way_between(&load, &fixed, from, at(800_000), 1).unwrap_err();
+        assert!(why.detail.starts_with("where it is to be laid"), "{why:?}");
+        assert_eq!(
+            turn::way_between(&load, &fixed, from, at(1_050_000), 1),
+            Ok(None)
+        );
+        let (from, to) = (at(-972_000), at(1_050_000));
+        let way = turn::way_between(&load, &fixed, from, to, 20_000)
+            .expect("a way")
+            .expect("not straight");
+        let end = *way.last().unwrap();
+        assert_eq!(turn::way_between(&load, &fixed, end, to, 1), Ok(None));
     }
 
     /// #7794: a part that rests on two posts is held between them by nobody who stands on its own line: only from as far
