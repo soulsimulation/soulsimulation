@@ -14058,6 +14058,12 @@ impl Engine {
                     || self.leave_child(tree, a).is_some()))
     }
 
+    /// The Souls who are in `activity` now.
+    pub fn souls_in(&self, activity: Id) -> Vec<Id> {
+        let members = self.activities.everyone(activity);
+        members.map_or(Vec::new(), |all| all.iter().map(|m| m.soul).collect())
+    }
+
     /// Only an actual join of this activity grants leave through its access mark.
     /// Proposing it, receiving an offer or holding another crew's load cannot do so.
     pub(crate) fn leave_join(&self, a: &Act) -> Option<(Id, Id)> {
