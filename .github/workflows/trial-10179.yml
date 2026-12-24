@@ -1,0 +1,54 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-rail-9]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo test -p sim --test walkable_tops -- headroom i10258 --nocapture 2>&1 | grep '^error\|#10258\|^test \|panicked\|result:\|lying at\|-->' | cut -c1-330 | tail -200; r=${PIPESTATUS[0]}
+          cp crates/sim/tests/walkable_tops.rs $RUNNER_TEMP/tops.rs
+          sed "s/for x in \[-300, 300\] {/for x in [-400, -350, -250, -200, -150, 0, 150, 200, 250, 350, 400] {/" $RUNNER_TEMP/tops.rs > crates/sim/tests/walkable_tops.rs; echo "== more ways"
+          cargo test -p sim --test walkable_tops -- i10258 --nocapture 2>&1 | grep '^error\|#10258' | cut -c1-330 | head -60
+          cp $RUNNER_TEMP/tops.rs crates/sim/tests/walkable_tops.rs
+          cp crates/skills/src/route.rs $RUNNER_TEMP/route.rs
+          python3 - <<'P'
+          f='crates/skills/src/route.rs'; s=open(f).read()
+          o="(self.sees, self.nearest) = (None, None);"; assert s.count(o)==1; s=s.replace(o,"")
+          o="host.step_refused(walking(step), self.tick)"; assert s.count(o)==1; s=s.replace(o,"false")
+          open(f,'w').write(s)
+          P
+          echo "== without the two"
+          cargo test -p sim --test walkable_tops --no-fail-fast -- headroom_along_a_rail i10258 --nocapture 2>&1 | grep '^error\|#10258\|^test \|panicked\|result:' | cut -c1-330 | tail -60; o=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f rail=$r without=$o"
+          test "$f$r" = 00 && test "$o" != 0
