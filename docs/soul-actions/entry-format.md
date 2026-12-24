@@ -96,7 +96,10 @@ an L-shaped one as two. Where an entry states tops, a thing set on it rests on t
 what stands there, and its walk boxes are not taken for tops: a table's boxes may be its legs alone, and a bench's box
 may be as high as the board on its back edge. A box that covers the whole of a top is not taken as standing on it. With
 none stated, the tops of its walk boxes are used. Tops change nothing else: not what is walked through, nor what stands on
-the thing already. `node tools/set-down/tops.mjs` measures them from the drawn mesh.
+the thing already. There are 1 to 16 of them, each within the thing's `bounds_mm` but for 50 mm; a new definition is asked
+for both, a kind a world already holds is not. A thing that has walk boxes of its own is still set down on the box where
+one covers the top and reaches higher, since no thing's box may stand in another's; and a tilted thing has no stated top.
+`node tools/set-down/tops.mjs` measures them from the drawn mesh.
 
 **What a thing is walked on and up** (section 7's `floors`, `stairs` and `ladders`, racks T9 and T6,
 `v2/crates/replica/src/kinds/ways.rs`). A part can be a floor (a plywood sheet's top), hold a stair (a flight) or be

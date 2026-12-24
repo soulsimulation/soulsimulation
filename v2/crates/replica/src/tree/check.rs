@@ -99,7 +99,7 @@ impl Sizes {
             thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
             places: places.collect(),
             // One that cannot be read is refused where the entry comes in (`tools/entry/format.mjs`, a creator's kind by
-            // `kinds::defined::read`): here it states none.
+            // `kinds::defined::read_new`): here it states none.
             tops: Top::all(e).unwrap_or_default(),
         }
     }
@@ -446,9 +446,13 @@ impl Rules {
         let sizes = if plain(entry) == kind {
             sizes
         } else {
+            let made = || {
+                let own = crate::kinds::defined::defined_named(tree, n.kind().as_str())?;
+                Some(Sizes::of(&own.entry).tops)
+            };
             let tops = self.sizes.get(kind).map(|s| s.tops.clone());
             let mut lent = sizes.into_owned();
-            lent.tops = tops.unwrap_or_default();
+            lent.tops = tops.or_else(made).unwrap_or_default();
             Cow::Owned(lent)
         };
         Some(match f.get(&F_SCALE) {

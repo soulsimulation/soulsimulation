@@ -2,6 +2,8 @@
 //! drawn, whatever its boxes know. On N2's small built world, with made-up furniture.
 use super::sized::{apart, lying, on, puts, spot, world};
 use super::*;
+use crate::setdown::um;
+use replica::rules::json::Value as Json;
 use replica::tree::{F_BORROWS, F_SCALE, Sizes};
 use replica::world_model::plain;
 
@@ -14,28 +16,48 @@ const LEGS: [[i64; 7]; 4] = [
 ];
 const TABLE: &str = r#"[{"top_mm": 750, "size_mm": [1160, 760]}]"#;
 
-/// A holder on the ground and, 3 m east, a thing of the boxes `rows` whose kind's entry states the tops `tops`, at
-/// `scale`.
-fn furniture(e: &mut Eden, at: Vec3, rows: &[[i64; 7]], tops: &str, scale: u64) -> (Id, Id) {
+/// A thing's boxes, as its field 12 holds them.
+fn solids(rows: &[[i64; 7]]) -> Value {
     let int = |n: i64| match u64::try_from(n) {
         Ok(u) => Value::Uint(u),
         Err(_) => Value::Nint(n.unsigned_abs() - 1),
     };
-    let entry = format!(r#"{{"geometry": {{"tops": {tops}}}}}"#);
-    let entry = Sizes::of(&replica::rules::json::parse(&entry).unwrap());
+    let rows = rows.iter().map(|r| Value::Array(r.map(int).to_vec()));
+    Value::Array(rows.collect())
+}
+
+/// A holder on the ground and, 3 m east and `up` µm, a thing turned by `turn` that has the boxes `solids` and whose
+/// kind's entry is `entry`, at `scale`.
+fn stands(
+    e: &mut Eden,
+    entry: &Json,
+    solids: Value,
+    (turn, up): (Quat, i64),
+    scale: u64,
+) -> (Id, Id) {
     let kind = e.names[3].clone();
     let name = plain(kind.as_str()).to_owned();
-    e.town.doors.rules.sizes.insert(name, entry);
-    let rows = rows.iter().map(|r| Value::Array(r.map(int).to_vec()));
-    let solids = Value::Array(rows.collect());
+    e.town.doors.rules.sizes.insert(name, Sizes::of(entry));
     let mut fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, solids)]);
     if scale != 1_000_000 {
         fields.insert(F_SCALE, Value::Uint(scale));
     }
-    let holder = e.on_ground(at);
+    let holder = e.on_ground(spot());
     let g = e.ground;
-    let to = Vec3::new(at.x + 3_000_000, 0, at.z);
-    (holder, e.create_with(kind, g, to, g, fields))
+    let to = Vec3::new(spot().x + 3_000_000, up, spot().z);
+    (holder, e.create_turned(kind, g, (to, turn), g, fields))
+}
+
+/// An entry that states the tops `tops`.
+fn with_tops(tops: &str) -> Json {
+    parse(&format!(r#"{{"geometry": {{"tops": {tops}}}}}"#)).unwrap()
+}
+
+/// A holder on the ground and, 3 m east, a thing of the boxes `rows` whose kind's entry states the tops `tops`, at
+/// `scale`.
+fn furniture(e: &mut Eden, rows: &[[i64; 7]], tops: &str, scale: u64) -> (Id, Id) {
+    let level = (Quat::IDENTITY, 0);
+    stands(e, &with_tops(tops), solids(rows), level, scale)
 }
 
 /// Mugs set on `top` until it is full: where each is from the middle of `top`, mm. No two are one in the other.
@@ -72,7 +94,7 @@ fn filled(e: &mut Eden, holder: Id, top: Id) -> Vec<[i64; 3]> {
 #[test]
 fn mugs_stand_side_by_side_on_a_top_the_boxes_do_not_know() {
     let mut e = world();
-    let (holder, table) = furniture(&mut e, spot(), &LEGS, TABLE, 1_000_000);
+    let (holder, table) = furniture(&mut e, &LEGS, TABLE, 1_000_000);
     let mugs = filled(&mut e, holder, table);
     assert!(mugs.len() >= 20, "{mugs:?}");
     assert_eq!(mugs[0], [0, 750, 0]);
@@ -84,7 +106,7 @@ fn mugs_stand_side_by_side_on_a_top_the_boxes_do_not_know() {
         );
     }
     let mut e = world();
-    let (holder, table) = furniture(&mut e, spot(), &LEGS, "[]", 1_000_000);
+    let (holder, table) = furniture(&mut e, &LEGS, "[]", 1_000_000);
     let two = [0; 2].map(|_| on(&mut e, holder, "mug", table));
     assert_eq!((two[0], two[0].y), (two[1], 700_000));
 }
@@ -97,7 +119,7 @@ fn a_box_as_high_as_what_stands_on_it_is_no_top() {
     let vice = [600, 0, 100, 398, 0, 920, 1100];
     let top = r#"[{"top_mm": 920, "size_mm": [1700, 640], "at_mm": [0, 50]}]"#;
     let mut e = world();
-    let (holder, bench) = furniture(&mut e, spot(), &[outer, vice], top, 1_000_000);
+    let (holder, bench) = furniture(&mut e, &[outer, vice], top, 1_000_000);
     let mugs = filled(&mut e, holder, bench);
     assert!(mugs.len() >= 20, "{mugs:?}");
     assert_eq!(mugs[0], [0, 920, 50]);
@@ -106,7 +128,7 @@ fn a_box_as_high_as_what_stands_on_it_is_no_top() {
         assert!((x - 600).abs() >= 135, "in the vice: {x}");
     }
     let mut e = world();
-    let (holder, bench) = furniture(&mut e, spot(), &[outer], "[]", 1_000_000);
+    let (holder, bench) = furniture(&mut e, &[outer], "[]", 1_000_000);
     assert_eq!(on(&mut e, holder, "mug", bench).y, 1_500_000);
 }
 
@@ -118,7 +140,7 @@ fn the_highest_stated_top_that_holds_it_is_taken() {
         {"top_mm": 1000, "size_mm": [400, 300], "at_mm": [-400, 0]}]"#;
     let shelf = [-400, 0, 200, 150, 0, 760, 1000];
     let mut e = world();
-    let (holder, desk) = furniture(&mut e, spot(), &[shelf], tops, 1_000_000);
+    let (holder, desk) = furniture(&mut e, &[shelf], tops, 1_000_000);
     let mugs = filled(&mut e, holder, desk);
     let high = mugs.iter().take_while(|m| m[1] == 1000).count();
     assert!(high >= 2, "{mugs:?}");
@@ -132,7 +154,7 @@ fn the_highest_stated_top_that_holds_it_is_taken() {
 fn a_top_is_scaled_with_its_thing_and_an_old_mug_counts() {
     let mut e = world();
     let half = LEGS.map(|r| r.map(|n| n / 2));
-    let (holder, table) = furniture(&mut e, spot(), &half, TABLE, 500_000);
+    let (holder, table) = furniture(&mut e, &half, TABLE, 500_000);
     let mugs = filled(&mut e, holder, table);
     assert_eq!(mugs[0], [0, 375, 0]);
     assert!(
@@ -141,7 +163,7 @@ fn a_top_is_scaled_with_its_thing_and_an_old_mug_counts() {
         "{mugs:?}"
     );
     let mut e = world();
-    let (holder, table) = furniture(&mut e, spot(), &LEGS, TABLE, 1_000_000);
+    let (holder, table) = furniture(&mut e, &LEGS, TABLE, 1_000_000);
     let middle = e.pos(table);
     let sunk = Vec3::new(middle.x, 700_000, middle.z);
     let old = lying(&mut e, "mug", sunk);
@@ -157,7 +179,7 @@ fn a_top_is_scaled_with_its_thing_and_an_old_mug_counts() {
 fn a_borrowed_entrys_tops_are_not_the_things_own() {
     let mut e = world();
     let entry = r#"{"geometry": {"tops": [{"top_mm": 900, "size_mm": [1160, 760]}]}}"#;
-    let entry = Sizes::of(&replica::rules::json::parse(entry).unwrap());
+    let entry = Sizes::of(&parse(entry).unwrap());
     let lent = "test:lent";
     e.town.doors.rules.sizes.insert(lent.to_owned(), entry);
     let holder = e.on_ground(spot());
@@ -170,4 +192,149 @@ fn a_borrowed_entrys_tops_are_not_the_things_own() {
     let (kind, g) = (e.names[3].clone(), e.ground);
     let low = e.create_with(kind, g, to, g, fields);
     assert_eq!(on(&mut e, holder, "mug", low).y, 760_000);
+}
+
+/// Holder `body` sets a carry weight, which has a box of its own, down on `top`: how high it stands, µm. The overlap rule
+/// judges it there ([`Eden::set_down`]).
+fn weight_on(e: &mut Eden, body: Id, top: Id) -> i64 {
+    let weight = e.weight_for(body);
+    let what = What::Held(weight);
+    e.set_down(body, what, Word::On, Some(top), Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+    e.pos(weight).y
+}
+
+/// A thing with boxes is judged by the boxes of what it is set on, so where one of those covers the stated top and
+/// reaches over it, the thing goes on the box as before; where the drawn top is the higher, it goes on that. A mug, which
+/// has none, goes on the stated top of both.
+#[test]
+fn a_solid_thing_goes_where_the_overlap_rule_lets_it_stand() {
+    let bench = r#"[{"top_mm": 920, "size_mm": [1700, 640], "at_mm": [0, 50]}]"#;
+    let outer = [0, 0, 885, 398, 0, 0, 1500];
+    let low = [0, 0, 580, 380, 0, 0, 735];
+    for (rows, tops, weight, mug) in [
+        (&[outer][..], bench, 1_500_000, 920_000),
+        (&[low][..], TABLE, 750_000, 750_000),
+        (&LEGS[..], TABLE, 750_000, 750_000),
+    ] {
+        let mut e = world();
+        let (holder, thing) = furniture(&mut e, rows, tops, 1_000_000);
+        assert_eq!(weight_on(&mut e, holder, thing), weight, "{rows:?}");
+        let mut e = world();
+        let (holder, thing) = furniture(&mut e, rows, tops, 1_000_000);
+        assert_eq!(on(&mut e, holder, "mug", thing).y, mug, "{rows:?}");
+    }
+}
+
+/// A tilted thing's stated tops slope with it: one with no boxes has no top then, as before.
+#[test]
+fn a_tilted_thing_has_no_stated_top() {
+    let [w, _, y, _] = Quat::from_yaw_mdeg(30_000).unwrap().parts();
+    let tilted = Quat::new(w, y, 0, 0).unwrap();
+    let mut e = world();
+    let none = || solids(&[]);
+    let (holder, table) = stands(&mut e, &with_tops(TABLE), none(), (tilted, 0), 1_000_000);
+    let r = puts(&mut e, holder, "mug", Word::On, Some(table)).expect_err("no top");
+    assert_eq!(r.name, "setdown.no-surface", "{}", r.detail);
+    let mut e = world();
+    let level = (Quat::IDENTITY, 0);
+    let (holder, table) = stands(&mut e, &with_tops(TABLE), none(), level, 1_000_000);
+    assert_eq!(on(&mut e, holder, "mug", table).y, 750_000);
+}
+
+/// A top beside the middle of its thing turns with it: on a table turned a quarter the mugs stand where the top is drawn
+/// then.
+#[test]
+fn a_top_beside_the_middle_turns_with_its_thing() {
+    let tops = r#"[{"top_mm": 750, "size_mm": [600, 400], "at_mm": [300, -100]}]"#;
+    let quarter = Quat::from_yaw_mdeg(90_000).unwrap();
+    let mut e = world();
+    let entry = with_tops(tops);
+    let (holder, table) = stands(&mut e, &entry, solids(&LEGS), (quarter, 0), 1_000_000);
+    let mugs = filled(&mut e, holder, table);
+    assert_eq!(mugs[0], [-100, 750, -300]);
+    assert!(mugs.len() >= 5, "{mugs:?}");
+    for [x, y, z] in &mugs {
+        assert_eq!(*y, 750);
+        assert!(
+            (x + 100).abs() <= 200 - 45 && (z + 300).abs() <= 300 - 45,
+            "off the top: ({x}, {z})"
+        );
+    }
+}
+
+/// A thing placed at a scale past counting has no top that takes a thing, and the next set-down goes as ever; a length too
+/// large to count in µm is none.
+#[test]
+fn a_top_too_large_to_count_takes_nothing() {
+    let vast = r#"[{"top_mm": 1000, "size_mm": [1000, 700]}]"#;
+    for scale in [i64::MAX as u64, 2_000_000_000_000_000_000] {
+        let mut e = world();
+        let up = (Quat::IDENTITY, 1_000);
+        let entry = with_tops(vast);
+        let (holder, table) = stands(&mut e, &entry, solids(&LEGS), up, scale);
+        assert!(
+            puts(&mut e, holder, "mug", Word::On, Some(table)).is_err(),
+            "{scale}"
+        );
+        let mug = lying(&mut e, "mug", spot());
+        e.take(holder, mug);
+        e.set_down(holder, What::Held(mug), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{scale}: {}: {}", r.name, r.detail));
+    }
+    assert_eq!(um(&Value::Uint(5)), Some(5_000));
+    assert_eq!(um(&Value::Nint(4)), Some(-5_000));
+    for most in [Value::Uint(i64::MAX as u64), Value::Nint(i64::MAX as u64)] {
+        assert_eq!(um(&most), None);
+    }
+}
+
+/// The library's entries that state their tops, each with its file's name.
+fn library() -> Vec<(String, Json)> {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+    let mut folders = vec![std::path::PathBuf::from(root)];
+    let mut out = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for f in std::fs::read_dir(folder).expect("a folder").flatten() {
+            let path = f.path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.contains("\"tops\"") {
+                let name = path.file_stem().unwrap().to_string_lossy();
+                out.push((name.into_owned(), parse(&text).expect("an entry")));
+            }
+        }
+    }
+    out
+}
+
+/// Every entry of the library that states its tops, placed as a creator places one, with the boxes its entry gives it:
+/// two mugs stand on a stated top, one beside the other; and a thing with a box of its own, where there is room for it,
+/// goes where the overlap rule lets it stand.
+#[test]
+fn every_library_top_takes_two_mugs() {
+    let all = library();
+    assert!(all.len() >= 16, "{} entries state tops", all.len());
+    let level = (Quat::IDENTITY, 0);
+    for (name, entry) in all {
+        let own = crate::ground::scene::solids_for_entry(&entry).expect("its boxes");
+        let own = own.unwrap_or_else(|| solids(&[]));
+        let stated = Sizes::of(&entry).tops;
+        let mut e = world();
+        let (holder, thing) = stands(&mut e, &entry, own.clone(), level, 1_000_000);
+        let two = [0; 2].map(|_| on(&mut e, holder, "mug", thing));
+        let [x, z] = apart(two[0], two[1]);
+        let drawn = |m: &Vec3| stated.iter().any(|t| t.top * 1000 == m.y);
+        assert!(two.iter().all(drawn), "{name}: {two:?}");
+        assert!(x >= 90_000 || z >= 90_000, "{name}: {two:?}");
+        let mut e = world();
+        let (holder, thing) = stands(&mut e, &entry, own, level, 1_000_000);
+        let what = What::Held(e.weight_for(holder));
+        if let Err(r) = e.set_down(holder, what, Word::On, Some(thing), Facing::AsItWas) {
+            assert_eq!(r.name, "setdown.no-room", "{name}: {}", r.detail);
+        }
+    }
 }

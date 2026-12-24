@@ -486,7 +486,7 @@ export function validateEntry(entry) {
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
       // #10175: the tops things are set down on, as drawn (replica::kinds::ways::Top)
       const tops = entry.geometry.tops, pair = v => Array.isArray(v) && v.length === 2 && v.every(isInt);
-      if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0)) err('geometry.tops', 'a list of tops, or left out');
+      if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0 && tops.length <= 16)) err('geometry.tops', 'a list of 1 to 16 tops, or left out');
       else (tops ?? []).forEach((t, k) => {
         const p = `geometry.tops.${k}`;
         if (!isObj(t)) { err(p, 'an object'); return; }
@@ -494,6 +494,9 @@ export function validateEntry(entry) {
         if (!(isInt(t.top_mm) && t.top_mm > 0)) err(`${p}.top_mm`, 'a whole number of mm above 0');
         if (!(pair(t.size_mm) && t.size_mm.every(v => v > 0))) err(`${p}.size_mm`, '[x, z] in whole mm, above 0 each way');
         if (t.at_mm !== undefined && !pair(t.at_mm)) err(`${p}.at_mm`, '[x, z] in whole mm');
+        // Within the thing's bounds, but for 50 mm (kinds::defined::tops_within).
+        const b = entry.geometry.bounds_mm, past = (i, k) => 2 * Math.abs(t.at_mm?.[i] ?? 0) + t.size_mm[i] > b[k] + 100;
+        if (pair(t.size_mm) && Array.isArray(b) && (t.top_mm > b[1] + 50 || past(0, 0) || past(1, 2))) err(p, 'a top lies within geometry.bounds_mm');
       });
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
