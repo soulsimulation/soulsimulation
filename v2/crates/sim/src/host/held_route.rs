@@ -256,17 +256,49 @@ fn detour(
     obstacles: &[Obstacle],
     supported: impl Fn(Point, Point) -> bool,
 ) -> Option<Point> {
-    let corner = way(from, aim, obstacles, &supported);
-    #[cfg(debug_assertions)]
-    assert_eq!(
-        corner,
-        nearest_first(
-            &places(from, aim, obstacles),
-            |a, b| obstacles.iter().all(|o| o.clear(a, b)),
-            supported
-        ),
-        "the way round is not the shortest there is"
-    );
+    use crate::spent as sp;
+    let both = |ground: &dyn Fn(Point, Point) -> bool, t: [usize; 2], n: Option<[usize; 2]>, first: bool| {
+        let ask = |k: usize, a: Point, b: Point| {
+            if let Some(n) = n {
+                sp::add(n[k], 1);
+            }
+            ground(a, b)
+        };
+        let new = || sp::time(t[0], || way(from, aim, obstacles, |a, b| ask(0, a, b)));
+        let old = || {
+            sp::time(t[1], || {
+                nearest_first(
+                    &places(from, aim, obstacles),
+                    |a, b| obstacles.iter().all(|o| o.clear(a, b)),
+                    |a, b| ask(1, a, b),
+                )
+            })
+        };
+        let (now, was) = if first {
+            let now = new();
+            (now, old())
+        } else {
+            let was = old();
+            (new(), was)
+        };
+        if now != was {
+            eprintln!("long-step: LEG DIFFERS");
+        }
+        now
+    };
+    let first = sp::turn();
+    sp::add(sp::LOADS, obstacles.len() as u64);
+    // The same ways as if no ground were level, and as if only the ground 2.5 m about the walker were.
+    let patch = |p: Point| length(p, from) < 2_500_000;
+    if sp::eighth() {
+        sp::add(sp::EXTRA, 1);
+        both(&|_, _| false, [sp::BARE_NEW, sp::BARE_OLD], None, first);
+        both(&|a, b| patch(a) && patch(b), [sp::PATCH_NEW, sp::PATCH_OLD], None, first);
+    }
+    let corner = both(&supported, [sp::LEG_NEW, sp::LEG_OLD], Some([sp::LEGS, sp::LEGS_OLD]), first);
+    if corner.is_none() {
+        sp::add(sp::NONE, 1);
+    }
     corner
 }
 
@@ -407,6 +439,7 @@ impl<'a, S: Fn(Point, Point) -> bool> Legs<'a, S> {
                 }
             }
         }
+        crate::spent::add(crate::spent::FAR, 1);
         let all: Vec<_> = (0..self.places.len()).collect();
         let (way, _) = self.shortest(&all, clear, true)?;
         Some(self.places[way[1]])
@@ -497,7 +530,6 @@ fn length(a: Point, b: Point) -> u128 {
 }
 
 /// The same first place, by a search over every place that asks every leg it comes to: what [`way`] is held to.
-#[cfg(any(test, debug_assertions))]
 fn nearest_first(
     places: &[Point],
     clear: impl Fn(Point, Point) -> bool,

@@ -1925,7 +1925,10 @@ impl Fixed {
         if let Some(fixed) = whole::read_already(tree, ground) {
             return Ok(fixed);
         }
-        let fixed = whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))?;
+        crate::spent::add(crate::spent::READS, 1);
+        let fixed = crate::spent::time(crate::spent::WHOLE, || {
+            whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        })?;
         whole::keep_for_now(tree, ground, &fixed);
         Ok(fixed)
     }

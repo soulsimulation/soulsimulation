@@ -1,0 +1,20 @@
+name: trial-n5-way
+on:
+  push:
+    branches: [trial/n5-way]
+permissions:
+  contents: read
+concurrency:
+  group: trial-n5-way
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+      - run: cd v2 && cargo check --locked -p worldd --bins
