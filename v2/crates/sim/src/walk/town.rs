@@ -6080,7 +6080,7 @@ impl<'a> View<'a> {
         let mut by: Vec<[i64; 2]> = corners.filter_map(|(c, u)| out(c, u)).collect();
         by.extend(points[1..points.len() - 1].iter().filter(|p| stands(p)));
         // A walker turns for the next point within [`AT_CORNER`] of the one before, on either side of it: a step under
-        // something is refused, not slid along as a wall is, so all of that goes clear.
+        // something goes along its edge at best, not on to that point, so all of that goes clear.
         let walks = |a: [i64; 2], b: [i64; 2]| {
             let [x, z] = [b[0] - a[0], b[1] - a[1]];
             let l = (sq(x) + sq(z)).isqrt().max(1);
