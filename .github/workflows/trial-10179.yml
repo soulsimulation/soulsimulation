@@ -1,0 +1,93 @@
+name: trial-9192
+on:
+  push:
+    branches: [trial/9192-real-step-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          # Only in this trial: the rule chosen by a variable, so that the three are measured in one build.
+          cat > ../rule.py <<'PY'
+          import sys
+          p='crates/skills/src/route.rs'; t=open(p).read()
+          a='''            } else if host.step_position(walking(step), self.tick).is_some() {
+          '''
+          b='''            } else if rule() != 0 && host.step_position(walking(step), self.tick).is_some() {
+          '''
+          assert t.count(a)==1; t=t.replace(a,b)
+          a='''&near, |_| squeeze + SLACK);
+          '''
+          b='''&near, |n| if rule() == 2 { clearance(n) + SLACK } else { squeeze + SLACK });
+          '''
+          assert t.count(a)==1; t=t.replace(a,b)
+          t+='''
+          /// 0 as on main, 1 the least room, 2 the whole room.
+          fn rule() -> u8 {
+              static R: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+              *R.get_or_init(|| std::env::var("STEP_RULE").ok().and_then(|v| v.parse().ok()).unwrap_or(1))
+          }
+          '''
+          open(p,'w').write(t)
+          PY
+          cargo fmt --all --check > fmt.txt 2>&1; f=$?
+          if [ $f != 0 ]; then cargo fmt --all; echo FMT-PATCH-BEGIN; git diff | gzip -9 | base64 -w 120; echo FMT-PATCH-END; fi
+          cargo clippy -q -p skills --all-targets -- -D warnings 2>&1 | tail -20; c=${PIPESTATUS[0]}
+          cat > ../meet.py <<'PY'
+          import re,sys
+          rows=re.findall(r"nearest=(\d+) .*?inside=(\d+) both=.(true|false), (true|false). in (\d+) s", open(sys.argv[1],errors='replace').read())
+          near=sorted(int(r[0]) for r in rows)
+          print('MEETINGS',len(rows),'under 165:',sum(n<165 for n in near),'under 314:',sum(n<314 for n in near),'not both there:',sum('false' in r for r in rows),'nearest',near[:5],'seconds in all',sum(int(r[4]) for r in rows))
+          PY
+          python3 ../rule.py || exit 1
+          for r in 0 1 2; do
+            echo "== skills, rule $r"
+            STEP_RULE=$r cargo test -p skills -- --nocapture i9192 2>&1 | grep -E 'nearest um|panicked|test result: F|FAILED' | cut -c1-900
+            STEP_RULE=$r cargo test -p skills 2>&1 | grep -E '^test .*FAILED|test result' | sort | uniq -c | head -20
+          done
+          cargo test -p sim --release --no-run 2>&1 | tail -1
+          for r in 0 1 2; do
+            echo "== sim, rule $r"
+            STEP_RULE=$r cargo test -q -p sim --release --test stair_meeting -- --ignored --nocapture > meet-$r.txt 2>&1
+            grep -aE '^CLOSE|inside the room|test result|ms apart|mm apart' meet-$r.txt | cut -c1-300 | head -30
+            python3 ../meet.py meet-$r.txt
+            STEP_RULE=$r cargo test -q -p sim --release --test spiral_landing -- --ignored --nocapture > spiral-$r.txt 2>&1
+            grep -aE 'test result|inside|CLOSE|nearest|panicked' spiral-$r.txt | cut -c1-260 | tail -12
+          done
+          cargo build -p worldd --release --tests 2>&1 | grep -E '^error|Finished' -A8 | tail -20
+          F=$(cd ../.local/import-eden && pwd)/eden-2026.facts.json
+          for r in 0 1 2; do
+            mkdir -p ../.local/crowd-$r; O=$(cd ../.local/crowd-$r && pwd)
+            echo "== crowd gate, rule $r"; date
+            STEP_RULE=$r EDEN_FACTS=$F CROWD_GATE_SEEDS=3 CROWD_GATE_OUT=$O timeout 900 cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > $O/log.txt 2>&1
+            grep -aE '^(crowd-gate|  )|panicked' $O/log.txt | cut -c1-260 | tail -60
+          done
+          echo "EXITS fmt=$f clippy=$c"
