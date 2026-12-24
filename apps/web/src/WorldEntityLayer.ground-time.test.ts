@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary } from '@souls/world-compiler';
-import { TILE_M, TILE_N } from '@souls/ground';
+import { TILE_M, TILE_N, waterLevelAt } from '@souls/ground';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { GroundPast } from './v2-engine/ground-versions.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
@@ -76,4 +76,18 @@ test('200 edits leave nothing behind', async () => {
   assert.deepEqual(layer.groundChangedSince(199), [0, 64, 256, 192], 'the last edit alone: its tile, and the one before it as it was'); assert.equal(layer.groundChangedSince(200), null, 'null only when nothing has changed');
   const all = self.model.ground().extent; assert.deepEqual(layer.groundChangedSince(100), all, 'longer ago than is kept: all of the ground'); assert.deepEqual(layer.groundChangedSince(500), all, 'a count of another layer: all of it');
   layer.dispose();
+});
+
+test('a pond dug while the page is open has its water, in a large world far away too; edits leave no shape behind, and a river that draws itself is left to it', async () => {
+  const { layer, self, heights } = await layerOf(1500), pond = (id: string, x: number, level: number) => ({ id, area: [[x, 0], [x + 8, 0], [x + 8, 8]] as [number, number][], level });
+  const shapes = () => { const out: THREE.Mesh[] = []; layer.group.traverse((o) => { if (o.name === 'entity-water') out.push(o as THREE.Mesh); }); return out; }; let gone = 0;
+  const show = (...waters: NonNullable<typeof groundTime.waters>) => { groundTime.waters = waters; layer.followGround(null); for (const m of shapes()) if (!m.userData.watched) { m.userData.watched = true; made++; m.geometry.addEventListener('dispose', () => gone++); } return shapes().length; }; let made = 0;
+  (self as { groundShown: Heights | null }).groundShown = null; // a large world: its ground comes in pieces
+  assert.equal(show(pond('e_pond1', 0, 1)), 1); const own = shapes()[0]; assert.deepEqual([show(pond('e_pond1', 0, 1), pond('e_dug', 1400, 2)), shapes()[0] === own], [2, true], 'the one that was there is not made again');
+  assert.deepEqual([waterLevelAt(self.model.ground(), 1406, 3), waterLevelAt(self.model.ground(), 700, 3)], [2, null]);
+  const box = new THREE.Box3().setFromObject(shapes()[1]); assert.ok(box.min.x === 1400 && box.max.x === 1408 && Math.abs(box.max.y - 2) < .1);
+  for (let e = 0; e < 100; e++) assert.equal(show(pond('e_pond1', 0, 1), pond('e_dug', 1400, 3 + e / 10)), 2);
+  assert.equal(show(pond('e_pond1', 0, 1)), 1); assert.deepEqual([made - gone, waterLevelAt(self.model.ground(), 1406, 3)], [1, null]);
+  const line = { id: 'e_river', path: [[0, 0], [0, 50], [50, 50]] as [number, number][], w: 4, level: 0 }; assert.equal(show(line), 1);
+  self.model.entities.set('e_river', { id: 'e_river' } as never); assert.equal(show({ ...line }), 0); groundTime.waters = null; self.groundShown = heights; layer.dispose(); assert.equal(made, gone);
 });

@@ -178,6 +178,8 @@ export class GroundCover {
     };
     this.sceneBinding = { scene, previous, hook }; scene.onBeforeRender = hook;
   }
+  /** The water's edge is another: the grass is dealt again, a few cells a frame. */
+  dealAgain() { this.gen++; this.dirty = true; }
   private unbindScene() {
     const binding = this.sceneBinding;
     if (binding && binding.scene.onBeforeRender === binding.hook) binding.scene.onBeforeRender = binding.previous;

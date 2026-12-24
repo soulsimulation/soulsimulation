@@ -29,6 +29,7 @@ import { groundTime, tileHeights } from '../ground-time.ts';
 import { KIND_COVER } from './kind-bounds.ts';
 import type { GroundMsg } from './far-ground.ts';
 import { SheetGround } from './sheet-ground.ts';
+import { Waters } from '../waters.ts';
 import type { CoverFact, CoverThing } from '../../gen-mesh/ground-cover-recipe.ts';
 
 type Lib = { get(key: string): StoredDef | undefined; all(): readonly StoredDef[] };
@@ -144,6 +145,7 @@ export function speciesDefs(params: unknown): string[] {
   return Array.isArray(p) ? p.flatMap((x) => (typeof (x as { def?: unknown } | null)?.def === 'string' ? [(x as { def: string }).def] : [])) : [];
 }
 
+const watersOf = (nodes: readonly NodeRec[]) => { const w = new Waters(); w.take(nodes); return w.list; };
 /** The snapshot of the world the stream's nodes hold. */
 export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: Lib = coreLibrary(), covers: Readonly<Record<string, CoverFact>> = KIND_COVER, land: SheetGround | null = null): StreamSnapshot {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -157,15 +159,12 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     : ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500];
   const hundreds = covered.map(toward0);
   const ext = (hundreds[2] > hundreds[0] && hundreds[3] > hundreds[1] ? hundreds : covered) as [number, number, number, number];
-  const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], waters: Ground['waters'] = [], plain = new Set<string>();
+  const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], plain = new Set<string>();
   const own = worldDefs(nodes);
   for (const n of nodes) {
     const o = n.origin;
     if (!o || o.includes('/') || o.includes('.') || isBody(n) || NOT_THINGS.has(plainKind(n.kind).split(':').pop() ?? '')) continue;
     if (!/^[eh]_[a-z0-9]{4,12}$/.test(o)) continue;
-    // water: the recipe's, as the old world kept it (an area or a path, its level)
-    if (n.waterLevel !== undefined && n.outline && n.outline.length >= 3) waters.push({ id: o, area: n.outline.map(([x, z]) => [m(x), m(z)] as [number, number]), level: m(n.waterLevel) });
-    else if (n.waterLevel !== undefined && n.line && n.line.length >= 2) waters.push({ id: o, path: n.line.map(([x, z]) => [m(x), m(z)] as [number, number]), w: m(n.lineWidth ?? 4000), level: m(n.waterLevel) });
     let def = (n.def ? own.get(n.def) : undefined) ?? libraryDef(n.kind, n.def, lib) ?? null;
     // a thing on a course no library def draws (a punt) is drawn by the takes, where its course has it (takes.ts)
     if (!def && n.course) continue;
@@ -199,7 +198,7 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   if (entities.length && !nodes.some((n) => n.params)) plain.add("params this world's import does not carry (before W3: colours, roofs, a door's size): the def's defaults");
   return {
     contract: 'world/1', worldId, seq: 0, counter: 0, seed: `v2:${worldId}`, constants: { extent: Math.max(ext[2] - ext[0], ext[3] - ext[1]), ground: 'land', base: 0 },
-    state: stateOf(nodes.find((n) => n.parent === null), ground), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters } as Ground,
+    state: stateOf(nodes.find((n) => n.parent === null), ground), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters: watersOf(nodes) } as Ground,
     defs: [...defs.values()], entities, tiles: {}, heights, plain: [...plain], held,
   };
 }
@@ -234,10 +233,12 @@ export class SceneFromStream {
   /** A large world's ground as it comes (V2Bridge.ground): before the first picture, and with each change after it. */
   ground(m: GroundMsg): void { this.sheets().receive(m); this.offer(); }
   private sheets(): SheetGround { if (!this.land) { this.land = new SheetGround(); this.land.ask = (squares) => this.ask(squares); } return this.land; }
+  private readonly waters = new Waters();
   private waits = false; private waited = false;
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c) return;
+    if (this.waters.take(c.nodes, c.removed, msg.t === 'snapshot') && this.done) groundTime.waters = this.waters.list; // dug, filled, raised or taken away: the layer draws it so
     if (this.done) { for (const n of c.nodes) if (n.tiles && plainKind(n.kind).endsWith(':ground')) groundTime.named = groundTime.named ? { ...n, tilesChanged: undefined } : n; return; } // a creator shapes the ground: the layer takes it (ground-maker.ts)
     for (const id of c.removed) this.nodes.delete(id);
     for (const n of c.nodes) this.nodes.set(n.id, n);
@@ -257,6 +258,7 @@ export class SceneFromStream {
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
     // a renewed connection names its ground as an edit does: only the tiles that differ are taken, and one that waits is older
     if ('want' in s.heights) { /* a large world's says itself what changed (sheet-ground.ts) */ } else if (!groundTime.now) groundTime.now = s.heights; else groundTime.named = [...this.nodes.values()].find((n) => n.tiles && plainKind(n.kind).endsWith(':ground')) ?? null;
+    groundTime.waters = s.ground.waters;
     this.onHeld(s.held);
     offerScene(s);
   }
