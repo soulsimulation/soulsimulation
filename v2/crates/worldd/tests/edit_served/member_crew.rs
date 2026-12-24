@@ -159,6 +159,14 @@ fn by_crew(
             )
         )
     );
+    // #10180: the number is a field too, beside no other fact.
+    let (copy, _) = served_copy(&w);
+    let node = copy.tree().node(copy.tree().handle(build).unwrap());
+    let Some(Value::Map(wait)) = node.unwrap().fields().get(&F_MEMBER_WAIT) else {
+        panic!("{tag}: no wait on the build")
+    };
+    assert_eq!(wait.keys().copied().collect::<Vec<_>>(), [2, 3, 10]);
+    assert_eq!(wait[&10], Value::Uint(1));
     if carry > joined {
         assert_eq!(where_is(&w, part), lay, "nobody takes it up");
     } else {
@@ -202,6 +210,98 @@ fn by_crew(
         hands[..total].iter().all(|h| h.sequence == 1),
         "each sent its one join"
     );
+}
+
+/// #10180: while too few are in a build for it to begin, how many more it needs is said once and not again as the one
+/// who is in walks about, whichever part lies nearest; and it is taken back when others have put the last part in.
+#[test]
+fn i10180_before_a_build_begins_the_number_is_said_once_and_goes_with_its_reason() {
+    let (w, _server, site, socket) = super::member_join::staged(
+        "10180-shade",
+        "carpentry/shade_site",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        2,
+    );
+    let mut hands = [0, 1].map(|n| Hand::new(&socket, &w, w.souls[n]));
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = hands[1].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    let got = hands[0].act("activity:join", build, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    let more = || {
+        let (copy, _) = served_copy(&w);
+        let node = copy.tree().node(copy.tree().handle(build).unwrap());
+        match node.unwrap().fields().get(&F_MEMBER_WAIT) {
+            Some(Value::Map(wait)) => wait.get(&10).cloned(),
+            _ => None,
+        }
+    };
+    let said = || {
+        let log = logged(&w);
+        let all = log.iter().flat_map(|p| &p.effects);
+        all.filter(|e| e.envelope.node == build)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|v| v.name.as_str() == "souls:member-waiting")
+            .count()
+    };
+    pass(&w, Duration::from_secs(2));
+    let number = more();
+    println!("alone it needs {number:?} more: {:?}", waits_for(&w, build));
+    assert!(matches!(number, Some(Value::Uint(1..))), "{number:?}");
+    assert_eq!(said(), 1);
+
+    // From beside the one frame to beside the other, and back.
+    let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
+    for dz in [-4_000_000, 4_000_000, -4_000_000] {
+        hands[0].walk_to(w.ground, v3(x - 2_500_000, 0, z + dz));
+        let got = socket_end(&mut hands[0].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+        pass(&w, Duration::from_secs(2));
+        assert_eq!((more(), said()), (number.clone(), 1));
+    }
+
+    // A creator takes the loose parts away and puts the shade up whole.
+    let (copy, rules) = served_copy(&w);
+    let t = copy.tree();
+    let plan = t.node(t.handle(site).unwrap()).unwrap().kind().clone();
+    let takes = &rules.kinds[plan.as_str()].slots;
+    let plain = replica::world_model::plain;
+    let mut ops: Vec<Op> = (t.children(t.handle(w.ground).unwrap()).unwrap().iter())
+        .map(|h| t.node(*h).unwrap())
+        .filter(|n| {
+            let kind = plain(n.kind().as_str());
+            n.slot().is_none() && takes.values().any(|k| k.contains(kind))
+        })
+        .map(|n| Op::Remove {
+            node: Ref::Node(n.id()),
+        })
+        .collect();
+    assert_eq!(ops.len(), takes.len());
+    for (slot, kinds) in takes {
+        let kind = plain(kinds.iter().next().unwrap().as_str()).to_owned();
+        let mut op = on_ground(&w, &rules, &kind, (x, z));
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
+            unreachable!()
+        };
+        *name = *slot;
+        *parent = Ref::Node(site);
+        *at = Spot {
+            slot: Some(*slot),
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        ops.push(op);
+    }
+    super::member_wait::edit_more(&w, &socket, creator(0xe3), &ops);
+    pass(&w, Duration::from_secs(2));
+    assert_eq!(tree_members(&w, build), Some(1));
+    assert_eq!((more(), waits_for(&w, build)), (None, None));
+    assert_eq!(said(), 2, "said once and taken back once");
 }
 
 fn entry(file: &str) -> String {

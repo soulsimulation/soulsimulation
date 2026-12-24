@@ -199,8 +199,9 @@ registerMesh({
     if (!job) { fill(scatter()); return group.children.length ? group : null; }
     let gone = false;
     group.addEventListener('removed', () => { gone = true; });
-    void job.then((a) => {
-      if (gone) return;
+    // until then this picture is empty: WorldEntityLayer.draw keeps the one it replaces (`fills`)
+    group.userData.fills = job.then((a) => {
+      delete group.userData.fills; if (gone) return;
       if (a?.pts) { const f = a.pts, pts: ScrubPt[] = []; for (let i = 0; i < f.length; i += 6) pts.push({ x: f[i], z: f[i + 1], k: f[i + 2], s: f[i + 3], yaw: f[i + 4], tone: f[i + 5] }); fill(pts); return; }
       if (a?.v) installScrubVerdicts(a.v);
       fill(scatter());

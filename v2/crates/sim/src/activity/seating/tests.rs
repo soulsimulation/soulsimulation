@@ -27,7 +27,7 @@ use replica::kinds::entry::entry_to_kind;
 use replica::pose::{Frame, Pose, Quat, Support, Track, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
-use replica::world_model::{Audience, Kind, plain};
+use replica::world_model::{Audience, Kind, plain, show};
 
 use super::{Seating, Target};
 use crate::activity::carry::{Carry, Fixed, HEIGHT, yaw_toward};
@@ -1464,4 +1464,85 @@ fn i10038_work_on_an_assembly_keeps_as_long_as_somebody_is_in_it() {
     let alone = w.crew(site, &[0]);
     w.leave(alone, 0).expect("left");
     assert!(w.acts.members(alone).is_none() && w.tree.handle(alone).is_none());
+}
+
+/// #10278: a second activity of one kind is not opened on an assembly where the world gives the members of the first their
+/// work: the refusal names it, and how to join it. Anywhere else, and for a kind the world gives no work, any number may
+/// be open, and the assembly is free again when the first is over.
+#[test]
+fn i10278_a_second_activity_that_works_on_one_assembly_is_refused_and_the_open_one_named() {
+    let mut w = world();
+    let bay = w.tree.node(w.tree.handle(w.bay).unwrap()).unwrap();
+    let bay = bay.kind().as_str().to_owned();
+    let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+    admits.insert(plain(CREW_KIND).to_owned());
+    let (site, ground, kind) = (w.bay, w.ground, n(CREW_KIND));
+    let opens = |w: &mut W, soul: usize, at: Id| {
+        let ask = w.ask(soul);
+        w.sync();
+        w.acts.propose(&mut w.tree, &mut w.mint, ask, &kind, at)
+    };
+    let worked = || std::collections::BTreeSet::from([plain(CREW_KIND).to_owned()]);
+    // While the world gives no work any number are opened. Two that stand there when it does, as in a world from before:
+    // the one with a free place is named, though more are in the other.
+    let whole = w.crew(site, &[0, 1, 2, 3, 4, 5]);
+    let free = opens(&mut w, 1, site).expect("no work is given");
+    w.acts.set_worked(worked());
+    let no = opens(&mut w, 2, site).expect_err("two are there");
+    let next = format!(
+        "with 0 in it: two there would work on the same parts; next: `join {}`",
+        show(free)
+    );
+    assert!(no.detail.ends_with(&next), "{}", no.detail);
+    // Past its time the empty one is open no more, and the other has no place: no join is named.
+    w.t += 600_000_000;
+    let no = opens(&mut w, 2, site).expect_err("a full one is there");
+    assert_eq!(no.name, "activity-open-here");
+    assert!(no.detail.starts_with(&show(whole)), "{}", no.detail);
+    assert!(no.detail.contains("with 6 in it") && no.detail.contains("no free place"));
+    assert!(!no.detail.contains("`join"), "{}", no.detail);
+
+    let mut w = world();
+    let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+    admits.insert(plain(CREW_KIND).to_owned());
+    w.acts.set_worked(worked());
+    let first = w.crew(site, &[0]);
+    let live = w.acts.ids();
+    let no = opens(&mut w, 1, site).expect_err("a second one there");
+    assert_eq!(no.name, "activity-open-here");
+    assert!(no.detail.contains("with 1 in it"), "{}", no.detail);
+    let next = format!("next: `join {}`", show(first));
+    assert!(no.detail.ends_with(&next), "{}", no.detail);
+    assert_eq!(w.acts.ids(), live, "nothing was opened");
+    // Nor by an offer, which opens one with its asker in it.
+    let ask = w.ask(1);
+    let (body, asked) = (w.bodies[1], std::collections::BTreeSet::from([w.bodies[2]]));
+    let (mut due, role) = (DueList::new(), n(ROLES[0]));
+    w.sync();
+    let (tree, mint) = (&mut w.tree, &mut w.mint);
+    let no = w
+        .acts
+        .offer(
+            tree, mint, &mut due, ask, body, &kind, &role, site, asked, None,
+        )
+        .expect_err("an offer there");
+    assert_eq!(no.name, "activity-open-here");
+    assert_eq!(w.acts.ids(), live);
+    // The same after a restart.
+    let (header, rules) = (w.header.clone(), w.acts.rules.clone());
+    let structure = w.acts.structure.clone();
+    w.acts = Activities::restore(header, rules, vec![crew_kind()], &w.tree, &mut w.c).unwrap();
+    w.acts.structure = structure;
+    w.acts.set_worked(worked());
+    let no = opens(&mut w, 1, site).expect_err("after a restart");
+    assert!(no.detail.ends_with(&next), "{}", no.detail);
+    for soul in [1, 2] {
+        opens(&mut w, soul, ground).expect("on the open ground any number");
+    }
+    w.leave(first, 0).expect("left");
+    let second = opens(&mut w, 1, site).expect("the first is over");
+    let no = opens(&mut w, 2, site).expect_err("one nobody is in yet");
+    assert!(no.detail.contains(&show(second)), "{}", no.detail);
+    w.t += 600_000_000;
+    opens(&mut w, 2, site).expect("it is past its time");
 }

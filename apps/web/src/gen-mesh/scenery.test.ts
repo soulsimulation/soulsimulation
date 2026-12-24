@@ -10,13 +10,13 @@ import { TILE_M } from '@souls/ground';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import { meshFor, type MeshCtx } from './registry.ts';
 import { MaterialLib } from './materials.ts';
-import './scenery.mesh.ts';
+import { openSea } from './scenery.mesh.ts';
 import { MARS_FAR_LAND, MARS_PANORAMA } from '../../../../tools/god-skill/e2e/marsland-far-data.mjs';
 
-function world(extent = 1200) {
+function world(extent = 1200, farLand: unknown = MARS_FAR_LAND) {
   const w = new WorldModel({ constants: { extent, ground: 'land' }, seed: 'far', state: { ground: { palette: 'desert' } } as never });
   for (const d of CORE_KIT as DefInput[]) w.defineDef(d, 'core', 0);
-  const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: MARS_FAR_LAND as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: MARS_PANORAMA as never }] } as never, 'god', 1);
+  const r = applyBatch(w, { ops: [{ op: 'place', def: 'core/far-land@1', p: [0, 0], params: farLand as never }, { op: 'place', def: 'core/panorama@1', p: [0, 0], params: MARS_PANORAMA as never }] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   return w;
 }
@@ -81,4 +81,22 @@ test('panorama/1: every range drawn, layered far to near, within budget; sea bea
   assert.equal(layers, st.ranges, 'one depth layer per range'); assert.ok(waterVerts > 1000, `water skirt vertices ${waterVerts}`);
   // no NaN vertices where facet jitter steps past a range's profile (they were dropped facets and a NaN bounding-box warning)
   for (const name of ['position', 'color'] as const) { const arr = mesh.geometry.attributes[name].array as Float32Array; assert.ok(!arr.some(Number.isNaN), `${name} has NaN`); }
+});
+
+test('the panorama\'s foot: water by bearing in a world of today\'s size, also where the world\'s own sea is in a large one', () => {
+  const pano = (w: WorldModel) => { let mesh!: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; build(w, 'panorama/1').obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh = o as typeof mesh; }); return mesh; };
+  const pts = [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], sea = { pts, level: -1.2 }, land = { ...(MARS_FAR_LAND as object), sea };
+  for (const small of [world(1200, land), world(3000, { ...land, sea: null })]) {
+    const m = pano(small); assert.equal(openSea(small), null); assert.equal(m.geometry.attributes.water, undefined); assert.ok(!('uSea' in m.material.uniforms)); assert.doesNotMatch(m.material.fragmentShader + m.material.vertexShader, /sea|vRay|undefined/i);
+  }
+  // where the drawing stops, 30 km out, the sea and its shore go on; the shore keeps its places
+  const large = world(3000, land), open = [[-1000, 1600], [2000, 1700], [2000, 3_000_000], [-3_000_000, 3_000_000], [-3_000_000, 1600]]; assert.deepEqual(openSea(large), open);
+  // its east border leaves the shore straight out to sea: no shore where the bearings say that there is water beside it; the west one runs along them and is one
+  const wider = openSea(large, { from: 100, to: 262 })!; assert.equal(wider.length, 6); assert.deepEqual([...wider.slice(0, 2), ...wider.slice(3)], open); assert.ok(wider[2][0] > 2_900_000 && Math.abs(wider[2][1] - 520_944) < 1, `${wider[2]}`);
+  assert.deepEqual(openSea(large, { from: 185, to: 262 }), open, 'no water by bearing there: a shore');
+  const m = pano(large), water = m.geometry.attributes.water, far = m.geometry.attributes.far, n = m.material.uniforms.uSea.value.length; assert.ok(n >= 5 && m.material.fragmentShader.includes(`uniform vec2 uSea[${n}]`)); assert.equal(water.count, m.geometry.attributes.position.count);
+  for (let i = 0; i < far.count; i++) assert.equal(water.getX(i) >= 0, far.getX(i) < 0, 'the foot has a water colour, a range none');
+  // a shore of many corners: those that change it least go
+  const fine = Array.from({ length: 200 }, (_, i) => [-1000 + i * 15, 1600 + (i === 100 ? 90 : i % 2)]), many = openSea(world(3000, { ...land, sea: { ...sea, pts: [...fine, ...pts.slice(2)] } }))!;
+  assert.equal(many.length, 48); assert.ok(many.some(([x, z]) => x === 500 && z === 1690), 'the headland stays');
 });

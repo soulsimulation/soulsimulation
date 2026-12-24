@@ -256,7 +256,8 @@ pub async fn run(gw: Arc<Gateway>) {
 /// (the directory reads it, and ignores anything else). Once the directory closed the message, the close goes to the
 /// view sockets that watch that grant (W10) as the agent sent it; any other reply goes back to that socket alone.
 /// A frame passed on takes one of the socket's [`Slots`]; over them it starts nothing, and the frame to answer the
-/// socket with at once, [`busy`], is returned. `note`, `listening` and `read` frames make no call and are not counted.
+/// socket with at once, [`busy`], is returned. A close the directory did not take, or whose answer did not come (it
+/// restarts, or hangs), is answered the same way once that is known. `note`, `listening` and `read` frames make no call and are not counted.
 pub fn on_text(
     gw: &Arc<Gateway>,
     slots: &mut Slots,
@@ -322,7 +323,11 @@ pub fn on_text(
         .await
         {
             Some(reply) if *path != "close" => gw.post_text(&grant.key(), session, reply),
-            Some(reply) if reply.contains("\"closed\":true") => {
+            // #10276: or an earlier close of it was taken, and the answer came too late: this is its repeat.
+            Some(reply)
+                if reply.contains("\"closed\":true")
+                    || close_id(&body).is_some_and(|id| gw.was_unsure(grant, id)) =>
+            {
                 if let Some(id) = close_id(&body) {
                     gw.closed_mail(grant, id);
                 }
@@ -333,7 +338,18 @@ pub fn on_text(
                 gw.tell_watchers(&grant.key(), body)
             }
             Some(_) => {}
-            None => (gw.log)("a mailbox frame was not taken by the directory"),
+            None => {
+                (gw.log)("a mailbox frame was not taken by the directory");
+                // The agent was told that its message is closed: its client sends a close it hears of again, and the
+                // directory closes a message once. No other frame is answered so: a prayer the directory took, and
+                // whose answer was late, would be prayed twice.
+                if *path == "close" {
+                    if let Some(id) = close_id(&body) {
+                        gw.close_unsure(grant, id);
+                    }
+                    gw.post_text(&grant.key(), session, busy(&body));
+                }
+            }
         }
     });
     None

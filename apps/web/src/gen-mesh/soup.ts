@@ -20,9 +20,48 @@ function icoPositions(detail: 0 | 1): Float32Array {
   return (ico0 ??= (new THREE.IcosahedronGeometry(1, 0).attributes.position.array as Float32Array));
 }
 
+/** From this many corners on a mesh stores equal ones once (`Soup.settle`). The largest in Eden and Mars has 61,000. */
+const SHARE_FROM = 100_000;
+/** #10191: corners equal in place, normal and colour, bit for bit, are kept once, and the triangles name them: the same
+ *  picture from a third of the memory where a large ground is painted (5.3 million corners in a town of 2 km, 1.2 of them
+ *  different). */
+class SharedCorners {
+  private data = new Float32Array(9 << 16); private bits = new Uint32Array(this.data.buffer); private n = 0;
+  private index = new Uint32Array(1 << 18); count = 0;
+  private table = new Int32Array(1 << 17).fill(-1);
+  private hash(o: number): number { const b = this.bits; let h = 0; for (let k = 0; k < 9; k++) h = Math.imul(h ^ b[o + k], 0x9e3779b1) ^ h >>> 15; return (h ^ h >>> 13) >>> 0; }
+  private find(o: number): number { // the slot of the corner at `o`, or the empty one where it belongs
+    const { bits: b, table: t } = this, mask = t.length - 1; let s = this.hash(o) & mask;
+    for (; t[s] >= 0; s = s + 1 & mask) { const q = t[s] * 9; let k = 0; while (k < 9 && b[q + k] === b[o + k]) k++; if (k === 9) break; }
+    return s;
+  }
+  take(pos: readonly number[], nor: readonly number[], col: readonly number[]) {
+    const more = pos.length / 3;
+    if (this.count + more > this.index.length) { const to = new Uint32Array((this.count + more) * 2); to.set(this.index.subarray(0, this.count)); this.index = to; }
+    for (let i = 0; i < pos.length; i += 3) {
+      let o = this.n * 9; if (o === this.data.length) { const to = new Float32Array(o * 2); to.set(this.data); this.data = to; this.bits = new Uint32Array(to.buffer); }
+      for (let k = 0; k < 3; k++) { this.data[o + k] = pos[i + k]; this.data[o + 3 + k] = nor[i + k]; this.data[o + 6 + k] = col[i + k]; }
+      const s = this.find(o); if (this.table[s] >= 0) { this.index[this.count++] = this.table[s]; continue; }
+      this.table[s] = this.index[this.count++] = this.n++;
+      if (this.n * 2 > this.table.length) { this.table = new Int32Array(this.table.length * 2).fill(-1); for (let q = 0; q < this.n; q++) { o = q * 9; this.table[this.find(o)] = q; } }
+    }
+  }
+  geometry(): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry(), { n, data } = this;
+    ['position', 'normal', 'color'].forEach((name, a) => { const to = new Float32Array(n * 3); for (let i = 0, o = a * 3; i < to.length; i += 3, o += 9) { to[i] = data[o]; to[i + 1] = data[o + 1]; to[i + 2] = data[o + 2]; } g.setAttribute(name, new THREE.BufferAttribute(to, 3)); });
+    g.setIndex(new THREE.BufferAttribute(this.index.slice(0, this.count), 1)); return g;
+  }
+}
+
 export class Soup {
   pos: number[] = []; nor: number[] = []; col: number[] = [];
-  get tris() { return this.pos.length / 9; }
+  private shared: SharedCorners | null = null;
+  get tris() { return ((this.shared?.count ?? 0) + this.pos.length / 3) / 3; }
+  /** Called now and then while a large mesh is made: once it has `SHARE_FROM` corners more, equal ones are put together. */
+  settle(last = false) {
+    if (this.pos.length < SHARE_FROM * 3 && !(last && this.shared)) return;
+    (this.shared ??= new SharedCorners()).take(this.pos, this.nor, this.col); this.pos = []; this.nor = []; this.col = [];
+  }
   /** One triangle; flat normal unless given per-vertex normals. */
   tri(a: V3, b: V3, c: V3, color: RGB | [RGB, RGB, RGB], normals?: [V3, V3, V3]) {
     let n: [V3, V3, V3];
@@ -138,12 +177,14 @@ export class Soup {
     }
   }
   /** Merge another soup in. */
-  add(o: Soup) { this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
+  add(o: Soup) { if (o.shared) throw new Error('a soup whose corners are shared already cannot be added to another'); this.pos.push(...o.pos); this.nor.push(...o.nor); this.col.push(...o.col); }
   geometry(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    this.settle(true); const g = this.shared?.geometry() ?? new THREE.BufferGeometry();
+    if (!this.shared) {
+      g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    }
     g.computeBoundingSphere(); g.computeBoundingBox();
     return g;
   }
@@ -155,9 +196,10 @@ export function vertexMaterial(): THREE.MeshStandardMaterial {
   return (vcMat ??= new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
 }
 export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receive?: boolean } = {}): THREE.Mesh | null {
-  if (!s.pos.length) return null;
+  if (!s.tris) return null;
   const m = new THREE.Mesh(s.geometry(), vertexMaterial());
   m.name = name; m.castShadow = opts.shadow ?? true; m.receiveShadow = opts.receive ?? true; m.userData.cameraTransparent = true;
+  if (m.geometry.index) m.userData.keepDetail = true;   // drawn whole at every distance, as without shared corners
   return m;
 }
 
@@ -229,7 +271,7 @@ export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number,
   const P = (l: Points, i: number) => (l.at[i] ??= V(xs[i], l.z)), K = (l: Points, i: number) => (l.col[i] ??= color(xs[i], l.z, edgeAt(xs[i], l.z, i)));
   const start = Math.floor(z0 / cell) * cell; let below = points(start), rows = 0;
   for (let gz = start; gz < z1; gz += cell) {
-    if (gz !== start) yield;
+    if (gz !== start) { s.settle(); yield; }
     if (rows++ % NEAR_CELLS === 0) { row = gz; near = []; }
     const top = gz + cell, a = below, b = below = points(top), cz = gz + cell / 2;
     for (let i = 0; i < nx; i++) {

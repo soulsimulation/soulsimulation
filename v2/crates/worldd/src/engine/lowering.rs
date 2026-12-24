@@ -453,6 +453,19 @@ pub(super) struct Retirement<'a> {
     pub unmapped: u64,
 }
 
+/// Whether a node may be on the same open ground as `ground`: also where either's is not known.
+fn same_ground(tree: &Tree, ground: Id) -> impl Fn(Id) -> bool {
+    let scene = |mut id: Id| loop {
+        let n = tree.node(tree.handle(id)?)?;
+        if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
+            return Some(id);
+        }
+        id = n.parent()?;
+    };
+    let root = scene(ground);
+    move |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root)
+}
+
 impl Engine {
     /// A body left out of the controller at restart can still
     /// appear on the tree. It has no build for checking a new path.
@@ -464,22 +477,9 @@ impl Engine {
         carry: &Carry,
         retiring: Option<Retirement<'_>>,
     ) -> (bool, bool, bool) {
-        let scene = |mut id: Id| loop {
-            let n = tree.node(tree.handle(id)?)?;
-            if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
-                return Some(id);
-            }
-            id = n.parent()?;
-        };
-        let root = scene(carry.ground);
-        let affected = |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root);
+        let affected = same_ground(tree, carry.ground);
         let Some(r) = retiring else {
-            // Gone and withdrawn leave the body in the world. Include it
-            // at its controlled position. No prior judgment is available
-            // for any affected body missing from the controller.
-            let missing = crate::buildsafe::souls_in(tree, &self.rules.kinds)
-                .iter()
-                .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node));
+            let missing = self.body_missing(tree, c, carry.ground);
             let others = missing
                 || c.ids()
                     .any(|id| c.body(id).is_none_or(|b| affected(b.pose.frame.node)));
@@ -503,6 +503,16 @@ impl Engine {
             })
         });
         (others, missing, prior)
+    }
+
+    /// Whether a body that may matter to a landing on `ground` is not in the controller. Gone and withdrawn leave the
+    /// body in the world. Include it at its controlled position. No prior judgment is available for any affected body
+    /// missing from the controller. It goes over every node of the world: a look at many places asks it once.
+    pub(super) fn body_missing(&self, tree: &Tree, c: &Controller, ground: Id) -> bool {
+        let affected = same_ground(tree, ground);
+        crate::buildsafe::souls_in(tree, &self.rules.kinds)
+            .iter()
+            .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node))
     }
 
     /// No holder survives this tick (#7270). Check the current track
@@ -1024,8 +1034,12 @@ impl Engine {
             false => {
                 let goes_on = self.elsewhere.get(&a).is_some_and(|e| e.judging);
                 self.looked_elsewhere[usize::from(goes_on)] = Some(now);
-                let fixed = (Fixed::of(tree, ground).ok(), false);
-                match self.place_beside(c, tree, plan, Some(here), why, world, fixed) {
+                let still: &Tree = tree;
+                let beside = Fixed::at_one_time(still, || {
+                    let fixed = (Fixed::of(still, ground).ok(), false);
+                    self.place_beside(c, still, plan, Some(here), why, world, fixed)
+                });
+                match beside {
                     Beside::Goes(plan) => Some(plan),
                     Beside::Judging(_) => {
                         judging = true;
@@ -1163,8 +1177,9 @@ impl Engine {
     }
 
     /// Preview the last step after a veto, for a direct fallback or
-    /// at retirement. Only needed with another lowering present or
-    /// when an unjudged emergency rest must leave routes intact.
+    /// at retirement. Only needed with another lowering present, while
+    /// something is driven (#4932), or when an unjudged emergency rest
+    /// must leave routes intact.
     pub(super) fn direct_landing_clear(
         &self,
         live: &Tree,
@@ -1176,7 +1191,7 @@ impl Engine {
             .lowering_poses()
             .filter(|c| c.activity != carry.activity)
             .peekable();
-        if !check_routes && others.peek().is_none() {
+        if !check_routes && others.peek().is_none() && !self.any_booked() {
             return Ok(());
         }
         let mut copy = carry.planning_copy();
@@ -1200,12 +1215,13 @@ impl Engine {
         for other in others {
             clear_of_lowering(other, &tree, &[carry.board])?;
         }
-        Ok(())
+        self.clear_of_driven(live, &tree, &[carry.board], now)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::kept_reads_tests::far_boxes;
     use super::super::turning::support_tests::{fixture, town};
     use super::*;
 
@@ -1279,6 +1295,93 @@ mod tests {
         assert!(!e.landings_unmapped.contains(&a));
     }
 
+    /// Of those who hold crew `a`'s load, only the first still does.
+    fn one_holds(e: &mut Engine, tree: &mut Tree, a: Id) {
+        let mut held = super::super::holds_on(tree, a).unwrap();
+        held.holds.truncate(1);
+        e.activities.next = tree.next();
+        let world = (NOW, Actor::World, Cause::World);
+        (e.activities.carry_grips(tree, a, &held, world)).unwrap();
+    }
+
+    /// The answer that a load may not rest somewhere, for `who`.
+    fn cuts_off(who: Id, node: Id) -> replica::edit::Unsafe {
+        replica::edit::Unsafe {
+            name: replica::edit::CUTS_OFF,
+            soul: who,
+            node,
+            at: Vec3::ZERO,
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        }
+    }
+
+    /// How often one `look` for a place, at which three are refused already and a fourth is asked about, goes over each
+    /// of the ground's things that it has nothing to do with: it is made with and without 1,000 of them far off.
+    /// Readings of the ground's fixed things ([`Fixed::of`]) and passes over the world for its bodies
+    /// ([`Engine::body_missing`]) count alike, one node a thing.
+    fn readings(look: impl Fn(&mut Engine, &mut Tree, &Controller, (Id, Id))) -> f64 {
+        let [few, many] = [0, 1_000].map(|more| {
+            let (mut e, mut tree, c, town, crews) = on_their_way(&[0]);
+            let (a, who) = crews[0];
+            far_boxes(&e, &mut tree, &e.carries[&a], more);
+            one_holds(&mut e, &mut tree, a);
+            let mut e = e.with_judges(true);
+            let whole = |tree: &Tree| {
+                tree.reset_reads();
+                drop(Fixed::of(tree, town.ground).unwrap());
+                tree.reads().0
+            };
+            let mut by_look = 0;
+            for refused in 0..4 {
+                whole(&tree);
+                tree.reset_reads();
+                look(&mut e, &mut tree, &c, crews[0]);
+                by_look = tree.reads().0;
+                let ready = e.assembled().0.into_iter();
+                let asked: Vec<_> = ready
+                    .filter(|r| r.step == crate::assembly::Step::Probe)
+                    .collect();
+                assert_eq!(asked.len(), 1, "SETUP: place {refused} is asked about");
+                let no = Err(vec![cuts_off(who, town.ground)]);
+                e.probe_answered(&asked[0], Some(no), None, NOW);
+            }
+            [by_look, whole(&tree)]
+        });
+        (many[0] - few[0]) as f64 / (many[1] - few[1]) as f64
+    }
+
+    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]) and
+    /// goes over the world for its bodies once.
+    #[test]
+    fn i10083_a_look_for_another_place_goes_over_the_ground_twice() {
+        let times = readings(|e, tree, c, (a, who)| {
+            let found = e.look_elsewhere(c, tree, a, NOW, BTreeSet::from([who]));
+            assert!(!found, "SETUP: its place is judged first");
+        });
+        println!("K10083 elsewhere: over the ground {times} times");
+        assert!(times <= 2.0, "{times}");
+    }
+
+    /// #10083: so does the look for a place beside a load whose carry ends, after the one reading that says whether the
+    /// load can go straight down.
+    #[test]
+    fn i10083_a_look_for_a_place_beside_goes_over_the_ground_three_times() {
+        let times = readings(|e, tree, c, (a, _)| {
+            let mut carry = e.carries.remove(&a).unwrap();
+            let here = carry.lowering_here().or_else(|| e.kept.get(&a)?.1);
+            assert!(here.is_some(), "SETUP: it hangs");
+            (carry.hoist, carry.aside) = (None, None);
+            carry.track.clear();
+            let by = (NOW, Actor::World, Cause::World);
+            let down = e.gone_down(c, tree, carry, here, "souls:partner-left", by, true);
+            assert!(down.is_none(), "SETUP: its place is judged first");
+        });
+        println!("K10083 beside: over the ground {times} times");
+        assert!(times <= 3.0, "{times}");
+    }
+
     /// What [`down`] saw: when the last load was down, in ticks since [`NOW`], and each question whether a load may rest
     /// at a place: when, whose, and which of its places that is in the order they were first asked about.
     struct Seen {
@@ -1294,11 +1397,7 @@ mod tests {
         use sim::activity::carry::HOIST_TICK;
         let (mut e, mut tree, mut c, town, crews) = on_their_way(zs);
         for (a, _) in &crews {
-            let mut held = super::super::holds_on(&tree, *a).unwrap();
-            held.holds.truncate(1);
-            e.activities.next = tree.next();
-            let world = (NOW, Actor::World, Cause::World);
-            (e.activities.carry_grips(&mut tree, *a, &held, world)).unwrap();
+            one_holds(&mut e, &mut tree, *a);
         }
         e.activities.next = tree.next();
         e.activities.stream.clear();
@@ -1315,16 +1414,8 @@ mod tests {
             let now = NOW + n * HOIST_TICK;
             for (_, asked, yes) in out.extract_if(.., |x| x.0 <= n) {
                 let who = crews.iter().find(|x| x.0 == asked.activity).unwrap().1;
-                let no = replica::edit::Unsafe {
-                    name: replica::edit::CUTS_OFF,
-                    soul: who,
-                    node: town.ground,
-                    at: Vec3::ZERO,
-                    thing: None,
-                    slot: None,
-                    place_unknown: false,
-                };
-                let answer = if yes { Ok(()) } else { Err(vec![no]) };
+                let no = || vec![cuts_off(who, town.ground)];
+                let answer = if yes { Ok(()) } else { Err(no()) };
                 e.probe_answered(&asked, Some(answer), None, now);
             }
             e.tick(&tree, &mut c, &mut slots, &town, now);

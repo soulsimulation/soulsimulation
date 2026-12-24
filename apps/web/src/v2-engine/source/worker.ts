@@ -8,8 +8,7 @@
 // place's name (import-eden's field 4, a SHA-256 of its words) is a `[hash, words]` row of the same files (#3574).
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
-import { decode } from 'cborg';
-import { encode } from './profile.ts';
+import { decode, encode } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
@@ -20,15 +19,16 @@ import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
 import { fieldsOf } from './kinds-state.ts';
-import { courseLeaves, coursePlaces, type CoursePlaces } from '../course-samples.ts';
+import { courseLeaves, courseOf, coursePlaces, type CoursePlaces } from '../course-samples.ts';
 import { GO_ON_US, stands } from '../still-time.ts';
 import { unreadFormat } from '../stream-format.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
-import { moveRec } from './move-record.ts';
+import { gestureEvent } from './move-record.ts';
 import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
+import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -68,7 +68,7 @@ const LEFT_MS = 10_000, LATE_MS = 250;
 const SLOW = 3, SLOW_PARTS = 1.35, SLOW_MS = [4000, 8000, 16_000, 30_000] as const;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
 const scope = self as unknown as Worker & { location?: { origin?: string } };
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
@@ -77,6 +77,8 @@ const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, tra
 let hidden = false;
 /** The live poll, once the first install holds: run at once when the page is shown again. */
 let wake: (() => void) | null = null;
+/** #10197: a large world's ground, whose squares the page asks for (`want`). */
+let land: FarGround | null = null;
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -99,6 +101,9 @@ const BASELINE_MS = 90_000;
  *  wait before the second (then twice it before the third). All of it takes no longer than READ_MS. */
 const WORDS_TRIES = 3;
 const WORDS_RETRY_MS = 250;
+/** #10197: how long a file of a large world's ground may take (some 100 KB), and how long a page's first picture waits for
+ *  the ground from afar: what is not here by then comes after it. */
+const GROUND_MS = 20_000, GROUND_FIRST_MS = 1000;
 /** #7986: a world that has written no part for this long is still: it writes one each half second while anything moves. */
 const STILL_MS = 1000;
 
@@ -156,7 +161,6 @@ const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 const PLACE_NAME = 4;
 const ALIASES = 101, WHAT = 106, PLACE_IN = 107, PART_BOX = 108; // the catalog's fields (docs/design/soul-catalog.md)
-const MOVED = 'souls:form-move', RUN_ENDED = 'souls:form-ended';
 const NAME = 30;
 const DESCRIPTION = 31;
 const COURSE = 80; // a moving node's course (#3603)
@@ -210,10 +214,17 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
   if (f.has(23)) rec.scale = num(f.get(23));
   if (f.has(24)) rec.tileSize = num(f.get(24));
-  if (f.has(25)) rec.tiles = (f.get(25) as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+  const tiles = f.get(25);
+  if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...], 3: [x0, z0, x1, z1]}`: a large ground's sheets by name, and the box it
+  // covers in metres (replica `stream::far`)
+  else if (tiles instanceof Map && tiles.get(1) === 1) {
+    rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
+    if (Array.isArray(tiles.get(3))) rec.farBox = (tiles.get(3) as unknown[]).map(num);
+  }
   if (f.has(NAME)) rec.name = refOf(f.get(NAME));
   if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION));
-  if (f.has(COURSE)) rec.course = encode(f.get(COURSE)); // #3603: re-encoded canonically, as the record holds it
+  if (f.has(COURSE)) Object.assign(rec, courseOf(f.get(COURSE), encode)); // #3603: re-encoded canonically, as the record holds it
   const seats = f.get(SEATS);
   if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)]));
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
@@ -248,10 +259,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   const family = defaultFamilyOf(f); // #5068: what the world's default body is made of (the world node's field 146)
   if (family) rec.family = family;
   return rec;
-}
-
-function runKey(run: unknown): string | undefined {
-  return run === undefined ? undefined : typeof run === 'number' || typeof run === 'bigint' ? String(run) : key(run as IdValue);
 }
 
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
@@ -305,7 +312,7 @@ async function run(stream: URL) {
   const path = (p: StreamPointer, file: string) => p.generation ? `g/${p.generation}/${file}` : file;
   const addWords = (b: Uint8Array | null) => {
     if (!b) return;
-    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
+    for (const [id, w] of decode(b) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
   };
   // A part's file (`suffix` '') or its words ('.text'), with the next AHEAD up to `upTo` (the newest the pointer names)
   // already asked for. `undefined`: it was to come in a joined object and did not, so it is read on its own (#5239).
@@ -399,7 +406,29 @@ async function run(stream: URL) {
       });
     }
   };
-  const query = (q: Map<number, unknown>) => decode(player.query(encode(q)), { useMaps: true });
+  // #10197: a large ground's files lie beside the parts of every generation that names them (worldd view_out `f/`), so each is
+  // read from the one being played. A file never changes, so the browser may keep it. A read that fails is this file's own
+  // affair: it is asked for again (far-ground.ts), and the stream's reads go on at their pace.
+  const bytesOf = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+  const ground = land = new FarGround({
+    file: async (hash) => {
+      const res = await fetch(new URL(`g/${active}/f/${hash}`, stream), { signal: AbortSignal.timeout(GROUND_MS) });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`refused (${res.status})`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    sheet: (name, file) => {
+      const s = replica.groundSheet(name.x, name.z, bytesOf(name.hash), file);
+      try {
+        return { ...name, heights: s.heights(), slopeX: s.slopeX(), slopeZ: s.slopeZ(), steepest: s.steepest(), lowest: s.lowest(), highest: s.highest(), classes: s.classes(),
+          squares: (JSON.parse(s.squares()) as [number, number, string, number, number][]).map(([x, z, h, bytes, miss]) => ({ x, z, hash: h, bytes, miss })) };
+      } finally { s.free(); }
+    },
+    square: (id, name, file) => decode(replica.groundSquare(encode(idOf(id)), name.x, name.z, bytesOf(name.hash), file)) as Tile[],
+    post: (g, transfer) => post({ t: 'ground', g }, transfer),
+    idle: () => hidden,
+  });
+  const query = (q: Map<number, unknown>) => decode(player.query(encode(q)));
   // #4684: the changed nodes in one query (7), read at the part's size; null once a replica refuses it (an older one).
   let manyOk = true;
   const many = (ids: readonly IdValue[]): Map<string, Map<number, unknown>> | null => {
@@ -448,16 +477,22 @@ async function run(stream: URL) {
   };
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
+    const ending: NodeRec[] = [];
     // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
     // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
     // copy holds everything; a ground that is not drawn comes back below, with its frame.)
-    if (rest) nodes = nodes.filter(n => !(n.tiles && same(known.get(n.id), n)));
+    if (rest) nodes = nodes.filter(n => !((n.tiles || n.far) && same(known.get(n.id), n)));
+    // the tiles of a shaped ground that are other than the page has them (ground-time.ts)
+    const reshaped = new Map(nodes.flatMap(n => { const was = rest && n.tiles && drawn.has(n.id) ? known.get(n.id)?.tiles : undefined; if (!was) return []; const had = new Map(was.map(t => [`${t[0]},${t[1]}`, t[2]])); return [[n.id, n.tiles!.flatMap(t => same(had.get(`${t[0]},${t[1]}`), t[2]) ? [] : [`${t[0]},${t[1]}`])] as const]; }));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
-      unhang(known.get(node.id));
+      const was = known.get(node.id);
+      if (was?.course && !node.course) ending.push(was); // #4932: it was on its way for the first of this part
+      unhang(was);
       known.set(node.id, node);
       if (node.parent !== null) { let s = under.get(node.parent); if (!s) under.set(node.parent, s = new Set()); s.add(node.id); }
       if (node.course || node.seats) coursed.add(node.id); else coursed.delete(node.id);
+      if (node.far) void ground.named(node.id, node.far);
     }
     // Only a changed or removed node, or one under it, can become drawable or stop being: every other one stays as it was.
     const touched = new Set<string>([...removed, ...nodes.map(n => n.id)]);
@@ -473,7 +508,7 @@ async function run(stream: URL) {
     shown.sort((a, b) => a[0] - b[0]); // a frame before what is in it
     const visible = shown.map(([, id]) => {
       const n = known.get(id)!;
-      return { ...n, ...(n.tiles ? { tiles: n.tiles.map(t => [t[0], t[1], t[2].slice(), t[3].slice()] as NonNullable<NodeRec['tiles']>[number]) } : {}) };
+      return { ...n, ...(reshaped.has(n.id) ? { tilesChanged: reshaped.get(n.id) } : {}), ...(n.tiles ? { tiles: n.tiles.map(t => [t[0], t[1], t[2].slice(), t[3].slice()] as NonNullable<NodeRec['tiles']>[number]) } : {}) };
     });
     const transfer: Transferable[] = [];
     // A retained unresolved record may become drawable later; transfer fresh buffers, retaining its exact bytes.
@@ -484,7 +519,7 @@ async function run(stream: URL) {
     // #9657: places posted ahead of a still world are the part's to say again, as far as they went: the picture may be past
     // the end of a part that comes late, and a ride would step back to where the part leaves it
     if (rest) coursedTo = Math.max(rest.to, Math.min(coursedTo, rest.to + GO_ON_US));
-    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), coursedTo) : {};
+    const courses = kept ? coursePlaces(replica.courseAt, [...ending, ...onCourse()], Math.max(rest.from, keepFrom), coursedTo) : {};
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
@@ -552,12 +587,12 @@ async function run(stream: URL) {
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
-      const baselineRecord = decode(baseline, { useMaps: true }) as Map<number, unknown>;
+      const baselineRecord = decode(baseline) as Map<number, unknown>;
       nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
       late.clear(); // this baseline's words hold all its state names
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
-      nodes = (decode(nextPlayer.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
+      nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
@@ -566,6 +601,9 @@ async function run(stream: URL) {
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
     if (shownTo >= 0) return;
+    // #10197: the ground from afar is there in the first picture, but does not hold it up for longer than a moment
+    const open = nodes.find((n) => n.far);
+    if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
     showAll(nodes);
   };
@@ -597,7 +635,7 @@ async function run(stream: URL) {
     }
     if (!any || Number(player.next()) <= shownTo) return false;
     apply(Number(player.next()) - 1, () => player.verify());
-    const nodes = (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
+    const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     resolveWords(nodes);
     showAll(nodes);
     shownTo = Number(player.next()) - 1;
@@ -611,7 +649,7 @@ async function run(stream: URL) {
     if (!ids.length) return [];
     const now = readChanged(ids, key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
       nodeRec, many);
     for (const id of now.removed) lacking.delete(id);
     return now.nodes;
@@ -636,7 +674,7 @@ async function run(stream: URL) {
     const { nodes, removed } = readChanged(
       changed.map(([id]) => id), key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
       nodeRec,
       many,
     );
@@ -644,7 +682,7 @@ async function run(stream: URL) {
     for (const s of samples) movedTo = Math.max(movedTo, s[3]);
     let happened: PartRec['happened'] = [];
     try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
-    const events = decode(player.events(), { useMaps: true }) as Map<number, unknown>[];
+    const events = decode(player.events()) as Map<number, unknown>[];
     const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [];
     for (const e of events) {
       if (e.get(1) === SAID_PRIVATELY) {
@@ -653,15 +691,7 @@ async function run(stream: URL) {
           private: { conversation: key(conv), members: ((f.get(3) ?? []) as IdValue[]).map(key) } });
         continue;
       }
-      if (e.get(1) === MOVED || e.get(1) === RUN_ENDED) {
-        const f = e.get(2) as Map<number, unknown>;
-        try {
-          if (e.get(1) === RUN_ENDED) runEnds.push({ body: key(f.get(2) as IdValue), at: num(e.get(4)), how: text.decode(f.get(3) as Uint8Array), ...(f.has(1) ? { run: runKey(f.get(1)) } : {}) });
-          else moves.push(moveRec(f.get(3) as Map<number, unknown>, f.get(1)));
-        } catch { /* a record the page cannot read is not drawn */ }
-        continue;
-      }
-      if (e.get(1) !== SAID) continue;
+      if (gestureEvent({ moves, runEnds }, e.get(1), e.get(2), num(e.get(4))) || e.get(1) !== SAID) continue;
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
@@ -928,7 +958,7 @@ async function run(stream: URL) {
       // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
       // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
       if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
-        const nodes = filled(new Set()).length ? (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec) : [];
+        const nodes = filled(new Set()).length ? (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec) : [];
         if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) {
@@ -949,12 +979,13 @@ async function run(stream: URL) {
     }
   };
   // a back-off left from before a pause does not hold the read on return: the pointer is read at once
-  wake = () => { wait = 0; dueRead = -Infinity; pointerRead = -Infinity; void poll(); };
+  wake = () => { wait = 0; dueRead = -Infinity; pointerRead = -Infinity; ground.go(); void poll(); };
   await poll();
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] }>) => {
+  if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };
