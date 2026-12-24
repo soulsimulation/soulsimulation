@@ -213,6 +213,12 @@ export class GroundCover {
     return false;
   }
 
+  /** The ground in a rectangle (m) has other heights: what grows there is dealt again, what stood stays till then. */
+  groundMoved([x0, z0, x1, z1]: readonly [number, number, number, number]) {
+    for (const [key, cell] of this.cells) { const [ci, cj] = key.split(',').map(Number); if (ci * COVER_CELL <= x1 && (ci + 1) * COVER_CELL >= x0 && cj * COVER_CELL <= z1 && (cj + 1) * COVER_CELL >= z0) cell.gen = -1; }
+    this.dirty = true;
+  }
+
   /** Prepare this camera's cover from Scene.onBeforeRender, before WebGLRenderer uploads instance buffers.
    * A mesh's onBeforeRender is too late: its newly set count would draw the previous GPU transforms/colours
    * (identity transforms and black colours on the first frame), including inside otherwise blocked floors. */

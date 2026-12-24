@@ -1,0 +1,62 @@
+// Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/WorldEntityLayer.ground-time.test.ts
+// The layer draws the ground of the moment shown: the old one until the new one is made, then all of it in one frame.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { registerHooks } from 'node:module';
+import { WorldModel, coreLibrary } from '@souls/world-compiler';
+import { TILE_M, TILE_N } from '@souls/ground';
+import { groundTime, type Heights } from './v2-engine/ground-time.ts';
+import { fixTerrain } from './v2-engine/source/scene-offer.ts';
+import type { FarGround } from './FarGround.ts';
+
+type Inner = { model: WorldModel; seq: number; far: FarGround | null; fromStream: boolean; groundShown: Heights; groundJob: unknown; sectors: Map<string, THREE.Mesh>; rebuildTerrain(): void };
+const flat = (half: number) => { const n = Math.ceil(half / TILE_M), out = new Map<string, Float32Array>(), h = new Float32Array(TILE_N * TILE_N); for (let z = -n; z < n; z++) for (let x = -n; x < n; x++) out.set(`${x},${z}`, h); return out; };
+const raised = (h: Heights, y: number, ...keys: string[]) => new Map([...h].map(([k, v]) => [k, keys.includes(k) ? new Float32Array(v.length).fill(y) : v]));
+async function layerOf(half: number) {
+  (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
+  const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
+  const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
+  const { WorldEntityLayer } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister());
+  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'ground' }), heights = flat(half); model.library = coreLibrary(); fixTerrain(model.terrain, heights); groundTime.now(heights);
+  const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; Object.assign(self, { model, seq: 1, fromStream: true, groundShown: heights }); layer.active = true;
+  layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
+  /** What the layer draws at a place: the highest corner of the drawn square there. */
+  const drawn = (key: string) => { const p = self.sectors.get(key)!.geometry.attributes.position; let y = -Infinity; for (let i = 0; i < p.count; i++) y = Math.max(y, p.getY(i)); return y; };
+  const settle = async (us: number | null) => { for (let i = 1; i < 4000; i++) { layer.groundOf(us); if (!self.groundJob) return i; await new Promise((r) => setTimeout(r)); } throw Error('never done'); };
+  return { layer, self, heights, drawn, settle };
+}
+
+test('an edit while the page is open: only the squares it touches, picture and heights in one frame, and a signal', async () => {
+  const { layer, self, heights, drawn, settle } = await layerOf(300), before = new Map(self.sectors); layer.groundOf(null); assert.equal(self.groundJob, null, 'nothing to do');
+  const once = raised(heights, 6, '1,1'); groundTime.now(once);
+  for (let i = 0; i < 4000; i++) { layer.groundOf(null); assert.equal(layer.groundAt(100, 100), drawn('0,0'), 'whoever asks for the height gets that of the picture'); if (!self.groundJob) break; await new Promise((r) => setTimeout(r)); }
+  assert.equal(layer.groundAt(100, 100), 6); assert.deepEqual([...before].filter(([k, m]) => self.sectors.get(k) !== m).map(([k]) => k), ['0,0']);
+  assert.equal(layer.groundChanges.count, 1); assert.deepEqual(layer.groundChangedSince(0), [64, 64, 128, 128]); assert.equal(layer.groundChangedSince(1), null);
+  groundTime.now(raised(once, 6, '-3,2')); await settle(null); assert.deepEqual(layer.groundChangedSince(1), [-192, 128, -128, 192]); assert.deepEqual(layer.groundChangedSince(0), [-192, 64, 128, 192]);
+  layer.dispose();
+});
+
+test('the slider over an edit, both ways, and a change of mind halfway', async () => {
+  const { layer, self, heights, drawn, settle } = await layerOf(300), hill = raised(heights, 9, '0,0', '1,0', '-2,-2'); groundTime.now(hill); await settle(null); assert.equal(drawn('0,0'), 9);
+  groundTime.window(0, 100, [{ at: 0, span: { base: heights, steps: [{ at: 50, tiles: [['0,0', hill.get('0,0')!], ['1,0', hill.get('1,0')!], ['-2,-2', hill.get('-2,-2')!]] }] } }]);
+  await settle(10); assert.deepEqual([drawn('0,0'), drawn('-1,-1'), layer.groundAt(5, 5)], [0, 0, 0]); await settle(60); assert.deepEqual([drawn('0,0'), drawn('-1,-1'), layer.groundAt(5, 5)], [9, 9, 9]);
+  const n = layer.groundChanges.count; await settle(null); assert.equal(layer.groundChanges.count, n, 'after the edit the past has the ground of now: nothing is made again');
+  layer.groundOf(10); assert.ok(self.groundJob); assert.equal(drawn('0,0'), 9); await settle(null); assert.deepEqual([drawn('0,0'), layer.groundAt(5, 5)], [9, 9]);
+  await settle(5_000_000); assert.equal(drawn('0,0'), 9, 'a moment whose ground is not known keeps the one shown'); layer.dispose();
+});
+
+test('a large world: the far form follows too, near and far', async () => {
+  const { layer, self, heights, settle } = await layerOf(1500), far = self.far!; assert.ok(far); assert.ok(!self.sectors.has('5,5'));
+  groundTime.now(raised(heights, 40, '0,0', '20,20')); await settle(null);
+  const high = (key: string) => { const [x, z] = key.split(',').map(Number); return far.high[(z - far.blocks.z) * far.blocks.nx + x - far.blocks.x]; };
+  assert.deepEqual([high('0,0'), high('5,5'), high('3,3')], [40, 40, 0]); groundTime.now(heights); await settle(null); assert.deepEqual([high('0,0'), high('5,5')], [0, 0]); layer.dispose();
+});
+
+test('200 edits leave nothing behind', async () => {
+  const { layer, self, heights, settle } = await layerOf(300), children = () => { let n = 0; layer.group.traverse(() => n++); return n; }, n = children(), squares = self.sectors.size; let made = 0, gone = 0;
+  const watch = () => { for (const m of self.sectors.values()) if (!m.userData.watched) { m.userData.watched = true; made++; m.geometry.addEventListener('dispose', () => gone++); } }; watch();
+  for (let e = 1; e <= 200; e++) { groundTime.now(raised(heights, e / 10, `${e % 4},${e % 3}`)); await settle(null); watch(); }
+  assert.equal(children(), n); assert.equal(self.sectors.size, squares); assert.equal(made - gone, squares, 'every square that was replaced is given back'); assert.ok(layer.groundChanges.list.length <= 64); assert.equal(layer.groundChanges.count, 200);
+  layer.dispose();
+});

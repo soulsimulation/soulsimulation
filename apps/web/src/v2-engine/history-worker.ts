@@ -12,6 +12,7 @@ import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carr
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
 import { dayKeeper, once } from './history-keep.ts';
+import { GroundSender, buffersOf, type GroundField, type GroundNews } from './ground-time.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -21,10 +22,12 @@ export type HistorySample = [string, string, number | null, number, number, numb
 /** What one seek gives the page: the moment's state, its bundle's samples, and where the next bundle starts. */
 export type Seeked = { seq: number; at: number; start: number; length: number; next: number | null; nodes: HistoryNode[]; samples: HistorySample[]; carryChanges?:CarryChange[]; timeline?:{from:number;transitions:HistoryTransition[]};
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
-  courses?: CoursePlaces };
+  courses?: CoursePlaces;
+  /** The open ground over the bundle, as what changed in it since the last one sent (ground-time.ts). */
+  ground?: GroundNews };
 export type HistoryMsg = { t: 'seeked'; s: Seeked } | { t: 'error'; seq: number; message: string };
 
-const post = (m: HistoryMsg) => (self as unknown as Worker).postMessage(m);
+const post = (m: HistoryMsg, transfer: ArrayBuffer[] = []) => (self as unknown as Worker).postMessage(m, transfer);
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 type IdValue = [Uint8Array, number];
 const text = new TextDecoder();
@@ -130,7 +133,14 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursePlaces(replica.courseAt,nodes,start,start+length):{};
-  post({t:'seeked',s:{seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}});
+  const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
+  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
+}
+const sender = new GroundSender();
+/** The open ground among a bundle's nodes at a time in it (fields 24, 25). */
+function groundIn(nodes: Map<number, unknown>[], at: number): { at: number; ground: GroundField }[] {
+  const f = nodes.map((n) => (/:ground$/.test(String(n.get(2)).split('@')[0]) ? (n.get(6) as Map<number, unknown> | undefined) : undefined)).find((f) => f?.has(25));
+  return f ? [{ at, ground: { tileSize: num(f.get(24)), tiles: (f.get(25) as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]) } }] : [];
 }
 
 self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true }>) => {
