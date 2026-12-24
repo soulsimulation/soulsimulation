@@ -254,13 +254,29 @@ const TRIM = /* glsl */`{${PLACE}
 	vec3 cBroad; vec2 cSlow; ceramicBroad( cP * 3.0, cDx * 3.0, cDy * 3.0, cShare, cBroad, cSlow );
 	float cWear = cSlow.x - 0.5, cDust = saturate( smoothstep( 0.35, 1.0, cN.y + 0.3 * ( cSlow.y - 0.5 ) ) * uCeramicTrim * ( 0.5 + cSlow.x ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb * ( 1.0 + 0.6 * cWear ), uCeramicDust, cDust );
-	// a bar that is a pixel or two wide lies wholly in the crease the screen's own shading darkens, and would be a drawn black line
-	diffuseColor.rgb *= 1.0 + uCeramicTrimFar * smoothstep( 0.004, 0.02, cPixel );
+	ceramicThin = smoothstep( 0.004, 0.02, cPixel ); diffuseColor.rgb *= 1.0 + uCeramicTrimFar.x * ceramicThin;
 	roughnessFactor = mix( clamp( roughnessFactor + 0.35 * cWear, 0.05, 1.0 ), 0.95, cDust ); metalnessFactor *= 1.0 - cDust;
 	cBroad *= 0.25; normal = normalize( normal - ( viewMatrix * vec4( cBroad - dot( cBroad, cN ) * cN, 0.0 ) ).xyz );
 }`;
+/* A bar a pixel or two wide that faces into a dim hall would be a black line drawn round each pane. From afar it takes the
+ * light of the clay beside it, which bends away from there: at least so much of what comes down from the sky in the shade, as
+ * if it leaned halfway up. It keeps its light and its dark side, and the sun's own light is not touched. */
+const BESIDE_CLAY = /* glsl */`
+#if defined( RE_IndirectDiffuse )
+if ( uCeramicTrimFar.y * ceramicThin > 0.0 ) {
+	vec3 cLean = normalize( normal + 1.01 * ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz ), cFall = vec3( 0.0 );
+	#if NUM_HEMI_LIGHTS > 0
+	for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) cFall += getHemisphereLightIrradiance( hemisphereLights[ i ], cLean );
+	irradiance = mix( irradiance, max( irradiance, cFall ), uCeramicTrimFar.y * ceramicThin );
+	#endif
+	#if defined( USE_ENVMAP ) && defined( ENVMAP_TYPE_PMREM )
+	iblIrradiance = mix( iblIrradiance, max( iblIrradiance, getIBLIrradiance( cLean ) ), uCeramicTrimFar.y * ceramicThin );
+	#endif
+}
+#endif`;
 export function patchTrim(shader: LookShader, common: string): boolean {
   return common.includes('varying vec3 vEdenNightWorld;')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', `uniform sampler2D uCeramicBroad;\nuniform vec3 uCeramicDust; uniform float uCeramicTrim, uCeramicTrimFar;\n${READ('ceramicBroad', 'uCeramicBroad', perMetre(BROAD_M))}`)
-    && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', TRIM);
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', `uniform sampler2D uCeramicBroad;\nuniform vec3 uCeramicDust; uniform float uCeramicTrim; uniform vec2 uCeramicTrimFar; float ceramicThin = 0.0;\n${READ('ceramicBroad', 'uCeramicBroad', perMetre(BROAD_M))}`)
+    && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', TRIM)
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', BESIDE_CLAY, 'before');
 }
