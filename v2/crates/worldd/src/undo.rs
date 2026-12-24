@@ -165,8 +165,8 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         .map(|s| PreparedMaps::prepare_undo(a.copy, Arc::new(part), kept, s, a.movers))
         .transpose()?;
     a.stages.end(measures::EDIT_MAPS);
-    if let Some(m) = &maps {
-        a.stages.ground_of(&m.live);
+    if let Some(live) = maps.as_ref().and_then(|m| m.live.as_ref()) {
+        a.stages.ground_of(live);
     }
     Ok(Checked {
         redo: a.redo,

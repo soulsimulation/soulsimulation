@@ -1416,6 +1416,29 @@ pub fn solids_under(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<Solid>,
     Ok(out)
 }
 
+/// [`solids_under`], as if `h` stood at `at`, turned by `turn`, on `on`: the boxes it will have there, as they are once
+/// that is written.
+pub fn solids_there(
+    tree: &Tree,
+    h: Handle,
+    (on, at, turn): (Handle, Vec3, Quat),
+    frame: Handle,
+) -> Result<Vec<Solid>, String> {
+    let there = Xform { pos: at, rot: turn };
+    let mut out = Vec::new();
+    let mut stack = vec![(h, xform_to(tree, on, frame)?.then(there)?)];
+    while let Some((at, x)) = stack.pop() {
+        if at != h && carried(tree, at) {
+            continue;
+        }
+        solids_of(tree, at, &x, &mut out)?;
+        for &child in tree.children(at).unwrap_or(&[]) {
+            stack.push((child, x.then(xform_to(tree, child, at)?)?));
+        }
+    }
+    Ok(out)
+}
+
 fn int(v: &Value) -> Option<i64> {
     match v {
         Value::Uint(u) => i64::try_from(*u).ok(),
@@ -4178,6 +4201,33 @@ mod turned {
                 ([-2400, -50, 0, 50], 2000, 2100)
             ]
         );
+    }
+}
+
+#[cfg(test)]
+impl Terrain {
+    /// The ground 32 m round (0, 0), as high as `height` says every half metre, µm.
+    pub(crate) fn shaped(height: impl Fn(i64, i64) -> i64) -> Terrain {
+        let (n, side) = (64, 32_000_000);
+        let tile = |tx: i64, tz: i64| {
+            let of = |k: usize, t: i64| t * side + k as i64 * (side / n as i64);
+            let rows = (0..=n).flat_map(|j| (0..=n).map(move |i| (i, j)));
+            Tile {
+                n,
+                heights: rows
+                    .map(|(i, j)| (height(of(i, tx), of(j, tz)) / 1_000) as i32)
+                    .collect(),
+                classes: vec![0; n * n],
+            }
+        };
+        let of = [(-1, -1), (-1, 0), (0, -1), (0, 0)];
+        Terrain {
+            side,
+            tiles: of
+                .map(|(x, z)| ((x, z), std::sync::Arc::new(tile(x, z))))
+                .into(),
+            tops: Default::default(),
+        }
     }
 }
 

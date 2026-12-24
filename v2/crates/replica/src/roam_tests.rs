@@ -222,8 +222,8 @@ fn a_glide_ends_on_the_way_it_was_on() {
         if way.len < 100_000 {
             continue;
         }
-        for k in (10_000..way.dur()).step_by(30_000) {
-            let at = t + c.gliding() + k;
+        for k in (c.gliding().max(10_000)..way.dur()).step_by(30_000) {
+            let at = t + k;
             let now = c.read(at).expect("it is on its way");
             turned += usize::from(now.heads != now.facing);
             let again = Change {
@@ -268,14 +268,26 @@ fn one_that_hurries_goes_as_it_turns() {
         if way.len < 100_000 {
             continue;
         }
-        let begins = t + c.gliding();
-        let soon = c.read(begins + 400_000).expect("it is on its way").at;
+        let soon = c.read(t + GLIDE).expect("it is on its way").at;
         assert!(Way::new(from, soon, 1, [0, 0]).len > 20_000, "case {n}");
-        let there = begins + way.dur().max(2 * HASTE);
+        // Until it has glided out, never outside the corner its glide and its run make, and one sum of what it went.
+        let (far, mut went) = (Way::new(c.from, from, 1, [0, 0]).len, c.went);
+        for k in (0..=GLIDE).step_by(20_000) {
+            let now = c.read(t + k).expect("it is on its way");
+            let run = Way::new(from, soon, 1, [0, 0]).len;
+            let [a, b, d] = [c.from, from, soon].map(|p| Way::new(p, now.at, 1, [0, 0]).len);
+            assert!(
+                b <= far.max(run) + 10 && a <= far + run + 10 && d <= far + run + 10,
+                "case {n}"
+            );
+            assert!(now.went >= went, "case {n}: {} then {}", went, now.went);
+            went = now.went;
+        }
+        let there = t + way.dur().max(2 * HASTE);
         assert_eq!(c.read(there).expect("it stays").at, run.to, "case {n}");
         // Where it still goes, in order: the ends of its runs, the first left out once it is over.
         let ends: Vec<Vec3> = c.runs.iter().map(|r| r.to).collect();
-        assert_eq!(c.ahead(begins), ends, "case {n}");
+        assert_eq!(c.ahead(t + c.gliding()), ends, "case {n}");
         assert_eq!(c.ahead(there + run.stay + 1).first(), Some(&ends[1]));
         assert_eq!(c.ahead(c.until()), Vec::new());
     }

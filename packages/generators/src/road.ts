@@ -30,9 +30,9 @@ export function gradeOf(params: Record<string, Value>, shape: Shape | undefined)
 /** Deck height along a span at arc length q (parabolic arch over the straight line between abutments). */
 export function deckAt(sp: Span, q: number): number { const u = (q - sp.from) / Math.max(1e-6, sp.to - sp.from); return sp.y0 + (sp.y1 - sp.y0) * u + sp.rise * 4 * u * (1 - u); }
 
-function roadPhysics(params: Record<string, Value>, shape: Shape | undefined, defaults: { width: number; material: string; tag: string }): Baked {
+function roadPhysics(params: Record<string, Value>, shape: Shape | undefined, defaults: { width: number; material: string; tag: string }, c = centreLine(shape)): Baked {
   const w = n(params.width, defaults.width), sh = n(params.shoulder, defaults.tag === 'road' ? 0.6 : 0), mat = String(params.material ?? defaults.material);
-  const c = centreLine(shape), s = arcLengths(c), total = s[s.length - 1];
+  const s = arcLengths(c), total = s[s.length - 1];
   const grade = gradeOf(params, shape), spans = grade?.spans ?? [];
   const inSpan = (q: number) => spans.find((sp) => q >= sp.from && q <= sp.to);
   const surfaces: AbsSurface[] = [], colliders: AbsOBB[] = [], notes: string[] = [];
@@ -91,6 +91,57 @@ export const footpathGen: Generator = {
   physics({ params, shape }) { return roadPhysics(params, shape, { width: 1.6, material: 'gravel', tag: 'path' }); },
 };
 
+/** A railway's bed, how steep it may be and how wide its bends are, metres and rise over run: `core-rail-track`'s bed and bend, and a slope a train climbs. */
+export const RAILWAY = { width: 2.8, maxGrade: 0.03, bend: 24 };
+/**
+ * A railway's middle line: its drawn points themselves, straight between them, and at each a circle of `bend` metres that
+ * touches both straights (a smaller one where they are too short for it). A train runs on exactly this: the engine rounds a
+ * drawn way so for whatever hauls others (`sim/src/courses/lines.rs`, `rounded`). A path that comes back to its beginning is
+ * one loop. Points at most `step` apart on a straight and 2 m in a bend.
+ */
+export function railLine(path: Vec2[], bend = RAILWAY.bend, step = 6): Vec2[] {
+  const p = path.filter((a, i) => i === 0 || hyp(a[0] - path[i - 1][0], a[1] - path[i - 1][1]) > 1e-3);
+  if (p.length < 3) return p.length < 2 ? p.slice() : straight(p[0], p[1], step);
+  const round = p.length > 3 && hyp(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 0.5;
+  if (round) p.pop();
+  const n = p.length, pieces = round ? n : n - 1;
+  const d = Array.from({ length: pieces }, (_, k): Vec2 => { const a = p[k], b = p[(k + 1) % n], l = hyp(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; });
+  const far = d.map((_, k) => hyp(p[(k + 1) % n][0] - p[k][0], p[(k + 1) % n][1] - p[k][1]));
+  // The turn at each point, and the tangent of half of it: how far before the point a circle of 1 m begins.
+  const by = p.map((_, k) => { if (!round && (k === 0 || k === n - 1)) return 0; const a = d[(k + pieces - 1) % pieces], b = d[k]; return Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1]); });
+  const slope = by.map((t) => Math.tan(Math.min(Math.abs(t), 3.1) / 2));
+  const r = p.map((_, k) => {
+    if (slope[k] < 1e-6) return 0;
+    const fits = (piece: number, other: number) => far[piece] / (slope[k] + slope[other]);
+    return Math.min(bend, fits((k + pieces - 1) % pieces, (k + n - 1) % n), fits(k % pieces, (k + 1) % n));
+  });
+  const out: Vec2[] = [];
+  const to = (q: Vec2) => { const a = out[out.length - 1]; if (!a) out.push(q); else out.push(...straight(a, q, step).slice(1)); };
+  for (let k = 0; k < n; k++) {
+    if (!r[k]) { to(p[k]); continue; }
+    const a = d[(k + pieces - 1) % pieces], before = r[k] * slope[k], side = Math.sign(by[k]);
+    const from: Vec2 = [p[k][0] - a[0] * before, p[k][1] - a[1] * before], mid: Vec2 = [from[0] - a[1] * r[k] * side, from[1] + a[0] * r[k] * side];
+    to(from);
+    const m = Math.max(1, Math.ceil((Math.abs(by[k]) * r[k]) / 2)), x = from[0] - mid[0], z = from[1] - mid[1];
+    for (let j = 1; j <= m; j++) { const t = (by[k] * j) / m, co = Math.cos(t), si = Math.sin(t); out.push([mid[0] + x * co - z * si, mid[1] + x * si + z * co]); }
+  }
+  if (round) to(out[0]);
+  return out;
+}
+function straight(a: Vec2, b: Vec2, step: number): Vec2[] {
+  const l = hyp(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(l / step - 1e-9));
+  return l < 1e-6 ? [a] : Array.from({ length: n + 1 }, (_, k): Vec2 => (k === n ? b : [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]));
+}
+export const railwayGen: Generator = {
+  id: 'railway/1', form: 'path', owner: 'L3', doc: 'A railway along a path: straight between its points, a 24 m circle at each; a ballast bed level with the ground, sleepers and two rails; graded like a road, only flatter; bridges water.',
+  params: {
+    width: { type: 'number', min: 2.4, max: 6, default: RAILWAY.width, doc: 'the bed; the rails keep their gauge' },
+    maxGrade: { type: 'number', min: 0, max: 0.1, default: RAILWAY.maxGrade, doc: 'carve/fill to keep slope below this (0 = follow terrain)' },
+    autoBridge: { type: 'bool', default: true }, grade: { type: 'json', doc: 'frozen by prepareRoad' },
+  },
+  physics({ params, shape }) { return roadPhysics({ maxGrade: RAILWAY.maxGrade, ...params }, shape, { width: RAILWAY.width, material: 'gravel', tag: 'railway' }, railLine(pathOf(shape))); },
+};
+
 /**
  * Freeze a road's grade and bridges from the world it is placed in. Call before placing (the skill)
  * or from the compiler (patch requested). Returns params to merge: `{ grade }`.
@@ -98,9 +149,8 @@ export const footpathGen: Generator = {
  * passes that cap the slope at maxGrade; spans where the centre line is over water get a deck at
  * water + clearance and the approaches are re-capped (embankments).
  */
-export function prepareRoad(q: TerrainQuery, path: Vec2[], params: Record<string, Value> = {}): { grade: Grade } {
-  const shape = { path };
-  const c = centreLine(shape), s = arcLengths(c), N = c.length;
+export function prepareRoad(q: TerrainQuery, path: Vec2[], params: Record<string, Value> = {}, c = centreLine({ path })): { grade: Grade } {
+  const s = arcLengths(c), N = c.length;
   const w = n(params.width, 6), maxGrade = n(params.maxGrade, 0.08), auto = params.autoBridge !== false;
   const g = maxGrade * 0.95; // headroom for the centimetre rounding of the frozen profile
   const raw = c.map(([x, z], i) => {

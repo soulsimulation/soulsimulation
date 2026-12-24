@@ -2044,7 +2044,11 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
 }
 
+<<<<<<< HEAD
 mod beside;
+=======
+mod choice;
+>>>>>>> origin/main
 mod sized;
 mod stated;
 

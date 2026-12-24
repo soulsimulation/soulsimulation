@@ -130,6 +130,11 @@ async fn a_cup_put_next_to_one_in_a_place_or_loose_in_one_stands_on_the_same_top
             assert!(x >= 90 || z >= 90, "{a} in {b}: ({x}, {z}) mm");
         }
     }
+    // The place in the middle has something loose in it: a mug put on goes to the one still free.
+    r.walk(0, -30, 30);
+    r.done(0, "eden:take", "last", &[]);
+    r.done(0, "eden:put_on", "sawhorse", &[]);
+    assert_eq!(r.at("last").x, 625_000, "in the last place");
 }
 
 /// A made-up frame that holds a beam as the shipped bay does, with no posts to be put up first.
@@ -159,7 +164,7 @@ async fn a_cup_put_next_to_a_thing_in_a_place_made_for_it_stands_on_the_ground()
         ("two", "eden:coffee_mug", At::Ground(-29, 31)),
     ];
     let mut r = room_of("next-to-seated", &kinds, &things).await;
-    for (cup, by, x) in [("one", "guitar", -32), ("two", "beam", -26)] {
+    for (cup, by, x) in [("one", "guitar", -32), ("two", "beam", -25)] {
         r.done(0, "eden:take", cup, &[]);
         r.walk(0, x, 28);
         r.set_by(0, cup, "next_to", by);
