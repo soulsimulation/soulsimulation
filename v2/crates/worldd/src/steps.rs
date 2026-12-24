@@ -3525,6 +3525,18 @@ impl Engine {
             other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
+        // The parts that lie loose on the ground and no crew has: each with its kind and how many carry it.
+        let loose: Vec<(Id, &str, u64)> = tree
+            .children(gh)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|h| {
+                let n = tree.node(*h)?;
+                let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
+                let free = n.slot().is_none() && !claims.contains(&n.id());
+                free.then_some((n.id(), k.as_str(), load.crew))
+            })
+            .collect();
         Self::select_candidate(&ready, |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
@@ -3607,6 +3619,23 @@ impl Engine {
             }
             let picked = picked.or(stood_on);
             let (_, part, h, load, takes, raise) = picked.ok_or(blocked.unwrap_or(absent))?;
+            // #6499: a part that stands only while held is not begun by too few to go on from there: everybody would end
+            // up holding, with nobody free to build on and no holder able to leave.
+            let lies = |place: u64| {
+                let kinds = &self.rules.kinds.get(parent.kind().as_str())?.slots;
+                let kinds = kinds.get(&place)?;
+                let fits = loose
+                    .iter()
+                    .filter(|(id, k, _)| *id != part && kinds.contains(*k));
+                fits.map(|(.., crew)| *crew).min()
+            };
+            let needs = asm.structure().hands_to_brace(tree, plan, slot, lies);
+            if let Some(needs) = needs.filter(|n| *n > members.len() as u64) {
+                if members.iter().any(|m| private(tree, plan, part, m.soul)) {
+                    return Err(refusal("object.private", ""));
+                }
+                return Err(brace_short(part, needs, members.len()));
+            }
             let Some(hands) = free.get(..takes as usize) else {
                 // Keep the same wait as when nobody was free. A changing count of
                 // busy workers does not mean the build needs another member.
@@ -3933,13 +3962,23 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 }
 
 fn crew_short(part: Id, takes: u64, members: usize) -> Refusal {
-    let more = takes - members as u64;
+    too_few(format!("{} takes {takes}", show(part)), takes, members)
+}
+
+/// #6499: `part` would stand held by some of the members, with too few left to bring what braces it.
+fn brace_short(part: Id, needs: u64, members: usize) -> Refusal {
+    let what = format!(
+        "{} is held until it is braced, which takes {needs}",
+        show(part)
+    );
+    too_few(what, needs, members)
+}
+
+fn too_few(what: String, needs: u64, members: usize) -> Refusal {
+    let more = needs - members as u64;
     refusal(
         "member.crew-missing",
-        format!(
-            "{} takes {takes} together; this build has {members}; next: {more} more join this build",
-            show(part)
-        ),
+        format!("{what} together; this build has {members}; next: {more} more join this build"),
     )
 }
 

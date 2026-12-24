@@ -6,9 +6,9 @@ jobs:
   build-by-join:
     name: engine ${{ matrix.engine }}
     runs-on: ubuntu-24.04
-    strategy: { fail-fast: false, matrix: { engine: [9dacf0f4d6d1089f28a3353cbaa8642e0d33f4ac, 0c9e4ae293034711bdeb20016fbd192f9162a359] } }
+    strategy: { fail-fast: false, matrix: { engine: [003c48b2317f8984ad8f5e43d72aaff764d8df9c] } }
     timeout-minutes: 85
-    env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_MAIN: 824f027ba }
+    env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_MAIN: de36b06b715d6a9f42f141f57e4b8b381e0662c3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.engine }}' }
@@ -55,20 +55,13 @@ jobs:
           node tools/release.mjs build --version 0.6.91 --commit "$(git rev-parse HEAD)" --out "$RUNNER_TEMP/client-1"
           git log -1 --format='client %H %s'; ls "$RUNNER_TEMP/client-1"
           echo "SOUL_CLIENT_RELEASE=$RUNNER_TEMP/client-1/release.json" >> "$GITHUB_ENV"
-      - name: Four Souls, a New world, twice
+      - name: An evening, and four who come together
         timeout-minutes: 36
         run: |
           red=0; C="$RUNNER_TEMP/client-1/client/soul.mjs"
-          node .github/scripts/rack-join/walk.mjs together "$C" 7400 0,2,4,6 0.6.91 || red=1
-          node .github/scripts/rack-join/walk.mjs apart "$C" 8200 0,25,50,75 0.6.91 || red=1
+          node .github/scripts/rack-join/walk.mjs evening "$C" 7400 0,180,300,300 0.6.91 || red=1
+          node .github/scripts/rack-join/walk.mjs together "$C" 8200 0,2,4,6 0.6.91 || red=1
           exit $red
-      - name: One Soul's home, New world and Eden
-        if: always()
-        timeout-minutes: 16
-        run: |
-          C="$RUNNER_TEMP/client-1/client/soul.mjs"
-          timeout 300 node .github/scripts/rack-join/diag.mjs new "$C" 9000 worlds/templates/empty/genesis.json genesis 6,6 || true
-          timeout 600 node .github/scripts/rack-join/diag.mjs eden "$C" 9400 worlds/templates/eden-2026.json eden-2026 6,6 || true
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: 'rack-join-${{ matrix.engine }}', path: .local/rack-join/out, include-hidden-files: true, if-no-files-found: ignore, retention-days: 3 }

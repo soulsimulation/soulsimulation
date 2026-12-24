@@ -63,7 +63,7 @@ try {
   for (const n of NAMES) { const s = seat(n); seats.push([s, ['quit']]); const r = await s.run(['pair', world, '--name', n, '--wait'], { show: 700 }); if (r.code) throw Error(`${n} did not come in`); await ranBy(s); }
   await shot('1-before');
   const inPlan = (d) => d.filter((n) => dash(n.parent) === plan && n.slot != null).length;
-  let built = null, first = null, over = false; const told = {};
+  let built = null, first = null, over = false; const told = {}, guesses = [];
   /** One Soul, by itself: nothing it does comes from the script but the four words look, join, wait, leave. */
   const soul = async ([s], k) => {
     await sleep(starts[k] * 1000);
@@ -75,41 +75,56 @@ try {
     }
     if (!mine) return stuck(s.name, 'its look prints no `join` for the rack bay');
     say(`${s.name}'s look gives join ${mine === plan ? 'the plan\'s id' : `another id than the plan's, ${mine}`}`);
-    const j = await s.run(['join', mine], { show: 900 }); first ??= Date.now();
+    let j = await s.run(['join', mine], { show: 900 }); first ??= Date.now();
     if (!j.j.ok) return stuck(s.name, `join refused: ${j.j.code}`);
-    let half = false;
+    let half = false, build = j.j.joined;
     while (!over) {
-      const w = await s.run(['wait', '25'], { quiet: true, ms: 60_000 }), said = JSON.stringify(w.j);
-      const gist = (w.j.events ?? []).length || (w.j.inbox ?? []).length || w.j.part_ended ? said.slice(0, 1100) : `nothing${w.j.timedOut ? ', time limit' : ''}: ${said.slice(0, 160)}`;
+      const w = await s.run(['wait', '25'], { quiet: true, ms: 60_000 }), said = JSON.stringify(w.j), events = w.j.events ?? [];
+      const gist = events.length || (w.j.inbox ?? []).length || w.j.part_ended ? said.slice(0, 1300) : `nothing${w.j.timedOut ? ', time limit' : ''}: ${said.slice(0, 160)}`;
       say(`${s.name} was told by \`wait\` after ${w.s.toFixed(1)} s: ${gist}`);
-      const go = /`(?:[^`]*\s)?leave ([0-9a-f]{32}-\d+)[^`]*`/.exec(said);
-      if (go && built) { told[s.name] = at(); const l = await s.run(['leave', go[1]], { show: 400 }); if (!l.j.ok) stuck(s.name, `leave refused: ${l.j.code}`); return null; }
+      // The end is what the Soul is told, whatever this script has counted: the line of the whole build, or its words with a leave.
+      const end = events.find((e) => e.kind === 'build' && e.what === 'over') ?? events.find((e) => /all places are filled/.test(e.next ?? ''));
+      if (end) {
+        told[s.name] = at(); let go = /`(?:[^`]*\s)?leave ([0-9a-f]{32}-\d+)[^`]*`/.exec(JSON.stringify(events))?.[1];
+        if (!go) { say(`GUESS ${s.name}: told of the end with no \`leave\` command; it looks`); guesses.push(`${s.name}: end without leave`); go = /`leave ([0-9a-f]{32}-\d+)`/.exec(JSON.stringify((await s.run(['look'], { show: 900 })).j))?.[1]; }
+        if (!go) return stuck(s.name, 'no `leave` is printed anywhere');
+        const l = await s.run(['leave', go], { show: 400 }); if (!l.j.ok) stuck(s.name, `leave refused: ${l.j.code}`); return null;
+      }
+      // The build itself (not a crew for one part) is over before it was built: what was it told to do?
+      const lapsed = events.find((e) => e.activity === build && ['ended', 'over', 'gone', 'lapsed'].includes(e.what));
+      const l = lapsed || w.j.timedOut ? (await s.run(['look'], { quiet: true })).j : null, line = (l?.in ?? []).join(' ');
+      if (l) say(`${s.name}'s look: in ${JSON.stringify(l.in ?? null)}; to_join ${JSON.stringify((l.to_join ?? []).filter((x) => /rack bay/.test(x))).slice(0, 500)}`);
+      if (l && !line.includes(build)) {
+        const again = /`(?:[^`]*\s)?join ([0-9a-f]{32}-\d+)[^`]*`/.exec(lapsed ? JSON.stringify(events) : '')?.[1], seen = (l.to_join ?? []).filter((x) => /rack bay/.test(x)).map((x) => /`join ([0-9a-f]{32}-\d+)`/.exec(x)?.[1]).find(Boolean);
+        say(`${s.name} is no more in the build ${build}: ${lapsed ? 'it was told' : 'NOBODY TOLD IT'}${again ? ', with the join to use' : ', no join in what it was told'}`);
+        if (!again) { say(`GUESS ${s.name}: it joins again as its look prints it`); guesses.push(`${s.name}: ${lapsed ? 'lapse without its join' : 'a lapse nobody told it'}`); }
+        if (!again && !seen) return stuck(s.name, 'out of the build, and no `join` is printed anywhere');
+        j = await s.run(['join', again ?? seen], { show: 900 }); if (!j.j.ok) return stuck(s.name, `join refused: ${j.j.code}`); build = j.j.joined;
+      }
       if (!half && inNow >= 6) { half = true; await s.run(['look'], { show: 900 }); }
-      if (built && Date.now() - built > 60_000) break;
+      if (built && Date.now() - built > 60_000) return stuck(s.name, 'was not told of the end by `wait` in a minute');
       if (w.s < 1) await sleep(1000);
     }
-    if (!built) return null;
-    const l = await s.run(['look'], { show: 900 }); stuck(s.name, 'was not told of the end by `wait` in a minute; its look is above');
-    const go = /`leave ([0-9a-f]{32}-\d+)`/.exec(JSON.stringify(l.j)); if (go) await s.run(['leave', go[1]], { show: 400 });
     return null;
   };
   let inNow = 0;
   const watch = (async () => {
     let last = -1, half = false;
-    for (const end = Date.now() + 780_000; Date.now() < end && !built;) {
+    for (const end = Date.now() + 1_000_000; Date.now() < end && !built;) {
       const d = await nodes(); inNow = inPlan(d);
       if (inNow !== last) { say(`${inNow} of 13 in their places${first ? `, ${((Date.now() - first) / 1000).toFixed(0)} s after the first join` : ''}`); last = inNow; }
       if (inNow >= 13) { built = Date.now(); break; }
       if (inNow >= 7 && !half) { half = true; await shot('2-half'); }
       await sleep(2000);
     }
-    if (!built) { over = true; stuck('the build', `stands at ${inNow} of 13 after 13 minutes`); }
+    if (!built) { over = true; stuck('the build', `stands at ${inNow} of 13 when the time was up`); }
   })();
   await Promise.all([watch, ...seats.slice(1).map(soul)]);
   if (!built) for (const [s] of seats.slice(1)) { await s.run(['look'], { show: 2500 }); await s.run(['events'], { show: 2500 }); }
   await sleep(4000); await shot('3-end');
   const end = await nodes(), left = end.filter((n) => /_activity(@|$)/.test(n.kind) && dash(n.parent) === plan).length, stand = inPlan(end);
   say(`after the leaves: ${stand} of 13, builds open on the plan ${left}; told of the end at ${JSON.stringify(told)}`);
+  say(`guesses: ${guesses.length ? guesses.join('; ') : 'none'}`);
   ok = stand === 13 && left === 0 && !failedAt && Object.keys(told).length === 4;
 } catch (e) { say(`FAILED ${e.stack?.split('\n').slice(0, 4).join(' | ')}`); if (page) await shot('failed'); }
 finally { for (const [s, w] of seats) await s.run(w, { quiet: true, ms: 15_000 }).catch(() => {}); await browser?.close().catch(() => {}); await stack?.stop().catch(() => {}); }

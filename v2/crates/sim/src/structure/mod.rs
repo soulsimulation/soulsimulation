@@ -988,6 +988,56 @@ impl Structure {
         Some(out)
     }
 
+    /// The fewest hands with which assembly `at` goes on once a standing part is put in its empty place `place` (#6499):
+    /// those who then hold each standing part that is not braced, and the crew of the first part that joins this one to
+    /// another standing part, with the holders of that other one where its place is still empty. `ready` says of an empty
+    /// place how many carry a part there that lies ready for it, None when none does. None when no such part can come (the
+    /// plan joins none there, or one is not ready): then more hands would not help.
+    pub fn hands_to_brace(
+        &self,
+        tree: &Tree,
+        at: Id,
+        place: u64,
+        ready: impl Fn(u64) -> Option<u64>,
+    ) -> Option<u64> {
+        let plan = self
+            .plans
+            .get(plain(tree.node(tree.handle(at)?)?.kind().as_str()))?;
+        let a = self.read(tree, at);
+        // The holders a standing part takes in `place`; None for a place of another sort.
+        let holders = |place: u64| {
+            let kinds = &plan.places.get(&place)?.kinds;
+            let role = kinds.iter().find_map(|k| self.roles.get(k))?;
+            matches!(role.how, How::Standing { .. }).then_some(role.crew)
+        };
+        let filled: BTreeSet<u64> = a.parts.values().filter_map(|(_, p)| *p).collect();
+        let mut held: BTreeMap<u64, u64> = a
+            .parts
+            .iter()
+            .filter(|(id, _)| !a.is_braced(self, plan, **id))
+            .filter_map(|(_, (_, p))| Some(((*p)?, holders((*p)?)?)))
+            .collect();
+        held.insert(place, holders(place)?);
+        let first = |by: u64| {
+            let mut held = held.clone();
+            let mut others = 0;
+            for other in plan.joined(by).into_iter().filter(|o| *o != place) {
+                let Some(crew) = holders(other) else { continue };
+                others += 1;
+                if !filled.contains(&other) {
+                    ready(other)?;
+                    held.insert(other, crew);
+                }
+            }
+            (others > 0).then_some(held.values().sum::<u64>() + ready(by)?)
+        };
+        let joins = plan.joined(place).into_iter();
+        joins
+            .filter(|by| !filled.contains(by) && holders(*by).is_none())
+            .filter_map(first)
+            .min()
+    }
+
     /// What keeps each filled place of assembly `at` filled, as [`F_KEEPS`] holds it (#5453): for each filled place, the
     /// other filled places whose parts are held up now and would no longer be if its part left, its joints undone and
     /// any hold on it gone with it, judged by this rule as a take-out is. So a part that rests on it keeps it, and so
