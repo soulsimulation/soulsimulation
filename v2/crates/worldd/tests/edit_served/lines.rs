@@ -109,7 +109,8 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
     ];
     let kinds = kinds.iter().zip(0x1018_2000_u64..).map(|((k, form), n)| {
         let row = format!(
-            r#"{{"ref":"core-{k}@1","hash":"{n:064x}","name":"core:{k}","form":"{form}"}}"#
+            r#"{{"ref":"core-{k}@1","hash":"{n:064x}","name":"core:{}","form":"{form}"}}"#,
+            k.replace('-', "_")
         );
         json::parse(&row).expect("a kind")
     });
