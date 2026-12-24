@@ -988,6 +988,95 @@ impl Structure {
         Some(out)
     }
 
+    /// The fewest hands with which assembly `at` goes on once a standing part is put in its empty place `place` (#6499):
+    /// those who then hold each standing part that is not braced, and the crew of the first part that joins this one to
+    /// another standing part, with the holders of that other one where its place is still empty. `ready` says of an empty
+    /// place how many carry a part there that lies ready for it, None when none does. None when no such part can come (the
+    /// plan joins none there, or one is not ready): then more hands would not help. `ours` says whose hands are counted:
+    /// a part that others hold, or that a kept hold stands for, needs so many fewer of them (#9983).
+    pub fn hands_to_brace(
+        &self,
+        tree: &Tree,
+        at: Id,
+        place: u64,
+        ready: impl Fn(u64) -> Option<u64>,
+        ours: impl Fn(Id) -> bool,
+    ) -> Option<u64> {
+        let plan = self
+            .plans
+            .get(plain(tree.node(tree.handle(at)?)?.kind().as_str()))?;
+        let a = self.read(tree, at);
+        // The holders a standing part takes in `place`; None for a place of another sort.
+        let holders = |place: u64| {
+            let kinds = &plan.places.get(&place)?.kinds;
+            let role = kinds.iter().find_map(|k| self.roles.get(k))?;
+            matches!(role.how, How::Standing { .. }).then_some(role.crew)
+        };
+        let filled: BTreeSet<u64> = a.parts.values().filter_map(|(_, p)| *p).collect();
+        let mut held: BTreeMap<u64, u64> = a
+            .parts
+            .iter()
+            .filter(|(id, _)| !a.is_braced(self, plan, **id))
+            .filter_map(|(id, (_, p))| {
+                let others = a.held_by(*id, |b| !ours(b)) as u64;
+                Some(((*p)?, holders((*p)?)?.saturating_sub(others)))
+            })
+            .collect();
+        let crew = holders(place)?;
+        held.entry(place).or_insert(crew);
+        let first = |by: u64| {
+            let mut held = held.clone();
+            let mut others = 0;
+            for other in plan.joined(by).into_iter().filter(|o| *o != place) {
+                let Some(crew) = holders(other) else { continue };
+                others += 1;
+                if !filled.contains(&other) {
+                    ready(other)?;
+                    held.insert(other, crew);
+                }
+            }
+            (others > 0).then_some(held.values().sum::<u64>() + ready(by)?)
+        };
+        let joins = plan.joined(place).into_iter();
+        joins
+            .filter(|by| !filled.contains(by) && holders(*by).is_none())
+            .filter_map(first)
+            .min()
+    }
+
+    /// The empty places of assembly `at` whose parts brace the standing part in `place` (#9983): each that the plan joins
+    /// to it and to another standing part, and the places of those others that are empty. None once it is braced, or
+    /// where no standing part is in `place`.
+    pub fn to_brace(&self, tree: &Tree, at: Id, place: u64) -> BTreeSet<u64> {
+        let mut out = BTreeSet::new();
+        let kind = tree.handle(at).and_then(|h| tree.node(h));
+        let Some(plan) = kind.and_then(|n| self.plans.get(plain(n.kind().as_str()))) else {
+            return out;
+        };
+        let a = self.read(tree, at);
+        let filled: BTreeSet<u64> = a.parts.values().filter_map(|(_, p)| *p).collect();
+        let stands = |place: &u64| {
+            let role = plan.places.get(place);
+            let role = role.and_then(|p| p.kinds.iter().find_map(|k| self.roles.get(k)));
+            role.is_some_and(|r| matches!(r.how, How::Standing { .. }))
+        };
+        let unbraced = |(id, (_, p)): (&Id, &(Role, Option<u64>))| {
+            *p == Some(place) && !a.is_braced(self, plan, *id)
+        };
+        if !stands(&place) || !a.parts.iter().any(unbraced) {
+            return out;
+        }
+        for by in plan.joined(place) {
+            let mut others = plan.joined(by);
+            others.retain(|o| *o != place && stands(o));
+            if !others.is_empty() && !stands(&by) && !filled.contains(&by) {
+                out.insert(by);
+                out.extend(others.into_iter().filter(|o| !filled.contains(o)));
+            }
+        }
+        out
+    }
+
     /// What keeps each filled place of assembly `at` filled, as [`F_KEEPS`] holds it (#5453): for each filled place, the
     /// other filled places whose parts are held up now and would no longer be if its part left, its joints undone and
     /// any hold on it gone with it, judged by this rule as a take-out is. So a part that rests on it keeps it, and so
@@ -1287,12 +1376,18 @@ impl Assembly {
     /// them; none while it says no holds, #9110), and the holders its kept hold stands for. A member whose hands are
     /// elsewhere, a helper that joined holding a joist, holds nothing: no remaining holder is invented.
     fn holders(&self, part: Id) -> usize {
+        self.held_by(part, |_| true)
+    }
+
+    /// [`Assembly::holders`], of the bodies only those `who` says; a kept hold counts whoever is asked for.
+    fn held_by(&self, part: Id, who: impl Fn(Id) -> bool) -> usize {
         self.acts
             .iter()
             .filter(|(_, a)| a.0 == part && a.1)
             .map(|(id, a)| {
                 let on = self.hands.get(id).map_or(0, |hands| {
-                    a.2.values().filter(|b| hands.contains(b)).count()
+                    let on = a.2.values().filter(|b| hands.contains(b));
+                    on.filter(|b| who(**b)).count()
                 });
                 on + self.kept.get(id).copied().unwrap_or(0) as usize
             })

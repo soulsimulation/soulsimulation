@@ -12,6 +12,8 @@ use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::Load;
 use worldd::assembly::in_slot;
 
+mod leave_braces;
+
 /// A thing nobody carries stands beside the way of the carrier who walks the part in. The feed finds no ground for that
 /// walk and the put is refused as out of reach, the feed's own refusal inside its words: its name and words are as
 /// they were, and it states that it was tested against what is at rest, which thing, and no body. The reason is on the
@@ -267,6 +269,10 @@ fn a_body_standing_where_the_part_goes_is_named_and_waited_for_a_minute() {
 const DECK: (&str, &str) = (
     "construction/deck_single.json",
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+);
+const SHADE: (&str, &str) = (
+    "carpentry/shade_site.json",
+    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
 );
 
 /// #9380. The stool blocks the exact station. The bystander keeps the
@@ -3427,6 +3433,127 @@ pub(super) fn turned_back(tag: &str, file: &str, hash: &str, part: &str, places:
     });
     let away = world_since(w, passed_tick);
     assert!(away >= Duration::from_secs(59), "{tag}: {away:?}");
+}
+
+/// #10138: a Soul who is no member stands at `at` (mm from the plan), two bodies' width beside where a carrier of the
+/// last part `label` must stand (it is brought, `lay` mm from where it was staged, once that Soul stands there), so that
+/// carrier is stopped a millimetre or two short of its place. It pressed on for good, and the build said nothing. Now
+/// its order ends and the put is asked with all its checks. Where they pass, the build is finished beside that Soul.
+/// Else (`named`) the build names it and the crew gives the part up, and the build is finished once it has gone. Nobody
+/// is moved.
+fn beside_a_carriers_place(
+    tag: &str,
+    (file, hash): (&str, &str),
+    label: &str,
+    lay: (i64, i64),
+    at: (i64, i64),
+    named: bool,
+) {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let point = |(dx, dz): (i64, i64)| {
+        let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+        Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000)
+    };
+    // The last part is brought only once the stranger stands there.
+    let mut brought = None;
+    let mut b = building(
+        tag,
+        (file, slots),
+        |_| (),
+        None,
+        |w, stock, opener, edit| {
+            let live = served_copy(w).0;
+            let t = live.tree();
+            let n = t.node(t.handle(stock[label]).unwrap()).unwrap();
+            let kind = n.kind().as_str().split('@').next().unwrap().to_owned();
+            brought = Some((kind, n.place().unwrap()));
+            let node = Ref::Node(stock[label]);
+            edit(&[Op::Remove { node }]);
+            opener.walk_to(w.ground, point((at.0, at.1 + 8_000)));
+            assert_eq!(socket_end(&mut opener.s).kind, 1);
+        },
+    );
+    let (w, parent, site) = (&b.w, b.parent, b.site);
+    let filled = || {
+        let live = served_copy(w).0;
+        let all = 1..=slots.len() as u64;
+        all.filter(|k| in_slot(live.tree(), site, *k).is_some())
+            .count()
+    };
+    let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
+        let from = world_tick(w);
+        while !done() {
+            if world_since(w, from) >= Duration::from_secs(secs) {
+                let now = (filled(), worked_on(w, site), said_on(w, parent));
+                let feet = [0, 1, 2, 3, 4].map(|n| body_at(w, body_of(w, w.souls[n])));
+                panic!("{tag}: {what}: not in {secs} s: {now:?} {feet:?}");
+            }
+            pass(w, Duration::from_secs(1));
+        }
+        let on = world_since(w, from);
+        eprintln!(
+            "{tag}: {what} after {on:?}, {} filled, {:?}",
+            filled(),
+            said_on(w, parent)
+        );
+    };
+    until("only the last part is missing", 300, &mut || {
+        filled() == slots.len() - 1
+    });
+    // A walk may end a few centimetres short of its goal: it comes again until it stands there to the millimetre.
+    let by = body_of(w, b.opener.soul);
+    for n in 0..8 {
+        b.opener.walk_to(w.ground, point(at));
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        if flat(body_at(w, by), point(at)) <= 1_000 {
+            break;
+        }
+        let off = point((at.0, at.1 + 700 + 13 * n));
+        b.opener.walk_to(w.ground, off);
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+    }
+    let stands = body_at(w, by);
+    assert!(flat(stands, point(at)) <= 1_000, "{tag}: {stands:?}");
+    let (kind, pose) = brought.unwrap();
+    let (_, rules) = served_copy(w);
+    let at = pose.position;
+    let at = (at.x + lay.0 * 1000, at.z + lay.1 * 1000);
+    let mut part = on_ground(w, &rules, &kind, at);
+    let Op::Place { at: spot, .. } = &mut part else {
+        unreachable!()
+    };
+    spot.orientation = pose.orientation;
+    edit_more(w, &b.socket, b.author, &[part]);
+    if named {
+        until("it is named", 40, &mut || {
+            said_on(w, parent).is_some_and(|s| s.words.contains(&replica::world_model::show(by)))
+        });
+        // A put refused for a body in its way is counted for a minute (#8717).
+        until("the part is given up", 75, &mut || {
+            worked_on(w, site).is_empty()
+        });
+        assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+        b.opener.walk_to(w.ground, point((-10_000, -7_500)));
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        until("the build is finished", 90, &mut || filled() == slots.len());
+        return;
+    }
+    until("the build is finished", 60, &mut || filled() == slots.len());
+    assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+}
+
+#[test]
+fn i10138_a_bay_is_finished_beside_a_stranger_who_stops_a_carrier_a_millimetre_short() {
+    let at = (1_082, 1_167);
+    beside_a_carriers_place("beside-bay", DECK, "sheet_1_2", (0, 0), at, false);
+}
+
+#[test]
+fn i10138_a_shade_names_a_stranger_who_stops_a_carrier_a_millimetre_short() {
+    let at = (-1_423, 2_075);
+    beside_a_carriers_place("beside-shade", SHADE, "cloth", (0, 5_000), at, true);
 }
 
 /// The places of `site` a crew works on now.
