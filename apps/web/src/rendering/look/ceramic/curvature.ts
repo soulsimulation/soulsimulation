@@ -138,10 +138,10 @@ function* drawn(n: number, p: Float64Array, from: Int32Array, to: Int32Array, ed
 /** Half of what the shader reads for a rim and for a hollow lies at this bend (1/m; 2 is a rod of 25 cm radius). */
 const HALF = [2, 0.6];
 export const squash = (bend: number, of: 0 | 1) => bend / (Math.abs(bend) + HALF[of]);
-/** Four signed bytes a vertex: rim, hollow, rust, and how near what holds the panes is (`beside`, 0 to 126: 127 is what a shape without it reads). */
-export function* packed(input: CurvatureInput, reaches: readonly [rims: number, hollows: number], water: Run, beside?: Generator<void, Float32Array>): Generator<void, Int8Array> {
-  const from = yield* bends(input, reaches, water), near = beside && (yield* beside), n = input.vertices, values = new Int8Array(4 * n);
+/** Four signed bytes a vertex: rim, hollow, rust, and one to spare. */
+export function* packed(input: CurvatureInput, reaches: readonly [rims: number, hollows: number], water: Run): Generator<void, Int8Array> {
+  const from = yield* bends(input, reaches, water), n = input.vertices, values = new Int8Array(4 * n);
   yield;
-  for (let i = 0; i < n; i++) { const a = 3 * i, b = 4 * i; values[b] = Math.round(127 * squash(from[a], 0)); values[b + 1] = Math.round(127 * squash(from[a + 1], 1)); values[b + 2] = Math.round(127 * from[a + 2]); if (near) values[b + 3] = Math.round(126 * near[i]); if (i % 2048 === 2047) yield; }
+  for (let i = 0; i < n; i++) { const a = 3 * i, b = 4 * i; values[b] = Math.round(127 * squash(from[a], 0)); values[b + 1] = Math.round(127 * squash(from[a + 1], 1)); values[b + 2] = Math.round(127 * from[a + 2]); if (i % 2048 === 2047) yield; }
   return values;
 }

@@ -1922,7 +1922,20 @@ impl Fixed {
     /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
     /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
-        whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))
+        if let Some(fixed) = whole::read_already(tree, ground) {
+            return Ok(fixed);
+        }
+        let fixed = whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))?;
+        whole::keep_for_now(tree, ground, &fixed);
+        Ok(fixed)
+    }
+
+    /// Runs `look`, in which [`Fixed::of`] reads each ground of `tree` once: a look at many places beside a load asks
+    /// for the same ground at each, and to see that nothing of it changed is to go over every node on it (#10083).
+    /// `tree` is borrowed all the while, so nothing can write to it. Another tree in it, a copy that is planned on, is
+    /// read as ever.
+    pub fn at_one_time<T>(tree: &Tree, look: impl FnOnce() -> T) -> T {
+        whole::at_one_time(tree, look)
     }
 
     /// [`Fixed::of`] read whole from `tree`, nothing kept.

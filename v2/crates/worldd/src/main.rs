@@ -77,7 +77,11 @@ fn main() {
                 ("cut", sim::log::compact::FORMAT),
                 ("log", sim::log::FORMAT),
             ] {
-                println!("kept-reads {part} {format}\nkept-writes {part} {format}");
+                // Every format up to it is read: each so far only added to the one before.
+                for read in 1..=format {
+                    println!("kept-reads {part} {read}");
+                }
+                println!("kept-writes {part} {format}");
             }
         }
         _ => std::process::exit(watchdog::run(&args)),
