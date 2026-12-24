@@ -9267,6 +9267,8 @@ impl Engine {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
         }
+        let home = |t: Id| Some(live.node(live.handle(t)?)?.place()?.position);
+        slots.near_on_the_way(c, &home, now);
         self.drives_tick(live, c, slots, town, now);
         // #5374: at the start's first tick, each assembly's facts where they are absent or not what they are now; E209:
         // again after a creator's edit.

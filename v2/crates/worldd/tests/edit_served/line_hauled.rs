@@ -374,3 +374,183 @@ fn i10182_none_of_them_is_drawn_onto_its_way_over_somebody() {
         );
     }
 }
+
+/// The rails of a ring, m, once round with eight bends, and its two stops: the second is most of a lap behind the first.
+const RING: [[i64; 2]; 10] = [
+    [-10, -80],
+    [40, -80],
+    [60, -100],
+    [60, -200],
+    [40, -220],
+    [-60, -220],
+    [-80, -200],
+    [-80, -100],
+    [-60, -80],
+    [-10, -80],
+];
+const HERE: [i64; 2] = [20_000, -80_000 - BESIDE];
+const THERE: [i64; 2] = [-10_000, -220_000 + BESIDE];
+
+/// Two of them on one ring, one close behind the other: `engine` with its two, and before it, at the stop, `other` with
+/// its own; and something small in the middle that a creator can move.
+fn ring(tag: &str) -> Line {
+    let rails: Vec<String> = RING
+        .iter()
+        .map(|[x, z]| format!("[{x}000,{z}000]"))
+        .collect();
+    let mut things = vec![format!(
+        r#"{{"id":"way","def":"core-railway@1","ref":"core-railway@1","parent":null,"pose":[0,0,0,0],"scale_ppm":1000000,"name":"way","shape":{{"path":[{}],"width":2800}}}}"#,
+        rails.join(",")
+    )];
+    let mut add = |id: &str, kind: &str, [x, z]: [i64; 2], yaw: i64, solid: &str| {
+        things.push(format!(
+            r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[{solid}]}}"#
+        ));
+    };
+    for (engine, cars, mut x) in [
+        ("engine", CARS, -13_000),
+        ("other", ["other_1", "other_2"], 27_000),
+    ] {
+        let first = "[0,0,1120,4025,0,0,3200,0,0]";
+        add(engine, "locomotive", [x, -80_000], 90_000, first);
+        for (id, apart) in cars.iter().zip(APART) {
+            x -= apart;
+            let car = "[0,0,830,2020,0,0,1450,0,0]";
+            add(id, "rail-wagon", [x, -80_000], 90_000, car);
+        }
+    }
+    let shelter = "[880,0,20,1400,0,0,2500,0,0]";
+    add("near", "tram-stop", HERE, 90_000, shelter);
+    add("far", "tram-stop", THERE, 270_000, shelter);
+    let plinth = "[0,0,300,300,0,0,1000,0,0]";
+    add("box", "plinth", [-10_000, -150_000], 0, plinth);
+    let kinds = [
+        ("railway", "path"),
+        ("locomotive", "point"),
+        ("rail-wagon", "point"),
+        ("tram-stop", "point"),
+        ("plinth", "point"),
+    ];
+    let entries = ["locomotive", "rail_wagon", "tram_stop"].map(|k| format!("vehicles/{k}.json"));
+    let entries: Vec<&str> = entries.iter().map(String::as_str).collect();
+    let ids = [
+        "way", "engine", "car_1", "car_2", "other", "other_1", "other_2", "near", "far", "box",
+    ];
+    made(
+        tag,
+        &entries,
+        &kinds,
+        &things,
+        &ids,
+        "engine",
+        ((20, -88), 0),
+    )
+}
+
+/// Two go round one ring, one behind the other. The one before has left the stop with a rider in one of those it hauls;
+/// the other stands at that stop now, where they stood; and a creator moves something far off. Each hauls its own, none
+/// is taken by both, the one that goes goes on as it was, and nothing on the rails jumps. After a restart too.
+#[test]
+fn i10182_two_on_one_ring_never_take_each_others() {
+    let l = ring("line-ring");
+    let (server, _) = l.serve(&[]);
+    let said = |id: Id| {
+        let said = l.field_of(id, F_CALLS).as_ref().and_then(Calls::read);
+        said.unwrap_or_default()
+    };
+    let course = |id: Id| l.field_of(id, F_COURSE).as_ref().and_then(Course::read);
+    let of = |names: [&str; 3]| names.map(|n| l.ids[n]);
+    let (one, other) = (
+        of(["engine", "car_1", "car_2"]),
+        of(["other", "other_1", "other_2"]),
+    );
+    let own = |when: &str| {
+        for all in [one, other] {
+            for id in &all[1..] {
+                assert_eq!(said(*id).behind, Some(all[0]), "{when}: each has its own");
+            }
+        }
+    };
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [HERE[0], HERE[1] - 3_000]);
+    // Until the one before stands at the stop, which it may have left while she came.
+    let waits = |what: &str, so: &dyn Fn() -> bool| {
+        for _ in 0..1_200 {
+            if so() {
+                return;
+            }
+            pass(&l.w, Duration::from_millis(250));
+        }
+        panic!("{what}: {:?} and {:?}", said(one[0]), said(other[0]));
+    };
+    let here = |id: Id| {
+        let c = said(id);
+        c.at.is_some_and(|k| c.calls[k].stop == l.ids["near"])
+    };
+    waits("the one before is at the stop", &|| here(other[0]));
+    own("at first");
+    boards_on(&l, other[1], &mut ada, a);
+    let place = |id: Id| match course(id) {
+        Some(c) => c.load().unwrap().at(l.now()).expect("where it is").0,
+        None => where_is(&l.w, id).2,
+    };
+    // How far the one of them that went farthest between two looks went more than it can, mm.
+    let looks = |ms: u64| {
+        let mut most = i64::MIN;
+        let all: Vec<Id> = one.into_iter().chain(other).collect();
+        let mut was: Vec<Vec3> = all.iter().map(|id| place(*id)).collect();
+        let mut then = l.now();
+        for _ in 0..ms / 250 {
+            pass(&l.w, Duration::from_millis(250));
+            let (is, now) = (
+                all.iter().map(|id| place(*id)).collect::<Vec<Vec3>>(),
+                l.now(),
+            );
+            for (a, b) in was.iter().zip(&is) {
+                let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
+                let can = 6 * (now - then) / 1000;
+                most = most.max((dx * dx + dz * dz).isqrt() - can);
+            }
+            (was, then) = (is, now);
+        }
+        most
+    };
+    let move_box = |seq: u64, x: i64| {
+        let at = Spot {
+            slot: None,
+            position: v3(x * 1_000, 0, -150 * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: l.w.ground,
+                height: 0,
+            },
+        };
+        let node = Ref::Node(l.ids["box"]);
+        l.edit(seq, Op::Move { node, at });
+    };
+    let gone = || said(other[0]).at.is_none();
+    waits("one has left and the other come", &|| gone() && here(one[0]));
+    let was = other.map(course);
+    move_box(1, -14_000);
+    let most = looks(6_000);
+    println!("#10182 the farthest went {most} mm more than it can");
+    assert!(most < 300, "none jumped");
+    assert!(gone(), "all of it while it was under way");
+    assert_eq!(other.map(course), was, "it goes on as it was");
+    own("after the edit");
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    move_box(2, -10_000);
+    assert!(looks(3_000) < 300, "none jumped after the restart");
+    own("after the restart");
+    assert_eq!(l.seat(a).0, other[1], "she sits where she sat");
+    let mut ada = again(&l, &ada);
+    let there = || {
+        let c = said(other[0]);
+        c.at.is_some_and(|k| c.calls[k].stop == l.ids["far"])
+    };
+    waits("it comes to the other stop", &there);
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off there: {rose:?}");
+    assert!(off(&l, a, THERE) < 8_000, "by the stop");
+}
