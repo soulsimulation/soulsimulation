@@ -408,7 +408,11 @@ fn says(w: &mut W, all: &[Id], at: Option<usize>) {
     for (k, id) in all.iter().enumerate() {
         let calls = Calls::read(&runs(w, 1)).expect("a line's calls");
         let behind = (k > 0).then_some(all[0]);
-        let calls = Calls { at, behind, ..calls };
+        let calls = Calls {
+            at,
+            behind,
+            ..calls
+        };
         w.sets(*id, F_CALLS, calls.to_value());
     }
 }

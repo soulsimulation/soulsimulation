@@ -1281,7 +1281,14 @@ impl History {
             ),
         })?;
         let told = b.told.turned(event == EV_REDONE, at, actor);
-        let mut next = self.batch(&before, live, (&part, &again), b.step.clone(), told, b.first);
+        let mut next = self.batch(
+            &before,
+            live,
+            (&part, &again),
+            b.step.clone(),
+            told,
+            b.first,
+        );
         if let (Ok(back), Ok(writes)) = (&mut next.inverse, &b.inverse) {
             left::where_it_was_put(back, writes, &b.left);
         }

@@ -115,7 +115,11 @@ fn i10401_nothing_hidden_is_named() {
     assert!(!not.words.contains(&show(a)), "{}", not.words);
     assert_eq!((not.stays.len(), not.stays[0].other), (1, None));
     let none = changed(&|_, _| true);
-    assert!(none.words.ends_with("stays: 2 that are not for everyone"), "{}", none.words);
+    assert!(
+        none.words.ends_with("stays: 2 that are not for everyone"),
+        "{}",
+        none.words
+    );
     assert_eq!((none.stays.len(), none.left.len()), (0, 1));
 }
 
@@ -153,16 +157,25 @@ fn i10401_what_went_behind_another_is_said_with_what_to_do() {
     let says = |fact| left(&live, &open, vec![stays(a, fact, Why::GoneOn(first))]);
     let [stood, back] = [says(Fact::Place), says(Fact::There)];
     println!("{}\n{}", stood.words, back.words);
-    let begins = format!("nothing is taken back; the place {} stays where it is: the ", show(a));
+    let begins = format!(
+        "nothing is taken back; the place {} stays where it is: the ",
+        show(a)
+    );
     assert!(stood.words.starts_with(&begins), "{}", stood.words);
     let begins = format!("the place {} is back by itself: the ", show(a));
     assert!(back.words.starts_with(&begins), "{}", back.words);
     for (said, fact) in [(stood, "place"), (back, "there")] {
-        let ends = format!("{} it went behind has gone on; next: put it behind the other at a stop", show(first));
+        let ends = format!(
+            "{} it went behind has gone on; next: put it behind the other at a stop",
+            show(first)
+        );
         assert!(said.words.ends_with(&ends), "{}", said.words);
         assert_eq!(said.left, [name(GONE_ON)]);
         let s = &said.stays[0];
-        assert_eq!((s.fact.as_str(), s.why.as_str(), s.other), (fact, "gone-on", Some(first)));
+        assert_eq!(
+            (s.fact.as_str(), s.why.as_str(), s.other),
+            (fact, "gone-on", Some(first))
+        );
     }
 }
 
