@@ -1062,9 +1062,9 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
 #[test]
 fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
     let l = seeded("line-put", &ALL);
-    // Served once: its log has its first part.
+    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
     let (first, _) = l.serve(&[]);
-    pass(&l.w, Duration::from_secs(1));
+    l.until("it is laid", |c| !c.calls.is_empty());
     drop(first);
     let (stop, soul) = (l.ids["stop_3"], l.w.souls[1].to_value());
     plant(&l.w, &[stop], replica::who_may::F_ACCESS, Value::Uint(2));
@@ -1114,6 +1114,7 @@ fn i10182_nothing_is_put_where_it_is_or_is_about_to_go() {
 /// What the walkers' maps at its stops cost in a town of ten thousand things: a measurement.
 #[test]
 #[ignore = "a measurement, by hand and in a release build: cargo test --release … -- --ignored i10182_measures"]
+#[allow(clippy::disallowed_methods)]
 fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
     for small in [0, 10_000] {
         let l = seeded_among(&format!("line-large-{small}"), &ALL, &[], small);
@@ -1126,7 +1127,18 @@ fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
             l.at(name);
         }
         pass(&l.w, Duration::from_secs(2));
-        let health = std::fs::read_to_string(l.w.dir.join("health.json")).unwrap_or_default();
+        // The health file is written by the computer's clock, a lap on the test's clock is over sooner: the first one
+        // written wholly after the last stop.
+        let path = l.w.dir.join("health.json");
+        let written = || std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        for _ in 0..2 {
+            let (was, from) = (written(), std::time::Instant::now());
+            while written() == was {
+                assert!(from.elapsed() < Duration::from_secs(120), "written again");
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        let health = std::fs::read_to_string(&path).unwrap_or_default();
         let maps = health.split_once("\"owed_maps\":").map_or("", |(_, o)| o);
         println!(
             "#10182 among {small} small things: {:?}",
