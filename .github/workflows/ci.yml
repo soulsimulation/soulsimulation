@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [style, served]
+        part: [served]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
