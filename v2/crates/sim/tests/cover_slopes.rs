@@ -235,7 +235,16 @@ fn stand_on_covers_resume() {
             .map(|w| w.parse().expect("a number"))
             .collect();
         let (k, at) = (v[0] as usize, Vec3::new(v[1], v[2], v[3]));
-        let r = slots.resume(&t, floor, id(1), frame, at, Quat::IDENTITY, Build::STANDARD);
+        let r = slots.resume(
+            &t,
+            floor,
+            id(1),
+            frame,
+            at,
+            Quat::IDENTITY,
+            Build::STANDARD,
+            &|_| false,
+        );
         *how.entry(r.name()).or_default() += 1;
         if r.name() != "resume-lifted" {
             continue;

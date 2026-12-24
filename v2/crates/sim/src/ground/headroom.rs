@@ -321,6 +321,41 @@ impl Headroom {
         }
     }
 
+    /// The grown outlines (µm) that meet `bb` (µm) of what a body up to `height` (µm) has no room under, though the
+    /// ground is not cut for it: each once, by its coordinates, the same however the squares were cut (#8145).
+    pub(crate) fn low(&self, t: Option<&Terrain>, height: i64, bb: [i64; 4]) -> Vec<Vec<Xz>> {
+        let mut out = Vec::new();
+        if height <= BAND {
+            return out;
+        }
+        let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
+        for (&sq, limits) in self.0.range((x, z)..=(u, v)) {
+            let Some(here) = overlap(bb, window(sq)) else {
+                continue;
+            };
+            for (limit, _) in limits.iter().filter(|(_, whole)| !whole) {
+                let Some(over) = overlap(here, limit.bounds.map(|x| i64::from(x) * 1000)) else {
+                    continue;
+                };
+                let low = match t.filter(|_| limit.terrain) {
+                    Some(t) => {
+                        let mut low = false;
+                        t.above(over, limit.gap.saturating_sub(height), |_| low = true);
+                        low
+                    }
+                    None => (BAND..height).contains(&limit.gap),
+                };
+                if low {
+                    let um = |p: &P| [i64::from(p.x) * 1000, i64::from(p.y) * 1000];
+                    out.push(limit.ring.iter().map(um).collect());
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     pub(crate) fn permits(
         &self,
         t: Option<&Terrain>,

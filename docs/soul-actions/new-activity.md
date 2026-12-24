@@ -185,6 +185,9 @@ Four files and one generated table. No page code, no engine code beyond one list
 
 ## 3. Expand and prove
 
+The second command needs this checkout's packages (`pnpm install --frozen-lockfile`, step 0); without them it says so and
+stops.
+
 ```sh
 node tools/entry/activity.mjs content/activities/<name>.json --out content/kinds/<family>
 node tools/entry/prove.mjs <family>

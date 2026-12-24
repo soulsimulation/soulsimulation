@@ -46,6 +46,7 @@ pub mod json;
 mod select;
 
 use json::Value;
+pub use select::stated_value;
 
 /// The closed list of needs.
 pub const NEEDS: [&str; 14] = [
@@ -1076,6 +1077,12 @@ fn place_of(nodes: Option<&Value>, id: &str) -> Option<String> {
     None
 }
 
+/// Whether an act must give an argument its form `takes`: nothing chooses it (`select`) and it states no value of its
+/// own ([`stated_value`]).
+pub fn must_be_given(take: Option<&Value>) -> bool {
+    has(take, "select").is_none() && take.and_then(stated_value).is_none()
+}
+
 /// Decides `input` (`{kinds, act, state, asker}`, the case shape with the kinds by name). Never panics.
 pub fn decide(input: &Value) -> Value {
     let part = |k| input.get(k);
@@ -1980,7 +1987,7 @@ impl<'a> Rules<'a> {
             let takes = g.and_then(|g| g.get("takes")).filter(|t| t.obj().is_some());
             let needed: Vec<Value> = sorted(takes)
                 .into_iter()
-                .filter(|k| has(has(takes, k), "select").is_none())
+                .filter(|k| must_be_given(has(takes, k)))
                 .map(Value::s)
                 .collect();
             let clean = stands == Standing::Clean;
@@ -2844,7 +2851,7 @@ impl<'a> Rules<'a> {
                 let takes = f.get("takes").filter(|t| t.obj().is_some());
                 let needed: Vec<Value> = sorted(takes)
                     .into_iter()
-                    .filter(|k| has(has(takes, k), "select").is_none())
+                    .filter(|k| must_be_given(has(takes, k)))
                     .map(Value::s)
                     .collect();
                 if needed.is_empty() {

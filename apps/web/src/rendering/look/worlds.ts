@@ -18,6 +18,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       // lamps
       lamps: ['entity garden-bubble-*'],
 
+      // bodies that throw a sun shadow, #10211
+      bodies: tiered(['body:*'], []),
+
       // box
       box: [-108, -3, -76, 108, 58, 76],
 
@@ -33,7 +36,9 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
 
     // panes, #9594
-    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
+    glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
+      // thick coloured panes, #9597
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, outside: 2, insideSoft: 1.6, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 0.33, lowSunMiddle: 2.2, sunRimWidth: 1.2, sunBright: 1.05, lowSunBright: 1.1, sunHue: 1, sunPale: 0.8, lowSunPale: 1, sunOnThings: 0.7 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
@@ -42,10 +47,10 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     reflections: { orbs: tiered(true, false), strength: 2.5, floor: -2.2 },
 
     // glow after dusk, #9598
-    night: { glow: 0.3, middle: 1, tight: 9 },
+    night: { glow: 0.3, middle: 1, tight: 9, core: 1 },
 
     // light volume, #9599 and #9600
-    volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
+    volume: { strength: 10, color: '#ffd4a6', shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
     glints: { lamps: 6 },
@@ -56,7 +61,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // ceramic, #9607
     ceramic: {
       of: ['eden-ceramic'],
-      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#8d9290', rough: 0.45, metal: 0.9 }],
+      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
     },
 
     // plants, #9941
@@ -70,6 +75,13 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     ], []) },
 
     // ground, #9942
+    ground: {
+      of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
+      rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
+      ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0.7, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
+      dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
+      border: 1, dust: 0.9, drift: 0.42, skyline: 1, wind: 25,
+    },
 
     // bloom, #9616
     bloom: { strength: 0.06 },
@@ -78,11 +90,15 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     occlusion: { strength: 3, wideReach: 10, wide: 1.2, thickness: 2 },
 
     // air, #9944
-    air: { tint: '#ffe2c4', beams: 4, open: 0.03, glow: 0.015, specks: 800, haze: 5000 },
+    air: { tint: '#ffe2c4', beams: 4, open: 0.03, sky: 0.12, glow: 0.015, specks: 800, haze: 5000 },
 
-    // bounce, #9945
+    // light from the ground, #9945
+    bounce: { strength: 1, lamps: 0.5, across: 256 },
 
     // motion, #9946
+
+    // sky, #9997: Mars, with less brown in it than there
+    sky: { kind: 'mars-held' },
 
     // levels of detail, #9606
     detail: {},

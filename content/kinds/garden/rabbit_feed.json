@@ -31,6 +31,20 @@
       "effects": [
         { "change": "transfer", "field": "feed", "from": "this", "into": { "arg": "rabbit" }, "amount": 1, "event": "rabbit_fed" }
       ]
+    },
+    "fill_feed": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "feed", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "move", "move": "press", "at": "scoop" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "feed", "to": 3, "event": "feed_filled" }]
     }
   },
   "motion": { "how": "two_hands" },
@@ -47,7 +61,8 @@
     "garden": "garden",
     "feed": "feed",
     "animal": "animal",
-    "howto_feed": "With a hand free, offer a portion to the nearest garden rabbit; a rabbit that has eaten refuses another."
+    "howto_feed": "With a hand free, offer a portion to the nearest garden rabbit; a rabbit that has eaten refuses another.",
+    "still_enough": "There is feed left: give it first."
   },
   "card": { "text": "card", "category": "garden", "synonyms": ["feed", "animal"] },
   "howtos": {

@@ -287,7 +287,9 @@ pub fn history_at(
 
 /// One validated public bundle's exact native-time node timeline. CBOR: {1: from µs, 2: initial nodes,
 /// 3: [{1: at µs, 2: replacement nodes, 3: removed ids}], 4: bundle start, 5: length, 6: to µs,
-/// 7: [records replayed, candidate node inspections, output node rows]}. Nodes have historyAt's shape.
+/// 7: [records replayed, candidate node inspections, output node rows], 8: [how many records were older than the one
+/// before them, or than the bundle's start, and are played at that one's time, the sequence of the first], when any was
+/// (#10251)}. Nodes have historyAt's shape.
 /// Memory is replay state plus input and requested changes. This is not mobile cost qualification.
 #[wasm_bindgen(js_name = historyTimeline)]
 pub fn history_timeline(
@@ -303,4 +305,78 @@ pub fn history_timeline(
     let timeline =
         crate::history::timeline::Timeline::read(header, bundle, &hash, from, to).map_err(js)?;
     crate::encode::encode(&timeline.to_value()).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// A large ground's sheet read from its file ([`super::far::Sheet`], #10197): each grid a typed array, row by row to
+/// +z, x first, 65 points or 64 cells a side.
+#[wasm_bindgen(js_name = GroundSheet)]
+pub struct WasmSheet(super::far::Sheet);
+
+#[wasm_bindgen(js_class = GroundSheet)]
+impl WasmSheet {
+    /// At each point the ground's own height in mm; -2147483648 where there is none.
+    pub fn heights(&self) -> Vec<i32> {
+        self.0.heights.clone()
+    }
+    /// At each point the mean slope within 16 m to +x, 1024 a slope of 1.
+    #[wasm_bindgen(js_name = slopeX)]
+    pub fn slope_x(&self) -> Vec<i16> {
+        self.0.slope_x.clone()
+    }
+    #[wasm_bindgen(js_name = slopeZ)]
+    pub fn slope_z(&self) -> Vec<i16> {
+        self.0.slope_z.clone()
+    }
+    /// At each point the steepest slope in the cells that touch it, 255 a slope of 1 or more.
+    pub fn steepest(&self) -> Vec<u8> {
+        self.0.steepest.clone()
+    }
+    /// In each cell its lowest and its highest height in mm; -2147483648 where there is no ground.
+    pub fn lowest(&self) -> Vec<i32> {
+        self.0.lowest.clone()
+    }
+    pub fn highest(&self) -> Vec<i32> {
+        self.0.highest.clone()
+    }
+    /// What most of each cell is: 0 to walk, 1 to wade, 2 to swim, 3 too steep, 4 outside.
+    pub fn classes(&self) -> Vec<u8> {
+        self.0.classes.clone()
+    }
+    /// Its squares, as JSON: `[[x, z, "hash", bytes, miss], ...]`, `miss` in mm.
+    pub fn squares(&self) -> String {
+        let one = |q: &super::far::Square| {
+            let hash = crate::encode::to_hex(&q.hash.to_bytes());
+            let ((x, z), bytes, miss) = (q.at, q.bytes, q.miss);
+            format!(r#"[{x},{z},"{hash}",{bytes},{miss}]"#)
+        };
+        let squares: Vec<String> = self.0.squares.iter().map(one).collect();
+        format!("[{}]", squares.join(","))
+    }
+}
+
+/// The sheet at (`x`, `z`) from its file's bytes, asked for by the `hash` its stream's state names it by; throws
+/// (`ground-file`) when the bytes are not that.
+#[wasm_bindgen(js_name = groundSheet)]
+pub fn ground_sheet(x: i32, z: i32, hash: &[u8], file: &[u8]) -> Result<WasmSheet, JsError> {
+    super::far::Sheet::read((x.into(), z.into()), hash, file)
+        .map(WasmSheet)
+        .map_err(js)
+}
+
+/// The tiles of the square at (`x`, `z`) of the ground `id` (the canonical bytes of the node's id) from its file's
+/// bytes, asked for by the `hash` its sheet names it by: the canonical bytes of `[[tx, tz, heights, classes], ...]`, as
+/// field 25 holds them in a smaller world. Throws (`ground-file`) when the bytes are not that.
+#[wasm_bindgen(js_name = groundSquare)]
+pub fn ground_square(
+    id: &[u8],
+    x: i32,
+    z: i32,
+    hash: &[u8],
+    file: &[u8],
+) -> Result<Vec<u8>, JsError> {
+    use crate::encode::{Value, decode, encode};
+    let id = decode(id).map_err(|e| JsError::new(&e.to_string()))?.value;
+    let id = crate::effects::read_id(&id).map_err(js)?;
+    let rows = super::far::read_square(id, (x.into(), z.into()), hash, file).map_err(js)?;
+    encode(&Value::Array(rows)).map_err(|e| JsError::new(&e.to_string()))
 }

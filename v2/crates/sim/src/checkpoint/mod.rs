@@ -62,7 +62,10 @@ type R<T> = Result<T, Refusal>;
 /// A checkpoint's format: its root's keys and its tree's records' (`replica::tree`), as `worldd schemas` names it to
 /// a rollback's check (#9726). Raised with any key or shape a build before it would refuse: that build finds both
 /// checkpoints unread and does not start the world. The seed has its keeper's own.
-pub const FORMAT: u64 = 1;
+/// 2: a field of tiles is records of blocks under an index (`replica::tree`), not one record. A checkpoint in format 1
+/// is read, and its world stays in that form: its header says which one it was made in
+/// ([`Header::tiles_in_blocks`](replica::effects::Header::tiles_in_blocks)).
+pub const FORMAT: u64 = 2;
 
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {

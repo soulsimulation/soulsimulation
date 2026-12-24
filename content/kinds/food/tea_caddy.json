@@ -293,6 +293,26 @@
           "event": "mint_restored"
         }
       ]
+    },
+    "fill_caddy": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "sum", "fields": ["green", "mint"], "at_most": 8, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [
+        { "change": "set", "field": "green", "to": 8, "event": "green_filled" },
+        { "change": "set", "field": "mint", "to": 8, "event": "mint_filled" },
+        { "change": "set", "field": "well_green", "to": 0, "event": "well_emptied" },
+        { "change": "set", "field": "well_mint", "to": 0, "event": "well_emptied" },
+        { "change": "set", "field": "reserve_green", "to": 0, "event": "reserve_emptied" },
+        { "change": "set", "field": "reserve_mint", "to": 0, "event": "reserve_emptied" }
+      ]
     }
   },
   "motion": { "how": "one_hand" },
@@ -311,7 +331,8 @@
     "well_full": "The mixing well holds four portions; recover its current mixture or choose fewer additions.",
     "recover_needs": "Recovery needs a nonempty well and enough room in the eight-portion mixed reserve.",
     "restore_needs": "Restore needs an actual mixed reserve that fits in the four-portion well.",
-    "howto_blend": "Choose whole portions of green tea and mint to add to the four-portion well; recover the mix to the reserve, restore it to blend again."
+    "howto_blend": "Choose whole portions of green tea and mint to add to the four-portion well; recover the mix to the reserve, restore it to blend again. With the leaves used up, fill_caddy puts out new ones and throws the old mix away.",
+    "still_enough": "There are enough leaves of both: blend them first. Filled anew, the caddy loses its old mix."
   },
   "card": {
     "text": "card",

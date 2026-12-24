@@ -1,0 +1,221 @@
+// #9942: the ground's shader text. Everything is worked out from the place in the world, so two meshes of ground that lie
+// on one another (a floor over a plain) draw the same sand, and their border is where the colours mix, not where a mesh ends.
+import * as THREE from 'three';
+import { LAYER, SLOPE, TILE } from './detail.ts';
+
+export const groundUniforms = {
+  uGroundDetail: { value: null as THREE.Texture | null },
+  uGroundColour: { value: null as THREE.Texture | null },
+  uGroundField: { value: null as THREE.Texture | null },
+  /** Middle x, z, one over the side, 1 when there is a map. */
+  uGroundRegion: { value: new THREE.Vector4(0, 0, 1, 0) },
+  /** Ripples, crust and clods, lumps, grains. */
+  uGroundRelief: { value: new THREE.Vector4() },
+  /** Mixed border in metres, dust gathered at things, free, share of dark sand. */
+  uGroundMix: { value: new THREE.Vector4() },
+  /** Sparkle, the wind's direction, bedrock. */
+  uGroundMore: { value: new THREE.Vector4() },
+  /** The land's slow parts, seen from above: loose sand, bedrock, dark sand, rubble. */
+  uGroundLand: { value: null as THREE.Texture | null },
+  /** The same for the wide land around, coarse. */
+  uGroundFar: { value: null as THREE.Texture | null },
+  /** Its middle. */
+  uGroundFarAt: { value: new THREE.Vector2() },
+  /** How ripples bend, and the slope of low humps. */
+  uGroundBend: { value: null as THREE.Texture | null },
+  /** 1; larger: every layer goes at a shorter distance, as if pixels were that much larger. */
+  uGroundCoarse: { value: 1 },
+  uGroundSun: { value: new THREE.Vector3(0, 1, 0) },
+  /** Fine bright dust, dark sand, bedrock: what the ground is made of. */
+  uGroundDust: { value: new THREE.Color(1, 1, 1) },
+  uGroundSand: { value: new THREE.Color(1, 1, 1) },
+  uGroundRock: { value: new THREE.Color(1, 1, 1) },
+  /** How much the mesh's own colour still tints them: open land, tended ground; and how far it takes over again far away;
+   *  and how light tended ground is beside open land. */
+  uGroundOwn: { value: new THREE.Vector4(1, 1, 1, 1) },
+};
+/** Metres: side of the wide land that is laid out coarsely. */
+export const FAR = 4096;
+const f = (n: number) => n.toFixed(4), per = (tile: number) => f(1 / tile);
+/** Reading the stored detail. */
+export const GROUND_READ = /* glsl */`
+precision highp sampler2DArray;
+uniform sampler2DArray uGroundDetail;
+vec2 groundDx, groundDy;
+/** One layer at a scale (tiles a metre), turned: xy its slope in the turned frame's own directions, turned back; zw as stored. */
+vec4 groundAt( vec2 p, float scale, float layer, vec2 turn, vec2 off ) {
+  mat2 m = mat2( turn.x, - turn.y, turn.y, turn.x );
+  vec4 t = textureGrad( uGroundDetail, vec3( m * p * scale + off, layer ), m * groundDx * scale, m * groundDy * scale );
+  t.xy = ( ( t.xy - 0.50196 ) * ${f(2 * SLOPE)} ) * m; return t;
+}
+/** The four stored slow changes. */
+vec4 groundRaw( vec2 p, float scale, vec2 turn ) { mat2 m = mat2( turn.x, - turn.y, turn.y, turn.x ); return textureGrad( uGroundDetail, vec3( m * p * scale, ${f(LAYER.soft)} ), m * groundDx * scale, m * groundDy * scale ); }
+`;
+/** How the land is laid out, for drawing it from above (map.ts): all that is slow is worked out there, once. */
+export const GROUND_LAYOUT = GROUND_READ + /* glsl */`
+float groundHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
+float groundNoise( vec2 p ) { vec2 i = floor( p ), t = p - i, u = t * t * t * ( t * ( t * 6.0 - 15.0 ) + 10.0 ); return mix( mix( groundHash( i ), groundHash( i + vec2( 1.0, 0.0 ) ), u.x ), mix( groundHash( i + vec2( 0.0, 1.0 ) ), groundHash( i + vec2( 1.0 ) ), u.x ), u.y ); }
+/** Smooth noise and how it rises: value, d/dx, d/dy. */
+vec3 groundRise( vec2 p ) {
+  vec2 i = floor( p ), t = p - i, u = t * t * t * ( t * ( t * 6.0 - 15.0 ) + 10.0 ), v = 30.0 * t * t * ( t * ( t - 2.0 ) + 1.0 );
+  float a = groundHash( i ), b = groundHash( i + vec2( 1.0, 0.0 ) ), c = groundHash( i + vec2( 0.0, 1.0 ) ), d = groundHash( i + vec2( 1.0 ) ), k = a - b - c + d;
+  return vec3( a + ( b - a ) * u.x + ( c - a ) * u.y + k * u.x * u.y, v * ( vec2( b - a, c - a ) + k * u.yx ) );
+}
+/** A slow change over the land, 0 to 1; worked out, not stored: a stored one has too few steps to bend ripples by. */
+float groundSoft( vec2 p, float metres, vec2 off ) { p = p / metres * 2.6 + off * 17.0 + 400.0; return 0.68 * groundNoise( p ) + 0.32 * groundNoise( p.yx * 2.17 + 31.0 ); }
+/** How the land is laid out: loose sand, bedrock, dark sand (all before their edges are drawn), rubble. lee: where the wind
+ *  drops sand (map.ts). */
+vec4 groundLand( vec2 gp, vec2 wind, vec2 lee ) {
+  mat2 toWind = mat2( wind.x, - wind.y, wind.y, wind.x ); vec2 inWind = toWind * gp, ox = groundDx, oy = groundDy;
+  vec4 softer = groundRaw( gp, 1.0 / 430.0, vec2( 0.6157, -0.7880 ) ), soft = groundRaw( gp, 1.0 / 81.0, vec2( 0.8829, 0.4695 ) );
+  float hollow = 1.0 - groundRise( gp / 9.0 + 71.0 ).x;
+  float dune = softer.x * 0.62 + soft.z * 0.32 + ( lee.g - 0.5 ) * 0.5 + ( hollow - 0.5 ) * 0.12 + 0.24 * lee.r, bare = softer.y * 0.55 + soft.y * 0.45 - ( hollow - 0.5 ) * 0.12;
+  // dark sand in long tails, no two of a length: a slow change drawn out along the wind, at two sizes
+  vec2 bent = vec2( inWind.x + ( soft.x - 0.5 ) * 9.0, inWind.y + ( softer.w - 0.5 ) * 26.0 + ( soft.w - 0.5 ) * 3.0 ); vec2 dx = toWind * ox, dy = toWind * oy;
+  groundDx = dx * vec2( 0.11, 1.0 ); groundDy = dy * vec2( 0.11, 1.0 ); float broad = groundRaw( bent * vec2( 0.11, 1.0 ), 1.0 / 190.0, vec2( 1.0, 0.0 ) ).y;
+  groundDx = dx * vec2( 0.17, 1.0 ); groundDy = dy * vec2( 0.17, 1.0 ); float narrow = groundRaw( bent * vec2( 0.17, 1.0 ), 1.0 / 47.0, vec2( 1.0, 0.0 ) ).x;
+  groundDx = ox; groundDy = oy;
+  float tail = max( smoothstep( 0.50, 0.86, broad + ( softer.z - 0.5 ) * 0.6 + ( soft.y - 0.5 ) * 0.22 ), 0.8 * smoothstep( 0.54, 0.88, narrow + ( softer.z - 0.5 ) * 0.5 + ( soft.w - 0.5 ) * 0.3 ) );
+  return vec4( dune, bare, tail, soft.z * 0.55 + softer.z * 0.45 );
+}
+/** How ripples bend here (metres along and across the wind), and how the humps of some nine metres slope. */
+vec4 groundBend( vec2 gp ) { return vec4( ( groundSoft( gp, 19.0, vec2( 0.37, 0.61 ) ) - 0.5 ) * 2.8, ( groundSoft( gp, 61.0, vec2( 0.0 ) ) - 0.5 ) * 9.0, groundRise( gp / 9.0 + 71.0 ).yz * 0.05 ); }
+`;
+export const GROUND_PARS = GROUND_READ + /* glsl */`
+uniform sampler2D uGroundColour, uGroundField, uGroundLand, uGroundFar, uGroundBend;
+uniform vec4 uGroundRegion, uGroundRelief, uGroundMix, uGroundMore; uniform vec3 uGroundSun, uGroundDust, uGroundSand, uGroundRock; uniform vec4 uGroundOwn; uniform vec2 uGroundFarAt; uniform float uGroundCoarse;
+/** A material tinted by the ground's own colour, as bright as it was. */
+vec3 groundTint( vec3 what, vec3 own, float share ) { const vec3 k = vec3( 0.2126, 0.7152, 0.0722 ); return mix( what, own * dot( what, k ) / max( dot( own, k ), 0.02 ), share ); }
+`;
+/** The mesh's own colour, before the page's surface detail speckles it. */
+export const GROUND_OWN = 'vec3 groundOwn = diffuseColor.rgb;';
+/** After the page's own surface detail, which it replaces: colour, normal and roughness of ground. What is smaller than a
+ *  pixel is neither read nor drawn: every layer fades by its size on the screen, so far land costs little and is still. */
+export const GROUND_MAIN = /* glsl */`
+float groundSparkle = 0.0, groundTouch = 0.0;
+{
+  vec3 gP = vEdenNightWorld; vec2 gp = gP.xz; float gFar = length( vViewPosition );
+  groundDx = dFdx( gp ); groundDy = dFdy( gp );
+  float gPixel = max( length( groundDx ), length( groundDy ) ) * uGroundCoarse;
+  #define SEEN( size ) smoothstep( size, 0.45 * size, gPixel )
+  vec3 gN = inverseTransformDirection( nonPerturbedNormal, viewMatrix ); if ( gN.y < 0.0 ) gN = - gN;
+  vec2 wind = uGroundMore.yz; mat2 toWind = mat2( wind.x, - wind.y, wind.y, wind.x ); vec2 inWind = toWind * gp;
+  // slow changes over the land, stored: a cell of them is 4 metres and less than one
+  vec4 soft = groundRaw( gp, 1.0 / 81.0, vec2( 0.8829, 0.4695 ) ), fine = vec4( 0.5 );
+  float nearF = SEEN( 0.40 ); if ( nearF > 0.0 ) fine = mix( fine, groundRaw( gp, 1.0 / 17.7, vec2( 0.9272, -0.3746 ) ), nearF );
+
+  vec4 lumps = vec4( 0.0, 0.0, 0.45, 0.25 ), lumps2 = lumps, grains = vec4( 0.0, 0.0, 0.40, 0.25 );
+  float seen = SEEN( 0.12 ); if ( seen > 0.0 ) lumps = mix( lumps, groundAt( gp, ${per(TILE.lumps)}, ${f(LAYER.lumps)}, vec2( 0.8910, 0.4540 ), vec2( 0.0 ) ), seen );
+  seen = SEEN( 0.45 ); if ( seen > 0.0 ) lumps2 = mix( lumps2, groundAt( gp, ${per(TILE.lumps * 2.63)}, ${f(LAYER.lumps)}, vec2( 0.2079, -0.9781 ), vec2( 0.31, 0.77 ) ), seen );
+  seen = SEEN( 0.02 ); if ( seen > 0.0 ) grains = mix( grains, groundAt( gp, ${per(TILE.grains)}, ${f(LAYER.grains)}, vec2( 0.9613, -0.2756 ), vec2( 0.0 ) ), seen );
+
+  // what stands here, and which ground this is; the border is carried off by the wind, in tongues and then grain by grain
+  vec2 gUv = ( gp - uGroundRegion.xy ) * uGroundRegion.z + 0.5, gIn = smoothstep( 0.5, 0.46, abs( gUv - 0.5 ) ); float gMap = uGroundRegion.w * gIn.x * gIn.y;
+  vec4 field = vec4( 0.0 ), land = vec4( 0.0 ), bend = vec4( 0.0 ); vec3 gBase = groundOwn; float tended = 0.0;
+  if ( gMap > 0.0 ) {
+    field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
+    vec2 loose = vec2( soft.x - 0.5, soft.w - 0.5 ) * 3.2 + ( vec2( lumps2.z, lumps.z ) - 0.5 ) * 0.9 + ( vec2( grains.w, lumps.w ) - 0.5 ) * 0.22, there = gUv + loose * uGroundMix.x * uGroundRegion.z;
+    vec4 other = texture2D( uGroundColour, there ); tended = texture2D( uGroundField, there ).a * gMap;
+    gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
+    // right behind a thing its shadow begins a little late, and a bright line would run along its foot
+    if ( field.r > 0.3 && uGroundSun.y > 0.0 ) groundTouch = smoothstep( 0.54, 0.70, texture2D( uGroundField, gUv + normalize( uGroundSun.xz + 1e-4 ) * 0.22 * uGroundRegion.z ).r ) * step( 0.02, length( uGroundSun.xz ) );
+  }
+  if ( gMap < 1.0 ) { // laid out from above too, coarsely; and out to the horizon by what is stored, drawn out over kilometres
+    vec4 wide = uGroundRegion.w * texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); vec2 out_ = abs( gp - uGroundFarAt ); float beyond = smoothstep( ${f(FAR * 0.33)}, ${f(FAR * 0.47)}, max( out_.x, out_.y ) );
+    if ( beyond > 0.0 ) {
+      vec4 a = groundRaw( gp, 1.0 / 15000.0, vec2( 0.8829, 0.4695 ) ), b = groundRaw( gp, 1.0 / 47000.0, vec2( 0.6157, -0.7880 ) );
+      wide = mix( wide, vec4( 0.5 * a.x + 0.5 * b.x + 0.03, 0.4, smoothstep( 0.42, 0.74, 0.45 * a.y + 0.55 * b.y + 0.3 * ( a.w - 0.5 ) ), 0.5 ), beyond );
+    }
+    land += ( 1.0 - gMap ) * wide;
+  }
+  float gather = smoothstep( 0.10, 0.70, field.g ), wild = 1.0 - tended, open = wild * ( 1.0 - gather );
+  float steep = smoothstep( 0.96, 0.86, gN.y );
+
+  // low humps and hollows of some nine metres that a low sun draws out
+  vec2 gS = bend.zw * uGroundRelief.z * mix( 0.35, 1.0, wild );
+
+  // one part of the land is loose sand, and lies where the wind drops it: behind large things, in hollows, in a few fields.
+  // Another is flat bedrock in broken plates under dust. The rest is packed soil: rubble, crust, stones
+  float dune = open * ( 1.0 - steep ) * smoothstep( 0.60, 0.70, land.x + ( fine.w - 0.5 ) * 0.07 );
+  float bare = uGroundMore.w * open * ( 1.0 - dune ) * smoothstep( 0.49, 0.64, land.y ) * smoothstep( 900.0, 300.0, gFar ), rocky = 0.0; vec4 rock = vec4( 0.0 );
+  if ( bare > 0.0 ) { rock = groundAt( gp, ${per(TILE.bedrock)}, ${f(LAYER.bedrock)}, vec2( 0.8480, 0.5299 ), vec2( 0.0 ) ); rocky = smoothstep( 0.0, 0.10, rock.z - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
+  float packed_ = ( 1.0 - dune ) * open * ( 1.0 - rocky );
+
+  // ripples: two sizes, only on loose sand, bent round slopes and things, their fields with ragged ends
+  vec4 ripple = vec4( 0.0, 0.0, 0.45, 0.5 ), large = ripple; float rippled = 0.0, swell = 0.0;
+  if ( dune > 0.01 && gPixel < 0.60 ) {
+    vec2 q = inWind; q.x += bend.x + ( soft.x - 0.5 ) * 0.36 + ( fine.x - 0.5 ) * 0.07 + gP.y * 0.9 + field.g * 0.8; q.y += bend.y;
+    groundDx = toWind * groundDx; groundDy = toWind * groundDy;
+    float s1 = SEEN( 0.09 ), s2 = SEEN( 0.60 );
+    if ( s1 > 0.0 ) ripple = mix( ripple, mix( groundAt( q, ${per(TILE.ripples)}, ${f(LAYER.ripples)}, vec2( 1.0, 0.0 ), vec2( 0.0 ) ), groundAt( q, ${per(TILE.ripples * 1.71)}, ${f(LAYER.ripples)}, vec2( 0.9781, 0.2079 ), vec2( 0.4, 0.2 ) ), smoothstep( 0.44, 0.56, soft.x ) ), s1 );
+    large = mix( large, groundAt( q, ${per(TILE.ripples * 14)}, ${f(LAYER.ripples)}, vec2( 0.9903, -0.1392 ), vec2( 0.15, 0.55 ) ), s2 );
+    groundDx = groundDx * toWind; groundDy = groundDy * toWind;
+    swell = uGroundRelief.x * dune * smoothstep( 0.45, 0.62, soft.z * 0.4 + ( bend.y / 9.0 + 0.5 ) * 0.6 );
+    rippled = uGroundRelief.x * dune * smoothstep( 0.34, 0.60, soft.w * 0.45 + fine.z * 0.40 + ripple.w * 0.15 ) * mix( 1.0, 0.35 + 0.65 * smoothstep( 0.75, 0.35, large.z ), swell );
+    gS += ( ripple.xy * rippled * 0.78 + large.xy * swell * 0.48 ) * toWind;
+  }
+
+  // thin crust, broken into flakes and clods
+  float crusted = uGroundRelief.y * packed_ * ( 1.0 - steep ) * smoothstep( 0.46, 0.62, soft.x * 0.40 + fine.x * 0.40 + lumps2.z * 0.22 ) * SEEN( 0.10 ); vec4 crust = vec4( 0.0 );
+  if ( crusted > 0.01 ) { crust = groundAt( gp, ${per(TILE.crust)}, ${f(LAYER.crust)}, vec2( 0.7431, 0.6691 ), vec2( 0.0 ) ); gS += crust.xy * crusted * 0.85; }
+  float settled = uGroundRelief.z * ( 1.0 - 0.55 * gather ) * ( 1.0 - 0.45 * dune ) * ( 1.0 - 0.75 * rocky );
+  gS += lumps.xy * 0.58 * settled + lumps2.xy * 0.62 * settled + grains.xy * 0.55 * uGroundRelief.w * ( 1.0 - 0.7 * rocky );
+
+  // rubble: stones of a hand to a forearm, as a pattern where real ones (stones.ts) are no longer drawn; in loose fields
+  float strewn = 0.0, far_ = smoothstep( 0.015, 0.05, gPixel ) * SEEN( 0.55 ) * packed_ * smoothstep( 0.36, 0.58, land.w );
+  if ( far_ > 0.0 ) { vec4 r = groundAt( gp, 1.0 / 29.0, ${f(LAYER.lumps)}, vec2( 0.5592, 0.8290 ), vec2( 0.13, 0.41 ) ); strewn = far_ * smoothstep( 0.32, 0.52, r.w ); gS += r.xy * 0.75 * far_; }
+  gS = mix( gS, rock.xy * 0.95 * SEEN( 0.14 ) + gS * 0.35, rocky );
+  vec3 gBent = normalize( gN - ( vec3( gS.x, 0.0, gS.y ) - gN * dot( vec3( gS.x, 0.0, gS.y ), gN ) ) );
+  normal = normalize( ( viewMatrix * vec4( gBent, 0.0 ) ).xyz );
+
+  // two materials lie over each other. Fine bright dust covers the land; the wind sorts dark coarse sand out of it into long
+  // tails, no two of a length, onto crests and the sides that face it, down to the single grain
+  vec3 gOwn = gBase; float ownShare = mix( uGroundOwn.x, uGroundOwn.y, tended );
+  vec3 dust = groundTint( uGroundDust, gOwn, ownShare ), dark = groundTint( uGroundSand, gOwn, ownShare * 0.6 );
+  float wisp = 0.5;
+  if ( wild > 0.0 && nearF > 0.0 ) {
+    groundDx = toWind * groundDx * vec2( 0.17, 1.0 ); groundDy = toWind * groundDy * vec2( 0.17, 1.0 );
+    wisp = mix( wisp, groundRaw( vec2( inWind.x * 0.17, inWind.y + ( soft.x - 0.5 ) * 1.4 ), 1.0 / 14.6, vec2( 1.0, 0.0 ) ).z, nearF );
+  }
+  float facing = clamp( - dot( gS, wind ) * 1.6, -1.0, 1.0 ); // a slope that rises with the wind faces it
+  float share = 0.20 + 0.50 * wild * smoothstep( 0.05, 0.95, land.z + ( wisp - 0.5 ) * 0.7 + ( fine.x - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.25 ) + 0.26 * dune + ( wisp - 0.5 ) * 0.40 - facing * 0.10
+    + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
+  share = mix( share, 0.44 + ( soft.x - 0.5 ) * 0.55 + ( fine.x - 0.5 ) * 0.35 + ( lumps.z - 0.5 ) * 0.35, tended );
+  share -= 0.60 * gather * uGroundMix.y + 0.10 * crusted * crust.w;
+  #ifdef GROUND_TAIL
+  share -= 0.30;
+  #endif
+  float gGrain = grains.w > 0.5 ? grains.w * 2.0 - 1.0 : 0.5, gSee = smoothstep( 0.010, 0.0025, gPixel ); // single grains, while they can be seen
+  float gDark = clamp( uGroundMix.w * smoothstep( 0.10, 0.92, share + ( grains.w - 0.5 ) * 0.55 * gSee + ( lumps.z - 0.5 ) * 0.16 ), 0.0, 0.92 );
+  gBase = mix( dust, dark, gDark );
+  // dust is not one colour either: redder and paler places, metres wide
+  gBase *= mix( vec3( 0.95, 0.99, 1.06 ), vec3( 1.07, 1.0, 0.91 ), smoothstep( 0.30, 0.70, land.w * 0.4 + soft.x * 0.3 + fine.x * 0.3 ) );
+
+  float gLight = 1.0 + 0.14 * ( ripple.z - 0.42 ) * rippled;
+  gLight *= ( 1.0 + 0.30 * ( lumps.z - 0.45 ) * settled ) * ( 1.0 + 0.34 * ( lumps2.z - 0.45 ) * settled );
+  gLight *= mix( 1.0, ( 0.80 + 0.50 * grains.z ) * ( 0.72 + 0.58 * gGrain ), uGroundRelief.w * 0.9 * ( 1.0 - 0.6 * rocky ) );
+  float gGrit = lumps.w > 0.5 ? lumps.w * 2.0 - 1.0 : -1.0; // grit: chips of dark stone, a few pale
+  if ( gGrit >= 0.0 ) gBase = mix( gBase, mix( uGroundSand * ( 0.62 + 0.5 * fine.z ), dust, 0.18 + 0.5 * fine.w ), smoothstep( 0.0, 0.16, gGrit ) * 0.75 * min( 1.0, settled * 1.4 ) * ( 1.0 - 0.7 * gather ) );
+  gBase = mix( gBase, mix( dust, uGroundRock, 0.45 ) * ( 0.88 + 0.3 * crust.z ), crusted * crust.w * 0.35 );
+  if ( rocky > 0.0 ) { // stone: beds of slightly different tone, dust in its joints and on its flat top
+    vec3 stone = mix( groundTint( uGroundRock, gOwn, uGroundOwn.x * 0.4 ), dust, 0.30 ) * ( 0.70 + 0.48 * rock.w ) * ( 0.90 + 0.22 * grains.z );
+    float dusty = smoothstep( 0.30, 0.66, fine.x * 0.35 + soft.x * 0.2 + lumps.z * 0.25 + ( 1.0 - rock.z ) * 0.5 );
+    gBase = mix( gBase, mix( stone, dust, 0.78 * dusty ), rocky ); gLight = mix( gLight, 1.0, 0.6 * rocky );
+  }
+  gBase = mix( gBase, uGroundSand * 0.80, strewn * 0.62 );
+  gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
+  gBase *= 1.0 - 0.30 * smoothstep( 0.16, 0.50, field.r ); // where a thing stands on it, little of the sky reaches the ground
+  // the land goes on in a mesh and a picture that this does not reach: far off it is the page's own colour again
+  diffuseColor.rgb = mix( gBase, groundOwn, uGroundOwn.z * smoothstep( 350.0, 1500.0, gFar ) );
+  roughnessFactor = mix( 0.96, 0.84, gDark );
+
+  // a few grains are little mirrors: each faces its own way and flashes when the sun, the grain and the eye line up
+  float gNear = smoothstep( 0.012, 0.002, gPixel ) * uGroundMore.x * ( 0.25 + 0.75 * gDark );
+  if ( gNear > 0.0 ) {
+    vec2 cell = floor( gp * 260.0 ); vec3 r = fract( sin( vec3( dot( cell, vec2( 127.1, 311.7 ) ), dot( cell, vec2( 269.5, 183.3 ) ), dot( cell, vec2( 419.2, 371.9 ) ) ) ) * 43758.5453 );
+    vec3 facet = normalize( vec3( r.x - 0.5, 0.55, r.y - 0.5 ) ), half_ = normalize( uGroundSun + normalize( cameraPosition - gP ) );
+    groundSparkle = gNear * step( 0.93, r.z ) * ( 0.3 + 0.7 * fract( r.z * 57.0 ) ) * smoothstep( 0.3, 0.7, soft.x ) * smoothstep( 0.972, 0.996, dot( facet, half_ ) );
+  }
+}`;
+/** With the sun's share of light known (shadows and all), the flashing grains. */
+export const GROUND_LIT = 'reflectedLight.directDiffuse *= 1.0 - groundTouch; reflectedLight.directSpecular += groundSparkle * reflectedLight.directDiffuse / max( vec3( 0.02 ), diffuseColor.rgb ) * 2.2;';

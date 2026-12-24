@@ -43,13 +43,19 @@ pub(crate) fn int(n: i64) -> Value {
 
 /// A node's state as its hash covers it (the module's notes), or none for a node not here.
 pub(crate) fn node_value(tree: &Tree, id: Id) -> Option<Value> {
+    let fields = tree.node(tree.handle(id)?)?.fields().clone();
+    node_value_with(tree, id, fields)
+}
+
+/// [`node_value`] with `fields` for the node's own.
+fn node_value_with(tree: &Tree, id: Id, fields: BTreeMap<u64, Value>) -> Option<Value> {
     let h = tree.handle(id)?;
     let n = tree.node(h)?;
     let mut m = BTreeMap::from([
         (1, id.to_value()),
         (2, Value::Text(n.kind().clone())),
         (5, audience(n.audience())),
-        (6, Value::Map(n.fields().clone())),
+        (6, Value::Map(fields)),
     ]);
     if let Some(p) = n.parent() {
         m.insert(3, p.to_value());
@@ -109,13 +115,27 @@ pub fn node_hash(tree: &Tree, id: Id) -> Option<Hash> {
 }
 
 /// A node's hash as [`node_hash`], with each field that `unset` names (by number and value) left out: G4's conflict
-/// check (`sim::edit::undo`) counts a field holding the value that reads as unset as absent.
+/// check (`sim::edit::undo`) counts a field holding the value that reads as unset as absent. A field the tree keeps in
+/// blocks stands in it by its record's hash as it is now ([`Tree::blocks_hash`]; key 10, `{field: hash}`), so a ground
+/// as large as the world is not copied, encoded and hashed whole for the few tiles an edit changed. So it is no hash of
+/// the state form above: it is compared only with another of its own, on trees of one world, and never written.
 pub fn node_hash_without(tree: &Tree, id: Id, unset: impl Fn(u64, &Value) -> bool) -> Option<Hash> {
-    let mut v = node_value(tree, id)?;
+    let h = tree.handle(id)?;
+    let (mut fields, mut apart) = (BTreeMap::new(), BTreeMap::new());
+    for (k, f) in tree.node(h)?.fields() {
+        if unset(*k, f) {
+            continue;
+        }
+        match tree.blocks_hash(h, *k) {
+            Some(b) => apart.insert(*k, b.to_value()),
+            None => fields.insert(*k, f.clone()),
+        };
+    }
+    let mut v = node_value_with(tree, id, fields)?;
     if let Value::Map(m) = &mut v
-        && let Some(Value::Map(fields)) = m.get_mut(&6)
+        && !apart.is_empty()
     {
-        fields.retain(|k, f| !unset(*k, f));
+        m.insert(10, Value::Map(apart));
     }
     hash_of(tree, id, v)
 }

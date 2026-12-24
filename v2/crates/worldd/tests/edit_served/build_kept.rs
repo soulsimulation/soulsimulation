@@ -17,7 +17,7 @@ const SHADE: (&str, &str) = (
 /// How long a proposal of the carry's kind lasts.
 const LASTS: u64 = 60;
 
-/// A plan with its parts beside it, and three Souls by it.
+/// A plan with its parts beside it, and four Souls by it.
 struct Site {
     w: Seeded,
     server: Served,
@@ -27,7 +27,7 @@ struct Site {
 
 impl Site {
     fn new(tag: &str, (file, hash): (&str, &str)) -> Site {
-        let (w, server, plan, socket) = staged(tag, file, hash);
+        let (w, server, plan, socket) = staged(tag, file, hash, 4);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         Site {
             w,
@@ -90,16 +90,21 @@ impl Site {
             .any(|v| v.name.as_str() == "souls:member-step" && v.fields.get(&2) == Some(&me))
     }
 
-    /// Souls 0 and 1 are in `build`: it has started, and the world gives each its work.
-    fn worked_by_two(&self, build: Id) {
+    /// Souls 0 and 1 are in `build`: it has started. Two more join, for it takes four to brace what the first two put up
+    /// (#6499), and the world gives the first two their work.
+    fn worked_by_two(&mut self, build: Id) {
+        self.pass(1);
+        assert_eq!(self.members(build), Some(2));
+        assert!(self.started(build), "the build has started");
+        for k in [2, 3] {
+            self.joins(k, build);
+        }
         for _ in 0..60 {
             if self.given(0) && self.given(1) {
                 break;
             }
             self.pass(1);
         }
-        assert_eq!(self.members(build), Some(2));
-        assert!(self.started(build), "the build has started");
         let given = [0, 1].map(|k| self.given(k));
         assert_eq!(given, [true, true], "each is given its work");
     }
@@ -138,9 +143,11 @@ fn the_second_comes_later(tag: &str, plan: (&str, &str)) {
     s.worked_by_two(build);
 
     // It is over as any build is: when the last one in it has left.
-    s.leaves(0, build);
+    for k in [2, 3, 0] {
+        s.leaves(k, build);
+    }
     s.pass(2);
-    assert_eq!(s.members(build), Some(1), "one has left");
+    assert_eq!(s.members(build), Some(1), "all but one have left");
     s.leaves(1, build);
     s.pass(2);
     assert_eq!(s.members(build), None, "the last one has left");
@@ -225,4 +232,21 @@ fn i10038_a_build_whose_only_member_is_gone_is_over() {
     let next = s.opens(1, s.plan);
     s.joins(1, next);
     assert_eq!(s.members(next), Some(1));
+}
+
+/// #10278: a second build on one plan is refused, by name and with the command that joins the open one; an ordinary carry
+/// beside it is opened as before.
+#[test]
+fn i10278_a_plan_takes_one_build_at_a_time() {
+    let mut s = Site::new("k10278", SHADE);
+    let build = s.opens(0, s.plan);
+    let pin = pinned_activity(&s.w, "mars:carry_activity");
+    let ask = BTreeMap::from([(1, pin)]);
+    let got = s.hands[1].act("activity:propose", s.plan, ask);
+    assert_eq!(got.reason, "activity-open-here", "{got:?}");
+    let next = format!("next: `join {}`", replica::world_model::show(build));
+    assert!(got.detail.ends_with(&next), "{got:?}");
+    s.joins(1, build);
+    let (one, other) = (s.opens(2, s.w.ground), s.opens(3, s.w.ground));
+    assert_ne!(one, other);
 }

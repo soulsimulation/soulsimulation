@@ -1656,3 +1656,6 @@ mod leave_waits;
 
 #[path = "lowering.rs"]
 mod lowering;
+
+#[path = "shelf_upstairs.rs"]
+mod shelf_upstairs;

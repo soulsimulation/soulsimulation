@@ -209,6 +209,53 @@ pub(super) fn of(tree: &Tree, ground: Id) -> Option<Result<Fixed, String>> {
     Some(Ok(fixed))
 }
 
+/// A tree that is only read for a while ([`at_one_time`]), and what was read of its grounds in that time.
+struct OneTime {
+    /// Only compared: the tree is borrowed as long as this stands, so no other can lie at its address.
+    tree: *const Tree,
+    read: BTreeMap<Id, Fixed>,
+}
+
+thread_local! {
+    static ONE_TIME: RefCell<Option<OneTime>> = const { RefCell::new(None) };
+}
+
+/// [`Fixed::at_one_time`].
+pub(super) fn at_one_time<T>(tree: &Tree, look: impl FnOnce() -> T) -> T {
+    /// The time about this one goes on when it ends, by a panic too.
+    struct About(Option<OneTime>);
+    impl Drop for About {
+        fn drop(&mut self) {
+            let about = self.0.take();
+            ONE_TIME.with(|o| *o.borrow_mut() = about);
+        }
+    }
+    let read = BTreeMap::new();
+    let _about = About(ONE_TIME.replace(Some(OneTime { tree, read })));
+    look()
+}
+
+/// What was read of `ground` in this time, where there is one for `tree`.
+pub(super) fn read_already(tree: &Tree, ground: Id) -> Option<Fixed> {
+    let fixed = ONE_TIME.with(|o| {
+        let o = o.borrow();
+        let now = o.as_ref().filter(|o| std::ptr::eq(o.tree, tree))?;
+        now.read.get(&ground).cloned()
+    })?;
+    as_afresh(tree, ground, &fixed);
+    Some(fixed)
+}
+
+pub(super) fn keep_for_now(tree: &Tree, ground: Id, fixed: &Fixed) {
+    ONE_TIME.with(|o| {
+        if let Some(now) = o.borrow_mut().as_mut()
+            && std::ptr::eq(now.tree, tree)
+        {
+            now.read.insert(ground, fixed.clone());
+        }
+    });
+}
+
 /// A debug build holds what was read to a reading afresh.
 fn as_afresh(tree: &Tree, ground: Id, fixed: &Fixed) {
     debug_assert!(

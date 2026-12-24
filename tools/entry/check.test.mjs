@@ -221,6 +221,8 @@ test('#8533: an act\'s count, thing or slot argument needs a published value: a 
   assert.deepEqual(targets(pour), ['forms.pour.takes.grams']);
   pour.howtos = {...pour.howtos, measure: {text: 'card', steps: [{form: 'pour', args: {grams: 1}}]}};
   assert.deepEqual(targets(pour), [], 'a how-to step that gives the count passes');
+  delete pour.howtos.measure; pour.forms.pour.takes.grams.default = 1;
+  assert.deepEqual(targets(pour), [], 'a count that states what it is when left out passes (#10154)');
   // a thing or slot with no selector
   const bench = ex(1); delete bench.forms.sit.takes.seat.select;
   assert.deepEqual(targets(bench), ['forms.sit.takes.seat']);

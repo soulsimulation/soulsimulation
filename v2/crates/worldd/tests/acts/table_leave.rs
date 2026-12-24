@@ -15,6 +15,11 @@ pub(super) fn member(k: usize) -> Id {
     id(720 + k as u64)
 }
 
+/// Who may edit the world of the table as shipped ([`Game::shipped`]).
+fn creator() -> Id {
+    id(99)
+}
+
 /// The Soul whose body member `k` is, in a world of Souls ([`Game::of_souls`]).
 fn soul(k: usize) -> Id {
     id(830 + k as u64)
@@ -574,6 +579,12 @@ fn opened(
             family: humanoid(),
             kind: name(&fullname(WALKER)),
             per_tick: 8,
+        });
+    }
+    if more == More::Shipped {
+        cfg.edits = Some(replica::edit::World {
+            creator: creator(),
+            kinds: tree_rules().kinds,
         });
     }
     cfg.engine = Some((trees, Vec::new()));
@@ -1526,4 +1537,63 @@ fn i8297_a_leave_the_world_refuses_still_takes_every_link_down() {
     assert_eq!(held_by(&r, member(0)).len(), 1, "the leave was not written");
     g.ok(2, "test:deal", 20);
     g.world.stop();
+}
+
+/// #10068: a player leaves the table as shipped while a creator takes the table out of the world. While it is still in
+/// its seat the table is in use and stays, and its cards go back; once it is out of the seat and steps off, the table
+/// goes, its pack with it, and the hand it dealt goes too. Whenever the edit comes the leave is done and the player has
+/// its hands free. Before, the hand stayed: it still held cards, and there was no pack left for them.
+#[test]
+fn i10068_a_hand_of_cards_goes_with_the_table_it_is_from() {
+    let mut told = Vec::new();
+    // The leave ends 21 ticks in.
+    for after in (0..=21).step_by(3) {
+        let mut g = Game::shipped();
+        // The other two leave first, so that nobody else keeps the table in use.
+        g.ok(1, "test:leave", 200);
+        g.ok(2, "test:leave", 200);
+        let hand = held_by(&g.now(), member(0));
+        assert_eq!(hand.len(), 1, "{after}: it was dealt a hand");
+        g.seq[0] += 1;
+        let (seq, no) = (g.seq[0], BTreeMap::new());
+        let leave = intent_bytes(member(0), seq, "test:leave", Some(wheel()), no);
+        let sent = |g: &Game, tick, bytes| {
+            let (reply, rx) = std::sync::mpsc::channel();
+            let arrives = answers::Event::ArrivalAt { tick, bytes, reply };
+            g.world.events.send(arrives).unwrap();
+            rx
+        };
+        let leave = sent(&g, g.t + 1, leave);
+        g.t += 1 + after;
+        let _ = ran(&g.world, g.t);
+        let gone = replica::edit::Op::Remove {
+            node: replica::edit::Ref::Node(wheel()),
+        };
+        let gone = replica::edit::wire::parameters(&[gone]);
+        let at = g.now().version();
+        let edit = crate::place_on_another::edit_bytes((creator(), 1), gone, at);
+        let edit = sent(&g, g.t + 1, edit);
+        g.t += 300;
+        let _ = ran(&g.world, g.t);
+        let [left, edit] = [leave, edit].map(|rx| {
+            let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+            let f = f.expect("a final answer");
+            answer_in(&f).1.map(|_| ()).map_err(|e| (e, words_of(&f)))
+        });
+        let r = g.now();
+        let there = |n: Id| r.tree().handle(n).is_some();
+        let (table, card) = (there(wheel()), there(hand[0]));
+        let holds = held_by(&r, member(0)).len();
+        g.world.stop();
+        println!(
+            "#10068 the table removed {after} ticks into the leave: {left:?}; the edit {edit:?}; table there {table}, hand there {card}"
+        );
+        told.push((after, left, edit, table, card, holds));
+    }
+    assert!(told.iter().any(|t| !t.3), "a removal gets in as it leaves");
+    for (after, left, edit, table, card, holds) in told {
+        assert_eq!(left, Ok(()), "{after}: the leave");
+        assert_eq!((card, holds), (false, 0), "{after}: its hands are free");
+        assert_eq!(edit.is_err(), table, "{after}: refused, or gone: {edit:?}");
+    }
 }

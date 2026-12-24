@@ -107,7 +107,9 @@
       "at_least": 1
      }
     },
-    "fix": null,
+    "fix": {
+     "form": "dig_bait"
+    },
     "says": "no_fish_or_bait"
    }
   },
@@ -621,7 +623,9 @@
       "at_least": 1
      }
     },
-    "fix": null,
+    "fix": {
+     "form": "bring_timber"
+    },
     "says": "no_timber"
    }
   },

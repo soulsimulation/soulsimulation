@@ -369,6 +369,51 @@
           "event": "pouch_finished"
         }
       ]
+    },
+    "lay_out_leather": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "leather_blanks",
+          "at_most": 0,
+          "says": "still_enough"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "front"
+        },
+        {
+          "step": "move",
+          "move": "press",
+          "at": "cutting"
+        },
+        {
+          "step": "wait",
+          "us": 4000000
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "leather_blanks",
+          "to": 2,
+          "event": "leather_laid_out"
+        },
+        {
+          "change": "set",
+          "field": "lace_lengths",
+          "to": 4,
+          "event": "lace_laid_out"
+        }
+      ]
     }
   },
   "motion": {
@@ -819,7 +864,8 @@
     "lace_first": "Lace both sides before finishing the pouch.",
     "clear_output": "Take the finished pouch from the output place first.",
     "empty_hands": "Put down held things before working the leather.",
-    "howto_make": "Cut one of two supplied blanks into panels, punch the seam, lace each of its two sides using one supplied lace length, then finish one open pouch. Take the actual pouch before finishing another. Work commits at hand contact and persists if interrupted after contact; there is no refill. Set the pouch down before stowing a small compatible thing in it."
+    "howto_make": "Cut one of two supplied blanks into panels, punch the seam, lace each of its two sides using one supplied lace length, then finish one open pouch. Take the actual pouch before finishing another. Work commits at hand contact and persists if interrupted after contact; once both blanks are cut, lay_out_leather puts out new leather and lace. Set the pouch down before stowing a small compatible thing in it.",
+    "still_enough": "There is a leather blank left: cut it first."
   },
   "card": {
     "text": "card",
