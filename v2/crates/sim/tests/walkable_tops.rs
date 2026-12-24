@@ -2149,3 +2149,112 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
     assert!(c.step(&t.surfaces, TICK, TICK).refused.is_empty());
     assert_eq!(c.body(who).unwrap().pose.position, free);
 }
+
+/// #10258 beside #8145: one of 2.00 m goes along the strip between two rails too low for them, past somebody who lies on
+/// one side of it. They come to its end, and on the way never under a rail nor nearer than 300 mm to the head, the middle
+/// or the feet, though a step along a rail's edge is chosen from the middles alone.
+#[test]
+fn headroom_along_a_rail_past_somebody_who_lies_beside_it() {
+    use replica::bodies::{Class, SkillShape, Want};
+    use sim::controller::{Part, Stance};
+    let (mut wrong, mut at_the_edge) = (Vec::new(), 0);
+    for (lies, turned) in [
+        (100, 90),
+        (200, 90),
+        (300, 90),
+        (250, 80),
+        (330, 75),
+        (300, 0),
+        (300, 20),
+        (300, 40),
+        (300, 340),
+        (300, 320),
+        (340, 0),
+        (340, 20),
+        (340, 40),
+        (340, 340),
+        (340, 320),
+        (380, 0),
+        (380, 20),
+        (380, 40),
+        (380, 340),
+        (380, 320),
+        (420, 0),
+        (420, 20),
+        (420, 40),
+        (420, 340),
+        (420, 320),
+        (460, 0),
+        (460, 20),
+        (460, 40),
+        (460, 340),
+        (460, 320),
+        (500, 0),
+        (500, 20),
+        (500, 40),
+        (500, 340),
+        (500, 320),
+    ] {
+        for from in [-280, 0, 280] {
+            let mut far = 0;
+            let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+            let (mut t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
+            let build = of_height(2000);
+            let frame = Frame {
+                node: g,
+                slot: None,
+            };
+            let at = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+            let along = Quat::from_yaw_mdeg(turned * 1000).unwrap();
+            let on = &t.surfaces_for(build.size).unwrap()[&g];
+            let walker = on
+                .place_built(id(2), frame, at(from, -1833), Quat::IDENTITY, build)
+                .unwrap();
+            let sleeper = t.surfaces[&g]
+                .place(id(3), frame, at(lies, 0), along)
+                .unwrap();
+            let (mut r, mut l) = (Runner::new(TICK), Ladder::new());
+            let c = &mut r.controller;
+            c.add_built(common::humanoid(), walker, build).unwrap();
+            c.add(common::humanoid(), sleeper).unwrap();
+            let legs = SkillShape {
+                name: replica::encode::Name::new("test:lie").unwrap(),
+                claims: vec![Want::All(Class::Locomotion)],
+                blocks: Vec::new(),
+                cancelled_by: Vec::new(),
+            };
+            let held = c.claim(id(3), &legs).unwrap();
+            c.set(id(3), held, Part::Stance(Stance::Lie)).unwrap();
+            let end = along.rotate(Vec3::new(570_000, 0, 0)).unwrap();
+            let points = [-1, 0, 1].map(|k| Vec3::new(lies * 1000 + k * end.x, 0, k * end.z));
+            let to = at(0, 1740);
+            let legs = walk(&mut r, &mut t, walker, SPEED, g, to).expect("a plan");
+            l.add(id(2), id(10_001), SPEED, g, to, legs);
+            let (mut ticks, mut least) = (0, i64::MAX);
+            while !r.runs.is_empty() && ticks < 600 {
+                l.step(&mut r, &mut t).unwrap();
+                ticks += 1;
+                let p = r.controller.body(id(2)).unwrap().pose.position;
+                if under_a_rail(p) {
+                    wrong.push(format!("{lies} {turned} {from}: under it at {p:?}"));
+                }
+                far = far.max(p.x.abs());
+                at_the_edge += u32::from(p.x.abs() > 518_000);
+                for q in points {
+                    least = least.min(((p.x - q.x).pow(2) + (p.z - q.z).pow(2)).isqrt());
+                }
+            }
+            let there = arrived(&r, id(2)).is_some();
+            let case = format!(
+                "#10258 lying at {lies} turned {turned}, from {from}: {there} after {ticks} ticks, nearest {least} um, out to {far} um"
+            );
+            println!("{case}");
+            if !there || least < 300_000 {
+                wrong.push(case);
+            }
+        }
+    }
+    println!("#10258 {at_the_edge} ticks at a rail's edge");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(at_the_edge > 0, "nobody went along a rail");
+}
