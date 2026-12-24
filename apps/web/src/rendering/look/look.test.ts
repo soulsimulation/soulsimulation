@@ -127,7 +127,7 @@ void test('a patched material stays in its merged batch through the switch', asy
 
 void test('what a feature does before the first link is linked with the scene, once dressed, and undone when the look goes off', () => {
   const made = new THREE.MeshStandardMaterial(), thing = mesh(made), told: string[] = [];
-  const offs = [registerLookPatch({ id: 'test-early', applies: (m) => m === made, patch: () => true }), registerLookFrame({ id: 'test-early', start() { told.push('start'); }, beforeLink({ scene }) { if (!thing.parent) scene.add(thing); told.push('before'); return () => { thing.removeFromParent(); told.push('undone'); }; } }),
+  const offs = [registerLookPatch({ id: 'test-early', order: 1, applies: (m) => m === made, patch: () => true }), registerLookFrame({ id: 'test-early', start() { told.push('start'); }, beforeLink({ scene }) { if (!thing.parent) scene.add(thing); told.push('before'); return () => { thing.removeFromParent(); told.push('undone'); }; } }),
     registerLookFrame({ id: 'test-broken', beforeLink() { throw Error('not the others\' trouble'); } })];
   try {
     const v = view('?look=next'), was = compileUnderLook(made); assert.notEqual(made.onBeforeCompile, was, 'the look is on it before any frame'); v.look.scan(v.scene); v.look.scan(thing); assert.deepEqual(told, ['before', 'before'], 'a part of the scene does not call it');
