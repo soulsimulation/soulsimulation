@@ -527,17 +527,21 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
         if own.contains(&n.id()) {
             continue;
         }
-        let actual = xform_to(tree, h, tree.root()).ok();
+        // A place too far to count is no neighbour: every sum below is of places that can be counted.
+        let counted = |x: &Xform| {
+            [x.pos.x, x.pos.y, x.pos.z]
+                .iter()
+                .all(|v| v.unsigned_abs() <= COUNTED)
+        };
+        let Some(x) = xform_to(tree, h, tree.root()).ok().filter(counted) else {
+            continue;
+        };
         // A turned node whose boxes cannot be read is left out, as a level box's unreadable row is: one bad node never
         // stops another's set-down.
-        let tilted = match actual.as_ref().map(|x| solid::tilted(x.rot)) {
-            Some(Err(_)) => continue,
-            Some(Ok(t)) => t,
-            None => false,
+        let Ok(tilted) = solid::tilted(x.rot) else {
+            continue;
         };
-        if let Some(x) = actual
-            && tilted
-        {
+        if tilted {
             let Ok(selected) = solid::now(n.fields(), x.pos, x.rot) else {
                 continue;
             };
@@ -569,29 +573,29 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
         } else {
             None
         };
-        let near = |x: &Xform| {
+        let near = || {
+            let within = |a: i64, b: i64| a.abs_diff(b) <= SIZED_NEAR.unsigned_abs();
             by.iter()
-                .any(|p| (x.pos.x - p.x).abs() <= SIZED_NEAR && (x.pos.z - p.z).abs() <= SIZED_NEAR)
+                .any(|p| within(x.pos.x, p.x) && within(x.pos.z, p.z))
         };
-        let bulk = (bs.is_empty() && kind.is_none() && actual.as_ref().is_some_and(near))
+        let bulk = (bs.is_empty() && kind.is_none() && near())
             .then(|| Bulk::of(w, n.id()))
             .flatten()
             .filter(|b| b.bars);
         if bs.is_empty() && kind.is_none() && bulk.is_none() {
             continue;
         }
-        let Ok(x) = xform_to(tree, h, tree.root()) else {
-            continue;
-        };
+        let up = |d: i64| x.pos.y.checked_add(d);
         let mut push = |bx: &Xform, half: [i64; 2], ys: [i64; 2]| {
             if let Ok(b) = then(&x, bx)
                 && let Ok((lo, hi)) = bounds(&b, half)
+                && let (Some(y0), Some(y1)) = (up(ys[0]), up(ys[1]))
             {
                 out.push(Foot {
                     lo,
                     hi,
-                    y0: x.pos.y + ys[0],
-                    y1: x.pos.y + ys[1],
+                    y0,
+                    y1,
                     base: ys[0],
                     // #8898: a box turned on the plan (its node's turn and its own) meets what its outline meets.
                     ring: corners(&b, half).ok(),
@@ -620,6 +624,9 @@ fn feet(w: &World, skip: &BTreeSet<Id>, own: &BTreeSet<Id>, by: &[Vec3]) -> R<Ve
 /// How far on the plan from the body, or from what a thing is set on or in, one with no boxes is met, µm: far past any
 /// place tried there.
 const SIZED_NEAR: i64 = 20_000_000;
+/// How far from the root's origin along each axis a place is counted, µm: a million kilometres and more, so far within
+/// what a number holds that no sum of two places leaves it.
+const COUNTED: u64 = i64::MAX as u64 / 8;
 
 /// How large a thing carried in the hand is that has no boxes, by its entry (#9948).
 #[derive(Clone, Copy, Debug)]
@@ -2134,9 +2141,15 @@ fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
         let Ok(x) = xform_to(tree, h, tree.root()) else {
             continue;
         };
-        let d = [x.pos.x - from.x, x.pos.y - from.y, x.pos.z - from.z].map(i128::from);
+        let d = [(x.pos.x, from.x), (x.pos.y, from.y), (x.pos.z, from.z)]
+            .map(|(a, b)| i128::from(a) - i128::from(b));
+        // (each side first: the squares of a place too far to count are too)
+        let most = i128::from(TOP_NEAR);
+        if d.iter().any(|v| v.abs() > most) {
+            continue;
+        }
         let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if d2 <= i128::from(TOP_NEAR).pow(2) {
+        if d2 <= most.pow(2) {
             near.push((d2, n.id()));
         }
     }
@@ -2157,8 +2170,8 @@ fn elsewhere(w: &mut World, a: &Ask, held: &Held) -> Option<Id> {
             };
             let up = root_of(tree, c.chosen.parent)
                 .and_then(|x| x.point(c.chosen.pose.position).map_err(err))
-                .map(|p| p.y - from.y);
-            up.is_ok_and(|up| (TOP_HIGH[0]..=TOP_HIGH[1]).contains(&up))
+                .map(|p| p.y.checked_sub(from.y));
+            up.is_ok_and(|up| up.is_some_and(|up| (TOP_HIGH[0]..=TOP_HIGH[1]).contains(&up)))
         })
 }
 
@@ -2334,12 +2347,29 @@ pub fn plan_told(w: &mut World, a: &Ask, at: Micros) -> Result<SetDown, NoPlan> 
             choose(w, a, &Me::Body, &what)?
         }
         Err(mut r) if r.name == NO_ROOM && a.word == Word::On => {
-            r.detail.push_str(&match elsewhere(w, a, &what) {
-                Some(top) => format!(
-                    "; next: set it on {}, or down where you stand (`here`)",
-                    show(top)
-                ),
-                None => "; next: set it down where you stand (`here`)".to_owned(),
+            let top = elsewhere(w, a, &what).map(show);
+            let here = Ask {
+                word: Word::Here,
+                anchor: None,
+                ..a.clone()
+            };
+            what.feet = feet(w, &BTreeSet::from([thing, a.body]), &BTreeSet::new(), &by)?;
+            let fits = match choose(w, &here, &Me::Body, &what) {
+                Ok(c) => match &a.reach {
+                    Some(r) => c.gap(tree, a.body, r.from)? <= r.um,
+                    None => true,
+                },
+                Err(_) => false,
+            };
+            r.detail.push_str(&match (top, fits) {
+                (Some(top), true) => {
+                    format!("; next: set it on {top}, or down where you stand (`here`)")
+                }
+                (Some(top), false) => format!("; next: set it on {top}"),
+                (None, true) => "; next: set it down where you stand (`here`)".to_owned(),
+                (None, false) => {
+                    "; next: walk to where there is room, and set it down there (`here`)".to_owned()
+                }
             });
             return Err(r.into());
         }

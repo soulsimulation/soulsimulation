@@ -307,3 +307,88 @@ fn a_size_too_large_to_count_is_no_size() {
             .unwrap_or_else(|r| panic!("{scale}: {}: {}", r.name, r.detail));
     }
 }
+
+/// Sets mugs on `stand` until one is refused: that mug, still in the hand of `body`, and what the refusal says.
+fn fill(e: &mut Eden, body: Id, stand: Id) -> (Id, String) {
+    for _ in 0..9 {
+        let at = e.pos(body);
+        let mug = lying(e, "mug", Vec3::new(at.x, 0, at.z));
+        e.take(body, mug);
+        if let Some(said) = refused(e, body, mug, stand) {
+            return (mug, said);
+        }
+    }
+    panic!("it fills");
+}
+
+/// What the refusal says of `mug` in the hand of `body` on the full `stand`; none when it went on.
+fn refused(e: &mut Eden, body: Id, mug: Id, stand: Id) -> Option<String> {
+    let what = What::Held(mug);
+    let r = e.set_down(body, what, Word::On, Some(stand), Facing::AsItWas);
+    r.err().map(|r| {
+        assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+        r.detail
+    })
+}
+
+/// Another top near and `here` are named only where the thing fits: with the floor taken all round, the refusal of a full
+/// top sends its Soul to neither, and names the free table alone once there is one.
+#[test]
+fn a_full_top_offers_the_floor_only_where_there_is_room() {
+    let mut e = world();
+    let small = [0, 0, 230, 100, 0, 0, 700];
+    let (holder, stand) = tiered(&mut e, spot(), &[small], 700);
+    let (mug, said) = fill(&mut e, holder, stand);
+    let floor = "; next: set it down where you stand (`here`)";
+    assert!(said.ends_with(floor), "{said}");
+    for n in -5..=5 {
+        for k in -5..=5 {
+            let at = Vec3::new(spot().x + n * 700_000, 0, spot().z + k * 650_000);
+            lying(&mut e, "tub", at);
+        }
+    }
+    let r = e.set_down(holder, What::Held(mug), Word::Here, None, Facing::AsItWas);
+    assert!(r.is_err(), "the floor is taken");
+    let said = refused(&mut e, holder, mug, stand).expect("full");
+    let on = "; next: walk to where there is room, and set it down there (`here`)";
+    assert!(said.ends_with(on), "{said}");
+    let near = spot().plus(Vec3::new(0, 0, 2_000_000)).unwrap();
+    let (_, table) = tiered(&mut e, near, &[LOW_TOP], 760);
+    let said = refused(&mut e, holder, mug, stand).expect("full");
+    let on = format!("; next: set it on {}", show(table));
+    assert!(said.ends_with(&on), "{said}");
+}
+
+/// A thing at a place too far to count is no neighbour: nothing is kept off by it, and it is never a table near.
+#[test]
+fn a_place_too_far_to_count_is_no_neighbour() {
+    let place = |lies: Option<(usize, i64)>| {
+        let mut e = world();
+        let small = [0, 0, 230, 100, 0, 0, 700];
+        let (holder, stand) = tiered(&mut e, spot(), &[small], 700);
+        if let Some((way, end)) = lies {
+            let mut at = [spot().x + 3_000_000, 0, spot().z];
+            at[way] = end;
+            let at = Vec3::new(at[0], at[1], at[2]);
+            lying(&mut e, "mug", at);
+            // One that states boxes, as a table does, and has none.
+            let (kind, g) = (e.names[3].clone(), e.ground);
+            let none = Value::Array(Vec::new());
+            let fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, none)]);
+            e.create_with(kind, g, at, g, fields);
+        }
+        let first = on(&mut e, holder, "mug", stand);
+        let second = on(&mut e, holder, "mug", stand);
+        let (mug, said) = fill(&mut e, holder, stand);
+        let next = said.split("; next: ").nth(1).map(str::to_owned);
+        e.set_down(holder, What::Held(mug), Word::Here, None, Facing::AsItWas)
+        .unwrap_or_else(|r| panic!("{lies:?}: {}: {}", r.name, r.detail));
+        (first, second, next, e.pos(mug))
+    };
+    let alone = place(None);
+    for way in 0..3 {
+        for end in [i64::MAX, i64::MIN] {
+            assert_eq!(place(Some((way, end))), alone, "{way} {end}");
+        }
+    }
+}
