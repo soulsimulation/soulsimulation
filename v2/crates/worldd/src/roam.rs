@@ -496,7 +496,7 @@ impl Roaming {
     /// building and with no box of its own in the ground.
     fn fits(&self, tree: &Tree, b: &Bodies, id: Id) -> Option<(Wants, Placed)> {
         let n = tree.node(tree.handle(id)?)?;
-        let wants = *self.wants.get(self.name_of(n))?;
+        let wants = *self.wants.get(self.name_of(&n))?;
         if n.slot().is_some() || !empty(n.fields().get(&F_SOLIDS)) {
             return None;
         }
