@@ -9,16 +9,10 @@ defaults:
     shell: bash -eo pipefail {0}
 jobs:
   trial:
-    name: ${{ matrix.arm }}
-    strategy:
-      fail-fast: false
-      matrix:
-        arm: [with, without]
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
       BRAIN_MODE: fake
-      ARM: ${{ matrix.arm }}
     steps:
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,31 +32,66 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          if [ "$ARM" = with ]; then
-            cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
-            cargo test -p sim --lib --locked -- --nocapture a_body_beside_the_asker 2>&1 | grep -E 'µm from the desk|m ahead: |^a wall on one|panicked|test result|^error' ; echo "EXITS wall=${PIPESTATUS[0]}"
-          fi
+          cat > ../probe.py <<'PROBE'
+          import sys
+          def sub(path, pairs):
+              s=open(path).read()
+              for old,new in pairs:
+                  c=s.count(old)
+                  if c!=1: sys.exit(f"{path}: {c}: {old[:80]!r}")
+                  s=s.replace(old,new)
+              open(path,'w').write(s)
+          sub('crates/sim/src/spots/mod.rs',[
+          ('''fn way_in_shut(
+              rest:''','''thread_local! { static BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+          /// Whether the walk round is judged by the rule before #10188.
+          fn before() -> bool {
+              static ALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+              BEFORE.get() || *ALL.get_or_init(|| std::env::var("GRANT_RULE").is_ok_and(|v| v == "before"))
+          }
+          fn way_in_shut(
+              rest:'''),
+          ('    if !keeps && !beside {\n','    if !keeps && (!beside || before()) {\n'),
+          ('let round = !shut.contains(&a.who) && on_floor(p.world).is_some();','let round = !shut.contains(&a.who) && on_floor(p.world).is_some() && (p.at == p.world || !before());'),
+          ('''            if found == Err("spot-none-free")
+          ''','''            if std::env::var_os("GRANT_TRACE").is_some() && moved.is_none() {
+                          BEFORE.set(true);
+                          let was = tb.nearest(&mut g, a, &|g, p| kept(&self.held, g, p)).map(|(i, _)| i);
+                          BEFORE.set(false);
+                          let now = found.map(|(i, _, _)| i);
+                          let at_of = |r: Result<usize, &'static str>| match r {
+                              Ok(i) => format!("({}, {})", tb.places[i].world.x / 1000, tb.places[i].world.z / 1000),
+                              Err(e) => e.to_owned(),
+                          };
+                          let from = way_from.map(|w| (w.x / 1000, w.z / 1000));
+                          println!("grant tick {} who {} from {from:?} rule before {} now {}{}", at / 50_000, show(a.who), at_of(was), at_of(now), if was == now { "" } else { " DIFFERS" });
+                      }
+                      if found == Err("spot-none-free")
+          '''),
+          ])
+          sub('crates/worldd/tests/acts/crowd_gate.rs',[
+          ('''                            m.walk_close += 1;
+          ''','''                            m.walk_close += 1;
+                                      let p = |k: usize| (pos[k].x / 1000, pos[k].z / 1000);
+                                      println!("close seed {seed} tick {t}: {a} at {:?} moving {} {:?}, {b} at {:?} moving {} {:?}, {} mm", p(a), moving[a], doing(a, t), p(b), moving[b], doing(b, t), d / 1000);
+          '''),
+          ('            for u in (t - 400..=t).step_by(TPS as usize) {','            for u in (t - 100..=t + 1200).step_by(TPS as usize) {'),
+          ('''                        m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
+          ''','''                        m.rest_waiting += usize::from(doing(a, t).or(doing(b, t)).is_some());
+                                  println!("rests seed {seed} tick {t}: {a} {:?} {b} {:?}, {} mm", doing(a, t), doing(b, t), d / 1000);
+          '''),
+          ])
+          PROBE
+          python3 ../probe.py || exit 1; git --no-pager diff --stat
           cd ..; export PATH="$(ls -d /opt/hostedtoolcache/node/22.*/x64/bin | tail -1):$PATH"; node --version
           npm i -g pnpm@10.27.0 > npm.txt 2>&1; pnpm install --frozen-lockfile >> npm.txt 2>&1 || tail -5 npm.txt
           node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json 2>&1 | tail -3
-          mkdir -p .local/crowd-gate; O=$(cd .local/crowd-gate && pwd); F=$(cd .local/import-eden && pwd)/eden-2026.facts.json; H=$(git rev-parse HEAD); ALL=0
-          # seeds <side> <scenes>: 18 seeds of each, the figures of every seed, and each pair at rest too near.
-          seeds() {
-            cd v2; cargo build -p worldd --release --tests --quiet 2>&1 | tail -20
-            EDEN_FACTS=$F CROWD_GATE_TRACE=rest CROWD_GATE_SCENES=$2 CROWD_GATE_SEEDS=18 CROWD_GATE_SEED_FROM=0 CROWD_GATE_OUT=$O \
+          mkdir -p .local/crowd-gate; O=$(cd .local/crowd-gate && pwd); F=$(cd .local/import-eden && pwd)/eden-2026.facts.json
+          cd v2; cargo build -p worldd --release --tests 2>&1 | grep -E '^error|Finished' -A8 | tail -40
+          for seed in 4 13; do for rule in now before; do
+            EDEN_FACTS=$F GRANT_RULE=$rule GRANT_TRACE=1 CROWD_GATE_TRACE=rest CROWD_GATE_SCENES=event-60 CROWD_GATE_SEEDS=1 CROWD_GATE_SEED_FROM=$seed CROWD_GATE_OUT=$O \
               cargo test -p worldd --release --test acts --quiet crowd_gate::crowd_gate -- --ignored --nocapture --exact > $O/log.txt 2>&1
-            grep -E '^crowd-gate' $O/log.txt | tail -80; grep -hoE 'trace rest .*' $O/log.txt | cut -c1-400 | sed "s/^/$1 $2 /" | head -400
-            SIDE=$1 node -e '
-          const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), side = process.env.SIDE;
-          for (const s of r.scenes) { console.log(`ALL ${side} ${s.scene} faults ${s.faults} panicked ${s.panicked} ${JSON.stringify(s.bars.map((b) => b.figures))}`);
-            for (const e of s.by_seed) console.log(`SEED ${side} ${s.scene} ${e.seed} ${JSON.stringify(e.figures)}`); }
-          ' $O/crowd-gate.json; local k=$?; echo "EXITS side=$1 scenes=$2 read=$k"; [ $k = 0 ] || ALL=1; rm -f $O/crowd-gate.json; cd ..
-          }
-          # The side without: v2 as it is at the commit main was merged in from; its other three scenes were run in 51522459815.
-          if [ "$ARM" = with ]; then seeds with indoors-12,mingle-24,gather-50
-          else
-            git fetch -q --depth 1 origin b585d19abc37edac5c4a08d466f403bd9f3740d2 && git checkout -q FETCH_HEAD -- v2; git --no-pager diff --cached --stat
-            seeds without event-60
-            git checkout -q "$H" -- v2; git --no-pager diff --cached --stat; seeds with event-60
-          fi
-          echo "EXITS arm=$ARM all=$ALL"; [ $ALL = 0 ]
+            echo "EXITS seed=$seed rule=$rule test=$?"
+            grep -aE '^crowd-gate|panicked|^error' $O/log.txt | cut -c1-300 | tail -20
+            grep -aoE '(grant tick|close seed|rests seed|trace rest seed) .*' $O/log.txt | cut -c1-300 | sed "s/^/$seed $rule /"
+          done; done
