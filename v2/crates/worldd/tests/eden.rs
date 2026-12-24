@@ -4930,6 +4930,64 @@ fn last_places(dir: &Path) -> BTreeMap<Id, (Id, Option<u64>, f64, f64)> {
     out
 }
 
+/// #10448: how many times a body stood below what it stands on (`walk.body-sunk`) in the world served from `dir`, by
+/// its `health.json`, written every two seconds.
+fn sunk(dir: &Path) -> i128 {
+    use replica::rules::json::Value as J;
+    let health = std::fs::read_to_string(dir.join("health.json")).expect("the world's health");
+    let health = replica::rules::json::parse(&health).expect("reads");
+    match health.get("sunk").and_then(|s| s.get("total")) {
+        Some(J::Int(n)) => *n,
+        n => panic!("the count of sunk bodies: {n:?}"),
+    }
+}
+
+/// #10448: each body on the ground of the world served from `dir`, where it was last logged: its height, and that of
+/// the ground a body stands on there, m; none where nobody can stand. Asked of the town as the world cuts it.
+fn heights(facts: &str, dir: &Path) -> Vec<(f64, Option<f64>)> {
+    let im = import_eden::load(&std::fs::read_to_string(facts).unwrap()).expect("Eden loads");
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let doors = sim::links::Doors::new(header, im.rules, next);
+    let mut town = sim::walk::town::Town::new(im.tree, ground, doors).expect("the town");
+    let view = town.view();
+    let mut at = BTreeMap::new();
+    for r in sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
+        .unwrap()
+        .records
+    {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        if let Some(Value::Array(rows)) = Part::read(&r).unwrap().rest.get(&answers::BODIES) {
+            at.extend(
+                rows.iter()
+                    .filter_map(worldd::bodies::read_row)
+                    .map(|(id, pose, _)| (id, pose)),
+            );
+        }
+    }
+    at.into_values()
+        .filter(|pose| pose.frame.node == ground)
+        .map(|pose| {
+            let stands = view.stand_near(ground, pose.position, 0, None);
+            let m = |y: i64| y as f64 / 1e6;
+            (m(pose.position.y), stands.map(|p| m(p.y)))
+        })
+        .collect()
+}
+
+/// #10448: whoever got off stands on something, within a hand's breadth (0.1 m) of it.
+fn stand_on_something(heights: &[(f64, Option<f64>)]) {
+    for (y, on) in heights {
+        assert!(
+            on.is_some_and(|on| (on - y).abs() < 0.1),
+            "feet at {y:.2} m, what one stands on there at {on:?} m"
+        );
+    }
+}
+
 /// #3603 A2 and A3, served full Eden through the gateway. One Soul boards the commons punt in its boarding stop and
 /// steers it out over the pond. A second Soul on the bank asks to board while the punt stands out on the water, away
 /// from its stop: refused `boarding-frame-away`, and its body has not moved. The rider lands the punt; standing at
@@ -5027,8 +5085,11 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
         }
     }
     println!("both rise at the plank: {off:?}");
-    std::thread::sleep(Duration::from_secs(2));
+    // Both have walked to the plank by then, and the world's health was written since.
+    std::thread::sleep(Duration::from_secs(6));
     let end = last_places(&dir);
+    let (below, on) = (sunk(&dir), heights(&facts, &dir));
+    println!("bodies below what they stand on: {below}; feet and ground, m: {on:?}");
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     boarded.expect("the first Soul boarded seat 1");
@@ -5054,6 +5115,8 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
         end.values().all(|f| f.0 == ground),
         "both on the ground: {end:?}"
     );
+    assert_eq!((below, on.len()), (0, 2), "nobody below what it stands on");
+    stand_on_something(&on);
 }
 
 /// Every set of a course field on `punt` in the parts `records` hold: (world time µs, the course's shape and stations).
@@ -5232,9 +5295,12 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     }
     println!("rise at the plank: {off:?}");
     // The step off to the plank, 3.75 m, is walked (#6823): 2.7 s from the rise's contact.
-    std::thread::sleep(Duration::from_secs(4));
+    // And the world's health is written every two.
+    std::thread::sleep(Duration::from_secs(6));
     let stood = track(&dir).last().copied();
     println!("the body's last logged place: {stood:?}");
+    let (below, on) = (sunk(&dir), heights(&facts, &dir));
+    println!("bodies below what they stand on: {below}; feet and ground, m: {on:?}");
     let log = sim::log::recover(&std::fs::read(dir.join("log")).unwrap())
         .unwrap()
         .records;
@@ -5296,6 +5362,8 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     assert_eq!(node, im.nodes["ground"], "on the ground again");
     let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
     assert!(d < 1.5, "at the plank: {d:.2} m from it");
+    assert_eq!((below, on.len()), (0, 1), "never below what it stands on");
+    stand_on_something(&on);
     let shapes: Vec<u64> = logged.iter().map(|c| c.1).collect();
     assert_eq!(
         shapes,

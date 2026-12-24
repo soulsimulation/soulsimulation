@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-New Eden worlds have the rowing punt on the Commons pond again, at the end of its path, and a crate in the market pavilion can be used by bodies of the medium size again (#10448).
+New Eden worlds have the Commons pond's rowing punt again, at the foot of wooden steps down the bank, and a Soul of medium size reaches every crate of the market street (#10448).
