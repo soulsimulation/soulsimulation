@@ -5226,8 +5226,8 @@ fn public_parts(dir: &Path) -> Vec<Vec<u8>> {
 
 /// #3603: a Soul boards the commons pond's rowing punt at its plank in its boarding stop, rides its loop, steers it
 /// over the pond, stops it there (it holds where it is), lands it by a point at its home (one across the pond is refused
-/// `no-landing-spot`), and gets off at the plank, through the gateway. A stop in its boarding stop is refused
-/// `not-aloft`. Before boarding a steer is refused
+/// `no-landing-spot`), and gets off at the plank, through the gateway; then up the steps and down again, never below
+/// what it stands on (#10448). A stop in its boarding stop is refused `not-aloft`. Before boarding a steer is refused
 /// `not-aboard`; on the water a rise is refused `boarding-frame-away` and the body stays seated; a steer with no point,
 /// or 2 km away, is refused by name. The log and the public stream carry the punt's courses (its loop, the steer, the
 /// way back, its loop again) and the rider in its seat.
@@ -5355,6 +5355,17 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         into.map(|i| samples[i].1),
         out.map(|i| samples[i].1)
     );
+    // #10448: then up the steps to the dry ground 6 m behind the plank, and down to it again.
+    let climbed = [6.0, 0.0].map(|m| {
+        let (x, z) = (px + (px - hx) / 3.1 * m, pz + (pz - hz) / 3.1 * m);
+        let to = vec![int((x * 1e6) as i64), int(0), int((z * 1e6) as i64)];
+        let to = BTreeMap::from([(1, Value::Array(to))]);
+        let walked = soul.act("eden:walk", Some(im.nodes["ground"]), to);
+        std::thread::sleep(Duration::from_secs(3));
+        let on = heights(&facts, &dir);
+        println!("walked to ({x:.2}, {z:.2}) m: {walked:?}; feet and ground, m: {on:?}");
+        (walked, sunk(&dir), on)
+    });
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(ashore, Err("not-aboard".to_owned()));
@@ -5386,6 +5397,13 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     assert!(d < 1.5, "at the plank: {d:.2} m from it");
     assert_eq!((below, on.len()), (0, 1), "never below what it stands on");
     stand_on_something(&on);
+    for (walked, below, on) in &climbed {
+        walked.as_ref().expect("walked the steps");
+        assert_eq!((*below, on.len()), (0, 1), "never below what it stands on");
+        stand_on_something(on);
+    }
+    let [up, down] = climbed.map(|c| c.2[0].0);
+    assert!(up > down + 1.0, "up the steps: {up:.2} m, {down:.2} m below");
     let shapes: Vec<u64> = logged.iter().map(|c| c.1).collect();
     assert_eq!(
         shapes,

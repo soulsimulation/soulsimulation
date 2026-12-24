@@ -35,18 +35,22 @@ jobs:
           rustup component add rustfmt clippy
           cargo fmt --all --check
           cargo clippy -p worldd --tests --locked -- -D warnings
-      - name: The check, then both punt tests on the west lake's punt
+      - name: The check, then both punt tests on the commons' punt and on the west lake's
         if: always()
         working-directory: v2
         run: |
           git rev-parse HEAD; git status --short | head -3
           export FACTS=$GITHUB_WORKSPACE/.local/import-eden/eden-2026.facts.json; export EDEN_FACTS=$FACTS COVER_FACTS=$FACTS
           red=
+          P="p1_a_soul_boards_rides_steers_and_lands_the_commons_punt p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore"
+          SHOW="\.\.\. ok\|FAILED\|panicked\|test result\|the commons punt:\|rise at the plank\|body-sunk\|feet and ground\|walked to\|assertion"
           cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture uses_by_class every_punt_lies_at_its_landing > /tmp/1.txt 2>&1 || red=1
-          echo "THE CHECK"; grep "\\.\\.\\. ok\|FAILED\|panicked\|test result\|the west lake:\|the park pond:\|the koi pond:\|the commons pond:" -A2 /tmp/1.txt | cut -c1-500
+          echo "THE CHECK"; grep "\.\.\. ok\|FAILED\|panicked\|test result\|the west lake:\|the park pond:\|the koi pond:\|the commons pond:" -A2 /tmp/1.txt | cut -c1-500
+          cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture $P > /tmp/2.txt 2>&1 || red=1
+          echo "ON THE COMMONS"; grep "$SHOW" -A2 /tmp/2.txt | cut -c1-500
           sed -i 's/moored(&punts(facts, tag), 0)/moored(\&punts(facts, tag), 1)/' crates/worldd/tests/eden.rs; git diff --stat
-          cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture p1_a_soul_boards_rides_steers_and_lands_the_commons_punt p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore > /tmp/2.txt 2>&1 || red=1
-          echo "ON THE WEST LAKE"; grep "\\.\\.\\. ok\|FAILED\|panicked\|test result\|the commons punt:\|rise at the plank\|body-sunk\|feet and ground" -A2 /tmp/2.txt | cut -c1-500
+          cargo test -p worldd --release --locked --no-fail-fast --test eden -- --ignored --exact --nocapture $P > /tmp/3.txt 2>&1 || red=1
+          echo "ON THE WEST LAKE"; grep "$SHOW" -A2 /tmp/3.txt | cut -c1-500
           [ -z "$red" ]
   walk:
     runs-on: ubuntu-24.04
@@ -71,4 +75,13 @@ jobs:
         run: node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json
       - name: The leg as a pull request runs it
         run: bash v2/tools/ci.sh walk
-      - run: node --test tools/template-clear/*.test.mjs
+      - name: The baselines as this town writes them
+        if: always()
+        run: |
+          node v2/tools/walk-gate/walk.mjs --template eden-2026,mars-two --write
+          echo "BASELINES"; git diff -U0 v2/tools/walk-gate/baseline; echo "END BASELINES"
+      - name: The tests that read the town, the deck's words and the legs
+        if: always()
+        run: |
+          node --test tools/template-clear/*.test.mjs .github/scripts/ci-scope.test.mjs
+          node --test --experimental-strip-types apps/web/src/gen-mesh/deck-rails.test.ts
