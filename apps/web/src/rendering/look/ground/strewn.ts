@@ -173,7 +173,8 @@ export class Strewn {
   private made = '';
   /** Goes up when a thing the page may have merged into a copy was exchanged, or given back. */
   exchanged = 0;
-  constructor() { this.stone.vertexColors = true; this.stone.name = 'look ground strewn'; this.fine.vertexColors = true; this.fine.name = 'look ground strewn near'; this.group.name = 'look ground strewn'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; this.unseen.name = 'look ground left out'; }
+  // a closed body throws its shadow with the side the sun sees: with the far one, light shone in under its foot, and its shaded side was dotted
+  constructor() { this.stone.shadowSide = this.fine.shadowSide = THREE.FrontSide; this.stone.vertexColors = true; this.stone.name = 'look ground strewn'; this.fine.vertexColors = true; this.fine.name = 'look ground strewn near'; this.group.name = 'look ground strewn'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; this.unseen.name = 'look ground left out'; }
   private wear(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, material: THREE.Material) { if (!(mesh as THREE.InstancedMesh).isInstancedMesh) this.exchanged++; this.swapped.push({ mesh, geometry: mesh.geometry, material: mesh.material }); mesh.geometry = geometry; mesh.material = material; }
   /** `key`: another one starts afresh. `rocks`: to be stone; `leave`: drawings of what the ground now makes by itself. */
   /** One new shape is broken at a time, until `until`; true while some are left. */

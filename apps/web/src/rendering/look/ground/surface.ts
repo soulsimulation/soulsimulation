@@ -174,11 +174,18 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   // one part of the land is loose sand, and lies where the wind drops it: behind large things, in hollows, in a few fields.
   // Another is flat bedrock in broken plates under dust. The rest is packed soil: rubble, crust, stones
   float dune = open * ( 1.0 - steep ) * smoothstep( 0.60, 0.70, land.x + ( fine.w - 0.5 ) * 0.07 );
+  // long streaks along the wind: where the dark sand lies thick, and how far it runs over a plate's rim
+  float wisp = 0.5;
+  if ( wild > 0.0 && nearF > 0.0 ) {
+    vec2 wasX = groundDx, wasY = groundDy; groundDx = toWind * groundDx * vec2( 0.17, 1.0 ); groundDy = toWind * groundDy * vec2( 0.17, 1.0 );
+    wisp = mix( wisp, groundRaw( vec2( inWind.x * 0.17, inWind.y + ( soft.x - 0.5 ) * 1.4 ), 1.0 / 14.6, vec2( 1.0, 0.0 ) ).z, nearF ); groundDx = wasX; groundDy = wasY;
+  }
   float bare = uGroundMore.w * open * ( 1.0 - dune ) * smoothstep( 0.49, 0.64, land.y ) * smoothstep( 900.0, 300.0, gFar ), rocky = 0.0; vec4 rock = vec4( 0.0 );
   if ( bare > 0.0 ) { rock = groundAt( gp, ${per(TILE.bedrock)}, ${f(LAYER.bedrock)}, vec2( 0.8480, 0.5299 ), vec2( 0.0 ) ); 
     // an edge is as wide as a pixel is long on the ground: seen flat over the land, plates melt into the soil and do not end in stairs
     float soft_ = 0.14 + 0.36 * smoothstep( 0.05, 0.80, max( length( groundDx ), length( groundDy ) ) );
-    rocky = smoothstep( 0.08 - soft_, 0.08 + soft_, rock.z - 0.80 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
+    float over_ = smoothstep( 0.30, 0.80, land.z + ( wisp - 0.5 ) * 1.1 + ( fine.x - 0.5 ) * 0.35 ); // the sand stands higher there
+    rocky = smoothstep( 0.08 - soft_, 0.08 + soft_, rock.z - 0.32 * over_ - 0.72 + 0.52 * bare - 0.30 * ( lumps2.z - 0.45 ) - 0.30 * ( fine.x - 0.5 ) - 0.5 * ( soft.w - 0.5 ) ); }
   float packed_ = ( 1.0 - dune ) * open * ( 1.0 - rocky );
 
   // ripples: two sizes, only on loose sand, bent round slopes and things, their fields with ragged ends
@@ -213,11 +220,6 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   // tails, no two of a length, onto crests and the sides that face it, down to the single grain
   vec3 gOwn = gBase; float ownShare = mix( uGroundOwn.x, uGroundOwn.y, tended );
   vec3 dust = groundTint( uGroundDust, gOwn, ownShare ), dark = groundTint( uGroundSand, gOwn, ownShare * 0.6 );
-  float wisp = 0.5;
-  if ( wild > 0.0 && nearF > 0.0 ) {
-    groundDx = toWind * groundDx * vec2( 0.17, 1.0 ); groundDy = toWind * groundDy * vec2( 0.17, 1.0 );
-    wisp = mix( wisp, groundRaw( vec2( inWind.x * 0.17, inWind.y + ( soft.x - 0.5 ) * 1.4 ), 1.0 / 14.6, vec2( 1.0, 0.0 ) ).z, nearF );
-  }
   float facing = clamp( - dot( gS, wind ) * 1.6, -1.0, 1.0 ); // a slope that rises with the wind faces it
   float share = 0.20 + 0.50 * wild * smoothstep( 0.05, 0.95, land.z + ( wisp - 0.5 ) * 0.7 + ( fine.x - 0.5 ) * 0.35 + ( lumps2.z - 0.45 ) * 0.25 ) + 0.26 * dune + ( wisp - 0.5 ) * 0.40 - facing * 0.10
     + ( large.z - 0.45 ) * 0.45 * swell + ( ripple.z - 0.45 ) * 0.42 * rippled - ( lumps2.z < 0.45 ? 0.08 : 0.0 ) * settled;
@@ -238,10 +240,11 @@ float groundSparkle = 0.0, groundTouch = 0.0;
   float gGrit = lumps.w > 0.5 ? lumps.w * 2.0 - 1.0 : -1.0; // grit: chips of dark stone, a few pale
   if ( gGrit >= 0.0 ) gBase = mix( gBase, mix( uGroundSand * ( 0.62 + 0.5 * fine.z ), dust, 0.18 + 0.5 * fine.w ), smoothstep( 0.0, 0.16, gGrit ) * 0.75 * min( 1.0, settled * 1.4 ) * ( 1.0 - 0.7 * gather ) );
   gBase = mix( gBase, mix( dust, uGroundRock, 0.45 ) * ( 0.88 + 0.3 * crust.z ), crusted * crust.w * 0.35 );
-  if ( rocky > 0.0 ) { // stone: beds of slightly different tone, dust in its joints and on its flat top
-    vec3 stone = mix( groundTint( uGroundRock, gOwn, uGroundOwn.x * 0.4 ), dust, 0.30 ) * ( 0.70 + 0.48 * rock.w ) * ( 0.90 + 0.22 * grains.z );
+  if ( rocky > 0.0 ) { // stone: beds of slightly different tone; in its joints and on its flat top lies what lies round it, so none shines out of dark sand
+    vec3 stone = mix( groundTint( uGroundRock, gOwn, uGroundOwn.x * 0.4 ), gBase, 0.35 ) * ( 0.70 + 0.48 * rock.w ) * ( 0.90 + 0.22 * grains.z );
     float dusty = smoothstep( 0.30, 0.66, fine.x * 0.35 + soft.x * 0.2 + lumps.z * 0.25 + ( 1.0 - rock.z ) * 0.5 );
-    gBase = mix( gBase, mix( stone, dust, 0.78 * dusty ), rocky ); gLight = mix( gLight, 1.0, 0.6 * rocky );
+    stone = mix( stone, dark * 0.75, 0.70 * smoothstep( 0.22, 0.80, length( rock.xy ) ) ); // its cracks and steps hold dark sand
+    gBase = mix( gBase, mix( stone, gBase * ( 0.90 + 0.20 * rock.w ), 0.60 * dusty ), rocky ); gLight = mix( gLight, 1.0, 0.2 * rocky );
   }
   gBase = mix( gBase, uGroundSand * 0.80, strewn * 0.62 );
   gBase *= gLight * mix( 1.0, uGroundOwn.w, tended );
