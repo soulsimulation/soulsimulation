@@ -7,6 +7,11 @@ use super::*;
 const PHASE: u64 = 28;
 const ROUND: u64 = 29;
 const FILES: [&str; 2] = ["hall/panel_table.json", "hall/panel.json"];
+const CARDS: [&str; 3] = [
+    "games/card_table.json",
+    "games/card_hand.json",
+    "games/table_hand.json",
+];
 const KINDS: [&str; 2] = ["eden:panel_table", "eden:hall_panel"];
 
 /// Member `key` of `v`.
@@ -229,12 +234,7 @@ async fn i9535_a_panel_everybody_has_left_tells_no_stage_and_one_that_stands_tak
 #[tokio::test(flavor = "multi_thread")]
 async fn i9938_a_card_table_everybody_has_left_tells_no_round_and_one_under_way_takes_the_change() {
     let d = scratch("cards-stage");
-    let files = [
-        "games/card_table.json",
-        "games/card_hand.json",
-        "games/table_hand.json",
-    ];
-    let (w, [table]) = stand(&d, &files, cards_as_they_were, ["eden:card_table"]).await;
+    let (w, [table]) = stand(&d, &CARDS, cards_as_they_were, ["eden:card_table"]).await;
     let ok = |h: &mut Hand, verbs: &[&str]| {
         for verb in verbs {
             let got = h.act(&format!("eden:{verb}"), table, BTreeMap::new());
@@ -289,6 +289,58 @@ async fn i9938_a_card_table_everybody_has_left_tells_no_round_and_one_under_way_
     assert_eq!(linked(&w, table, "turn"), 0, "nobody holds the turn");
     round(&mut hands);
     assert_eq!(linked(&w, table, "turn"), 1, "the next to come deals");
+    drop((hands, served));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #10234: the same table in a world made from a template. A round under way as the release's entries come goes on with
+/// them, and, back on the entries the world was made with, is played to its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_in_a_world_from_a_template_goes_on_through_the_mend_and_back() {
+    let d = scratch("cards-fork");
+    let (w, [table]) = stand(&d, &CARDS, cards_as_they_were, ["eden:card_table"]).await;
+    mended_fork::as_made_from_a_template(&w.dir);
+    let first = mended_fork::files(&w.dir.join("entries"));
+    let ok = |h: &mut Hand, verbs: &[&str]| {
+        for verb in verbs {
+            let got = h.act(&format!("eden:{verb}"), table, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{verb}: {got:?}");
+        }
+    };
+    let serves = |tag: &str, from: u64| {
+        let socket = d.join(tag);
+        let served = serve_with(&w, &socket, None);
+        served.line("listening ", 120);
+        (served, both(&socket, &w, from))
+    };
+    let (served, mut hands) = serves("s1", 20);
+    for h in &mut hands {
+        ok(h, &["sit_in", "draw_a_hand"]);
+    }
+    ok(&mut hands[0], &["deal", "play_card"]);
+    take_the_release(&d, &w, 1);
+    drop((hands, served));
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+
+    let (served, mut hands) = serves("s2", 60);
+    ok(&mut hands[1], &["play_card"]);
+    // The world runs on while its way back is made ready.
+    let old = mended_fork::before_the_list(&d.join("old-build"));
+    let (code, said) = entries_back::done(entries_back::back(&w.dir, &old, &d.join("room")));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("put back eden:card_table ")
+            && said.contains("(from what the world was made with)"),
+        "{said}"
+    );
+    drop((hands, served));
+    mended_fork::goes_back(&w.dir);
+    assert_eq!(mended_fork::files(&w.dir.join("entries")), first);
+
+    let (served, mut hands) = serves("s3", 100);
+    ok(&mut hands[0], &["play_card"]);
+    ok(&mut hands[1], &["play_fourth_card", "take_the_pile"]);
+    assert_eq!(linked(&w, table, "winner"), 1, "the round is won");
     drop((hands, served));
     let _ = std::fs::remove_dir_all(&d);
 }

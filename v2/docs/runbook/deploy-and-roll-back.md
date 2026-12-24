@@ -87,8 +87,12 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    out of (`entries.slot-unopened`). A kind the old build leaves out goes back all the same, since nothing of it could
    be used otherwise, and the timeline says `unserved: entries.<name>: <world>: <kind>: ...` for each such use. The
    world runs on while this is read: what a Soul does between then and the restart is not seen. The old build is then asked once more on the scratch copy with the mix.
-   A world made from a template also gets back every entry it was made with (#10234), whatever the old build names: that
-   build may start with no other. Nothing holds these, and an old build that cannot be asked stops the other kinds only.
+   A world made from a template, where a release changed entries it was made with (#10234), needs those on a build from
+   before that: it starts with no other. So they are made ready as `entries.back` before the old build is asked anything,
+   and go in however the asking ends, late or not at all; nothing holds these, and only the other kinds wait for the old
+   build. One that says it starts with the release's (`entries-fit`, from `worldd entries unread`) is given them: the
+   set that was ready goes again, and this world is as any other. Nothing is put back in such a world that its start
+   would refuse: a kind with no such entry is `entries.no-earlier`.
 4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step
    (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
    release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.
@@ -109,7 +113,8 @@ kind whether or not anything is in it.
 
 This never stops a rollback. If the check fails, the build being left is from before #9512, or it is not done within
 its limit (`--entries-within-s`, 300 s), the timeline says `entries: not put back: <why>` and the code goes back as
-before, with the entries the world has. A deploy that rolls itself back after the new build wrote a record does the
+before, with the entries the world has; where a set was ready by then (above), `entries: <why>: the set it had ready by
+then goes in`. A deploy that rolls itself back after the new build wrote a record does the
 same; one whose new build wrote nothing puts the world's own set back whole, as does a rollback of a world never
 started on the release's set.
 

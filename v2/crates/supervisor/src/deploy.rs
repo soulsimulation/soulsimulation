@@ -1665,6 +1665,9 @@ pub const ENTRIES_BACK_WITHIN: Duration = Duration::from_secs(300);
 const LEFT_OUT: &str = " is left out of the kinds acts read their fields from: ";
 /// The last line of `worldd entries unread`, before the number of kinds it named.
 pub const UNREAD_END: &str = "entries-unread ";
+/// What `worldd entries unread` says of a world made from a template that this build would start with the entries it has
+/// (#10234). A build that knows no entry of such a world but those it was made with has no such word.
+pub const ENTRIES_FIT: &str = "entries-fit";
 
 /// What a rollback does about the world's entries (#9512).
 #[derive(Clone, Copy, Debug)]
@@ -1763,11 +1766,16 @@ pub fn run_within(
     }
 }
 
-/// The kinds `build` leaves out of a world's entries, each with its reason (#9512): asked on a scratch copy of the
-/// world's folder `state` (into `scratch`, which it empties), with the entries under `entries` in place of the
-/// world's when given. A build that has `worldd entries unread` answers by it. One from before has no command: it is
-/// started on the copy, as a rehearsal starts it, and its start names each (`left_out_said`); it is stopped once it
-/// serves. The served folder is only read. Errors: `entries.unasked: <why>`.
+/// What a build says of a world's entries ([`asked`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Asked {
+    /// The kinds it leaves out, each with its reason.
+    pub left_out: BTreeMap<String, String>,
+    /// It said of a world made from a template that it would start with these entries ([`ENTRIES_FIT`]).
+    pub fits: bool,
+}
+
+/// [`asked`], the kinds alone.
 pub fn left_out(
     build: &Path,
     state: &Path,
@@ -1775,6 +1783,22 @@ pub fn left_out(
     entries: Option<&Path>,
     within: Duration,
 ) -> Result<BTreeMap<String, String>, String> {
+    asked(build, state, scratch, entries, within).map(|a| a.left_out)
+}
+
+/// The kinds `build` leaves out of a world's entries, each with its reason (#9512): asked on a scratch copy of the
+/// world's folder `state` (into `scratch`, which it empties), with the entries under `entries` in place of the
+/// world's when given. A build that has `worldd entries unread` answers by it. One from before has no command: it is
+/// started on the copy, as a rehearsal starts it, and its start names each (`left_out_said`); it is stopped once it
+/// serves, and one that ends before that is not waited for. The served folder is only read. Errors:
+/// `entries.unasked: <why>`.
+pub fn asked(
+    build: &Path,
+    state: &Path,
+    scratch: &Path,
+    entries: Option<&Path>,
+    within: Duration,
+) -> Result<Asked, String> {
     let until = Instant::now() + within;
     let unasked = |why: String| format!("entries.unasked: {why}");
     let _ = std::fs::remove_dir_all(scratch);
@@ -1790,11 +1814,14 @@ pub fn left_out(
             let said = std::fs::read_to_string(&out).unwrap_or_default();
             // Only a build that has the command ends its answer so.
             if said.lines().any(|l| l.starts_with(UNREAD_END)) {
-                return Ok(said
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("unread ")?.split_once(": "))
-                    .map(|(k, why)| (k.to_owned(), why.to_owned()))
-                    .collect());
+                let each = said.lines();
+                let left = each.filter_map(|l| l.strip_prefix("unread ")?.split_once(": "));
+                return Ok(Asked {
+                    left_out: left
+                        .map(|(k, why)| (k.to_owned(), why.to_owned()))
+                        .collect(),
+                    fits: said.lines().any(|l| l == ENTRIES_FIT),
+                });
             }
         }
         Err(why) if why == "late" => {
@@ -1816,21 +1843,32 @@ pub fn left_out(
         .stderr(said)
         .spawn()
         .map_err(|e| unasked(format!("no start: {e}")))?;
-    let child = Killed(child);
-    let served = connect(
+    let mut child = Killed(child);
+    let mut ended = None;
+    let served = connect_or_exit(
         &socket_path(scratch),
         until.saturating_duration_since(Instant::now()),
+        &mut || {
+            ended = child.0.try_wait().ok().flatten();
+            ended.map(|status| status.to_string())
+        },
     );
     drop(child);
     let said = std::fs::read_to_string(&err).unwrap_or_default();
-    if served.is_none() {
+    if served.is_err() {
+        let how = match ended {
+            Some(status) => format!("it ended, {status}"),
+            None => format!("not within {} s", within.as_secs()),
+        };
         return Err(unasked(format!(
-            "the build did not serve the scratch copy within {} s (it said: {})",
-            within.as_secs(),
+            "the build did not serve the scratch copy: {how} (it said: {})",
             last_said(scratch)
         )));
     }
-    Ok(left_out_said(&said))
+    Ok(Asked {
+        left_out: left_out_said(&said),
+        fits: false,
+    })
 }
 
 /// Beside the set a deploy kept ([`ENTRIES_BEFORE`]), which build served it and which replaced it (#9512):
@@ -2243,7 +2281,9 @@ impl Deploy<'_> {
     /// for the mix (`worldd entries back`: the old build asked on a scratch copy, the kinds it cannot read taken from
     /// [`ENTRIES_BEFORE`] or `back.kinds` where the world's state fits them, the mix tried once), as
     /// [`ENTRIES_BACK`]. Every line it says is noted. Whatever fails, or is not done within `back.within`, leaves the
-    /// entries as they are and says so: the rollback goes on.
+    /// entries as they are and says so: the rollback goes on. For a world made from a template it has the entries that
+    /// world was made with ready there before it asks the old build anything (#10234): a set that is ready goes in
+    /// however the check ends.
     fn entries_back(
         &self,
         old: &[u8],
@@ -2279,6 +2319,9 @@ impl Deploy<'_> {
         let scratch = room.join(format!("{}b", &to_hex(old)[..15]));
         let said = room.join(format!("{}b.out", &to_hex(old)[..15]));
         let _ = std::fs::create_dir_all(&room);
+        // One an earlier rollback left is not this one's.
+        let staged = state.join(ENTRIES_BACK);
+        let _ = std::fs::remove_dir_all(&staged);
         let mut ask = cleared(&self.path(new));
         ask.args(["entries", "back", "--dir"])
             .arg(&state)
@@ -2300,22 +2343,30 @@ impl Deploy<'_> {
             }
         }
         let _ = std::fs::remove_dir_all(&scratch);
-        let staged = state.join(ENTRIES_BACK);
-        match ended {
-            Ok(0) if staged.is_dir() => return Some(false),
-            Ok(0) => {}
-            Ok(2) => note(
-                "entries: not put back: the build being left has no `entries back` (one from before #9512)".into(),
+        let why = match ended {
+            Ok(0) => None,
+            Ok(2) => Some(
+                "the build being left has no `entries back` (one from before #9512)".to_owned(),
             ),
-            Ok(n) => note(format!("entries: not put back: the check ended {n}")),
-            Err(why) if why == "late" => note(format!(
-                "entries: not put back: the check did not end within {} s; the code goes back as it is",
+            Ok(n) => Some(format!("the check ended {n}")),
+            Err(why) if why == "late" => Some(format!(
+                "the check did not end within {} s",
                 back.within.as_secs()
             )),
-            Err(why) => note(format!("entries: not put back: {why}")),
+            Err(why) => Some(why),
+        };
+        // It has its name only once it is whole.
+        let ready = staged.is_dir();
+        match why {
+            Some(why) if ready => note(format!(
+                "entries: {why}: the set it had ready by then goes in"
+            )),
+            Some(why) => note(format!(
+                "entries: not put back: {why}; the code goes back as it is"
+            )),
+            None => {}
         }
-        let _ = std::fs::remove_dir_all(&staged);
-        None
+        ready.then_some(false)
     }
 
     /// [`Deploy::roll_back`], with what it does about the entries: `back`, or nothing for none.
@@ -4028,6 +4079,29 @@ mod tests {
         let left = left_out(&build_path(&root, &new), &state, &scratch, None, within).unwrap();
         let why = "entry-value: x".to_owned();
         assert_eq!(left, BTreeMap::from([("test:c".to_owned(), why)]));
+        assert!(!asked(&build_path(&root, &new), &state, &scratch, None, within).unwrap().fits);
+        // One that says it starts a world made from a template with the entries it has (#10234).
+        let knows = planted(
+            &root,
+            b"knows",
+            "echo 'unread test:c: x'; echo 'entries-fit'; echo 'entries-unread 1'",
+        );
+        let said = asked(&build_path(&root, &knows), &state, &scratch, None, within).unwrap();
+        assert!(said.fits && said.left_out.len() == 1, "{said:?}");
+        // One that ends before it serves is not waited for, and what it said is told (#10234).
+        let ends = planted(
+            &root,
+            b"ends",
+            "if [ \"$1\" = entries ]; then exit 2; fi\necho 'worldd: stand-in: refused' >&2; exit 3",
+        );
+        let t0 = Instant::now();
+        let why = asked(&build_path(&root, &ends), &state, &scratch, None, within).unwrap_err();
+        assert!(
+            why.starts_with("entries.unasked: ") && why.contains("it ended, exit status: 3"),
+            "{why}"
+        );
+        assert!(why.contains("stand-in: refused"), "{why}");
+        assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
         // One whose start never serves: given up at the limit.
         let hung = planted(
             &root,
@@ -4103,6 +4177,7 @@ mod tests {
              rm -rf \"$d/entries.back\" \"$d/entries.next\"\n\
              cp -R \"$d/entries\" \"$d/entries.back\"\n\
              cp \"$d/entries.before/a.json\" \"$d/entries.back/a.json\"\n\
+             if [ -f \"$d/hangs\" ]; then sleep 30; fi\n\
              echo 'entries: w: put back test:a 1..2 (from entries.before)'",
         );
         let before = planted(&root, b"before-9512", "exit 2");
@@ -4192,6 +4267,17 @@ mod tests {
         assert!(said.contains("did not end within 1 s"), "{said}");
         assert!(took < Duration::from_secs(10), "{took:?}");
         assert_eq!(sets(), are("a newer", "c changed", None, Some("a")));
+        // A check that had its set ready and then does not come back, as one that waits for the old build: that set goes
+        // in (#10234).
+        released();
+        write("", "hangs", "");
+        let (said, took) = back(&new, 1);
+        assert!(
+            said.contains("did not end within 1 s: the set it had ready by then goes in"),
+            "{said}"
+        );
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
         // A deploy killed as it swapped the release's set in, the world never started on it: its own set goes back whole.
         let _ = std::fs::remove_dir_all(&state);
         write("entries", "a.json", "a");

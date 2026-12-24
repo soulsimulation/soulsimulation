@@ -194,7 +194,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    entry in the world is neither the one it was made with nor one a release put there. No kind gets another hash, so the
    log before replays unchanged. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
    lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
-   list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own. No
+   list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
+   stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
+   `closed`) has a line of the plan of its own, `who is told what is in <kind>: was ..., now ...`: the past that was
+   published stays as it was, and what is published from the restart on goes by the new entry. No
    entry is added of a kind the fork's header already pins by some revision. Its start takes an entry its `boot` does not
    name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
    changed header or `boot`), and defines it at its first tick as above. A creator's own kind
@@ -354,9 +357,13 @@ The entries the old build cannot read are put back on the way, from the world's 
 library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
 rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).
 
-A fork whose entries a release changed gets all those it was made with back (#10234), from its `entries.made/`, whatever
-the old build says of them: an older build may know no others and would not start (`served-fork-support-mismatch`). The
-rollback names each (`put back <kind> ... (from what the world was made with)`), and the next release changes them again.
+A fork whose entries a release changed (#10234) keeps them on the way back to a build that starts with them (it says so
+itself: `worldd entries unread` prints `entries-fit`), but for the kinds that build cannot read, as any world. A build from
+before that knows no entries of a fork but those it was made with and would not start (`served-fork-support-mismatch`): the
+fork gets all of those back, from its `entries.made/`, whatever that build says or does. They are ready before it is
+asked anything, so nothing it does, and no limit, can keep them back. The rollback names each (`put back <kind> ... (from
+what the world was made with)`), and what the release had in their place is kept in `entries.made/left/`: the next release
+changes them again, and knows by it what the world's things hold.
 
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an

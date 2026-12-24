@@ -15,6 +15,56 @@ fn rack(high: i64, room: i64, name: &str) -> String {
     )
 }
 
+/// The number of the state field [`counted`] gives a rack.
+const TURN: u64 = 62;
+
+/// `rack` with a state field more, as a release that gives a game its turns adds one.
+fn counted(rack: &str) -> String {
+    let field = format!(
+        r#""state": {{ "turn": {{ "n": {TURN}, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9,
+    "audience": {{ "rule": "everyone" }} }} }},
+  "points":"#
+    );
+    rack.replacen("\"points\":", &field, 1)
+}
+
+/// A build from before a release could change an entry of a world made from a template, at `at`: it has no `entries
+/// unread`, and a copy of a world to be tried it finds without the list, which it does not know.
+pub(super) fn before_the_list(at: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let exe = env!("CARGO_BIN_EXE_worldd").replace('\'', "'\\''");
+    let text = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = entries ]; then echo usage >&2; exit 2; fi\n\
+         if [ \"$1\" = serve ] && [ -n \"$WORLDD_REHEARSAL\" ]; then rm -rf \"$3/entries.made\"; fi\n\
+         exec '{exe}' \"$@\"\n"
+    );
+    std::fs::write(at, text).unwrap();
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    at.to_owned()
+}
+
+/// The set a rollback has ready takes the place of the world's entries, as the rollback puts it there.
+pub(super) fn goes_back(dir: &Path) {
+    let _ = std::fs::remove_dir_all(dir.join("entries.before"));
+    std::fs::rename(dir.join("entries.back"), dir.join("entries.before")).unwrap();
+    supervisor::deploy::swap_entries(dir, false).unwrap();
+}
+
+/// The world [`made_from_empty`] made at `dir`, as the served tests know one.
+fn world_of(dir: &Path, ground: Id) -> Seeded {
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    Seeded {
+        dir: dir.to_owned(),
+        souls: Vec::new(),
+        root: Id::new(Scope([0xcd; 16]), 0).unwrap(),
+        zone: header.zone,
+        ground,
+        wall: header.kinds[0].clone(),
+    }
+}
+
 /// A made-up thing, `side` mm each way.
 fn cube(kind: &str, side: i64) -> String {
     format!(
@@ -35,7 +85,7 @@ fn library(at: &Path, more: &[(&str, String)]) -> PathBuf {
 }
 
 /// Every file under `at`, by its path there.
-fn files(at: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn files(at: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
     let mut folders = vec![at.to_owned()];
     while let Some(f) = folders.pop() {
@@ -133,13 +183,18 @@ fn times(dir: &Path) -> Vec<i64> {
 #[test]
 fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let d = scratch("fk10234");
-    // The release before: a rack with a place 300 mm wide, a crate, a cup, a stool and a stand of one place.
+    // The release before: a rack with a place 300 mm wide, a crate, a cup, a stool, a stand of one place and a box that
+    // everyone sees into.
     let stand = rack(700, 400, "stand").replace("eden:trial_rack", "eden:trial_stand");
     let two = stand.replace(
         "\"stand\": \"front\" } }",
         "\"stand\": \"front\" }, \"high\": { \"admits\": \"thing\", \"most\": 1, \"at_mm\": [300, 700, 200] } }",
     );
     assert_ne!(two, stand);
+    let open = rack(700, 400, "box").replace("eden:trial_rack", "eden:trial_box");
+    let shut = r#""closed": { "audience": { "rule": "creator" }, "fields": [] }, "points":"#;
+    let closed = open.replacen("\"points\":", shut, 1);
+    assert_ne!(closed, open);
     let old = library(
         &d.join("old"),
         &[
@@ -148,18 +203,20 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
             ("cup.json", cube("cup", 80)),
             ("stool.json", cube("stool", 450)),
             ("stand.json", stand),
+            ("box.json", open),
         ],
     );
-    // The release: the rack's place is 50 mm higher and 400 mm wide, and the rack says another name; the stand has a
-    // place more; the stool is wider.
+    // The release: the rack's place is 50 mm higher and 400 mm wide, and the rack has a turn and says another name; the
+    // stand has a place more; the stool is wider; only the world's creator sees into the box.
     let release = library(
         &d.join("release"),
         &[
-            ("rack.json", rack(750, 400, "wide rack")),
+            ("rack.json", counted(&rack(750, 400, "wide rack"))),
             ("crate.json", cube("crate", 350)),
             ("cup.json", cube("cup", 80)),
             ("stool.json", cube("stool", 500)),
             ("stand.json", two),
+            ("box.json", closed),
         ],
     );
     let (dir, ground) = made_from_empty(&d, &old);
@@ -171,19 +228,13 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         let is = |k: &&Name| replica::world_model::plain(k.as_str()) == plain;
         head.kinds.iter().find(is).expect("pinned").clone()
     };
-    let (rack_pin, crate_pin, cup_pin) = (
+    let (rack_pin, crate_pin, cup_pin, box_pin) = (
         pin("eden:trial_rack"),
         pin("eden:trial_crate"),
         pin("eden:trial_cup"),
+        pin("eden:trial_box"),
     );
-    let w = Seeded {
-        dir: dir.clone(),
-        souls: Vec::new(),
-        root: Id::new(Scope([0xcd; 16]), 0).unwrap(),
-        zone: head.zone,
-        ground,
-        wall: rack_pin.clone(),
-    };
+    let w = world_of(&dir, ground);
     let (c, by) = creator(0xab);
     let bucket = d.join("store");
     record(&bucket, &w, c);
@@ -220,7 +271,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
                     support,
                 },
                 audience: Audience::Everyone,
-                fields: BTreeMap::new(),
+                fields: match at {
+                    Ok(20) => BTreeMap::from([(TURN, int(7))]),
+                    _ => BTreeMap::new(),
+                },
             };
             let bytes = edit_intent(&w, by, sequence, planned, op);
             world
@@ -236,10 +290,12 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         }
     };
 
-    // Lived in on the release before: a rack, a cup in it.
+    // Lived in on the release before: a rack, a box with a cup in it, a cup in the rack.
     let s = starts(&w, "s1");
     let mut world = connect_socket(&d.join("s1"));
     let rack_id = place(&mut world, &rack_pin, Ok(5)).names[&1];
+    let box_id = place(&mut world, &box_pin, Ok(12)).names[&1];
+    let inside = place(&mut world, &cup_pin, Err(box_id)).names[&1];
     let cup = place(&mut world, &cup_pin, Err(rack_id));
     assert_eq!(cup.kind, 1, "{cup:?}");
     let cup = cup.names[&1];
@@ -258,6 +314,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let shows = |at: i64| looked_back(&bucket, &dir, at).expect("a moment");
     let was_shown: Vec<_> = moments.iter().map(|t| shows(*t)).collect();
     let cup_was = shows(cup_came).nodes[&cup].clone();
+    assert!(shows(cup_came).nodes.contains_key(&inside), "in the box");
     let was_state = state_after(&dir, &kept.join("checkpoints"), past.len());
     assert!(was_shown.last().unwrap().nodes.contains_key(&rack_id));
 
@@ -290,12 +347,17 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let (code, said) = entries_cmd("plan", &dir, &release);
     println!("plan:\n{said}");
     assert_eq!(code, 0, "{said}");
-    for line in ["change eden:trial_rack ", "change eden:trial_stool "] {
+    for line in [
+        "change eden:trial_rack ",
+        "change eden:trial_stool ",
+        "change eden:trial_box ",
+        "who is told what is in eden:trial_box: was everyone, now {",
+    ] {
         assert!(said.contains(&format!("entries: w: {line}")), "{said}");
     }
     assert!(
         said.contains("kept: entries.pin-changed: w: eden:trial_stand: ")
-            && said.contains("2 would change, 0 would be added"),
+            && said.contains("3 would change, 0 would be added"),
         "{said}"
     );
     assert!(!dir.join("entries.made").exists(), "a plan writes nothing");
@@ -304,7 +366,12 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert_eq!(code, 0, "{said}");
     let made = files(&dir.join("entries.made"));
     assert_eq!(made["eden.trial_rack.json"], seeded["eden.trial_rack.json"]);
-    assert_eq!(made.len(), 3, "two entries and the list: {:?}", made.keys());
+    assert_eq!(
+        made.len(),
+        4,
+        "three entries and the list: {:?}",
+        made.keys()
+    );
     drop(starts(&w, "s2"));
     assert_eq!(files(&dir.join("entries")), seeded);
     assert!(!dir.join("entries.damaged").exists());
@@ -317,9 +384,12 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let got = place(&mut world, &crate_pin, Err(rack_id));
     assert_eq!(got.kind, 1, "{got:?}");
     let crate_id = got.names[&1];
-    checkpoint_holds(&dir, &[rack_id, cup, crate_id]);
+    // A rack that has a value of the release's own field.
+    let turned = place(&mut world, &rack_pin, Ok(20)).names[&1];
+    checkpoint_holds(&dir, &[rack_id, cup, crate_id, turned]);
     drop(world);
     stops(s);
+    let had = fork_node(&dir, turned);
     let (_, crate_came) = first_shown(&bucket, &dir, crate_id);
     for f in ["boot", "header"] {
         let now = std::fs::read(dir.join(f)).unwrap();
@@ -333,7 +403,7 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     );
 
     // The past: its records are the same bytes; from the checkpoint before the mend they give the same state; and the
-    // kept history shows each moment of it as it did.
+    // kept history shows each moment of it as it did, what was in the box as well.
     let now = log_records(&w);
     assert!(now.len() > past.len() && now.starts_with(&past));
     let is_state = state_after(&dir, &kept.join("checkpoints"), past.len());
@@ -346,11 +416,16 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // One history, on through the mend.
     let now = shows(crate_came);
     assert!(crate_came > cup_came && now.nodes.contains_key(&cup));
+    println!(
+        "after the mend, what is in the box is shown: {}",
+        now.nodes.contains_key(&inside)
+    );
 
     // The same release again has nothing to give; the next one mends its own mend, and the first entry stays kept.
     let (_, said) = entries_cmd("stage", &dir, &release);
     assert!(said.contains("(nothing to stage)"), "{said}");
-    std::fs::write(release.join("rack.json"), rack(750, 400, "rack again")).unwrap();
+    let again = counted(&rack(750, 400, "rack again"));
+    std::fs::write(release.join("rack.json"), again).unwrap();
     let (code, said) = entries_cmd("stage", &dir, &release);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("1 changed and 0 added staged"), "{said}");
@@ -360,45 +435,106 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         seeded["eden.trial_rack.json"]
     );
 
-    // Back to an older build: the entries the world was made with, whatever that build says; the crate stays in the
-    // place that is too small for it again, and the world starts.
-    let out = Command::new(env!("CARGO_BIN_EXE_worldd"))
-        .args(["entries", "back", "--dir"])
-        .arg(&dir)
-        .arg("--old")
-        .arg(env!("CARGO_BIN_EXE_worldd"))
-        .arg("--scratch")
-        .arg(d.join("room"))
-        .env_remove("WORLDS_ROOT")
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stdout);
-    println!("back:\n{said}");
-    assert!(out.status.success(), "{said}");
-    for kind in ["eden:trial_rack", "eden:trial_stool"] {
+    // Back to a build that starts with a release's entries, as this one does: they stay.
+    let mended = files(&dir.join("entries"));
+    let room = d.join("room");
+    let this = Path::new(env!("CARGO_BIN_EXE_worldd"));
+    let (code, said) = entries_back::done(entries_back::back(&dir, this, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("the old build starts with the entries a release put there: they stay")
+            && said.contains("nothing to put back"),
+        "{said}"
+    );
+    assert_eq!(files(&dir.join("entries")), mended);
+    assert!(!dir.join("entries.back").exists());
+
+    // Back to one from before: it has no such question and does not start on the release's entries, which is seen as it
+    // ends and not waited for. It gets the entries the world was made with, and what the world uses of the release's is
+    // said; the crate stays in the place that is too small for it again, and the world starts.
+    let old = before_the_list(&d.join("old-build"));
+    let began = Instant::now();
+    let (code, said) = entries_back::done(entries_back::back(&dir, &old, &room));
+    let took = began.elapsed();
+    println!("the way back took {} ms", took.as_millis());
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        took < Duration::from_secs(150),
+        "{took:?}: not to its limit"
+    );
+    for kind in ["eden:trial_rack", "eden:trial_stool", "eden:trial_box"] {
         assert!(
             said.contains(&format!("entries: w: put back {kind} ")),
             "{said}"
         );
     }
-    assert!(
-        said.contains("(from what the world was made with)"),
-        "{said}"
-    );
+    for line in [
+        "(from what the world was made with)",
+        "unserved: entries.state-removed: w: eden:trial_rack: put back all the same: state field turn is gone",
+        "entries: w: who is told what is in eden:trial_box: was {",
+        "entries: w: 3 put back for the old build, 0 kept",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
     assert_eq!(files(&dir.join("entries.back")), seeded);
-    std::fs::remove_dir_all(dir.join("entries.before")).unwrap();
-    std::fs::rename(dir.join("entries.back"), dir.join("entries.before")).unwrap();
-    supervisor::deploy::swap_entries(&dir, false).unwrap();
+    goes_back(&dir);
     // As a build that knows no list finds it.
-    std::fs::rename(dir.join("entries.made"), d.join("list")).unwrap();
+    let list = dir.join("entries.made");
+    std::fs::rename(&list, d.join("list")).unwrap();
     worldd::boot::fork_fits(&dir).expect("what the world was made with");
     drop(starts(&w, "s4"));
     assert_eq!(fork_node(&dir, crate_id).0, crate_pin.as_str());
+    std::fs::rename(d.join("list"), &list).unwrap();
+
+    // The next release mends them again: the value the one rack has is of the field the release gave it.
+    let (code, said) = entries_cmd("stage", &dir, &release);
+    println!("the next release:\n{said}");
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("3 changed and 0 added staged"), "{said}");
+    assert!(!said.contains("entries.state-"), "{said}");
+    supervisor::deploy::swap_entries(&dir, true).unwrap();
+    drop(starts(&w, "s5"));
+    assert_eq!(files(&dir.join("entries")), mended);
+    assert_eq!(fork_node(&dir, turned), had);
+    for (t, was) in moments.iter().zip(&was_shown) {
+        assert_eq!(*was, shows(*t), "the world at {t} µs, in the end");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A world made after the release, from a template of its own entries, goes back to the build before: none of them is
+/// one a release changed, and the older library's would be refused by its start, so its entries stay, and it is said.
+#[test]
+fn a_world_made_after_the_release_keeps_its_own_entries_on_the_way_back() {
+    let d = scratch("fk10234-after");
+    let before = rack(700, 300, "rack");
+    let newer = before.replacen('{', "{ \"from\": \"a newer release\",", 1);
+    let old = library(&d.join("old"), &[("rack.json", before)]);
+    let release = library(&d.join("release"), &[("rack.json", newer)]);
+    let (dir, ground) = made_from_empty(&d, &release);
+    let w = world_of(&dir, ground);
+    let s = serve_with(&w, &d.join("s1"), None);
+    s.line("listening ", 300);
+    stops(s);
+    let was = files(&dir);
+    // It leaves out what has a section it does not know, and starts.
+    let build = entries_back::old_build(&d.join("old-build"), true);
+    let mut back = entries_back::back(&dir, &build, &d.join("room"));
+    back.arg("--kinds").arg(&old);
+    let (code, said) = entries_back::done(back);
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("kept: entries.no-earlier: w: eden:trial_rack: the old build leaves it out")
+            && said.contains("that a start of this world would take"),
+        "{said}"
+    );
+    assert_eq!(files(&dir), was, "nothing is staged, nothing changed");
+    worldd::boot::fork_fits(&dir).expect("as made");
     let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The world at `dir` as one made from a template with the entries it has: its `boot` names each by its hash.
-fn as_made_from_a_template(dir: &Path) {
+pub(super) fn as_made_from_a_template(dir: &Path) {
     let meta = std::fs::read_to_string(dir.join("world.json")).unwrap();
     let (fields, _) = meta.rsplit_once('}').unwrap();
     let meta = format!("{fields}, \"fork\": true}}");

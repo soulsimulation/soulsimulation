@@ -795,13 +795,18 @@ for (const name of words('DRILL')) test(`drill: a world made from ${name} comes 
 
 // #10234: a release mends an entry of a world made from a template. Its `boot` names the one it was made with, and
 // `entries.made` in its folder says which text a release put there and keeps the first. With MADE_BIN, MADE_ROOT the world
-// is made and served by that older build, and opened by it again after the rollback.
+// is made and served by that older build, and opened by it again after the rollback. Without, the older build is this one
+// behind a script that knows of none of it, as those from before do: it has no question about entries, and what it is
+// given to try has no list.
 test('a world whose entries a release mended comes back whole, or with the ones it was made with, or not at all', async () => {
-  const d = mkdtempSync(join(tmpdir(), 'rme-')), here = join(d, 'worldd-of-the-release'), older = join(MADE_BIN, 'worldd'), kinds = join(ROOT, 'content/kinds');
+  const d = mkdtempSync(join(tmpdir(), 'rme-')), here = join(d, 'worldd-of-the-release'), older = process.env.MADE_BIN ? join(MADE_BIN, 'worldd') : join(d, 'worldd-of-before'), kinds = join(ROOT, 'content/kinds');
   const none = join(d, 'none'), shelf = 'containers/swap_shelf.json';
   mkdirSync(none);
-  // This build under a hash of its own, so that it is another build where MADE_BIN is not given.
   writeFileSync(here, `#!/bin/sh\nexec '${join(BIN, 'worldd')}' "$@"\n`, { mode: 0o755 });
+  if (!process.env.MADE_BIN) {
+    const lacks = 'if [ "$1" = entries ]; then echo usage >&2; exit 2; fi\nif [ "$1" = serve ] && [ -n "$WORLDD_REHEARSAL" ]; then rm -rf "$3/entries.made"; fi';
+    writeFileSync(older, `#!/bin/sh\n${lacks}\nexec '${join(BIN, 'worldd')}' "$@"\n`, { mode: 0o755 });
+  }
   try {
     // The release before has a shelf with less room in its places.
     const before = join(d, 'kinds-before');
@@ -821,6 +826,8 @@ test('a world whose entries a release mended comes back whole, or with the ones 
     await serving(older, m.dir, m, async () => {});
     const first = support(m.dir), entries = (s) => Object.fromEntries(Object.entries(s).filter(([f]) => f.startsWith('entries/')));
     assert.ok(!Object.keys(first).some((f) => f.startsWith('entries.made')), 'a world no release has changed has no list');
+    // A build from before #9580 ships no support of its own.
+    const shipped = files(m.backup).some((f) => /\/support$/.test(f));
 
     // The release: seen before it, then as it moves a sleeper; the world starts on it, and its stores are shipped.
     const plan = sh(here, ['entries', 'plan', '--dir', m.dir, '--kinds', kinds]);
@@ -843,56 +850,66 @@ test('a world whose entries a release mended comes back whole, or with the ones 
     const up = await starts(whole.to, m.env);
     assert.ok(up.ok, `it starts; it said:\n${up.said}`);
 
-    // A copy of its support by a tool that does not know the list: every one of it is the same but for those files.
-    const blind = join(d, 'blind');
-    cpSync(m.backup, blind, { recursive: true });
-    const lacking = (plain) => {
-      const out = [];
-      for (let i = 0; i < plain.length;) {
-        const n = plain.readUInt32BE(i), name = plain.subarray(i + 4, i + 4 + n).toString();
-        const end = i + 12 + n + Number(plain.readBigUInt64BE(i + 4 + n));
-        if (!name.startsWith('entries.made/')) out.push(plain.subarray(i, end));
-        i = end;
+    if (shipped) {
+      // A copy of its support by a tool that does not know the list: every one of it is the same but for those files.
+      const blind = join(d, 'blind');
+      cpSync(m.backup, blind, { recursive: true });
+      const lacking = (plain) => {
+        const out = [];
+        for (let i = 0; i < plain.length;) {
+          const n = plain.readUInt32BE(i), name = plain.subarray(i + 4, i + 4 + n).toString();
+          const end = i + 12 + n + Number(plain.readBigUInt64BE(i + 4 + n));
+          if (!name.startsWith('entries.made/')) out.push(plain.subarray(i, end));
+          i = end;
+        }
+        return Buffer.concat(out);
+      };
+      let cut = 0;
+      for (const f of files(blind).filter((f) => /\/support$|\/supports\//.test(f))) {
+        const plain = opened(readFileSync(join(blind, f)), f), less = lacking(plain);
+        if (less.length === plain.length) continue;
+        cut += 1;
+        rmSync(join(blind, f));
+        const to = f.endsWith('/support') ? f : f.replace(/[0-9a-f]{64}$/, createHash('sha256').update(less).digest('hex'));
+        writeFileSync(join(blind, to), sealed(less, to));
       }
-      return Buffer.concat(out);
-    };
-    let cut = 0;
-    for (const f of files(blind).filter((f) => /\/support$|\/supports\//.test(f))) {
-      const plain = opened(readFileSync(join(blind, f)), f), less = lacking(plain);
-      if (less.length === plain.length) continue;
-      cut += 1;
-      rmSync(join(blind, f));
-      const to = f.endsWith('/support') ? f : f.replace(/[0-9a-f]{64}$/, createHash('sha256').update(less).digest('hex'));
-      writeFileSync(join(blind, to), sealed(less, to));
+      assert.ok(cut >= 2, `the newest copy and the one kept beside it: ${cut}`);
+      const blindEnv = { ...m.env, SOULS_BACKUP_URL: `folder:${blind}` };
+      // It is not used, and says why. The copy from before the release fits: the world comes back as it was made.
+      const earlier = back('earlier', blindEnv);
+      console.log(`a copy without the list: exit ${earlier.r.status}\n${earlier.r.stdout}${earlier.r.stderr}`);
+      assert.equal(earlier.r.status, 0);
+      assert.match(earlier.r.stdout, /does not fit its facts and header \(.*a file boot names differs\): not used: its newest copy/);
+      assert.deepEqual(entries(support(earlier.to)), entries(first), 'the entries it was made with');
+      const up2 = await starts(earlier.to, blindEnv);
+      assert.ok(up2.ok, `it starts; it said:\n${up2.said}`);
+      // With no copy from before: refused, and nothing is left.
+      for (const f of files(blind).filter((f) => /\/supports\//.test(f))) {
+        if (unpacked(opened(readFileSync(join(blind, f)), f))[`entries/${at}`] === first[`entries/${at}`]) rmSync(join(blind, f));
+      }
+      const no = back('none', blindEnv);
+      console.log(`and none from before: exit ${no.r.status}\n${no.r.stderr}`);
+      assert.equal(no.r.status, 2, 'refused, not "restored"');
+      assert.match(no.r.stderr, /restore-support-mismatch/);
+      assert.deepEqual(no.left, [], 'nothing is left');
     }
-    assert.ok(cut >= 2, `the newest copy and the one kept beside it: ${cut}`);
-    const blindEnv = { ...m.env, SOULS_BACKUP_URL: `folder:${blind}` };
-    // It is not used, and says why. The copy from before the release fits: the world comes back as it was made.
-    const earlier = back('earlier', blindEnv);
-    console.log(`a copy without the list: exit ${earlier.r.status}\n${earlier.r.stdout}${earlier.r.stderr}`);
-    assert.equal(earlier.r.status, 0);
-    assert.match(earlier.r.stdout, /does not fit its facts and header \(.*a file boot names differs\): not used: its newest copy/);
-    assert.deepEqual(entries(support(earlier.to)), entries(first), 'the entries it was made with');
-    const up2 = await starts(earlier.to, blindEnv);
-    assert.ok(up2.ok, `it starts; it said:\n${up2.said}`);
-    // With no copy from before: refused, and nothing is left.
-    for (const f of files(blind).filter((f) => /\/supports\//.test(f))) {
-      if (unpacked(opened(readFileSync(join(blind, f)), f))[`entries/${at}`] === first[`entries/${at}`]) rmSync(join(blind, f));
-    }
-    const no = back('none', blindEnv);
-    console.log(`and none from before: exit ${no.r.status}\n${no.r.stderr}`);
-    assert.equal(no.r.status, 2, 'refused, not "restored"');
-    assert.match(no.r.stderr, /restore-support-mismatch/);
-    assert.deepEqual(no.left, [], 'nothing is left');
 
-    // The release goes back: the entries the world was made with, and the older build opens it.
+    // The release goes back: the entries the world was made with, and the older build opens it. It is not waited for to
+    // the limit of what a rollback does about entries (300 s), though it refuses the copy it is asked on.
+    const began = Date.now();
     const roll = sh(join(BIN, 'deploy'), ['rollback', m.instance, build(older), '--from', build(here), '--leave-asleep', '--kinds', before], { env: asleep(m) });
     console.log(`the rollback: exit ${roll.status}\n${roll.stdout}${roll.stderr}`);
     assert.equal(roll.status, 0);
     assert.match(roll.stdout, /put back eden:swap_shelf .*\(from what the world was made with\)/);
+    assert.ok(Date.now() - began < 240_000, `the rollback took ${Date.now() - began} ms`);
     assert.deepEqual(entries(support(m.dir)), entries(first));
     await serving(older, m.dir, m, async () => {});
     assert.deepEqual(entries(support(m.dir)), entries(first), 'and it served them');
+
+    // The release again: the same entries, and the world's own list of what a release put there still says so.
+    moved(m, here, kinds);
+    await serving(here, m.dir, m, async () => {});
+    assert.deepEqual(entries(support(m.dir)), entries(own), 'the release\'s once more');
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

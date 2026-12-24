@@ -116,7 +116,7 @@ fn mend(dir: &Path, templates: &Path, now: i64, at: &mut dyn FnMut(&str)) -> R<V
     if !live.is_dir() || !named.iter().all(|(file, _)| plain_name(file)) {
         return Ok(Vec::new());
     }
-    let changes = Changes::read(dir);
+    let changes = Changes::read(dir).map_err(|why| refused(&why))?;
     let whole = |file: &str, hash: &[u8]| {
         std::fs::read(live.join(file)).is_ok_and(|b| {
             let now = sha256(&b);

@@ -6,7 +6,7 @@
 //! #10234: a fork's `boot` stays as it was written, and a release may still mend an entry it names whose kind keeps its
 //! hash (`entries_upgrade`). `<world>/`[`ENTRIES_MADE`] then has, for each file so changed, the entry the world was made
 //! with (the one `boot` names) under the file's name, and in [`Changes`] the hash of each text a release put in its
-//! place. A file is right by `boot`'s hash or by one of those.
+//! place. A file is right by `boot`'s hash or by one of those. [`LEFT`] beside them has what a rollback took out.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -21,6 +21,10 @@ type R<T> = Result<T, String>;
 fn io(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
     move |e| format!("{}: {e}", path.display())
 }
+
+/// In [`ENTRIES_MADE`]: each entry a release had put in place of one a fork was made with, as it was when a rollback put
+/// that one back (#10234). What things hold since then may be by it, and the next release's entry is judged by both.
+pub const LEFT: &str = "left";
 
 /// Who wrote an entry over the one a fork was made with (#10234).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,10 +45,15 @@ impl Changes {
     /// No entry's file: those end in `.json`.
     pub const FILE: &str = "changes";
 
-    /// Those of the world at `dir`; none, none. A line that does not read is none.
-    pub fn read(dir: &Path) -> Changes {
+    /// Those of the world at `dir`; without a list, none. A list that is there and does not read is an error: a world
+    /// whose disk fails is not one that no release has changed. A line that does not read is none.
+    pub fn read(dir: &Path) -> R<Changes> {
         let at = dir.join(ENTRIES_MADE).join(Self::FILE);
-        let text = std::fs::read_to_string(at).unwrap_or_default();
+        let text = match std::fs::read_to_string(&at) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(io(&at)(e)),
+        };
         let line = |l: &str| {
             let (hash, rest) = l.split_once(' ')?;
             let (by, file) = rest.split_once(' ')?;
@@ -55,7 +64,7 @@ impl Changes {
             };
             Some(((file.to_owned(), hash.to_owned()), by))
         };
-        Changes(text.lines().filter_map(line).collect())
+        Ok(Changes(text.lines().filter_map(line).collect()))
     }
 
     /// `file` with the bytes of `hash` is `by`'s from here on.
@@ -173,7 +182,7 @@ pub fn boot_entries(boot: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
 pub fn fits(dir: &Path, kinds: &[Name]) -> R<Vec<String>> {
     let boot = std::fs::read(dir.join("boot")).map_err(io(dir))?;
     let made = boot_entries(&boot).ok_or("boot does not read")?;
-    let changes = Changes::read(dir);
+    let changes = Changes::read(dir)?;
     let named = |file: &str, now: Vec<u8>| match changes.by(file, &now) {
         Some(_) => made
             .iter()
