@@ -10,7 +10,7 @@ import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline, walkedOf } from './ground/skyline.ts';
 import { groundUniforms } from './ground/surface.ts';
-import { findGround, ground } from './groups/ground.ts';
+import { findGround, ground, overPicture } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -238,4 +238,11 @@ test('while the pictures from above are made anew, the wide one stays in use and
   begin(0); await finish(); assert.deepEqual([map.farAt.x, map.version, drawn.length], [0, 1, 1]);
   map.renewFar(); begin(64); await finish(() => assert.ok(Number.isFinite(map.farAt.x), 'the ground beyond the square is read there in every frame')); assert.deepEqual([map.farAt.x, map.version, drawn.length], [64, 2, 2]);
   begin(128); await finish(); assert.deepEqual([map.farAt.x, drawn.length], [64, 2], 'a small step keeps it'); map.dispose();
+});
+
+void test('the land far off comes in over the picture of it: first unseen and with the usual blending, then by shares, then alone', () => {
+  const land = [new THREE.MeshStandardMaterial(), new THREE.MeshStandardMaterial()], picture = new THREE.Object3D(), was = land.map((m) => m.version); picture.renderOrder = 1e6 - 1;
+  overPicture(land, picture, 0); assert.ok(picture.visible && land.every((m) => !m.colorWrite && !m.depthWrite && m.blending === THREE.NormalBlending), 'the look chooses its shader by the blending');
+  overPicture(land, picture, 0.25); assert.ok(picture.visible && picture.renderOrder < 1e6 - 2, 'the picture is drawn before the land'); assert.ok(land.every((m, i) => m.colorWrite && !m.transparent && m.blendSrc === THREE.ConstantAlphaFactor && m.blendAlpha === 0.25 && m.version === was[i]), 'no new shader');
+  overPicture(land, picture, 1); assert.ok(!picture.visible && picture.renderOrder === 1e6 - 1 && land.every((m) => m.blending === THREE.NormalBlending && m.blendSrc === new THREE.Material().blendSrc && m.blendDst === new THREE.Material().blendDst && m.depthWrite));
 });
