@@ -21,6 +21,8 @@ case "$1" in
     say sim-driven cargo test --release -p sim --lib --locked -- courses::driven no_area --skip it_says_no_way --nocapture
     say judge judge ;;
   ride)
+    say sim-lib cargo test -p sim --lib --locked --no-fail-fast -- courses::driven unstick --skip it_says_no_way
+    say worldd-lib cargo test -p worldd --lib --locked --no-fail-fast -- driven --nocapture
     say edit-served cargo test -p worldd --test edit_served --locked --no-fail-fast -- i4932 --nocapture --test-threads=2
     say worldd-driven cargo test -p worldd --test driven --locked --no-fail-fast -- --nocapture --test-threads=4 ;;
   town)
