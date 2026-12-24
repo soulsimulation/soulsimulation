@@ -3700,7 +3700,7 @@ fn i10258_one_who_lies_is_near_by_the_head_the_middle_and_the_feet() {
                 (true, x / 1000, 2_000 + z / 1000),
                 (true, -x / 1000, 2_000 - z / 1000),
             ],
-            "the seat turned {yaw}, its place {turns:?}: the middle, the feet, the head"
+            "the thing turned {yaw}, its place {turns:?}: the middle, the feet, the head"
         );
     }
 }
