@@ -1,0 +1,67 @@
+name: n20-words
+on:
+  push:
+    branches: [trial/n20-words]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: { part: [mine, checks, served] }
+    env:
+      BRAIN_MODE: fake
+      PART: ${{ matrix.part }}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          brief() { grep -aE '^error|panicked|FAILED|failed|test result' "$1" | cut -c1-400 | tail -60; }
+          fails() { for t in $(grep -aoE '^test [^ ]+ \.\.\. FAILED' "$1" | cut -d' ' -f2 | sort -u | head -14); do echo "-- $t"; grep -aA25 "^---- $t stdout" "$1" | cut -c1-600; done; }
+          if [ "$PART" = served ]; then
+            cargo test --locked -p worldd --test edit_served --test eden --test sit_by_kind --test join --test roles_served --test together --test asked_for_again --test restart_places --test follow_order > ../e.txt 2>&1; e=$?
+            brief ../e.txt; fails ../e.txt; echo "EXITS served=$e"; exit $e
+          fi
+          if [ "$PART" = checks ]; then
+            cargo fmt --all; echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END; git checkout -q -- .
+            cargo clippy --locked --workspace --all-targets -- -D warnings > ../clippy.txt 2>&1; c=$?
+            grep -E '^(error|warning)' -A14 ../clippy.txt | head -170
+            cargo test --locked -p skills -p sim -- --nocapture > ../s.txt 2>&1; s=$?; grep -a '#10423' ../s.txt; brief ../s.txt | grep -v "result: ok"
+            [ $s = 0 ] || { cargo test --locked -p skills -p sim > ../s2.txt 2>&1; fails ../s2.txt; }
+            F=crates/sim/src/forms/mod.rs
+            sed -i -e 's/if let Some(r) = self.way_crossed(w, run) {/if let Some(r) = None::<Refusal> {/' -e 's/self.refusal = self.past_deadline(run);/self.refusal = None;/' -e 's/if self.still_way.remove(&run).is_some() || kept.is_none() {/if kept.is_none() {/' -e 's/filter(spoilt).min_by_key(longest)?/filter(spoilt).next()?/' $F; git --no-pager diff --stat
+            cargo test --locked -p sim --lib -- i10423 a3_every_run > ../m.txt 2>&1; m=$?; echo "== sim, the mends out (4 must fail)"; brief ../m.txt; git checkout -q -- .
+            echo "EXITS clippy=$c skills_sim=$s arm=$m"; [ $c = 0 ] && [ $s = 0 ] && [ $m != 0 ]; exit $?
+          fi
+          cargo test --locked -p worldd --test acts -- --nocapture --test-threads=2 way_to_ones_place listed i9248 i9344 i8941 > ../a.txt 2>&1; a=$?
+          echo "== acts, mine"; grep -aE '^error|FIFTY|#10315|#10423|panicked|FAILED|test result' ../a.txt | cut -c1-900 | tail -60; grep -aE '^  [0-9]+ from' ../a.txt | grep -a 'there false' | cut -c1-420 | tail -14; echo "NOW mine=$a"
+          cp crates/worldd/src/acts.rs ../acts.rs; cp crates/worldd/src/answers.rs ../answers.rs
+          sed -i 's/\[\] => format!("{thing}; {ROUND}"),/[] => thing.to_owned(),/' crates/worldd/src/acts.rs
+          sed -i 's/false => held.unwrap_or_else(|| LATE_NEXT.to_owned()),/false => String::new(),/' crates/worldd/src/answers.rs; git --no-pager diff --stat
+          cargo test --locked -p worldd --test acts -- --test-threads=2 fifty_at_once expiry_bounds > ../m.txt 2>&1; m=$?
+          echo "== acts, the words out (both must fail)"; brief ../m.txt
+          cp ../acts.rs crates/worldd/src/acts.rs; cp ../answers.rs crates/worldd/src/answers.rs
+          cargo test --locked -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?
+          echo "== worldd"; brief ../w.txt; fails ../w.txt
+          echo "EXITS mine=$a worldd=$w words=$m"
+          [ $a = 0 ] && [ $w = 0 ] && [ $m != 0 ]
