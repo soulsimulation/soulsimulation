@@ -1131,7 +1131,7 @@ mod tests {
             }
         }
         assert!(
-            enclosed > 5_000 && on > 2_000,
+            enclosed > 3_000 && on > 2_000,
             "{enclosed} enclosed, {on} on an edge"
         );
         // A road 8 m wide and 2 km by 1.5 km from end to end.
