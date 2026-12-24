@@ -1319,8 +1319,11 @@ impl Lines {
             let kept = Kept::restored(on, slots, thing, Some(f));
             self.kept.insert(thing, kept);
         }
-        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone.
-        for (thing, said) in said_of(on.live, on.town.ground) {
+        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone. Those
+        // that go behind another after all that do not: what one of these hauls is its own again.
+        let mut said = said_of(on.live, on.town.ground);
+        said.sort_by_key(|(_, c)| c.behind.is_some());
+        for (thing, said) in said {
             let goes = |(id, k): (&Id, &Kept)| {
                 let hauls = k.under.iter().flat_map(|u| &u.behind);
                 *id == thing || hauls.into_iter().any(|b| b.thing == thing)

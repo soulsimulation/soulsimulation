@@ -226,8 +226,8 @@ test('E107: a kind says whether the ground under its slots is blocked, "boxed" (
 const row0 = kinds => kinds.get('mars:deck_row_2');
 test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accepted; bad joins are refused by name', () => {
   const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
-  // every entry of the library, so a later plan with a bad join fails here
-  for (const [k, e] of kinds) assert.deepEqual(F.joinErrors(e, kinds), [], k);
+  // every entry of the library, so a later plan with a bad join fails here, and a later kind that is hauled and runs a line
+  for (const [k, e] of kinds) assert.deepEqual([...F.joinErrors(e, kinds), ...F.haulErrors(e, kinds)], [], k);
   for (const k of ['mars:rack_bay', 'mars:deck_bay', 'mars:deck_row_2', 'mars:deck_row_3', 'mars:shade_site', 'mars:rack_upright', 'mars:rack_upright_12ft', 'mars:timber_bent']) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
   // a join is never passed unchecked: kinds it names that are not loaded are refused
   assert.ok(F.joinErrors(row0(kinds), new Map()).some(x => x.path === 'slots.beam_1_low_l.joins.0' && x.reason.includes('none of them loaded')));
