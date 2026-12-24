@@ -1319,8 +1319,11 @@ impl Lines {
             let kept = Kept::restored(on, slots, thing, Some(f));
             self.kept.insert(thing, kept);
         }
-        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone.
-        for (thing, said) in said_of(on.live, on.town.ground) {
+        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone. Those
+        // that go behind another after all that do not: what one of these hauls is its own again.
+        let mut said = said_of(on.live, on.town.ground);
+        said.sort_by_key(|(_, c)| c.behind.is_some());
+        for (thing, said) in said {
             let goes = |(id, k): (&Id, &Kept)| {
                 let hauls = k.under.iter().flat_map(|u| &u.behind);
                 *id == thing || hauls.into_iter().any(|b| b.thing == thing)
@@ -1378,13 +1381,15 @@ impl Lines {
             };
             let course = written(on.live, thing).0.filter(|_| !stray.moved);
             let mut changes: Vec<Change> = course.and_then(|c| there(c).ok()).into_iter().collect();
-            if !changes.is_empty() {
+            if changes.is_empty() {
+                slots.stands(thing);
+                slots.moved_in_use(thing);
+            } else {
                 self.down.insert(thing);
+                slots.puts_down(thing);
             }
             changes.push(set(thing, F_COURSE, Value::Map(BTreeMap::new())));
             changes.push(set(thing, F_CALLS, Calls::default().to_value()));
-            slots.stands(thing);
-            slots.moved_in_use(thing);
             match entry(on.live, thing, changes, on.now, Cause::World, Actor::World) {
                 Ok(e) => out.push(e),
                 Err(r) => eprintln!("worldd: {} is left on its course: {r}", show(thing)),
@@ -1667,8 +1672,7 @@ impl Kept {
         self.under = None;
         self.said = Calls::default();
         for id in all {
-            slots.stands(id);
-            slots.moved_in_use(id);
+            slots.puts_down(id);
             let own = out.entry(id).or_default();
             own.push(set(id, F_COURSE, Value::Map(BTreeMap::new())));
             own.push(set(id, F_CALLS, self.said.to_value()));

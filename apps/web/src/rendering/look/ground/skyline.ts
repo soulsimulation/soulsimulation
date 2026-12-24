@@ -11,15 +11,18 @@ import { insertShaderText } from '../material-hooks.ts';
 import type { LookShader } from '../registry.ts';
 import { airOf } from '../sky/air.ts';
 import { AIR_BEHIND, AIR_UNIFORMS, domeUniforms } from '../sky/dome.ts';
-import { massif, noise, sunlit, type Relief } from './massif.ts';
+import { FarDesk, type Asked, type Turn } from './far-desk.ts';
+import { BIN, CLEAR, crestAt, DEG, ease, LOW, plainLight, sideLight, walkedOf, type Bare, type Lit, type Plain, type PlainAsk, type Range, type Sun, type Walked } from './far-shapes.ts';
+import { noise, type Crest, type Relief } from './massif.ts';
 
-const DEG = Math.PI / 180, ease = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** Metres: where the slice begins (as the page has it), and how the earth falls away (gen-mesh/scenery.mesh.ts, `uK`). */
 const NEAR_CAP = 2100, FALLS = (1 - 0.13) / (2 * 6371000);
 /** Texels a degree of a range's picture: a screen of 1080 rows and 45 degrees has 24. Behind much air fewer are enough. */
 const TEXELS = 36, WIDEST = 4096, TALLEST_ROWS = 512;
 /** The first, rough picture of a range has this share of them. */
 const ROUGH = 0.3;
+/** And where no worker starts, the first has this share: the page works that out in one frame. */
+const POOR = 0.12;
 
 const FOOT = 2000;
 export const farUniforms = {
@@ -78,46 +81,6 @@ ${rock ? /* glsl */`float farLeft = min( 1.0, 1.3 * exp( - vRock.w * uFarAir.x *
   shader.fragmentShader = `${AIR_UNIFORMS}\nuniform vec4 uFarAir, uSun, uDusk; uniform vec3 uHorizon, uZenith;\n${AIR_BEHIND}${shader.fragmentShader}`; return true;
 }
 
-/** The land one walks on, half its sides in metres: the plain rises from 100 m outside its edge on and does so wholly 1,000 m farther out.
- *  Round a small land it begins no nearer to the middle than LOW, and is whole at RISES. */
-export type Walked = readonly [number, number];
-const LOW = 1250, RISES = 2300, CLEAR = 100;
-const outside = (x: number, z: number, away: number, [hx, hz]: Walked, over: number, small: number) => Math.min(ease(LOW, small, away), ease(CLEAR, CLEAR + over, Math.hypot(Math.max(Math.abs(x) - hx, 0), Math.max(Math.abs(z) - hz, 0))));
-/** Half the sides of the land that a ring of land about (cx, cz) leaves open: of all that lies in one direction, its rim is the nearest. */
-export function walkedOf(points: Iterable<readonly [number, number]>, cx: number, cz: number): [number, number] {
-  const rim = new Map<number, [number, number, number]>(); for (const [px, pz] of points) { const x = px - cx, z = pz - cz, away = Math.hypot(x, z), at = Math.round(Math.atan2(x, z) / DEG * 2); if (away < (rim.get(at)?.[2] ?? Infinity)) rim.set(at, [x, z, away]); }
-  let hx = 0, hz = 0; for (const [x, z] of rim.values()) { hx = Math.max(hx, Math.abs(x)); hz = Math.max(hz, Math.abs(z)); } return [hx, hz];
-}
-/** Height of the plain over its level, metres: nothing where one walks, then low rises and dunes, broader and higher the farther
- *  off. The first of them stand where the ring of land about the world still is: without them that would end in a ruled line. */
-export function risesAt(x: number, z: number, away: number, land: Walked = [0, 0]): number {
-  const near = outside(x, z, away, land, 1000, RISES), far = ease(8000, 24000, away); if (near <= 0) return 0;
-  const broad = noise(x / 3300 + 7, z / 3300, 71), some = noise(x / 1150, z / 1150, 72), small = noise(x / 430, z / 430, 73), dune = 1 - Math.abs(2 * noise(x / 760 + z / 2100, z / 900, 76) - 1);
-  return near * (30 * ease(0.42, 0.95, broad) * ease(1800, 5000, away) + 12 * ease(0.30, 0.85, some) + 3.5 * small + 6 * dune * dune) + far * (85 * ease(0.45, 0.95, noise(x / 9500, z / 9500, 74)) + 30 * noise(x / 4100, z / 4100, 75));
-}
-/** The plain as a wheel about the world's middle. `foot`: metres it climbs towards a range that stands there (bearing, distance). */
-export function plainGeometry(cx: number, cz: number, level: number, inner: number, foot: (bearing: number, away: number) => number, sectors = 900, land: Walked = [0, 0]): THREE.BufferGeometry {
-  const radii: number[] = []; for (let r = inner; r < LOW; r *= 1.16) radii.push(r);
-  for (let r = Math.max(LOW, inner); r < 62000; r *= r < 9000 ? 1.03 : 1.05) radii.push(r); radii.push(66000);
-  const n = radii.length, position = new Float32Array(sectors * n * 3), normal = new Float32Array(sectors * n * 3), index = new Uint32Array(sectors * (n - 1) * 6);
-  const high = (x: number, z: number, r: number, b: number) => risesAt(x, z, r, land) + foot(b, r) - 0.4 * (1 - outside(x, z, r, land, 200, LOW + 200)) - 160 * ease(52000, 66000, r);
-  for (let s = 0; s < sectors; s++) {
-    const b = s / sectors * Math.PI * 2, dx = Math.sin(b), dz = -Math.cos(b);
-    for (let k = 0; k < n; k++) {
-      const r = radii[k], x = dx * r, z = dz * r, o = (s * n + k) * 3, e = Math.max(30, r * 0.02), y = high(x, z, r, b);
-      position[o] = cx + x; position[o + 1] = level + y; position[o + 2] = cz + z;
-      const out = (high(x + dx * e, z + dz * e, r + e, b) - y) / e, turn = e / r, side = (high(Math.sin(b + turn) * r, -Math.cos(b + turn) * r, r, b + turn) - y) / e, l = Math.hypot(out, side, 1);
-      normal[o] = (-out * dx + side * dz) / l; normal[o + 1] = 1 / l; normal[o + 2] = (-out * dz - side * dx) / l;
-    }
-  }
-  let i = 0; for (let k = 0; k < n - 1; k++) for (let s = 0; s < sectors; s++) { const a = s * n + k, b = ((s + 1) % sectors) * n + k; index.set([a, b, a + 1, b, b + 1, a + 1], i); i += 6; }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3)); g.setAttribute('sunlit', new THREE.BufferAttribute(new Uint8Array(sectors * n).fill(255), 1, true)); g.setIndex(new THREE.BufferAttribute(index, 1));
-  return g;
-}
-
-/** One range as the page's picture has it: bearings in degrees, left to right, and the crest over them. */
-export type Range = { from: number; to: number; away: number; layer: number; crest: Float32Array };
-const BIN = 0.3;
 /** Reads the ranges back from that picture; null: there is water at the horizon, which stays the page's. */
 /** Degrees over which the end of a range comes down to the plain. */
 const NOSE = 4;
@@ -169,9 +132,17 @@ float rockLit = 1.0, rockOpen = 1.0;
 export const ROCK_LIT = /* glsl */`reflectedLight.directDiffuse *= rockLit; reflectedLight.indirectDiffuse *= 0.35 + 0.65 * rockOpen; reflectedLight.directSpecular = reflectedLight.indirectSpecular = vec3( 0.0 );`;
 export const rockPatch = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <common>', ROCK_PARS) && insertShaderText(shader, 'fragmentShader', '#include <normal_fragment_maps>', ROCK_MAIN) && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', ROCK_LIT);
 
-type Shown = { range: Range; side: Relief; lit: Uint8Array; light: THREE.DataTexture; picture: THREE.DataTexture; mesh: THREE.Mesh };
+export function plainGeometry({ position, normal, index, lit }: Plain): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(normal, 3)); g.setAttribute('sunlit', new THREE.BufferAttribute(lit, 1, true)); g.setIndex(new THREE.BufferAttribute(index, 1));
+  return g;
+}
+type Shown = { range: Range; side: Relief | null; light: THREE.DataTexture | null; picture: THREE.DataTexture | null; mesh: THREE.Mesh };
+type SideAsk = { side: Crest; lit: Lit };
+type Asks = { floor: Asked<{ plain: PlainAsk }>; rough: Asked<SideAsk>[]; fine: Asked<SideAsk>[]; poor: (() => SideAsk)[] };
+/** The shape of what has none yet. */
+const nothing = () => { const g = new THREE.BufferGeometry(); for (const name of ['position', 'normal']) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(9), 3)); return g; };
 const texture = (data: Uint8Array, w: number, h: number) => { const t = new THREE.DataTexture(data as Uint8Array<ArrayBuffer>, w, h, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 2; t.needsUpdate = true; return t; };
-const crestAt = (r: Range, degrees: number) => { const at = ((degrees - r.from) % 360 + 360) % 360 / BIN, i = Math.floor(at); return i >= r.crest.length - 1 ? 0 : r.crest[i] + (r.crest[i + 1] - r.crest[i]) * (at - i); };
+
 
 /** Metres of air before a range at a bearing. The picture has each at one distance; land runs on: towards an end it comes nearer to the
  *  distance of the range that goes on from there, or draws back where none does. So the air changes within a range, not only between two. */
@@ -181,44 +152,61 @@ export function airBefore(range: Range, ranges: readonly Range[]): (degrees: num
   return (b) => { const u = (b - range.from) / span; return range.away + left * (1 - ease(0, 0.5, u)) + right * ease(0.5, 1, u); };
 }
 
-/** Metres over the level up to which a place lies in the shadow of a range: their blocks stand many kilometres high, and at low sun
- *  that shade goes far over the plain and up the next one. `sun` towards it; the place seen from the middle. */
-export function shadowOver(x: number, z: number, ranges: readonly Range[], sun: THREE.Vector3, not?: Range): number {
-  const flat = Math.hypot(sun.x, sun.z); if (sun.y <= 0 || flat < 1e-4) return -Infinity;
-  const sx = sun.x / flat, sz = sun.z / flat, climb = sun.y / flat, on = x * sx + z * sz; let high = -Infinity;
-  for (const r of ranges) {
-    const under = on * on - x * x - z * z + r.away * r.away; if (r === not || under < 0) continue;
-    const root = Math.sqrt(under); for (const t of [-on - root, -on + root]) if (t > 1) { const crest = crestAt(r, Math.atan2(x + sx * t, -(z + sz * t)) / DEG); if (crest > 0) high = Math.max(high, crest - t * climb); }
-  }
-  return high;
-}
-/** How much of the sun is left at a height near the edge of such a shadow, which is never sharp from so far. */
-const past = (shadow: number, y: number) => 1 - ease(-250, 250, shadow - y);
-
-/** The far land of one page's picture. Worked out a little a frame: `ready` once there is something of all of it, then finer. */
+/** A material wears the look only after it was drawn once (../runtime.ts, `collect`), and then its program is made: until then it
+ *  would stand there bare and grey. So what is new is drawn unseen so many times. */
+const UNSEEN = 3;
+/** The far land of one page's picture. Worked out a little a frame: first the plain, `ready` once the ranges stand there too. */
 export class Skyline {
   readonly group = new THREE.Group();
   ready = false;
   readonly rocks: THREE.MeshStandardMaterial[] = [];
   readonly picture: THREE.Mesh;
+  /** Sends a picture to the card now, not in the frame that first draws it. */
+  send: (picture: THREE.Texture) => void = () => {};
+  private watched = true;
   /** Metres of air that leave a third of what lies behind them: the world's own number. */
   readonly air: number;
   private readonly shown = new Map<Range, Shown>();
-  private work: Generator<void, void, void> | null;
+  private readonly unseen = new Map<THREE.Material, number>();
+  /** Drawn since the last step: behind the arrival card many steps go by without a frame. */
+  private readonly drawn = new Set<THREE.Material>();
+  /** What has no shape yet: it stands in the scene, so that its program is linked with all the others, and is not seen. */
+  private readonly empty = new Set<THREE.Material>();
+  private work: Generator<Turn, void, void> | null = null;
+  private asks: Asks | null = null;
+  private readonly desk: FarDesk;
   private readonly sun = new THREE.Vector3(0, 0, 0);
   private readonly plain: THREE.MeshStandardMaterial;
   private readonly level: number;
   private readonly ranges: readonly Range[];
-  private floor: THREE.Mesh | null = null;
+  private readonly ring: THREE.Mesh | null;
+  private readonly floor: THREE.Mesh;
   private readonly middle = new THREE.Vector2();
-  /** The page's flat picture; what the plain is drawn with; the ring of land between, if there is one; all at once, or rough first. */
-  constructor(picture: THREE.Mesh, ranges: Range[], plain: THREE.MeshStandardMaterial, ring: THREE.Mesh | null, atOnce: boolean) {
-    const { uBase, uVis } = (picture.material as THREE.ShaderMaterial).uniforms; this.level = uBase.value as number; this.air = uVis.value as number;
-    this.picture = picture; this.plain = plain; this.ranges = ranges; this.group.name = 'look far land'; this.group.userData.lookFar = true; this.group.userData.cameraTransparent = true;
-    this.work = this.make(ranges, ring, atOnce);
+  /** The fine ranges stand too: nothing more is to come. */
+  done = false;
+  /** The page's flat picture; what the plain is drawn with; the ring of land between, if there is one. */
+  constructor(picture: THREE.Mesh, ranges: Range[], plain: THREE.MeshStandardMaterial, ring: THREE.Mesh | null, desk = new FarDesk()) {
+    this.desk = desk; const { uBase, uVis } = (picture.material as THREE.ShaderMaterial).uniforms; this.level = uBase.value as number; this.air = uVis.value as number;
+    this.picture = picture; this.plain = plain; this.ranges = ranges; this.ring = ring; this.group.name = 'look far land'; this.group.userData.lookFar = true; this.group.userData.cameraTransparent = true;
+    this.floor = this.put(new THREE.Mesh(nothing(), plain), 1e6 - 2); this.floor.name = 'look far plain';
+    for (const range of ranges) {
+      const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }); material.name = 'look far rock'; this.rocks.push(material);
+      const own = { uRockSide: { value: null as THREE.Texture | null }, uRockLit: { value: null as THREE.Texture | null } }; material.userData.rock = own;
+      material.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, own); shader.vertexShader = `attribute vec4 rock; varying vec4 vRock; varying vec2 vRockWay;\n${shader.vertexShader}`;
+        if (!farVertex(shader, `${ROUND} vRock = rock; vRockWay = normal.xz;`, ROCK_CAP)) throw Error('far land: the shader text it edits is not there');
+      }; material.customProgramCacheKey = () => 'look far rock';
+      const mesh = this.put(new THREE.Mesh(nothing(), material), 1e6 - 1); mesh.name = 'look far rock'; this.shown.set(range, { range, mesh, side: null, light: null, picture: null });
+    }
   }
-  private put(mesh: THREE.Mesh, order: number) { mesh.frustumCulled = false; mesh.renderOrder = order; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.lookFar = true; mesh.userData.cameraTransparent = true; mesh.matrixAutoUpdate = false; this.group.add(mesh); return mesh; }
-  private *make(ranges: Range[], ring: THREE.Mesh | null, atOnce: boolean): Generator<void, void, void> {
+  private put(mesh: THREE.Mesh, order: number) { mesh.frustumCulled = false; mesh.renderOrder = order; mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.lookFar = true; mesh.userData.cameraTransparent = true; mesh.matrixAutoUpdate = false; const m = mesh.material as THREE.Material; m.colorWrite = m.depthWrite = false; this.unseen.set(m, UNSEEN); this.empty.add(m); mesh.onBeforeRender = () => { this.drawn.add(m); }; this.group.add(mesh); return mesh; }
+  /** The plain is there, with its shadows and its own look; the ranges may still be the picture's. It lies before the picture. */
+  get plainReady() { return !this.unseen.has(this.plain); }
+  /** It was in the scene before the first link and wears the look already: no frame need go by unseen. */
+  linked() { for (const m of this.unseen.keys()) this.unseen.set(m, 0); }
+  /** Asks for all of it, with its light: the plain, a rough picture of every range, and only then the fine ones. `sun`: towards it. */
+  ask(sun: THREE.Vector3) {
+    if (this.asks || sun.lengthSq() === 0) return; this.sun.copy(sun); const { ring, ranges } = this;
     let cx = 0, cz = 0, inner = 600, land: Walked = [0, 0];
     if (ring) { // the plain begins under it, just outside the land one walks on
       ring.updateWorldMatrix(true, false); const p = ring.geometry.attributes.position, v = new THREE.Vector3(), box = new THREE.Box3(), at = (i: number) => v.fromBufferAttribute(p, i).applyMatrix4(ring.matrixWorld);
@@ -226,71 +214,48 @@ export class Skyline {
       const all = Array.from({ length: p.count }, (_, i) => { at(i); return [v.x, v.z] as const; }), aways = all.map(([x, z]) => Math.hypot(x - cx, z - cz)), least = aways.reduce((a, b) => Math.min(a, b)), most = aways.reduce((a, b) => Math.max(a, b));
       land = walkedOf(all, cx, cz); inner = Math.min(least * 1.45, most * 0.8, Math.max(LOW, least + CLEAR)); // before it rises anywhere
     }
-    // at a range's foot what has come down from it lies as a long slope, here more and there less
-    const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, crestAt(r, b / DEG) * (0.012 + 0.022 * noise(b / DEG * 0.6, r.layer, 81) + 0.006 * noise(b / DEG * 2.6, r.layer, 82)) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
-    this.floor = this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot, 900, land), this.plain), 1e6 - 2); this.floor.name = 'look far plain'; this.middle.set(cx, cz); yield; yield* this.shadePlain();
-    for (const scale of atOnce ? [1] : [ROUGH, 1]) {
-      for (const range of ranges) { yield* this.side(range, scale); yield* this.shade(this.sun, this.shown.get(range)!); }
-      this.ready = true;
-    }
+    const { x, y, z } = sun, light = { x, y, z }; this.middle.set(cx, cz);
+    this.asks = { floor: this.desk.ask({ plain: { cx, cz, level: this.level, inner, ranges, sectors: 900, land, sun: light } }), rough: ranges.map((r) => this.desk.ask(this.sideAsk(r, ROUGH, light))), fine: ranges.map((r) => this.desk.ask(this.sideAsk(r, 1, light), 1)), poor: ranges.map((r) => () => this.sideAsk(r, POOR, light)) };
+    this.work = this.make(this.asks);
   }
-  /** Works one range out and puts it up, or in the place of its rougher picture. */
-  private *side(range: Range, scale: number): Generator<void, void, void> {
+  private *make({ floor, rough, fine, poor }: Asks): Generator<Turn, void, void> {
+    const ground = plainGeometry(yield* floor.get()); this.floor.geometry.dispose(); this.floor.geometry = ground; this.empty.delete(this.plain); yield;
+    const later: number[] = [];
+    for (const [k, range] of this.ranges.entries()) if (fine[k].there || this.desk.hurry) yield* this.side(range, yield* fine[k].get()); else { later.push(k); yield* this.side(range, yield* rough[k].get(poor[k])); }
+    while (this.unseen.size) yield true;
+    this.ready = true;
+    for (const k of later) yield* this.side(this.ranges[k], yield* fine[k].get());
+    this.done = true; this.desk.close();
+  }
+  private sideAsk(range: Range, scale: number, sun: Sun): SideAsk {
     const span = range.to - range.from, texels = scale * TEXELS * Math.min(1, Math.max(0.4, Math.sqrt(Math.exp(-range.away / this.air) / 0.33))), width = Math.min(WIDEST, Math.round(span * texels)), heights = new Float32Array(width), step = span * DEG * range.away / width; let top = 0;
     for (let x = 0; x < width; x++) { const b = range.from + (x + 0.5) / width * span, l = range.layer; heights[x] = crestAt(range, b) * (1 - 0.06 * Math.pow(noise(b * 1.7, l, 91), 2) - 0.02 * noise(b * 5.3, l, 92) - 0.009 * noise(b * 14, l, 93)); // no edge of rock is that even
       top = Math.max(top, heights[x]); }
-    const rows = Math.max(12, Math.min(TALLEST_ROWS, Math.ceil(top / range.away / DEG * texels))), side = yield* massif({ heights, step, rows, seed: 17 + range.layer * 101 });
-    const n = width * rows, a = new Uint8Array(n * 4), b = new Uint8Array(n * 4);
-    for (let i = 0; i < n; i++) {
-      const l = Math.hypot(side.along[i], side.into[i], 1), o = i * 4;
-      a[o] = Math.round((-side.along[i] / l * 0.5 + 0.5) * 255); a[o + 1] = Math.round(255 / l); a[o + 2] = Math.round(side.open[i] * 255); a[o + 3] = Math.round(side.rubble[i] * 255);
-      b[o] = 255; b[o + 1] = Math.round(side.bed[i] * 255); b[o + 3] = 255;
-    }
-    yield;
-    const was = this.shown.get(range), picture = texture(a, width, rows), light = texture(b, width, rows), geometry = sideGeometry(range, side, this.level, airBefore(range, this.ranges)); let mesh = was?.mesh;
-    if (!mesh) {
-      const material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }); material.name = 'look far rock'; this.rocks.push(material);
-      const own = { uRockSide: { value: picture }, uRockLit: { value: light } }; material.userData.rock = own;
-      material.onBeforeCompile = (shader) => {
-        Object.assign(shader.uniforms, own); shader.vertexShader = `attribute vec4 rock; varying vec4 vRock; varying vec2 vRockWay;\n${shader.vertexShader}`;
-        if (!farVertex(shader, `${ROUND} vRock = rock; vRockWay = normal.xz;`, ROCK_CAP)) throw Error('far land: the shader text it edits is not there');
-      }; material.customProgramCacheKey = () => 'look far rock';
-      mesh = this.put(new THREE.Mesh(geometry, material), 1e6 - 1); mesh.name = 'look far rock';
-    } else {
-      const own = (mesh.material as THREE.Material).userData.rock; own.uRockSide.value = picture; own.uRockLit.value = light;
-      mesh.geometry.dispose(); mesh.geometry = geometry; was!.picture.dispose(); was!.light.dispose();
-    }
-    const { crest, deep, field, fieldDeep, step: along, stepIn } = side; // the rest of it is in the pictures now
-    this.shown.set(range, { range, side: { width, rows, crest, deep, field, fieldDeep, step: along, stepIn }, lit: new Uint8Array(n), light, picture, mesh });
+    const rows = Math.max(12, Math.min(TALLEST_ROWS, Math.ceil(top / range.away / DEG * texels)));
+    return { side: { heights, step, rows, seed: 17 + range.layer * 101 }, lit: { of: this.ranges.indexOf(range), ranges: this.ranges, sun } };
   }
-  private *shade(sun: THREE.Vector3, { range, side, lit, light }: Shown): Generator<void, void, void> {
-    const span = range.to - range.from, one: [number, number, number] = [0, 0, 0];
-    yield* sunlit(side, (x) => { const b = (range.from + (x + 0.5) / side.width * span) * DEG, s = Math.sin(b), c = Math.cos(b); one[0] = sun.x * c + sun.z * s; one[1] = sun.y; one[2] = sun.x * s - sun.z * c; return one; }, lit);
-    const data = light.image.data as Uint8Array;
-    for (let x = 0; x < side.width; x++) { // and what another range takes of it
-      const b = (range.from + (x + 0.5) / side.width * span) * DEG, shadow = shadowOver(Math.sin(b) * range.away, -Math.cos(b) * range.away, this.ranges, sun, range);
-      for (let k = 0; k < side.rows; k++) { const i = k * side.width + x; data[i * 4] = shadow > -250 ? lit[i] * past(shadow, (k + 0.5) / side.rows * side.crest[x]) : lit[i]; }
-      if (x % 200 === 199) yield;
-    }
-    light.needsUpdate = true; yield;
+  /** Puts one range up, or in the place of its rougher picture. Its pictures have up to 2 MB each. Once somebody looks on, they go to the
+   *  card in one frame and are used in the next. */
+  private *side(range: Range, { relief: side, picture: a, light: b }: Bare): Generator<Turn, void, void> {
+    const { width, rows } = side, now = this.shown.get(range)!, picture = texture(a, width, rows), light = texture(b, width, rows), geometry = sideGeometry(range, side, this.level, airBefore(range, this.ranges));
+    let kept = false; try { this.send(picture); this.send(light); if (this.watched) yield true; kept = true; } finally { if (!kept) { picture.dispose(); light.dispose(); geometry.dispose(); } }
+    const m = now.mesh.material as THREE.Material, own = m.userData.rock; own.uRockSide.value = picture; own.uRockLit.value = light; this.empty.delete(m);
+    now.mesh.geometry.dispose(); now.mesh.geometry = geometry; now.picture?.dispose(); now.light?.dispose(); Object.assign(now, { side, light, picture });
   }
-  /** The shadows of the ranges on the plain. They end before the land one walks on: that is lit by the page, which knows no ranges. */
+  private *shade(sun: THREE.Vector3, { range, side, light }: Shown): Generator<void, void, void> { if (!side || !light) return; yield* sideLight(side, range, this.ranges, sun, light.image.data as Uint8Array); light.needsUpdate = true; yield; }
   private *shadePlain(): Generator<void, void, void> {
-    const p = this.floor!.geometry.attributes.position, lit = this.floor!.geometry.attributes.sunlit as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i) - this.middle.x, z = p.getZ(i) - this.middle.y, away = Math.hypot(x, z);
-      lit.setX(i, away < 3000 ? 1 : 1 - (1 - past(shadowOver(x, z, this.ranges, this.sun), p.getY(i) - this.level)) * ease(3000, 11000, away)); if (i % 1500 === 1499) yield;
-    }
-    lit.needsUpdate = true; yield;
+    const { position, sunlit } = this.floor.geometry.attributes; yield* plainLight(position.array, { cx: this.middle.x, cz: this.middle.y, level: this.level, ranges: this.ranges }, this.sun, sunlit.array as Uint8Array); sunlit.needsUpdate = true; yield;
   }
   private *shadeAll(): Generator<void, void, void> { yield* this.shadePlain(); for (const s of this.shown.values()) yield* this.shade(this.sun, s); }
-  /** `sun`: towards it. `until`: work until then; Infinity: all of it now. */
-  step(sun: THREE.Vector3, until: number) {
+  /** `sun`: towards it. `until`: work until then; Infinity: all of it now. `watched`: the page's cover has gone. */
+  step(sun: THREE.Vector3, until: number, watched = true) {
+    this.desk.hurry = until === Infinity; this.watched = watched && !this.desk.hurry; this.ask(sun);
+    for (const [m, left] of this.unseen) if (left > 0) { if (this.drawn.has(m)) this.unseen.set(m, left - 1); } else if (!this.empty.has(m)) { this.unseen.delete(m); if (m === this.plain) m.colorWrite = m.depthWrite = true; } // the ranges: overPicture
+    this.drawn.clear();
     if (!this.work && this.sun.angleTo(sun) > 1.2 * DEG && sun.lengthSq() > 0) { this.sun.copy(sun); this.work = this.shadeAll(); }
-    if (!this.ready && this.sun.lengthSq() === 0) this.sun.copy(sun);
-    while (this.work && (until === Infinity || performance.now() < until)) if (this.work.next().done) this.work = null;
+    while (this.work && (until === Infinity || performance.now() < until)) { const turn = this.work.next(); if (turn.done) this.work = null; else if (turn.value) break; }
   }
-  dispose() { this.group.removeFromParent(); this.work = null; for (const m of this.group.children) (m as THREE.Mesh).geometry.dispose(); for (const s of this.shown.values()) { s.picture.dispose(); s.light.dispose(); } for (const m of this.rocks) m.dispose(); this.picture.visible = true; }
+  dispose() { this.group.removeFromParent(); this.work?.return(); this.work = null; this.desk.close(); for (const m of this.unseen.keys()) m.colorWrite = m.depthWrite = true; this.unseen.clear(); for (const m of this.group.children) (m as THREE.Mesh).geometry.dispose(); for (const s of this.shown.values()) { s.picture?.dispose(); s.light?.dispose(); } for (const m of this.rocks) m.dispose(); this.picture.visible = true; }
 }
 /** The hook that makes a ground material stand beyond the view. */
 export function farGround(material: THREE.MeshStandardMaterial) {

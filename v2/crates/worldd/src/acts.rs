@@ -9217,6 +9217,11 @@ impl Acts {
                 // stepped aside once, below, before it ends `walk.blocked`.
                 if !made_way.contains(&(body, step)) {
                     stalled.push((body, step, node, here, aim, to));
+                    continue;
+                }
+                // #10315: one the crowd kept from its place before walks on to it for its time.
+                if forms.stalled_in_crowd(w, body, now) {
+                    watch.forget(body);
                 } else if forms.stall(w, body, BLOCKED, now) {
                     let by = closers(w.controller, body, node, here, aim);
                     blocked.push((body, by, blocker(w.tree, node, here)));
@@ -9258,6 +9263,10 @@ impl Acts {
             }
             let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
+                if forms.stalled_in_crowd(w, body, now) {
+                    watch.forget(body);
+                    return None;
+                }
                 forms.stall(w, body, BLOCKED, now).then(|| {
                     let by = closers(w.controller, body, node, here, aim);
                     (by, blocker(w.tree, node, here))

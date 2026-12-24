@@ -559,6 +559,9 @@ fn file(rooms: &mut Rooms, tree: &Tree, thing: Id, floor: Id) {
 /// Takes `things` out of every room of `rooms` they are filed in ([`Bodies::refile_seats`]); a room and kind left
 /// with no thing is dropped.
 fn unfile(rooms: &mut Rooms, things: &BTreeSet<Id>) {
+    if things.is_empty() {
+        return;
+    }
     rooms.retain(|_, filed| {
         filed.retain(|t| !things.contains(t));
         !filed.is_empty()
@@ -3047,7 +3050,8 @@ impl Bodies {
                         let mut r = refusal(n, ask.target().unwrap_or(a.body));
                         // And a walk asked of a body in a place, that the place holds its legs until it rises.
                         if n == "resource-held"
-                            && let Some(words) = crate::needs::legs_held(&self.slots, a.body)
+                            && let Some(words) =
+                                crate::needs::legs_held(&self.slots, a.body, self.runner.now)
                         {
                             r.detail = words;
                         }

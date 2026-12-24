@@ -1,6 +1,6 @@
 //! #10360: what a creator takes away and brings back by an undo can be used again at once, as what they place can. Until
 //! then its places were filed at the next start only, and whoever asked for one was refused `place-unknown`.
-use super::k18d::{place, room_batch};
+use super::k18d::{place, room_batch, row};
 use super::*;
 use replica::selector::{Rule, Selector};
 
@@ -69,6 +69,14 @@ impl Seats {
 
     fn asks(&self, asked: &Asked) -> Got {
         member_bay::asks_from(&self.w, &self.socket, self.author, self.seq(), asked)
+    }
+
+    /// An edit that is refused, and what for.
+    fn refused(&self, ops: &[Op]) -> String {
+        let (w, seq) = (&self.w, self.seq());
+        let got = member_bay::try_edit_from(w, &self.socket, self.author, seq, ops, true);
+        assert_eq!(got.kind, 2, "refused: {got:?}");
+        got.reason
     }
 
     /// An undo or a redo that is done.
@@ -509,4 +517,72 @@ fn i10384_a_boat_is_boarded_where_an_edit_or_an_undo_leaves_it() {
     let mut ada = Hand::new(&s.socket, &s.w, s.w.souls[0]);
     ada.sequence = sequence;
     s.boards("after a restart", (&mut ada, a), boat);
+}
+
+/// #4932: a thing given another entry, or other slots of its own, offers the places of that one at once, and none of the
+/// one before; and nobody's place is changed while they are in it, by an edit, an undo or a redo.
+#[test]
+fn i4932_a_thing_given_another_entry_offers_that_ones_places_at_once() {
+    let s = Seats::new("i4932-entry");
+    let _served = s.serve();
+    let (mut ada, a) = s.soul(0);
+    let (mut bea, b) = s.soul(1);
+    let slot = |n: i64, x: i64| row(&[n, x, 465, 20, 0, 1]);
+    let two = Value::Array(vec![slot(1, -400), slot(2, 400)]);
+    let entry = |name: &str| Value::Text(Name::new(name).unwrap());
+    let mut made = s.chair([0, -4]);
+    let Op::Place { fields, .. } = &mut made else {
+        panic!("a place")
+    };
+    fields.insert(import_eden::F_SLOTS, two.clone());
+    fields.insert(import_eden::F_ENTRY, entry("eden:bench"));
+    let it = s.edit(&[made])[&1];
+    let set = |field, to| Op::Set {
+        node: Ref::Node(it),
+        field,
+        to,
+    };
+    let one_place = [set(import_eden::F_ENTRY, entry("eden:chair"))];
+    // Both sit on it, a place each: its entry stays, and so do its slots.
+    let both = |ada: &mut Hand, bea: &mut Hand| {
+        s.sits((ada, a), it, None, true);
+        s.sits((bea, b), it, None, true);
+    };
+    let home = |ada: &mut Hand, bea: &mut Hand| {
+        s.rises(ada);
+        s.rises(bea);
+        s.goes(ada, [0, 0]);
+        s.goes(bea, [2, 0]);
+    };
+    both(&mut ada, &mut bea);
+    assert_eq!(s.refused(&one_place), "edit.in-use");
+    let less = Value::Array(vec![slot(1, -400)]);
+    let less = [set(import_eden::F_SLOTS, less)];
+    assert_eq!(s.refused(&less), "edit.in-use");
+    home(&mut ada, &mut bea);
+    // With nobody on it, it is a thing of one place from then on.
+    let one = |ada: &mut Hand, bea: &mut Hand| {
+        let got = ada.act("eden:sit", it, BTreeMap::new());
+        assert_eq!((got.kind, s.on(a)), (1, it), "{got:?}");
+        let got = bea.act("eden:sit", it, BTreeMap::new());
+        println!("#4932 the second: {} {}", got.reason, got.detail);
+        assert_eq!(got.kind, 2, "there is no second place: {got:?}");
+        assert_ne!(s.on(b), it);
+        s.rises(ada);
+        s.goes(ada, [0, 0]);
+        s.goes(bea, [2, 0]);
+    };
+    s.edit(&one_place);
+    one(&mut ada, &mut bea);
+    s.does("its entry given back", &Asked::Undo);
+    both(&mut ada, &mut bea);
+    let got = s.asks(&Asked::Redo);
+    assert_eq!(got.kind, 2, "both are on it: {got:?}");
+    println!(
+        "#4932 a redo with both on it: {} {}",
+        got.reason, got.detail
+    );
+    home(&mut ada, &mut bea);
+    s.edit(&less);
+    one(&mut ada, &mut bea);
 }
