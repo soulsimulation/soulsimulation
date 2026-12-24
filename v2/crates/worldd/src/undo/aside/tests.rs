@@ -386,10 +386,10 @@ fn i10415_what_was_in_a_slot_with_room_goes_to_another_place_there() {
         let on = vec![made(&w, 1, (w.ground, None), at, holder)];
         edits(&mut w, on);
         let x = places.map_or(0, |p| p[0] / 1_000);
-        let cup = |w: &W, n| vec![made(w, n, (nth(1), Some(1)), [x, 0, 0], small())];
-        let first = cup(&w, 2);
+        let another = |w: &W, n| vec![made(w, n, (nth(1), Some(1)), [x, 0, 0], small())];
+        let first = another(&w, 2);
         edits(&mut w, first);
-        let to = cup(&w, 3);
+        let to = another(&w, 3);
         let (mut effects, asides) = asked(&w, to).expect("there is room");
         assert_eq!(asides[&nth(3)].by, nth(2));
         let at = posed(&mut effects)[&nth(3)].position;
@@ -400,7 +400,7 @@ fn i10415_what_was_in_a_slot_with_room_goes_to_another_place_there() {
             None => assert!(at.x.abs().max(at.z.abs()) <= 300_000, "{at:?} is off it"),
         }
         edits(&mut w, effects);
-        let no = asked(&w, cup(&w, 4)).expect_err("no room for a third");
+        let no = asked(&w, another(&w, 4)).expect_err("no room for a third");
         assert!(
             no.detail.contains("and it fits nowhere else"),
             "{}",
