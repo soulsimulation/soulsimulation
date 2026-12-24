@@ -287,6 +287,49 @@ fn on_its_way() -> (Engine, Tree, Controller, Town, Id) {
     (e, tree, c, town, thing)
 }
 
+/// Where `out` puts a thing down.
+fn put_at(out: &[Effect]) -> Option<Vec3> {
+    out.iter().find_map(|e| match &e.body {
+        Body::Transfer(TransferRec::Leave { pose, .. }) => Some(pose.position),
+        _ => None,
+    })
+}
+
+/// What the world writes of one thing on its way stands or falls by itself: all that puts it down together, apart from
+/// another's and from anything else of that tick.
+#[test]
+fn i4932_what_is_written_of_each_on_its_way_stands_or_falls_by_itself() {
+    let (mut e, mut tree, c, town, thing) = on_its_way();
+    let mut slots = Slots::new();
+    e.drives_tick(&tree, &c, &mut slots, &town, 6_050_000);
+    let out = std::mem::take(&mut e.out);
+    assert_eq!(e.each_on_its_way(&out), vec![Some(thing); out.len()]);
+    taken(&e, &mut tree, out);
+    e.road.on.get_mut(&thing).unwrap().ends = true;
+    e.drives_tick(&tree, &c, &mut slots, &town, 6_100_000);
+    let mut out = std::mem::take(&mut e.out);
+    let its = out.len();
+    assert!(its >= 3 && put_at(&out).is_some(), "a leave, an arrive, its fields");
+    // Something else on the same ground, and a change of two things at once, one of them this.
+    let other = mint_id(705);
+    let new = Change::Create {
+        node: other,
+        kind: n(BOARD),
+        pose: stands_at(town.ground, Vec3::new(20 * M, 0, 0), Quat::IDENTITY),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    out.push(does(town.ground, 6_100_000, new));
+    out.push(does(thing, 6_100_000, Change::Remove { node: other }));
+    let whose = e.each_on_its_way(&out);
+    assert_eq!(whose[..its], vec![Some(thing); its]);
+    assert_eq!(whose[its..], [None, None]);
+    // By itself the world takes it.
+    out.truncate(its);
+    taken(&e, &mut tree, out);
+    assert_eq!(order_in(&tree, thing), None, "it stands");
+}
+
 fn order_in(tree: &Tree, thing: Id) -> Option<Order> {
     order_of(tree.node(tree.handle(thing)?)?.fields())
 }
@@ -305,10 +348,7 @@ fn i4932_what_was_not_written_is_tried_again_and_ends_with_it_put_down() {
         e.drives_tick(tree, &c, slots, &town, now);
         std::mem::take(&mut e.out)
     };
-    let leaves = |out: &[Effect]| {
-        let leave = |e: &Effect| matches!(e.body, Body::Transfer(TransferRec::Leave { .. }));
-        out.iter().any(leave)
-    };
+    let leaves = |out: &[Effect]| put_at(out).is_some();
     let out = tick(&mut e, &mut slots, &tree);
     taken(&e, &mut tree, out);
     assert!(order_in(&tree, thing).is_some(), "SETUP: it goes");
@@ -327,16 +367,23 @@ fn i4932_what_was_not_written_is_tried_again_and_ends_with_it_put_down() {
         assert_eq!(e.drives_unwritten(&out, &why), k > 0, "said once");
         assert!(e.driving());
     }
-    // Then it is put down; that is refused twice too, and it stays on its course for the world until it is taken.
+    // Then it is put down; that is refused twice too, and it stays on its course for the world until it is taken. It
+    // stands from the first try on, and nobody gets off before the world has it there.
+    let mut stands = None;
     for _ in 0..2 {
         let out = tick(&mut e, &mut slots, &tree);
         assert!(leaves(&out), "it is put down");
+        let at = put_at(&out);
+        assert_eq!(*stands.get_or_insert(at), at, "each time at the same place");
         assert!(e.puts_down(thing));
+        assert!(slots.is_put_down(thing) && slots.leavable(thing, 7_000_000).is_err());
         assert!(e.drives_unwritten(&out, &why), "said already");
         assert!(order_in(&tree, thing).is_some());
     }
     let out = tick(&mut e, &mut slots, &tree);
-    assert!(leaves(&out));
+    assert_eq!(Some(put_at(&out)), stands);
+    let z = stands.flatten().expect("where it stands").z;
+    assert!(z > -8 * M && z < 7 * M, "SETUP: it was on its way there: {z}");
     // Something else in the same part: that is said, as it always was.
     let mut more = out.clone();
     more.push(does(town.ground, 7_000_000, Change::Remove { node: thing }));
