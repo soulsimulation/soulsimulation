@@ -880,7 +880,10 @@ pub fn begun(laid: &Laid, make: &Make, p: Pose, at_stop: i64, now: Micros) -> R<
     let table = laid.course.load()?;
     let (phase, off) = joins(&table, p, at_stop);
     if off > OFF {
-        return refuse(OFF_WAY, format!("it stands {} mm off its way from stop to stop", off / 1000));
+        return refuse(
+            OFF_WAY,
+            format!("it stands {} mm off its way from stop to stop", off / 1000),
+        );
     }
     let still = table.legs[table.legs.partition_point(|l| l.start <= phase) - 1]
         .stop
