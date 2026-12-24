@@ -115,6 +115,9 @@ export class GroundMap {
   /** Where the wide picture has its middle. */
   readonly farAt = new THREE.Vector2(Infinity, Infinity);
   readonly far = picture(THREE.UnsignedByteType, SIDE, false, true);
+  private farOld = false;
+  /** The next set of pictures brings a new wide one too. Until then the old one is used, where it was laid out. */
+  renewFar() { this.farOld = true; }
   private shown = new Sheet(); private next = new Sheet();
   private readonly spare = picture(THREE.UnsignedByteType); private readonly lee = picture(THREE.HalfFloatType, LEE); private readonly spareLee = picture(THREE.HalfFloatType, LEE);
   private readonly things = new THREE.WebGLRenderTarget(SIDE * 2, SIDE * 2, { type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
@@ -200,7 +203,7 @@ export class GroundMap {
     l.uWhat.value = 2; yield* pass(to.bend, this.lay, 2);
     while (wait) yield; // the card is not waited for
     if (fail) throw fail;
-    if (Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); yield* pass(this.far, this.lay); }
+    if (this.farOld || Math.max(Math.abs(x - this.farAt.x), Math.abs(z - this.farAt.y)) > FAR_STEP) { l.uWhat.value = 1; l.uRegion.value.set(x, z, 1 / FAR); this.farAt.set(x, z); this.farOld = false; yield* pass(this.far, this.lay); }
     to.heights = heights; to.marks = marks; to.solid = solid;
     this.next = this.shown; this.shown = to; this.next.region = null; this.version++;
   }

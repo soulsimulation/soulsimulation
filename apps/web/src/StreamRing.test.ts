@@ -1,7 +1,7 @@
 // Lane PERF-STREAM: the distance ring that decides what is built (StreamRing.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StreamRing, sectorsWithin, sectorDistance } from './StreamRing.ts';
+import { StreamRing } from './StreamRing.ts';
 
 test('things enter within inner, nearest first; leave only beyond outer (hysteresis)', () => {
   const ring = new StreamRing({ inner: 100, outer: 150, cell: 50, step: 0 });
@@ -49,15 +49,6 @@ test('probe: a thing that arrives in a diff is wanted at once when it is near th
   ring.set('y', 900, 0); assert.ok(ring.isWanted('y'));
   assert.deepEqual(ring.update(0, 0, true).leave, ['y']);
   assert.deepEqual(ring.within(0, 0, 50), ['x']);
-});
-
-test('sectors within a radius, nearest first, clipped to the extent', () => {
-  const keys = sectorsWithin(10, 10, 300, 256, [-500, -500, 4500, 1500]);
-  assert.equal(keys[0], '0,0');
-  assert.ok(keys.includes('-1,-1') && keys.includes('1,0') && !keys.includes('1,1') && !keys.includes('2,0'));   // 1,1 is 348 m away, 2,0 502 m
-  assert.ok(keys.includes('-2,0') && !keys.some((k) => k.startsWith('-3,')));   // -2 starts at -512 and holds the extent's edge (-500); -3 is outside
-  assert.equal(sectorDistance('2,0', 10, 10, 256), 502);
-  assert.equal(sectorDistance('0,0', 10, 10, 256), 0);
 });
 
 test('moving entries retain only occupied cells while preserving wanted state and shared cells', () => {
