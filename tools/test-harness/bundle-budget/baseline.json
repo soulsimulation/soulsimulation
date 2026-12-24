@@ -137,7 +137,7 @@
   "assets/ridge-road.js": {"files":1,"bytes":14901,"gzip":6119},
   "assets/riverboat.js": {"files":1,"bytes":19532,"gzip":7990},
   "assets/rolldown-runtime.js": {"files":1,"bytes":779,"gzip":450},
-  "assets/runtime.js": {"files":1,"bytes":353495,"gzip":130411},
+  "assets/runtime.js": {"files":1,"bytes":402637,"gzip":147712},
   "assets/scrub.worker.js": {"files":1,"bytes":6246,"gzip":2913},
   "assets/second-ring-road.js": {"files":1,"bytes":12570,"gzip":5595},
   "assets/section-lines.js": {"files":1,"bytes":16075,"gzip":6240},
