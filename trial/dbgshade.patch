@@ -1,0 +1,32 @@
+diff --git a/v2/crates/worldd/tests/edit_served/member_bay.rs b/v2/crates/worldd/tests/edit_served/member_bay.rs
+index 472fe57b22..e18bde03f3 100644
+--- a/v2/crates/worldd/tests/edit_served/member_bay.rs
++++ b/v2/crates/worldd/tests/edit_served/member_bay.rs
+@@ -901,6 +901,27 @@ fn run_build_as(
+         if placed.len() == n && children.keys().all(|id| copy.tree().handle(*id).is_none()) {
+             break;
+         }
++        if world_since(&w, progress) > Duration::from_secs(1) {
++            let f: Vec<_> = ms.iter().map(|m| {
++                let p = body_at(&w, m.body);
++                ((p.x - x * 1000) / 1000, (p.z - z * 1000) / 1000)
++            }).collect();
++            let t = copy.tree();
++            let wait = t.handle(parent).and_then(|h| t.node(h)).and_then(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT).cloned());
++            let said: Vec<String> = match &wait {
++                Some(Value::Map(m)) => m.values().map(|v| match v {
++                    Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
++                    o => format!("{o:?}"),
++                }).collect(),
++                _ => vec![],
++            };
++            let crews: Vec<_> = children.keys().filter_map(|c| {
++                let n = t.node(t.handle(*c)?)?;
++                let m = replica::activity::Node::from_fields(n.fields()).unwrap().members;
++                Some((c.counter(), m.iter().map(|m| m.body.counter()).collect::<Vec<_>>()))
++            }).collect();
++            eprintln!("DBG feet {f:?} crews {crews:?} says {said:?} last {}", &last.chars().take(60).collect::<String>());
++        }
+         assert!(
+             world_since(&w, progress) < Duration::from_secs(90),
+             "stalled before {remaining} {last} {pending} goals={children:?} seated={placed:?}"
