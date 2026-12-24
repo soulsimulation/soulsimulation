@@ -636,7 +636,7 @@ mod tests {
         };
         let (mut ways, mut none, mut ties, mut ended) = (0, 0, 0, 0);
         let (mut few, mut all) = (0, 0);
-        for _ in 0..40_000 {
+        for _ in 0..80_000 {
             let (side, count) = (2 + next(5), 2 + next(14) as usize);
             let mut places: Vec<Point> = Vec::new();
             for _ in 0..count {
@@ -692,7 +692,7 @@ mod tests {
             ways > 5_000 && none > 5_000 && ties > 500 && ended > 100,
             "{ways} {none} {ties} {ended}"
         );
-        println!("asked {few} of {all}; {ways} ways, {none} without, {ties} ties, {ended} ended by the other search");
+        println!("asked {few} of {all}; ways {ways}, none {none}, ties {ties}, ended {ended}");
         assert!(few * 2 < all, "{few} of {all}");
     }
 
