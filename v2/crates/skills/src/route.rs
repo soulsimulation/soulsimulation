@@ -2005,7 +2005,7 @@ impl Route {
             (self.retry, self.blocked) = (None, 0);
         }
         if !self.out {
-            (self.detour, self.exit) = (None, None);
+            (self.detour, self.exit, self.round) = (None, None, None);
         }
     }
 
