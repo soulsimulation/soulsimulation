@@ -423,6 +423,10 @@ fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
     assert_eq!(got.kind, 1, "taken back: {got:?}");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+    // #10360: and is used again at once.
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(y.does(), Some(0), "it goes on");
 }
 
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
