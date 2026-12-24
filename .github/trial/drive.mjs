@@ -17,7 +17,9 @@ const code = (a) => (a?.ok === true ? 'ok' : `${a?.code ?? a?.receipt?.reason ??
 const r1 = (v) => +v.toFixed(1), LANE = 1.75, middle = L.CAR_WAY.map(([x, z]) => [x, z]);
 const lane = L.right(middle, LANE), home = L.right(middle.toReversed(), LANE);
 // The points at which it is steered on: every straight between two of them stays on the road, and none is longer than 1.2 km.
-const OUT = [1, 2, 3, 5, 6, 7, 8, 10].map((i) => lane[i]), BACK = [2, 3, 4, 5, 7, 8, 9, 10].map((i) => home[i]);
+// A goal lies as far before its corner as a bend on the car's tightest circle (4.5 m) takes, so it comes out of the bend in its lane.
+const CIRCLE = 4.5, before = (pts) => pts.map((p, i) => { const a = pts[i - 1], b = pts[i + 1]; if (!a || !b) return p; const w = Math.atan2(b[0] - p[0], b[1] - p[1]) - Math.atan2(p[0] - a[0], p[1] - a[1]), by = CIRCLE * Math.tan(Math.abs(Math.atan2(Math.sin(w), Math.cos(w))) / 2), l = Math.hypot(a[0] - p[0], a[1] - p[1]); return [p[0] + (a[0] - p[0]) * by / l, p[1] + (a[1] - p[1]) * by / l]; });
+const OUT = before([0, 1, 2, 3, 5, 6, 7, 8, 10].map((i) => lane[i])).slice(1), BACK = before([0, 2, 3, 4, 5, 7, 8, 9, 10].map((i) => home[i])).slice(1);
 const along = (a, b, m) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [a[0] + (b[0] - a[0]) * m / l, a[1] + (b[1] - a[1]) * m / l]; };
 const START = along(lane[0], lane[1], 14), yaw = Math.atan2(lane[1][0] - lane[0][0], lane[1][1] - lane[0][1]);
 const ROADS = ['camp-road', 'north-road', 'highway-111', 'town-entry', 'avenue-a'];
@@ -52,7 +54,10 @@ try {
     if (r.course) { try { const v = courseAt(r.course, BigInt(Math.floor(t))); return { x: Number(v[0]) / 1e6, z: Number(v[2]) / 1e6, yaw: Number(v[6]) / 180_000 * Math.PI, goes: true }; } catch { /* not yet under way */ } }
     return { x: r.pos[0] / 1e6, z: r.pos[2] / 1e6, yaw: 2 * Math.atan2(r.rot[2], r.rot[0]), goes: false };
   };
-  const now = () => placed(seen.at(-1), Date.now() * 1000), off = (p, g) => Math.hypot(p.x - g[0], p.z - g[1]);
+  // Before a way begins it is still on the one before it, as the page draws it: never where it stood when that ride began.
+  const begun = (r, t) => { try { courseAt(r.course, BigInt(Math.floor(t))); return true; } catch { return false; } };
+  const placedOf = (rs, k, t) => { while (k > 0 && rs[k].course && rs[k - 1].course && !begun(rs[k], t)) k--; return placed(rs[k], t); };
+  const now = () => placedOf(seen, seen.length - 1, Date.now() * 1000), off = (p, g) => Math.hypot(p.x - g[0], p.z - g[1]);
   const getIn = async () => {
     say('ada takes the wheel', { answer: code(await ada.cli('act', `ride:${car}`, '--wait')) });
     await Promise.all(['bo', 'cy'].map(async (k) => say(`${k} boards`, { answer: code(await at[k].cli('act', `board:${car}`, `seat=${SEATS[k]}`, '--wait')) })));
@@ -79,7 +84,7 @@ try {
   const count = (name, goals, legs, from, to) => {
     // a record holds from the part it came in until the next one's
     const recs = seen.map((r) => ({ ...r, since: r.until - 5e5 })), step = 50_000, rows = [];
-    for (let t = from, k = 0; t <= to; t += step) { while (k + 1 < recs.length && recs[k + 1].since <= t) k++; rows.push({ t, ...placed(recs[k], t) }); }
+    for (let t = from, k = 0; t <= to; t += step) { while (k + 1 < recs.length && recs[k + 1].since <= t) k++; rows.push({ t, ...placedOf(recs, k, t) }); }
     const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), deg = (a) => a * 180 / Math.PI;
     for (let i = 1; i < rows.length; i++) { const a = rows[i - 1], b = rows[i]; b.v = Math.hypot(b.x - a.x, b.z - a.z) / (step / 1e6); b.w = deg(wrap(b.yaw - a.yaw)) / (step / 1e6); }
     rows[0].v = 0; rows[0].w = 0;
@@ -94,18 +99,21 @@ try {
       say('bend', { drive: name, at: [r1(q[0].x), r1(q[0].z)], ...near(q[0]), turnedDeg: r1(turned), slowest: r1(Math.min(...q.map((p) => p.v))), fastest: r1(Math.max(...q.map((p) => p.v))), radius: r1(gone / Math.abs(turned * Math.PI / 180)) });
     }
     const out = (p) => corners({ x: p.x, z: p.z, a: p.yaw, hx: 0.85, hz: 1.85 }).some(([x, z]) => !paved.some((f) => inside(f, x, z)));
-    const offs = runs(out); offs.forEach((q) => say('OFF THE ROAD', { drive: name, at: [r1(q[0].x), r1(q[0].z)], to: [r1(q.at(-1).x), r1(q.at(-1).z)], for: r1(S(q)), ...near(q[0]) }));
+    // how far its outline is off the road's edge at most
+    const edge = (f, x, z) => Math.min(...f.map(([ax, az], i) => { const [bx, bz] = f[(i + 1) % f.length], d = [bx - ax, bz - az], l = d[0] ** 2 + d[1] ** 2 || 1, u = Math.max(0, Math.min(1, ((x - ax) * d[0] + (z - az) * d[1]) / l)); return Math.hypot(x - ax - d[0] * u, z - az - d[1] * u); }));
+    const by = (p) => Math.max(0, ...corners({ x: p.x, z: p.z, a: p.yaw, hx: 0.85, hz: 1.85 }).filter(([x, z]) => !paved.some((f) => inside(f, x, z))).map(([x, z]) => Math.min(...paved.map((f) => edge(f, x, z)))));
+    const offs = runs(out); offs.forEach((q) => say('OFF THE ROAD', { drive: name, by: Math.round(Math.max(...q.map(by)) * 100) / 100, at: [r1(q[0].x), r1(q[0].z)], to: [r1(q.at(-1).x), r1(q.at(-1).z)], for: r1(S(q)), ...near(q[0]) }));
     const v = rows.map((p) => p.v), rid = aboard.filter((a) => a.at >= from + 1e6 && a.at <= to - 1e6).map((a) => a.in);
     say('COUNTED', { drive: name, seconds: r1((to - from) / 1e6), metres: Math.round(v.reduce((s, x) => s + x * step / 1e6, 0)), fastest: r1(Math.max(...v)), mean: r1(v.reduce((s, x) => s + x, 0) / v.length), stands: stands.length, standsWithin2mOfAGoal: stands.filter((q) => near(q[0]).from < 2).length, standingSeconds: r1(stands.reduce((s, q) => s + S(q), 0)), offRoadSeconds: r1(offs.reduce((s, q) => s + S(q), 0)), fewestAboard: Math.min(...rid), biggestStepMm: Math.round(Math.max(...rows.slice(1).map((p, i) => Math.hypot(p.x - rows[i].x, p.z - rows[i].z))) * 1000), records: recs.length, streamErrors: viewer.errors.length });
     writeFileSync(join(dir, `${name}.json`), JSON.stringify(rows));
   };
   await getIn();
   { const g = along(START, lane[1], 8), a = await steer(g, -1); await comes(g, 0.6, 20_000); say('a short way, to compare', { far: a.far, answeredMs: a.answeredMs }); }
-  await drives('to town, each goal reached', OUT, 0);
+  await drives('to town, the next goal 55 m early', OUT, 55);
   await Promise.all(NAMES.map(async (k) => { const a = code(await at[k].cli('act', 'rise', '--wait')); bad ||= a !== 'ok'; say(`${k} gets off in town`, { answer: a }); }));
   await sleep(3000);
   await getIn();
-  await drives('to the camp, the next goal 40 m early', BACK, 40);
+  await drives('to the camp, the next goal 55 m early', BACK, 55);
   await Promise.all(NAMES.map(async (k) => { const a = code(await at[k].cli('act', 'rise', '--wait')); bad ||= a !== 'ok'; say(`${k} gets off at the camp`, { answer: a }); }));
 } catch (e) { bad = 1; say('failed', { why: String(e.stack ?? e).slice(0, 1200) }); }
 finally {
