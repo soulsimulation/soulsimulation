@@ -47,6 +47,9 @@ pub struct Sizes {
     /// The room of each of its places for things, by the slot's number (`fits_mm`): only of one that names no kinds. A
     /// place that names its kinds takes them whatever their size: that is its author's word.
     pub places: BTreeMap<u64, [i64; 3]>,
+    /// The places for things it gives a point (`at_mm`), by the slot's number. One it gives none (a hand, a carry) holds
+    /// what is in it without.
+    pub pointed: BTreeSet<u64>,
     /// Whether a body sits or lies on its thing itself (a blanket, a mat): an area of it, or a place, is for that. Other
     /// things are put down on such a thing as well.
     pub lain_on: bool,
@@ -71,8 +74,13 @@ impl Sizes {
             all.try_into().ok()
         };
         let slots = e.get("slots").and_then(Json::obj).unwrap_or(&[]);
+        let for_things = |s: &Json| s.get("admits").and_then(Json::str) == Some("thing");
+        let pointed = (1u64..)
+            .zip(slots)
+            .filter(|(_, (_, s))| for_things(s) && three(s.get("at_mm")).is_some())
+            .map(|(n, _)| n);
         let places = (1u64..).zip(slots).filter_map(|(n, (_, s))| {
-            let things = s.get("admits").and_then(Json::str) == Some("thing");
+            let things = for_things(s);
             let named = s.get("kinds").and_then(Json::arr);
             (things && named.is_none_or(|k| k.is_empty()))
                 .then(|| three(s.get("fits_mm")))
@@ -98,6 +106,7 @@ impl Sizes {
             lain_on: slots.iter().any(|(_, s)| lying(s)) || areas.iter().any(|(_, a)| on_area(a)),
             thing: three(e.get("geometry").and_then(|g| g.get("bounds_mm"))),
             places: places.collect(),
+            pointed: pointed.collect(),
             // One that cannot be read is refused where the entry comes in (`tools/entry/format.mjs`, a creator's kind by
             // `kinds::defined::read_new`): here it states none.
             tops: Top::all(e).unwrap_or_default(),
