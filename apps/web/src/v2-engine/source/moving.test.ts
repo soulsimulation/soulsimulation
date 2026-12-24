@@ -1,7 +1,7 @@
 // #10179: which rows the reader's worker reads of a thing the world itself moves, and when it reads them again.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AHEAD_US, CHANGE, MOST, Moving, ROW, roamOf, STEP_US, WALK, type RoamAt } from './moving.ts';
+import { AHEAD_US, CHANGE, MOST, Moving, ROW, roamOf, rowsOver, STEP_US, WALK, type RoamAt } from './moving.ts';
 
 const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v instanceof Map ? [...v].map(String) : v));
 /** A walk whose rows say when they are for, and whether a change was given. */
@@ -60,6 +60,29 @@ test('one hidden has no rows; one gone or no longer moved is said to end, once; 
   const ends = m.rows(roamAt, all, 3_000_000)!;
   assert.deepEqual(Object.entries(ends).map(([id, e]) => [id, e.from, e.rows.length / ROW, e.rows.every(Number.isNaN)]), [['a', 2_100_000, 1, true], ['b', 2_100_000, 1, true]]);
   assert.equal(m.rows(roamAt, all, 3_000_000), undefined);
+});
+
+/** The replica's own limit: no more rows than this in one call. */
+const limited: RoamAt = (w, c, from, step, count) => roamAt(w, c, from, step, Math.min(count, 4096));
+
+test('a stretch longer than one call gives is read in pieces, each row at its time', () => {
+  const m = new Moving(), hour = 3_600_000_000;
+  m.know([node('a', walk(1))], [], 0);
+  const { from, rows } = m.rows(limited, all, hour, 0, Infinity)!.a;
+  assert.deepEqual([from, rows.length / ROW], [0, hour / STEP_US + 1]);
+  for (const k of [0, 4095, 4096, 8192, hour / STEP_US]) assert.equal(rows[k * ROW], k * STEP_US);
+});
+
+test('a look back an hour after the last word of a thing reads the moments looked at, and none before them', () => {
+  const hour = 3_600_000_000, from = hour, to = from + 60_000_000, changed = (at: number) => new Map([...walk(1), [CHANGE, new Map([[1, BigInt(at)]])]]);
+  asked.length = 0;
+  // said early in the bundle, the second just before the stretch and the third in it
+  const changes = [{ at: 2_000_000, nodes: [node('a', changed(1_500_000)), node('c', walk(3))], removed: ['b'] }, { at: from - 1_000_000, nodes: [node('c', changed(from - 1_000_000))], removed: [] }, { at: from + 5_000_000, nodes: [node('a', changed(2_000_000))], removed: [] }];
+  const out = rowsOver(limited, [node('a', walk(1)), node('b', walk(2))], changes, from, to)!;
+  assert.deepEqual(Object.keys(out).filter((id) => !Number.isNaN(out[id].rows[0])).sort(), ['a', 'c'], 'one taken away before is not there');
+  for (const id of ['a', 'c']) assert.deepEqual([out[id].from, out[id].rows.length / ROW], [from, 601], id);
+  assert.ok(asked.every(([at]) => at >= from), 'nothing from before is asked for');
+  assert.ok(asked.reduce((n, [, , count]) => n + count, 0) <= 4 * 601, 'and little is asked twice');
 });
 
 test('a walk the reading refuses leaves the others as they are', () => {

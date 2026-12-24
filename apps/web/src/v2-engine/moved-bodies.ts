@@ -37,6 +37,9 @@ export type Frame = { p: readonly [number, number, number]; q: readonly [number,
 
 /** The most rows kept of one of a live world's, a minute. */
 const KEEP = 600;
+/** For so long before its first row a live world's is drawn as at that row, µs: the page shows a moment some time before the
+ *  newest word, and a thing whose walk has just come is no longer drawn as one that stands. */
+const COMES_US = 3_000_000;
 const MDEG = 180_000 / Math.PI;
 
 type Held = { look: MovedLook; seed: number; from: number; rows: Float64Array; gone: number };
@@ -64,8 +67,9 @@ export class MovedBodies {
   /** Adds the rows a word of the world brought, those from the same moments said again in place of what was there. */
   keep(more: MovedRows | undefined, of: (id: string) => { look: MovedLook; frame: Frame } | null): void {
     for (const [id, { from, rows }] of Object.entries(more ?? {})) {
-      // A live world's that ceased to be such a thing stands where the world has it, at once; the past is read back and forth.
-      if (this.most < Infinity && Number.isNaN(rows[rows.length - ROW])) { this.held.delete(id); continue; }
+      // A live world's that ceased to be such a thing stands where the world has it, at once; one taken away is drawn until
+      // the picture is there (`remove`). The past is read back and forth.
+      if (this.most < Infinity && Number.isNaN(rows[rows.length - ROW])) { if (this.held.get(id)?.gone === Infinity) this.held.delete(id); continue; }
       const is = of(id);
       if (!is) continue;
       const mine = rows.slice(), { p, q } = is.frame;
@@ -97,10 +101,10 @@ export class MovedBodies {
 
   /** The bodies there at world time `t`, ms. */
   at(t: number): MovedBody[] {
-    const out: MovedBody[] = [], us = t * 1000;
+    const out: MovedBody[] = [], us = t * 1000, comes = this.most < Infinity ? COMES_US : STEP_US;
     for (const [id, h] of this.held) {
       if (us >= h.gone + 60_000_000 && this.most < Infinity) { this.held.delete(id); continue; }
-      if (us >= h.gone || us < h.from - STEP_US || Number.isNaN(h.rows[rowAt(h, us) * ROW])) continue;
+      if (us >= h.gone || us < h.from - comes || Number.isNaN(h.rows[rowAt(h, us) * ROW])) continue;
       out.push({ id, seed: h.seed, ...h.look, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
     }
     return out;

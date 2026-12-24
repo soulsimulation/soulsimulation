@@ -178,7 +178,9 @@ Not defined yet, and refused with the name of the task that adds it: `reactions`
 **A thing the world itself moves** (section 12, `roams`, [#10179](https://github.com/soulsimulation/soulsimulation/issues/10179)).
 `{"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}`: how far from where a creator put
 it it goes, how fast it walks, how fast it gets out of somebody's way (left out: twice as fast), its shortest and its
-longest rest, and the released body it is drawn with (left out: its own look). It is a thing, never a Soul: no mind, no
+longest rest, and the released body it is drawn with (left out: its own look). The page doesn't yet draw such a thing by
+`body` or by its kind's own parts: one whose `looks.model` names a look the page has is drawn by that, any other as a plain
+round body of its size. It is a thing, never a Soul: no mind, no
 owner, in no list and no count of Souls, and nobody can tell it what to do. It walks on ground a grown body may stand on,
 clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
 `geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world

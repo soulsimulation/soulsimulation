@@ -88,6 +88,21 @@ test('in the frame of what it is on, taken away when the picture is there, and b
   assert.equal(page.at(6_000).length, 0);
 });
 
+test('one whose walk has just come is drawn at its first row until the picture is there; one taken away, until then', () => {
+  const row = (x: number) => [x, 0, 0, 0, 1_000_000, 0, 0, 0, 0, 0], of = () => ({ look, frame: flat });
+  const rows = { a: { from: 100 * S, rows: Float64Array.from([row(1_000_000), row(2_000_000)].flat()) } };
+  const live = new MovedBodies(), past = new MovedBodies(Infinity);
+  live.keep(rows, of); past.keep(rows, of);
+  const x = (m: MovedBodies, t: number) => m.at(t).map((b) => b.at(t).x);
+  assert.deepEqual([98_000, 99_950, 100_050].map((t) => x(live, t)), [[1000], [1000], [1500]]);
+  assert.deepEqual(x(live, 96_000), [], 'not long before');
+  assert.deepEqual([x(past, 98_000), x(past, 100_050)], [[], [1500]], 'a look back shows it from the moment it was there');
+  // The world takes it away: said first, then the end of its rows.
+  live.remove(['a'], 100 * S + 60_000);
+  live.keep({ a: { from: 100 * S + STEP_US, rows: new Float64Array(ROW).fill(NaN) } }, of);
+  assert.deepEqual([x(live, 100_050), x(live, 100_060)], [[1500], []]);
+});
+
 test('a kind says how it looks and how big it is; a body has its own number', () => {
   const entry = (o: object) => new TextEncoder().encode(JSON.stringify(o));
   assert.deepEqual(movedLook('yard:small@1220ab', entry({ geometry: { bounds_mm: [400, 250, 500] }, looks: { model: 'look:small_walker' } })),
