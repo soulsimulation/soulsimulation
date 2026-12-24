@@ -34,7 +34,7 @@ export const SEEN = 48;
 export const LOOKS: readonly (readonly [number, number, number])[] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]];
 export const upFor = (n: number): readonly [number, number, number] => (n < 4 ? [0, 1, 0] : [0, 0, 1]);
 
-export type ShellSeen = { /** How much of what is seen over the floor is frame. */ share: number; /** Its own colour, times that share. */ frame: THREE.Color; /** The share of the light behind the panes that comes through, times theirs. */ pane: THREE.Color };
+export type ShellSeen = { /** How much of what is seen over the floor is frame. */ share: number; /** Its own colour, times that share. */ frame: THREE.Color; /** The share of the light behind the panes that comes through, times theirs. */ pane: THREE.Color; /** What thick panes give, inside, of the light that falls on them from without, times their share. */ glow?: THREE.Color };
 /** Sums up those pictures: four numbers a pixel, own colour and cover. */
 export function sumShell(data: ArrayLike<number>): ShellSeen {
   const eye = new THREE.PerspectiveCamera(90, 1), dir = new THREE.Vector3(), frame = new THREE.Color(0, 0, 0), pane = new THREE.Color(0, 0, 0); let all = 0, share = 0;
@@ -51,12 +51,34 @@ export function sumShell(data: ArrayLike<number>): ShellSeen {
   }
   return { share: share / all, frame: frame.multiplyScalar(1 / all), pane: pane.multiplyScalar(1 / all) };
 }
+type Glass = { thickness?: number; body?: number };
+/** Thick coloured panes, each corner with its glass's metres in `_pane` and its colour (the record's `glass`): what they leave
+ *  of light that comes through, and what glows in them of light that falls on them. Null: there are none, they are a film. */
+export function thickPanes(meshes: readonly THREE.Mesh[], { thickness = 0, body = 0 }: Glass): { through: THREE.Color; glow: THREE.Color } | null {
+  const through = new THREE.Color(0, 0, 0), glow = new THREE.Color(0, 0, 0), c = new THREE.Color(); let n = 0;
+  if (thickness > 0) for (const { geometry: { attributes: { color, _pane: pane } }, material } of meshes) {
+    if (!color || !pane) continue;
+    const own = (material as THREE.MeshStandardMaterial).color;
+    for (let i = 0, step = Math.max(1, Math.floor(color.count / 512)); i < color.count; i += step) {
+      const way = (pane.getX(i) || thickness) / thickness, left = (v: number) => Math.max(v, 0.002) ** way;
+      c.setRGB(left(color.getX(i) * own.r), left(color.getY(i) * own.g), left(color.getZ(i) * own.b)); through.add(c); n++;
+      const deep = body * (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b));
+      glow.r += deep * c.r ** 1.5; glow.g += deep * c.g ** 1.5; glow.b += deep * c.b ** 1.5;
+    }
+  }
+  return n ? { through: through.multiplyScalar(0.92 / n), glow: glow.multiplyScalar(1 / n) } : null;
+}
+/** The same shell with panes like that. */
+export const withThickPanes = (seen: ShellSeen, panes: ReturnType<typeof thickPanes>): ShellSeen => panes
+  ? { ...seen, pane: panes.through.clone().multiplyScalar(1 - seen.share), glow: panes.glow.clone().multiplyScalar(1 - seen.share) } : seen;
 /** What clean glass throws back of light from all sides. */
 const GLASS_BACK = 0.09;
 /** The light the shell sends to a side that sees nothing but the shell. `floor`: what the floor sends up, `lamps`: what the
- *  lamps throw on the shell, `sky`: what is behind the panes; all as light on a flat side. */
-export function sentBack({ share, frame, pane }: ShellSeen, { floor, high }: Pick<HallPlan, 'floor' | 'high'>, now: { floor: THREE.Color; lamps: THREE.Color; sky: THREE.Color }, out = new THREE.Color()): THREE.Color {
+ *  lamps throw on the shell, `sky`: what is behind the panes; all as light on a flat side. `sun`: its light on the panes, the mean of all of them. */
+export function sentBack({ share, frame, pane, glow }: ShellSeen, { floor, high }: Pick<HallPlan, 'floor' | 'high'>, now: { floor: THREE.Color; lamps: THREE.Color; sky: THREE.Color; sun?: THREE.Color }, out = new THREE.Color()): THREE.Color {
   const sees = 1 / (1 + (high * high * Math.PI) / floor);   // the floor's part of what the shell looks at, for a cap of that height over it
-  for (const c of ['r', 'g', 'b'] as const) { const back = frame[c] + GLASS_BACK * (1 - share); out[c] = (back * (sees * now.floor[c] + now.lamps[c]) + pane[c] * now.sky[c]) / (1 - back * (1 - sees)); }
+  for (const c of ['r', 'g', 'b'] as const) { const back = frame[c] + GLASS_BACK * (1 - share); out[c] = (back * (sees * now.floor[c] + now.lamps[c]) + pane[c] * now.sky[c] + (glow?.[c] ?? 0) * (now.sky[c] + (now.sun?.[c] ?? 0))) / (1 - back * (1 - sees)); }
   return out;
 }
+/** The mean over the panes of a dome of the sun's light on them; `up`: the sine of its height. */
+export const onDome = (up: number) => Math.max(0, 1 + up) / 4;

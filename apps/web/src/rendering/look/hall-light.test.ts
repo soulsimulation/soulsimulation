@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { hallPlan, LOOKS, SEEN, sentBack, sumShell } from './hall-light.ts';
+import { hallPlan, LOOKS, SEEN, onDome, sentBack, sumShell, thickPanes, withThickPanes } from './hall-light.ts';
 
 const colour = (r: number, g = r, b = r) => new THREE.Color(r, g, b);
 /** Pictures of a shell that is `cover` frame (in stripes) of one colour, with panes of another over all of it. */
@@ -35,4 +35,14 @@ void test('a pale frame passes the floor\'s light on, paler than a dark one, and
   assert.ok(pale.r > dark.r && pale.r > pale.b, 'the red floor shows in it'); assert.ok(pale.r < 1 && pale.b > 0.2);
   const teal = hall(colour(0.8), colour(0.3, 0.9, 0.8)); assert.ok(teal.g > teal.r, 'and so do the panes');
   const nothing = sentBack(sumShell(pictures(0, colour(0), 0, colour(0))), plan, { floor: colour(0), lamps: colour(0), sky: colour(0.7) }); assert.ok(Math.abs(nothing.g - 0.7) < 0.07, 'no shell to speak of: the open sky');
+});
+
+void test('thick panes let in what their glass leaves, and glow in the sun by the colour that is in them', () => {
+  const pane = (r: number, g: number, b: number, metres = 0.1) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); m.geometry.setAttribute('color', new THREE.Float32BufferAttribute([r, g, b], 3)); m.geometry.setAttribute('_pane', new THREE.Float32BufferAttribute([metres, 1, 1], 3)); return m; };
+  assert.equal(thickPanes([pane(0.1, 0.3, 0.3)], {}), null, 'a look without thick glass'); assert.equal(thickPanes([new THREE.Mesh()], { thickness: 0.2 }), null, 'panes without numbers');
+  const teal = thickPanes([pane(0.09, 0.36, 0.36)], { thickness: 0.2, body: 0.8 })!; assert.ok(Math.abs(teal.through.r - 0.92 * 0.3) < 1e-6 && Math.abs(teal.through.g - 0.92 * 0.6) < 1e-6, 'half the thickness, the root of the colour');
+  assert.ok(teal.glow.g > 2 * teal.glow.r); assert.ok(thickPanes([pane(0.5, 0.5, 0.5)], { thickness: 0.2, body: 0.8 })!.glow.g < 1e-9, 'clear glass does not glow');
+  const plan = { floor: Math.PI * 1600, high: 30 }, seen = withThickPanes(sumShell(pictures(0.5, colour(0.4), 0, colour(1))), teal), light = (sun: number) => sentBack(seen, plan, { floor: colour(0), lamps: colour(0), sky: colour(0.7), sun: colour(sun) });
+  assert.ok(light(0).r < light(0).g && light(1).g > light(0).g); assert.ok(light(1).g < 0.5 * 0.7 + 0.2, 'no more than came');
+  assert.equal(onDome(1), 0.5); assert.equal(onDome(-1), 0);
 });

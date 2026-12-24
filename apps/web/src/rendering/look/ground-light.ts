@@ -15,7 +15,7 @@
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
-import { hallPlan, LOOKS, SEEN, sentBack, sumShell, upFor, type HallPlan, type ShellSeen } from './hall-light.ts';
+import { hallPlan, LOOKS, SEEN, onDome, sentBack, sumShell, thickPanes, upFor, withThickPanes, type HallPlan, type ShellSeen } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 import type { ShellMask } from './shell-mask.ts';
 
@@ -155,7 +155,7 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   return ( ( c.rgb + ( hasSkyMap ? vec3( 0.0 ) : uGroundLightGranted ) ) * ( 0.5 - 0.5 * n.y ) + uGroundLightWalls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;
 
-export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning;
+export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning; /** Numbers of thick panes, where the record has them. */ glass?: { thickness?: number; body?: number };
   /** The lamps' grid (groups/volume.ts), or null. */
   lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
   /** The walls of a closed hall as far as they are worked out (groups/volume.ts), and which meshes they are. */
@@ -400,16 +400,16 @@ export class GroundLight {
   private leave() { this.hall?.map.dispose(); this.hall?.views.depthTexture?.dispose(); this.hall?.views.dispose(); this.hall = null; this.noHall = null; groundLight.uGroundLightWalls.value.setRGB(0, 0, 0); }
   /** One of the twelve pictures of the shell from the middle of the hall: its frame six times, then its panes. */
   private lookRound(now: GroundLightNow) {
-    const h = this.hall!, n = h.next % 6, panes = h.next >= 6, { scene, shell, renderer, shot } = now, { lights, hooked } = sortScene(scene), left: THREE.Object3D[] = [];
+    const h = this.hall!, n = h.next % 6, panes = h.next >= 6, { scene, shell, renderer, shot } = now, { lights, hooked } = sortScene(scene), left: THREE.Object3D[] = [], glass: THREE.Mesh[] = [];
     scene.traverseVisible((o) => {
       const m = o as Drawn; if (!m.isMesh && !m.isPoints && !m.isLine && !m.isSprite) return;
       const { transparent, transmission = 0 } = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshPhysicalMaterial;
-      if (!m.isMesh || !shell!.is(m) || transmission > 0 || transparent !== panes) left.push(m);
+      if (!m.isMesh || !shell!.is(m) || transmission > 0 || transparent !== panes) left.push(m); else if (panes) glass.push(m as THREE.Mesh);
     });
     this.eye.up.set(...upFor(n)); this.eye.lookAt(new THREE.Vector3(...LOOKS[n]).add(this.eye.position)); this.eye.updateMatrixWorld(true);
     this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye);
     if (++h.next < 12) return;
-    const flat = new THREE.WebGLRenderTarget(SEEN * 6, SEEN * 2, { type: THREE.FloatType, depthBuffer: false }), data = new Float32Array(SEEN * SEEN * 12 * 4), u = this.own.uniforms, take = () => { flat.dispose(); h.shell = sumShell(data); };
+    const flat = new THREE.WebGLRenderTarget(SEEN * 6, SEEN * 2, { type: THREE.FloatType, depthBuffer: false }), data = new Float32Array(SEEN * SEEN * 12 * 4), u = this.own.uniforms, take = () => { flat.dispose(); h.shell = withThickPanes(sumShell(data), thick); }, thick = thickPanes(glass, now.glass ?? {});
     u.uColour.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.own, flat);
     if (shot) { renderer.readRenderTargetPixels(flat, 0, 0, flat.width, flat.height, data); take(); } else renderer.readRenderTargetPixelsAsync(flat, 0, 0, flat.width, flat.height, data).then(take, () => flat.dispose());
   }
@@ -425,7 +425,8 @@ export class GroundLight {
       this.reading = false; if (this.over) return;
       const at = (n: number) => new THREE.Color(data[n * 4], data[n * 4 + 1], data[n * 4 + 2]), up = at(1);
       groundLight.uGroundLightGranted.value.copy(at(2)); if (!h?.shell || h !== this.hall) return;
-      const sky = up.add(new THREE.Color().copy(light.hemi.color).multiplyScalar(light.hemi.intensity)), to = sentBack(h.shell, h.plan, { floor: at(0), lamps: at(3), sky }).multiplyScalar(tuning.walls);
+      const { sun: lamp } = light, sun = lamp.color.clone().multiplyScalar(lamp.intensity * onDome(lamp.position.clone().sub(lamp.target.position).normalize().y));
+      const sky = up.add(new THREE.Color().copy(light.hemi.color).multiplyScalar(light.hemi.intensity)), to = sentBack(h.shell, h.plan, { floor: at(0), lamps: at(3), sky, sun }).multiplyScalar(tuning.walls);
       if (h.lit && !shot) h.light.lerp(to, FOLLOWS); else h.light.copy(to); h.lit = true;
       groundLight.uGroundLightWalls.value.copy(h.light).sub(sky);
     };
