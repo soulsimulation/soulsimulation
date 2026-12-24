@@ -8048,14 +8048,16 @@ mod tests {
                     Ok(a)
                 });
                 move || {
-                    opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let anew = opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
                     BATCH_BYTES.set(4 << 10);
+                    // The count is the process's. A world started a second time is another process; here its archiver
+                    // opens beside the first one, whose open object is rightly counted.
                     match measures::ARCHIVE_OPEN.now() {
-                        (0, 0) => open(),
-                        left => Err(Refusal {
+                        left if anew && left != (0, 0) => Err(Refusal {
                             name: "test-open-object-left",
                             detail: format!("{left:?} counted between two archivers"),
                         }),
+                        _ => open(),
                     }
                 }
             };
@@ -8400,16 +8402,17 @@ mod tests {
             let second = Staged::new("archiver-second", fork);
             assert!(first.parts == second.parts, "one world");
             let most = first.parts.len() * 3 / 4;
-            // How far the closed objects reach once the first `most` parts are taken.
-            let closed = {
+            // How far the closed objects reach once the first `most` parts are taken, and what is in the open one.
+            let (closed, open) = {
                 let memory = directoryd::directory::store::Memory::default();
                 let mut a = first.open(&memory).unwrap();
                 for (n, p) in first.parts[..most].iter().enumerate() {
                     a.push(n as u64, p.clone()).unwrap();
                 }
-                a.durable_cursor()
+                (a.durable_cursor(), a.packer.open_records())
             };
             assert!(closed > 0 && closed < most as u64, "{closed} of {most}");
+            assert!(open.0 > 0, "the first has a piece left to write");
             let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
             let taken = Arc::new(AtomicBool::new(false));
             let begins = |world: &Staged, ours: directoryd::backup::May| {
@@ -8421,6 +8424,10 @@ mod tests {
                 }
                 until("its closed objects reach as far", || {
                     reach.load(SeqCst) == closed
+                });
+                // Nothing of the first is on its way any more when the claim is taken from it.
+                until("it has taken every part", || {
+                    measures::ARCHIVE_OPEN.now() == open
                 });
                 work
             };
