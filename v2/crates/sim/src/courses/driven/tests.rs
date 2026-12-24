@@ -19,14 +19,20 @@ fn solid(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
 /// A yard from (-20, -20) to (`x`, 20) m, with no ground within a body's radius of each of `walls`.
 fn yard(x: i64, walls: &[Solid]) -> Ground {
     let mut pieces = Vec::new();
-    for i in -40..x * 2 {
-        for j in -40..40 {
-            let (a, b) = (i * 500, j * 500);
-            let middle = [(a + 250) * 1000, (b + 250) * 1000];
-            if walls.iter().any(|w| off_ring(&w.ring, middle) < 280_000 + 354_000) {
+    let open = |i: i64, j: i64| {
+        let middle = [(i * 500 + 250) * 1000, (j * 500 + 250) * 1000];
+        i < x * 2 && walls.iter().all(|w| off_ring(&w.ring, middle) >= 280_000 + 354_000)
+    };
+    for j in -40..40 {
+        // The open squares of a row, side by side, as one piece.
+        let mut from = None;
+        for i in -40..=x * 2 {
+            if open(i, j) {
+                from = from.or(Some(i));
                 continue;
             }
-            let [x0, z0, x1, z1] = [a, b, a + 500, b + 500].map(|v| v as i32);
+            let Some(a) = from.take() else { continue };
+            let [x0, z0, x1, z1] = [a * 500, j * 500, i * 500, j * 500 + 500].map(|v| v as i32);
             let corners = vec![[x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1]];
             pieces.push(Piece {
                 outline: vec![corners.clone()],
@@ -62,10 +68,15 @@ fn at(x: i64, z: i64, yaw: i64) -> Pose {
     Pose { at: [x * M, z * M], yaw }
 }
 
+/// How long it took is only printed.
+#[allow(clippy::disallowed_methods)]
 fn seek(ground: &Ground, make: &Make, from: Pose, to: Xz) -> Found {
+    let begun = std::time::Instant::now();
     let mut s = Seek::new(ground.clone(), make.clone(), from, to);
-    for _ in 0..10_000 {
-        if let Some(f) = s.go(64) {
+    for n in 0..10_000 {
+        if let Some(f) = s.go(16) {
+            let ms = begun.elapsed().as_millis();
+            println!("driven: at most {} poses tried, {ms} ms", (n + 1) * 16);
             return f;
         }
     }
@@ -143,6 +154,20 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
+/// A sofa with its back to a wall, wider than it is long: no round as wide as it has room there, and it drives off all
+/// the same.
+#[test]
+fn what_stands_against_a_wall_drives_off() {
+    let ground = yard(30, &[solid(0, -M, 3 * M, 200_000)]);
+    let make = sofa();
+    let from = Pose { at: [0, 360_000], yaw: 0 };
+    assert!(ground.clear(&make, from), "there is room for it as it stands");
+    let Found::Way(way) = seek(&ground, &make, from, [20 * M, 4 * M]) else {
+        panic!("no way");
+    };
+    drives(&ground, &make, &way);
+}
+
 #[test]
 fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     // Shut in behind a wall across the whole yard; and a gap a body passes and a car does not.
@@ -169,7 +194,8 @@ fn a_body_in_the_way_is_gone_round_and_its_own_place_is_no_wall() {
     // It stands where its own boxes cut the ground.
     let mut ground = yard(30, &[solid(0, 0, 275_000, 900_000)]);
     assert!(!ground.clear(&make, at(0, 0, 0)));
-    ground.own = vec![solid(0, 0, 275_000 + 354_000, 900_000 + 354_000).ring];
+    // The yard leaves whole squares out: up to their far corner.
+    ground.own = vec![solid(0, 0, 275_000 + 708_000, 900_000 + 708_000).ring];
     assert!(ground.clear(&make, at(0, 0, 0)));
     // A box beside it that its own cut hides is still in its way.
     ground.near = vec![solid(0, M, 100_000, 100_000)];
