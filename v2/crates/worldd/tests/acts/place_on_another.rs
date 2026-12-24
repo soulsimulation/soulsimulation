@@ -2445,8 +2445,8 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
 }
 
 /// What the first walker is told, and at which tick, when it asks `verb` on `on` from 10 m off and the second walker, so
-/// many ticks later, does `goes` to `holder` (none: it does nothing), one of `there`. The second walker owns the closed locker
-/// `holder` may be shut away in.
+/// many ticks later, does `goes` to `holder` (none: it does nothing), one of `there`. The second walker owns the closed
+/// locker `holder` may be shut away in.
 fn asked_while_its_holder_goes(
     (verb, on, args): (&str, Id, BTreeMap<u64, Value>),
     (holder, there): (Id, Vec<(Id, Change)>),

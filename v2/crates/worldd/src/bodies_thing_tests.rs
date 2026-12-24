@@ -570,6 +570,42 @@ fn after(
     now
 }
 
+/// The entries that put `thing` into `into`, as one move.
+fn put_into(
+    header: &replica::effects::Header,
+    thing: Id,
+    into: Id,
+) -> Vec<(Id, replica::effects::Body)> {
+    use replica::effects::{Body, TransferRec};
+    let transfer = Id::new(Scope([0x88; 16]), 13).unwrap();
+    let leave = TransferRec::Leave {
+        transfer,
+        node: thing,
+        lineage: header.lineage,
+        zone: header.zone,
+        pose: Pose {
+            frame: Frame {
+                node: into,
+                slot: None,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: into,
+                height: 0,
+            },
+        },
+    };
+    let arrive = TransferRec::Arrive {
+        transfer,
+        carried: Vec::new(),
+    };
+    vec![
+        (thing, Body::Transfer(leave)),
+        (into, Body::Transfer(arrive)),
+    ]
+}
+
 /// Steps `b` beside `world` until a move ends: each ended move and how. `None` after `ticks`.
 fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(), String>)> {
     for _ in 0..ticks {
@@ -587,7 +623,6 @@ fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(
 /// container; the same walk with the thing left where it was ends done, with a distance.
 #[test]
 fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a_word_of_where() {
-    use replica::effects::{Body, TransferRec};
     let facing = |b: &Bodies, who: Id| b.runner.controller.body(who).unwrap().pose.orientation;
     for hidden in [false, true] {
         let (mut b, live, closed) = bench();
@@ -595,35 +630,7 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
         let n = |name: &str| live.nodes[name];
         let (walker, moved, boxed) = (n("walker"), n("moved"), n("box"));
         let before = import_eden::load(&facts(true)).unwrap().tree;
-        let transfer = Id::new(Scope([0x88; 16]), 13).unwrap();
-        let now = after(live, |header| {
-            let leave = TransferRec::Leave {
-                transfer,
-                node: moved,
-                lineage: header.lineage,
-                zone: header.zone,
-                pose: Pose {
-                    frame: Frame {
-                        node: boxed,
-                        slot: None,
-                    },
-                    position: Vec3::ZERO,
-                    orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: boxed,
-                        height: 0,
-                    },
-                },
-            };
-            let arrive = TransferRec::Arrive {
-                transfer,
-                carried: Vec::new(),
-            };
-            vec![
-                (moved, Body::Transfer(leave)),
-                (boxed, Body::Transfer(arrive)),
-            ]
-        });
+        let now = after(live, |header| put_into(header, moved, boxed));
         let id = Id::new(Scope([0x88; 16]), 12).unwrap();
         let asked = Asked {
             body: walker,
@@ -666,6 +673,82 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
             b.step_jointly_in(world, now, &mut sim::controller::Alone);
         }
         assert_eq!(facing(&b, walker), stood, "no turn after its end");
+    }
+}
+
+/// #3915: a queue for a place follows the same rule as sitting there directly. Its thing is put into a closed container
+/// in the tick in which nobody can stand at its place any more: the queue ends as for a thing taken away, and its end is
+/// its body's own. With the thing left where it is, it ends for the ground, for everyone (#8871).
+#[test]
+fn a_queue_ends_by_the_same_rule_as_sitting_there_directly() {
+    use replica::intents::Target as Named;
+    for put_away in [true, false] {
+        let (mut b, live, closed) = bench();
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (walker, moved, boxed, ground) = (n("walker"), n("moved"), n("box"), n("ground"));
+        b.add_place(PlaceAt {
+            thing: moved,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 0,
+                stand: [0, 0],
+            },
+            point: Vec3::new(NOW.0 * 1_000, 0, NOW.1 * 1_000 + 600_000),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        })
+        .expect("its place");
+        let before = import_eden::load(&facts(true)).unwrap().tree;
+        let after = after(live, |header| put_into(header, moved, boxed));
+        let queue = Intent {
+            actor: Actor::Soul(walker),
+            verb: Name::new("souls:queue").unwrap(),
+            target: Some(Named::Node(moved)),
+            parameters: BTreeMap::from([(1, Value::Text(Name::new("eden:sit").unwrap()))]),
+            sequence: 1,
+            basis: Value::Array(vec![
+                Value::Bytes(vec![0; 16]),
+                walker.to_value(),
+                Value::Uint(0),
+                Value::Uint(0),
+            ]),
+            expiry: 180_000_000,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: Some(walker),
+            reflex: false,
+        };
+        let id = Id::new(Scope([0x88; 16]), 14).unwrap();
+        let now = b.runner.now;
+        crate::orders::accept_in(&mut b, &before, &queue, walker, id, now, false).expect("queued");
+        assert_eq!(until_ended(&mut b, &before, 20), None, "on its way");
+        assert!(b.orders.open(walker).is_some(), "it waits");
+        let from = b.orders.log.len();
+        assert!(b.slots.set_ground(moved, 1, false));
+        let world = if put_away { after.tree() } else { &before };
+        assert_eq!(until_ended(&mut b, world, 1), None);
+        let ends: Vec<(&str, Audience)> = b.orders.log[from..]
+            .iter()
+            .flat_map(|e| {
+                let told = e.events.iter().flatten();
+                told.filter_map(sim::orders::end_reason)
+                    .map(|r| (r, e.envelope.audience))
+            })
+            .collect();
+        println!("put away {put_away}: {ends:?}");
+        let end = match put_away {
+            true => (sim::orders::TARGET_GONE, Audience::Of(walker)),
+            false => ("souls:place-no-ground", Audience::Everyone),
+        };
+        assert_eq!(ends, vec![end]);
+        let public = |e: &&Effect| e.envelope.audience == Audience::Everyone;
+        let told = b.orders.log[from..].iter().filter(public).count();
+        assert!(!put_away || told == 0, "{told} entries for everyone");
     }
 }
 
