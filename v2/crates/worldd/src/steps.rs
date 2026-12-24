@@ -5782,8 +5782,8 @@ impl Engine {
         (!places.is_empty()).then_some(places)
     }
 
-    /// #9983: laying down the part that crew `activity` holds was refused, as member's leave `leave` asked it or at its
-    /// commit: that leave waits until the part is braced instead, when its build can go on to do so. Why it waits, then.
+    /// #9983: laying down the part that crew `activity` holds was refused as its member's leave `leave` asked it: that
+    /// leave waits until the part is braced instead, when its build can go on to do so. Why it waits, then.
     fn braced_instead(
         &mut self,
         live: &Tree,
@@ -5791,9 +5791,6 @@ impl Engine {
         leave: Id,
         now: Micros,
     ) -> Option<Refusal> {
-        if self.raising.contains_key(&activity) {
-            return None;
-        }
         let parent = member_parent(live, activity)?;
         let begun = self.bracing.entry(parent).or_insert_with(|| Bracing::new(now));
         begun.refused.insert(leave);
@@ -6345,8 +6342,7 @@ impl Engine {
         }
         let start = self.activities.stream.len();
         let mut tree = live.frozen();
-        let braced = why.and_then(|_| self.braced_instead(live, activity, intent, now));
-        self.say_leave_wait(&mut tree, activity, intent, braced.as_ref().or(why), now);
+        self.say_leave_wait(&mut tree, activity, intent, why, now);
         Some(self.activities.stream.drain(start..).collect())
     }
 
