@@ -299,7 +299,11 @@ fn i10401_three_that_were_moved_together_go_on_together_when_it_is_undone() {
     let now = all.map(|id| at(&l, id));
     println!("LINE all three undone: {got:?}, at {now:?}, stood at {stood:?}");
     assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
-    let off = |k: usize| (now[k].x - stood[k].x).abs().max((now[k].z - stood[k].z).abs());
+    let off = |k: usize| {
+        (now[k].x - stood[k].x)
+            .abs()
+            .max((now[k].z - stood[k].z).abs())
+    };
     assert!((0..3).all(|k| off(k) < 1_000_000), "{now:?}");
     runs_a_lap(&l);
     for id in &all[1..] {

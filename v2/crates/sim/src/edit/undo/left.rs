@@ -472,7 +472,8 @@ pub(super) struct Went {
 
 /// The thing that `w` puts somewhere, and where.
 fn put_by(w: &Write) -> Option<(Id, Place)> {
-    let (Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }) = &w.change else {
+    let (Change::Create { node, pose, .. } | Change::Reparent { node, pose, .. }) = &w.change
+    else {
         return None;
     };
     let place = Place {
