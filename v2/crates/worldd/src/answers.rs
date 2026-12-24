@@ -2611,10 +2611,18 @@ struct MapsKept {
     owed: Vec<owed_map::Back>,
 }
 
+/// What the crews' parts among `parts` write that are checked and not only probed.
+fn crews_effects(parts: &[PartChecked]) -> impl Iterator<Item = &Effect> {
+    let written = |(r, checked, _): &&PartChecked| {
+        checked.is_ok() && r.step != crate::assembly::Step::Probe
+    };
+    parts.iter().filter(written).flat_map(|(r, ..)| &r.effects)
+}
+
 /// #10418: an open edit, undo or redo, to be asked again when the world went on while it was looked at.
 struct Again {
     /// The edit as it was sent, with its reserved ids and where they end. Shared with the checker's thread, which works on
-    /// a copy of its own. None for an undo or a redo: what it writes comes back with its check.
+    /// a copy of its own. None for an undo or a redo: what it was found from comes back with its check.
     edit: Option<(Arc<Edit>, Minter, u64)>,
     /// How often it was looked at again whole, and how often only the bodies about it were placed again.
     whole: u32,
@@ -5945,16 +5953,18 @@ impl Clock {
     /// (`edit.map-unchecked` when no maps were prepared).
     ///
     /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
-    /// is written ([`crate::setdown::came`], which also counts what the forms put there and is written after this: behind
-    /// one that waits for its map);
+    /// is written ([`crate::setdown::came`], which also counts what forms and crews put there and is written after this:
+    /// behind one that waits for its map);
     /// one whose maps went stale is refused before that. Of those that chose one spot in one tick the first is written, so
     /// each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is refused by name, the thing still in the hand,
     /// and never written into another.
-    fn set_downs(&mut self, now: Micros) {
+    ///
+    /// `crews` are the crews' parts that wait for a tick that writes a new map.
+    fn set_downs(&mut self, crews: &[PartChecked], now: Micros) {
         let mut kept = Vec::new();
         let [lands, waiting] = match self.set_down.is_empty() {
             true => [Vec::new(), Vec::new()],
-            false => self.landing(),
+            false => self.landing(crews),
         };
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
@@ -8875,7 +8885,9 @@ impl Clock {
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
     /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it. Where the seat stands
     /// is read by the clock, never at the start of a tick the world owes (#9166).
-    fn left_put(&mut self, now: Micros) {
+    ///
+    /// `crews` as in [`Clock::set_downs`].
+    fn left_put(&mut self, crews: &[PartChecked], now: Micros) {
         use replica::schedule::{F_COURSE, course::Course};
         // After a restart: every thing on a course that is one of its parent's seats' own.
         sim::setdown::aboard(&mut self.aboard, self.replica.tree());
@@ -8887,6 +8899,8 @@ impl Clock {
         // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
         // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
         let clock = self.opened(now);
+        // What is written later counts too: it was worked out before, and its place is taken.
+        let lands = self.landing(crews).into_iter().flatten().collect::<Vec<_>>();
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
@@ -9035,6 +9049,13 @@ impl Clock {
                 continue;
             }
             let Ok(p) = planned else { continue };
+            // An act or a crew puts something there, in this tick or once its map is written: it rides on, and is tried
+            // again in a second.
+            if let Some(e) = &self.engine
+                && crate::setdown::lands_there(tree, e.hand_rules(), &p, &lands)
+            {
+                continue;
+            }
             let audience = n.audience();
             let course = n.fields().contains_key(&F_COURSE);
             let mut effects: Vec<Effect> = Vec::new();
@@ -9397,14 +9418,20 @@ impl Clock {
     }
 
     /// What the forms bring to rest that is worked out and not written yet: this tick's, written after the edits and the
-    /// set-downs ([`Clock::write_forms`]), and what waits for its walkers' maps ([`Clock::hold_solids`]).
-    fn landing(&self) -> [Vec<crate::setdown::Landing>; 2] {
+    /// set-downs ([`Clock::write_forms`]), with the parts that crews lay down or seat in it ([`Clock::crews_parts`]). And
+    /// what is written later: what waits for its walkers' maps ([`Clock::hold_solids`]), and the crews' parts `kept` for a
+    /// tick that writes a new one ([`Clock::maps_apart`]).
+    fn landing(&self, kept: &[PartChecked]) -> [Vec<crate::setdown::Landing>; 2] {
         let forms = &self.forms.forms;
         let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
         let held = self.held.values().flat_map(|h| &h.first);
         let tree = self.replica.tree();
-        let soon = crate::setdown::landing(tree, forms.out.iter());
-        [soon, crate::setdown::landing(tree, solid.chain(held))]
+        let soon = forms.out.iter().chain(crews_effects(&self.seated));
+        let later = solid.chain(held).chain(crews_effects(kept));
+        [
+            crate::setdown::landing(tree, soon),
+            crate::setdown::landing(tree, later),
+        ]
     }
 
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
@@ -13150,8 +13177,8 @@ impl Clock {
         self.undos(now);
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
-        self.set_downs(now);
-        self.left_put(now);
+        self.set_downs(&kept.seated, now);
+        self.left_put(&kept.seated, now);
         self.helds(now);
         self.crews_parts(now);
         self.owed_maps(now);
@@ -16781,7 +16808,7 @@ fn edit_checker(
                                         &mut e, &copy, world, &entries, &structure, &parts,
                                     )?;
                                     crate::assembly::places_there(&e, &entries, copy.tree())?;
-                                    crate::assembly::placed_in_slots(&mut e, copy.tree());
+                                    crate::assembly::placed_in_slots(&mut e, copy.tree())?;
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
@@ -20598,10 +20625,10 @@ mod tests {
         (name, *version)
     }
 
-    /// #10197: undos and redos wait in the checker's line as edits do (#5216). Of 20 undos at once 8 are checked: one
-    /// takes the newest edit back, and the others find the world changed since, each in its turn (#10418), one a tick. The
-    /// other 12 are refused by the line's
-    /// name with nothing of them kept: one sent again once the line is empty takes the edit before that back.
+    /// #10197: undos and redos wait in the checker's line as edits do (#5216): each counts as one ([`CheckJob::edits`]).
+    /// Of 20 undos at once 8 are checked: one takes the newest edit back, and the others find the world changed since, each
+    /// in its turn (#10418), one a tick. The other 12 are refused by the line's name with nothing of them kept: one sent
+    /// again once the line is empty takes the edit before that back.
     #[test]
     fn undos_past_the_checkers_line_are_refused_by_name_and_one_sent_again_is_taken() {
         use replica::edit::wire::{Asked, parameters_of};

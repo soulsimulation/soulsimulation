@@ -35,6 +35,30 @@ fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
     assert_eq!(nearest_even(&unknown, 0), (&unknown[0], false));
 }
 
+/// #10498: a slot none of whose places is free is passed over for another; where there is no other it counts as taken,
+/// with nothing said to lie in the way.
+#[test]
+fn i10498_a_slot_with_no_free_place_is_passed_over() {
+    let of = |text: &str| replica::rules::json::parse(text).unwrap();
+    let entry = of(
+        r#"{ "slots": { "near": { "admits": "thing", "at_mm": [0, 0, 0], "most": 100 },
+        "far": { "admits": "thing", "at_mm": [2000, 0, 0] } } }"#,
+    );
+    let take = of(
+        r#"{ "type": "slot", "select": { "of": "free_slots", "in": "this", "order": "nearest", "rank": 1 } }"#,
+    );
+    let id = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let tree = Tree::start(id, Name::new("souls:zone").unwrap());
+    let pick = |shut: &[(u64, Shut)]| {
+        let refuses = |s: u64| shut.iter().find(|(n, _)| *n == s).map(|(_, why)| *why);
+        free_place_of(&tree, id, &entry, &take, (None, 0), &refuses)
+    };
+    assert_eq!(pick(&[]), Ok("near".to_owned()));
+    assert_eq!(pick(&[(1, Shut::Full)]), Ok("far".to_owned()));
+    let no = pick(&[(1, Shut::Full), (2, Shut::Unfit)]).unwrap_err();
+    assert_eq!((no.taken, no.unfit, no.blocked), (true, true, None));
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")
