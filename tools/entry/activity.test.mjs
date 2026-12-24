@@ -83,8 +83,8 @@ test('A2: the cases written for each of the four pass the rules', () => {
     writeFileSync(join(dir, `${local}.json`), JSON.stringify(rules));
     writeFileSync(join(dir, 'effects', `${local}.json`), JSON.stringify(effects));
   }
-  // the forms whose cases the tool cannot write (the meal's bread, #8301, and its ladle, #9134) bring their own, written by hand
-  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'shared_meal_ladle.json', 'effects/shared_meal_ladle.json']) writeFileSync(join(dir, f), readFileSync(join(CASES_DIR, f)));
+  // the forms whose cases the tool cannot write (the meal's bread, #8301, its ladle and its spoons, #9134) bring their own, written by hand
+  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'shared_meal_ladle.json', 'effects/shared_meal_ladle.json', 'shared_meal_spoon.json', 'effects/shared_meal_spoon.json']) writeFileSync(join(dir, f), readFileSync(join(CASES_DIR, f)));
   const v = provenCases(entries, {cases: dir});
   assert.deepEqual(v.findings, []);
   assert.ok(v.ok && v.rule_cases >= 20 && v.effect_cases >= 16);
@@ -202,9 +202,9 @@ test('#8301: the activity\'s own seats: a sitting slot facing its way, got onto 
   assert.deepEqual(e.points.by_west_1, {role: 'stand', at_mm: [-1300, 0, -400], yaw_mdeg: 90000});
   assert.deepEqual(e.forms.join_diner.takes.place.select, {of: 'free_slots', in: 'this', anchor: 'me', order: 'nearest', rank: 1});
   assert.deepEqual(e.forms.join_diner.steps.map((x) => x.step), ['walk_to', 'sit']);
-  assert.deepEqual(e.forms.join_diner.effects.map((x) => x.event), ['sat_down_to_eat', 'sat_down']);
+  assert.deepEqual(e.forms.join_diner.effects.map((x) => x.event), ['sat_down_to_eat', 'sat_down', 'took_a_spoon', 'took_a_spoon', 'spoons_due']);
   assert.deepEqual(e.forms.leave_diner.steps.map((x) => x.step), ['rise']);
-  assert.deepEqual(e.forms.leave_diner.effects.map((x) => x.event), ['left_the_table', 'stood_up']);
+  assert.deepEqual(e.forms.leave_diner.effects.map((x) => x.event), ['left_the_table', 'stood_up', 'put_the_spoon_back', 'put_the_spoon_back']);
   assert.deepEqual(validateEntry(e), []);
   // what a place's hands work at is a contact of the kind; a part on this kind gives it to an argument of type part
   const paths = (x) => validateEntry(x).map((f) => f.path);
@@ -320,8 +320,8 @@ test('#8533: a form another file names only in a refusal (the meal\'s world-time
   const dir = mkdtempSync(join(tmpdir(), 'activity-written-'));
   const out = join(dir, 'kinds'), cases = join(dir, 'cases');
   mkdirSync(join(cases, 'effects'), {recursive: true});
-  // the bread's and the ladle's hand files give every-need-met and effect cases: left to them; #8183's file only refuses finish
-  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'shared_meal_ladle.json', 'effects/shared_meal_ladle.json', 'fix_sets_state.json']) writeFileSync(join(cases, f), readFileSync(join(CASES_DIR, f)));
+  // the bread's, the ladle's and the spoons' hand files give every-need-met and effect cases: left to them; #8183's file only refuses finish
+  for (const f of ['shared_meal_bread.json', 'effects/shared_meal_bread.json', 'shared_meal_ladle.json', 'effects/shared_meal_ladle.json', 'shared_meal_spoon.json', 'effects/shared_meal_spoon.json', 'fix_sets_state.json']) writeFileSync(join(cases, f), readFileSync(join(CASES_DIR, f)));
   const r = write(join(ACTIVITIES_DIR, 'shared_meal.json'), {out, cases});
   assert.ok(r.ok, JSON.stringify(r));
   const rules = JSON.parse(readFileSync(join(cases, 'shared_meal.json'), 'utf8')).cases.map((c) => c.name);

@@ -122,8 +122,8 @@ pub fn wire_sign_in(token: &str, cursor: &[u8], seen: Option<u32>) -> Result<Vec
 
 /// One frame from the gateway as a line: `outcome <name>`, `answer <sequence> <version hex> <kind> <reason or
 /// outcome> <names> <op>[ <detail>]`, with `-` for any the frame has none of (an answer the gateway gives itself has
-/// no version), a refusal's detail (its words, with spaces) or a progress answer's `left_us=<µs>` (and a walk's
-/// ` expected_us=<µs>`) last when it has one, or
+/// no version), a refusal's or a receipt's detail (its words, with spaces) or a progress answer's `left_us=<µs>`
+/// (and a walk's ` expected_us=<µs>`) last when it has one, or
 /// `sync <n> <refusal name or ->` for the answer to sync request `n` (R5b), which [`WasmCopy`] reads.
 #[wasm_bindgen(js_name = wireFrame)]
 pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
@@ -172,12 +172,15 @@ pub fn wire_frame(frame: &[u8]) -> Result<String, JsError> {
             .join(","),
         _ => "-".to_owned(),
     };
-    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one. An act's
+    // A refusal's detail (8), its own words, last: everything after the seventh space, when it has one; a receipt's of
+    // something that went otherwise than it was asked (`Answer::ReceiptLeft`) the same. An act's
     // progress answer (accepted, with the µs it has left until its deadline in 5: worldd's `answers::progress`) says
     // that there as `left_us=<µs>`: the longest the world gives the act (a dance for a minute, an hour's held one).
     // A walk's also says how long it is expected to take (6: its route at its gait, #6621), as ` expected_us=<µs>`.
     let detail = match (a.get(&8), a.get(&5)) {
-        (Some(Value::Bytes(b)), _) if kind == "2" => format!(" {}", String::from_utf8_lossy(b)),
+        (Some(Value::Bytes(b)), _) if matches!(kind.as_str(), "1" | "2") => {
+            format!(" {}", String::from_utf8_lossy(b))
+        }
         (_, Some(Value::Uint(left))) if kind == "3" => match a.get(&6) {
             Some(Value::Uint(expected)) => format!(" left_us={left} expected_us={expected}"),
             _ => format!(" left_us={left}"),
@@ -1721,11 +1724,12 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 return Ok(());
             }
             let d = format!(
-                "{} ({}) does not admit {} ({}) (slot {slot:?})",
+                "{} ({}) does not admit {} ({}) (slot {slot:?}){}",
                 plain(parent),
                 ref_text(at),
                 plain(child),
-                ref_text(of)
+                ref_text(of),
+                slot.map_or(String::new(), |s| crate::edit::not_a_slot(pk, s))
             );
             Err(("edit.child-not-admitted", d))
         };

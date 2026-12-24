@@ -411,11 +411,14 @@ export class CreatorKinds {
     }
     const grips = Object.values(d.points ?? {}).filter(p => p.role === 'grip');
     if (grips.length !== 1) return null;
-    // Recorded JSON preserves big/timed values losslessly, but this look converter has no recorded clock/decoder.
-    // Refuse that representation rather than silently showing default contents.
-    if (entry.fields && Object.values(entry.fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
+    // Recorded JSON preserves big values losslessly, but this look converter has no decoder for them: refuse that
+    // representation rather than silently showing default contents. #10528: a value that changes with time is left out, as
+    // for a thing that stands somewhere (`lookState`): refused too, a kettle once switched on was a hammer in every hand.
+    const timed = new Set(Object.values(d.fields ?? {}).filter(f => f.type === 'timed').map(f => String(f.n)));
+    const fields = entry.fields && Object.fromEntries(Object.entries(entry.fields).filter(([n]) => !timed.has(n)));
+    if (fields && Object.values(fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
     const tint = tintState(entry.tint?.map(([name, colour]) => [name, colour]));
-    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(entry.fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
+    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
     return { def: d.def, grip: grips[0].at, points: d.points ?? {}, state };
   }
 

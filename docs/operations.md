@@ -79,11 +79,11 @@ world's own health: `bash v2/tools/ops/world-health.sh <world>` on the host
   read at its start. Set one only once the build you would go back to knows it too: an older build does not know the
   mark and writes every minute back. It counts one copy of the history: where the store is a folder on the same disk,
   that disk holds two. We recommend 4 GB, which keeps some dozens of busy hours whole in an ordinary world. `over: true`
-  means that every hour that may be thinned is, and it still weighs more: raise the limit or grow the disk. The page
-  does not say yet that an hour is thinned: a look back into one shows its first minute, as if nothing had happened
-  after it. Taking the limit away stops the thinning and brings nothing back. To have every minute again, take the limit
-  away, stop the world, remove `history/kept` among the world's history in its store, and start it: it makes them again
-  from its archive.
+  means that every hour that may be thinned is, and it still weighs more: raise the limit or grow the disk. A look
+  back into a thinned hour shows its first minute, and the page says which it is ("as it was at 3:00 PM"). Taking the
+  limit away stops the thinning and brings nothing back. To have every minute again, take the limit away, stop the
+  world, remove `history/kept` among the world's history in its store, and start it: it makes them again from its
+  archive.
 
 ## Backups
 

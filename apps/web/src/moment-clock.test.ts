@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { momentAgo, momentClock, momentDay } from './moment-clock.ts';
+import { asItWasAt, momentAgo, momentClock, momentDay } from './moment-clock.ts';
 
 test('the moment clock reads to the second, and Back 1 min moves it back exactly one minute', () => {
   const at = Date.UTC(2026, 10, 24, 16, 31, 7);
@@ -20,4 +20,12 @@ test('how long ago a moment was', () => {
   assert.equal(momentAgo(now - 125 * 60_000, now), '2 h 5 min ago');
   assert.equal(momentAgo(now - 120 * 60_000, now), '2 h ago');
   assert.equal(momentAgo(now - 3 * 86_400_000, now), '3 days ago');
+});
+
+test('#10378: a moment shown as an earlier minute left the world says which, and the day when it is another', () => {
+  const was = Date.UTC(2026, 10, 24, 15, 0, 17), words = (ms: number, zone = 'UTC') => asItWasAt(was, ms, zone, 'en-US');
+  assert.equal(words(was + 24 * 60_000), 'as it was at 3:00 PM');
+  assert.equal(words(was + 24 * 60_000, 'America/New_York'), 'as it was at 10:00 AM');
+  assert.equal(words(was + 10 * 3_600_000), 'as it was at 3:00 PM on Tue, Nov 24', 'asked for the day after');
+  assert.equal(asItWasAt(NaN, was), '');
 });
