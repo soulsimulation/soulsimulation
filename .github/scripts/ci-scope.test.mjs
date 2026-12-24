@@ -18,8 +18,9 @@ const names = files => jobsFor(files).include.map(j => j.name);
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 /** What a change under mars/ alone runs: full scope, less the v2 legs that never read it (#9723). */
 const MARS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs).
-const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs),
+// and the templates' walk, which only a template selects (#10160).
+const BY_DIFF = JOBS.filter(j => !j.fullOnly && j.name !== 'v2-walk').map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest, decoder, floaters, set-down and template tests, which only their own paths select (K36b, #6669, #5744, #8771, #9806, #10061). */
 const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters' && n !== 'set-down' && n !== 'template-clear');
 /** The same with the playtest, set-down and template tests, for a diff that also changes a kind. */
@@ -882,6 +883,24 @@ test('v2-worldd-nightly, v2-worldd-slots, v2-speed-bars and the facts legs run o
   }
   // The facts legs export with the workspace's packages: the matrix carries `pnpm`, and ci.yml installs for it (#6365).
   for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
+});
+
+test('#10160: a change under worlds/templates walks every template on the pull request; no other change does, and the full runs leave it to packages', () => {
+  const job = JOBS.find(j => j.name === 'v2-walk');
+  assert.deepEqual([job.leg, job.pnpm, job.heavy, job.within], ['walk', true, undefined, 'packages']);
+  for (const f of ['worlds/templates/eden-2026.json', 'worlds/templates/pond-village/facts.json'])
+    for (const event of ['pull_request', 'merge_group']) {
+      const r = run('--files', f, '--event', event, '--labels', '["ci:run"]');
+      assert.ok(r.matrix.includes('v2-walk') && !r.matrix.includes('packages'), `${event} ${f}: the walk, and the heavy job still left to the daily run`);
+    }
+  for (const f of ['worlds/patches/a/batch.json', 'content/kinds/furniture/table.json', 'packages/generators/src/road.ts', 'v2/crates/sim/src/lib.rs', 'pnpm-lock.yaml'])
+    assert.ok(!names([f]).includes('v2-walk'), f);
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const full = run('--files', '', '--event', event).matrix;
+    assert.ok(full.includes('packages') && !full.includes('v2-walk'), event);
+  }
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  assert.match(ci, /^if \[\[ \$leg == walk \]\]; then step walk node tools\/walk-gate\/walk\.mjs; fi$/m);
 });
 
 test('#9136: no job may only report: none is marked to, and qualify, whose result ci-ok reads, lets none fail quietly', () => {
