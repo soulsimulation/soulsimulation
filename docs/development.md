@@ -179,6 +179,10 @@ on this machine alone, and their sign-in is gone with it. They use the copy's ow
 Give a file by its full path: the commands run in the copy's folder, not in yours. Their answers name `<folder>/soul`;
 where one still says `soul.mjs`, type `<folder>/soul` all the same, for `~/.souls/soul.mjs` is your own Soul's client.
 
+**To measure what moves:** `<folder>/god describe <body>` gives a Soul's place (`at`, in metres), and `<folder>/soul status`
+names its body; ask again and again for its way and its speed. What the world itself finds wrong stands in
+`<folder>/logs/worldd.log`.
+
 **To see the copy drawn,** add `--page`:
 
 ```sh
@@ -235,8 +239,9 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
   measured, and 4.7 after a one-line change in `sim`), and as long again in a second checkout.
   Disk, measured on the hosted machine: about 3 GB, of it 1.5 GB of build in the checkout, 1.3 GB of Rust toolchain and
   0.3 GB of cargo's downloads. A copy itself is about 50 MB while it runs.
-  On a small Mac (Apple silicon, 3 processors, hosted), measured once: 14 minutes to the first copy, about 2.5 GB. A build
-  after a change is not measured there.
+  On a small Mac (Apple silicon, 3 processors, hosted): 14 and 12 minutes to the first copy (two runs), about 2.5 GB, and
+  8 after a one-line change in `sim` (measured once). The first start also installs the npm packages of `v2/web` and, for
+  the build, `wasm-bindgen`.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
