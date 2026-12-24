@@ -97,6 +97,8 @@ struct W {
     now: i64,
     /// Each thing and its half side.
     things: BTreeMap<Id, i64>,
+    /// Nothing of the world's own moves in it.
+    still: bool,
     cost: Cost,
 }
 
@@ -141,6 +143,7 @@ impl W {
             roaming: Roaming::default(),
             now: 1_000 * M,
             things: BTreeMap::new(),
+            still: false,
             cost: Cost::default(),
         };
         w.bodies.begin(w.now);
@@ -256,6 +259,9 @@ impl W {
     fn tick(&mut self, effects: &[Effect]) -> (usize, Ended) {
         self.now += TICK;
         let ended = self.bodies.step(self.now);
+        if self.still {
+            return (0, ended);
+        }
         let entries = Arc::clone(&self.entries);
         let began = std::time::Instant::now();
         let out = self.roaming.tick(
@@ -635,6 +641,9 @@ fn a_silent_soul_winds_down_among_them_as_if_alone_and_the_world_may_sleep() {
 struct Tally {
     trips: i64,
     refused: usize,
+    /// The refusals by name, and when the last walk was taken.
+    why: BTreeMap<String, usize>,
+    taken: i64,
     failed: usize,
     written: usize,
     /// Samples (a tick, a pair) nearer than two metres, and with their rooms overlapping; and the deepest overlap, µm.
@@ -705,6 +714,12 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
             let answers = w.bodies.start(vec![(id, asked)]);
             let taken = answers.iter().all(|(_, r)| r.is_ok());
             sum.refused += usize::from(!taken);
+            if taken {
+                sum.taken = w.now;
+            }
+            for e in answers.iter().filter_map(|(_, r)| r.as_ref().err()) {
+                *sum.why.entry(e.name.to_string()).or_default() += 1;
+            }
             plans[k] = match taken {
                 true => (w.now, Some(id), w.now),
                 false => (w.now + M, None, plans[k].2),
@@ -789,7 +804,21 @@ fn among_walkers_they_make_way() {
     let people: Vec<Id> = (0..8).map(|n| w.person(n)).collect();
     w.settle();
     let for_min = minutes(20);
+    let begun = w.now;
     let s = stroll(&mut w, &people, for_min);
+    // The same people on the same walks where the things stand still.
+    let mut other = W::new(10, 2);
+    other.still = true;
+    let same: Vec<Id> = (0..8).map(|n| other.person(n)).collect();
+    other.settle();
+    let o = stroll(&mut other, &same, for_min);
+    println!(
+        "refused: {:?}, the last walk taken after {} s; where they stand still: {:?}, {} s",
+        s.why,
+        (s.taken - begun) / M,
+        o.why,
+        (o.taken - begun) / M
+    );
     println!(
         "{for_min} min, 12 things, 8 people, {} walks ({} refused, {} ended otherwise): within 2 m for {} s in all; \
          overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
@@ -819,6 +848,13 @@ fn among_walkers_they_make_way() {
         s.pairs * 50,
         -s.pair_deepest / 1_000
     );
+    // Nobody's way is another for them.
+    let walks = |s: &Tally| (s.trips, s.refused, s.failed, s.taken, s.pairs, s.pair_deepest);
+    assert_eq!(walks(&s), walks(&o));
+    for id in &people {
+        let at = |w: &W| w.bodies.runner.controller.body(*id).map(|b| b.pose.position);
+        assert_eq!(at(&w), at(&other), "{id:?}");
+    }
     assert!(w.moves() >= 10);
     assert!(s.trips > for_min, "{} walks", s.trips);
     let others = i64::try_from(s.others).unwrap();
