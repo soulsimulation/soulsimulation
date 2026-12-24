@@ -38,7 +38,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
       // thick coloured panes, #9597; `outside`: at 2 the roof was nearly black at noon, and nothing behind a front showed
-      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, outside: 0.8, insideSoft: 1.6, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 0.33, lowSunMiddle: 2.2, sunRimWidth: 1.2, sunBright: 1.05, lowSunBright: 1.4, sunHue: 1, lowSunHue: 0.6, sunSoft: true, sunPale: 0.8, lowSunPale: 1, sunOnThings: 0.7 },
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.8, outside: 0.8, insideSoft: 1.6, middle: 0.75, rimDepth: 1.3, rimWidth: 0.7, sunlight: 1, sunMiddle: 0.33, lowSunMiddle: 2.2, sunRimWidth: 1.2, sunBright: 1.05, lowSunBright: 1.1, sunHue: 1, lowSunHue: 1, sunSoft: true, sunPale: 0.8, lowSunPale: 1, sunOnThings: 0.7 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
