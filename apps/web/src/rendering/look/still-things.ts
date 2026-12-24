@@ -1,16 +1,19 @@
-/** Which things stand still, for whoever keeps a shadow of them (still-sun.ts). The page has a list of its own; two kinds of
+/** Which things stand still, for whoever keeps a shadow of them (still-sun.ts). The page has a list of its own; three kinds of
  *  things that stand still are missing in it (#10211):
- *   - copies of one model that the page draws together: held here until they turn out to move all the time;
+ *   - copies of one model that the page draws together, and large models of one piece, a whole building: held here until they
+ *     turn out to move all the time;
  *   - a thing whose part is being exchanged, a far model for a near one: the page takes it out for some frames.
  *  Without them a tree would stand in full sun until one is near, and turn dark in one frame. */
 import * as THREE from 'three';
 
 /** How long a thing that left the page's list is still held while it stays where it was, ms. */
 const GRACE = 500;
-/** Copies that change in more than so many frames of a second move; they are still again after a second without change. */
+/** What changes in more than so many frames of a second moves; it is still again after a second without change. */
 const LIVELY = 10, SECOND = 1000;
 /** How often the scene is searched for new ones, ms. */
 const SEARCH = 500;
+/** From this many triangles on, a model of one piece counts as large. */
+const LARGE = 100_000;
 
 /** Copies the page draws in one go, of one model (InstancedMesh) or of several (BatchedMesh). */
 type Many = THREE.InstancedMesh | THREE.BatchedMesh;
@@ -19,14 +22,16 @@ const isMany = (o: THREE.Object3D): o is Many => (o as THREE.InstancedMesh).isIn
 const movesOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).instanceMatrix.version : (m as unknown as { _matricesTexture: THREE.Texture | null })._matricesTexture?.version ?? 0;
 const countOf = (m: Many) => (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : (m as THREE.BatchedMesh).instanceCount;
 
-type Copies = { print: number; since: number; changes: number; last: number; moves: boolean };
+const isLarge = (o: THREE.Object3D): o is THREE.Mesh => { const m = o as THREE.Mesh; return m.isMesh && !isMany(m) && !(m as THREE.SkinnedMesh).isSkinnedMesh && ((m.geometry?.index ?? m.geometry?.attributes.position)?.count ?? 0) > LARGE * 3; };
+
+type Watched = { print: number; since: number; changes: number; last: number; moves: boolean };
 /** One number for where a thing stands and how it is turned. */
 const printOf = ({ elements: e }: THREE.Matrix4) => e[0] * 3.1 + e[2] * 5.3 + e[5] * 7.7 + e[12] * 11.9 + e[13] * 13.3 + e[14] * 17.1;
 const rootOf = (o: THREE.Object3D) => { let p = o; while (p.parent) p = p.parent; return p; };
 export function shownIn(o: THREE.Object3D): boolean { for (let p = o.parent; p; p = p.parent) if (!p.visible) return false; return true; }
 
 export class StillThings {
-  private readonly copies = new Map<Many, Copies>();
+  private readonly copies = new Map<Many | THREE.Mesh, Watched>();
   private listed = new Map<THREE.Object3D, number>();
   private readonly kept = new Map<THREE.Object3D, { print: number; until: number }>();
   private roots: ReadonlySet<THREE.Object3D> = new Set();
@@ -45,14 +50,14 @@ export class StillThings {
     if (now - this.searched > SEARCH) { this.searched = now; if (this.search(top)) anew = true; }
     return anew;
   }
-  /** Of copies: how many, where, and whether they are shown. (A stand-in that only the shadow pass sees is hidden by itself,
-   *  so its own switch says nothing.) */
-  private print(m: Many, top: THREE.Object3D) { return rootOf(m) !== top || !shownIn(m) ? NaN_PRINT : printOf(m.matrixWorld) + movesOf(m) * 0.37 + countOf(m) * 1009; }
+  /** Where it is and whether it is shown; of copies also how many, and each one's place. (A stand-in of copies that only the
+   *  shadow pass sees is hidden by itself, so its own switch says nothing.) */
+  private print(m: Many | THREE.Mesh, top: THREE.Object3D) { return rootOf(m) !== top || !shownIn(m) || (!isMany(m) && !m.visible) ? NaN_PRINT : printOf(m.matrixWorld) + (isMany(m) ? movesOf(m) * 0.37 + countOf(m) * 1009 : 0); }
   private search(top: THREE.Object3D): boolean {
-    const seen = new Set<Many>(); let anew = false;
+    const seen = new Set<Many | THREE.Mesh>(); let anew = false;
     const walk = (o: THREE.Object3D) => {
       if (this.roots.has(o) || this.kept.has(o)) return;
-      if (isMany(o) && o.castShadow) { seen.add(o); if (!this.copies.has(o)) { this.copies.set(o, { print: this.print(o, top), since: this.searched, changes: 0, last: this.searched, moves: false }); anew = true; } }
+      if ((isMany(o) || isLarge(o)) && (o as THREE.Mesh).castShadow) { seen.add(o); if (!this.copies.has(o)) { this.copies.set(o, { print: this.print(o, top), since: this.searched, changes: 0, last: this.searched, moves: false }); anew = true; } }
       for (const c of o.children) walk(c);
     };
     walk(top);

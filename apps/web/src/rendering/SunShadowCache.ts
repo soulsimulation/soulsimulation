@@ -51,8 +51,9 @@ export function bakeReason(last: BakeState | null, now: BakeKey, at: number): 'f
 type ShadowRender = THREE.WebGLRenderer['shadowMap']['render'];
 /** Someone who keeps the cached map himself (`userData.stillShadow` of the cached light; rendering/look/still-sun.ts): asked
  *  in every shadow pass of the scene, he draws what he needs with the page's own pass and says which still things his map
- *  holds. The rest is drawn into the sun's own map, with what moves. */
-export type StillShadow = { draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] };
+ *  holds; the rest is drawn into the sun's own map, with what moves. Until his first map is complete he is not `ready` and
+ *  answers nothing, and the page keeps the cached map as it does without him. */
+export type StillShadow = { readonly ready: boolean; draw(render: ShadowRender, camera: THREE.Camera): readonly THREE.Object3D[] | undefined };
 export type SunShadowSource = {
   /** False: the cached map is cleared (casts nothing) and the sun's map draws everything, as without the cache. */
   enabled: () => boolean;
@@ -94,8 +95,8 @@ export class SunShadowCache {
   /** Before each draw (before culling), with whether this frame redraws shadows: aims the cached map when it is due. */
   prepare(shadowFrame: boolean, now = performance.now()) {
     this.now = now; this.armed = false; this.due = null;
-    if (!this.source.enabled()) { if (!this.cleared && !this.keeper) this.clear(); return; }   // a keeper's map and the sun's then hold the same
-    if (this.keeper) { this.armed = true; this.cleared = false; this.last = null; return; }
+    if (!this.source.enabled()) { if (!this.cleared && !this.keeper?.ready) this.clear(); return; }   // a keeper's map and the sun's then hold the same
+    if (this.keeper?.ready) { this.armed = true; this.cleared = false; this.last = null; return; }
     if (!shadowFrame) return;
     this.cleared = false; this.armed = true;
     const key = this.key(), reason = key && bakeReason(this.last, key, now);
@@ -128,7 +129,7 @@ export class SunShadowCache {
     if (!this.armed || scene !== this.scene || (!map.autoUpdate && !map.needsUpdate)) return this.original.call(map, lights, scene, camera);
     this.armed = false;
     const statics = kept ?? this.source.statics(), hidden: THREE.Object3D[] = [];
-    if (this.due) this.bake(statics, camera, this.due);
+    if (kept) this.due = null; else if (this.due) this.bake(statics, camera, this.due);
     for (const o of statics) if (o.visible) { o.visible = false; hidden.push(o); }
     // a stand-in for the shadow pass alone is shown by its hook in the pass itself (gen-mesh/shadow-proxy.ts)
     const quiet = kept?.filter((o) => o.castShadow) ?? []; for (const o of quiet) o.castShadow = false;

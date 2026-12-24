@@ -15,14 +15,14 @@ function rig() {
     if (!this.autoUpdate && !this.needsUpdate) return;
     for (const l of lights) {
       if (!l.shadow.autoUpdate && !l.shadow.needsUpdate) continue;
-      const drawn: string[] = []; passes.push({ light: names.get(l) ?? 'still', cleared: false, drawn }); renderer.clear(); l.shadow.updateMatrices(l);
+      const drawn: string[] = []; passes.push({ light: names.get(l) ?? 'still', cleared: false, drawn }); renderer.clear(); l.shadow.updateMatrices(l); l.shadow.needsUpdate = false;
       const walk = (o: THREE.Object3D) => { if (!o.visible) return; const m = o as THREE.Mesh; if (m.isMesh && m.castShadow) drawn.push(Number.isFinite(m.geometry.drawRange.count) ? `${m.name} ${m.geometry.drawRange.start}+${m.geometry.drawRange.count}` : m.name); o.children.forEach(walk); };
       walk(root);
     }
     this.needsUpdate = false;
   } };
   Object.assign(renderer, { shadowMap: map });
-  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'page'); baked.shadow.autoUpdate = false;
+  const scene = new THREE.Scene(), sun = new THREE.DirectionalLight(), baked = new THREE.DirectionalLight(); names.set(sun, 'sun'); names.set(baked, 'page'); baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;   // as daylight.ts leaves it
   Object.assign(sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48 }); scene.add(sun, sun.target, baked, baked.target);
   const mesh = (name: string, triangles = 2) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9 * triangles), 3)); const m = new THREE.Mesh(g); m.name = name; m.castShadow = true; scene.add(m); return m; };
   const tree = mesh('tree'), still = [mesh('house', 400_000), tree], state = { revision: 1, up: 60 }; mesh('Soul');
@@ -84,8 +84,34 @@ void test('a still thing that comes or goes in between begins the round again; o
   state.revision++; assert.ok(frame(1050, false).flatMap((p) => p.drawn).includes('stone')); assert.equal(keeper.stats.rounds, 2, 'all at once after a second');
 });
 
-void test('the clock set to another hour is drawn in one frame', () => {
-  const { frame, keeper, state } = rig(); frame(0); state.up = 11.5; frame(16, false); assert.equal(keeper.stats.rounds, 2);
+/** A model of so many triangles, by its own word: nothing here reads its corners. */
+const heavy = (mesh: ReturnType<typeof rig>['mesh'], name: string, triangles: number) => { const m = mesh(name); Object.assign(m.geometry.attributes.position, { count: triangles * 3 }); return m; };
+
+void test('until its first map is complete the page goes on with its own; from then on nobody else draws into it', () => {
+  const { frame, keeper, still, mesh, baked, cache } = rig(); still.push(heavy(mesh, 'hill', 900_000)); const into = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light);
+  const first = frame(0); assert.equal(keeper.ready, false); assert.equal(into(first, 'page').length, 1); assert.ok(into(first, 'page')[0].drawn.includes('hill')); assert.deepEqual(into(first, 'sun').map((p) => p.drawn), [['Soul']]);
+  assert.ok(into(first, 'still').length > 1 && baked.shadow.mapSize.x !== WIDE, 'under way, and not shown');
+  const second = frame(16), matrix = baked.shadow.matrix.clone(); assert.equal(keeper.ready, true); assert.equal(baked.shadow.mapSize.x, WIDE); assert.deepEqual(into(second, 'page'), []);
+  for (let i = 2; i < 40; i++) assert.deepEqual(frame(i * 16).map((p) => [p.light, p.drawn]), [['sun', ['Soul']]]);
+  assert.ok(baked.shadow.matrix.equals(matrix)); assert.equal(cache.stats.bakes, 1);
+});
+
+void test('complete in the very first frame, it is not drawn over by the pass the page asked for at its start', () => {
+  const { frame, keeper, baked } = rig(), first = frame(0); assert.equal(keeper.ready, true); assert.deepEqual(first.filter((p) => p.light === 'page'), []); assert.equal(baked.shadow.needsUpdate, false);
+});
+
+void test('the clock set to another hour: a few large portions, the old map meanwhile, and a clock that runs on does not hold it up', () => {
+  const { frame, keeper, state, still, mesh, baked } = rig(); still.push(heavy(mesh, 'hill', 900_000)); frame(0); frame(16); const shown = baked.shadow.map;
+  state.up = 11.5; frame(33, false); assert.equal(keeper.stats.rounds, 1); assert.equal(baked.shadow.map, shown); frame(50, false); assert.equal(keeper.stats.rounds, 2); assert.notEqual(baked.shadow.map, shown);
+  for (let t = 66; t < 3000; t += 16) { state.up += 0.5; frame(t, false); } assert.ok(keeper.stats.rounds >= 4, String(keeper.stats.rounds));
+});
+
+void test('a large model that begins to move leaves the still ones, and its shadow goes with it; at rest it comes back', () => {
+  const { frame, scene, mesh } = rig(), ship = heavy(mesh, 'ship', 120_000); scene.updateMatrixWorld(true);
+  const into = (all: ReturnType<typeof frame>, light: string) => all.filter((p) => p.light === light).flatMap((p) => p.drawn), sails = (t: number) => { ship.position.x += 1; scene.updateMatrixWorld(true); return frame(t); };
+  assert.ok(into(frame(0), 'still').includes('ship')); assert.deepEqual(into(frame(16), 'sun'), ['Soul']);
+  let t = 16; for (let i = 0; i < 30; i++) sails(t += 16); assert.ok(into(sails(t += 16), 'sun').includes('ship'), 'drawn every frame, where it is');
+  for (let i = 0; i < 120; i++) frame(t += 16); assert.deepEqual(into(frame(t += 16), 'sun'), ['Soul']);
 });
 
 void test('a large model the page takes out of its still things for a moment keeps its shadow', () => {
