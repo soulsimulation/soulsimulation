@@ -233,3 +233,20 @@ fn i10038_a_build_whose_only_member_is_gone_is_over() {
     s.joins(1, next);
     assert_eq!(s.members(next), Some(1));
 }
+
+/// #10278: a second build on one plan is refused, by name and with the command that joins the open one; an ordinary carry
+/// beside it is opened as before.
+#[test]
+fn i10278_a_plan_takes_one_build_at_a_time() {
+    let mut s = Site::new("k10278", SHADE);
+    let build = s.opens(0, s.plan);
+    let pin = pinned_activity(&s.w, "mars:carry_activity");
+    let ask = BTreeMap::from([(1, pin)]);
+    let got = s.hands[1].act("activity:propose", s.plan, ask);
+    assert_eq!(got.reason, "activity-open-here", "{got:?}");
+    let next = format!("next: `join {}`", replica::world_model::show(build));
+    assert!(got.detail.ends_with(&next), "{got:?}");
+    s.joins(1, build);
+    let (one, other) = (s.opens(2, s.w.ground), s.opens(3, s.w.ground));
+    assert_ne!(one, other);
+}

@@ -480,6 +480,9 @@ native=$(cargo run -p wasm-load --locked --quiet -- "$input")
 echo "native: load_probe($input) = $native"
 step load-node node tools/wasm-load/node.mjs target/wasm-load/pkg "$input" "$native"
 step load-browser node tools/wasm-load/browser.mjs target/wasm-load/pkg "$input" "$native"
+# Where a thing the world itself moves is, read by both builds from the same fields (#10179).
+step roam-reads bash -c 'cargo run -p wasm-load --locked --quiet -- roam 400 > target/wasm-load/roam.jsonl &&
+  node tools/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl'
 
 # The encoding vectors (T0, #2639) through the same WASM build and the cborg library, in Node. The native build runs
 # them in `cargo test` (crates/replica/tests/encoding.rs).

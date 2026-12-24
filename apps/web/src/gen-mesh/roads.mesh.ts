@@ -1,10 +1,10 @@
-// road/1, path/1, parking/1 mesh halves: draped paving in the Eden look. Owner: L3.
+// road/1, path/1, railway/1, parking/1 mesh halves: draped paving in the Eden look. Owner: L3.
 //   cobble / stone: running-bond setts with grout, each stone its own tone; asphalt: a dark ribbon
 //   with dashed centre and edge lines; gravel: speckled; dirt / sand: with wheel ruts; wood: a
 //   boardwalk. Kerbs (chamfered) along both edges, stopping where another road's ribbon begins;
 //   junction patches round T and X crossings (drawn once, by the lower id) with kerb arcs; verges;
 //   bridge spans (from the frozen grade) as stone arches or timber trestles.
-import { centreLine, gradeOf, type Span } from '@souls/generators';
+import { centreLine, deckAt, gradeOf, railLine, type Span } from '@souls/generators';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
 import { registerMesh, type MeshCtx } from './registry.ts';
@@ -313,6 +313,37 @@ function kerbSeg(soup: Soup, a: V3, b: V3) {
   // chamfered kerb stone: 0.16 wide, 0.13 high, sunk 0.05
   soup.beam([a[0], a[1] - 0.05, a[2]], [b[0], b[1] - 0.05, b[2]], 0.16, 0.18, scale(KERB, 0.95 + h01(Math.round(a[0] * 10), Math.round(a[2] * 10)) * 0.08), 0.04);
 }
+
+/** A railway, set into the ground: whoever crosses it walks over it, and a wheel that stands on the ground stands on its rails. */
+const RAIL = { gauge: 0.72, top: 0.1, high: 0.05, wide: 0.07, bed: 0.05, sleeper: [2.3, 0.07, 0.24], every: 2 / 3 };
+export function buildRailway(ctx: MeshCtx): THREE.Object3D | null {
+  const e = ctx.entity; if (!e.shape || !('path' in e.shape)) return null;
+  const p = ctx.params, w = num(p.width, 2.8), L = line(railLine(e.shape.path as [number, number][]));
+  const ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
+  const spans: Span[] = gradeOf(p, e.shape)?.spans ?? [];
+  const level = (q: number, x: number, z: number) => { const sp = spans.find((s) => q >= s.from && q <= s.to); return sp ? deckAt(sp, q) : ground(x, z); };
+  const soup = new Soup(), ballast = rgb('#8c857a'), timber = rgb('#5e4a38'), steel = rgb('#6e6a66');
+  const P = (q: number, t: number, lift: number): V3 => { const [x, z] = at(L, q, t), [cx, cz] = at(L, q); return [x, level(q, cx, cz) + lift, z]; };
+  const n = Math.max(1, Math.round(L.total)), step = L.total / n;
+  for (let k = 0; k < n; k++) {
+    const q0 = k * step, q1 = q0 + step, mid = (q0 + q1) / 2;
+    if (!spans.some((sp) => mid >= sp.from && mid <= sp.to)) {
+      const tone = scale(ballast, 0.92 + h01(k, 1, 5) * 0.12), low = scale(tone, 0.86);
+      soup.topQuad(P(q0, w / 2 - 0.2, RAIL.bed), P(q1, w / 2 - 0.2, RAIL.bed), P(q1, 0.2 - w / 2, RAIL.bed), P(q0, 0.2 - w / 2, RAIL.bed), tone);
+      for (const side of [1, -1]) soup.topQuad(P(q0, side * (w / 2 - 0.2), RAIL.bed), P(q1, side * (w / 2 - 0.2), RAIL.bed), P(q1, side * w / 2, 0), P(q0, side * w / 2, 0), low);
+    }
+    for (const side of [1, -1]) soup.beam(P(q0, side * RAIL.gauge, RAIL.top - RAIL.high), P(q1, side * RAIL.gauge, RAIL.top - RAIL.high), RAIL.wide, RAIL.high, steel);
+  }
+  const m = Math.max(1, Math.round(L.total / RAIL.every)), [across, high, along] = RAIL.sleeper;
+  for (let k = 0; k < m; k++) {
+    const q = ((k + 0.5) * L.total) / m, tone = scale(timber, 0.9 + h01(k, 2, 6) * 0.2);
+    soup.topQuad(P(q - along / 2, across / 2, high), P(q + along / 2, across / 2, high), P(q + along / 2, -across / 2, high), P(q - along / 2, -across / 2, high), tone);
+  }
+  const water = (x: number, z: number) => { let lv: number | null = null; for (const wt of ctx.model.ground().waters) if (wt.area && insidePoly(x, z, wt.area)) lv = wt.level; return lv; };
+  for (const sp of spans) bridgeDeck(soup, L, sp, w, 'wood', ground, water);
+  return soupMesh(soup, `railway ${e.name ?? e.id}`, { shadow: spans.length > 0 });
+}
+registerMesh({ gen: 'railway/1', world: true, build: buildRailway });
 
 registerMesh({ gen: 'road/1', world: true, build: (ctx) => buildRoad(ctx, 'road') });
 registerMesh({ gen: 'path/1', world: true, build: (ctx) => buildRoad(ctx, 'path') });
