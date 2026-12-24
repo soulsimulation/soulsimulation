@@ -1207,9 +1207,17 @@ fn i10490_a_line_is_drawn_near_the_ground_it_belongs_to() {
         for x in [900_000, -900_000] {
             assert_eq!(off(&w, set(field, x)), None, "900 m off");
         }
-        for x in [16_000_000, -16_000_000, 2_000_000_000] {
+        for x in [16_000_000, -16_000_000] {
             let why = off(&w, set(field, x)).expect("too far off");
-            println!("{why}");
+            let [from, to] = [x.min(0), x.max(0)];
+            let drawn = format!("is drawn over x {from} to {to} mm, z 0 to 9000 mm");
+            assert!(why.contains(&drawn), "{why}");
+            assert!(why.contains("; it may be drawn from x "), "{why}");
+            assert!(why.contains("; next: "), "{why}");
+        }
+        for x in [2_000_000_000, i64::MAX, i64::MIN] {
+            let why = off(&w, set(field, x)).expect("no place in the world");
+            assert!(why.contains("whole mm within the world"), "{why}");
         }
     }
     w.setup(vec![set(F_LINE, 16_000_000)]);

@@ -479,20 +479,10 @@ pub fn off_ground(
             })
         }));
     };
-    let past = |k: Id, what: &str, b: [i64; 4], e: [i64; 4]| {
-        let out = b[0] < e[0] || b[1] < e[1] || b[2] > e[2] || b[3] > e[3];
-        let mm = |[x0, z0, x1, z1]: [i64; 4]| {
-            let [x0, z0, x1, z1] = [x0, z0, x1, z1].map(|v| v / 1000);
-            format!("x {x0} to {x1} mm, z {z0} to {z1} mm")
-        };
-        out.then(|| {
-            format!(
-                "{} {what} {}, past the open ground's {}",
-                show(k),
-                mm(b),
-                mm(e)
-            )
-        })
+    let past = |b: [i64; 4], e: [i64; 4]| b[0] < e[0] || b[1] < e[1] || b[2] > e[2] || b[3] > e[3];
+    let mm = |b: [i64; 4]| {
+        let [x0, z0, x1, z1] = b.map(|v| v / 1000);
+        format!("x {x0} to {x1} mm, z {z0} to {z1} mm")
     };
     for &k in changed {
         let Some(h) = after.handle(k) else { continue };
@@ -506,8 +496,13 @@ pub fn off_ground(
             .handle(k)
             .and_then(|h| drawn_box(before, gb, h).ok()?);
         let most = join(was, grow(extent, DRAWN_PAST));
-        if let Some(why) = past(k, "is drawn over", b, most) {
-            return Ok(Some(why));
+        if past(b, most) {
+            return Ok(Some(format!(
+                "{} is drawn over {}; it may be drawn from {}; next: draw it nearer to the ground",
+                show(k),
+                mm(b),
+                mm(most)
+            )));
         }
     }
     for k in index.children(after, changed) {
@@ -515,8 +510,13 @@ pub fn off_ground(
         let Some(b) = reach(after, ga, h)? else {
             continue;
         };
-        if let Some(why) = past(k, "reaches", b, extent) {
-            return Ok(Some(why));
+        if past(b, extent) {
+            return Ok(Some(format!(
+                "{} reaches {}, past the open ground's {}",
+                show(k),
+                mm(b),
+                mm(extent)
+            )));
         }
     }
     Ok(None)
