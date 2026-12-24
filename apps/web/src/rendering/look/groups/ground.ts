@@ -197,7 +197,7 @@ function forget(scene?: THREE.Scene) {
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
-const LAID_MS = 1500; let laidAt = 0;
+const LAID_MS = 4000; let laidAt = 0;
 export const laidOn = (ms: number, atOnce: boolean) => atOnce ? 1 : THREE.MathUtils.smoothstep(ms, 0, LAID_MS);
 /** How much darker it is behind a small stone than before it: what the sun gives there of all the light, and the sky still lights it. */
 export const stoneShade = (direct: number, rest: number) => direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0;

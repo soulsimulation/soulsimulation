@@ -321,10 +321,10 @@ void test('the land itself takes the place of the page\'s picture only once all 
   s.dispose(); assert.equal(picture.visible, true); assert.equal(s.group.parent, null);
 });
 test('the first pictures of the ground are laid on over a second and more, never in one step, and a still picture has them at once', () => {
-  const frames = Array.from({ length: 101 }, (_, k) => laidOn(k * 1000 / 60, false)), steps = frames.slice(1).map((w, k) => w - frames[k]);
-  assert.equal(frames[0], 0); assert.equal(frames.at(-1), 1); assert.ok(Math.min(...steps) >= 0 && Math.max(...steps) < 0.02, `${Math.max(...steps)}`); assert.equal(laidOn(0, true), 1);
+  const frames = Array.from({ length: 241 }, (_, k) => laidOn(k * 1000 / 60, false)), steps = frames.slice(1).map((w, k) => w - frames[k]);
+  assert.equal(frames[0], 0); assert.equal(frames.at(-1), 1); assert.ok(Math.min(...steps) >= 0 && Math.max(...steps) < 0.01, `${Math.max(...steps)}`); assert.equal(laidOn(0, true), 1);
   // by the clock, not by frames: a slow page is as far on as a quick one, and whoever comes back to a hidden tab finds it done
-  assert.equal(laidOn(1500, false), 1); assert.equal(laidOn(60_000, false), 1);
+  assert.equal(laidOn(4000, false), 1); assert.equal(laidOn(60_000, false), 1);
 });
 
 test('the air before a range changes along it, towards the range that goes on from its end', () => {

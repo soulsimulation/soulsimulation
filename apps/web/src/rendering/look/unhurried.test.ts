@@ -95,6 +95,23 @@ void test('nothing is drawn for the first time while the graphics process is beh
   add(); frame(); assert.equal(frame(), 0, 'and it is not asked again'); assert.equal(told.mock.calls.length, 1); calm.stop();
 });
 
+void test('once seen, what a frame began is waited for itself: the mark of an older frame says nothing about it', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), gl = renderer.getContext() as unknown as Record<string, unknown>, marks: object[] = [], over = new Set<unknown>();
+  Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => { const m = {}; marks.push(m); return m; }, getSyncParameter: (m: unknown) => over.has(m) ? 3 : 2 });
+  const frame = () => { calm.begin(scene); try { renderer.render(scene, camera); } finally { calm.end(); } return calm.count(); }, late = new Set<THREE.Material>(), done = () => over.add(marks.at(-1)); calm.start(renderer); seen.ready = true;
+  while (frame()) done(); const old = marks.at(-1); calm.watched(late); assert.notEqual(marks.at(-1), old, 'the first picture has a mark of its own'); over.add(old);
+  for (const defines of [{ A: 1 }, { A: 2 }]) { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); o.material.defines = defines; late.add(o.material); scene.add(o); }
+  assert.equal(frame(), 2, 'the first picture is not done'); done(); const n = marks.length; assert.equal(frame(), 1, 'one'); assert.ok(marks.length > n); assert.equal(frame(), 1, 'that one is not done'); done(); assert.equal(frame(), 0); calm.stop();
+});
+
+void test('a thing beside the first picture that needs another program for a material in it is left out until that is there; one that is new takes its place at once', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), things = new WeakSet<THREE.Object3D>(), worn = (scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh).material as THREE.Material;
+  const frame = () => { calm.begin(scene); try { renderer.render(scene, camera); } finally { calm.end(); } return calm.count(); }; calm.start(renderer); seen.ready = true; while (frame()); calm.watched(new Set(), things); assert.ok(calm.wore(worn));
+  const add = (known: boolean, colour: boolean) => { const g = new THREE.BoxGeometry(); if (colour) g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(72), 3)); worn.vertexColors = colour; const o = new THREE.InstancedMesh(g, worn, 1); o.frustumCulled = false; if (known) things.add(o); scene.add(o); return o; };
+  seen.ready = false; const held = seen.held, a = add(true, false); assert.equal(frame(), 1); assert.equal(seen.held, held); seen.ready = true; assert.equal(frame(), 0); assert.ok(calm.showed(a));
+  seen.ready = false; a.removeFromParent(); const b = add(false, false); b.setColorAt(0, new THREE.Color()); assert.equal(frame(), 0); assert.ok(seen.held > held, 'waited for'); calm.stop();
+});
+
 void test('the passes of the picture wait for nothing either, and only while the scene is drawn is it unhurried', () => {
   const told: unknown[] = [], calm = { begin: (s: unknown) => told.push(s), end: () => told.push('end') } as unknown as Unhurried, scene = new THREE.Scene(), passes = new ScenePasses(scene, calm);
   passes.begin(); passes.end(); assert.deepEqual(told, [scene, 'end']); passes.dispose();

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { pageTarget, sceneFinish } from '../WorldLook.ts';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import { InsideMirror, mirrorLevels } from './inside-mirror.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
@@ -21,7 +22,7 @@ function place() {
 /** A renderer that notes how the scene stood when it was drawn. */
 function fake(seen: (scene: THREE.Scene) => void) {
   let target: unknown = 'page';
-  const r = { toneMappingExposure: 1.4, autoClear: false, shadowMap: { autoUpdate: false, needsUpdate: true }, clear: 0x123456, alpha: 0.5, coordinateSystem: THREE.WebGLCoordinateSystem,
+  const r = { getPixelRatio: () => 1, toneMappingExposure: 1.4, autoClear: false, shadowMap: { autoUpdate: false, needsUpdate: true }, clear: 0x123456, alpha: 0.5, coordinateSystem: THREE.WebGLCoordinateSystem,
     renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) },
     getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; },
     getClearColor(c: THREE.Color) { return c.setHex(this.clear); }, getClearAlpha() { return this.alpha; }, setClearColor(c: THREE.Color | number, a: number) { this.clear = typeof c === 'number' ? c : c.getHex(); this.alpha = a; },
@@ -43,10 +44,12 @@ void test('one side a frame, and the page finds everything as it left it', () =>
   let drawn = 0;
   tree.onBeforeRender = own; scene.onBeforeRender = own; scene.fog = new THREE.FogExp2(0xffffff, 0.01); scene.background = new THREE.Color(1, 0, 0); GRADE_A.x = 0.7;
   const call = (o: THREE.Object3D) => (o.onBeforeRender as () => void)();
-  const r = fake((s) => { drawn++; call(tree); call(s);
+  const page = (half: boolean) => pageTarget({ getPixelRatio: () => 1 } as THREE.WebGLRenderer, 8, 8, half), kind = (t: unknown) => { const { samples, texture: { type, internalFormat, colorSpace }, depthTexture } = t as THREE.WebGLRenderTarget; return [samples, type, internalFormat, colorSpace, depthTexture?.type]; };
+  const r = fake((s) => { assert.deepEqual(kind(r.getRenderTarget()), kind(page(sceneFinish.has(s))), 'no program is finished anew for it'); drawn++; call(tree); call(s);
     assert.deepEqual([pane.layers.mask, r.shadowMap.needsUpdate, s.matrixWorldAutoUpdate, s.background, (s.fog as THREE.FogExp2).density, GRADE_A.x, r.alpha], [0, false, false, null, 0, 0, 0]); assert.ok(r.toneMappingExposure < 1.4); });
   mirror.begin(new THREE.Vector3(0, 5, 0));
   for (let i = 0; i < 6; i++) {
+    if (i === 3) sceneFinish.set(scene, {} as never);
     assert.equal(mirror.busy, true); assert.equal(mirror.step(r, scene, sky, 1, [pane], [tree]), i === 5); assert.equal(drawn, i + 1);
     assert.deepEqual([pane.layers.mask, r.shadowMap.needsUpdate, r.shadowMap.autoUpdate, r.autoClear, scene.matrixWorldAutoUpdate, (scene.fog as THREE.FogExp2).density, GRADE_A.x, r.clear, r.alpha, r.toneMappingExposure, r.getRenderTarget() as unknown], [1, true, false, false, true, 0.01, 0.7, 0x123456, 0.5, 1.4, 'page']);
     assert.ok(tree.onBeforeRender === own && scene.onBeforeRender === own); assert.ok((scene.background as THREE.Color).equals(new THREE.Color(1, 0, 0)));

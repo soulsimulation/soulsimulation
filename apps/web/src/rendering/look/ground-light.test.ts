@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { pageTarget, sceneFinish } from '../WorldLook.ts';
 import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
@@ -83,15 +84,16 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   const sun = new THREE.DirectionalLight(0xffeecc, 3), hemi = new THREE.HemisphereLight(0x8899ff, 0x554433, 0.7), hook = () => {};
   scene.add(floor, body, sun, hemi); scene.fog = new THREE.FogExp2(0x999999, 0.01); scene.background = new THREE.Color(0x123456); scene.environmentIntensity = 0.7; floor.onBeforeRender = hook; scene.updateMatrixWorld(true);
   let target: unknown = null, clear = 0x777777, depth = 1; const drawn: string[] = [];
-  const renderer = { toneMappingExposure: 1.3, autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; }, initRenderTarget: () => {},
+  const page = (half: boolean) => pageTarget({ getPixelRatio: () => 1 } as THREE.WebGLRenderer, 8, 8, half), kind = (t: unknown) => { const { samples, texture: { type, internalFormat, colorSpace }, depthTexture } = t as THREE.WebGLRenderTarget; return [samples, type, internalFormat, colorSpace, depthTexture?.type]; };
+  const renderer = { getPixelRatio: () => 1, toneMappingExposure: 1.3, autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; }, initRenderTarget: () => {},
     getClearColor: (c: THREE.Color) => c.setHex(clear), getClearAlpha: () => 1, setClearColor: (c: THREE.Color | number) => { clear = typeof c === 'number' ? c : c.getHex(); }, state: { buffers: { depth: { setClear: (d: number) => { depth = d; } } } },
     render: (s: THREE.Scene) => { if (s !== scene) return; assert.equal(body.layers.mask, 0); assert.equal(renderer.shadowMap.autoUpdate, false); assert.notEqual(floor.onBeforeRender, hook);
-      if (s.overrideMaterial) { assert.equal(depth, 0); drawn.push('height'); } else { assert.equal(depth, 1); assert.equal(sun.intensity, 0); assert.equal(hemi.intensity, Math.PI); assert.equal(s.environmentIntensity, 0); drawn.push('colour'); } } };
+      if (s.overrideMaterial) { assert.equal(depth, 0); drawn.push('height'); } else { assert.equal(depth, 1); assert.equal(sun.intensity, 0); assert.equal(hemi.intensity, Math.PI); assert.equal(s.environmentIntensity, 0); assert.deepEqual(kind(target), kind(page(sceneFinish.has(s))), 'no program is finished anew for it'); drawn.push('colour'); } } };
   let unready = 2, own = 2; // two draws of the scene that lack something, for a program isn't there yet, and two of its own passes: all are made again
   const light = new GroundLight(), now = { whole: (draw: () => void) => { const before = drawn.length; draw(); return drawn.length > before ? --unready < 0 : --own < 0; }, renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(20, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: (x: number) => (x > 40 ? null : -2) } as unknown as GroundLightNow;   // and no way to read anything back
   const same = () => { assert.deepEqual([body.layers.mask, floor.onBeforeRender === hook, sun.intensity, hemi.intensity, hemi.color.getHex(), hemi.groundColor.getHex(), scene.environmentIntensity, (scene.fog as THREE.FogExp2).density, scene.overrideMaterial, scene.matrixWorldAutoUpdate, renderer.toneMappingExposure, renderer.shadowMap.autoUpdate, clear, depth, target],
     [1, true, 3, 0.7, 0x8899ff, 0x554433, 0.7, 0.01, null, true, 1.3, true, 0x777777, 1, null]); };
-  for (let i = 0; i < 16; i++) { const before = drawn.length; light.frame(now); if (own > 0) assert.equal(groundLight.uGroundLightOn.value, 0, 'nothing half made is shown'); same(); assert.ok(drawn.length - before <= 1, 'one draw of the scene a frame'); await Promise.resolve(); await Promise.resolve(); now.seconds += 0.1; }
+  for (let i = 0; i < 16; i++) { if (i === 4) sceneFinish.set(scene, {} as never); const before = drawn.length; light.frame(now); if (own > 0) assert.equal(groundLight.uGroundLightOn.value, 0, 'nothing half made is shown'); same(); assert.ok(drawn.length - before <= 1, 'one draw of the scene a frame'); await Promise.resolve(); await Promise.resolve(); now.seconds += 0.1; }
   assert.deepEqual(drawn, [...Array(6).fill('colour'), ...Array(4).fill('height')]); assert.equal(light.drawings, 1);
   assert.ok(groundLight.uGroundLightOn.value > 0 && groundLight.uGroundLightOn.value < 1, 'it comes up softly'); assert.equal(groundLight.uGroundLightMin.value.y, -2.5);
   now.seconds = 60; for (let i = 0; i < 3; i++) light.frame(now); assert.equal(light.drawings, 1, 'nothing came or went');

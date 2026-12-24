@@ -1,11 +1,12 @@
 // What glass inside a space mirrors (#9596): the page's own scene, drawn from one point to a small cube, one side a frame,
 // with the sky's light where nothing stands, then filtered once for every roughness.
 //
-// The scene is drawn as it stands before the page's own draw, into a target flagged as WorldPost's is, so that three uses
+// The scene is drawn as it stands before the page's own draw, into a target of the same kind as WorldPost's, so that three and the driver use
 // the programs it already has. Nothing of the page notices: its hooks do not run, its shadow maps are read and not drawn
 // again, no matrix is updated and no object is moved, and everything set for the draw is put back in the same call.
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
+import { AsPage } from './as-page.ts';
 
 /** Sides drawn at this many times the size, then averaged. */
 const FINER = 2;
@@ -35,7 +36,7 @@ export const mirrorLevels = (size: number) => Math.log2(size) - 2;
 
 export class InsideMirror {
   readonly size: number;
-  private readonly view: THREE.WebGLRenderTarget;
+  private readonly view: AsPage;
   private readonly sides: THREE.WebGLCubeRenderTarget;
   private readonly out: THREE.WebGLCubeRenderTarget;
   private readonly eye = new THREE.CubeCamera(0.5, 1500, null as unknown as THREE.WebGLCubeRenderTarget);
@@ -46,7 +47,7 @@ export class InsideMirror {
     uniform sampler2D uDrawn; uniform samplerCube uSky; uniform float uExposure, uNeutral, uVeil;
     ${UNDO_TONE}
     void main() {
-      vec4 c = texture2D( uDrawn, vAt * 0.5 + 0.5 );
+      vec4 c = clamp( texture2D( uDrawn, vAt * 0.5 + 0.5 ), 0.0, 1.0 ); // as a screen would show it
       vec3 s = c.rgb / max( c.a, 1e-3 ), light = mix( s / 12.92, pow( ( s + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, s ) );
       if ( uNeutral > 0.5 ) light = undoToe( undoNeutral( light ), 0.04 );
       if ( uVeil > 0.0 ) light = undoToe( light, uVeil );
@@ -74,9 +75,7 @@ export class InsideMirror {
 
   constructor(size: number) {
     this.size = size;
-    this.view = new THREE.WebGLRenderTarget(size * FINER, size * FINER, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-    // as the canvas and WorldPost's target: three draws with the programs it has, tone-mapped and encoded, in plain bytes
-    this.view.texture.internalFormat = 'RGBA8'; (this.view as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
+    this.view = new AsPage(size * FINER, size * FINER, THREE.LinearFilter);
     this.sides = cube(size, 'sides of the inside', true); this.out = cube(size, 'light of the inside', false);
     for (let i = 0; i < mirrorLevels(size); i++) (this.out.texture.mipmaps as unknown[]).push({ width: size >> i, height: size >> i });
     (this.out.texture as THREE.CubeTexture & { isPMREMTexture?: boolean }).isPMREMTexture = true;
@@ -132,7 +131,7 @@ export class InsideMirror {
       GRADE_A.x = 0; if (fog) { if (density !== undefined) fog.density = 0; if (far !== undefined) fog.far = 1e9; }
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = exposure * dimmed; renderer.autoClear = true; renderer.setClearColor(0, 0);
-      renderer.setRenderTarget(this.view); if (!whole(() => renderer.render(scene, camera))) return null;
+      renderer.setRenderTarget(this.view.target(renderer, scene)); if (!whole(() => renderer.render(scene, camera))) return null;
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       still.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });

@@ -257,6 +257,21 @@ export type SceneDrawn = { renderer: THREE.WebGLRenderer; camera: THREE.Perspect
 export type SceneFinish = { ownContact: boolean; begin(): void; end(): void; finish(drawn: SceneDrawn): boolean };
 export const sceneFinish = new WeakMap<THREE.Scene, SceneFinish>();
 
+/** 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small). */
+export const pageSamples = (renderer: THREE.WebGLRenderer) => renderer.getPixelRatio() >= 1.5 ? 2 : 4;
+/** A target of the kind the page's scene is drawn into. */
+export function pageTarget(renderer: THREE.WebGLRenderer, w: number, h: number, half: boolean): THREE.WebGLRenderTarget {
+  const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
+  const target = new THREE.WebGLRenderTarget(w, h, { samples: pageSamples(renderer), depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
+  target.texture.colorSpace = THREE.SRGBColorSpace;
+  // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
+  target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
+  // draw into it exactly as into the canvas: three tone-maps and encodes for XR targets (WebGLRenderer, WebGLPrograms)
+  (target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
+  target.texture.generateMipmaps = false; target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter;
+  return target;
+}
+
 /** One per live view. render() replaces renderer.render(scene, camera) for the main picture. */
 export class WorldPost {
   private readonly size = new THREE.Vector2();
@@ -287,15 +302,7 @@ export class WorldPost {
     const w = Math.max(1, Math.floor(this.size.x)), h = Math.max(1, Math.floor(this.size.y));
     if (this.target && this.target.width === w && this.target.height === h && (this.target.texture.type === THREE.HalfFloatType) === half) return;
     this.disposeTargets();
-    const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
-    // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
-    const target = new THREE.WebGLRenderTarget(w, h, { samples: renderer.getPixelRatio() >= 1.5 ? 2 : 4, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
-    target.texture.colorSpace = THREE.SRGBColorSpace;
-    // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
-    target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
-    // draw into it exactly as into the canvas: three tone-maps and encodes for XR targets (WebGLRenderer, WebGLPrograms)
-    (target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
-    target.texture.generateMipmaps = false; target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter;
+    const target = pageTarget(renderer, w, h, half);
     // occlusion at half the CSS resolution: half the drawing buffer at ratio 1, a quarter on high-density screens
     const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), small = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
     this.target = target; this.aoTarget = small(); this.blurTarget = small();

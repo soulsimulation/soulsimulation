@@ -26,13 +26,16 @@ export class Unhurried {
   private readonly asked = new WeakMap<Program, number>();
   /** What has been drawn since `start`: once somebody has seen it, it is never left out again, whatever program it needs next. */
   private shown = new WeakSet<THREE.Object3D>(); private worn = new WeakSet<THREE.Material>();
-  /** Behind the cover (null) every draw may be left out, for nobody sees it. Afterwards only a thing that was never drawn, and wears one of these. */
-  private only: Set<THREE.Material> | null = null; private seenFrom = 0; private told = false; private slow = false;
-  /** The cover goes: from now on only things in these materials may be left out. */
-  watched(only: Set<THREE.Material>) { this.only = only; this.seenFrom = this.moved = performance.now(); this.most = 1; }
+  /** Behind the cover (null) every draw may be left out, for nobody sees it. Afterwards only a thing that was never drawn, and wears one of these or is one of `things`. */
+  private only: Set<THREE.Material> | null = null; private things = new WeakSet<THREE.Object3D>(); private seenFrom = 0; private told = false; private slow = false;
+  /** The cover goes: from now on only things in these materials may be left out, and these things whatever they wear. The graphics process
+   *  has all of the first picture to do now, which is more than of any other: nothing is begun before that is over. */
+  watched(only: Set<THREE.Material>, things = new WeakSet<THREE.Object3D>()) { this.only = only; this.things = things; this.seenFrom = this.moved = performance.now(); this.most = 1; this.mark(true); }
   private saw(object: THREE.Object3D, material: THREE.Material) { this.shown.add(object); this.worn.add(material); }
   /** Has a picture shown something in this material? */
   wore(material: THREE.Material) { return this.worn.has(material); }
+  /** Has a picture shown this thing? */
+  showed(object: THREE.Object3D) { return this.shown.has(object); }
   /** The graphics process still has work: what is asked now, it does later. */
   get busy() { return this.behind(); }
 
@@ -53,7 +56,7 @@ export class Unhurried {
       const ours = !!scene && (this.kept || scene === this.open); // another scene, or none: something drawn once and kept, as the map of a shadow
       // none of it is there: nothing is missing in the picture, and nothing is asked for
       if (ours && (object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return;
-      if (!ours || this.only && (!this.only.has(material) || this.shown.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); if (ours) this.saw(object, material); return; }
+      if (!ours || this.only && (this.shown.has(object) || !this.only.has(material) && !this.things.has(object))) { draw.call(renderer, camera, scene, geometry, material, object, group); if (ours) this.saw(object, material); return; }
       // a few new programs a turn, for whatever else the page asks of the graphics process waits behind them
       if (this.asks >= (this.seenFrom ? ASKS : COVERED)) { this.missed++; return; }
       this.inside = true;
@@ -66,13 +69,14 @@ export class Unhurried {
       if (this.slow || !busy()) return false; if (performance.now() - since < BEHIND_MS) return true;
       this.slow = true; console.warn(`look: the graphics process was behind for ${BEHIND_MS / 1000} s, the page draws all the same`); return false;
     };
-    this.mark = () => { if (this.slow || busy()) return; if (last) gl.deleteSync(last); last = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); since = performance.now(); gl.flush(); };
+    // seen, a frame that began something is waited for itself, not the one before it
+    this.mark = (anew) => { const was = busy(); if (this.slow || was && !anew) return; if (last) gl.deleteSync(last); last = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (!was) since = performance.now(); gl.flush(); };
     this.undo = () => { if (last) gl.deleteSync(last); last = null; if (renderer.renderBufferDirect === patient) renderer.renderBufferDirect = draw; if (Object.hasOwn(programs, 'push')) delete (programs as { push?: unknown }).push; for (const back of [...mine.values()]) back(); };
     return true;
   }
   /** Asked once a turn: the answer goes through to the driver. */
   private begun = 0; private most = BEGIN; private counted = 0; private late: boolean | null = null; private asks = 0; private moved = 0;
-  private behind = () => false; private mark = () => {};
+  private behind = () => false; private mark = (_anew: boolean) => {};
   private ready(p: Program): boolean {
     if (this.asked.get(p) === this.turn) return false;
     if (this.begun < this.most && p.isReady!() && !(this.late ??= this.behind())) { this.begun++; this.moved = performance.now(); return true; }
@@ -100,7 +104,7 @@ export class Unhurried {
     const n = this.missed, now = performance.now(), took = now - this.counted; this.counted = now;
     if (this.begun) { if (took > HARD_MS) this.most = Math.max(1, this.most >> 1); else if (took < EASY_MS && this.begun >= this.most) this.most *= 2; }
     if (!this.lacked) this.lackedSince = 0; this.lacked = false;
-    this.missed = this.begun = 0; this.late = null; this.asks = 0; this.mark(); this.turn++; return n;
+    this.mark(!!this.seenFrom && this.begun > 0); this.missed = this.begun = 0; this.late = null; this.asks = 0; this.turn++; return n;
   }
-  stop() { this.late = null; this.open = this.only = null; this.missed = this.seenFrom = this.begun = this.lackedSince = 0; this.most = BEGIN; this.lacked = false; this.shown = new WeakSet(); this.worn = new WeakSet(); this.undo?.(); this.undo = null; }
+  stop() { this.late = null; this.open = this.only = null; this.missed = this.seenFrom = this.begun = this.lackedSince = 0; this.most = BEGIN; this.lacked = false; this.shown = new WeakSet(); this.worn = new WeakSet(); this.things = new WeakSet(); this.undo?.(); this.undo = null; }
 }

@@ -23,6 +23,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { AsPage } from './as-page.ts';
 import type { LookFrameContext } from './registry.ts';
 import type { ShellMask } from './shell-mask.ts';
 
@@ -216,6 +217,7 @@ export class GroundLight {
   drawings = 0;
   private readonly lit = map(LIT, true, THREE.HalfFloatType, 2);
   private readonly roof = map(LIT, false);
+  private readonly asPage = new AsPage(DRAWN / 2);
   private readonly flat = map(LIT / 2, false);
   private readonly wide = map(LIT / 2, false);
   private readonly house = map(LIT, false);
@@ -269,7 +271,7 @@ export class GroundLight {
   private colourTarget(width = DRAWN, height = DRAWN) {
     const depthTexture = new THREE.DepthTexture(width, height, THREE.FloatType);
     const t = new THREE.WebGLRenderTarget(width, height, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthTexture });
-    // as the canvas and WorldPost's target: three draws with the programs it has, tone-mapped and encoded, in plain bytes
+    // a copy of what was drawn as the page is (as-page.ts): tone-mapped and encoded, in plain bytes
     t.texture.internalFormat = 'RGBA8'; (t as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
     return t;
   }
@@ -374,7 +376,8 @@ export class GroundLight {
       shadowMap.autoUpdate = shadowMap.needsUpdate = false;
       renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
       to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
-      renderer.setRenderTarget(to); return whole(() => renderer.render(scene, by));
+      if (over) { renderer.setRenderTarget(to); return whole(() => renderer.render(scene, by)); }
+      const view = this.asPage.target(renderer, scene, to.viewport.z, to.viewport.w); return whole(() => { renderer.setRenderTarget(view); renderer.render(scene, by); this.asPage.copy(renderer, to); });
     } finally {
       left.forEach((o, i) => { o.layers.mask = masks[i]; });
       hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
@@ -653,7 +656,7 @@ export class GroundLight {
 
   dispose() {
     if (this.over) return; this.over = true; this.forget(); groundLight.uGroundLight.value = null;
-    for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
+    this.asPage.dispose(); for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
     for (const t of [this.lit, this.roof, this.flat, this.wide, this.house, this.facts, this.shell, this.sent, this.grid.target, this.other.target]) t.dispose();
     for (const m of [this.fromUnder, this.smooth, this.closed, this.together, this.strip, this.carry, this.shine, this.rays, this.asks, this.sums, this.sends, this.notes]) m.dispose();
     this.quad.geometry.dispose();

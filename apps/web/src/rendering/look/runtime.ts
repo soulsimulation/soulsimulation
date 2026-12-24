@@ -111,26 +111,27 @@ export class LookNext {
     const left = this.unhurried.count();
     if (left) { if (now - this.waitedFrom > LONGEST_MS) { this.unhurried.stop(); console.warn(`look: ${left} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); } return; } // the next frame is whole
     this.waiting = this.rested = false; this.shownAt = now; if (!this.unhurried.on) return;
-    const late = new Set<THREE.Material>(), turn = ++this.rest; this.unhurried.watched(late);
-    void whenMarked('card-done').then(() => this.askRest(late, () => turn === this.rest && this.on));
+    const late = new Set<THREE.Material>(), things = new WeakSet<THREE.Object3D>(), turn = ++this.rest; this.unhurried.watched(late, things);
+    void whenMarked('card-done').then(() => this.askRest(late, things, () => turn === this.rest && this.on));
   }
   /** Everything of the scene that no picture has shown yet: its programs are asked for, the nearest first, a few in a turn, and it is
    *  drawn once they are there. What is hidden may be there to take the place of something seen: it is asked for, last, and never left out. */
-  private async askRest(late: Set<THREE.Material>, current: () => boolean) {
+  private async askRest(late: Set<THREE.Material>, things: WeakSet<THREE.Object3D>, current: () => boolean) {
     if (!current()) return;
-    const { scene, renderer } = this.options, eye = this.eye, todo = new Map<THREE.Material, { object: THREE.Object3D; away: number }>();
+    const { scene, renderer } = this.options, eye = this.eye, todo = new Map<string, { material: THREE.Material; object: THREE.Object3D; away: number }>();
     const look = (o: THREE.Object3D, seen: boolean) => {
       seen &&= o.visible; const m = (o as THREE.Mesh).material;
-      if (m) { const away = seen ? awayFrom(o, eye) : Infinity; for (const one of Array.isArray(m) ? m : [m]) if (!this.unhurried.wore(one)) { const had = todo.get(one); if (!had || away < had.away) todo.set(one, { object: o, away }); } }
+      // a thing beside the picture may need another program for the very material something in it wears: a pane that floats and one that stands
+      if (m && !this.unhurried.showed(o)) { const away = seen ? awayFrom(o, eye) : Infinity, kind = kindOf(o); if (seen) things.add(o); for (const material of Array.isArray(m) ? m : [m]) { if (this.unhurried.wore(material) && !(seen && drawable(o))) continue; const key = material.uuid + kind, had = todo.get(key); if (!had || away < had.away) todo.set(key, { material, object: o, away }); } }
       for (const c of o.children) look(c, seen);
     };
     look(scene, true);
-    const all = [...todo].sort((a, b) => a[1].away - b[1].away); for (const [m, { away }] of all) if (away < Infinity) late.add(m);
+    const all = [...todo.values()].sort((a, b) => a.away - b.away); for (const { material, away } of all) if (away < Infinity && !this.unhurried.wore(material)) late.add(material);
     for (let i = 0; i < all.length;) {
       await new Promise((r) => { setTimeout(r, REST_MS); }); if (!current()) return; if (this.unhurried.busy) continue;
-      for (const from = performance.now(); i < all.length && performance.now() - from < ASK_MS; i++) { const [m, { object }] = all[i]!; this.visit(m, object); void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
+      for (const from = performance.now(); i < all.length && performance.now() - from < ASK_MS; i++) { const { material, object } = all[i]!; this.visit(material, object); void compileObject(Object.create(object, { children: { value: [] } }) as THREE.Object3D); } // it alone, without what hangs on it
     }
-    await waitForPrograms(renderer, new Set(todo.keys()), current, LONGEST_MS); if (current()) this.rested = true;
+    await waitForPrograms(renderer, new Set(all.map((a) => a.material)), current, LONGEST_MS); if (current()) this.rested = true;
   }
   private hurry() { this.waiting = false; this.rest++; this.unhurried.stop(); }
   private gather(list: DrawList) {
@@ -202,6 +203,13 @@ function awayFrom(o: THREE.Object3D, eye: THREE.Vector3): number {
   const e = o.matrixWorld.elements; return Math.max(0, at.copy(ball.center).applyMatrix4(o.matrixWorld).distanceTo(eye) - ball.radius * Math.hypot(e[0], e[1], e[2]));
 }
 const at = new Vector3();
+/** Not one that only stands for something: what moves is drawn as copies, and its own mesh is in no picture (MotionInstancer.ts). */
+const drawable = (o: THREE.Object3D) => (o.layers.mask & 1) !== 0 && !(((o as THREE.InstancedMesh).boundingSphere?.radius ?? 0) < 0);
+/** What makes three write another program for one material: how the thing is drawn, and what its shape brings along. */
+function kindOf(o: THREE.Object3D): string {
+  const { isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh, geometry } = o as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown; isSkinnedMesh?: boolean }, a = geometry?.attributes ?? {};
+  return `|${[isInstancedMesh, instanceColor, morphTexture, isBatchedMesh, _colorsTexture, isSkinnedMesh].map((x) => x ? 1 : 0).join('')}|${a.color?.itemSize ?? 0}${a.normal ? 1 : 0}${a.tangent ? 1 : 0}${a.uv ? 1 : 0}${a.uv1 ? 1 : 0}`;
+}
 type DrawList = ReturnType<THREE.WebGLRenderer['renderLists']['get']>;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }
