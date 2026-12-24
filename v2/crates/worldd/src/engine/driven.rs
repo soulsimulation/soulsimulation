@@ -232,6 +232,8 @@ pub(super) struct Road {
     ground: Option<(Id, u64, Surface, Option<Arc<Terrain>>)>,
     /// Who is on a thing there, as [`Engine::on_things`] gives them: read once for each step of the bodies.
     upon: Vec<(Id, Id, Xz)>,
+    /// When they were read.
+    looked: Option<Micros>,
     asked: Vec<DriveAsk>,
     /// The steers whose ways are searched, each with its thing and what ends its search.
     searched: BTreeMap<Id, (Id, Arc<AtomicBool>)>,
@@ -545,6 +547,7 @@ impl Engine {
         let ground = self.road.ground.as_ref();
         let upon = ground.map(|g| self.on_things(live, c, (g.0, g.3.as_deref()), now));
         self.road.upon = upon.unwrap_or_default();
+        self.road.looked = Some(now);
     }
 
     /// What is in the way of a thing that goes over `way`: those on things as last read ([`Engine::look_upon`]).
@@ -612,10 +615,9 @@ impl Engine {
 
     /// One step of the bodies' clock, before they step to `at`: each thing on its way brakes, waits, or goes on.
     pub(super) fn drive_on(&mut self, live: &Tree, c: &Controller, at: Micros) {
-        if self.road.on.is_empty() {
-            return;
+        if !self.road.on.is_empty() {
+            self.look_upon(live, c, at);
         }
-        self.look_upon(live, c, at);
         let ids: Vec<Id> = self.road.on.keys().copied().collect();
         for id in ids {
             if let Some(mut d) = self.road.on.remove(&id) {
@@ -623,21 +625,32 @@ impl Engine {
                 self.road.on.insert(id, d);
             }
         }
-        self.lines_on(c, at);
+        self.lines_on(live, c, at);
     }
 
     /// The same step for each thing that goes from stop to stop (#10182): what is in its way is asked only of one with
     /// something that moves about it, its own riders left out.
-    fn lines_on(&mut self, c: &Controller, at: Micros) {
+    fn lines_on(&mut self, live: &Tree, c: &Controller, at: Micros) {
+        /// How old what was read of those on things may be while nobody is near, µs: none goes farther in it than the
+        /// room it is asked about in is wide.
+        const OLD: Micros = 250_000;
         let Some(ground) = self.road.ground.as_ref().map(|g| g.0) else {
             return;
         };
         let all = self.lines.about(at);
+        if all.is_empty() {
+            return;
+        }
+        if (self.road.looked).is_none_or(|l| !(0..OLD).contains(&(at - l))) {
+            self.look_upon(live, c, at);
+        }
         for &(id, p, far) in &all {
             let close = |q: Xz, r: i64| (0..2).all(|k| (p[k] - q[k]).abs() < far + r);
             let rides = |b: Id| c.body(b).is_some_and(|b| b.pose.frame.node == id);
             let about = c.near().bodies_within(ground, p, far);
+            let mut upon = self.road.upon.iter().filter(|(_, on, _)| *on != id);
             let near = about.iter().any(|&(b, _)| !rides(b))
+                || upon.any(|&(b, _, q)| close(q, radius(c, b)))
                 || c.crossers().any(|b| close(sim::index::place_of(b).1, 0))
                 || self.loads_about(ground).any(|(_, q, r)| close(q, r))
                 || all.iter().any(|&(other, q, r)| other != id && close(q, r))
@@ -654,6 +667,9 @@ impl Engine {
                     .parked
                     .values()
                     .any(|s| close(s.bounds[0], 0) || close(s.bounds[1], 0));
+            if near && self.road.looked != Some(at) {
+                self.look_upon(live, c, at);
+            }
             let Some(mut line) = self.lines.take(id) else {
                 continue;
             };
@@ -666,23 +682,31 @@ impl Engine {
     }
 
     /// Whether anybody or anything that moves is where a line's thing is to be drawn onto its way, for each that asks.
-    pub(crate) fn lines_asked(&mut self, c: &Controller, now: Micros) {
-        if self.road.ground.is_none() {
+    pub(crate) fn lines_asked(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let asked = self.lines.asked();
+        if self.road.ground.is_none() || asked.is_empty() {
             return;
         }
-        for (id, way) in self.lines.asked() {
+        self.look_upon(live, c, now);
+        for (id, way) in asked {
             let met = self.met(c, id, &way, now);
             self.lines.answer(id, met);
         }
     }
 
     /// Whether the world stays awake for the things that go from stop to stop: one of them could come to a body
-    /// that stands on its way.
-    pub(crate) fn lines_awake(&self, c: &Controller, ground: Id) -> bool {
-        self.lines.awake(&|| {
+    /// that stands on its way, or is on something there.
+    pub(crate) fn lines_awake(&self, live: &Tree, c: &Controller, ground: Id) -> bool {
+        self.lines.awake(&|now| {
             let on = c.bodies().map(|b| (b.id, sim::index::place_of(b)));
             let on = on.filter(|(_, (node, _))| *node == ground);
-            on.map(|(id, (_, q))| (q, radius(c, id) + ROOM)).collect()
+            let mut out: Vec<(Xz, i64)> =
+                on.map(|(id, (_, q))| (q, radius(c, id) + ROOM)).collect();
+            let tops = self.road.ground.as_ref().and_then(|g| g.3.as_deref());
+            let upon = self.on_things(live, c, (ground, tops), now).into_iter();
+            let upon = upon.filter(|(_, on, _)| !self.lines.has(*on));
+            out.extend(upon.map(|(b, _, q)| (q, radius(c, b) + ROOM)));
+            out
         })
     }
 

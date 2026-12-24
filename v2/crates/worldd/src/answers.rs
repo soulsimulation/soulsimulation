@@ -9065,7 +9065,7 @@ impl Clock {
             e.lockstep = self.lockstep;
             // #10182: what goes from stop to stop comes to its stops and leaves them, or waits for whoever gets on.
             let (forms, live) = (&self.forms.forms, self.replica.tree());
-            e.lines_asked(&b.runner.controller, now);
+            e.lines_asked(live, &b.runner.controller, now);
             e.lines_tick(
                 live,
                 &mut b.slots,
@@ -12346,7 +12346,11 @@ impl Clock {
             && self.engine.as_ref().is_none_or(|e| !e.driving())
             // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
             && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
-                !e.lines_awake(&b.runner.controller, b.town.ground)
+                !e.lines_awake(
+                    self.replica.tree(),
+                    &b.runner.controller,
+                    b.town.ground,
+                )
             })
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
             && self.seated.is_empty()

@@ -490,10 +490,7 @@ fn what_stands_on_its_way_is_named_and_what_it_passes_is_not() {
     let slope = |p: Xz| p[1] / 20;
     let there = slope([0, ahead + M / 2]);
     assert_eq!(on([there, there + 50_000], &slope), None);
-    assert_eq!(
-        on([there, there + 150_000], &slope),
-        Some((by, who(3)))
-    );
+    assert_eq!(on([there, there + 150_000], &slope), Some((by, who(3))));
 }
 
 #[test]

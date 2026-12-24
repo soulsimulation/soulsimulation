@@ -782,6 +782,11 @@ impl Lines {
         out
     }
 
+    /// Whether `thing` is one that goes from stop to stop.
+    pub(crate) fn has(&self, thing: Id) -> bool {
+        self.kept.contains_key(&thing)
+    }
+
     /// Whether none is under way or asks for the ground to its way.
     pub fn is_empty(&self) -> bool {
         self.kept
@@ -874,7 +879,7 @@ impl Lines {
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,
     /// or could come to what stands on its way. `standing`: every body that stands on the ground, and the room about it.
     /// With nobody and nothing on its way a line goes by its course alone, and is found where that has it.
-    pub(crate) fn awake(&self, standing: &dyn Fn() -> Vec<(Xz, i64)>) -> bool {
+    pub(crate) fn awake(&self, standing: &dyn Fn(Micros) -> Vec<(Xz, i64)>) -> bool {
         if self.kept.is_empty() {
             return false;
         }
@@ -885,7 +890,7 @@ impl Lines {
         {
             return awake;
         }
-        let awake = self.kept.values().any(|k| k.awake(standing)) || self.meet();
+        let awake = self.kept.values().any(|k| k.awake(&|| standing(now))) || self.meet();
         *last = Some((now, awake));
         awake
     }
