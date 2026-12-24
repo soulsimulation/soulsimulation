@@ -948,9 +948,14 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
 }
 
 /// A thing of `kind` lying on the ground, a box of these half sides and this height, mm.
-fn lying(id: &str, kind: &str, [x, z]: [i64; 2], [a, b, high]: [i64; 3]) -> String {
+fn lying(id: &str, kind: &str, at: [i64; 2], size: [i64; 3]) -> String {
+    turned(id, kind, at, 0, size)
+}
+
+/// [`lying`], turned by `yaw` millidegrees.
+fn turned(id: &str, kind: &str, [x, z]: [i64; 2], yaw: i64, [a, b, high]: [i64; 3]) -> String {
     format!(
-        r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":[[0,0,{a},{b},0,0,{high},0,0]]}}"#
+        r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},{yaw}],"scale_ppm":1000000,"name":"{id}","solids":[[0,0,{a},{b},0,0,{high},0,0]]}}"#
     )
 }
 
@@ -1026,6 +1031,62 @@ fn i10182_somebody_on_a_carpet_is_never_run_over() {
     let rose = alone(&mut ada, "eden:rise");
     assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
     goes(&l, &mut ada, [AT[0], AT[1] - 8_000]);
+    l.until("it goes on", |c| c.waits.is_none());
+    l.at("stop_2");
+}
+
+/// Somebody is asleep along its way behind a wall that stands beside it, nearer to it than half a body's length: they are
+/// out of its way, so it goes by and waits for nobody.
+#[test]
+fn i10182_somebody_asleep_beside_its_way_does_not_stop_it() {
+    // From the way's middle: the wall's, and the mat's, turned so that its sleeper gets on from the far side.
+    const AT: [i64; 2] = [22_000, EDGES[2] + 2_150];
+    let by = [AT[0], EDGES[2] + 1_600];
+    let wall = lying("wall", "plinth", by, [1_500, 80, 2_500]);
+    let mat = turned("mat", "sleeping-mat", AT, -90_000, [410, 1_000, 150]);
+    let l = seeded_with("line-wall", &ALL, &[("wall", wall), ("mat", mat)]);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [AT[0], AT[1] + 3_000]);
+    let got = ada.act("eden:lie", l.ids["mat"], BTreeMap::new());
+    assert_eq!(got.kind, 1, "she lies down: {got:?}");
+    let lies = l.seat(a);
+    assert_eq!(lies.0, l.ids["mat"]);
+    let from = l.said().len();
+    // It comes by between these two.
+    l.at("stop_1");
+    l.at("stop_2");
+    let waits = l.said()[from..].iter().filter_map(|c| c.waits).count();
+    assert_eq!(waits, 0, "it waits for nobody");
+    assert_eq!(l.seat(a), lies, "she sleeps on");
+}
+
+/// Somebody lies beside its way with their head on it, their middle well off it, on a carpet it goes over with nobody
+/// there: it stands before them, and goes on once they have gone.
+#[test]
+fn i10182_somebody_whose_head_lies_on_its_way_stops_it() {
+    // The place to lie in is 300 mm off the carpet's middle, and half a body is 895 long: her head is 1,005 mm from the
+    // way's middle, her middle 1,900.
+    const AT: [i64; 2] = [22_000, EDGES[2] + 1_600];
+    let carpet = lying("carpet", "round-carpet", AT, [1_580, 1_600, 50]);
+    let l = seeded_with("line-head", &ALL, &[("carpet", carpet)]);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [AT[0], AT[1] + 3_000]);
+    let got = ada.act("eden:lie_down", l.ids["carpet"], BTreeMap::new());
+    assert_eq!(got.kind, 1, "she lies down: {got:?}");
+    let lies = l.seat(a);
+    assert_eq!(lies.0, l.ids["carpet"]);
+    let hers = |c: &Calls| c.at.is_none() && c.waits.is_some_and(|(w, _)| w == Some(a));
+    l.until("it waits for her", hers);
+    pass(&l.w, Duration::from_secs(8));
+    let gap = before(&l, AT[0], 280);
+    println!("#10182 it stands {gap} mm before her");
+    assert!((0..8_000).contains(&gap), "before her, not over her");
+    assert_eq!(l.seat(a), lies, "nobody moved her");
+    let rose = alone(&mut ada, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
+    goes(&l, &mut ada, [AT[0], AT[1] + 6_000]);
     l.until("it goes on", |c| c.waits.is_none());
     l.at("stop_2");
 }
