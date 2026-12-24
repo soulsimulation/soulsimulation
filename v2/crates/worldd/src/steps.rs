@@ -968,7 +968,8 @@ struct Sent {
     to: Vec3,
     /// Its walk there has begun.
     under_way: bool,
-    /// The corners it still goes by, its place last; none while they are being searched.
+    /// The corners it still goes by, its place last: its place alone where it walks there straight. None while no such
+    /// way is known: they are searched once it is under way.
     way: Option<Vec<Vec3>>,
 }
 
@@ -978,8 +979,9 @@ const LETS_PASS: Micros = 10_000_000;
 /// Which of the others the `i`th of `all` lets pass: one whose way leads so near the place the `i`th is to stand at that
 /// both have no room there (`room` of the two), and that cannot keep further from it, for no ground is `free` to it on
 /// the side its way goes by (a way along a wall, or round a build). It would find the `i`th in its way and never come
-/// past. Of two in each other's way so, the one with less left to go waits. Everybody else sets out at once, and none is
-/// waited for that is past, has arrived, has stopped or has left: it has no way any more.
+/// past. Of two in each other's way so, the one with less left to go waits. While another's way is not known yet, one
+/// with less left that has not set out waits for that too: it could stand in it before it is. Everybody else sets out at
+/// once, and nobody waits for one that is past, has arrived or has left.
 fn lets_pass(
     all: &[Sent],
     i: usize,
@@ -989,7 +991,7 @@ fn lets_pass(
     let left = |o: usize| apart(all[o].feet, all[o].to);
     // Whether the `o`th's way shuts at `at`, once the `n`th stands there.
     let shuts = |o: usize, n: usize, at: Vec3| {
-        let Some(way) = all[o].way.as_ref().filter(|_| all[o].under_way) else {
+        let Some(way) = all[o].way.as_ref() else {
             return false;
         };
         // Two places nearer each other than their room are no reason to wait.
@@ -1004,12 +1006,17 @@ fn lets_pass(
         return None;
     }
     (0..all.len()).find(|&o| {
-        o != i
-            && left(o) > crate::bodies::ON_PLACE
-            && shuts(o, i, all[i].to)
+        let further = (left(o), i) > (left(i), o);
+        if o == i || left(o) <= crate::bodies::ON_PLACE {
+            return false;
+        }
+        if all[o].way.is_none() {
+            return !all[i].under_way && (all[o].under_way || further);
+        }
+        shuts(o, i, all[i].to)
             // One that stands in that way already is no less in it for waiting.
             && !shuts(o, i, all[i].feet)
-            && !(shuts(i, o, all[o].to) && (left(i), o) > (left(o), i))
+            && (further || !shuts(i, o, all[o].to))
     })
 }
 
@@ -1051,10 +1058,11 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     let by = [p(-938, -500), round[0], round[1], round[2]];
     let near = |way| sent(p(-3_000, 1_400), west, way);
     let straight = [west];
-    // Its way not searched yet, both set out. Along the build and past the other's place, the other waits, under way
-    // itself or not; not once the first is past, has stopped or has arrived.
+    // Its way not known yet, the one with less to go waits, unless it is under way. Then along the build and past the
+    // other's place: the other waits, under way itself or not, but not once the first is past or has arrived.
     let first = |way| sent(p(-2_000, -900), east, way);
-    assert_eq!(waits(&[first(None), near(None)]), [None, None]);
+    assert_eq!(waits(&[first(None), near(None)]), [None, Some(0)]);
+    assert_eq!(waits(&[first(Some(&[])), near(None)]), [None, Some(0)]);
     assert_eq!(
         waits(&[first(Some(&[])), near(Some(&straight))]),
         [None, None]
@@ -2784,10 +2792,14 @@ impl Engine {
                         line.collect::<Vec<_>>()
                     });
                     // A line kept from another walk leads elsewhere.
-                    let way = way.filter(|w| {
-                        w.last()
-                            .is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
-                    });
+                    let way = way
+                        .filter(|w| {
+                            w.last().is_some_and(|e| apart(*e, *to) <= skills::route::AT_SPOT)
+                        })
+                        .or_else(|| {
+                            let straight = b.town.walks_straight(c.body(m.body)?, *to);
+                            straight.then(|| vec![*to])
+                        });
                     Some((
                         m.body,
                         Sent {
