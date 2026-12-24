@@ -1,7 +1,7 @@
 //! #4932, served: what a creator puts down while something is driven. Nothing is put where it stands or is about to go;
 //! where its ride began is free again, and so is where it waited once it has gone on. Who is kept from anybody is waited
-//! for and not named. A crew's load is not set down where one that waits needs the ground, and others walk where a ride
-//! began while its rider is on the way.
+//! for and not named, and who lies on a low thing is waited for as on the ground. A crew's load is not set down where
+//! one that waits needs the ground, and others walk where a ride began while its rider is on the way.
 
 use super::*;
 use replica::effects::{Body, Change};
@@ -21,6 +21,9 @@ const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
 /// Where two hold a load beside its way: clear of it as it goes by, and in the room its rider has to step off where it
 /// waits for whoever steps in by [`BESIDE`].
 const LOAD: [i64; 2] = [21_250, -18_250];
+/// Where a carpet and a mat lie on its straight way: it may go over the one and has to go round the other.
+const CARPET: [i64; 2] = [20_000, -20_000];
+const MAT: [i64; 2] = [20_000, -42_000];
 
 struct Yard {
     w: Seeded,
@@ -29,6 +32,18 @@ struct Yard {
     bicycle: Id,
     box_: Id,
     load: Option<Id>,
+    /// What lies there to lie on: the carpet and the mat.
+    low: Option<[Id; 2]>,
+}
+
+/// What else is in the yard.
+#[derive(Clone, Copy, PartialEq)]
+enum With {
+    Nothing,
+    /// The load at [`LOAD`].
+    Load,
+    /// The carpet and the mat at [`CARPET`] and [`MAT`].
+    Low,
 }
 
 /// A flat load for two, one at each end of it.
@@ -45,20 +60,23 @@ fn load_entry() -> json::Value {
 }
 
 fn seeded(tag: &str) -> Yard {
-    seeded_for(tag, 2, false)
+    seeded_for(tag, 2, With::Nothing)
 }
 
-/// The yard for `souls`, with the load at [`LOAD`] when `load`.
-fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
+/// The yard for `souls`.
+fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    for f in ["body/humanoid.json", "vehicles/bicycle.json"] {
+    let low = ["floors/round_carpet.json", "rest/sleeping_mat.json"];
+    let low = low.into_iter().filter(|_| with == With::Low);
+    let some = ["body/humanoid.json", "vehicles/bicycle.json"];
+    for f in some.into_iter().chain(low) {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
     }
-    if load {
+    if with == With::Load {
         let carry = root.join("construction/carry.json");
         std::fs::copy(carry, entries.join("carry.json")).expect("a shipped entry");
         std::fs::write(entries.join("load.json"), load_entry().to_json()).unwrap();
@@ -98,9 +116,15 @@ fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
     for (id, at) in ["one-end", "other-end"].into_iter().zip(ENDS) {
         rows.push(more(id, "plinth", at, "[0,0,300,300,0,0,1000,0,0]", 0x4932_0002));
     }
-    if load {
+    if with == With::Load {
         let solid = "[0,0,500,550,0,0,300,5,0]";
         rows.push(more("load", "load", LOAD, solid, 0x4932_0003));
+    }
+    if with == With::Low {
+        let solid = "[0,0,1584,1608,0,0,50,0,0]";
+        rows.push(more("carpet", "round_carpet", CARPET, solid, 0x4932_0004));
+        let solid = "[0,0,410,1000,0,0,150,0,0]";
+        rows.push(more("mat", "sleeping_mat", MAT, solid, 0x4932_0005));
     }
     for (key, value) in top.iter_mut() {
         let k = match key.as_str() {
@@ -127,6 +151,9 @@ fn seeded_for(tag: &str, souls: u64, load: bool) -> Yard {
         bicycle: nodes["bicycle"],
         box_: nodes["box"],
         load: nodes.get("load").copied(),
+        low: (nodes.get("carpet").copied())
+            .zip(nodes.get("mat").copied())
+            .map(|(c, m)| [c, m]),
     }
 }
 
@@ -332,11 +359,63 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     );
 }
 
+/// Somebody asleep on a mat, higher than what it rolls over, and somebody who lies down before it on a carpet it may go
+/// over: it goes round the one, and stops before the other, says for whom, and goes round them too.
+#[test]
+fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
+    let y = seeded_for("driven-low", 3, With::Low);
+    let [carpet, mat] = y.low.expect("both");
+    let server = y.serve();
+    let [mut ada, mut bea, mut cal] =
+        [0, 1, 2].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut cal, [MAT[0] + 2_000, MAT[1]]);
+    let got = cal.act("eden:sleep", mat, BTreeMap::new());
+    assert_eq!(got.kind, 1, "asleep on the mat: {got:?}");
+    goes(&y, &mut bea, [CARPET[0] + 4_000, CARPET[1]]);
+    rides(&y, &mut ada);
+    bea.send("eden:lie_down", carpet, BTreeMap::new());
+    let lies = [1, 2].map(|k| body_of(&y.w, y.w.souls[k]));
+    // How near it comes to either while they lie there, mm.
+    let mut nearest = [i64::MAX; 2];
+    let from = world_tick(&y.w);
+    while y.does().is_some() {
+        let since = world_since(&y.w, from);
+        assert!(since < Duration::from_secs(120), "never there");
+        let at = y.now();
+        for (k, (body, thing, [x, z])) in [
+            (lies[0], carpet, [CARPET[0], CARPET[1] + 300]),
+            (lies[1], mat, MAT),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if where_is(&y.w, body).0 == Some(thing) {
+                let d = [at[0] - x, at[1] - z].map(|v| v as f64);
+                nearest[k] = nearest[k].min(d[0].hypot(d[1]) as i64);
+            }
+        }
+        pass(&y.w, Duration::from_millis(100));
+    }
+    println!("#4932 it came as near as {nearest:?} mm to who lies on the carpet and on the mat");
+    let got = socket_end(&mut bea.s);
+    assert_eq!(got.kind, 1, "SETUP: on the carpet: {got:?}");
+    let on = lies.map(|b| where_is(&y.w, b).0);
+    assert_eq!(on, [Some(carpet), Some(mat)], "SETUP: both lie there");
+    // Half a body's length, and half the bicycle's width.
+    assert!(nearest.iter().all(|d| *d >= 950), "{nearest:?} mm");
+    let named = y.waited_for();
+    assert!(named.contains(&Some(lies[0])), "{named:?}");
+    let (_, _, at) = where_is(&y.w, y.bicycle);
+    let off = [at.x / 1_000 - TO[0], at.z / 1_000 - TO[1]];
+    assert!(off.iter().all(|v| v.abs() < 500), "{off:?} mm from there");
+    drop(server);
+}
+
 /// Two set their load down beside it while it waits for somebody, where its rider steps off: they keep holding it, are
 /// told why, and it lies there once that has gone on.
 #[test]
 fn i4932_a_crews_load_is_not_set_down_where_one_that_waits_needs_the_ground() {
-    let y = seeded_for("driven-landing", 4, true);
+    let y = seeded_for("driven-landing", 4, With::Load);
     let load = y.load.expect("a load");
     let server = y.serve();
     let mut hands: Vec<Hand> = (y.w.souls.iter())
