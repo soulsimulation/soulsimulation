@@ -7229,9 +7229,8 @@ impl Clock {
             .target
             .and_then(|crew| e.held_by_crew_of(tree, crew, a.body));
         let crew = a.target.filter(|_| held.is_some());
-        let load = crew.and_then(|crew| {
-            crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT)
-        });
+        let load =
+            crew.and_then(|crew| crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT));
         let (mut names, aimed) = a.named(held.as_deref(), self.has_part(tree, a));
         names.extend(load.filter(|_| a.verb == Verb::Put));
         names.extend(aimed);
@@ -7300,7 +7299,8 @@ impl Clock {
                 .as_ref()
                 .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
         });
-        let (given, aimed) = a.named(held.as_deref(), !intake || self.has_part(tree, a));
+        let part = self.has_part(tree, a);
+        let (given, aimed) = a.named(held.as_deref(), !intake || part);
         // The engine's own answer comes first for an activity or an offer it knows that has no node: an open offer
         // without one, or one ended with its withdrawn kind (`kind-withdrawn`, a fact its Soul needs). One with a node
         // is asked the hiding rule first, and an id nothing knows is a thing not in the world.

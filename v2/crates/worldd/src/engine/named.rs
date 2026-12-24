@@ -118,6 +118,9 @@ mod tests {
             assert_eq!(a.named(None, true), (Vec::new(), None), "{verb:?}");
             assert_eq!(a.named(Some(&[]), true), (Vec::new(), None), "{verb:?}");
             assert_eq!(a.named(None, false), (Vec::new(), Some(id(10))), "{verb:?}");
+            // A leave has its own way, and steering is a use.
+            let own_way = matches!(verb, Verb::Leave | Verb::Steer);
+            assert_eq!(verb.lets_go(), !own_way, "{verb:?}");
         }
     }
 
@@ -168,7 +171,10 @@ mod tests {
         assert_eq!(raise.named(Some(&[load]), true), (Vec::new(), Some(id(10))));
         // Raised into a slot: the bay too.
         let slot = (5, Value::Uint(1));
-        let into = act(Verb::Raise, &[(1, load.to_value()), (4, bay.to_value()), slot]);
+        let into = act(
+            Verb::Raise,
+            &[(1, load.to_value()), (4, bay.to_value()), slot],
+        );
         assert_eq!(into.named(Some(&[]), true), (vec![load, bay], Some(id(10))));
         assert_eq!(into.named(Some(&[load]), true), (vec![bay], Some(id(10))));
         for verb in [Verb::Join, Verb::Accept, Verb::Start] {

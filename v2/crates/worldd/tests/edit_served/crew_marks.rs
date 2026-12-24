@@ -214,7 +214,8 @@ fn a_crew_sets_its_load_down_on_private_ground() {
         Some(load),
     );
     let turn = BTreeMap::from([(1, int(10_000))]);
-    let got = m.y.act(0, "carry:turn", crew, turn, "turned on private ground");
+    let got =
+        m.y.act(0, "carry:turn", crew, turn, "turned on private ground");
     assert_ne!(got.reason, "object.private", "{got:?}");
     m.y.ok(0, "carry:set-down", crew, BTreeMap::new(), "set down");
     assert_eq!(where_is(&m.y.w, load).0, Some(ground), "on the ground");
