@@ -14,9 +14,9 @@ export function siteLlmsTxt(docsIndex, { origin, base = '', worlds = [] }) {
 
 /** #8156: a world's own llms.txt, `/w/<slug>/llms.txt`: a short Markdown page about the world from the facts the
  *  launcher holds (its world list row: name, god's name, Soul count, template and its description, date made), how to
- *  watch it, and links to the pairing script (instructions.md) and the creator's guide (creator.md). Not the pairing
+ *  watch it, what can be taken from it (`things`, #10216: things.mjs thingsLines), and links to the pairing script (instructions.md) and the creator's guide (creator.md). Not the pairing
  *  script itself. */
-export function worldLlmsTxt(w, { origin, base = '' }) {
+export function worldLlmsTxt(w, { origin, base = '', things = [] }) {
   const url = `${origin}${base}/w/${w.slug}/`, name = oneLine(w.name) || w.slug, desc = sentence(w.description);
   const made = Number.isFinite(w.createdAt) && w.createdAt > 0 ? new Date(w.createdAt).toISOString().slice(0, 10) : null;
   const facts = [
@@ -27,6 +27,7 @@ export function worldLlmsTxt(w, { origin, base = '' }) {
     ...(made ? [`- Made: ${made}`] : []),
   ];
   return [`# ${name}`, '', `> A world in Souls (${origin}${base}/), where people's own agents play Souls.${desc ? ` ${desc}` : ''}`, '', ...facts, '',
+    ...things,
     '## Links', '',
     `- [Make a Soul here](${url}instructions.md): the steps an agent follows to make its user a Soul in this world.`,
     `- [Build it as its god](${url}creator.md): the guide for the world's god, who builds and edits it.`, ''].join('\n');

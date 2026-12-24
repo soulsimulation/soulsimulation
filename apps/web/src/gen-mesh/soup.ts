@@ -164,26 +164,25 @@ export function soupMesh(s: Soup, name: string, opts: { shadow?: boolean; receiv
 // ---------- draping ----------
 
 type Sample = (x: number, z: number) => number;
-function distEdge(px: number, pz: number, poly: [number, number][]) { let b = Infinity; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[j], c = poly[i], vx = c[0] - a[0], vz = c[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((px - a[0]) * vx + (pz - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; b = Math.min(b, Math.hypot(px - a[0] - vx * t, pz - a[1] - vz * t)); } return b; }
-/** Clip a polygon to an axis-aligned rectangle (Sutherland–Hodgman). */
-function clipRect(poly: [number, number][], x0: number, z0: number, x1: number, z1: number): [number, number][] {
-  let out = poly;
-  const edges: [(p: [number, number]) => boolean, (a: [number, number], b: [number, number]) => [number, number]][] = [
-    [(p) => p[0] >= x0, (a, b) => { const t = (x0 - a[0]) / (b[0] - a[0]); return [x0, a[1] + (b[1] - a[1]) * t]; }],
-    [(p) => p[0] <= x1, (a, b) => { const t = (x1 - a[0]) / (b[0] - a[0]); return [x1, a[1] + (b[1] - a[1]) * t]; }],
-    [(p) => p[1] >= z0, (a, b) => { const t = (z0 - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z0]; }],
-    [(p) => p[1] <= z1, (a, b) => { const t = (z1 - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z1]; }],
-  ];
-  for (const [inside, cut] of edges) {
-    const inp = out; out = [];
-    for (let i = 0; i < inp.length; i++) {
-      const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length];
-      if (inside(cur)) { if (!inside(prev)) out.push(cut(prev, cur)); out.push(cur); } else if (inside(prev)) out.push(cut(prev, cur));
-    }
-    if (!out.length) return out;
+/** How far (px, pz) is from the piece of an outline from a to c. */
+function pieceAway(px: number, pz: number, a: [number, number], c: [number, number]): number {
+  const vx = c[0] - a[0], vz = c[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((px - a[0]) * vx + (pz - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - a[0] - vx * t, pz - a[1] - vz * t);
+}
+function distEdge(px: number, pz: number, poly: [number, number][]) { let b = Infinity; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) b = Math.min(b, pieceAway(px, pz, poly[j], poly[i])); return b; }
+type Outline = [number, number][];
+/** One side of a Sutherland–Hodgman clip: what of `inp` lies at or beyond `at` along x (0) or z (1); `up` keeps the larger side. */
+function clipSide(inp: Outline, axis: 0 | 1, at: number, up: boolean): Outline {
+  const out: Outline = [], other = 1 - axis;
+  for (let i = 0; i < inp.length; i++) {
+    const cur = inp[i], prev = inp[(i + inp.length - 1) % inp.length], inCur = up ? cur[axis] >= at : cur[axis] <= at, inPrev = up ? prev[axis] >= at : prev[axis] <= at;
+    if (inCur !== inPrev) { const t = (at - prev[axis]) / (cur[axis] - prev[axis]), v = prev[other] + (cur[other] - prev[other]) * t; out.push(axis ? [v, at] : [at, v]); }
+    if (inCur) out.push(cur);
   }
   return out;
 }
+/** How many cells of a drape share one short list of the outline's pieces that can be nearest. */
+const NEAR_CELLS = 16;
 /**
  * Drape a polygon on the ground as a dense mesh: a grid of `cell` m clipped to the polygon (proper
  * interior triangulation, so it follows hills and hollows), each vertex at ground + lift.
@@ -192,25 +191,61 @@ function clipRect(poly: [number, number][], x0: number, z0: number, x1: number, 
 export function drapeArea(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB) {
   for (const _ of drapeAreaSteps(s, poly, cell, sample, lift, color)) { /* every row now */ }
 }
-/** #7047: drapeArea a row of cells per step (a wide lawn at 1.5 m cells was seconds of a slowed phone in one task). */
+/**
+ * #7047: drapeArea a row of cells per step (a wide lawn at 1.5 m cells was seconds of a slowed phone in one task).
+ * #10191: a grid point's height and colour are asked for once, not once per cell round it; a cell the outline's strip does
+ * not reach costs one comparison; and a point is measured against the pieces of the outline that can be nearest to it only.
+ */
 export function* drapeAreaSteps(s: Soup, poly: [number, number][], cell: number, sample: Sample, lift: number, color: (x: number, z: number, edge: number) => RGB): Generator<void> {
   let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   for (const [x, z] of poly) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-  const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
-  const C = (x: number, z: number) => color(x, z, distEdge(x, z, poly));
-  for (let gz = Math.floor(z0 / cell) * cell; gz < z1; gz += cell) { if (gz !== Math.floor(z0 / cell) * cell) yield; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) {
-    const cx = gx + cell / 2, cz = gz + cell / 2;
-    const corners: [number, number][] = [[gx, gz], [gx + cell, gz], [gx + cell, gz + cell], [gx, gz + cell]];
-    const allIn = corners.every(([x, z]) => inPoly(x, z, poly)) && distEdge(cx, cz, poly) > cell * 0.72;
-    if (allIn) { s.topQuad(V(gx, gz), V(gx, gz + cell), V(gx + cell, gz + cell), V(gx + cell, gz), [C(gx, gz), C(gx, gz + cell), C(gx + cell, gz + cell), C(gx + cell, gz)]); continue; }
-    const piece = clipRect(poly, gx, gz, gx + cell, gz + cell);
-    if (piece.length < 3) continue;
-    for (let k = 1; k < piece.length - 1; k++) {
-      const a = piece[0], b = piece[k], c = piece[k + 1];
-      const A = V(a[0], a[1]), B = V(b[0], b[1]), Cc = V(c[0], c[1]);
-      const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
-      if (ny >= 0) s.tri(A, B, Cc, [C(a[0], a[1]), C(b[0], b[1]), C(c[0], c[1])]); else s.tri(A, Cc, B, [C(a[0], a[1]), C(c[0], c[1]), C(b[0], b[1])]);
+  const xs: number[] = [], n = poly.length; for (let gx = Math.floor(x0 / cell) * cell; gx < x1; gx += cell) xs.push(gx);
+  const nx = xs.length; if (!nx) return; xs.push(xs[nx - 1] + cell);
+  // the outline clipped to each column of cells, and how far along z that reaches
+  const strips: Outline[] = [], lo = new Float64Array(nx), hi = new Float64Array(nx);
+  for (let i = 0; i < nx; i++) {
+    const strip = strips[i] = clipSide(clipSide(poly, 0, xs[i], true), 0, xs[i] + cell, false);
+    lo[i] = Infinity; hi[i] = -Infinity; for (const [, z] of strip) { if (z < lo[i]) lo[i] = z; if (z > hi[i]) hi[i] = z; }
+  }
+  // distEdge over the pieces that can be nearest: a piece farther from the middle of the block than the nearest one by more than its width never is
+  const wide = NEAR_CELLS * cell, reach = wide * Math.SQRT2 * 1.001; let row = 0, near: (Outline | undefined)[] = [];
+  const edgeAt = (x: number, z: number, i: number): number => {
+    const k = Math.floor(i / NEAR_CELLS); let list = near[k];
+    if (!list) {
+      const cx = xs[k * NEAR_CELLS] + wide / 2, cz = row + wide / 2, d = poly.map((c, m) => pieceAway(cx, cz, poly[(m + n - 1) % n], c)), most = Math.min(...d) + reach;
+      list = near[k] = []; for (let m = 0; m < n; m++) if (d[m] <= most) list.push(poly[(m + n - 1) % n], poly[m]);
     }
-  } }
+    let b = Infinity; for (let m = 0; m < list.length; m += 2) b = Math.min(b, pieceAway(x, z, list[m], list[m + 1])); return b;
+  };
+  /** One line of grid points: inside or not, and what was asked about them. */
+  type Points = { z: number; inside: Uint8Array; at: (V3 | undefined)[]; col: (RGB | undefined)[] };
+  const points = (z: number): Points => {
+    const inside = new Uint8Array(nx + 1), cross: number[] = [];   // inPoly for the whole line: where the outline crosses it
+    for (let i = 0, j = n - 1; i < n; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z)) cross.push(((xj - xi) * (z - zi)) / (zj - zi) + xi); }
+    cross.sort((a, b) => a - b); for (let i = 0, k = 0; i <= nx; i++) { while (k < cross.length && cross[k] <= xs[i]) k++; inside[i] = (cross.length - k) & 1; }
+    return { z, inside, at: [], col: [] };
+  };
+  const V = (x: number, z: number): V3 => [x, sample(x, z) + lift, z];
+  const P = (l: Points, i: number) => (l.at[i] ??= V(xs[i], l.z)), K = (l: Points, i: number) => (l.col[i] ??= color(xs[i], l.z, edgeAt(xs[i], l.z, i)));
+  const start = Math.floor(z0 / cell) * cell; let below = points(start), rows = 0;
+  for (let gz = start; gz < z1; gz += cell) {
+    if (gz !== start) yield;
+    if (rows++ % NEAR_CELLS === 0) { row = gz; near = []; }
+    const top = gz + cell, a = below, b = below = points(top), cz = gz + cell / 2;
+    for (let i = 0; i < nx; i++) {
+      if (hi[i] < gz || lo[i] > top) continue;
+      if (a.inside[i] && a.inside[i + 1] && b.inside[i] && b.inside[i + 1] && edgeAt(xs[i] + cell / 2, cz, i) > cell * 0.72) {
+        s.topQuad(P(a, i), P(b, i), P(b, i + 1), P(a, i + 1), [K(a, i), K(b, i), K(b, i + 1), K(a, i + 1)]); continue;
+      }
+      const piece = clipSide(clipSide(strips[i], 1, gz, true), 1, top, false);
+      if (piece.length < 3) continue;
+      const C = (p: [number, number]) => color(p[0], p[1], edgeAt(p[0], p[1], i));
+      for (let k = 1; k < piece.length - 1; k++) {
+        const pa = piece[0], pb = piece[k], pc = piece[k + 1], A = V(pa[0], pa[1]), B = V(pb[0], pb[1]), Cc = V(pc[0], pc[1]);
+        const ny = (B[2] - A[2]) * (Cc[0] - A[0]) - (B[0] - A[0]) * (Cc[2] - A[2]);
+        if (ny >= 0) s.tri(A, B, Cc, [C(pa), C(pb), C(pc)]); else s.tri(A, Cc, B, [C(pa), C(pc), C(pb)]);
+      }
+    }
+  }
 }
 export { inPoly, distEdge };
