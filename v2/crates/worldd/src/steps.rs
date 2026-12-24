@@ -1910,13 +1910,7 @@ impl Engine {
                     if let Ok((_, places)) = &next {
                         let (crew, mut turn) = (places.len(), free.clone());
                         by_turn(&mut turn, crew, stepping, &self.turns);
-                        // One whom something keeps off its working place holds up no turn: its crew would get it anew
-                        // each minute, and the other crew never.
-                        let mut off = off.into_iter().flatten();
-                        let kept_off =
-                            off.any(|s| turn.iter().take(crew).any(|m| m.body == s.body));
-                        if !kept_off
-                            && turn.iter().zip(&free).any(|(a, b)| a.body != b.body)
+                        if turn.iter().zip(&free).any(|(a, b)| a.body != b.body)
                             && let Ok(work) = work(&turn)
                             && work.1.len() == crew
                             && (turn.iter().zip(&work.1))
