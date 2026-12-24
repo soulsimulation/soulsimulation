@@ -1464,8 +1464,7 @@ fn entry_files(dir: &Path) -> R<Vec<String>> {
 /// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), and read as this build reads
 /// its entry (#9078); then [`fork_support`] refuses by name a pin neither this build makes nor the fork keeps.
 fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
-    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
-    let taken = kept_revisions(&kept, header, built);
+    let taken = kept_pins(dir, header, built);
     if !taken.is_empty() {
         let shown: Vec<&str> = taken.iter().map(Name::as_str).collect();
         println!(
@@ -1476,6 +1475,19 @@ fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
     }
     let makes: Vec<Name> = built.header.kinds.iter().cloned().chain(taken).collect();
     fork_support(dir, header, &makes)
+}
+
+/// The pins of `header` the fork at `dir` keeps in its [`KEPT_KINDS`] and `built` does not make, given `built`'s rules
+/// ([`kept_revisions`]): what its start takes from there, and so what an entries upgrade counts as made too (#10234).
+pub(crate) fn kept_pins(dir: &Path, header: &Header, built: &mut Built) -> Vec<Name> {
+    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
+    kept_revisions(&kept, header, built)
+}
+
+/// The kinds a world of `facts` pins with `entries`, by their full names: what an entry's change does to its kind's
+/// hash (#10234).
+pub(crate) fn pins(facts: &str, entries: &[(String, Json)]) -> R<Vec<Name>> {
+    Ok(build_from(None, facts, entries, None, false)?.header.kinds)
 }
 
 /// A world's kinds text (`world.kinds`): a fork's, written at the fork from its template and at each start, keeps the
@@ -1596,10 +1608,11 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 }
 
 /// A fork's support as its start reads it (#6802). Its `boot` is written once, at the fork, and never again, and so is
-/// its header; the release's move may add entries beside the ones `boot` names (`entries_upgrade`), never change one.
-/// The start checks:
+/// its header; the release's move may add entries beside the ones `boot` names, and change one of those whose kind
+/// keeps its hash (`entries_upgrade`, #10234). The start checks:
 ///
-/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, and the facts, moves, entry point and
+/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, or one a release wrote there
+///   ([`worldd::boot::Changes`]), and the facts, moves, entry point and
 ///   body catalogue hash as `boot` gives, under the world's own header's kinds (which `boot` pins too);
 /// - each kind the world's header pins is, by its exact pin, among the kinds this build makes (`built`: from its code,
 ///   the facts and `entries/`);
@@ -1607,11 +1620,11 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 ///   activity (`<kind>_activity`): a kind added since, which this start defines in the world's history
 ///   ([`adopt`] leaves it new, [`added_kinds`] defines it).
 ///
-/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed or gone, the
+/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed otherwise or gone, the
 /// header or `boot` changed, an extra file that is not an added kind's entry.
 fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
     let refused = |why: String| format!("served-fork-support-mismatch: {why}");
-    let named = worldd::boot::fits(dir, header).map_err(refused)?;
+    let named = worldd::boot::fits(dir, &header.kinds).map_err(refused)?;
     if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
         return Err(refused(format!(
             "the world's header pins {}, which this build does not make nor the fork's {KEPT_KINDS} keep",

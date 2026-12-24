@@ -1,9 +1,12 @@
 //! #10024: a world made from a template starts only with the entry files its `boot` names, each by its hash
 //! ([`worldd::boot::fits`]). One of them that was changed is put back before that check from a copy on this machine
-//! with exactly that hash. The hash decides, and the check then runs as ever.
+//! with exactly that hash. The hash decides, and the check then runs as ever. A file with a text a release put there
+//! ([`Changes`], #10234) is not a changed one; one changed since comes back as the world was made with it, and the next
+//! release mends it again.
 //!
-//! - **Where:** the world's own `entries.before`, each template's `entries/`, then those of the templates set aside
-//!   (`.aside/`), and in each only the file of the same name. At most [`MOST_PLACES`] folders, [`MOST_FILE`] bytes a
+//! - **Where:** the world's own `entries.made` (what a release changed, as it was) and `entries.before`, each
+//!   template's `entries/`, then those of the templates set aside (`.aside/`), and in each only the file of the same
+//!   name. At most [`MOST_PLACES`] folders, [`MOST_FILE`] bytes a
 //!   file and [`MOST_READ`] in all, so a start is not held up. A file `boot` does not name is left alone.
 //! - **How:** every copy is found before anything is written. The changed file is kept as
 //!   [`DAMAGED`]`/<file>.<UTC time>`; the copy is written beside `entries/`, flushed, and renamed into its place. A
@@ -16,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 
 use replica::ids::sha256;
 use supervisor::deploy::{ENTRIES_BEFORE, now_us};
-use worldd::boot::boot_entries;
+use worldd::boot::{Changes, ENTRIES_MADE, boot_entries};
 
 type R<T> = Result<T, String>;
 
@@ -54,8 +57,7 @@ fn refused(why: &str) -> String {
 // Real time: the name a changed file is kept under, and how long the start spent here.
 #[allow(clippy::disallowed_methods)]
 pub fn at_start(dir: &Path) -> R<bool> {
-    let templates = std::env::var_os("WORLDD_TEMPLATES");
-    let templates = templates.map_or_else(|| PathBuf::from(TEMPLATES), PathBuf::from);
+    let templates = templates_folder();
     let began = std::time::Instant::now();
     let mended = mend(dir, &templates, now_us(), &mut |_| {})?;
     let ms = began.elapsed().as_millis();
@@ -74,6 +76,34 @@ pub fn at_start(dir: &Path) -> R<bool> {
     Ok(!mended.is_empty())
 }
 
+fn templates_folder() -> PathBuf {
+    let named = std::env::var_os("WORLDD_TEMPLATES");
+    named.map_or_else(|| PathBuf::from(TEMPLATES), PathBuf::from)
+}
+
+/// Each entry file `boot` names that is not, byte for byte, the one the world at `dir` was made with, and that one's
+/// bytes where a copy of it is: what a world going back to an older build gets (#10234), which may not know that a
+/// release changed them.
+pub(crate) fn originals(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    let boot = std::fs::read(dir.join("boot")).ok();
+    let mut named = boot.and_then(|b| boot_entries(&b)).unwrap_or_default();
+    named.retain(|(file, hash)| {
+        let now = std::fs::read(dir.join("entries").join(file));
+        plain_name(file) && !now.is_ok_and(|b| sha256(&b).as_slice() == hash)
+    });
+    let places = places(dir, &templates_folder());
+    let mut left = MOST_READ;
+    let mut found = |file: &str, hash: &[u8]| {
+        let mut at = places.iter().map(|p| p.join(file));
+        at.find_map(|p| copy(&p, hash, &mut left))
+    };
+    let each = named.into_iter().map(|(file, hash)| {
+        let bytes = found(&file, &hash);
+        (file, bytes)
+    });
+    each.collect()
+}
+
 /// Puts back each entry file `boot` names that is not as it names it. `at` is told each step done (the tests look at
 /// what a kill there leaves).
 fn mend(dir: &Path, templates: &Path, now: i64, at: &mut dyn FnMut(&str)) -> R<Vec<Mended>> {
@@ -86,8 +116,12 @@ fn mend(dir: &Path, templates: &Path, now: i64, at: &mut dyn FnMut(&str)) -> R<V
     if !live.is_dir() || !named.iter().all(|(file, _)| plain_name(file)) {
         return Ok(Vec::new());
     }
+    let changes = Changes::read(dir);
     let whole = |file: &str, hash: &[u8]| {
-        std::fs::read(live.join(file)).is_ok_and(|b| sha256(&b).as_slice() == hash)
+        std::fs::read(live.join(file)).is_ok_and(|b| {
+            let now = sha256(&b);
+            now.as_slice() == hash || changes.by(file, &now).is_some()
+        })
     };
     let changed: Vec<_> = named.iter().filter(|(f, h)| !whole(f, h)).collect();
     if changed.is_empty() {
@@ -112,8 +146,8 @@ fn mend(dir: &Path, templates: &Path, now: i64, at: &mut dyn FnMut(&str)) -> R<V
             String::new()
         };
         return Err(refused(&format!(
-            "{}{more} not as the world's boot names it by hash, and no copy with that hash is in its {ENTRIES_BEFORE} \
-             or this machine's templates ({}): stop the world, bring its entries back from a backup \
+            "{}{more} not as the world's boot names it by hash, and no copy with that hash is in its {ENTRIES_MADE}, \
+             its {ENTRIES_BEFORE} or this machine's templates ({}): stop the world, bring its entries back from a backup \
              (`ops world-restore`), start it; nothing was changed",
             lost.join(", "),
             templates.display()
@@ -160,7 +194,7 @@ fn places(dir: &Path, templates: &Path) -> Vec<PathBuf> {
         all.sort();
         all
     };
-    let mut out = vec![dir.join(ENTRIES_BEFORE)];
+    let mut out = vec![dir.join(ENTRIES_MADE), dir.join(ENTRIES_BEFORE)];
     out.extend(within(templates));
     out.extend(within(&templates.join(".aside")));
     out.truncate(MOST_PLACES);

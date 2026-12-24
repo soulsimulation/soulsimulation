@@ -181,13 +181,12 @@ pub(crate) fn reads(entry: &Json, field: &str) -> bool {
     })
 }
 
-/// Which entries a world keeps of its own though the release has others, and how many a fork's start pins: kept in the
+/// Which entries a world keeps of its own though the release has others: kept in the
 /// world's folder by each stage and take, read by its next start for `health.json` ([`tell`]).
 #[derive(Default)]
 pub(crate) struct Kept {
     /// Each kind and why.
     held: Vec<(String, String)>,
-    pinned: usize,
 }
 
 impl Kept {
@@ -195,7 +194,7 @@ impl Kept {
 
     /// From a plan's lines, `entries.<name>: <kind>: <why>` each: a kind held for more than one reason is listed once,
     /// with the first and how many more (one of 31 places gone has 31).
-    pub fn of(lines: &[String], pinned: usize) -> Kept {
+    pub fn of(lines: &[String]) -> Kept {
         let mut reasons: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for line in lines {
             if let Some((name, rest)) = line.split_once(": ")
@@ -216,7 +215,6 @@ impl Kept {
         });
         Kept {
             held: held.collect(),
-            pinned,
         }
     }
 
@@ -230,10 +228,6 @@ impl Kept {
             held: rows
                 .filter_map(|r| Some((word(r, "kind")?, word(r, "why")?)))
                 .collect(),
-            pinned: match v.get("pinned") {
-                Some(Json::Int(n)) => usize::try_from(*n).unwrap_or(0),
-                _ => 0,
-            },
         }
     }
 
@@ -242,7 +236,6 @@ impl Kept {
         self.held.retain(|(kind, _)| !offered.contains(kind));
         self.held.extend(now.held);
         self.held.sort();
-        self.pinned = self.pinned.max(now.pinned);
         self
     }
 
@@ -257,13 +250,13 @@ impl Kept {
     /// Kept in the world's folder, whole or not at all; no file when nothing is kept. A list that cannot be written is
     /// said and stops nothing: the plan's lines name the same.
     pub fn write(&self, dir: &Path) {
-        let done = if self.held.is_empty() && self.pinned == 0 {
+        let done = if self.held.is_empty() {
             match std::fs::remove_file(dir.join(Self::FILE)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             }
         } else {
-            let text = format!("{{\"held\":{},\"pinned\":{}}}\n", self.rows(), self.pinned);
+            let text = format!("{{\"held\":{}}}\n", self.rows());
             write_whole(dir, Self::FILE, &text)
         };
         if let Err(e) = done {
@@ -275,17 +268,16 @@ impl Kept {
 /// The start of the world at `dir`: which library entries it keeps of its own, in its log and in `health.json`.
 pub(crate) fn tell(dir: &Path) {
     let kept = Kept::read(dir);
-    if kept.held.is_empty() && kept.pinned == 0 {
+    if kept.held.is_empty() {
         return;
     }
     let kinds: Vec<&str> = kept.held.iter().map(|(k, _)| k.as_str()).collect();
     eprintln!(
-        "worldd: entries.held: {} kinds on the world's own entry, not the release's (health.json says why): {}; {} pinned",
+        "worldd: entries.held: {} kinds on the world's own entry, not the release's (health.json says why): {}",
         kinds.len(),
-        kinds.join(" "),
-        kept.pinned
+        kinds.join(" ")
     );
-    let _ = worldd::measures::ENTRIES_HELD.set((kept.rows(), kept.pinned));
+    let _ = worldd::measures::ENTRIES_HELD.set(kept.rows());
 }
 
 #[cfg(test)]
@@ -302,7 +294,7 @@ mod tests {
             |kind: &str| format!("entries.state-removed: {kind}: state field a is gone, and \"b\"");
         let kinds =
             |d: &Path| -> Vec<String> { Kept::read(d).held.into_iter().map(|(k, _)| k).collect() };
-        Kept::of(&[line("x:a"), line("x:b")], 0).write(&d);
+        Kept::of(&[line("x:a"), line("x:b")]).write(&d);
         assert_eq!(kinds(&d), ["x:a", "x:b"]);
         assert_eq!(
             Kept::read(&d).held[0].1,
@@ -310,14 +302,12 @@ mod tests {
         );
         let offered = BTreeSet::from(["x:b".to_owned(), "x:c".to_owned()]);
         Kept::read(&d)
-            .with(Kept::of(&[line("x:c")], 0), &offered)
+            .with(Kept::of(&[line("x:c")]), &offered)
             .write(&d);
         assert_eq!(kinds(&d), ["x:a", "x:c"], "x:b taken, x:a not offered");
-        let twice = Kept::of(&[line("x:a"), line("x:a"), line("x:a")], 0);
+        let twice = Kept::of(&[line("x:a"), line("x:a"), line("x:a")]);
         assert_eq!(twice.held.len(), 1);
         assert!(twice.held[0].1.ends_with(" (and 2 more)"));
-        Kept::of(&[], 3).write(&d);
-        assert_eq!((kinds(&d).len(), Kept::read(&d).pinned), (0, 3));
         Kept::default().write(&d);
         assert!(!d.join("entries.held").exists());
         std::fs::remove_dir_all(&d).unwrap();

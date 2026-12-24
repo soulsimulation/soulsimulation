@@ -186,12 +186,18 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
    its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
-   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) is brought up
-   for added kinds only (#6802): its `boot` and its header, written once at the fork, pin the entries it was made
-   with, so `entries plan` lists none of them as a change, whatever the release holds (`a fork's boot pins them, kept
-   as they are`), and adds no entry of a kind its header already pins by some revision. Its start takes an entry its
-   `boot` does not name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or
-   missing pinned entry, a changed header or `boot`), and defines it at its first tick as above. A creator's own kind
+   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) has its
+   `boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
+   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for two, each a `kept:`
+   line of the plan: `entries.pin-changed`, where the kind would get another hash (its places' numbers and what they
+   admit, what it may hold, its roles; not its sizes, points, forms, words or looks), and `entries.changed-here`, where the
+   entry in the world is neither the one it was made with nor one a release put there. No kind gets another hash, so the
+   log before replays unchanged. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
+   lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
+   list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own. No
+   entry is added of a kind the fork's header already pins by some revision. Its start takes an entry its `boot` does not
+   name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
+   changed header or `boot`), and defines it at its first tick as above. A creator's own kind
    of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
    `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
    release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
@@ -347,6 +353,10 @@ older one can take it.
 The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
 library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
 rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).
+
+A fork whose entries a release changed gets all those it was made with back (#10234), from its `entries.made/`, whatever
+the old build says of them: an older build may know no others and would not start (`served-fork-support-mismatch`). The
+rollback names each (`put back <kind> ... (from what the world was made with)`), and the next release changes them again.
 
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an

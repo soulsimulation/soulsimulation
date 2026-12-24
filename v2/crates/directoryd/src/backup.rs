@@ -80,7 +80,7 @@ pub enum Copy {
 /// What a world's start reads beside its log, its `facts.json` and its `world.json` (which are stores of their own,
 /// #7797): files and folders in the world's folder, written when the world is made (a fork of its template, or a
 /// seed) and by a release's move. [`Copy::Support`] ships those that are there as one copy.
-pub const SUPPORT: [&str; 13] = [
+pub const SUPPORT: [&str; 14] = [
     "boot",
     "header.kinds",
     "world.kinds",
@@ -93,12 +93,17 @@ pub const SUPPORT: [&str; 13] = [
     "library",
     "entries",
     ENTRIES_HELD,
+    ENTRIES_MADE,
     "hatches",
 ];
 
 /// The list of the kinds a world keeps its own entry of, and why (#7412): `boot` does not name it, and a rollback takes
 /// it away.
 pub const ENTRIES_HELD: &str = "entries.held";
+
+/// In a world made from a template, once a release has changed an entry it was made with (#10234): that entry as it
+/// was, and the hash of what stands in its place (`worldd::boot`'s, which its start checks by).
+pub const ENTRIES_MADE: &str = "entries.made";
 
 impl Copy {
     fn parse(s: &str) -> Option<Copy> {

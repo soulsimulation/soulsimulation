@@ -28,6 +28,11 @@
 //!    (`entries.link-removed`), or a thing in a slot that only the release's forms take things out of
 //!    (`entries.slot-unopened`). A kind held keeps the release's entry; one the old build leaves out it goes on
 //!    leaving out.
+//!    **A world made from a template** gets, first, every entry it was made with (#10234): each file its `boot` names
+//!    that a release changed goes back to the bytes `boot` names, from the world's `entries.made`, whatever the old build
+//!    says of it. That build may not know that a release may change one, and then it would not start. Nothing holds
+//!    these; what the world uses of the release's is said (`unserved`), and an old build that cannot be asked, or is
+//!    asked too late, stops the other kinds only.
 //! 4. The mix is tried once: the old build is asked again on the scratch copy with it, and must leave out none of
 //!    the kinds put back.
 //! 5. The mix is written whole as `<world>/entries.back` (built beside it, renamed last). The rollback gives it the
@@ -133,6 +138,8 @@ struct Earlier {
     from: &'static str,
     /// For a kind the old build did not name: the keys of the release's entry that the earlier one has nowhere.
     lacks: Option<String>,
+    /// The entry a fork was made with: it goes back whatever else is so (#10234).
+    made: bool,
 }
 
 /// Every key `v` holds, at any depth.
@@ -256,6 +263,38 @@ fn mix(
     }
     let library: BTreeMap<String, Json> = library.into_iter().collect();
     let mut out = Mixed::default();
+    // A fork's own first: the old build may start with no other.
+    let mut fork = Vec::new();
+    if is_fork(dir) {
+        fork = crate::entries_mend::originals(dir);
+    }
+    for (file, bytes) in &fork {
+        let of = |path: &Path| path.file_name().and_then(|n| n.to_str()) == Some(file.as_str());
+        let Some((kind, (path, _, now))) = world.iter().find(|(_, (p, _, _))| of(p)) else {
+            continue;
+        };
+        let text = bytes.clone().and_then(|b| String::from_utf8(b).ok());
+        let Some((text, entry)) = text.and_then(|t| Some((t.clone(), json::parse(&t).ok()?)))
+        else {
+            out.held.push(format!(
+                "entries.no-earlier: {kind}: no copy is left of the entry the world was made with, and a build that \
+                 knows no other will not start"
+            ));
+            continue;
+        };
+        out.back.insert(
+            kind.clone(),
+            Earlier {
+                path: path.clone(),
+                now: now.clone(),
+                text,
+                entry,
+                from: "what the world was made with",
+                lacks: None,
+                made: true,
+            },
+        );
+    }
     let counted = std::cell::OnceCell::new();
     // The entry of `kind` the old build was given, where it differs from the world's `now`: the world's own from before
     // when that set is known to be what the old build served, else its release's library's.
@@ -273,6 +312,9 @@ fn mix(
         }
     };
     for (kind, why) in left {
+        if out.back.contains_key(kind) {
+            continue;
+        }
         let Some((path, _, now)) = world.get(kind) else {
             out.held.push(format!(
                 "entries.unread-no-file: {kind}: the old build leaves it out ({why}), and the world's entries hold \
@@ -309,12 +351,16 @@ fn mix(
                 entry,
                 from,
                 lacks: None,
+                made: false,
             },
         );
     }
     // A kind the old build names nothing of may still hold a key it has no reader for, which it passes over without a
     // word: where the entry it was given differs and lacks a key the world's has, the kind goes back too.
     for (kind, (path, _, now)) in world.iter().filter(|(k, _)| !left.contains_key(*k)) {
+        if out.back.contains_key(kind) {
+            continue;
+        }
         let Some((text, entry, from)) = earlier(kind, now) else {
             continue;
         };
@@ -343,6 +389,7 @@ fn mix(
                 entry,
                 from,
                 lacks,
+                made: false,
             },
         );
     }
@@ -360,7 +407,7 @@ fn mix(
                 .collect(),
         };
         let mut more = Vec::new();
-        for (kind, e) in &out.back {
+        for (kind, e) in out.back.iter().filter(|(_, e)| !e.made) {
             let mut why = unfit(kind, &e.now, &e.entry, &of, &mut Vec::new());
             if e.lacks.is_some() {
                 why.extend(in_use(kind, &e.now, &e.entry, &things));
@@ -378,6 +425,14 @@ fn mix(
         }
     }
     for (kind, e) in out.back.iter().filter(|(_, e)| e.lacks.is_none()) {
+        if e.made {
+            let of = World {
+                things: &things,
+                kept: Vec::new(),
+            };
+            out.lost
+                .extend(unfit(kind, &e.now, &e.entry, &of, &mut Vec::new()));
+        }
         out.lost.extend(in_use(kind, &e.now, &e.entry, &things));
     }
     if out.back.is_empty() {
@@ -401,9 +456,12 @@ fn mix(
         .map_err(|e| format!("with the earlier entries the world would not build: {e}"))?;
     for pin in serve::adopt(&mut built, header, &serve::owners(dir)) {
         let name = plain(&pin);
+        // The entries a fork was made with make what its header pins, or its kinds text keeps it (#7715).
         let of = out
             .back
-            .keys()
+            .iter()
+            .filter(|(_, e)| !e.made)
+            .map(|(k, _)| k)
             .find(|k| name == k.as_str() || name == format!("{k}_activity"))
             .cloned();
         if let Some(kind) = of {
@@ -414,6 +472,12 @@ fn mix(
         }
     }
     Ok(out)
+}
+
+/// Whether the world at `dir` was made from a template (`worldd fork`).
+fn is_fork(dir: &Path) -> bool {
+    let meta = std::fs::read_to_string(dir.join("world.json")).unwrap_or_default();
+    json::parse(&meta).is_ok_and(|m| m.get("fork") == Some(&Json::Bool(true)))
 }
 
 /// The world's whole entries with `back`'s earlier entries, built at `<dir>/.entries.back.new`.
@@ -488,9 +552,14 @@ pub(super) fn run(args: &[String]) -> i32 {
     };
     let unread = match left(None) {
         Ok(l) => l,
+        // A build that knows no entry of a fork but the ones it was made with does not start with these: those go back.
+        Err(why) if is_fork(dir) => {
+            println!("entries: {world}: the old build was not asked what it leaves out: {why}");
+            BTreeMap::new()
+        }
         Err(why) => return not(&why),
     };
-    let mixed = match mix(
+    let mut mixed = match mix(
         dir,
         kinds,
         arg(args, "--old-hash").map(String::as_str),
@@ -523,31 +592,44 @@ pub(super) fn run(args: &[String]) -> i32 {
         );
         return 0;
     }
-    let building = match build(dir, &mixed.back) {
+    let mut building = match build(dir, &mixed.back) {
         Ok(b) => b,
         Err(why) => return not(&why),
     };
     // Tried once: the old build with the mix leaves out none of the kinds put back.
-    let still = match left(Some(&building)) {
-        Ok(l) => l,
-        Err(why) => return not(&format!("the old build was not tried on the mix: {why}")),
+    let tried = || {
+        let still = left(Some(&building))
+            .map_err(|why| format!("the old build was not tried on the mix: {why}"))?;
+        let still: Vec<&str> = still
+            .keys()
+            .filter(|k| mixed.back.get(*k).is_some_and(|e| !e.made))
+            .map(String::as_str)
+            .collect();
+        if !still.is_empty() {
+            return Err(format!(
+                "entries.still-unread: with their earlier entries the old build still leaves out {}",
+                still.join(" ")
+            ));
+        }
+        if until.saturating_duration_since(Instant::now()).is_zero() {
+            return Err(format!(
+                "entries.back-late: not done within {} s",
+                within.as_secs()
+            ));
+        }
+        Ok(())
     };
-    let still: Vec<&str> = still
-        .keys()
-        .filter(|k| mixed.back.contains_key(*k))
-        .map(String::as_str)
-        .collect();
-    if !still.is_empty() {
-        return not(&format!(
-            "entries.still-unread: with their earlier entries the old build still leaves out {}",
-            still.join(" ")
-        ));
-    }
-    if until.saturating_duration_since(Instant::now()).is_zero() {
-        return not(&format!(
-            "entries.back-late: not done within {} s",
-            within.as_secs()
-        ));
+    if let Err(why) = tried() {
+        // A fork gets the entries it was made with all the same.
+        mixed.back.retain(|_, e| e.made);
+        if mixed.back.is_empty() {
+            return not(&why);
+        }
+        println!("entries: {world}: only the entries the world was made with are put back: {why}");
+        building = match build(dir, &mixed.back) {
+            Ok(b) => b,
+            Err(why) => return not(&why),
+        };
     }
     let _ = std::fs::remove_dir_all(dir.join(ENTRIES_NEXT));
     if let Err(e) = std::fs::rename(&building, dir.join(ENTRIES_BACK)) {

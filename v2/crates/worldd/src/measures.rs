@@ -472,8 +472,8 @@ impl Measures {
                 quoted(act)
             );
         }
-        if let Some((held, pinned)) = ENTRIES_HELD.get() {
-            let _ = write!(o, ",\"entries_held\":{held},\"entries_pinned\":{pinned}");
+        if let Some(held) = ENTRIES_HELD.get() {
+            let _ = write!(o, ",\"entries_held\":{held}");
         }
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
@@ -581,9 +581,9 @@ pub type MemoryReader = fn() -> Option<(u64, u64)>;
 /// operator does (`entries` in `health.json`, set by `worldd serve`); a world with its entries has no such field.
 pub static ENTRIES_MISSING: std::sync::OnceLock<(usize, String)> = std::sync::OnceLock::new();
 
-/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`, and
-/// how many a fork's start pins (`entries_held` and `entries_pinned` in `health.json`); none, neither field.
-pub static ENTRIES_HELD: std::sync::OnceLock<(String, usize)> = std::sync::OnceLock::new();
+/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`
+/// (`entries_held` in `health.json`); none, no field.
+pub static ENTRIES_HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either

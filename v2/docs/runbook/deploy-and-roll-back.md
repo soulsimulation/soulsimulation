@@ -86,6 +86,8 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    out of (`entries.slot-unopened`). A kind the old build leaves out goes back all the same, since nothing of it could
    be used otherwise, and the timeline says `unserved: entries.<name>: <world>: <kind>: ...` for each such use. The
    world runs on while this is read: what a Soul does between then and the restart is not seen. The old build is then asked once more on the scratch copy with the mix.
+   A world made from a template also gets back every entry it was made with (#10234), whatever the old build names: that
+   build may start with no other. Nothing holds these, and an old build that cannot be asked stops the other kinds only.
 4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step
    (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
    release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.

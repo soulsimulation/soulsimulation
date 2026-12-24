@@ -120,6 +120,9 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   the folder lacks and `boot` does not name (`library`, `hatches`, `births.json`, `stock.json`, `header.kinds`,
   `world.kinds`): the folder may have lost it, and the line names it. The list of the kinds it holds (`entries.held`)
   comes and goes with releases and is no such file. Damage inside such a file is not found.
+- A world made from a template whose entries a release changed (#10234) is whole only with `entries.made/`, which is part of
+  its support. A copy without it, from a tool of before that, does not fit (`a file boot names differs`): a restore takes
+  the newest copy that fits, with the entries the world was made with, or refuses, and leaves nothing.
 - To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
   it is sealed for that key. The world must not run, for a running one ships its folder's again.
 - Each line and the last one say how many supports the bucket keeps beside the newest, and how large they are: `its
