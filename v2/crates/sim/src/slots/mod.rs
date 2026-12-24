@@ -1904,7 +1904,7 @@ impl Slots {
     }
 
     /// Why the rise of `body`, in a place, would not free its legs now, and what does (#10315): it is on its way down or
-    /// up, or what it rides is away from its stop. None where a rise does.
+    /// up, or what it sits in is away from its stop, or not at rest. None where a rise does.
     pub fn rise_waits(&self, body: Id, now: Micros) -> Option<String> {
         let key = *self.by_body.get(&body)?;
         match self.held.get(&key)?.state {
@@ -1918,8 +1918,11 @@ impl Slots {
             }
             State::Seated(_) => (),
         }
+        // As [`Slots::rise`] judges it: a cabin with time left at its stop to stand up in.
+        let to_stand = crate::links::boarding::CROSSING;
         let r = (self.leavable(key.0, now).err())
-            .or_else(|| self.stop_now((key.0, key.1), now, 0).err())?;
+            .or_else(|| self.at_rest(key.0).err())
+            .or_else(|| self.stop_now(seat_of(key), now, to_stand).err())?;
         Some(match r.detail.contains("next: ") {
             true => r.detail,
             false => format!("{}; next: rise there, then ask again", r.detail),
