@@ -135,7 +135,13 @@ export class WorldEntityLayer {
   /** Probes and tests: what streaming did. */
   readonly streamStats = { built: 0, unloaded: 0, queued: 0, sectors: 0, sectorsDropped: 0, stepMs: 0, maxStepMs: 0, updates: 0 };
   /** The camera this frame (LiveWorld, before update): what the ring is evaluated around. */
-  streamFrom(eye: THREE.Vector3) { this.streamEye.copy(eye); this.streamEyeSet = true; }
+  streamFrom(eye: THREE.Vector3) {
+    if (this.streamEyeSet && Math.hypot(eye.x - this.streamEye.x, eye.z - this.streamEye.z) > CUT_M) this.cutAt = performance.now();
+    this.streamEye.copy(eye); this.streamEyeSet = true;
+  }
+  private cutAt = -Infinity;
+  /** After a cut to another place, that place is made in longer steps: there one sees what is missing sooner than a slow frame. */
+  private slice(ms: number) { return performance.now() - this.cutAt < CUT_MS ? CUT_SLICE_MS : ms; }
   /** What the ring decided for a thing (tests, probes): wanted, queued, drawn. */
   streamState(id: string) { return this.ring ? { wanted: this.ring.isWanted(id), queued: this.streamQueued.has(id), drawn: this.drawn.has(id), ringed: this.ring.has(id) } : null; }
   private streamOption(): WorldEntityLayer['streaming'] {
@@ -211,7 +217,7 @@ export class WorldEntityLayer {
    *  first), within STREAM_SLICE_MS so no frame grows a long task. */
   private streamStep() {
     const ring = this.ring, m = this.model; if (!ring || !m || !this.streamEyeSet) return;
-    const t0 = performance.now(), until = t0 + STREAM_SLICE_MS, x = this.streamEye.x, z = this.streamEye.z;
+    const t0 = performance.now(), slice = this.slice(STREAM_SLICE_MS), until = t0 + slice, x = this.streamEye.x, z = this.streamEye.z;
     const { enter, leave } = ring.update(x, z, false, ...this.eyeFor());
     if (enter.length || leave.length) {
       this.streamStats.updates++;
@@ -225,7 +231,7 @@ export class WorldEntityLayer {
     while (k < this.unloadQueue.length && performance.now() < until) { const id = this.unloadQueue[k++]; if (!ring.isWanted(id)) this.unload(id); }
     if (k) this.unloadQueue.splice(0, k);
     if (this.streamQueue.length) {
-      const until = performance.now() + STREAM_SLICE_MS;
+      const until = performance.now() + slice;
       let i = 0, deferred = 0; const n = this.streamQueue.length;
       m.readPass(() => {
         while (i < n && performance.now() < until) {
@@ -1031,7 +1037,7 @@ export class WorldEntityLayer {
     this.now = nowMs;
     if (!this.active) return;
     this.sites.update(nowMs);
-    if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
+    if (this.far && !this.building) this.groundStep(performance.now() + this.slice(STREAM_SECTOR_MS));   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
     // W2b: fill old Eden's generated surface patterns (brick, ashlar, clapboard, tile, slate, turf blades) a few rows a
@@ -2099,7 +2105,7 @@ function groundColours(palette: string | undefined, base: number, at: Float64Arr
  *  radius, a thing falls under `cullPx` there, with a tenth to spare; and the least distance at which anything is there. */
 const USUAL_PER_M = 1300, SEEN_AT_M = USUAL_PER_M / 1.25 * 1.1, NEAR_LEAST_M = 80;
 /** Streaming: how much farther a thing goes than it came, and the time slices a frame. */
-const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4;
+const STREAM_OUTER_RATIO = 1.3, STREAM_SLICE_MS = 6, STREAM_SECTOR_MS = 4, CUT_M = 60, CUT_MS = 1000, CUT_SLICE_MS = 24;
 /** How long a finished square waits for the worker that finishes its colours. */
 const COLOURS_LATE_MS = 4000;
 /** A resync's draws run during play: short slices, the main thread free between them (applyDelta). */

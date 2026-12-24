@@ -100,3 +100,19 @@ test('a large world loads each thing by its size and nothing more has to be aske
   assert.equal(f.layer.lightCandidates(), null, 'the far lamp still shines: lights go by the world\'s facts');
   for (let i = 0; i < 4; i++) f.frame([1700 - seen * 1.02, 5, 0]); assert.ok(names().includes('there'), 'there before it would be drawn at all');
 });
+
+test('after a cut to another place its things come in longer steps than on the way there (#10191)', async () => {
+  const f = await fixture(), self = f.self as unknown as { model: WorldModel; streaming: unknown; streamOption(): { inner: number; outer: number }; ring: StreamRing; ringSet(e: Entity, def: StoredDef): void; draw(...a: unknown[]): unknown };
+  (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
+  const model = new WorldModel({ constants: { ground: 'land', extent: 4000 }, seed: 'stream' }); model.library = coreLibrary();
+  assert.equal(applyBatch(model, { ops: Array.from({ length: 40 }, (_, i) => ({ op: 'place' as const, def: 'core/floor-lamp@2', p: [1500 + i % 8, i >> 3] as [number, number] })) }, 'god', 1).result.accepted, true);
+  self.model = model; const o = self.streamOption(); self.streaming = o; self.ring = new StreamRing({ ...o, step: 0 }); for (const e of model.entities.values()) self.ringSet(e, model.resolvedDef(e.def)!);
+  // a clock on which a thing takes 2 ms to draw and nothing else takes time
+  let now = 1e6; const clock = performance.now, draw = self.draw; performance.now = () => now; self.draw = function (...a) { now += 2; return draw.apply(this, a); };
+  const frames = (x: (n: number) => number) => { let n = 0, most = 0; while (f.self.drawn.size < 40 && n < 200) { const was = f.self.drawn.size; f.frame([x(n++), 5, 0]); now += 16; most = Math.max(most, f.self.drawn.size - was); } return { n, most }; };
+  try {
+    f.frame([-1500, 5, 0]); const cut = frames(() => 1500); assert.ok(cut.n <= 4, `${cut.n} frames after a cut`);
+    now += 5000; for (let k = 0; k < 60; k++) { now += 16; f.frame([1500 - k * 50, 5, 0]); } assert.equal(f.self.drawn.size, 0, 'left behind');
+    now += 5000; const way = frames((n) => Math.min(1500, -1400 + n * 50)); assert.ok(way.most <= 3, `${way.most} in one frame on the way`);
+  } finally { performance.now = clock; }
+});
