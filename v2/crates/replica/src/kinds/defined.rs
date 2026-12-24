@@ -696,6 +696,7 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
         own_solids(v)?;
     }
+    super::ways::Top::all(&entry).map_err(|why| ("kind.invalid", why))?;
     activity_checked(&entry)?;
     timed_checked(&entry)?;
     let bytes = entry.to_json().into_bytes();

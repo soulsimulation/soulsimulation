@@ -12,9 +12,11 @@
 //! - **The words** are Soul Actions' one list (`replica::kinds::place::Word`, `packages/form-rules/placements.json`).
 //!   `next_to`, `in_front_of`, `behind`, `against`, `in` and `middle` are E2's described spots (`replica::select`:
 //!   by, front, behind, by, middle), resolved on the tree as the client resolves them; `here` is where the body
-//!   stands; `on` is the anchor's top (the highest of its boxes the thing fits wholly on, or a window's sill), at a
+//!   stands; `on` is the anchor's top (the highest of its tops the thing fits wholly on, or a window's sill), at a
 //!   place where the thing rests in none of the anchor's other boxes (`rests_in`, #8503); `facing` turns the thing
-//!   where it rests. E2's refusals stand (`spot.no-front` for in front of or behind a thing with none).
+//!   where it rests. A thing's tops are those its entry states (`geometry.tops`, #10175), measured from what is drawn;
+//!   where it states none, the tops of its boxes ([`level_tops`]). E2's refusals stand (`spot.no-front` for in front
+//!   of or behind a thing with none).
 //! - **The engine's choice, recorded.** From the spot the words give, the nearest place that fits is taken
 //!   ([`Chosen`]: its ring and place, as N9's tables number them): on the ground, rings [`PITCH`] apart out to
 //!   [`RINGS`], a place whose middle a body could stand on (N3's ground, never in a doorway or on a stair:
@@ -283,6 +285,66 @@ fn boxes(tree: &Tree, h: Handle) -> Vec<(Xform, [i64; 2], [i64; 2])> {
             ))
         })
         .collect()
+}
+
+/// A top of a level thing, in its own frame, µm.
+struct LevelTop {
+    /// Its middle and its turn on the plan.
+    x: Xform,
+    half: [i64; 2],
+    y: i64,
+    /// Its entry states it ([`replica::kinds::ways::Top`]).
+    stated: bool,
+}
+
+/// The tops of a thing that stands level, as every set-down "on" it takes them (#10175): those its entry states, and then
+/// no other, since a box may be a table's leg, or as high as the lamp on it; else each of its boxes'.
+fn level_tops(rules: &Rules, tree: &Tree, h: Handle) -> Vec<LevelTop> {
+    let stated = tree
+        .node(h)
+        .and_then(|n| rules.sizes_of(tree, n.id()))
+        .map(|s| s.tops.clone())
+        .unwrap_or_default();
+    if stated.is_empty() {
+        let own = boxes(tree, h).into_iter();
+        return own
+            .map(|(x, half, ys)| LevelTop {
+                x,
+                half,
+                y: ys[1],
+                stated: false,
+            })
+            .collect();
+    }
+    let um = |mm: i64| mm.checked_mul(1000);
+    let read = |t: &replica::kinds::ways::Top| {
+        Some(LevelTop {
+            x: Xform {
+                pos: Vec3::new(um(t.at[0])?, 0, um(t.at[1])?),
+                rot: Quat::IDENTITY,
+            },
+            half: [um(t.size[0])? / 2, um(t.size[1])? / 2],
+            y: um(t.top)?,
+            stated: true,
+        })
+    };
+    stated.iter().filter_map(read).collect()
+}
+
+/// How far in from a stated top's sides it is asked whether a box covers the whole of it ([`covers`]), µm.
+const TOP_SIDE: i64 = 30_000;
+
+/// Whether box `s` covers the whole of the top about `x` (the root's frame), `half` wide and deep, but for
+/// [`TOP_SIDE`]: such a box is the thing's outer box, as high as the highest thing on it, and nothing that stands on
+/// that top.
+fn covers(s: &solid::Solid, x: &Xform, half: [i64; 2]) -> bool {
+    let [u, v] = half.map(|h| (h - TOP_SIDE).max(0));
+    [(-u, -v), (u, -v), (u, v), (-u, v)]
+        .into_iter()
+        .all(|(u, v)| {
+            x.point(Vec3::new(u, 0, v))
+                .is_ok_and(|p| in_ring(&s.ring, [p.x, p.z]))
+        })
 }
 
 /// Where a thing put in `node` at `p` (its own frame, µm) with no slot and no support rests (#7503, a creator's place in
@@ -1872,12 +1934,13 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
     let ah = tree.handle(anchor).ok_or_else(|| err(show(anchor)))?;
     let n = tree.node(ah).ok_or_else(|| err("missing anchor"))?;
     let ax = root_of(tree, anchor)?;
-    // Its tops: each box's (middle and turn, half sizes, height), highest first; or a window's sill.
+    // Its tops: each (middle and turn, half sizes, height), highest first; or a window's sill.
     // A physical box without horizontal faces must not fall through to sill metadata.
     let selected = solid::tilted(ax.rot).map_err(err)?
         && !solid::now(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
             .is_empty();
+    let mut stated = false;
     let mut tops: Vec<(Xform, [i64; 2], i64, Option<solid::Solid>)> = if selected {
         solid::tops(n.fields(), ax.pos, ax.rot)
             .map_err(err)?
@@ -1900,9 +1963,11 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
             })
             .collect::<R<_>>()?
     } else {
-        boxes(tree, ah)
+        let level = level_tops(w.rules, tree, ah);
+        stated = level.iter().any(|t| t.stated);
+        level
             .into_iter()
-            .map(|(x, half, ys)| (x, half, ys[1], None))
+            .map(|t| (t.x, t.half, t.y, None))
             .collect()
     };
     if tops.is_empty() && !selected {
@@ -1940,6 +2005,12 @@ fn on_top(w: &mut World, a: &Ask, held: &Held) -> R<Choice> {
     for (bx, half, top, support) in tops {
         let x = if selected { bx } else { then(&ax, &bx)? };
         let y = x.pos.y + top;
+        // On a stated top, the thing's outer box is not one of those that stand on it (#10175).
+        let own_boxes: Vec<(solid::Solid, [i64; 4])> = own_boxes
+            .iter()
+            .filter(|(s, _)| !(stated && covers(s, &x, half)))
+            .cloned()
+            .collect();
         // Square to the top: the quarter turn nearest the facing asked.
         let want = turn(w, a, o, x.pos, now)?;
         let mut best: Option<(i128, i64)> = None;
