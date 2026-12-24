@@ -1362,11 +1362,11 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     Ok(Copied { found, from, to })
 }
 
-/// How many of `records`, a served world's from its first, its import wrote (`worldd`'s `seed_parts`): those before the
-/// first one a tick wrote, which holds more than a header's hash and effects. One at least.
+/// How many of `records`, a served world's from its first, its import wrote (`worldd`'s `seed_parts`): those that hold a
+/// header's hash and effects alone, before the first one a tick wrote, which names its tick too. One at least.
 fn import_parts(records: &[Vec<u8>]) -> u64 {
     let import = |r: &&Vec<u8>| match decode(r).map(|d| d.value) {
-        Ok(Value::Map(m)) => m.keys().all(|k| *k <= 2),
+        Ok(Value::Map(m)) => m.keys().copied().eq([1, 2]),
         _ => false,
     };
     records.iter().take_while(import).count().max(1) as u64
@@ -2502,6 +2502,35 @@ mod tests {
         assert_eq!(records(&dir), Ok(21), "one record more is seen");
         std::fs::remove_file(log_path(&dir)).unwrap();
         assert!(records(&dir).unwrap_err().starts_with("log-io"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A large ground's import is several records (`worldd`'s `seed_parts`): a copy holds them all, however far back its
+    /// window begins, or the copied world would start with a part of its ground.
+    #[test]
+    fn a_copy_holds_every_record_of_the_import() {
+        let dir = std::env::temp_dir().join(format!("import-parts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (state, scratch) = (dir.join("state"), dir.join("copy"));
+        std::fs::create_dir_all(&state).unwrap();
+        let record = |keys: &[u64]| {
+            let m = keys.iter().map(|k| (*k, Value::Uint(*k)));
+            encode(&Value::Map(m.collect())).unwrap()
+        };
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
+        for k in 0..13 {
+            log.append(record(if k < 3 { &[1, 2] } else { &[1, 2, 5] })).unwrap();
+        }
+        log.wait_durable(13).unwrap();
+        drop(log.close());
+        for (window, to) in [(100, 3), (11, 3), (10, 3), (9, 4), (0, 13)] {
+            let _ = std::fs::remove_dir_all(&scratch);
+            std::fs::create_dir_all(&scratch).unwrap();
+            let c = copy_log(&state, &scratch, window).expect("copied");
+            assert_eq!((c.from, c.to), (0, to), "the last {window}");
+        }
+        assert_eq!(import_parts(&[]), 1);
+        assert_eq!(import_parts(&[record(&[1, 2, 5])]), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

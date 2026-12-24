@@ -2364,7 +2364,7 @@ impl WasmCopy {
     }
 
     /// Ends the sync: lets go what the scope no longer reaches, and gives R5's counts as JSON, with `heldBytes`, the
-    /// records a snapshot of the scope would fetch.
+    /// records held as [`WasmCopy::record`] gives them.
     pub fn finish(&mut self) -> Result<String, JsError> {
         let d = self
             .descent
@@ -2382,7 +2382,7 @@ impl WasmCopy {
             s.sent,
             s.got,
             s.held,
-            self.copy.held_bytes()
+            self.copy.held_whole_bytes()
         ))
     }
 
