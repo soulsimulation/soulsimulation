@@ -1,0 +1,64 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10258-niche-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cat >> crates/worldd/tests/acts/lying_room.rs <<'RS'
+
+          #[test]
+          fn zz_niches() {
+              for n in [66, 244, 400, 485, 619] {
+                  let s = strewn("niche", n);
+                  println!("NICHE {n} {s:?}");
+                  for by in [By::Order, By::Act] {
+                      for lie in [Counts::Middle, Counts::Ends] {
+                          println!("BEGIN {n} {by:?} {}", if lie == Counts::Ends { "ends" } else { "middle" });
+                          let w = strewn_walk(&s, by, lie, 0);
+                          println!("END {n} {by:?} {} {w:?}", if lie == Counts::Ends { "ends" } else { "middle" });
+                      }
+                  }
+              }
+          }
+          RS
+          git fetch -q --depth 60 origin main; M=$(git merge-base FETCH_HEAD HEAD); echo "main's side: $M"
+          git worktree add -q ../../side $M; cp crates/worldd/tests/acts/*.rs ../../side/v2/crates/worldd/tests/acts/; cp crates/worldd/tests/acts.rs ../../side/v2/crates/worldd/tests/acts.rs
+          python3 - ../../side/v2/crates/worldd/tests/acts/lying_room.rs crates/skills/src/route.rs <<'P'
+          import sys,re
+          f=sys.argv[1]; s=open(f).read(); n=re.sub(r"    fn step_refused\(.*?\n    \}\n","",s,count=1,flags=re.S); assert n!=s; open(f,"w").write(n)
+          f=sys.argv[2]; s=open(f).read(); o="        self.last = Some((p, step, turn));\n        walk(host, step);\n        Progress::Going\n    }\n}\n"; assert s.count(o)==1
+          s=s.replace(o,'        println!("T {} {} step {step:?} ends {:?} lying {} keeps {:?} detour {:?} lost {} sees {:?} blocked {} retry {} giving {:?} aim {} {}", p.x/1000, p.z/1000, kept.iter().filter(|n| n.end).map(|n| (n.position.x/1000,n.position.z/1000)).collect::<Vec<_>>(), self.lying.len(), self.lying.iter().map(|(_,k)| *k).collect::<Vec<_>>(), self.detour.map(|(s,_,l)| (s.x/1000,s.z/1000,l)), self.lost/1000, self.sees, self.blocked, self.retry.is_some(), self.giving.is_some(), aim.x/1000, aim.z/1000);\n'+o)
+          open(f,"w").write(s)
+          P
+          cargo test -p worldd --test acts -- zz_niches --nocapture > $RUNNER_TEMP/with 2>&1; a=$?
+          grep '^error' -A7 $RUNNER_TEMP/with | head -40
+          grep '^NICHE\|^END' $RUNNER_TEMP/with
+          (cd ../../side/v2 && CARGO_TARGET_DIR=$OLDPWD/target-side cargo test -p worldd --test acts -- zz_niches --nocapture 2>&1 | grep '^error\|^END\|result:' -A3 | sed 's/^/MAIN /' | head -60)
+          for n in 244 400 619; do for a2 in middle ends; do awk -v b="BEGIN $n Order $a2" -v e="END $n Order $a2" 'index($0,b)==1{f=1} f{print} index($0,e)==1{f=0}' $RUNNER_TEMP/with | awk 'NR<3 || NR%4==0' | cut -c1-260 | head -110; done; done
+          for n in 485 66; do awk -v b="BEGIN $n Act ends" -v e="END $n Act ends" 'index($0,b)==1{f=1} f{print} index($0,e)==1{f=0}' $RUNNER_TEMP/with | awk 'NR<3 || NR%4==0' | cut -c1-260 | head -90; done
+          echo "EXITS niches=$a"; test $a = 0
