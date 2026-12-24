@@ -57,8 +57,11 @@ Based windows are rolling sixty-second windows anchored at the first genuine pub
 observation at 59.5 seconds belongs to [59.5,119.5), not an overlapping shortened aligned window. A seek before that
 observation returns `history-none`; the existing previous-day search covers windows crossing midnight. Bundles
 are immutable at `bundles/<day>/<start>-<SHA-256>`. Extending an open window produces a new key and CAS-replaces only
-that start's row in the day index. Older cached indices still name exact unchanged bytes. Replaying the same base
-and source rebuilds the same bundle and event/count index hashes.
+that start's row in the day index. Older cached indices still name exact unchanged bytes for sixty seconds: then the
+copy that no index names goes, in the store and in the world's folder (a page keeps an index for five seconds and gives
+a read thirty). A copy that cannot be deleted is said once and tried again, and the next start removes what a stop left.
+A minute, once begun, is never opened again: a record that is a tick older than the one before it stands in the minute
+that is open. Replaying the same base and source rebuilds the same bundle and event/count index hashes.
 
 The server mirrors only the validated header, bundles, bundle day indices, and `history/everyone` event/count
 objects into the existing world `history/` export, using atomic writes and refusing symlink traversal. The public

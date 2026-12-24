@@ -2147,6 +2147,70 @@ fn i10267_a_busy_hour_keeps_each_minute_once_and_a_few_copies_of_the_open_one() 
     assert_eq!(bundles.len(), 60);
 }
 
+/// #10267: a minute, once begun, is never opened again. Two busy minutes, and on the second one's first tick a record a
+/// tick older than the one before it (#10251): it stands in the second, and the first is what it was.
+#[test]
+fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole() {
+    const SECOND: i64 = 1_000_000;
+    let two_minutes = |a: &mut Archiver<&Memory>, store: &Memory, mut n: u64, part: &mut dyn FnMut(i64, u64) -> Vec<u8>| {
+        let minutes = || -> Vec<(i64, Bundle)> {
+            let (_, rows) = bundles_and_rows(store);
+            let read = |key: &str| store.get(key).expect("get").expect("stored").bytes;
+            rows.iter()
+                .map(|(start, key)| (*start, Bundle::read(&read(key)).expect("a bundle")))
+                .collect()
+        };
+        let mut push = |a: &mut Archiver<&Memory>, at| {
+            a.push(n, part(at, n)).expect("archives");
+            a.publish_open().expect("publishes");
+            n += 1;
+        };
+        push(a, 60 * SECOND);
+        let start = minutes()[0].0;
+        for at in (1..60).map(|s| start + s * SECOND).filter(|at| *at > 60 * SECOND) {
+            push(a, at);
+        }
+        let before = minutes();
+        let [(_, first)] = before.as_slice() else {
+            panic!("one minute")
+        };
+        let next = start + 60 * SECOND;
+        push(a, next);
+        push(a, next - 50_000);
+        for s in 1..60 {
+            push(a, next + s * SECOND);
+        }
+        a.flush().expect("flushes");
+        let after = minutes();
+        let starts: Vec<i64> = after.iter().map(|(start, _)| *start).collect();
+        assert_eq!(starts, [start, next]);
+        assert!(first.records() > 50);
+        assert_eq!(after[0].1.hash(), first.hash(), "the first is what it was");
+        assert_eq!(after[1].1.records(), 61, "and the second holds every record");
+    };
+
+    let mut w = script::World::new();
+    let node = w.tree.node(w.tree.root()).expect("root");
+    let (root, kind) = (node.id(), node.kind().clone());
+    let store = Memory::default();
+    let mut a = opened(&store, &w.header, root, &kind);
+    let header = w.header.clone();
+    two_minutes(&mut a, &store, 0, &mut |at, value| {
+        w3c_set(&header, &mut w.tree, at, value)
+    });
+
+    let (_scratch, mut fork, base) = w3c_fork("i10267");
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).expect("opens");
+    a.push(0, fork.head.clone()).expect("archives");
+    let header = fork.header.clone();
+    two_minutes(&mut a, &store, 1, &mut |at, value| {
+        let raw = w3c_set(&header, &mut fork.tree, at, value);
+        w3c_append(&mut fork, &raw);
+        raw
+    });
+}
+
 /// #10267: what is refused stays and goes later; nothing goes while another holds the claim; the last minute of a day
 /// goes like any other; and what a stop leaves goes with the next start.
 #[test]
@@ -2189,12 +2253,12 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
         a.publish_open().expect("publishes");
         bundles_and_rows(&store)
     };
-    // Midnight of the world's day falls between the second and the third.
+    // The world began in its first minute, which has its own bundle. Midnight falls between the second run and the third.
     run(&mut a, 86_390..86_394);
     let (two, before) = run(&mut a, 86_394..86_398);
-    assert_eq!((two.len(), before.len()), (2, 1));
-    let (four, rows) = run(&mut a, 86_400..86_404);
-    assert_eq!((four.len(), rows.len()), (4, 2), "two of them older");
+    assert_eq!((two.len(), before.len()), (3, 2), "one of them older");
+    let (five, rows) = run(&mut a, 86_400..86_404);
+    assert_eq!((five.len(), rows.len()), (5, 3), "two of them older");
     let named: BTreeSet<String> = rows.into_iter().map(|(_, k)| k).collect();
     let held = || bundles_and_rows(&store).0;
     assert_eq!(go(&mut a, 0, true).expect("looks"), 0);
@@ -2206,14 +2270,14 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
     let e = go(&mut a, 120, true).expect_err("the store does not answer");
     assert_eq!(e.name, "store-unreachable");
     store.set_reachable(true);
-    assert_eq!(held(), four, "nothing went");
+    assert_eq!(held(), five, "nothing went");
     assert_eq!(go(&mut a, 179, true).expect("not due again yet"), 0);
     assert_eq!(go(&mut a, 180, true).expect("they go"), 2);
     assert_eq!(held(), named);
     // Two more, and the world stops before they go: the next start removes them once their minute is over.
     run(&mut a, 86_404..86_406);
     let (left, _) = run(&mut a, 86_406..86_408);
-    assert_eq!(left.len(), 4);
+    assert_eq!(left.len(), 5, "two of them older");
     drop(a);
     let mut a = opened(&store, &w.header, root, &kind);
     for t in 86_460..86_462u64 {
@@ -2224,7 +2288,7 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
     }
     a.publish_open().expect("publishes");
     let (bundles, rows) = bundles_and_rows(&store);
-    assert_eq!(rows.len(), 3, "three minutes");
+    assert_eq!(rows.len(), 4, "four minutes");
     assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
 }
 
