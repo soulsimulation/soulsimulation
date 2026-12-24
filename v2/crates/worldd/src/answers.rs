@@ -2996,6 +2996,19 @@ fn crew_words(thing: Id, words: &str, holds: bool) -> String {
     )
 }
 
+/// The refusal's words of a join or an accept of a build at `site`, whose marks say `words`, with nobody in it whose the
+/// site is.
+fn join_words(site: Id, words: &str) -> String {
+    let next = match words.starts_with("it is Soul ") {
+        true => "; next: its owner joins this build first, or opens it",
+        false => "",
+    };
+    format!(
+        "who may: {}: {words}{next}",
+        replica::world_model::show(site)
+    )
+}
+
 /// Why an act prepared while the world changed under it is refused, when nothing more is known (#8744).
 const STALE: &str = "the world changed where the act was checked while it was prepared";
 /// The next step of an act refused because the bodies it was prepared on moved (`edit.body-stale`): it is prepared
@@ -7176,8 +7189,20 @@ impl Clock {
             Some(Target::Node(n)) => vec![*n],
             _ => Vec::new(),
         };
-        let (names, crew, holds) = step.unwrap_or((target, Vec::new(), None));
-        // A crew that the owner is in now has the owner's yes.
+        // A build asked to be joined: what is private there is its site's.
+        let build = match taken {
+            Taken::Engine(a) if matches!(a.verb, engine::Verb::Join | engine::Verb::Accept) => {
+                let e = self.engine.as_ref();
+                e.zip(a.target).and_then(|(e, t)| e.build_at(tree, t))
+            }
+            _ => None,
+        };
+        let (names, mut crew, holds) = step.unwrap_or((target, Vec::new(), None));
+        let site = build.map(|(site, souls)| {
+            crew = souls;
+            site
+        });
+        // A crew or a build that the owner is in now has the owner's yes.
         let souls = std::iter::once(self.soul_of(actor, body)).chain(crew);
         let souls: Vec<Id> = souls.collect();
         let by_soul = matches!(actor, Actor::Soul(_));
@@ -7188,8 +7213,9 @@ impl Clock {
                 continue;
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {
-                let words = match (holds, whose(&souls[0])) {
-                    (Some(holds), Some(words)) => crew_words(n, &words, holds),
+                let words = match (holds, site, whose(&souls[0])) {
+                    (Some(holds), _, Some(words)) => crew_words(n, &words, holds),
+                    (None, Some(site), Some(words)) => join_words(site, &words),
                     _ => String::new(),
                 };
                 return Some(Private::Seen(words));

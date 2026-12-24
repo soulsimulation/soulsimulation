@@ -807,6 +807,12 @@ detail while the obstacle is public. A known solid has field 4 set to 0 and its 
 gives up a walk to its working place, the event can identify a bystander in field 5 with field 4 set to 1.
 The build checks access again before announcing a passed-over place after other work.
 
+`object.private` on a build says that its site is private and the owner is not in the build, or that a part for a place
+is private to one of those who would carry it. Both are read anew on every step, so an owner's yes lasts while they
+are in the build, and no longer. The yes is for the site: a loose part is asked for by itself, whoever owns it. A crew
+that carries a part when either begins sets it down where it is, and the build goes on with what it still may do, and
+with the rest once the owner is back or opens it. The reason names neither the thing nor its owner.
+
 `member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
 to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where
 the ground leads nowhere (a wall, a chair or a box there), it is tried again once that ground has changed, a Soul named as sitting there has moved, or a member joins or leaves.
@@ -1104,8 +1110,10 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   too. A crew's step at a private thing gets the same answer as one Soul's: a lift, a take, a put, a raise and a goal
   that name a thing, a site or a part private to somebody who is not in the crew are refused `object.private` as they
   are taken in, before anything moves, with what is private and a next step. An owner who is in the crew at that moment
-  has said yes to it. What a crew itself holds its members may always set down, lower or unseat where they stand,
-  whoever's the place is. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
+  has said yes to it. A build at a private site may be joined, or its offer accepted, while the site's owner is in the
+  build: that is their yes to its use of the site, for everybody in it. With nobody in it whose the site is, a join is
+  refused with whose it is and that its owner joins first. What a crew itself holds its members may always set down,
+  lower or unseat where they stand, whoever's the place is. A sit by kind never binds, names or counts a seat on such a thing, and a queue for one is `order-target-gone`, as
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that

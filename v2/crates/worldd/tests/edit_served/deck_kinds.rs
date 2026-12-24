@@ -1650,6 +1650,8 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
 
 #[path = "crew_marks.rs"]
 mod crew_marks;
+#[path = "site_owner.rs"]
+mod site_owner;
 #[path = "ground_put.rs"]
 mod ground_put;
 

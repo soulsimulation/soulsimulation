@@ -4821,7 +4821,8 @@ impl Engine {
     }
 
     /// Only the joined build may opt in to a nearby set-down after a fixed
-    /// obstruction ends its walk. A caller's own act always keeps its target.
+    /// obstruction ends its walk, or its crew may not bring its part any further.
+    /// A caller's own act always keeps its target.
     fn act_at(
         &mut self,
         live: &Tree,

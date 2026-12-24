@@ -8,7 +8,7 @@ use replica::effects::Cause;
 use sim::activity::carry::grips;
 use worldd::assembly::in_slot;
 
-fn prepared(
+pub(super) fn prepared(
     tag: &str,
     target: &str,
     dx: i64,
@@ -302,7 +302,7 @@ fn join_receipt(y: &mut Yard, site: Id, workers: &[usize], opener: usize) -> (Id
 }
 
 /// How many times `part` was lifted.
-fn lifted(w: &Seeded, part: Id) -> usize {
+pub(super) fn lifted(w: &Seeded, part: Id) -> usize {
     (logged(w).iter().flat_map(|p| &p.effects))
         .flat_map(|e| e.events.iter().flatten())
         .filter(|ev| {
@@ -767,8 +767,9 @@ fn private_stock_is_not_assigned() {
     let (mut y, site, stock, _) = prepared("ms-private", "upright_a", -3200, -1508, 2, None, true);
     let parent = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || reason(&y.w, "object.private").is_some());
-    let why = reason(&y.w, "object.private");
-    assert_eq!(why, Some((parent, String::new())));
+    let (build, why) = reason(&y.w, "object.private").unwrap();
+    assert_eq!(build, parent);
+    assert!(why.starts_with("a part for place "), "{why}");
     assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
     assert!(!phase(&y.w, stock, "souls:lift"));
 }
