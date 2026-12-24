@@ -479,6 +479,27 @@ impl Line {
     }
 }
 
+/// The creator takes back what they did last, asked from intent `first` on.
+fn undo(l: &Line, first: u64) -> Got {
+    let mut maker = connect_socket(&l.socket);
+    (maker.set_read_timeout(Some(Duration::from_secs(60)))).unwrap();
+    let mut basis = 0;
+    for seq in first..first + 20 {
+        let bytes = asked_intent(&l.w, l.author.1, seq, basis, &Asked::Undo);
+        maker
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        maker.write_all(&bytes).unwrap();
+        clock_sent(&maker, clock_of(&l.w.dir).as_ref(), l.author.0, seq);
+        let got = socket_end(&mut maker);
+        if got.reason != "edit.stale" && got.reason != "edit.body-stale" {
+            return got;
+        }
+        basis = got.version;
+    }
+    panic!("the world went on at each")
+}
+
 /// What was said of the walkers' maps cut since it was asked last: none of them other than a start's, once no other
 /// thing is owed its own.
 fn maps(server: &Served) -> usize {
@@ -1511,4 +1532,49 @@ fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
         );
         drop(server);
     }
+}
+
+/// A creator takes the thing away between two stops, and takes that back when somebody stands on the road where it would
+/// have come to by then: it is where it was put down last, not on them, and goes on from there.
+#[test]
+fn i10182_an_undo_brings_it_back_where_it_was_put_down() {
+    let l = seeded("line-undo", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
+    l.at("stop_1");
+    l.between(2_000);
+    let (on, stood) = (l.table(), where_is(&l.w, l.bus).2);
+    let node = Ref::Node(l.bus);
+    l.edit(1, Op::Remove { node });
+    // It would stand at its second stop now, and she stands there.
+    let then = l.now() + 18 * M;
+    let far = |a: Vec3, b: Vec3| {
+        let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
+        (dx * dx + dz * dz).isqrt()
+    };
+    let would = |t: i64| on.at(t).expect("where it would be").0;
+    let p = would(then);
+    let a = goes(&l, &mut ada, [p.x / 1000, p.z / 1000]);
+    while l.now() < then {
+        pass(&l.w, Duration::from_millis(250));
+    }
+    let got = undo(&l, 30);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    let back = l.now();
+    assert!(far(would(back), p) < 1_000, "it would be on her");
+    for _ in 0..8 {
+        let now = l.now();
+        let is = match l.course() {
+            Some(c) => c.load().expect("it loads").at(now).expect("a time").0,
+            None => where_is(&l.w, l.bus).2,
+        };
+        let gone = far(is, stood);
+        assert!(gone <= 8 * (now - back) / 1000 + 100, "{gone} mm from there");
+        pass(&l.w, Duration::from_millis(250));
+    }
+    let q = l.seat(a).2;
+    assert!(far(q, p) < 300, "nobody moved her: {q:?}");
+    goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
+    l.at("stop_2");
 }
