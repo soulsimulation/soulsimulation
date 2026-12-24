@@ -374,7 +374,7 @@ pub const STEP: Micros = 50_000;
 
 /// How far ahead of the time it is read for the booked ground reaches, µs: two steps of the bodies, so what is booked at
 /// one step has room for braking begun at the next.
-const AHEAD: Micros = 2 * STEP;
+pub const AHEAD: Micros = 2 * STEP;
 
 impl Moving {
     /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
