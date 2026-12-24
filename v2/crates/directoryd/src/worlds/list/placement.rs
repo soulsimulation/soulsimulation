@@ -12,7 +12,7 @@ pub(super) struct Installed {
     pub release: Option<String>,
 }
 
-/// Both from one read of the settings, which a release replaces whole: never one's build with another's name.
+/// Both from one read of the settings, and the name only with the build it was written for.
 pub(super) fn installed() -> R<Installed> {
     let config = std::env::var_os("DIRECTORYD_PLACEMENT_CONFIG")
         .map(|path| {
@@ -38,18 +38,20 @@ fn configured(bytes: &[u8]) -> R<Installed> {
     let Some(pin) = config["build"].as_str() else {
         return refuse("build-invalid", "placement build is missing");
     };
-    // A name that is no version is left out, never a reason to make no world.
-    let version = |r: &&str| {
-        (1..=32).contains(&r.len())
-            && r.bytes()
+    // `<version>@<build>`: an earlier release's step, run to go back, sets the build alone and leaves the later name
+    // beside it. Such a name, or one that is no version, is left out, never a reason to make no world.
+    let version = |v: &str| {
+        (1..=32).contains(&v.len())
+            && v.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
     };
     Ok(Installed {
         build: pinned(pin)?,
         release: config["release"]
             .as_str()
-            .filter(version)
-            .map(str::to_owned),
+            .and_then(|r| r.split_once('@'))
+            .filter(|(v, of)| *of == pin && version(v))
+            .map(|(v, _)| v.to_owned()),
     })
 }
 
@@ -168,8 +170,8 @@ mod tests {
     use super::*;
     use replica::ids::{Id, Scope};
 
-    /// #9580: the build and the release that installed it are of one read; without a release, or with what is no
-    /// version, the build alone, and a world is made as before.
+    /// #9580: the build and the release that installed it. Without a release, with one of another build, or with what is
+    /// no version, the build alone, and a world is made as before.
     #[test]
     fn the_settings_name_the_build_and_its_release() {
         let pin = format!("1220{}", "ab".repeat(32));
@@ -179,15 +181,18 @@ mod tests {
                 .map_err(|e| e.name)
         };
         assert_eq!(
-            of(json!({"build": pin, "release": "0.198.0"})),
+            of(json!({"build": pin, "release": format!("0.198.0@{pin}")})),
             Ok((pin.clone(), Some("0.198.0".into())))
         );
         for none in [
             json!({"build": pin}),
+            json!({"build": pin, "release": format!("0.199.0@1220{}", "cd".repeat(32))}),
+            json!({"build": pin, "release": "0.198.0"}),
             json!({"build": pin, "release": ""}),
             json!({"build": pin, "release": 198}),
-            json!({"build": pin, "release": "a name with spaces"}),
-            json!({"build": pin, "release": "1".repeat(33)}),
+            json!({"build": pin, "release": format!("@{pin}")}),
+            json!({"build": pin, "release": format!("a name with spaces@{pin}")}),
+            json!({"build": pin, "release": format!("{}@{pin}", "1".repeat(33))}),
         ] {
             assert_eq!(of(none.clone()), Ok((pin.clone(), None)), "{none}");
         }
