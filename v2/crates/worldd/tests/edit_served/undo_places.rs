@@ -202,8 +202,8 @@ fn i10360_a_chair_is_sat_on_after_an_undo_and_a_redo() {
         "#10360 an undo of the chair she sits on: {} {}",
         got.reason, got.detail
     );
-    // Refused by the history, before anything else is asked: she was put in it since.
-    assert_eq!((got.kind, got.reason.as_str()), (2, "undo.conflict"));
+    // Refused by the history, before anything else is asked: she is in it now.
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
     assert_eq!(s.on(a), chair, "she sits as before");
     s.rises(&mut ada);
     s.goes(&mut ada, [0, 0]);

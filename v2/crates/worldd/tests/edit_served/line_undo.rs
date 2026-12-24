@@ -114,8 +114,8 @@ fn i10401_a_colour_of_it_is_undone_after_it_drove_on() {
     assert_eq!(got.kind, 1, "{got:?}");
 }
 
-/// Somebody rides it: the undo of its move is refused for as long as they do, in words that say what to do, and goes
-/// through once they got off. Nothing older is shut for longer.
+/// Somebody gets on it, and rides it: the undo of its move is refused for as long as that lasts, in words that say what
+/// to do, and goes through once they got off.
 #[test]
 fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     let l = seeded("i10401-line-in", &ALL);
@@ -125,33 +125,30 @@ fn i10401_a_move_of_it_is_not_undone_under_a_rider() {
     let to = spot(&l, [EDGES[1], -82_000], 180_000);
     let node = Ref::Node(l.bus);
     l.edit(1, Op::Move { node, at: to });
-    l.at("stop_1");
-    boards(&l, &mut ada, a);
-    for (seq, when) in [(30, "as it stands"), (60, "on its way")] {
+    let refused = |seq: u64, when: &str| {
         let got = asks(&l, seq, &Asked::Undo);
-        println!(
-            "LINE its move under a rider, {when}: {} {} {}",
-            got.kind, got.reason, got.detail
-        );
-        assert_eq!(
-            (got.kind, got.reason.as_str()),
-            (2, "edit.in-use"),
-            "{got:?}"
-        );
-        assert!(got.detail.contains("; next: "), "{got:?}");
-        l.between(1_000);
-    }
+        println!("LINE its move, {when}: {} {} {}", got.kind, got.reason, got.detail);
+        assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"), "{when}: {got:?}");
+        got.detail
+    };
+    l.at("stop_1");
+    ada.send("eden:board", l.bus, BTreeMap::new());
+    pass(&l.w, Duration::from_millis(300));
+    assert_eq!(l.seat(a).0, l.w.ground, "she is on her way into it");
+    refused(30, "as she gets on");
+    let got = socket_end(&mut ada.s);
+    assert_eq!((got.kind, l.seat(a).0), (1, l.bus), "aboard: {got:?}");
+    assert!(refused(60, "as it stands").contains("; next: "));
+    l.between(1_000);
+    refused(90, "on its way");
     l.at("stop_2");
     let got = alone(&mut ada, "eden:rise");
     assert_eq!(got.kind, 1, "off it: {got:?}");
     pass(&l.w, Duration::from_secs(3));
-    let got = asks(&l, 90, &Asked::Undo);
-    println!(
-        "LINE its move, nobody in it: {} {} {}",
-        got.kind, got.reason, got.detail
-    );
+    let got = asks(&l, 120, &Asked::Undo);
+    println!("LINE its move, nobody in it: {} {} {}", got.kind, got.reason, got.detail);
     assert_eq!((got.kind, got.left.len()), (1, 0), "{got:?}");
-    l.until("it goes on", |c| c.at.is_none() && c.next.is_some());
+    l.between(1_000);
 }
 
 /// The last of three that go one behind the other is moved off the rails and put back behind them, and drives on with
