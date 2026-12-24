@@ -2441,16 +2441,6 @@ impl Engine {
                             (next, free) = (Ok(work), order);
                         }
                     }
-                    match (&next, hung) {
-                        (Ok((Some(job), places)), Some((lies, _))) => {
-                            let who = free.iter().take(places.len()).map(|m| m.body).collect();
-                            let planned = hand_up::Planned::new(*job, lies, who, places.clone());
-                            self.hand_ups.insert(activity, planned);
-                        }
-                        _ => {
-                            self.hand_ups.remove(&activity);
-                        }
-                    }
                     // Whole crews take turns. Nobody waits for one: with no such work for those whose turn it is, or no
                     // ground that leads one of them to its place, the others go.
                     if let Ok((_, places)) = &next
@@ -2464,6 +2454,16 @@ impl Engine {
                         if let Some((turn, work)) = in_turn(&free, crew, stepping, &self.turns, ask)
                         {
                             (next, free) = (Ok(work), turn);
+                        }
+                    }
+                    match (&next, hung) {
+                        (Ok((Some(job), places)), Some((lies, _))) => {
+                            let who = free.iter().take(places.len()).map(|m| m.body).collect();
+                            let planned = hand_up::Planned::new(*job, lies, who, places.clone());
+                            self.hand_ups.insert(activity, planned);
+                        }
+                        _ => {
+                            self.hand_ups.remove(&activity);
                         }
                     }
                     // #9142: the part a crew is to lift is its choice until a crew has it.
