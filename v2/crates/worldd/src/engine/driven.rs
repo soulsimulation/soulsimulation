@@ -590,6 +590,12 @@ impl Engine {
 
     /// Reads anew who is on the things on the ground, for [`Engine::met`].
     pub(super) fn look_upon(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let began = std::time::Instant::now();
+        self.look_upon_(live, c, now);
+        crate::trial_cost::took("a look at who is on what", began);
+    }
+
+    fn look_upon_(&mut self, live: &Tree, c: &Controller, now: Micros) {
         let ground = self.road.ground.as_ref();
         let upon = ground.map(|g| self.on_things(live, c, (g.0, g.3.as_deref()), now));
         self.road.upon = upon.unwrap_or_default();
@@ -675,7 +681,12 @@ impl Engine {
                 self.road.on.insert(id, d);
             }
         }
+        let began = std::time::Instant::now();
         self.lines_on(live, c, at);
+        if !self.lines.is_empty() {
+            let near = if self.lines.any_near() { "a step, somebody near" } else { "a step, nobody near" };
+            crate::trial_cost::took(near, began);
+        }
     }
 
     /// The same step for each thing that goes from stop to stop (#10182): what is in its way is asked only of one with
