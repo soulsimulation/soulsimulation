@@ -4366,6 +4366,8 @@ mod edit_order;
 mod entries_back;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/lines.rs"]
+mod lines;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
