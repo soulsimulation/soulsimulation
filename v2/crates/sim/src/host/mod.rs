@@ -1921,7 +1921,7 @@ impl Runner {
         }
         let size = |b: Id| self.controller.build(b).map_or(250_000, |b| b.size.radius_mm() * 1000);
         let all: Vec<Moved> = (self.controller.bodies())
-            .filter(|b| matches!(b.pose.support, Support::Surface { .. }) && !self.controller.carried(b.id))
+            .filter(|b| matches!(b.pose.support, replica::pose::Support::Surface { .. }) && !self.controller.carried(b.id))
             .copied()
             .collect();
         let (mut pairs, mut in_load, mut off) = (Vec::new(), Vec::new(), Vec::new());

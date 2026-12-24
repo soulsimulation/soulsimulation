@@ -1836,8 +1836,8 @@ fn headroom_rechecks_alternate_ends_against_the_current_cut() {
 }
 
 /// #8109: a load held across a walker's way, 2 m long and 0.9 m up, its two carriers at its ends, is walked round on
-/// ground that rises 0 to 100 mm a metre as on level ground, up it, down it and across, and up onto a paving 100 mm
-/// high; between two walls that leave no room beside the load it is not passed on any of them. Before, only ground
+/// ground that rises 0 to 100 mm a metre as on level ground, up it, down it and across, and up onto the paving 100 mm
+/// high on both sides; between two walls that leave no room beside the load it is not passed on any of them. Before, only ground
 /// level to the micrometre had a way round: on any other the walker went straight on and stood before the load.
 #[test]
 fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
@@ -1854,11 +1854,12 @@ fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
             .into()
     };
     let paving = || {
-        vec![Placed {
+        let paving = |z| Placed {
             name: "paving".into(),
             entry: kit_box("paving", [3000, 100, 3000]),
-            at: [0, 2500],
-        }]
+            at: [0, z],
+        };
+        vec![paving(-3000), paving(3000)]
     };
     let mut wrong = Vec::new();
     let mut go = |what: &str, things: Vec<Placed>, slope: i64, along: bool, open: bool| {
@@ -1909,6 +1910,6 @@ fn i8109_a_held_load_on_a_slope_is_walked_round_as_on_level_ground() {
         go("between walls, up and down", walls(), slope, true, false);
         go("between walls, across", turned(), slope, false, false);
     }
-    go("by a paving", paving(), 0, true, true);
+    go("up onto a paving", paving(), 0, true, true);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
