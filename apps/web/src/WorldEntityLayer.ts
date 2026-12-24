@@ -1675,7 +1675,7 @@ export class WorldEntityLayer {
     const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz;
     if (!same) {
       this.dropFar();
-      this.far = new FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
+      this.far = new FarGround({ extent: m.ground().extent, tile: (tx, tz) => this.model!.terrain.tile(tx, tz) }, this.material('terrain-far', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 })) as THREE.MeshStandardMaterial);
       for (const key of this.sectors.keys()) this.far.hide(key, true);
       const [x0, z0, x1, z1] = m.ground().extent; this.viewEnd = Math.max(VIEW_END_M, Math.ceil(Math.hypot(x1 - x0, z1 - z0) * 1.05));
       this.terrainGroup.add(this.far.mesh);

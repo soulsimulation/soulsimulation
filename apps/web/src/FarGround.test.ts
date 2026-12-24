@@ -96,8 +96,12 @@ test('the picture shows what is a few metres wide: every place its own colour, e
   const rule = (x: number, z: number) => x >= 100 && x < 104 ? 0.05 : 0.4 + z / 10000, colours: Colourer = (at, done) => { const out = new Float32Array(at.length / 4 * 3); for (let i = 0; i < at.length / 4; i++) out.fill(rule(at[i * 4], at[i * 4 + 2]), i * 3, i * 3 + 3); done(out); };
   const { far } = ground([-1984, -640, 512, 1856], () => 0, colours), { image } = far.picture, b = far.blocks;
   assert.deepEqual([image.width, image.height], [b.nx * 64, b.nz * 64]);
-  const srgb = (v: number) => Math.round(255 * (1.055 * v ** (1 / 2.4) - 0.055)), at = (x: number, z: number) => (image.data as Uint8Array)[((Math.floor((z - b.z * BLOCK_M) / 4)) * image.width + Math.floor((x - b.x * BLOCK_M) / 4)) * 4];
-  const near = (x: number, z: number, want: number, why: string) => assert.ok(Math.abs(at(x, z) - srgb(want)) <= 1, `${why} at ${x}, ${z}: ${at(x, z)}, not ${srgb(want)}`);
+  // what is seen: the corners' colour there (a ray finds its triangle) times the picture's point
+  const colour = far.mesh.geometry.getAttribute('color'), at = (px: number, pz: number) => {
+    const i = Math.floor((px - b.x * BLOCK_M) / 4), j = Math.floor((pz - b.z * BLOCK_M) / 4), hit = down(far, b.x * BLOCK_M + i * 4 + 2, b.z * BLOCK_M + j * 4 + 2).find((h) => h.point.y > -0.01)!, { a, b: v, c } = hit.face!, w = hit.barycoord!;
+    return (colour.getX(a) * w.x + colour.getX(v) * w.y + colour.getX(c) * w.z) * THREE.DataUtils.fromHalfFloat((image.data as unknown as Uint16Array)[(j * image.width + i) * 4]);
+  };
+  const near = (x: number, z: number, want: number, why: string) => assert.ok(Math.abs(at(x, z) / want - 1) < 0.01, `${why} at ${x}, ${z}: ${at(x, z)}, not ${want}`);
   for (const [x, z] of [[-1500, -300], [300, 1200], [-1984 + 6, 1856 - 6]]) near(x, z, rule(x, z), 'at first');
   // a corner's place in the picture is its place in the world
   const uv = far.mesh.geometry.getAttribute('uv'), p = far.mesh.geometry.getAttribute('position');

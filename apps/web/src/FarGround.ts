@@ -39,12 +39,10 @@ export type GroundChange = { n: number; x0: number; z0: number; x1: number; z1: 
 export type GroundCells = { x: number; z: number; step: number; nx: number; nz: number; low: Float32Array; high: Float32Array };
 /** Places a corner's mean colour is taken from, each way round it (m): the middles of 8 m squares. */
 const AROUND = [-12, -4, 4, 12];
-/** The simple form's colours are a picture over the whole world, a point every so many metres: what is a few metres wide (a
- *  vein, a track, a shore) shows from far off, where corners 32 m apart would lose it. First 8 m, then sharpened to 4. */
-const POINT_M = 4, POINTS = BLOCK_M / POINT_M;
-/** Linear light to a byte of sRGB. */
-const BYTE = Uint8Array.from({ length: 4096 }, (_, i) => { const v = i / 4095; return Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)); });
-const byte = (v: number) => BYTE[Math.round(4095 * Math.min(1, Math.max(0, v)))];
+/** The corners have the ground's mean colour round them, as the real ground's corners have theirs. A picture over the whole
+ *  world, a point every so many metres, holds how much each place differs from what its corners give: what is a few metres
+ *  wide (a vein, a track, a shore) shows from far off, where corners 32 m apart would lose it. First 8 m, then 4. */
+const POINT_M = 4, POINTS = BLOCK_M / POINT_M, SAME = THREE.DataUtils.toHalfFloat(1);
 
 /** Corners of a square's simple form: 9 by 9 on the ground, then a wall's foot under each corner of its edge. */
 const TOP = (FAR_CELLS + 1) ** 2, FOOT = FAR_CELLS * 4, CORNERS = TOP + FOOT, INDICES = (FAR_CELLS ** 2 * 2 + FOOT * 2) * 3;
@@ -61,7 +59,8 @@ export class FarGround {
   /** A square's largest miss, lowest and highest ground, in metres; in rows from the first square. */
   readonly miss: Float32Array; readonly low: Float32Array; readonly high: Float32Array;
   readonly stats = { blocks: 0, hidden: 0, sharp: 0 };
-  /** The ground's colours (sRGB), rows from the world's first corner; and the squares that have them only every 8 m. */
+  /** Each place's colour over what its corners give there (1: the same), rows from the world's first corner; and the squares
+   *  that have it only every 8 m. */
   readonly picture: THREE.DataTexture;
   private readonly blurred = new Set<number>();
   private readonly hidden = new Set<number>();
@@ -90,7 +89,7 @@ export class FarGround {
     const uv = new Float32Array(n * CORNERS * 2);
     for (let k = 0; k < n; k++) for (let c = 0; c < CORNERS; c++) { const [i, j] = this.corner(k, c), o = (k * CORNERS + c) * 2; uv[o] = i / (this.gw - 1); uv[o + 1] = j / (this.gh - 1); }
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    const map = this.picture = new THREE.DataTexture(new Uint8Array(n * POINTS * POINTS * 4).fill(255), b.nx * POINTS, b.nz * POINTS); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.LinearFilter; map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true; map.anisotropy = 8; map.needsUpdate = true;
+    const map = this.picture = new THREE.DataTexture(new Uint16Array(n * POINTS * POINTS * 4).fill(SAME), b.nx * POINTS, b.nz * POINTS, THREE.RGBAFormat, THREE.HalfFloatType); map.magFilter = THREE.LinearFilter; map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true; map.anisotropy = 8; map.needsUpdate = true;
     material.map = map;
     this.mesh = new THREE.Mesh(g, material); this.mesh.name = 'far ground'; this.mesh.userData.farGround = true; this.mesh.userData.cells = this.cells; this.mesh.userData.changes = this.changes; this.mesh.receiveShadow = true; this.mesh.matrixAutoUpdate = false;
     this.stats.blocks = n;
@@ -157,10 +156,19 @@ export class FarGround {
     const top = c < TOP ? c : RIM[c - TOP], w = FAR_CELLS + 1; return [(k % this.blocks.nx) * FAR_CELLS + top % w, Math.floor(k / this.blocks.nx) * FAR_CELLS + Math.floor(top / w)];
   }
   private send(k: number, ...what: THREE.BufferAttribute[]) { for (const a of what) { const n = a.array.length / (this.blocks.nx * this.blocks.nz); a.addUpdateRange(k * n, n); a.needsUpdate = true; } }
-  /** One place of the real ground, as `Colourer` wants it: x, height, z, slope. */
-  private place4(at: Float64Array, o: number, px: number, pz: number) {
+  /** One place of the real ground as `Colourer` wants it: x, height, z, slope. */
+  private sample(at: Float64Array, o: number, px: number, pz: number) {
     const [tx0, tz0, tx1, tz1] = this.tiles, x = Math.min(Math.max(px, tx0 * TILE), (tx1 + 1) * TILE - 1), z = Math.min(Math.max(pz, tz0 * TILE), (tz1 + 1) * TILE - 1), tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = this.source.tile(tx, tz), v = (z - tz * TILE) * ROW + x - tx * TILE, y = t[v];
     at[o] = x; at[o + 1] = y; at[o + 2] = z; at[o + 3] = Math.hypot(t[v + 1] - y, t[v + ROW] - y);
+  }
+  /** Points of a square's picture from (i, j), `wide` each way: the colour there over what the two triangles give. */
+  private point(k: number, i: number, j: number, wide: number, rgb: Float32Array, q: number) {
+    const out = this.picture.image.data as unknown as Uint16Array, row = this.blocks.nx * POINTS, first = (Math.floor(k / this.blocks.nx) * POINTS + j) * row + (k % this.blocks.nx) * POINTS + i, per = FAR_STEP_M / POINT_M, W = FAR_CELLS + 1;
+    const u = (i + wide / 2) / per, v = (j + wide / 2) / per, ci = Math.floor(u), cj = Math.floor(v), s = u - ci, r = v - cj, a = (k * CORNERS + cj * W + ci) * 3, b = a + 3, c = a + W * 3, d = c + 3, col = this.color.array;
+    for (let e = 0; e < 3; e++) {
+      const mean = s + r <= 1 ? col[a + e] + (col[b + e] - col[a + e]) * s + (col[c + e] - col[a + e]) * r : col[d + e] + (col[c + e] - col[d + e]) * (1 - s) + (col[b + e] - col[d + e]) * (1 - r), half = THREE.DataUtils.toHalfFloat(Math.min(16, rgb[q + e] / Math.max(mean, 1e-4)));
+      for (let y = 0; y < wide; y++) for (let x = 0; x < wide; x++) out[(first + y * row + x) * 4 + e] = half;
+    }
   }
   /** Sends a square's part of the picture. */
   private sendPicture(k: number) {
@@ -173,11 +181,10 @@ export class FarGround {
     let k = -1, near = Infinity; for (const b of this.blurred) { const d = this.distance(b, eye.x, eye.y, eye.z) + (this.hidden.has(b) ? 1e6 : 0); if (d < near) { near = d; k = b; } }
     if (k < 0) return false;
     this.blurred.delete(k); const { nx, x: bx, z: bz } = this.blocks, i0 = (k % nx) * POINTS, j0 = Math.floor(k / nx) * POINTS, at = new Float64Array(POINTS * POINTS * 4);
-    for (let j = 0; j < POINTS; j++) for (let i = 0; i < POINTS; i++) this.place4(at, (j * POINTS + i) * 4, bx * BLOCK_M + (i0 + i + 0.5) * POINT_M, bz * BLOCK_M + (j0 + j + 0.5) * POINT_M);
+    for (let j = 0; j < POINTS; j++) for (let i = 0; i < POINTS; i++) this.sample(at, (j * POINTS + i) * 4, bx * BLOCK_M + (i0 + i + 0.5) * POINT_M, bz * BLOCK_M + (j0 + j + 0.5) * POINT_M);
     colours(at, (rgb) => {
       if (this.blurred.has(k)) return; // laid anew meanwhile
-      const out = this.picture.image.data as Uint8Array, wide = nx * POINTS;
-      for (let j = 0; j < POINTS; j++) for (let i = 0; i < POINTS; i++) { const q = (j * POINTS + i) * 3, o = ((j0 + j) * wide + i0 + i) * 4; out[o] = byte(rgb[q]); out[o + 1] = byte(rgb[q + 1]); out[o + 2] = byte(rgb[q + 2]); }
+      for (let j = 0; j < POINTS; j++) for (let i = 0; i < POINTS; i++) this.point(k, i, j, 1, rgb, (j * POINTS + i) * 3);
       this.sendPicture(k);
     });
     this.stats.sharp = this.blocks.nx * this.blocks.nz - this.blurred.size; return true;
@@ -185,21 +192,20 @@ export class FarGround {
   /** The corners' colours: the mean of the real ground's round each, by the same rule; and the picture's first form. */
   private paint(blocks: readonly number[], colours: Colourer) {
     const N = AROUND.length, each = N * N, at = new Float64Array(blocks.length * TOP * each * 4), wide = this.blocks.nx * POINTS; let o = 0;
-    for (const k of blocks) { this.blurred.add(k); for (let c = 0; c < TOP; c++) {
+    for (const k of blocks) for (let c = 0; c < TOP; c++) {
       const [i, j] = this.corner(k, c), cx = this.blocks.x * BLOCK_M + i * FAR_STEP_M, cz = this.blocks.z * BLOCK_M + j * FAR_STEP_M;
-      for (const dz of AROUND) for (const dx of AROUND) { this.place4(at, o, cx + dx, cz + dz); o += 4; }
-    } }
+      for (const dz of AROUND) for (const dx of AROUND) { this.sample(at, o, cx + dx, cz + dz); o += 4; }
+    }
     colours(at, (rgb) => {
-      const out = this.color.array as Float32Array, picture = this.picture.image.data as Uint8Array, two = 8 / POINT_M;
+      const out = this.color.array as Float32Array, two = 8 / POINT_M;
       blocks.forEach((k, n) => {
-        const bi = (k % this.blocks.nx) * POINTS, bj = Math.floor(k / this.blocks.nx) * POINTS;
-        if (this.blurred.has(k)) for (let c = 0; c < TOP; c++) for (let q = 0; q < each; q++) { // every 8 m square of it, two points wide
-          const i = (c % (FAR_CELLS + 1)) * 4 + q % N - 2, j = Math.floor(c / (FAR_CELLS + 1)) * 4 + Math.floor(q / N) - 2; if (i < 0 || j < 0 || i * two >= POINTS || j * two >= POINTS) continue;
-          const f = ((n * TOP + c) * each + q) * 3, r = byte(rgb[f]), g = byte(rgb[f + 1]), b = byte(rgb[f + 2]);
-          for (let v = 0; v < two; v++) for (let u = 0; u < two; u++) { const p = ((bj + j * two + v) * wide + bi + i * two + u) * 4; picture[p] = r; picture[p + 1] = g; picture[p + 2] = b; }
-        }
+        this.blurred.add(k);
         for (let c = 0; c < TOP; c++) for (let e = 0; e < 3; e++) { let sum = 0; for (let q = 0; q < each; q++) sum += rgb[((n * TOP + c) * each + q) * 3 + e]; out[(k * CORNERS + c) * 3 + e] = sum / each; }
         for (let r = 0; r < FOOT; r++) for (let e = 0; e < 3; e++) out[(k * CORNERS + TOP + r) * 3 + e] = out[(k * CORNERS + RIM[r]) * 3 + e];
+        for (let c = 0; c < TOP; c++) for (let q = 0; q < each; q++) { // every 8 m of it, two points wide
+          const i = (c % (FAR_CELLS + 1)) * 4 + q % N - 2, j = Math.floor(c / (FAR_CELLS + 1)) * 4 + Math.floor(q / N) - 2;
+          if (i >= 0 && j >= 0 && i * two < POINTS && j * two < POINTS) this.point(k, i * two, j * two, two, rgb, ((n * TOP + c) * each + q) * 3);
+        }
         this.send(k, this.color); this.sendPicture(k);
       });
     });
