@@ -361,6 +361,14 @@ impl Measures {
         if total > BUDGET_US {
             self.over_budget.fetch_add(1, Ordering::Relaxed);
         }
+        // trial only: every step over 15 ms, when it ended by the wall clock and its phases, to lay beside the samples
+        let spent = sim::spent::take();
+        if total > 15_000 {
+            let end = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_micros());
+            eprintln!("long-step: end {end} us {total} phases {phases:?} spent {spent:?}");
+        }
     }
 
     /// Clock thread: the ticker's stats after a turn of the served loop, which runs one tick or none; a turn that ran

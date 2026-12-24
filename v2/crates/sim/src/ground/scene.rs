@@ -579,9 +579,11 @@ impl Terrain {
     ) -> bool {
         // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
         // the chord alone give no answer, all of them are asked.
-        self.level_chord(from, to, tri, y, false)
-            .or_else(|()| self.level_chord(from, to, tri, y, true))
-            .unwrap_or(false)
+        crate::spent::both(|| {
+            self.level_chord(from, to, tri, y, false)
+                .or_else(|()| self.level_chord(from, to, tri, y, true))
+                .unwrap_or(false)
+        })
     }
 
     /// Where a tile between two tiles along x and two along z may be, row by row: each place there, or, where the ground
@@ -723,7 +725,7 @@ impl Terrain {
                         {
                             continue;
                         }
-                        if crossed.is_none() {
+                        if crossed.is_none() || crate::spent::anew() {
                             *crossed = Some(chord_crossings(ring, from, to)?);
                         }
                         for &at in crossed.iter().flatten() {
