@@ -786,7 +786,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 
 /// One who holds what still has parts hanging in it asks to leave, with a part in two others' hands (`in_hand`) or
 /// between two parts: the others go on taking them out, it is told that and nothing of bringing any, and goes once the
-/// last is out and one of them has hold of the standing part too. That part is let go by nobody: it stands held, or lies.
+/// last is out and one of them has hold of the standing part too. The three who are left take down what stands.
 fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     use sim::activity::carry::grips;
     let all = |y: &Yard, phase: &str| -> Vec<(Id, grips::Holds)> {
@@ -812,7 +812,8 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
             Vec::new()
         }
     };
-    let (crew, held) = all(&y, grips::HELD).remove(0);
+    let stood = all(&y, grips::HELD);
+    let (crew, held) = stood[0].clone();
     let k = y.bodies.iter().position(|b| *b == held.holds[0].body);
     let k = k.unwrap();
     assert!(!ks.contains(&k));
@@ -845,13 +846,23 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     assert!(hang.iter().all(|b| down.contains(b)), "{hang:?}: {down:?}");
     let got = socket_end(&mut y.hands[k].s);
     assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
-    let on = where_is(&y.w, held.load).0;
-    let is_held = all(&y, grips::HELD).iter().any(|h| h.1.load == held.load);
-    assert!(is_held || on == Some(y.w.ground), "{:?}", on.map(show));
     let told = super::member_wait::reasons_since(&y.w, since, crew);
     println!("told {told:?}");
     assert!(told.iter().any(|n| n == "member.leave-unloading"));
     assert!(!told.iter().any(|n| n == "member.leave-bracing"));
+    let gone = world_tick(&y.w);
+    let lies = |y: &Yard, id: Id| {
+        where_is(&y.w, id).0 == Some(y.w.ground) && crews_on(&y.w, id).0 == 0
+    };
+    while !stood.iter().all(|(_, h)| lies(&y, h.load)) {
+        assert!(
+            world_since(&y.w, gone) < Duration::from_secs(180),
+            "what stood is down:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    println!("what stood is down {:?} later", world_since(&y.w, gone));
 }
 
 #[test]

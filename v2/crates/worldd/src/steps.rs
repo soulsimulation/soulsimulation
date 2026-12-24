@@ -5251,10 +5251,10 @@ impl Engine {
             .find(|k| &k.name == kind)
             .ok_or_else(missing)?
             .roles;
-        if roles
-            .iter()
-            .any(|r| members.iter().filter(|m| m.role == r.name).count() < r.least)
-        {
+        // By how many they are: one who left may have joined in any place, and the others go on in theirs. Whether they
+        // are enough for a part, each part says.
+        let least: usize = roles.iter().map(|r| r.least).sum();
+        if members.len() < least {
             return Err(missing());
         }
         let one = free.first().copied().or(members.first());
