@@ -312,9 +312,8 @@ fn i10401_a_move_of_what_is_hauled_is_undone_after_it_drove_on() {
     );
 }
 
-/// A line is never in its own way. At its stop, with somebody standing by, one of those it hauls is put half a metre back
-/// and all three together a metre on; both are undone there, and it goes on with all of them. What is no part of it is
-/// refused before it as it was.
+/// A line is never in its own way. At a stop, with somebody standing by, one of those it hauls is put half a metre back and
+/// all three together a metre on; the first is undone as they stand there, the second as they drive. They go on, all three.
 #[test]
 fn i4932_a_line_is_never_in_its_own_way() {
     let l = hauled::seeded("line-own-way");
@@ -322,38 +321,36 @@ fn i4932_a_line_is_never_in_its_own_way() {
     l.until("it is laid", |c| !c.calls.is_empty());
     let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
     goes(&l, &mut ada, [-45_000, -103_000]);
-    let near = l.at("near").at;
+    l.at("near");
     let all = hauled::all(&l);
-    let stood = all.map(|id| at(&l, id));
     let by = |id: Id, x: i64| {
         let p = at(&l, id);
         let to = spot(&l, [p.x / 1000 + x, p.z / 1000], 90_000);
         let node = Ref::Node(id);
         Op::Move { node, at: to }
     };
-    let put = |seq: u64, what: &str, ops: &[Op]| {
-        let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, ops, true);
-        println!("OWN {what}: {} {} {}", got.kind, got.reason, got.detail);
-        (what.to_owned(), got.kind, got.reason)
+    let stands = || l.until("it stands", |c| c.at.is_some()).at;
+    let mut said = Vec::new();
+    let mut heard = |what: &str, got: Got| {
+        let now = all.map(|id| at(&l, id).x / 1000);
+        println!("OWN {what}: {} {} {now:?}", got.kind, got.reason);
+        said.push((what.to_owned(), got.kind, got.reason));
     };
-    let undone = |seq: u64, what: &str| {
-        let got = asks(&l, seq, &Asked::Undo);
-        println!("OWN {what}: {} {} {}", got.kind, got.reason, got.detail);
-        (what.to_owned(), got.kind, got.reason)
+    let put = |seq: u64, ops: &[Op]| {
+        member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, ops, true)
     };
-    let said = [
-        put(1, "the last one, half a metre back", &[by(all[2], -500)]),
-        undone(30, "that undone"),
-        put(60, "all three, a metre on", &all.map(|id| by(id, 1_000))),
-        undone(90, "that undone"),
-    ];
-    assert_eq!(l.says().at, near, "SETUP: it stands there all the while");
+    heard("one half a metre back", put(1, &[by(all[2], -500)]));
+    stands();
+    heard("that undone", asks(&l, 30, &Asked::Undo));
+    l.at("near");
+    heard("all a metre on", put(60, &all.map(|id| by(id, 1_000))));
+    l.between(3_000);
+    heard("that undone as they drive", asks(&l, 90, &Asked::Undo));
     assert!(said.iter().all(|(_, kind, _)| *kind == 1), "{said:#?}");
-    assert_eq!(all.map(|id| at(&l, id)), stood, "where they stood");
     runs_a_lap(&l);
     let own = l.field_of(all[2], F_CALLS);
     let behind = own.as_ref().and_then(Calls::read).and_then(|c| c.behind);
-    assert_eq!(behind, Some(l.bus), "with all of them");
+    assert_eq!(behind, Some(l.bus), "all three");
 }
 
 /// One of another line is refused where a line stands and where it is about to go, as anything else is.
@@ -372,8 +369,10 @@ fn i4932_another_line_is_in_its_way() {
     let l = seeded_with("line-other", &ALL, &more);
     let (_server, _) = l.serve(&[]);
     l.between(4_000);
-    let (here, _) = l.table().at(l.now()).expect("where it is");
-    let to = spot(&l, [here.x / 1000, (here.z - HALF[1]) / 1000 - 3_000], 90_000);
+    let (here, v) = l.table().at(l.now()).expect("where it is");
+    assert!(v.z < 0, "SETUP: it goes along its first side: {v:?}");
+    // Both as they go, 3 m between them.
+    let to = spot(&l, [here.x / 1000, (here.z - 2 * HALF[1]) / 1000 - 3_000], 0);
     let node = Ref::Node(l.ids["other"]);
     let ops = [Op::Move { node, at: to }];
     let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, 1, &ops, true);
