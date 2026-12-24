@@ -147,7 +147,8 @@ fn seeded(tag: &str, stops: &[&str]) -> Line {
 impl Line {
     /// Serves the world on the test clock, `args` more; what it said of its start.
     fn serve(&self, args: &[&str]) -> (Served, String) {
-        let envs = [("WORLDD_TEST_CLOCK", "1")];
+        // Each map the walkers get of it is held against the one a start builds from the world as it is then.
+        let envs = [("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TEST_MAP", "1")];
         let s = serve_args(&self.w, &self.socket, None, args, &envs);
         CLOCKED.lock().unwrap().insert(self.socket.clone());
         let clock = TestClock {
@@ -352,6 +353,15 @@ impl Line {
     }
 }
 
+/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's.
+fn maps(server: &Served) -> usize {
+    let said = server.lines.try_iter();
+    let maps: Vec<String> = said.filter(|l| l.contains("test-map ")).collect();
+    let same = |l: &&String| l.contains("differ=0 ");
+    assert!(maps.iter().all(|l| same(&l)), "a start's map: {maps:#?}");
+    maps.len()
+}
+
 /// `soul`'s intent with no target.
 fn alone(soul: &mut Hand, verb: &str) -> Got {
     soul.send_to(verb, None, BTreeMap::new());
@@ -393,6 +403,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     println!("#10182 a lap takes {} s", l.table().period / M);
 
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    // Bea's way leads over the ground it comes to stand on at the first stop: she goes round it.
     let b = goes(&l, &mut bea, [6_000, EDGES[2] - 6_000]);
     let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
 
@@ -409,6 +420,11 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
         (rose.kind, rose.reason.as_str()),
         (2, "boarding-frame-away")
     );
+
+    // The walkers' ground had it while it stood there, and has the ground it left again.
+    let cut = maps(&server);
+    println!("#10182 {cut} maps of where it began, stood and left");
+    assert!(cut >= 3, "{cut} maps");
 
     // Bea, some seconds' walk away, asks at the second stop with three seconds left, and is let in: it leaves later
     // than its time.
