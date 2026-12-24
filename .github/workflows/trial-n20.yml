@@ -50,9 +50,9 @@ jobs:
           fi
           cargo test --locked --no-fail-fast -p worldd --test acts -- --nocapture --test-threads=2 i10487 > ../a.txt 2>&1; a=$?
           echo "== mine"; grep -aE '^error|#10487|SETUP|told to|panicked|FAILED|test result|  left|  right' ../a.txt | cut -c1-700 | tail -80; echo "NOW mine=$a"
-          sed -i '/self.notes_worded(&mut effects);/d' crates/worldd/src/answers.rs; git --no-pager diff --stat
+          sed -i 's/self.unsaid_to_all(&r.detail).unwrap_or(r.detail)/r.detail/' crates/worldd/src/answers.rs; git --no-pager diff --stat
           cargo test --locked --no-fail-fast -p worldd --test acts -- --test-threads=2 i10487 > ../m.txt 2>&1; m=$?
-          echo "== arm (both must fail)"; brief ../m.txt; git checkout -q -- .
+          echo "== arm (must fail)"; brief ../m.txt; git checkout -q -- .
           cargo test --locked --no-fail-fast -p worldd --lib --test acts --test moves --test class_seats --test seat_tracks --test queue_served > ../w.txt 2>&1; w=$?
           echo "== worldd"; brief ../w.txt; fails ../w.txt
           echo "EXITS mine=$a worldd=$w arm=$m"; [ $a = 0 ] && [ $w = 0 ] && [ $m != 0 ]

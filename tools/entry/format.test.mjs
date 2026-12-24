@@ -1,7 +1,7 @@
 // Tests for the entry format (Soul Actions SA-F1, #2842). Each test is one acceptance item of the issue.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import * as F from './format.mjs';
 
@@ -306,7 +306,7 @@ test('#8648: the now line\'s floor may go with a held thing: a link of most 1 fr
 
 test('grip hand offsets accept the native centered millimetre vectors and omission', () => {
   const entry = load(ENTRIES[0]);
-  for (const pair of [undefined, [[-100, 0, 0], [100, 0, 0]], [[1, -2, 3], [-1, 2, -3]], [[0, 0, 0], [0, 0, 0]], [[Number.MAX_SAFE_INTEGER, 0, 0], [-Number.MAX_SAFE_INTEGER, 0, 0]]]) {
+  for (const pair of [undefined, [[-100, 0, 0], [100, 0, 0]], [[1, -2, 3], [-1, 2, -3]], [[0, 0, 0], [0, 0, 0]], [[F.OWN_LENGTH_MOST_MM, 0, 0], [-F.OWN_LENGTH_MOST_MM, 0, 0]]]) {
     if (pair === undefined) delete entry.points.grip.hand_offsets_mm;
     else entry.points.grip.hand_offsets_mm = pair;
     assert.deepEqual(F.validateEntry(entry), []);
@@ -517,4 +517,35 @@ test('#10434: every number of a kind lies within the range the world takes', () 
   const asks = n => { const e = copy(cabinet); e.forms[form].needs = [...(e.forms[form].needs ?? []), {need: 'state', field: Object.keys(e.state)[0], at_least: n}]; return F.validateEntry(e).map(f => f.path).filter(p => p.endsWith('at_least')); };
   for (const n of [Number.MAX_SAFE_INTEGER, -Number.MAX_SAFE_INTEGER]) assert.deepEqual(asks(n), []);
   for (const n of [2 ** 53, -(2 ** 53)]) assert.ok(asks(n).includes(`forms.${form}.needs.${at}.at_least`));
+});
+
+test('#10440: a length, a speed, a wait and a time have a most each, the world\'s, and no shipped kind comes near one: ten times below, its bounds twice', () => {
+  const rust = read('v2/crates/replica/src/kinds/defined.rs');
+  const has = (name, value) => assert.match(rust, new RegExp(`const ${name}: i128 = ${value};`));
+  has('LENGTH_MOST_MM', '100_000_000'); has('SPEED_MOST_MM_S', '100_000'); has('TIME_MOST_US', '365 \\* DAY_S \\* 1_000_000'); has('DAY_S', '24 \\* 60 \\* 60'); has('OWN_LENGTH_MOST_MM', 'BOUNDS_MOST_MM as i128');
+  assert.match(rust, /const BOUNDS_MOST_MM: i64 = 1_000_000;/); assert.equal(F.OWN_LENGTH_MOST_MM, 1_000_000);
+  assert.deepEqual(JSON.parse(rust.match(/const OWN_SECTIONS: \[&str; \d+\] = (\[[^\]]*\]);/)[1]), F.OWN_SECTIONS);
+  assert.deepEqual([F.LENGTH_MOST_MM, F.SPEED_MOST_MM_S, F.TIME_MOST_US, F.DAY_S], [100_000_000, 100_000, 365 * 86_400 * 1_000_000, 86_400]);
+  // Which name has which range is one list, which the world's test reads too (each_number_has_the_range_the_entry_check_gives_it).
+  const {numbers, own: sections} = JSON.parse(read('packages/form-rules/cases/words/numbers.json'));
+  assert.ok(numbers.length > 20); assert.deepEqual(sections, F.OWN_SECTIONS);
+  for (const {name, step = false, own = false, least, most, what} of numbers) assert.deepEqual([F.leastOf(name, step, own), ...F.mostOf(name, step, own)], [least, most, what], name);
+  const hearth = load('content/kinds/camp/hearth.json');
+  const over = change => { const e = copy(hearth); change(e); return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path); };
+  const wait = e => Object.entries(e.forms).flatMap(([n, f]) => (f.steps ?? []).map((s, i) => [`forms.${n}.steps.${i}.us`, s])).find(([, s]) => s.step === 'wait');
+  assert.deepEqual(over(() => {}), []);
+  assert.deepEqual(over(e => { wait(e)[1].us = 86_400_000_001; }), [wait(hearth)[0]]);
+  assert.deepEqual(over(e => { e.geometry.bounds_mm[0] = F.OWN_LENGTH_MOST_MM + 1; }), ['geometry.bounds_mm.0']);
+  const chest = (far, own) => { const e = load('content/kinds/storage/chest.json'); e.links.looker.within_mm = far; e.points.stand.at_mm = [0, 0, -own]; return F.validateEntry(e).filter(f => f.reason.includes('at most, from')).map(f => f.path).sort(); };
+  assert.deepEqual(chest(F.LENGTH_MOST_MM, F.OWN_LENGTH_MOST_MM), []);
+  assert.deepEqual(chest(F.LENGTH_MOST_MM + 1, F.OWN_LENGTH_MOST_MM + 1), ['links.looker.within_mm', 'points.stand.at_mm.2']);
+  const near = [], walk = (v, key, step, at, own = false) => {
+    if (typeof v === 'number') { const [most] = F.mostOf(key, step, own); if (most < Number.MAX_SAFE_INTEGER && Math.abs(v) * (key === 'bounds_mm' ? 2 : 10) > most && key !== 'for_s') near.push(`${at} ${v}`); }
+    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, key, step, `${at}.${i}`, own));
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k, 'step' in v, `${at}.${k}`, own || (key === '' && F.OWN_SECTIONS.includes(k)));
+  };
+  const files = readdirSync(root + 'content/kinds', {recursive: true}).filter(f => f.endsWith('.json'));
+  assert.ok(files.length > 400);
+  for (const f of files) walk(JSON.parse(read(`content/kinds/${f}`)), '', false, f);
+  assert.deepEqual(near, []);
 });
