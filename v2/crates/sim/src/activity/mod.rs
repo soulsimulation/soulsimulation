@@ -475,11 +475,14 @@ pub enum Tested {
     AtRest { thing: Option<Id>, loose: bool },
     /// The body in the way: never the one that would have moved.
     Body(Id),
+    /// How many are members (#10180): `more` have to join before what was refused can begin.
+    Members { more: u64 },
 }
 
 /// A wait's reason as it is published (#8717): `{2: name, 3: words}`, and where the refusal states what it was tested
 /// against, `4`: 0 for things at rest, 1 for a body; `5`: the body in the way (only with 4 = 1); `6`: the thing met,
-/// when known (only with 4 = 0); `7`: 1 when that thing can be carried away. No reason (an empty name) is an empty map.
+/// when known (only with 4 = 0); `7`: 1 when that thing can be carried away. `10`: how many more members it needs, with
+/// no 4 (#10180). No reason (an empty name) is an empty map.
 pub fn wait_record(reason: &Refusal, tested: Option<Tested>) -> BTreeMap<u64, Value> {
     if reason.name.is_empty() {
         return BTreeMap::new();
@@ -501,6 +504,9 @@ pub fn wait_record(reason: &Refusal, tested: Option<Tested>) -> BTreeMap<u64, Va
         Some(Tested::Body(body)) => {
             out.insert(4, Value::Uint(1));
             out.insert(5, body.to_value());
+        }
+        Some(Tested::Members { more }) => {
+            out.insert(10, Value::Uint(more));
         }
         None => {}
     }

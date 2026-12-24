@@ -717,6 +717,7 @@ A crew already reporting a refusal keeps that reason while it checks again.
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
 | 8 | the planned place number for an interrupted delivery, on the event and on the node when kept |
 | 9 | on the event of a crew, the bodies whose leaves wait for this reason, or waited for it when the reason is empty. Absent when there are none |
+| 10 | how many more members the build's next step needs, on the event and on the node ([#10180](https://github.com/soulsimulation/soulsimulation/issues/10180)). Absent, with 4, when it has enough and some are busy |
 
 A body inside a closed container is never named: the outermost such container is, as the thing in the way. What a
 member may not see is in neither the fields nor the words, which say "somebody" or "something" there. Nor is anything

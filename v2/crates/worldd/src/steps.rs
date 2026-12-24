@@ -315,10 +315,10 @@ fn by_turn(free: &mut [&Member], crew: usize, stepping: usize, turns: &BTreeMap<
 /// The work `choose` gives without the working places in `off` (#9185): one that needs such a place is passed over
 /// for the next, a part and its place at a time (what `choose` is told to avoid). With nothing else to do, a place
 /// whose time is up is tried again; else the first such place's reason is the build's.
-fn around_stations(
+fn around_stations<E: Into<crate::assembly::Stated>>(
     off: &[StationOff],
     now: Micros,
-    choose: impl Fn(&BTreeSet<(u64, Id)>) -> R<Work>,
+    choose: impl Fn(&BTreeSet<(u64, Id)>) -> Result<Work, E>,
     crossing: impl Fn(&Work) -> Option<crate::assembly::Stated>,
 ) -> Result<Work, crate::assembly::Stated> {
     let without = |late: bool| {
@@ -3442,8 +3442,8 @@ impl Engine {
         kind: &Name,
         (members, free): (&[Member], &[&Member]),
         avoid: &BTreeSet<(u64, Id)>,
-    ) -> R<Work> {
-        let missing = || refusal("member.crew-missing", "waiting for the required members");
+    ) -> Result<Work, crate::assembly::Stated> {
+        let missing = || refusal(CREW_MISSING, "waiting for the required members");
         // With every place filled the build is finished: it waits for nobody, whoever has left it.
         let asm = self.asm.as_ref();
         let ready = asm.map(|asm| asm.structure().waits(tree, plan));
@@ -3458,24 +3458,27 @@ impl Engine {
             .roles;
         // A standing holder still fills their parent role. Only the unoccupied
         // workers may join the fresh child, whose roles are checked at start_work.
-        if roles
-            .iter()
-            .any(|r| members.iter().filter(|m| m.role == r.name).count() < r.least)
-        {
-            return Err(missing());
+        let unfilled = roles.iter().map(|r| {
+            let filled = members.iter().filter(|m| m.role == r.name).count();
+            r.least.saturating_sub(filled) as u64
+        });
+        let more: u64 = unfilled.sum();
+        if more > 0 {
+            return Err(crate::assembly::Stated {
+                refusal: missing(),
+                tested: Some(sim::activity::Tested::Members { more }),
+            });
         }
         let (ground, origin) = stands(c, free.first().ok_or_else(missing)?.body)?;
         let Some(gh) = tree.handle(ground) else {
-            return Err(missing());
+            return Err(missing().into());
         };
         let Some(parent) = tree.handle(plan).and_then(|h| tree.node(h)) else {
-            return Err(missing());
+            return Err(missing().into());
         };
         if parent.parent() != Some(ground) {
-            return Err(refusal(
-                "member.ground",
-                "members and plan need the same ground",
-            ));
+            let why = "members and plan need the same ground";
+            return Err(refusal("member.ground", why).into());
         }
         let asm = asm.ok_or_else(|| refusal("seating-off", "no part rule"))?;
         let ready = ready
@@ -3537,10 +3540,10 @@ impl Engine {
                 free.then_some((n.id(), k.as_str(), load.crew))
             })
             .collect();
-        Self::select_candidate(&ready, |slot| {
+        Self::select_candidate::<crate::assembly::Stated>(&ready, |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
-                return Err(said.refusal.clone());
+                return Err(said.refusal.clone().into());
             }
             let allowed = self
                 .rules
@@ -3632,7 +3635,7 @@ impl Engine {
             let needs = asm.structure().hands_to_brace(tree, plan, slot, lies);
             if let Some(needs) = needs.filter(|n| *n > members.len() as u64) {
                 if members.iter().any(|m| private(tree, plan, part, m.soul)) {
-                    return Err(refusal("object.private", ""));
+                    return Err(refusal("object.private", "").into());
                 }
                 return Err(brace_short(part, needs, members.len()));
             }
@@ -3640,10 +3643,10 @@ impl Engine {
                 // Keep the same wait as when nobody was free. A changing count of
                 // busy workers does not mean the build needs another member.
                 if takes <= members.len() as u64 {
-                    return Err(missing());
+                    return Err(missing().into());
                 }
                 if members.iter().any(|m| private(tree, plan, part, m.soul)) {
-                    return Err(refusal("object.private", ""));
+                    return Err(refusal("object.private", "").into());
                 }
                 return Err(crew_short(part, takes, members.len()));
             };
@@ -3780,10 +3783,10 @@ impl Engine {
     }
 
     /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work.
-    fn select_candidate(
+    fn select_candidate<E: From<Refusal>>(
         ready: &BTreeMap<u64, Vec<u64>>,
-        mut consider: impl FnMut(u64) -> R<Work>,
-    ) -> R<Work> {
+        mut consider: impl FnMut(u64) -> Result<Work, E>,
+    ) -> Result<Work, E> {
         let mut waiting = None;
         for (&slot, needs) in ready {
             if needs.is_empty() {
@@ -3798,10 +3801,10 @@ impl Engine {
         match waiting {
             Some(r) => Err(r),
             None => match ready.first_key_value() {
-                Some((slot, needs)) => Err(refusal(
+                Some((slot, needs)) => Err(E::from(refusal(
                     "member.support-missing",
                     format!("place {slot} waits for {needs:?}"),
-                )),
+                ))),
                 None => Ok((None, vec![])),
             },
         }
@@ -3956,12 +3959,15 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
     raise.map_or(load.crew, |geo| geo.spec.crew.max(2))
 }
 
-fn crew_short(part: Id, takes: u64, members: usize) -> Refusal {
+/// The name of a refusal for want of free members.
+const CREW_MISSING: &str = "member.crew-missing";
+
+fn crew_short(part: Id, takes: u64, members: usize) -> crate::assembly::Stated {
     too_few(format!("{} takes {takes}", show(part)), takes, members)
 }
 
 /// #6499: `part` would stand held by some of the members, with too few left to bring what braces it.
-fn brace_short(part: Id, needs: u64, members: usize) -> Refusal {
+fn brace_short(part: Id, needs: u64, members: usize) -> crate::assembly::Stated {
     let what = format!(
         "{} is held until it is braced, which takes {needs}",
         show(part)
@@ -3969,12 +3975,15 @@ fn brace_short(part: Id, needs: u64, members: usize) -> Refusal {
     too_few(what, needs, members)
 }
 
-fn too_few(what: String, needs: u64, members: usize) -> Refusal {
+/// How many more have to join is stated as a fact (#10180), beside the words.
+fn too_few(what: String, needs: u64, members: usize) -> crate::assembly::Stated {
     let more = needs - members as u64;
-    refusal(
-        "member.crew-missing",
-        format!("{what} together; this build has {members}; next: {more} more join this build"),
-    )
+    let words =
+        format!("{what} together; this build has {members}; next: {more} more join this build");
+    crate::assembly::Stated {
+        refusal: refusal(CREW_MISSING, words),
+        tested: Some(sim::activity::Tested::Members { more }),
+    }
 }
 
 fn invalid_station() -> Refusal {

@@ -159,6 +159,14 @@ fn by_crew(
             )
         )
     );
+    // #10180: the number is a field too, beside no other fact.
+    let (copy, _) = served_copy(&w);
+    let node = copy.tree().node(copy.tree().handle(build).unwrap());
+    let Some(Value::Map(wait)) = node.unwrap().fields().get(&F_MEMBER_WAIT) else {
+        panic!("{tag}: no wait on the build")
+    };
+    assert_eq!(wait.keys().copied().collect::<Vec<_>>(), [2, 3, 10]);
+    assert_eq!(wait[&10], Value::Uint(1));
     if carry > joined {
         assert_eq!(where_is(&w, part), lay, "nobody takes it up");
     } else {

@@ -1269,7 +1269,7 @@ impl Stall {
             Some(Tested::AtRest { loose: false, .. }) => (Stall::AtRest, STALLED_AT_REST),
             Some(Tested::AtRest { loose: true, .. }) => (Stall::Loose, STALLED_CLEARABLE),
             Some(Tested::Body(body)) => (Stall::PutBody(body), STALLED_CLEARABLE),
-            None => (Stall::Unstated, STALLED_CLEARABLE),
+            Some(Tested::Members { .. }) | None => (Stall::Unstated, STALLED_CLEARABLE),
         }
     }
 }
@@ -7386,7 +7386,7 @@ impl Assembly {
         let (thing, stood) = match reason.tested {
             Some(Tested::AtRest { thing, .. }) => (thing.map(|t| (t, rested(tree, t))), None),
             Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
-            None => (None, None),
+            Some(Tested::Members { .. }) | None => (None, None),
         };
         let again = reason
             .tested
