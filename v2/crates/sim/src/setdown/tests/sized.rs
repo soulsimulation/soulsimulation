@@ -371,18 +371,20 @@ fn a_place_too_far_to_count_is_no_neighbour() {
             at[way] = end;
             let at = Vec3::new(at[0], at[1], at[2]);
             lying(&mut e, "mug", at);
-            // One that states boxes, as a table does, and has none.
-            let (kind, g) = (e.names[3].clone(), e.ground);
-            let none = Value::Array(Vec::new());
-            let fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, none)]);
-            e.create_with(kind, g, at, g, fields);
+            // One that states boxes, as a table does, and has none: over the ground these stand on, as it cuts the ground.
+            if way == 1 {
+                let (kind, g) = (e.names[3].clone(), e.ground);
+                let none = Value::Array(Vec::new());
+                let fields = BTreeMap::from([(crate::ground::scene::F_SOLIDS, none)]);
+                e.create_with(kind, g, at, g, fields);
+            }
         }
         let first = on(&mut e, holder, "mug", stand);
         let second = on(&mut e, holder, "mug", stand);
         let (mug, said) = fill(&mut e, holder, stand);
         let next = said.split("; next: ").nth(1).map(str::to_owned);
         e.set_down(holder, What::Held(mug), Word::Here, None, Facing::AsItWas)
-        .unwrap_or_else(|r| panic!("{lies:?}: {}: {}", r.name, r.detail));
+            .unwrap_or_else(|r| panic!("{lies:?}: {}: {}", r.name, r.detail));
         (first, second, next, e.pos(mug))
     };
     let alone = place(None);
