@@ -10040,7 +10040,10 @@ mod tests {
                     "case {case}: after {publish} publishes the folder's index is that of the {last}th"
                 );
             }
-            assert!(others.iter().all(|k| public.join(k).is_file()), "case {case}");
+            assert!(
+                others.iter().all(|k| public.join(k).is_file()),
+                "case {case}"
+            );
             while again.place_first(&copier) {}
             let left: Vec<String> = again.pending.before().unwrap().into_iter().collect();
             let mut never = stuck.to_vec();

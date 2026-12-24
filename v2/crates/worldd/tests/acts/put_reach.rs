@@ -595,6 +595,7 @@ fn once(from: Vec3, to: Vec3, speed: i64, t0: i64) -> replica::schedule::course:
         speed,
         t0,
         within: 20_000_000,
+        going: Default::default(),
     }
 }
 

@@ -113,17 +113,29 @@ fn entry_of<'a>(
 /// held at there, whether or not the thing itself lists one (#8827), and the one it gets on and off at. None for a slot
 /// that holds no body.
 pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim::setdown::Given> {
-    let n = tree.node(tree.handle(thing)?)?;
-    let (kind, fields) = (n.kind().as_str(), n.fields());
-    let entry = entry_of(tree, entries, kind, fields)?.into_owned();
-    let name = import_eden::entry_name(kind, fields).to_owned();
-    import_eden::body_slots_of(thing, kind, fields, &[(name, entry)])
+    let (_, slots) = entry_and_slots(tree, entries, thing)?;
+    slots
         .into_iter()
         .find(|s| s.slot == slot)
         .map(|s| sim::setdown::Given {
             at: s.at,
             stand: s.stand,
         })
+}
+
+/// The entry `thing` reads its places from, and the slots of its that hold a body, in the thing's own axes.
+pub(crate) fn entry_and_slots(
+    tree: &Tree,
+    entries: &Json,
+    thing: Id,
+) -> Option<(Json, Vec<import_eden::BodySlot>)> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let (kind, fields) = (n.kind().as_str(), n.fields());
+    let entry = entry_of(tree, entries, kind, fields)?.into_owned();
+    let named = [(import_eden::entry_name(kind, fields).to_owned(), entry)];
+    let slots = import_eden::body_slots_of(thing, kind, fields, &named);
+    let [(_, entry)] = named;
+    Some((entry, slots))
 }
 
 /// #9283: supply only a missing holds field. A saved list, even an empty one, can be an
@@ -258,7 +270,8 @@ fn rests(tree: &Tree, ground: Id, mut node: Id) -> Option<bool> {
         if node == ground || plain(n.kind().as_str()) == FLOOR {
             return Some(true);
         }
-        if sim::ground::scene::carried(tree, h) {
+        // #4932: one that is driven has its riders in its places all along.
+        if sim::ground::scene::carried(tree, h) && !sim::ground::scene::under_way(n.fields()) {
             return Some(false);
         }
         n.place()?;

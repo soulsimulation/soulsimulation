@@ -937,8 +937,24 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     };
     let mut to_join = v.order.to_vec();
     let mut fourth = (!v.fourth_after.is_zero()).then(|| to_join.pop().unwrap());
-    for k in to_join {
+    // #10180: how many more the build says it needs, on its node, and none in a wait that is for something else.
+    let more = || {
+        let (now, _) = served_copy(&w);
+        let node = now.tree().node(now.tree().handle(parent).unwrap()).unwrap();
+        match node.fields().get(&F_MEMBER_WAIT) {
+            Some(Value::Map(wait)) => match wait.get(&10) {
+                Some(Value::Uint(n)) => Some((*n, wait.get(&4).cloned())),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    for (k, left) in to_join.into_iter().zip((0..4).rev()) {
         join(&mut hands[k]);
+        if v.short && left > 0 {
+            pass(&w, Duration::from_secs(3));
+            assert_eq!(more(), Some((left, None)), "{name}: {left} more to join");
+        }
     }
     if v.short {
         let mut leave = |k: usize| {
@@ -975,6 +991,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         assert_eq!(said(2), "member.crew-missing");
         let words = "is held until it is braced, which takes 4 together; this build has 3; next: 1 more join this build";
         assert!(said(3).ends_with(words), "{}", said(3));
+        assert_eq!(wait.get(&10), Some(&Value::Uint(1)));
         leave(v.order[0]);
         for k in [v.order[0], v.order[2]] {
             join(&mut hands[k]);
@@ -1551,6 +1568,35 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
     }
     row.now = world_tick(&w);
+    if v.short {
+        // The events say what the node said, and with four in nothing says that more are needed, whoever was busy.
+        let parts = logged_all(&w);
+        let events = parts.iter().flat_map(|p| p.effects.iter()).flat_map(|e| {
+            let at = e.envelope.at;
+            e.events.iter().flatten().map(move |ev| (at, ev))
+        });
+        let missing = Value::Bytes(b"member.crew-missing".to_vec());
+        let (mut counts, mut busy) = (Vec::new(), 0);
+        for (at, ev) in events.filter(|(_, ev)| ev.name.as_str() == "souls:member-waiting") {
+            match ev.fields.get(&10) {
+                Some(Value::Uint(n)) => counts.push((at / TICK_US, *n)),
+                _ => busy += usize::from(ev.fields.get(&2) == Some(&missing)),
+            }
+        }
+        eprintln!(
+            "{name}: so many more, by tick: {counts:?}; all in at {third_at}; {busy} waits for a busy member"
+        );
+        // One by one; then the fourth is in and the third out before anything is done, so it is one still; then the first
+        // leaves, and both are back.
+        let said: Vec<u64> = counts.iter().map(|c| c.1).collect();
+        assert_eq!(said, [3, 2, 1, 2, 1], "{name}");
+        // The bay waits for a busy member once, which the shade never does.
+        assert!(
+            v.plan == SHADE || busy > 0,
+            "{name}: nothing to compare with"
+        );
+        assert!(counts.iter().all(|c| c.0 <= third_at), "{name}");
+    }
     if told.get() > 0 {
         eprintln!(
             "{name}: {} join(s) refused as together.too-far, each followed by the walk and one more join",
