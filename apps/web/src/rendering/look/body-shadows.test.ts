@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { bakedSunShadowChunk } from '../WorldLook.ts';
-import { askStillMap, BodyShadows, coarseCopy, stillShade } from './body-shadows.ts';
+import { askMaps, bodyShade, BodyShadows, coarseCopy, stepPastBodies } from './body-shadows.ts';
 import type { LookRecord } from './record.ts';
 
 const holder = (model: string, triangles: 'few' | 'many') => {
@@ -49,23 +49,34 @@ test('at most one coarse copy is made a frame, and all at once while nobody sees
   const first = new BodyShadows(scene); first.update(['body:*'], true); assert.equal(stands(), 4); first.dispose();
 });
 
-test('a named body asks the still map for shade, with no texture more', () => {
-  const lights = bakedSunShadowChunk(THREE.ShaderChunk.lights_fragment_begin), of = (t: string) => t.replace(/^[ \t]*#include +<([\w./]+)>/gm, (_, n: string) => THREE.ShaderChunk[n as 'common']);
-  const shader = { vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader, uniforms: {} }, before = of(shader.fragmentShader).match(/uniform [^;]*sampler/g)!.length;
-  assert.equal(askStillMap(shader as never, lights), true);
-  const line = shader.fragmentShader.split('\n').find((l) => l.includes('directLight.color *=') && l.includes('min( getShadow( directionalShadowMap[ i ]'))!;
-  assert.match(line, /receiveShadow \) \? min\( .* \) : getShadow\( directionalShadowMap\[ 1 \][^;]* vDirectionalShadowCoord\[ 1 \] \);$/, 'not received: the still map alone, never the one with the bodies in it');
-  assert.equal((line.match(/\(/g) ?? []).length, (line.match(/\)/g) ?? []).length); assert.equal(of(shader.fragmentShader).match(/uniform [^;]*sampler/g)!.length, before);
-  assert.equal(askStillMap({ ...shader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as never, THREE.ShaderChunk.lights_fragment_begin), false, 'a page without the still map: left alone');
+const past = /getShadow\( directionalShadowMap\[ 0 \], [^;]*?shadowBias - uBodyDeep, [^;]*?vDirectionalShadowCoord\[ 0 \] \)/g, still = /getShadow\( directionalShadowMap\[ 1 \][^;]*?vDirectionalShadowCoord\[ 1 \] \)/g;
+const count = (text: string, what: RegExp) => (text.match(what) ?? []).length;
+test('a body asks both of the sun\'s maps and takes the darker, with no texture more: in a doorway neither the space nor what stands outside it is missed, and none counts twice', () => {
+  const page = bakedSunShadowChunk(THREE.ShaderChunk.lights_fragment_begin), of = (t: string) => t.replace(/^[ \t]*#include +<([\w./]+)>/gm, (_, n: string) => THREE.ShaderChunk[n as 'common']);
+  const fresh = () => ({ vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader, uniforms: {} }), samplers = /uniform [^;]*sampler/g, before = count(of(fresh().fragmentShader), samplers);
   // the map of a whole space (#10248) puts a branch of its own before the page's: there, too, a body must ask
-  const fresh = () => ({ ...shader, fragmentShader: THREE.ShaderLib.physical.fragmentShader }), wide = fresh(), odd = fresh(), branch = 'directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;';
-  if (!lights.includes('LOOK_SUN_SHADE')) assert.equal(askStillMap(wide as never, `#ifdef LOOK_SUN_SHADE\n${branch}\n#else\n${lights}\n#endif`), true); else assert.equal(askStillMap(wide as never, lights), true);
-  assert.match(wide.fragmentShader, /receiveShadow \) \? LOOK_SUN_SHADE : LOOK_SUN_STILL;/); assert.match(wide.fragmentShader, /: getShadow\( directionalShadowMap\[ 1 \]/); assert.doesNotMatch(wide.fragmentShader, /LOOK_SUN_SHADE : 1\.0/);
-  const strange = lights.replace('? LOOK_SUN_SHADE : 1.0;', '? 2.0 * LOOK_SUN_SHADE : 1.0;');
-  assert.equal(askStillMap(odd as never, strange === lights ? `${lights}\nfloat x = LOOK_SUN_SHADE * 2.0;` : strange), false, 'a branch it does not know: left alone, with a warning');
+  const whole = 'directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;', lights = page.includes('LOOK_SUN_SHADE') ? page : `#ifdef LOOK_SUN_SHADE\n${whole}\n#else\n${page}\n#endif`;
+  const shader = fresh(); assert.equal(askMaps(shader as never, lights), true);
+  const lines = shader.fragmentShader.split('\n').filter((l) => l.includes('uBodyDeep') && l.includes('directLight.color *=')); assert.equal(lines.length, 2);
+  for (const line of lines) {
+    const bodies = line.slice(line.indexOf(line.includes('LOOK_SUN_SHADE') ? 'LOOK_SUN_SHADE :' : ' : min(')); // where a surface receives none
+    assert.match(bodies, /: min\( .* \);$/, 'the darker of the two, never one times the other'); assert.equal(count(bodies, past), 1); assert.equal(count(bodies, /LOOK_SUN_STILL/g) + count(bodies, still), 1);
+    assert.equal(count(line, /\(/g), count(line, /\)/g));
+  }
+  assert.equal(count(of(shader.fragmentShader), samplers), before);
+  const plain = fresh(); assert.equal(askMaps(plain as never, THREE.ShaderChunk.lights_fragment_begin), false, 'a page without the second map: left alone'); assert.equal(plain.fragmentShader, fresh().fragmentShader);
+  assert.equal(askMaps(fresh() as never, lights.replace(whole, whole.replace('LOOK', '2.0 * LOOK'))), false, 'a branch it does not know: left alone, with a warning');
+});
+
+test('it steps past the whole of the largest body, as large as it is in the world', () => {
+  const { h, m } = holder('ada', 'many'), scene = new THREE.Scene(), root = new THREE.Group(); root.name = 'floaters'; scene.add(root); root.add(h); h.scale.setScalar(1.5); h.position.set(40, 1, -7); scene.updateMatrixWorld(true);
+  const bodies = new BodyShadows(scene); bodies.update(['body:*'], true); const size = new THREE.Box3().setFromObject(m).getSize(new THREE.Vector3());
+  assert.ok(bodies.deep >= Math.max(size.x, size.y, size.z) - 1e-6, `${bodies.deep} m past a body of ${size.toArray()}`); assert.ok(bodies.deep < 2 * size.length());
+  stepPastBodies(bodies.deep, { near: 1, far: 401 }); assert.ok(Math.abs(bodyShade.uniforms!.uBodyDeep.value * 400 - bodies.deep) < 1e-9);
+  bodies.update([]); assert.equal(bodies.deep, 0); bodies.dispose();
 });
 
 test('only named bodies, and none on phones', () => {
-  const { h, m } = holder('kalama', 'few'), other = new THREE.Mesh(m.geometry, m.material), asks = (o: THREE.Object3D, bodies: string[], tier: 'full' | 'phone' = 'full') => stillShade.applies(m.material, o, { subjects: { bodies } } as unknown as LookRecord, tier);
+  const { h, m } = holder('kalama', 'few'), other = new THREE.Mesh(m.geometry, m.material), asks = (o: THREE.Object3D, bodies: string[], tier: 'full' | 'phone' = 'full') => bodyShade.applies(m.material, o, { subjects: { bodies } } as unknown as LookRecord, tier);
   assert.ok(h.children.length); assert.equal(asks(m, ['body:*']), true); assert.equal(asks(m, ['body:ada']), false); assert.equal(asks(m, []), false); assert.equal(asks(other, ['body:*']), false); assert.equal(asks(m, ['body:*'], 'phone'), false);
 });

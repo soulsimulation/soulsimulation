@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { ShadowProxyMesh, trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { lookMatches } from './groups/subjects.ts';
+import { insertShaderText } from './material-hooks.ts';
 import type { LookPatch, LookShader } from './registry.ts';
 
 /** More triangles than this in one mesh: a coarse copy casts. */
@@ -38,20 +39,23 @@ export function coarseCopy(from: THREE.BufferGeometry, grid = GRID): THREE.Buffe
   g.computeBoundingSphere(); return g;
 }
 
-type Cast = { model: string; undo: (() => void)[]; /** Its meshes that do not cast yet. */ wait: THREE.Mesh[] };
+type Cast = { model: string; undo: (() => void)[]; /** Its meshes, and those that do not cast yet. */ meshes: THREE.Mesh[]; wait: THREE.Mesh[] };
 /** What the page says a holder draws (engine-view/floaters.ts), as `subjects.bodies` names it. */
 const nameOf = (holder: THREE.Object3D) => `body:${String(holder.userData.bodyModel)}`;
 const named = (of: readonly string[], name: string) => lookMatches(of, null, { name, userData: {}, parent: null } as unknown as THREE.Object3D);
 
-const meshesOf = (holder: THREE.Object3D) => { const all: THREE.Mesh[] = []; holder.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.castShadow && !m.userData.shadowProxy) all.push(m); }); return all; };
+const meshesOf = (holder: THREE.Object3D) => { const all: THREE.Mesh[] = []; holder.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.userData.shadowProxy) all.push(m); }); return all; };
 /** It may cast itself: few triangles, or a shape that bends. */
 const light = (m: THREE.Mesh) => (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3 <= HEAVY || (m as THREE.SkinnedMesh).isSkinnedMesh;
 
+const BODY = new THREE.Sphere(), MESH = new THREE.Sphere();
 export class BodyShadows {
   private readonly scene: THREE.Scene;
   private readonly all = new Map<THREE.Object3D, Cast>();
   private readonly coarse = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly unseen = new THREE.MeshBasicMaterial({ name: 'shadow-proxy', colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+  /** Metres through the thickest of them, any way: nothing of a body is farther than this from the rest of it. */
+  deep = 0;
   constructor(scene: THREE.Scene) { this.scene = scene; }
   get count() { return this.all.size; }
 
@@ -64,12 +68,17 @@ export class BodyShadows {
     for (const [holder, { model, undo }] of this.all) if (!here.has(holder) || model !== nameOf(holder) || !named(of, model)) { for (const u of undo) u(); this.all.delete(holder); }
     let left = now ? Infinity : 1;
     for (const holder of here) {
-      let b = this.all.get(holder); if (!b) { const model = nameOf(holder); if (!named(of, model)) continue; this.all.set(holder, b = { model, undo: [], wait: meshesOf(holder) }); }
+      let b = this.all.get(holder); if (!b) { const model = nameOf(holder); if (!named(of, model)) continue; const meshes = meshesOf(holder); this.all.set(holder, b = { model, undo: [], meshes, wait: meshes.filter((m) => !m.castShadow) }); }
       if (b.wait.length) b.wait = b.wait.filter((m) => {
         if (light(m)) { m.castShadow = true; b.undo.push(() => { m.castShadow = false; }); return false; }
         let g = this.coarse.get(m.geometry); if (!g) { if (left < 1) return true; left--; this.coarse.set(m.geometry, g = coarseCopy(m.geometry)); }
         b.undo.push(this.stand(m, g)); return false;
       });
+    }
+    this.deep = 0;
+    for (const { meshes } of this.all.values()) {
+      BODY.makeEmpty(); for (const { geometry: g, matrixWorld } of meshes) { if (!g.boundingSphere) g.computeBoundingSphere(); BODY.union(MESH.copy(g.boundingSphere!).applyMatrix4(matrixWorld)); }
+      this.deep = Math.max(this.deep, 2 * BODY.radius);
     }
   }
   private stand(m: THREE.Mesh, g: THREE.BufferGeometry): () => void {
@@ -80,28 +89,36 @@ export class BodyShadows {
   dispose() { this.update([]); for (const g of this.coarse.values()) g.dispose(); this.coarse.clear(); this.unseen.dispose(); }
 }
 
-/** What a named body's surface wears: it stands in the shade of what stands still (#10272).
+/** What a named body's surface wears: it stands in the shade of other things (#10272).
  *
  *  The page draws these bodies with `receiveShadow` off, which in three is a switch inside the shader: both of the sun's maps
- *  are there and nobody asks them. This asks the second one, which keeps the still things (WorldLook.bakedSunShadowChunk) and
- *  never a body, so none can shade itself with the coarse copy above. Each point asks for itself, through the same soft
- *  filter as the ground: a shadow's edge runs from the floor over the body. It takes no texture more. */
-export const stillShade: LookPatch = {
-  id: 'body-still-shade', order: 40,
+ *  are there and nobody asks them. This asks both and takes the darker, so what stands in both counts once. The second keeps
+ *  still things, or those of one space (still-sun.ts), and never a body. The first, about the camera, holds all the rest, and
+ *  with it the coarse copy above: a point asks there from as far towards the sun as a body is thick, past all of its own.
+ *  Each point asks for itself, through the same soft filter as the ground: a shadow's edge runs from the floor over the
+ *  body. It takes no texture more. */
+const bodyDeep = { value: 0 };
+/** Before each draw: how far that is, in the first map's own depth. */
+export function stepPastBodies(deep: number, { near, far }: { near: number; far: number }) { bodyDeep.value = deep / (far - near); }
+export const bodyShade: LookPatch = {
+  id: 'body-shade', order: 40,
   applies: (material, object, { subjects: { bodies } }, tier) => {
     if (tier !== 'full' || !bodies.length || !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial) return false;
     for (let o = object; o; o = o.parent) if (typeof o.userData.bodyModel === 'string') return named(bodies, nameOf(o));
     return false;
   },
-  patch: (shader) => askStillMap(shader),
+  uniforms: { uBodyDeep: bodyDeep },
+  patch: (shader) => askMaps(shader),
 };
 const LIGHTS = '#include <lights_fragment_begin>';
-/** Both maps where a surface receives shadows, else the still one alone. False where the page has no such map. With the map of
- *  a whole space (sun-shade.ts) the same choice stands there a second time, under names of its own. */
-export function askStillMap(shader: LookShader, lights: string = THREE.ShaderChunk.lights_fragment_begin): boolean {
+const PAST_ITSELF = 'getShadow( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ].shadowMapSize, directionalLightShadows[ 0 ].shadowIntensity, directionalLightShadows[ 0 ].shadowBias - uBodyDeep, directionalLightShadows[ 0 ].shadowRadius, vDirectionalShadowCoord[ 0 ] )';
+/** Where a surface receives no shadows, both maps too, the first from beyond the body. False where the page has no second
+ *  map. With the map of a whole space (sun-shade.ts) the same choice stands there a second time, under names of its own. */
+export function askMaps(shader: LookShader, lights: string = THREE.ShaderChunk.lights_fragment_begin): boolean {
   const both = /\? min\( (getShadow\( directionalShadowMap\[ i \][^;]*\)), (getShadow\( directionalShadowMap\[ 1 \][^;]*\)) \) : 1\.0;/, whole = '? LOOK_SUN_SHADE : 1.0;';
   if (!shader.fragmentShader.includes(LIGHTS) || !both.test(lights) || (lights.includes('LOOK_SUN_SHADE') && !lights.includes(whole))) return false;
-  const text = lights.replace(whole, '? LOOK_SUN_SHADE : LOOK_SUN_STILL;').replace(both, (_, own: string, still: string) => `? min( ${own}, ${still} ) : ${still};`);
+  if (!insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform float uBodyDeep;')) return false;
+  const text = lights.replace(whole, () => `? LOOK_SUN_SHADE : min( LOOK_SUN_STILL, ${PAST_ITSELF} );`).replace(both, (_, own: string, still: string) => `? min( ${own}, ${still} ) : min( ${still}, ${PAST_ITSELF} );`);
   shader.fragmentShader = shader.fragmentShader.replace(LIGHTS, () => text);
   return true;
 }
