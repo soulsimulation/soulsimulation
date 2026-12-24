@@ -1502,7 +1502,7 @@ pub(crate) fn filled(tree: &Tree, plan: Id) -> usize {
 }
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
-const MOVED_OFF: i64 = 100_000;
+pub(crate) const MOVED_OFF: i64 = 100_000;
 
 /// Whether a body that stood in the way at `was` is out of it now, at `now` or gone: the one rule for trying again what
 /// it kept a build from (#8717 part 2, #9185).
