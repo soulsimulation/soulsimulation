@@ -1,0 +1,43 @@
+# Trial, never merged: what a world's saved history writes in an hour of a creator's edits. Fake minds, a world of its own.
+name: trial-n25-kept
+on: { push: { branches: [trial/n25-kept] } }
+permissions: { contents: read }
+concurrency: { group: trial-n25-kept, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Packages
+        run: |
+          pnpm install --frozen-lockfile 2>&1 | tail -3
+      - name: Engine programs
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update --target wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld 2>&1 | tail -2
+          cargo build --release --locked -p directoryd --bin register-world 2>&1 | tail -1
+          cargo build --release --locked -p assets --bin assets-check 2>&1 | tail -1
+          bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked 2>&1 | tail -1
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: Measure
+        run: |
+          df -h / /dev/shm | cat; free -g | cat; r=0
+          mkdir -p "$RUNNER_TEMP/w"; export WORK="$RUNNER_TEMP/w"
+          node .trial/kept.mjs "$PWD" "$RUNNER_TEMP/out" eden 3 || r=1
+          node .trial/kept.mjs "$PWD" "$RUNNER_TEMP/out" 4000 3 || r=1
+          for f in "$RUNNER_TEMP"/out/*.json; do echo "ROW $f"; cat "$f"; echo; done
+          for f in "$RUNNER_TEMP"/out/*-run.log "$RUNNER_TEMP"/out/*-worldd.log; do echo "LOG $f"; tail -25 "$f" | cut -c1-300; done
+          exit $r
