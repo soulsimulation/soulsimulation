@@ -343,12 +343,7 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
             let (mut t, _) = common::town(b"souls/crossers-test/1");
             let mut c = Runner::new(TICK);
             let a = stand(&t, id(1), ground, beside(outer, away, out, side));
-            let b = stand(
-                &t,
-                id(2),
-                ground,
-                beside(outer, away, out + lead, -side),
-            );
+            let b = stand(&t, id(2), ground, beside(outer, away, out + lead, -side));
             let to = |side: i64| beside(inner, inside, 3_000_000, side);
             walk(&mut c, &mut t, a, SPEED, floor, to(-side.max(400_000))).expect("the walk in");
             walk(&mut c, &mut t, b, SPEED, floor, to(side.max(400_000))).expect("the walk in");
@@ -369,10 +364,19 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
                     break;
                 }
             }
-            println!("#10258 {out} out, side {side}, lead {lead}: both there at tick {there}, both carried at once: {met}");
-            assert!(there > 0, "side {side} lead {lead}: both arrive within 30 s");
+            println!(
+                "#10258 {out} out, side {side}, lead {lead}: both there at tick {there}, both carried at once: {met}"
+            );
+            assert!(
+                there > 0,
+                "side {side} lead {lead}: both arrive within 30 s"
+            );
             for w in [id(1), id(2)] {
-                assert!(matches!(c.ended[&w].1, Progress::Done), "{:?}", c.ended[&w].1);
+                assert!(
+                    matches!(c.ended[&w].1, Progress::Done),
+                    "{:?}",
+                    c.ended[&w].1
+                );
             }
             last = last.max(there);
         }
