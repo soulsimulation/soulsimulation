@@ -989,10 +989,11 @@ function speed(v, path, err) {
 function vehicle(entry, err) {
   const v = entry.vehicle, slots = isObj(entry.slots) ? entry.slots : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(v)) { err('vehicle', 'an object: {"drive", "steer", "speed_mm_s", "ground"}'); return; }
-  only(v, ['drive', 'steer', 'speed_mm_s', 'ground'], 'vehicle', err);
+  only(v, ['drive', 'steer', 'speed_mm_s', 'turn_mm', 'ground'], 'vehicle', err);
   if (entry.owner !== 'thing') err('owner', 'a vehicle is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a vehicle says its size: the bounds');
   speed(v, 'vehicle', err);
+  if (v.turn_mm !== undefined && !(isInt(v.turn_mm) && v.turn_mm > 0 && v.ground === 'level')) err('vehicle.turn_mm', 'on level ground only: the radius of its tightest bend in whole millimetres, above zero');
   const d = slots[v.drive];
   if (!(typeof v.drive === 'string' && isObj(d) && d.admits === 'body' && d.posture === 'sit' && d.most === 1)) err('vehicle.drive', 'names a slot of this kind that admits one body, sitting: the drive seat');
   const f = forms[v.steer];
