@@ -10,7 +10,7 @@ import { V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { DT, TICK_US, TICKS } from './takes.ts';
-import type { Seeked } from './history-worker.ts';
+import type { HistoryTransition, Seeked } from './history-worker.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000;
@@ -250,14 +250,16 @@ test('#4932: a Soul in the saddle of a thing that is driven off stays seated, go
   b.receive({ t: 'snapshot', s: { nodes, removed: [] } });
   for (let n = 0; n < 16; n++) {
     const p = part(n).p, on = p.to > start && p.from < end;
-    b.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : n === 7 ? [put] : [], ...(on ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
+    b.receive({ t: 'part', p: { ...p, nodes: n === 2 ? [driven] : n === 7 ? [put, nodes[2]] : [], removed: n === 7 ? ['w.5', nodes[2].id] : [], ...(on ? { courses: coursePlaces(goes, [driven], p.from, p.to) } : {}) } });
   }
-  // the same looked back at: one bundle of the history, in which it sets out and is put down
+  // the same looked back at: one bundle of the history, in which it sets out and is put down: the history has it gone and there
+  // again in that moment, its rider with it, here a moment after a change of something else
   const past = new V2Bridge({ rulesVersion: 'test/1' }, undefined, TICKS), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
-  const transitions = [[start, driven], [end, put]].map(([at, n]) => ({ at: at as number, nodes: [n as typeof put], removed: [], samples: [] }));
+  const rider = nodes[2], change = (at: number, nodes: object[], removed: string[] = []) => ({ at, nodes, removed, samples: [] });
+  const transitions = [change(start, [driven]), change(end - 900_000, [world]), change(end, [], [rider.id, 'w.5']), change(end, [put, rider])] as unknown as HistoryTransition[];
   const s = { seq: 1, at: T0, start: T0, length: 8_000_000, next: null, nodes, samples: [], timeline: { from: T0, transitions }, courses: coursesOver(goes, nodes, transitions, T0, T0 + 8_000_000) };
   const take = () => { for (const c of past.view.takes.chunks) got.set(c.fromTick, c); };
-  feedBundle(s as unknown as Seeked, past, undefined, take, true, 500_000);
+  feedBundle(s as unknown as Seeked, past, undefined, take, true, 6 * TICKS * TICK_US);
   for (let t = end; t <= T0 + 8_000_000; t += 500_000) { past.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: t } }); take(); }
   for (const chunks of [b.view.takes.chunks, [...got.values()]]) {
     const at = (s: number) => {

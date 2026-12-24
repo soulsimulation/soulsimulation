@@ -315,7 +315,6 @@ export class V2Bridge {
     if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
-    for (const id of p.removed) for (const k of [...this.places.keys()]) if (k === id || k.startsWith(`${id}#`)) this.places.delete(k);
     keepPlaces(this.places, p.courses);
     this.keepLeaves(p.leaves);
     // K2: a record that changes a body's frame or slot (a sit, a stand, a step inside) lands after the part's own motion
@@ -1012,8 +1011,12 @@ export class V2Bridge {
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
     keepPlaces(this.places, undefined, cut);
-    // #4932: a way that ended before all that is kept is no longer read
-    for (const [k, flat] of this.places) if (flat[flat.length - 4] <= cut && !this.nodes.get(k.split('#')[0])?.course && !k.includes('#')) { this.places.delete(k); this.places.delete(facingKey(k)); }
+    // #4932: a way that ended before all that is kept is no longer read: of a thing put down, or gone. Not dropped as it
+    // goes: the second before is made after that, and one taken up and set down in one moment is both gone and there
+    for (const [k, flat] of this.places) {
+      const [id, of] = k.split('#'), n = this.nodes.get(id);
+      if (flat[flat.length - 4] <= cut && (!n || !n.course && (!of || k === facingKey(id)))) this.places.delete(k);
+    }
     for (const t of this.told.keys()) if (t < cut) this.told.delete(t);
     for (const [id, t] of this.tracks) {
       if (t.gone !== null && t.gone < cut) { this.tracks.delete(id); continue; }
