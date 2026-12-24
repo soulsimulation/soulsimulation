@@ -262,9 +262,9 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
 #[test]
 fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     let l = seeded("line-own");
-    // Served once: its log has its first part.
+    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
     let (first, _) = l.serve(&[]);
-    pass(&l.w, Duration::from_secs(1));
+    l.until("it is laid", |c| !c.calls.is_empty());
     drop(first);
     let [car_1, car_2] = CARS.map(|c| l.ids[c]);
     let soul = l.w.souls[1].to_value();

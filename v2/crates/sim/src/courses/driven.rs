@@ -783,8 +783,8 @@ type Step = (usize, Vec<Pose>, i64, bool);
 pub enum Found {
     /// A way to the point asked for: the poses it goes through, the first where the thing stands.
     Way(Vec<Pose>),
-    /// None; and about the nearest place to it that the thing can come to: one it was found a way to, within its own
-    /// length of the nearest square of ground that is joined to where it stands. That may be where it stands.
+    /// None; and a place the thing can come to, the nearest to the point that a way was found to: within its own length
+    /// of the nearest ground read that is joined to where it stands. That may be where it stands.
     None(Option<Xz>),
     /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
     /// that the thing can come to, the nearest it was found a way to.
@@ -900,10 +900,11 @@ impl Seek {
     /// squares at most before it goes on in the next slice.
     fn ended(&mut self, now: usize) -> Option<Found> {
         let tried = self.nearest.map(|(_, at)| at);
-        self.cut |= self.tries == 0 || self.may.left == 0;
         if self.short {
             return Some(self.none(tried));
         }
+        // Only this says whether there is no way; what follows finds a place to name.
+        self.cut = self.tries == 0 || self.may.left == 0;
         // From where it stands, square by square toward the point, as far as it goes.
         let (out, may) = self.out.get_or_insert_with(|| {
             let left = SQUARES_MOST / 8;
@@ -914,7 +915,6 @@ impl Seek {
         if let Read::Later = out.far(&self.ground, &self.make, aim, may) {
             return None;
         }
-        self.cut |= may.left == 0;
         let near = out
             .done
             .keys()
