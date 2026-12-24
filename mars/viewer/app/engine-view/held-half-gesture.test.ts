@@ -57,6 +57,11 @@ test('#10436: folded arms are not half drawn beside a held thing, and empty hand
             }
             assert(first.distanceTo(last)>.4&&most<.1,`${was?'left':'taken'}: ${first.distanceTo(last).toFixed(2)} m in all, at most ${most.toFixed(3)} m in 20 ms`);
           }
+          // put down again before the arm is there: it turns back from where it is
+          const taken={at:from,hands:['right'] as const,sample:sample(0)}, away=.15;
+          const before=body(from+away,{...holds(2),heldArmOrigin:{...taken,age:away,history:[]}}).left;
+          const after=body(from+away,{...holds(0),heldArmOrigin:{at:from+away,age:0,hands:['right'],sample:sample(2),history:[{offset:away,...taken,age:away}]}}).left;
+          assert(before.distanceTo(after)<1e-3,`taken and put down within ${away} s: the other hand jumps ${before.distanceTo(after).toFixed(3)} m`);
         } finally {views.clear();}
       });
     }
