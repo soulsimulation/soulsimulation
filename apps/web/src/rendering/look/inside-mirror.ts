@@ -52,11 +52,12 @@ export class InsideMirror {
       if ( uVeil > 0.0 ) light = undoToe( light, uVeil );
       gl_FragColor = vec4( mix( textureLod( uSky, direction(), 0.0 ).rgb, light / uExposure, c.a ), 1.0 );
     }`);
-  private readonly filter = material({ uFrom: { value: null }, uRough: { value: 0 }, uTexels: { value: 0 } }, /* glsl */`
-    uniform samplerCube uFrom; uniform float uRough, uTexels;
+  private readonly filter = material({ uFrom: { value: null }, uRough: { value: 0 }, uTexels: { value: 0 }, uSky: { value: null }, uSkyLod: { value: 0 }, uShare: { value: 1 } }, /* glsl */`
+    uniform samplerCube uFrom, uSky; uniform float uRough, uTexels, uSkyLod, uShare;
+    vec4 share( vec3 light, vec3 n ) { return vec4( uShare < 1.0 ? mix( textureLod( uSky, n, uSkyLod ).rgb, light, uShare ) : light, 1.0 ); }
     void main() {
       vec3 n = direction(), sum = vec3( 0.0 ); float weight = 0.0, a2 = pow( uRough, 4.0 );
-      if ( uRough == 0.0 ) { gl_FragColor = vec4( textureLod( uFrom, n, 0.0 ).rgb, 1.0 ); return; }
+      if ( uRough == 0.0 ) { gl_FragColor = share( textureLod( uFrom, n, 0.0 ).rgb, n ); return; }
       vec3 t = normalize( cross( abs( n.y ) < 0.9 ? vec3( 0.0, 1.0, 0.0 ) : vec3( 1.0, 0.0, 0.0 ), n ) ), b = cross( n, t );
       for ( int i = 0; i < 48; i ++ ) { // GGX, looking straight at the surface; each sample from the level its share of the lobe covers
         float x = ( float( i ) + 0.5 ) / 48.0, q = 1.0 / ( 1.0 - x + a2 * x ), l = ( 1.0 - x - a2 * x ) * q, phi = float( i ) * 2.39996323;
@@ -64,10 +65,12 @@ export class InsideMirror {
         vec3 d = n * l + ( t * cos( phi ) + b * sin( phi ) ) * 2.0 * sqrt( a2 * x * ( 1.0 - x ) ) * q;
         sum += textureLod( uFrom, d, max( 0.0, 0.5 * log2( a2 * q * q * uTexels / 48.0 ) + 0.5 ) ).rgb * l; weight += l;
       }
-      gl_FragColor = vec4( sum / weight, 1.0 );
+      gl_FragColor = share( sum / weight, n );
     }`);
   /** How many of SIDES are drawn; 6: all. */
-  private side = 6;
+  private side = 6; private made = false;
+  /** How much of the picture the filtered map holds. */
+  share = 1;
 
   constructor(size: number) {
     this.size = size;
@@ -97,13 +100,23 @@ export class InsideMirror {
       u.uExposure.value = exposure;
       u.uNeutral.value = tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = tone.veil; u.uDrawn.value = this.view.texture; u.uSky.value = sky;
       this.sides.texture.mipmapsAutoUpdate = this.side === 5;
-      this.face(renderer, this.sides, 0, side, this.toLight);
-      if (++this.side < 6) return false;
-      const f = this.filter.uniforms, last = this.out.texture.mipmaps.length - 1;
-      f.uFrom.value = this.sides.texture; f.uTexels.value = 6 * this.size * this.size;
-      for (let i = 0; i <= last; i++) { f.uRough.value = 1 - Math.sqrt(1 - i / last); for (let s = 0; s < 6; s++) this.face(renderer, this.out, i, s, this.filter); }
-      return true;
+      // both programs are asked for with the first side, into a map that holds nothing yet
+      if (!whole(() => { this.face(renderer, this.sides, 0, side, this.toLight); if (!this.made) this.face(renderer, this.out, 0, 0, this.filter); })) return false;
+      this.made = true; if (++this.side < 6) return false;
+      this.sift(renderer, sky); return true;
     } catch (e) { this.side = 6; throw e; } finally { renderer.setRenderTarget(target, face, level); }
+  }
+
+  /** The filtered map anew, with `share` of the picture in it and the rest the sky's light, as whatever mirrors it had it before there was a picture. */
+  rise(renderer: THREE.WebGLRenderer, sky: THREE.Texture, share: number) {
+    this.share = share; if (this.busy) return; // the sides are being drawn: their last one does it
+    const target = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+    try { this.sift(renderer, sky); } finally { renderer.setRenderTarget(target, face, level); }
+  }
+  private sift(renderer: THREE.WebGLRenderer, sky: THREE.Texture) {
+    const f = this.filter.uniforms, last = this.out.texture.mipmaps.length - 1, levels = Math.max(sky.mipmaps?.length ?? 0, 1) - 1;
+    f.uFrom.value = this.sides.texture; f.uTexels.value = 6 * this.size * this.size; f.uSky.value = sky; f.uShare.value = this.share;
+    for (let i = 0; i <= last; i++) { f.uSkyLod.value = i * levels / last; f.uRough.value = 1 - Math.sqrt(1 - i / last); for (let s = 0; s < 6; s++) this.face(renderer, this.out, i, s, this.filter); }
   }
 
   /** The scene from `camera` into `view`; returns the exposure it was drawn with, or null if not all of it could be drawn yet. */

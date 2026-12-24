@@ -252,10 +252,14 @@ export class GroundLight {
       if (!this.ready) return;
       if (now.shell?.mask !== this.hall?.mask) this.enter(now);
       if (this.hall && this.hall.next < 12 && !this.work) do this.lookRound(now); while (shot && this.hall.next < 12);
-      this.relight(now);
-      this.follow(now, settling);
-      const all = settling || !this.filled;
-      for (let i = 0; i < (all ? LAYERS : 2); i++) { this.gather(now, this.layer, all || shot ? 1 : EASE); this.layer = (this.layer + 1) % LAYERS; }
+      const all = settling || !this.filled, light = () => {
+        this.relight(now);
+        this.follow(now, settling);
+        for (let i = 0; i < (all ? LAYERS : 2); i++) { this.gather(now, this.layer, all || shot ? 1 : EASE); this.layer = (this.layer + 1) % LAYERS; }
+      };
+      if (this.filled) light();
+      // the first time none of its programs is there; those a hall needs later are asked for with them, into maps nothing has read yet
+      else if (!now.whole(() => { this.fill(renderer, this.own, this.flat); this.fill(renderer, this.sends, this.sent); light(); })) { this.noted = null; this.follows = 0; if (this.hall) this.hall.lit = false; return; }
       this.filled = true;
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
@@ -281,15 +285,17 @@ export class GroundLight {
   private step(now: GroundLightNow) {
     const w = this.work!, { renderer, tuning } = now, half = tuning.across / 2;
     // a quarter at a time: first what lies on the ground, then the roofs over it
+    if (w.part === 8) return this.understood(now);
     const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level + tuning.cut;
     const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
     if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); if (!this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights, w.sorted.hooked)) return; }
     else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); if (!this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part, [], w.sorted.hooked)) return; }
-    if (++w.part < 8) return;
-    this.understand(renderer, tuning);
+    if (++w.part === 8) this.understood(now);
+  }
+  private understood({ renderer, tuning, whole }: GroundLightNow) {
+    if (!whole(() => { this.understand(renderer, tuning); this.move(renderer, tuning); })) return;
     this.work = null; this.drawings++; this.ready = true;
-    [this.seen, this.next] = [this.next, this.seen];
-    this.move(renderer, tuning);
+    [this.seen, this.next] = [this.next, this.seen]; [this.grid, this.other] = [this.other, this.grid];
   }
   /** A camera `y` metres up looks straight down; right is +x, up in the picture is -z. */
   private aim(x: number, z: number, y: number, far: number, left: number, right: number, bottom: number, top: number) {
@@ -486,13 +492,12 @@ export class GroundLight {
       gl_FragColor = all( equal( at.xy, clamp( at.xy, 0.0, 1.0 ) ) ) ? textureLod( uGroundLight, at, 0.0 ) : vec4( 0.0 );
     }`);
   private move(renderer: THREE.WebGLRenderer, { across, high }: GroundLightTuning) {
-    const { x, z, level } = this.seen.place, to = this.other, from = this.grid;
+    const { x, z, level } = this.next.place, to = this.other, from = this.grid;
     to.min.set(x - across / 2, level - UNDER, z - across / 2); to.size.set(across, high, across);
     // the first time there is nothing to take over yet: done all the same, or its program is made while somebody walks
     if (!this.filled) renderer.initRenderTarget(from.target);
     const u = this.carry.uniforms; u.uGroundLight.value = from.target.texture; u.uFromMin.value.copy(from.min); u.uFromSize.value.copy(from.size); u.uMin.value.copy(to.min); u.uSize.value.copy(to.size);
     for (let i = 0; i < LAYERS; i++) { u.uHigh.value = to.min.y + layerHeight(i, high); this.fill(renderer, this.carry, to.target, i); }
-    this.grid = to; this.other = from;
   }
 
   private readonly shine = Object.assign(screen({

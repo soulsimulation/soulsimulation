@@ -7,6 +7,7 @@ import { aside } from './detail.ts';
 import { GroundNotes } from './notes.ts';
 import type { Square } from './still.ts';
 import { FAR, GROUND_LAYOUT } from './surface.ts';
+import type { LookFrameContext } from '../registry.ts';
 
 export type Region = { x: number; z: number; size: number; base: number };
 /** `tended`: raked and trodden, not blown over. */
@@ -112,7 +113,9 @@ const FAR_STEP = FAR / 8;
 
 /** The pictures are made a piece a frame, beside the ones in use, and change places with them when they are done. All
  *  programs and materials live as long as the map. */
+const AT_ONCE: LookFrameContext['whole'] = (draw) => { draw(); return true; };
 export class GroundMap {
+  private whole = AT_ONCE;
   /** Goes up with every finished map. */
   version = 0;
   /** Where the wind blows to: its share along x and z. */
@@ -152,7 +155,7 @@ export class GroundMap {
     this.next.region = region; this.notes.start(region, SIDE, grounds, standing, scales, changed, eye); this.work = this.make(renderer, region, grounds, standing, scales, detail);
   }
   /** The next piece, and the page's own part of it until `until`. A failed one gives the attempt up, and the pictures in use stay. */
-  step(until = Infinity): void { if (!this.busy) return; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
+  step(until = Infinity, whole: LookFrameContext['whole'] = AT_ONCE): void { if (!this.busy) return; this.whole = whole; try { this.notes.step(until); if (this.work?.next().done) this.work = null; } catch (e) { this.work = null; this.notes.stop(); this.next.region = null; console.warn('look: ground map not made:', e); } }
   private *make(renderer: THREE.WebGLRenderer, region: Region, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, detail: THREE.Texture): Generator<void, void> {
     const { x, z, size, base } = region, half = size / 2, texel = size / SIDE, to = this.next, wind = this.wind.set(Math.cos(scales.wind), Math.sin(scales.wind));
     // looking straight down, with +x to the right and +z up in the picture, so that a place's texel is its share of the square
@@ -175,15 +178,17 @@ export class GroundMap {
       });
       return scenes;
     };
+    /** Its programs are linked beside the page: a draw is made again until it has them. */
+    const whole = (work: () => void) => this.whole(work, 'soon');
     /** A list of scenes into one picture, one a frame. */
     const draw = function* (target: THREE.WebGLRenderTarget, alpha: number, scenes: readonly THREE.Scene[]) {
-      let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { aside(renderer, () => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }); first = false; yield; }
+      let first = true; for (const scene of scenes.length ? scenes : [new THREE.Scene()]) { while (!whole(() => aside(renderer, () => { renderer.setRenderTarget(target); renderer.setClearColor(0x000000, alpha); renderer.autoClear = first; renderer.render(scene, camera); }))) yield; first = false; yield; }
     };
     const { quad, stage, eye } = this;
     /** One full-screen pass, in strips. */
     const pass = function* (target: THREE.WebGLRenderTarget, material: THREE.ShaderMaterial, strips = 1) {
       const { width, height } = target;
-      for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); aside(renderer, () => { renderer.setRenderTarget(target); renderer.render(stage, eye); }); yield; }
+      for (let k = 0; k < strips; k++) { quad.material = material; target.scissorTest = strips > 1; target.scissor.set(0, Math.floor(height * k / strips), width, Math.ceil(height / strips)); while (!whole(() => aside(renderer, () => { renderer.setRenderTarget(target); renderer.render(stage, eye); }))) yield; yield; }
       target.scissorTest = false; target.scissor.set(0, 0, width, height);
     };
     yield* draw(to.colour, NONE, proxies(grounds.map((g) => g.mesh), (mesh) => {

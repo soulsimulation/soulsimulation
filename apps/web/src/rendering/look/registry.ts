@@ -43,9 +43,10 @@ export type LookFrameContext = {
   /** Links the programs of something new beside the page, with the look's patches, before it is shown: resolves when they are ready.
    *  Not `compileObject` itself: that would link them bare, and the first draw once more. */
   link(root: THREE.Object3D): Promise<void>;
-  /** `draw` draws the page's scene into a map that is kept. False: programs for it are still being linked, what needs them is missing,
-   *  and the same draw has to be made again in another frame. The page isn't held up for them. */
-  whole(draw: () => void): boolean;
+  /** `draw` draws into something that is kept: the page's scene, or a pass of the feature's own. False: programs for it are still being
+   *  linked, what needs them is missing, and all of it has to be made again in another frame; the page isn't held up for them. Behind the
+   *  page's cover it isn't tried at all, or with 'soon' it is, or with 'first' the cover stays until it is made. */
+  whole(draw: () => void, when?: 'after' | 'soon' | 'first'): boolean;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */

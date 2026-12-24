@@ -9,7 +9,7 @@ import { resolveLook, type LookRecord, type LookValues, type WorldLookEntry } fr
 import { drawsHalfFloat, ScenePasses } from './scene-passes.ts';
 import type { LookTier } from './tiered.ts';
 import { arrivalOver, whenMarked } from '../../arrival-marks.ts';
-import { Unhurried } from './unhurried.ts';
+import { Unhurried, type When } from './unhurried.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 
 export type LookNextOptions = { worldId: string; tier: LookTier; search: string; renderer: THREE.WebGLRenderer; scene: THREE.Scene;
@@ -84,7 +84,7 @@ export class LookNext {
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
   private readonly link = (root: THREE.Object3D) => { this.scan(root); return compileObject(root); };
-  private readonly whole = (draw: () => void) => this.unhurried.whole(this.options.scene, draw);
+  private readonly whole = (draw: () => void, when?: When) => this.unhurried.whole(draw, when);
   /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into
    *  a batch. three closes that list when it knows what is in view and before it draws any of it: there new ones are patched, so
    *  that a program is linked once, with the look's patches, and not first without them. The list is the scene's as long as the

@@ -46,8 +46,10 @@ void test('three itself holds the page for every program in the frame that needs
   assert.equal(left, 4, 'the pane is drawn twice'); assert.ok(shadows > 0 && shadows <= 2, 'the map of the shadows is drawn whole at once'); assert.equal(seen.linked, linked, 'and all are asked for at once');
   assert.equal(frame(), 4); assert.equal(seen.held, shadows, 'nobody waits');
   // a picture that is kept, from another place: not whole, so it is drawn again; and then it is
-  const above = new THREE.PerspectiveCamera(60, 1, 0.1, 100), kept = () => calm.whole(scene, () => renderer.render(scene, above)); above.position.z = 6; assert.equal(kept(), false); assert.equal(calm.count(), 0, 'told apart from the picture itself'); assert.equal(seen.held, shadows);
-  seen.ready = true; seen.drawn = 0; assert.equal(frame(), 0); assert.equal(seen.drawn, drawn, 'then all of it is drawn'); assert.equal(seen.linked, linked, 'none is linked twice'); assert.equal(seen.held, shadows);
+  const above = new THREE.PerspectiveCamera(60, 1, 0.1, 100), kept = () => calm.whole(() => renderer.render(scene, above), 'soon'); above.position.z = 6; let made = 0; assert.equal(calm.whole(() => { made++; }), false); assert.equal(made, 0, 'behind the cover it isn\'t tried unless asked for'); assert.equal(kept(), false); assert.equal(calm.count(), 0, 'told apart from the picture itself'); assert.equal(seen.held, shadows);
+  assert.equal(calm.whole(() => renderer.render(scene, above), 'first'), false); assert.ok(calm.count() > 0, 'the cover waits for this one');
+  // a few first draws a frame, for each costs time: then all of it is there
+  seen.ready = true; const lefts = [frame()]; while (lefts.at(-1)! && lefts.length < 9) lefts.push(frame()); assert.ok(lefts.length < 5 && lefts.every((n, i) => !i || n < lefts[i - 1]!), `${lefts}`); seen.drawn = 0; assert.equal(frame(), 0); assert.equal(seen.drawn, drawn); assert.equal(seen.linked, linked, 'none is linked twice'); assert.equal(seen.held, shadows);
 
   // afterwards only what is named is left out; the rest is three's own again, and so is everything once it has ended
   const add = () => { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); o.material.defines = { A: scene.children.length }; scene.add(o); return o.material; };
@@ -66,9 +68,19 @@ void test('what is drawn once and kept is never left out, and a renderer that ca
 
 void test('a kept picture is made again until it is whole, and five seconds after the cover went it waits for what it lacks, once', (t) => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), told = t.mock.method(console, 'warn', () => {}); let now = 1000; t.mock.method(performance, 'now', () => now);
-  const kept = () => calm.whole(scene, () => renderer.render(scene, camera)); calm.start(renderer); assert.equal(kept(), false); now += 15_000; assert.equal(kept(), false, 'behind the cover it may take longer');
+  const kept = () => calm.whole(() => renderer.render(scene, camera), 'soon'); calm.start(renderer); assert.equal(kept(), false); now += 15_000; assert.equal(kept(), false, 'behind the cover it may take longer');
   calm.watched(new Set()); now += 4900; assert.equal(kept(), false); assert.equal(seen.held, 0); now += 200; seen.drawn = 0; assert.equal(kept(), true); assert.ok(seen.held >= 3); assert.equal(seen.drawn, 4, 'all of it'); assert.equal(told.mock.calls.filter((c) => /still had no program/.test(String(c.arguments[0]))).length, 1);
   const { held } = seen; assert.equal(kept(), true); assert.equal(seen.held, held); assert.equal(told.mock.calls.length, 1); calm.stop();
+});
+
+void test('nothing is drawn for the first time while the graphics process is behind, for five seconds and no longer: a slow driver leaves nobody behind the cover', (t) => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), told = t.mock.method(console, 'warn', () => {}), gl = renderer.getContext() as unknown as Record<string, unknown>; let now = 1000, done = false; t.mock.method(performance, 'now', () => now);
+  Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 });
+  const frame = () => { calm.begin(scene); try { renderer.render(scene, camera); } finally { calm.end(); } now += 16; return calm.count(); }, all = (n = 0) => { while (frame() && n < 20) n++; return n; }; calm.start(renderer);
+  assert.equal(frame(), 4); seen.ready = true; assert.equal(frame(), 4, 'ready, but the process is still busy'); done = true; assert.ok(all() < 5); assert.equal(told.mock.calls.length, 0);
+  const add = () => { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); o.material.defines = { A: scene.children.length }; scene.add(o); };
+  add(); done = false; frame(); now += 4000; assert.equal(frame(), 1); now += 1100; assert.equal(frame(), 0, 'drawn all the same'); assert.equal(told.mock.calls.length, 1); assert.match(String(told.mock.calls[0]!.arguments[0]), /graphics process was behind for 5 s/);
+  add(); frame(); assert.equal(frame(), 0, 'and it is not asked again'); assert.equal(told.mock.calls.length, 1); calm.stop();
 });
 
 void test('the passes of the picture wait for nothing either, and only while the scene is drawn is it unhurried', () => {
@@ -105,7 +117,7 @@ void test('the first picture: its cover stays until it is whole and nothing was 
     look.scan(scene); assert.equal(look.asksItself(), true); assert.equal(look.waiting, true);
     frame(); const { linked, held } = seen; assert.ok(linked > 8, `${linked}: the scene's and the passes'`); assert.equal(look.waiting, true);
     frame(); assert.deepEqual([seen.linked, seen.held], [linked, held], 'the second frame asks for nothing new and waits for nothing'); assert.equal(look.waiting, true);
-    seen.ready = true; frame(); assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [linked, held], 'none is linked twice'); assert.deepEqual(asked, ['FRONT']);
+    seen.ready = true; for (let i = 0; look.waiting && i < 9; i++) frame(); assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [linked, held], 'none is linked twice'); assert.deepEqual(asked, ['FRONT']);
 
     seen.ready = false; const release = setTextureRenderer(renderer, scene, camera); arrivalMark('card-done'); await pause(80); assert.deepEqual(asked, ['FRONT', 'NEAR', 'FAR', 'SPARE'], 'what stands behind the camera is asked for now'); const after = linked + 3; assert.equal(seen.linked, after);
     near.position.z = far.position.z = 0; frame(); frame(); assert.deepEqual([seen.linked, seen.held], [after, held], 'in view before its program is there: it isn\'t drawn yet, and nobody waits');
