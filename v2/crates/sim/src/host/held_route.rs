@@ -106,6 +106,23 @@ pub(super) fn corner(
         }
     });
     let mut asked = asked.into_inner();
+    let clear = obstacles.iter().all(|o| o.clear(from, aim));
+    if !clear {
+        // every question: who, where, to where, a sum over what stands about, legs asked, what came of it
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        for o in &obstacles {
+            match o {
+                Obstacle::Material { ring, .. } => ring.hash(&mut h),
+                Obstacle::Holder { at, room, .. } => (at, room).hash(&mut h),
+            }
+        }
+        eprintln!(
+            "way-ask {:?} {} {} {} {} {} {} {:x} {} {}",
+            me.id, from[0], from[1], at.y, aim[0], aim[1], obstacles.len(), h.finish(), asked.len(),
+            match found { Some([x, z]) => format!("{x},{z}"), None => "none".into() }
+        );
+    }
     if found.is_none() && !asked.is_empty() && !low && crate::spent::eighth() {
         asked.sort_unstable();
         asked.dedup();
