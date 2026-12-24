@@ -174,9 +174,24 @@ says `worldd: kept words: <n> lost …, <n> held back …`, and `health.json` ha
 what is missing, the next save puts it back and shows again what was held back: both numbers fall to 0 and nothing is to
 be done. A sentence that no copy has stays `lost`, and nobody can do anything about it. When words stay held back, the
 copy does not have the entry: put a whole `log.text/removed` from an older copy in place while the world is stopped, or
-leave the words hidden. Whatever was hidden after that older copy was taken is shown again then: hide it again with
-`worldd remove-words` before the world starts. `damaged` counts the places found damaged under the running world that
-its saved copy does not mend: start the world again, and it goes on as above.
+leave the words hidden. Whatever was hidden after that older copy was taken is shown again from the start until the
+first save puts it back: to be sure, hide it again with `worldd remove-words` before the world starts. `damaged` counts
+the places found damaged under the running world that its saved copy does not mend: start the world again, and it goes
+on as above.
+
+A file of them that ends too early, but where a record does, reads as a whole one. So the first time after a start the
+world compares it with the copy saved last before it saves anything: what only the copy has is put back at the end of
+the file, `backup: not shipped, …: text-short: <n> record(s) were missing` says so, and a second later everything is
+saved. Until then such a sentence is read as an unknown one. A removal of all that somebody said does not find it either:
+ask for that removal again after a `text-short` line. `text-waits` means that the words wait for the removal list, which
+is compared first; the line about `removals` says why that did not go through. A world at its first start compares
+nothing: the copy there can be that of a world that had its name before.
+
+`backup-sealed` in such a line means that the saved copy does not open. As it cannot be compared, nothing of that store is
+saved, also when its files on the disk are whole. See first that the file `SOULS_BACKUP_KEY_FILE` names holds the
+passphrase that the copies were made with. If it does, the copy is damaged: move that object aside in the bucket
+(`store/worlds/<world>/text`, or `removals`) and keep it. The next look, at most a minute later, saves the files as they
+are.
 
 Before going back to 0.197 or older after such a start, wait until a save has gone through (`lost` and `held_back` are
 0, or stay as they are after `backup: text: … damaged place(s)`): the older build does not mend, and saves the file as

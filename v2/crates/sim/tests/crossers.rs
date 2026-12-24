@@ -301,6 +301,94 @@ fn i6719_two_through_one_doorway_from_its_two_sides_never_meet_on_it() {
     );
 }
 
+/// #10258: two who come to a doorway side by side, going the same way, cross it one behind the other. A link's line is
+/// one track, so before, two who reached it from its two sides within a tick or two were carried along it, and set down,
+/// as one: 0 mm between their middles. The second waits until the first is a body's room ahead; both arrive, and neither
+/// is long behind. At the nearest one waits by the end while the other is carried past it.
+#[test]
+fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
+    let (mut t, nodes) = common::town(b"souls/crossers-test/1");
+    let (ground, floor) = (nodes["ground"], nodes["building/floor-0"]);
+    let inside = Vec3::new(0, 0, -3_000_000);
+    let west_at = Vec3::new(-40_000_000, 0, 30_000_000);
+    let west = stand(&t, id(99), ground, west_at);
+    let legs = t.plan(&west, floor, inside).expect("a way in");
+    let k = legs
+        .iter()
+        .position(|l| l.link.is_some())
+        .expect("a doorway");
+    let (link, outer) = (legs[k].link, legs[k].to);
+    let back = stand(&t, id(99), floor, inside);
+    let legs = t.plan(&back, ground, west_at).expect("a way out");
+    let inner = legs
+        .iter()
+        .find(|l| l.link == link)
+        .expect("out through the same doorway")
+        .to;
+    let inner_up = up_to(&t.tree, ground, floor, inner);
+    // `m` out from the doorway and `side` to the side of its line; the same in from it, in the floor's frame.
+    let beside = |from: Vec3, to: Vec3, m: i64, side: i64| {
+        let p = toward(from, to, m);
+        let (dx, dz) = (to.x - from.x, to.z - from.z);
+        let len = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt() as i64;
+        Vec3::new(p.x - dz * side / len, p.y, p.z + dx * side / len)
+    };
+    let away = Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z);
+    let mut worst = (i64::MAX, 0, 0, 0);
+    let mut last = 0;
+    let sides = [160_000, 200_000, 250_000, 400_000];
+    // They begin by the end of the line itself, and 2 m before it.
+    let outs = [30_000, 60_000, 150_000, 2_000_000];
+    for (out, side) in outs.iter().flat_map(|o| sides.map(|s| (*o, s))) {
+        for lead in [0, 40_000, 80_000, 150_000, 250_000] {
+            let (mut t, _) = common::town(b"souls/crossers-test/1");
+            let mut c = Runner::new(TICK);
+            let a = stand(&t, id(1), ground, beside(outer, away, out, side));
+            let b = stand(&t, id(2), ground, beside(outer, away, out + lead, -side));
+            let to = |side: i64| beside(inner, inside, 3_000_000, side);
+            walk(&mut c, &mut t, a, SPEED, floor, to(-side.max(400_000))).expect("the walk in");
+            walk(&mut c, &mut t, b, SPEED, floor, to(side.max(400_000))).expect("the walk in");
+            let (mut met, mut there) = (false, 0);
+            for tick in 0..600 {
+                c.tick(&mut t)
+                    .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
+                let [p, q] = [id(1), id(2)].map(|who| {
+                    let m = c.controller.body(who).expect("a walker");
+                    up_to(&t.tree, ground, m.pose.frame.node, m.pose.position)
+                });
+                let on = [id(1), id(2)].map(|w| c.controller.carrying(w).is_some());
+                met |= on[0] && on[1];
+                let d = (i128::from(p.x - q.x).pow(2) + i128::from(p.z - q.z).pow(2)).isqrt();
+                worst = worst.min((d as i64, side, lead, tick));
+                if [id(1), id(2)].iter().all(|w| c.ended.contains_key(w)) {
+                    there = tick;
+                    break;
+                }
+            }
+            println!(
+                "#10258 {out} out, side {side}, lead {lead}: both there at tick {there}, both carried at once: {met}"
+            );
+            assert!(
+                there > 0,
+                "side {side} lead {lead}: both arrive within 30 s"
+            );
+            for w in [id(1), id(2)] {
+                assert!(
+                    matches!(c.ended[&w].1, Progress::Done),
+                    "{:?}",
+                    c.ended[&w].1
+                );
+            }
+            last = last.max(there);
+        }
+    }
+    println!("#10258 nearest (µm, side, lead, tick) {worst:?}; the last there at tick {last}");
+    assert!(
+        worst.0 >= 200_000,
+        "two side by side through a doorway came into each other: {worst:?}"
+    );
+}
+
 /// #6719 review: a wide doorway is taken in turns while anyone is inside it, so a crossing let in under its turns is
 /// held at its end while its landing is taken (#6263), now at any wide link. The hold has a bound: on N2's test world
 /// two walk in through the doorway one behind the other, the second is carried while the first is inside, and a body

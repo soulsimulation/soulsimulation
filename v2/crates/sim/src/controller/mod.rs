@@ -1923,6 +1923,27 @@ impl Controller {
             })
     }
 
+    /// Whether another body being carried across `track`'s link the same way has as much of its way left, to within
+    /// `room`, as `body` would have along `track` (#10258). A link's line is one track whatever its width and ends at
+    /// one place, so two who set out on it abreast would go along it, and land, as one: a crossing waits until the one
+    /// before it is that far ahead. None for the world's own carry, which crosses no link.
+    pub fn abreast(&self, body: Id, track: &Track, room: i64) -> bool {
+        let (Some(link), Some(me)) = (track.link, self.body(body)) else {
+            return false;
+        };
+        let left = line_len(me.pose.position, &track.line);
+        self.bodies
+            .iter()
+            .filter(|(id, _)| **id != body)
+            .any(|(_, s)| {
+                s.track.as_ref().is_some_and(|t| {
+                    t.link == Some(link)
+                        && t.to == track.to
+                        && (line_len(s.moved.pose.position, &t.line) - left).abs() < room
+                })
+            })
+    }
+
     /// Whether a body other than `body` and those in `leaving`, not carried, stands within `room` (x and z) of where
     /// `track` lands it (#4215): a crossing waits rather than land one body on another.
     pub fn landing_taken(
