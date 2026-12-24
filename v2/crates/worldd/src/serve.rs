@@ -1749,11 +1749,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
-    entries_and_lost(dir, out, &mut Vec::new())
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
 }
 
-/// [`entries`], and the names of the files that did not read as JSON in `lost`.
-fn entries_and_lost(dir: &Path, out: &mut Vec<(String, Json)>, lost: &mut Vec<String>) -> R<()> {
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1761,13 +1766,10 @@ fn entries_and_lost(dir: &Path, out: &mut Vec<(String, Json)>, lost: &mut Vec<St
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries_and_lost(&p, out, lost)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
-            let Ok(v) = json::parse(&text) else {
-                lost.extend(p.file_name().map(|n| n.to_string_lossy().into_owned()));
-                continue;
-            };
+            let Some(text) = text(&p)? else { continue };
+            let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
             }
@@ -3229,10 +3231,28 @@ impl Again {
             {
                 continue;
             }
-            let object = self.store.get(&key)?.ok_or_else(|| Refusal {
+            let mut object = self.store.get(&key)?.ok_or_else(|| Refusal {
                 name: "history-export",
                 detail: "public object disappeared".into(),
             })?;
+            // #10197: a ground's file that is damaged in the store is not placed and ends nothing either: a page that
+            // looks for that square finds none until it is written again (#10378).
+            if key.starts_with(archive::GROUNDS)
+                && let Err(e) = self.check(&key, &object.bytes)
+            {
+                object = match self.ground_read_again(&key)? {
+                    Ok(whole) => whole,
+                    Err(now) => {
+                        self.pending.failed(&key);
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "worldd: the public history skips {key}, damaged in the store: {}; {now}",
+                            e.detail
+                        );
+                        continue;
+                    }
+                };
+            }
             match self.mirrored(&key, &object.bytes, self.pending.newest(&key)) {
                 // #8923: a bundle of an older format (a fork's observed bundles of format 2, kept under their hash
                 // keys) is not placed and ends nothing: its copy is skipped, with one line; the archive's remake, not
@@ -3244,20 +3264,33 @@ impl Again {
                         e.detail
                     );
                 }
-                // #10197: a ground's file that is damaged in the store is not placed and ends nothing either: a page
-                // that looks for that square finds none.
-                Err(e) if e.name == GROUND_DIFFERS => {
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "worldd: the public history skips {key}: {}",
-                        e.detail
-                    );
-                }
                 placed => placed?,
             }
         }
         self.pending.restored();
         Ok(())
+    }
+    /// #10378: the store gave the ground's file `key` damaged. It is read once more: whole now, it is the answer (the read
+    /// was at fault). Damaged again, it is deleted from the store, if this world still holds its claim right before that,
+    /// and the remake that follows writes it, as `archive::Shelf::put_files` asks the store what it has at its first
+    /// file. A fork's open has asked, and made its bundles, before this: its next start writes it. A store that answers
+    /// and does not delete it keeps it as it is, and the start goes on. Without a file, the words for what became of it.
+    fn ground_read_again(&self, key: &str) -> Result<Result<Object, String>, Refusal> {
+        if let Some(again) = self.store.get(key)? {
+            if self.check(key, &again.bytes).is_ok() {
+                return Ok(Ok(again));
+            }
+            self.still_ours()?;
+            match self.store.delete(key) {
+                Ok(()) => {}
+                Err(e) if e.name == "store-unreachable" => return Err(e),
+                Err(e) => {
+                    let why = refusal(e);
+                    return Ok(Err(format!("it could not be removed there: {why}")));
+                }
+            }
+        }
+        Ok(Err("it is removed there, to be written again".into()))
     }
     /// [`Again::mirror`], whose placing ends nothing: the store holds the key, a public copy that cannot be placed is
     /// skipped, counted in `health.json` (`history_export`) and logged once per key. A local failure never stops the
@@ -4580,10 +4613,11 @@ struct Feed {
 
 impl Feed {
     /// #9833: for an archiver that began anew as `a`: every part it needs is read from the log again, before any the
-    /// world hands on from here. A fork's needs those its closed objects do not hold. Any other makes its public history
-    /// again, so it needs every part from the log's cut as that is now, and takes those before it from its closed objects
-    /// ([`Archiver::resume_public`], which refuses a log that starts after they end). The channel's parts are let go: each
-    /// is in the log.
+    /// world hands on from here. A fork's needs those its closed objects do not hold, and of those they hold the ones
+    /// not compared with them yet since the world's start, the last one taken too: it may be the one that ended it. Any
+    /// other makes its public history again, so it needs every part from the log's cut as that is now, and takes those
+    /// before it from its closed objects ([`Archiver::resume_public`], which refuses a log that starts after they end).
+    /// The channel's parts are let go: each is in the log.
     fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
         let cut =
             sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
@@ -4598,7 +4632,9 @@ impl Feed {
                     ),
                 });
             }
-            (at, at)
+            let compared = self.place.at.saturating_sub(1).max(self.base);
+            let from = at.min(compared).max(cut.0);
+            (from, from)
         } else {
             self.cut = cut.1;
             cut
@@ -5268,14 +5304,19 @@ fn serve(args: &[String]) -> R<()> {
     }
     let mut unread = Vec::new();
     if dir.join("entries").is_dir() {
-        entries_and_lost(&dir.join("entries"), &mut kinds, &mut unread)?;
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
     }
-    let lost = match read {
-        None if kinds.is_empty() && crate::missing_entries::had(&dir) => {
-            worldd::closed::kept::Lost::Set
+    let lost = {
+        use worldd::closed::kept::Lost;
+        let name = |(p, _): &(PathBuf, String)| Some(p.file_name()?.to_string_lossy().into_owned());
+        match read {
+            _ if !unread.is_empty() => Lost::Files(unread.iter().filter_map(name).collect()),
+            None if kinds.is_empty() && crate::missing_entries::had(&dir) => Lost::Set,
+            _ => Lost::Nothing,
         }
-        _ if unread.is_empty() => worldd::closed::kept::Lost::Nothing,
-        _ => worldd::closed::kept::Lost::Files(unread),
     };
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
@@ -8922,6 +8963,68 @@ mod tests {
         }
     }
 
+    /// #9833: an archiver that begins anew before it has compared all that its closed objects hold goes on comparing where
+    /// it was: another life's archive is told as it is without a fault, wherever the panic came.
+    #[test]
+    fn i9833_an_archiver_that_begins_anew_compares_what_it_had_not_yet() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let other = Staged::new("archiver-other-anew", true);
+        let own = Staged::living("archiver-own-anew", true, usize::MAX, 90);
+        let both = other.parts.iter().zip(&own.parts);
+        let shared = both.take_while(|(a, b)| a == b).count();
+        let archived = shared + 20;
+        assert!(shared > 0 && archived < own.parts.len(), "{shared}");
+        let mut panicked = 0;
+        for k in 0..12 {
+            let name = format!("w{k}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, &name);
+            for (n, p) in other.parts[..archived].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            // It asks for its claim as it begins anew: only once the world has handed on all its parts.
+            let handed = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let handed = Arc::clone(&handed);
+                move || {
+                    until("all is handed on", || handed.load(SeqCst));
+                    Ok(())
+                }
+            };
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let public = own.dir.join(&name).join("history");
+            STAGED_PANICS.lock().unwrap().insert(public.clone(), k);
+            let mut work = own.at_work_with(&s, &name, Box::new(ours), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            handed.store(true, SeqCst);
+            until("it ends", || work.thread.is_finished());
+            if STAGED_PANICS.lock().unwrap().remove(&public).is_none() {
+                assert_eq!(work.opens(), 2, "{name}: it began anew");
+                panicked += 1;
+            }
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!(
+                (e.name, e.detail),
+                ("archive-source-mismatch", want),
+                "{name}"
+            );
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "{name}: {reach} of {shared}");
+        }
+        assert!(panicked >= 4, "{panicked} panics before it was told");
+        let _ = std::fs::remove_dir_all(&other.dir);
+        let _ = std::fs::remove_dir_all(&own.dir);
+    }
+
     /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
     #[test]
     fn i9833_a_public_file_is_written_over_only_with_the_claim() {
@@ -10226,6 +10329,95 @@ mod tests {
                 header.stored()
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10378: a ground's file that a start finds damaged in the store is written again by the remake that follows it, and
+    /// the folder has it then. One that is whole at the second read stays, a world whose claim another process holds deletes
+    /// nothing, and a store that does not delete it holds back no start.
+    #[test]
+    fn i10378_a_damaged_ground_file_is_written_again() {
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ground-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let hash = Hash::of(Purpose::Sheet, b"as it was");
+        let key = format!("{}{}", archive::GROUNDS, to_hex(&hash.to_bytes()));
+        // A store with the damaged file, and a start of the world over it that holds its claim as `ours` says.
+        let world = |name: &str, ours: directoryd::backup::May| {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("{name}/"),
+            };
+            under.put("header", header.stored(), When::Absent).unwrap();
+            under.put(&key, b"damaged", When::Absent).unwrap();
+            let start = Again::new(under.clone(), dir.join(name), header.stored().to_vec());
+            (under, start.claimed(ours))
+        };
+        let kept = |under: &Under<Bucket>| under.get(&key).unwrap().map(|o| o.bytes);
+
+        let (under, start) = world("damaged", Box::new(|| Ok(())));
+        start.restore_public().unwrap();
+        assert_eq!(kept(&under), None, "no damaged file is left");
+        let mut shelf = archive::Shelf::new(start.clone(), "");
+        shelf
+            .put_files(vec![(hash, b"as it was".to_vec())])
+            .unwrap();
+        assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
+        let placed = || std::fs::read(dir.join("damaged").join(&key)).unwrap();
+        assert_eq!(placed(), b"as it was");
+        assert_eq!(start.pending.before(), Some(Default::default()));
+        Again::new(under, dir.join("damaged"), header.stored().to_vec())
+            .restore_public()
+            .unwrap();
+        assert_eq!(placed(), b"as it was");
+
+        // The first read was at fault: the store has the file whole at the second one, and it is the answer.
+        let (under, start) = world("misread", Box::new(|| panic!("no claim is asked for")));
+        let old = under.get(&key).unwrap().unwrap();
+        under.put(&key, b"as it was", When::Is(&old.etag)).unwrap();
+        let read = start.ground_read_again(&key).unwrap().expect("whole");
+        assert_eq!(read.bytes, b"as it was");
+        assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
+
+        let (under, start) = world(
+            "taken",
+            Box::new(|| {
+                Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                })
+            }),
+        );
+        assert_eq!(start.restore_public().unwrap_err().name, "claim-taken");
+        assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
+
+        // A store that answers, and does not delete: the file stays, what is after it is copied, and the line says so.
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let under = Staged::store(&s, "keeps");
+        under.put("header", header.stored(), When::Absent).unwrap();
+        under.put(&key, b"damaged", When::Absent).unwrap();
+        s.refuse_deletes(usize::MAX, 403, archive::GROUNDS);
+        let public = dir.join("keeps");
+        let start = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+        start.restore_public().unwrap();
+        assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
+        assert_eq!(
+            std::fs::read(public.join("header")).unwrap(),
+            header.stored()
+        );
+        let said = start.ground_read_again(&key).unwrap().unwrap_err();
+        assert!(said.contains("could not be removed"), "{said}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

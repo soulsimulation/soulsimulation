@@ -160,7 +160,9 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
    keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
    names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
-   each. Nothing clears them away: they go only with the world's whole archive. Every other world's bundles are as
+   each. One that a start reads and finds damaged in the store is removed there, and the start's remake writes it again (a
+   fork's at its next start). A start reads those its export directory lacks or that are pending, and every one at each
+   16th start or a week after it last did. Nothing clears them away: they go only with the world's whole archive. Every other world's bundles are as
    they were, byte for byte, and a bundle from before, its ground in it, is read as ever.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
