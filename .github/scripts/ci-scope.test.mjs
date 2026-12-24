@@ -18,10 +18,11 @@ const names = files => jobsFor(files).include.map(j => j.name);
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 /** What a change under mars/ alone runs: full scope, less the v2 legs that never read it (#9723). */
 const MARS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs).
-const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs),
+// and the templates' walk, which only a template selects (#10160).
+const BY_DIFF = JOBS.filter(j => !j.fullOnly && j.name !== 'v2-walk').map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest, decoder, floaters, set-down and template tests, which only their own paths select (K36b, #6669, #5744, #8771, #9806, #10061). */
-const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters' && n !== 'set-down' && n !== 'template-clear' && n !== 'v2-walk');
+const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters' && n !== 'set-down' && n !== 'template-clear');
 /** The same with the playtest and set-down tests, for a diff that also changes a kind. */
 const BY_DIFF_AND_PLAYTEST = BY_DIFF.filter(n => n === 'playtest' || n === 'set-down' || BY_DIFF_NO_PIN.includes(n));
 
