@@ -1458,7 +1458,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             }
             let who = [4, 5].map(|k| replica::world_model::show(bodies[k]));
             if !who.iter().any(|w| reason.contains(w)) {
-                row.faults.push(format!("neither inside is named: {reason:?}"));
+                row.faults
+                    .push(format!("neither inside is named: {reason:?}"));
             }
             eprintln!(
                 "{name}: tick {} the two inside go, {} places filled, the build says {reason:?}",
@@ -1467,6 +1468,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             );
             hands[4].walk_to(w.ground, point(-10_000, -4_000));
             hands[5].walk_to(w.ground, point(-10_000, -2_000));
+            // Nothing could be placed while they stood there: the build has its time from here.
+            last_place = now;
         }
         pass(&w, Duration::from_millis(250));
     }
