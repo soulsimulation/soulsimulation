@@ -64,9 +64,17 @@ impl Marked {
             "{got:?}"
         );
         let show = replica::world_model::show;
-        let down = held.map_or("", |_| ", or set your part down here (`carry:set-down`)");
+        let next = match (held, verb) {
+            (Some(_), _) => {
+                "set your part down here (`carry:set-down`); its owner can join once it is down"
+            }
+            (None, "carry:lift" | "part:take") => {
+                "its owner joins this crew, in the place of one of you if its grips are taken"
+            }
+            _ => "its owner joins this crew",
+        };
         let says = format!(
-            "who may: {}: it is Soul {}'s and private; next: its owner joins this crew{down}",
+            "who may: {}: it is Soul {}'s and private; next: {next}",
             show(thing),
             show(self.y.w.souls[owner])
         );
@@ -149,23 +157,37 @@ fn a_crews_step_at_a_private_thing_is_answered_as_one_souls_is() {
     m.refused((3, "carry:goal", crew), goal, (bay, 5), None);
 }
 
-/// A part that has become somebody else's alone while a crew holds it: the crew takes it out and sets it down, and does
-/// not put it in again, also not into a site that is anyone's.
+/// A part of the owner's, taken by two while the owner is in their crew, apart from the part, and put into a site that is
+/// anyone's: once the owner has left, the two take it out and set it down, and don't put it in again.
 #[test]
-fn a_held_part_of_somebody_elses_is_set_down_not_put_in() {
-    let d = scratch("crew-theirs");
+fn a_part_whose_owner_has_left_the_crew_is_set_down_not_put_in() {
+    let d = scratch("crew-left");
     let (facts, slots) = deck_world(&d);
     let mut m = Marked::serve(&d, &facts, 4, slots);
     let frame = m.y.id("deck-frame-1");
     m.y.walk(
-        &[(1, (1_060, -1_448)), (2, (-1_060, -1_448))],
+        &[
+            (1, (1_060, -1_448)),
+            (2, (-1_060, -1_448)),
+            (3, (0, -3_000)),
+        ],
         "beside the frame",
     );
+    m.mark(frame, 3, 2);
     let crew = m.y.crew(1, &[2]);
+    m.refused(
+        (1, "part:take", crew),
+        Yard::part(frame),
+        (frame, 3),
+        None,
+    );
+    let stay = Value::Text(Name::new("mars:stay").unwrap());
+    let stay = BTreeMap::from([(1, stay)]);
+    m.y.ok(3, "activity:join", crew, stay, "the owner joins apart");
     m.y.ok(1, "part:take", crew, Yard::part(frame), "taken");
     let into = m.y.slot_in("upright_a", &[]);
     m.y.ok(1, "part:put", crew, into.clone(), "in the site");
-    m.mark(frame, 3, 2);
+    m.y.leave(3, crew);
     m.y.ok(1, "part:unseat", crew, Yard::part(frame), "taken out");
     m.refused((1, "part:put", crew), into, (frame, 3), Some(frame));
     m.y.ok(1, "carry:set-down", crew, BTreeMap::new(), "set down");
@@ -210,10 +232,12 @@ fn a_crew_sets_its_load_down_on_private_ground() {
         (ground, 2),
         Some(load),
     );
-    let turn = BTreeMap::from([(1, int(10_000))]);
-    let got =
-        m.y.act(0, "carry:turn", crew, turn, "turned on private ground");
-    assert_ne!(got.reason, "object.private", "{got:?}");
+    // (ten degrees from the way it is held, from its back to its front)
+    let along = 984_808 * (ends[0].1 - ends[1].1).signum();
+    let turn = Value::Array(vec![int(173_648), int(0), int(along)]);
+    let turn = BTreeMap::from([(3, turn)]);
+    m.y.ok(0, "carry:turn", crew, turn, "turned on private ground");
+    pass(&m.y.w, Duration::from_secs(2));
     m.y.ok(0, "carry:set-down", crew, BTreeMap::new(), "set down");
     assert_eq!(where_is(&m.y.w, load).0, Some(ground), "on the ground");
     m.y.leave(0, crew);

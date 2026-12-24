@@ -2980,16 +2980,29 @@ enum Private {
     Hidden(Id),
 }
 
+/// How the owner of a private thing can come into the crew whose step is refused for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Joins {
+    /// Once the crew's load is down: nobody joins while it is lifted.
+    OnceDown,
+    /// Now; where each grip of what is taken has its Soul, in the place of one of them.
+    Taking,
+    Now,
+}
+
 /// The refusal's words of a crew's step at a thing whose mark `marked` carries (the thing itself, or what it is in) and
-/// says `words`: what is private and what to do instead, for one that is a Soul's (`souls`) and for a crew that `holds` a
-/// load now.
-fn crew_words(marked: Id, words: &str, souls: bool, holds: bool) -> String {
-    let down = holds.then_some("set your part down here (`carry:set-down`)");
-    let joins = souls.then_some("its owner joins this crew");
-    let next: Vec<&str> = [joins, down].into_iter().flatten().collect();
-    let next = match next[..] {
-        [] => String::new(),
-        _ => format!("; next: {}", next.join(", or ")),
+/// says `words`: what is private and what to do instead; `souls`: it is a Soul's, who can join.
+fn crew_words(marked: Id, words: &str, souls: bool, joins: Joins) -> String {
+    let next = match (joins, souls) {
+        (Joins::OnceDown, true) => {
+            "; next: set your part down here (`carry:set-down`); its owner can join once it is down"
+        }
+        (Joins::OnceDown, false) => "; next: set your part down here (`carry:set-down`)",
+        (Joins::Taking, true) => {
+            "; next: its owner joins this crew, in the place of one of you if its grips are taken"
+        }
+        (Joins::Now, true) => "; next: its owner joins this crew",
+        (_, false) => "",
     };
     format!(
         "who may: {}: {words}{next}",
@@ -7178,7 +7191,7 @@ impl Clock {
             Some(Target::Node(n)) => vec![*n],
             _ => Vec::new(),
         };
-        let (names, crew, holds) = step.unwrap_or((target, Vec::new(), None));
+        let (names, crew, joins) = step.unwrap_or((target, Vec::new(), None));
         // A crew that the owner is in now has the owner's yes.
         let souls = std::iter::once(self.soul_of(actor, body)).chain(crew);
         let souls: Vec<Id> = souls.collect();
@@ -7196,10 +7209,10 @@ impl Clock {
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {
                 let marks = replica::who_may::ownership(tree, n);
-                let words = match (holds, whose(&souls[0]), marks) {
-                    (Some(holds), Some(words), Some((owner, _, marked))) => {
+                let words = match (joins, whose(&souls[0]), marks) {
+                    (Some(joins), Some(words), Some((owner, _, marked))) => {
                         let of_a_soul = matches!(owner, Some(replica::who_may::Owner::Soul(_)));
-                        crew_words(marked, &words, of_a_soul, holds)
+                        crew_words(marked, &words, of_a_soul, joins)
                     }
                     _ => String::new(),
                 };
@@ -7239,13 +7252,13 @@ impl Clock {
     /// load), by the one list [`engine::Act::named`] keeps for the hiding rule. What a crew itself holds is not asked of
     /// its members, but to put it in for good: one whose owner has left the crew is set down, not built in. One that
     /// only lets go ([`engine::Verb::lets_go`]) of what its asker has a part in names nothing: that is always allowed,
-    /// whoever's the place. With it the Souls who are in the crew now, when the asker is, and for a crew's step whether
-    /// the crew holds a load. `None` for any other act, a leave among them ([`engine::Engine::leave_join`]).
+    /// whoever's the place. With it the Souls who are in the crew now, when the asker is, and for a crew's step how its
+    /// owner can join. `None` for any other act, a leave among them ([`engine::Engine::leave_join`]).
     fn crew_step(
         &self,
         tree: &replica::tree::Tree,
         a: &engine::Act,
-    ) -> Option<(Vec<Id>, Vec<Id>, Option<bool>)> {
+    ) -> Option<(Vec<Id>, Vec<Id>, Option<Joins>)> {
         use engine::Verb;
         let uses = matches!(
             a.verb,
@@ -7266,7 +7279,12 @@ impl Clock {
         names.extend(aimed);
         let souls = crew.map_or(Vec::new(), |crew| e.souls_in(crew));
         let alone = matches!(a.verb, Verb::Decline | Verb::Land | Verb::Stop);
-        Some((names, souls, (!alone).then_some(load.is_some())))
+        let joins = match a.verb {
+            _ if load.is_some() => Joins::OnceDown,
+            Verb::Lift | Verb::Take | Verb::Raise => Joins::Taking,
+            _ => Joins::Now,
+        };
+        Some((names, souls, (!alone).then_some(joins)))
     }
 
     /// Whether the asker of engine act `a` has a part in what it is aimed at ([`engine::Engine::has_part_in`]), or is
@@ -7386,7 +7404,7 @@ impl Clock {
         let of_a_soul = matches!(owner, Some(replica::who_may::Owner::Soul(_)));
         Some(Refusal {
             name: "object.private",
-            detail: crew_words(marked, &whose, of_a_soul, false),
+            detail: crew_words(marked, &whose, of_a_soul, Joins::Taking),
         })
     }
 

@@ -3267,7 +3267,8 @@ fn a_load_made_private_before_its_prepared_lift_is_written_is_not_lifted() {
             let (name, words) = lift.expect_err("somebody else's by then");
             assert_eq!(name, "object.private", "{words}");
             let whose = format!(
-                "who may: {}: it is Soul {}'s and private; next: its owner joins this crew",
+                "who may: {}: it is Soul {}'s and private; next: its owner joins this crew, in the place of one of you if \
+                 its grips are taken",
                 replica::world_model::show(plank()),
                 replica::world_model::show(w3())
             );
