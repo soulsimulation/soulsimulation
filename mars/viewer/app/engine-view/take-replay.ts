@@ -66,7 +66,9 @@ const reachOf=(s:SampledHuman,hand:'left'|'right')=>s.activity!=='reach'?undefin
 const holds=(s:SampledHuman,hand:'left'|'right')=>JSON.stringify(heldProjections(s.heldEntries,s.nativeHands).filter(p=>p.hand===hand).map(({entry})=>[entry.id,entry.pos,entry.rot]));
 /** #6028: the hand the take's record names for the one-hand gesture drawn now, if any. */
 /** #8856: a place a reach goes to, from tick `t`, and the hand. */
-type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: number[]; bv: (string | null)[]; it?:number[];iv?:(string|null)[] };
+type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: number[]; bv: (string | null)[]; it?:number[];iv?:(string|null)[];
+  /** #10503: the hands the world recorded for what it did, as they were named. */
+  ht?:number[];hv?:('left'|'right')[] };
 /** `start`: when that reach began (tick); `own`: as the take says it, where hands reach at once (#9685). */
 type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true;sits?:true};
 const lastOf=(places:readonly ReachPlace[],hand:'left'|'right')=>places.filter(p=>p.hand===hand).at(-1);
@@ -421,7 +423,7 @@ export class TakePeople {
   }
 
   /** How long `id`'s current activity has run at `tick` and what it did before (absent when it began before the take). */
-  private activityHistory(id: string, tick: number, act: string, walk: number): Pick<SampledHuman, 'activityAge' | 'prevActivity' | 'postureChange' | 'prevBaseActivity' | 'prevActivityDuration' | 'prevActivityFrom' | 'prevInstrument' | 'restAge' | 'restAgeAtReach' | 'prevReach' | 'walkAge' | 'restAgeAtWalk' | 'prevWaveDuration' | 'waveRestAge' | 'waveSamples' | 'waveClock'> {
+  private activityHistory(id: string, tick: number, act: string, walk: number): Pick<SampledHuman, 'activityAge' | 'prevActivity' | 'postureChange' | 'prevBaseActivity' | 'prevActivityDuration' | 'prevActivityFrom' | 'prevInstrument'|'prevMoveHand' | 'restAge' | 'restAgeAtReach' | 'prevReach' | 'walkAge' | 'restAgeAtWalk' | 'prevWaveDuration' | 'waveRestAge' | 'waveSamples' | 'waveClock'> {
     const a = this.acts.get(id);
     const k = this.runAt(a, tick);
     const rest = { ...this.restAge(id, a, k, tick, act), ...(walk > 0.02 ? this.walkStart(id, tick) : {}),
@@ -468,7 +470,7 @@ export class TakePeople {
     if(!a||k<1)return {...rest,...wave,...posture};
     let b:string|null=null;for(let i=a.bt.length-1;i>=0;i--)if(a.bt[i]<a.t[k]){b=a.bv[i];break;}
     const age=(tick-a.t[k])*this.take.dt;
-    const history:Pick<SampledHuman,'activityAge'|'prevActivity'|'prevBaseActivity'|'prevActivityDuration'|'prevActivityFrom'|'prevInstrument'|'restAge'|'restAgeAtReach'|'prevReach'|'walkAge'|'restAgeAtWalk'|'prevWaveDuration'|'waveRestAge'|'waveSamples'|'waveClock'|'postureChange'>={ ...wave, ...posture, activityAge: age, prevActivity: a.v[k - 1], ...this.reachesLeft(id, a, k, tick), ...(b ? { prevBaseActivity: b } : {}), ...rest };
+    const history:Pick<SampledHuman,'activityAge'|'prevActivity'|'prevBaseActivity'|'prevActivityDuration'|'prevActivityFrom'|'prevInstrument'|'prevMoveHand'|'restAge'|'restAgeAtReach'|'prevReach'|'walkAge'|'restAgeAtWalk'|'prevWaveDuration'|'waveRestAge'|'waveSamples'|'waveClock'|'postureChange'>={ ...wave, ...posture, activityAge: age, prevActivity: a.v[k - 1], ...this.reachesLeft(id, a, k, tick), ...(b ? { prevBaseActivity: b } : {}), ...rest };
 
     // #8653: how long a reach had run when the next activity began, so its crossfade starts from where it ended. Unknown,
     // activityFrame takes its age from the clock, and the hand was drawn out at the thing again
@@ -477,6 +479,8 @@ export class TakePeople {
     if(history.prevActivity==='reach'||a.v[k-2]==='reach'||act==='reach'&&k>1&&CLIP_BODY.has(a.v[k-1])){
       history.prevActivityDuration=(a.t[k]-a.t[k-1])*this.take.dt;if(k>1)history.prevActivityFrom=a.v[k-2];
     }
+    // #10503: a move drawn with one arm goes out on the arm that made it
+    if(a.ht)for(let i=a.ht.length-1;i>=0&&a.ht[i]>=a.t[k-1];i--)if(a.ht[i]<a.t[k]){history.prevMoveHand=a.hv![i];break;}
     if(age<PIANO_FADE&&(history.prevActivity==='play-piano'||history.prevActivity==='play-music'&&a.it)){
       let instrument:string|null=null;for(let i=(a.it?.length??0)-1;i>=0;i--)if(a.it![i]<a.t[k]){instrument=a.iv![i];break;}
       if(history.prevActivity==='play-piano'||instrument==='piano'||instrument==='keyboard'){
@@ -821,7 +825,7 @@ export class TakePeople {
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);
     const add=(take:Take,offset:number)=>{
       let parsed=this.activityStreams.get(take);
-      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
+      if(!parsed){const changes=take.changes.filter(c=>c[2]==='activity'||c[2]==='baseActivity'||c[2]==='instrument'||c[2]==='pointAim'||c[2]==='seatMove'||c[2]==='handAt'||c[2]==='reaches'||c[2]==='gestureHand'||c[2]==='moveHand');parsed={changes,activityAt:new Set(changes.filter(c=>c[2]==='activity').map(c=>c[1]+'@'+c[0])),hasWave:changes.some(c=>c[2]==='activity'&&c[3]==='wave')};this.activityStreams.set(take,parsed);}
       const {activityAt}=parsed;
       for(const [tick,id,field,value]of parsed.changes){
         if(field==='pointAim'){
@@ -841,6 +845,7 @@ export class TakePeople {
           continue;
         }
         if(field==='seatMove'){let m=this.seatMoves.get(id);if(!m)this.seatMoves.set(id,(m={t:[],v:[]}));m.t.push(tick+offset);m.v.push(seatMoveRecOf(value));continue;}
+        if(field==='moveHand'){if(value!=='left'&&value!=='right')continue;let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));(a.ht??=[]).push(tick+offset);(a.hv??=[]).push(value);continue;}
         if(field!=='activity'&&field!=='baseActivity'&&field!=='instrument')continue;
         if(field==='instrument'&&value!=='piano'&&value!=='keyboard'&&!this.acts.get(id)?.it)continue;
         let a=this.acts.get(id);if(!a)this.acts.set(id,(a={t:[],v:[],pt:[],pv:[],bt:[],bv:[]}));
