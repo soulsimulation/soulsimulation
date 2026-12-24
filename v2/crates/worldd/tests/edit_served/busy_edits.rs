@@ -68,66 +68,128 @@ fn yard() -> String {
     )
 }
 
-/// What the creator is told, and how long each took.
+/// How often an edit is sent again before the creator gives it up.
+const TRIES: usize = 5;
+
+/// One thing somebody at work asked: when, what, what was answered, and after how long.
+struct Deed {
+    at: Instant,
+    what: &'static str,
+    said: String,
+    took: Duration,
+}
+
+impl Deed {
+    /// `what`, asked at `at` and answered `got` just now: `done`, or the name of what is in the way.
+    fn new(what: &'static str, at: Instant, got: &Got) -> Deed {
+        Deed {
+            at,
+            what,
+            said: match got.kind {
+                1 => "done".into(),
+                _ => got.reason.clone(),
+            },
+            took: at.elapsed(),
+        }
+    }
+}
+
+/// Of the `deeds` from `from` on and before `to`: by what it was, how often each answer came, and how long those that
+/// were done took.
+fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
+    let mut by: BTreeMap<&str, (BTreeMap<&str, usize>, Vec<Duration>)> = BTreeMap::new();
+    for a in deeds.iter().filter(|a| (from..to).contains(&a.at)) {
+        let (said, took) = by.entry(a.what).or_default();
+        *said.entry(&a.said).or_default() += 1;
+        if a.said == "done" {
+            took.push(a.took);
+        }
+    }
+    let mut all = String::new();
+    for (what, (said, mut took)) in by {
+        took.sort();
+        let after = match took.last() {
+            Some(most) => format!("{:?} (median), {most:?} (longest)", took[took.len() / 2]),
+            None => "never".into(),
+        };
+        all += &format!("\n#10384     {what}: {said:?}; done after {after}");
+    }
+    all
+}
+
+/// What the creator is told, and how long the first try of each took.
 #[derive(Default)]
 struct Told {
     first: BTreeMap<String, usize>,
+    again: BTreeMap<String, usize>,
     tries: Vec<usize>,
+    given_up: usize,
     took: Vec<Duration>,
 }
 
 impl Told {
-    /// `ask`ed with the version to plan on until it is done.
-    fn until_done(&mut self, version: &mut u64, mut ask: impl FnMut(u64) -> Got) {
-        for n in 1.. {
+    /// `ask`ed with the version to plan on until it is done, [`TRIES`] times at most: whether it is.
+    fn until_done(&mut self, version: &mut u64, mut ask: impl FnMut(u64) -> Got) -> bool {
+        for n in 1..=TRIES {
             let sent = Instant::now();
             let got = ask(*version);
             *version = (*version).max(got.version);
-            if n == 1 {
-                let name = if got.kind == 1 { "done" } else { &got.reason };
-                *self.first.entry(name.to_owned()).or_default() += 1;
-                self.took.push(sent.elapsed());
-            }
+            let why = got.detail.split(';').next().unwrap_or_default();
+            let name = match got.kind {
+                1 => "done".to_owned(),
+                _ => format!("{} ({why})", got.reason),
+            };
+            let said = match n {
+                1 => {
+                    self.took.push(sent.elapsed());
+                    &mut self.first
+                }
+                _ => &mut self.again,
+            };
+            *said.entry(name).or_default() += 1;
             if got.kind == 1 {
                 self.tries.push(n);
-                return;
+                return true;
             }
-            assert!(n < 40, "never done: {got:?}");
         }
+        self.given_up += 1;
+        false
     }
+}
 
-    fn print(&mut self, what: &str) {
-        self.took.sort();
-        println!(
-            "#10384 {what}: first try {:?}; tries until done {:?}; an answer after {:?} (median), {:?} (longest)",
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut took = self.took.clone();
+        took.sort();
+        write!(
+            f,
+            "first try {:?}; again {:?}; tries until done {:?}, given up {}; the first answer after {:?} (median), {:?} \
+             (longest)",
             self.first,
+            self.again,
             self.tries,
-            self.took[self.took.len() / 2],
-            self.took[self.took.len() - 1]
-        );
+            self.given_up,
+            took.get(took.len() / 2),
+            took.last()
+        )
     }
 }
 
-/// How long what `acts` says took, of those begun from `from` on and before `to`: the middle one and the longest.
-fn waits(acts: &[(Instant, Duration)], (from, to): (Instant, Instant)) -> String {
-    let within = acts.iter().filter(|(at, _)| (from..to).contains(at));
-    let mut took: Vec<Duration> = within.map(|(_, took)| *took).collect();
-    took.sort();
-    match took.last() {
-        Some(most) => format!(
-            "{} of them, {:?} (median), {most:?} (longest)",
-            took.len(),
-            took[took.len() / 2]
-        ),
-        None => "none".into(),
+/// Those at work stop when this goes, however the test ends.
+struct Stops<'a>(&'a AtomicBool);
+
+impl Drop for Stops<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
     }
 }
 
-/// Twenty times: 200 chairs put down close together in one edit, and taken away by its undo, while fifty Souls are at
-/// work round them. And how long somebody who sets down what walkers go round waits meanwhile: the checker has one thread.
+/// Twenty times each: one chair, and 200 close together, put down in one edit and taken away by its undo, while fifty
+/// Souls are at work round them; first with about five seconds of rest between two things each does, then with none. And
+/// what the Souls are told, and how long one that sets down what walkers go round waits: the checker has one thread.
 #[test]
 #[ignore = "a count, in a release build"]
-fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
+fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
     let text = yard();
     let d = scratch("i10384-busy");
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -161,19 +223,22 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
             fields: fields.clone(),
         })
         .collect();
-    let (stop, ready) = (AtomicBool::new(false), AtomicUsize::new(0));
-    let done = [0; 3].map(AtomicUsize::new);
-    // Each set-down of a stool: when it was asked, and how long until it was answered.
-    let downs = std::sync::Mutex::new(Vec::new());
-    let (w, nodes, socket, stop) = (&w, &im.nodes, &socket, &stop);
-    let (ready, done, downs) = (&ready, &done, &downs);
+    let (stop, still) = (AtomicBool::new(false), AtomicBool::new(false));
+    let (ready, rest) = (AtomicUsize::new(0), AtomicUsize::new(5_000));
+    let deeds = std::sync::Mutex::new(Vec::new());
+    let (w, nodes, socket) = (&w, &im.nodes, &socket);
+    let (stop, still, ready, rest, deeds) = (&stop, &still, &ready, &rest, &deeds);
     std::thread::scope(|s| {
+        let _stops = Stops(stop);
         for k in 0..souls {
             s.spawn(move || {
                 let mut soul = Hand::new(socket, w, w.souls[k]);
                 let goes = |soul: &mut Hand, [x, z]: [i64; 2]| {
                     soul.walk_to(w.ground, v3(x * M, 0, z * M));
-                    socket_end(&mut soul.s).kind == 1
+                    socket_end(&mut soul.s)
+                };
+                let says = |what, at, got: &Got| {
+                    deeds.lock().unwrap().push(Deed::new(what, at, got));
                 };
                 let [x, z] = if k < CARRY + GATES {
                     post(k)
@@ -186,50 +251,53 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
                 goes(&mut soul, [x, z + out]);
                 ready.fetch_add(1, Relaxed);
                 let me = body_of(w, soul.soul);
-                let mut there = false;
-                while !stop.load(Relaxed) {
-                    there = !there;
-                    let (what, ok) = if k < CARRY {
+                for n in 0.. {
+                    // About as long as `rest` says, no two alike, so they do not fall into step.
+                    let rests = rest.load(Relaxed) * (50 + (k * 37 + n * 13) % 100) / 100;
+                    let until = Instant::now() + Duration::from_millis(rests as u64);
+                    while !stop.load(Relaxed) && (still.load(Relaxed) || Instant::now() < until) {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    if stop.load(Relaxed) {
+                        return;
+                    }
+                    let there = n % 2 == 0;
+                    let at = Instant::now();
+                    if k < CARRY {
                         let stool = nodes[format!("stool{k}").as_str()];
                         let named =
                             Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
                         let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
-                        soul.act("eden:pick_up", me, named);
+                        let got = soul.act("eden:pick_up", me, named);
+                        says("a stool picked up", at, &got);
                         goes(&mut soul, [x + if there { 1 } else { 0 }, z + 2 * out]);
                         let here = Value::Text(Name::new("place:here").unwrap());
                         let here = BTreeMap::from([(1, here)]);
-                        let asked = Instant::now();
+                        let at = Instant::now();
                         let got = soul.act("hands:set-down", stool, here);
-                        if got.kind == 1 {
-                            downs.lock().unwrap().push((asked, asked.elapsed()));
-                        }
-                        (0, got.kind == 1)
+                        says("a stool set down", at, &got);
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
                         let verb = if there { "eden:open" } else { "eden:close" };
-                        (1, soul.act(verb, gate, BTreeMap::new()).kind == 1)
+                        let got = soul.act(verb, gate, BTreeMap::new());
+                        says("a gate opened or shut", at, &got);
                     } else {
-                        (2, goes(&mut soul, [if there { 16 } else { -16 }, z]))
-                    };
-                    if ok {
-                        done[what].fetch_add(1, Relaxed);
-                    } else {
-                        std::thread::sleep(Duration::from_millis(200));
+                        let got = goes(&mut soul, [if there { 16 } else { -16 }, z]);
+                        says("a walk past", at, &got);
                     }
                 }
             });
         }
+        let began = Instant::now();
         while ready.load(Relaxed) < souls {
+            let within = began.elapsed() < Duration::from_secs(120);
+            assert!(within, "SETUP: they never stood where they work");
             std::thread::sleep(Duration::from_millis(100));
         }
-        let quiet = Instant::now();
-        std::thread::sleep(Duration::from_secs(30));
-        let (from, before) = (Instant::now(), done.each_ref().map(|n| n.load(Relaxed)));
         let mut link = connect_socket(socket);
         link.set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         let (mut version, mut sequence) = (0, 0);
-        let (mut placed, mut undone) = (Told::default(), Told::default());
         let mut asks = |bytes: &dyn Fn(u64) -> Vec<u8>| {
             sequence += 1;
             let bytes = bytes(sequence);
@@ -238,33 +306,46 @@ fn i10384_how_often_a_large_edit_is_refused_in_a_busy_world() {
             link.write_all(&bytes).unwrap();
             socket_end(&mut link)
         };
-        for _ in 0..20 {
-            placed.until_done(&mut version, |on| {
-                asks(&|n| edit_batch_intent(w, author.1, n, on, chairs.clone()))
-            });
-            undone.until_done(&mut version, |on| {
-                asks(&|n| asked_intent(w, author.1, n, on, &Asked::Undo))
-            });
+        let undo = |n, on| asked_intent(w, author.1, n, on, &Asked::Undo);
+        for (ms, pace) in [(5_000, "about 5 s of rest"), (0, "no rest")] {
+            rest.store(ms, Relaxed);
+            std::thread::sleep(Duration::from_secs(10));
+            let quiet = Instant::now();
+            std::thread::sleep(Duration::from_secs(30));
+            let said = told(&deeds.lock().unwrap(), (quiet, Instant::now()));
+            println!("#10384 {pace}, no edit asked, in 30 s:{said}");
+            for many in [1, chairs.len()] {
+                let some = &chairs[..many];
+                let (mut placed, mut undone) = (Told::default(), Told::default());
+                let from = Instant::now();
+                for _ in 0..20 {
+                    if !placed.until_done(&mut version, |on| {
+                        asks(&|n| edit_batch_intent(w, author.1, n, on, some.to_vec()))
+                    }) || undone.until_done(&mut version, |on| asks(&|n| undo(n, on)))
+                    {
+                        continue;
+                    }
+                    // Taken away while everybody stands still, for the next one to have its place; in no count.
+                    still.store(true, Relaxed);
+                    let began = Instant::now();
+                    loop {
+                        let got = asks(&|n| undo(n, version));
+                        version = version.max(got.version);
+                        if got.kind == 1 {
+                            break;
+                        }
+                        let within = began.elapsed() < Duration::from_secs(60);
+                        assert!(within, "SETUP: not taken away: {got:?}");
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                    still.store(false, Relaxed);
+                }
+                let to = Instant::now();
+                println!("#10384 {pace}, {many} put down: {placed}");
+                println!("#10384 {pace}, {many} taken away: {undone}");
+                let said = told(&deeds.lock().unwrap(), (from, to));
+                println!("#10384 {pace}, meanwhile, in {:?}:{said}", to - from);
+            }
         }
-        let after = done.each_ref().map(|n| n.load(Relaxed));
-        let (took, end) = (from.elapsed(), Instant::now());
-        stop.store(true, Relaxed);
-        placed.print("200 chairs put down");
-        undone.print("their undo");
-        println!(
-            "#10384 meanwhile, in {took:?}: {} stools set down, {} gates opened or shut, {} walks past the chairs",
-            after[0] - before[0],
-            after[1] - before[1],
-            after[2] - before[2]
-        );
-        let downs = downs.lock().unwrap();
-        println!(
-            "#10384 a stool set down, no edit asked: {}",
-            waits(&downs, (quiet, from))
-        );
-        println!(
-            "#10384 a stool set down, meanwhile: {}",
-            waits(&downs, (from, end))
-        );
     });
 }
