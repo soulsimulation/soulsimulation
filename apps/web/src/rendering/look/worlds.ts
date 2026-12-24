@@ -63,7 +63,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       of: ['eden-ceramic'],
       // the Little Martians' heads; off until the pictures are approved; 0.5 is meant
       scans: { of: ['verdelis', 'kalama', 'kweku', 'mycos', 'ada', 'shuijing', 'nyx'].map((of) => `body:${of}`), share: 0, rough: 0.28, matt: [0.65, 0.9] },
-      trim: [{ of: 'eden-seal', colour: '#1b1a19', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
+      trim: [{ of: 'eden-seal', colour: '#8c9080', rough: 0.85, metal: 0 }, { of: 'eden-metal', colour: '#84624a', rough: 0.42, metal: 0.85 }],
     },
 
     // plants, #9941

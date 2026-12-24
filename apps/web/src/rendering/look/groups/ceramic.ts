@@ -43,6 +43,8 @@ export const ceramic = {
   /** Thick glaze: how strongly it colours, and what is left of white light after one thickness of it. */
   pool: 0.9,
   deep: '#86a88a',
+  /** How unevenly it lies over 20 to 40 cm: darker and deeper in colour where it is thick, paler where it is thin and on edges; 0: even. */
+  uneven: 0.6,
   /** Where a shape stands out the glaze is thin and the clay under it rusts: how much, the clay's colour, and the stain it
    *  leaves in thin glaze and in the crackle. */
   edge: 1.2,
@@ -162,7 +164,7 @@ registerLookFrame({
       uniforms.uCeramicCoat.value.set(c.coat, c.coatRough, c.relief, c.bodyRough);
       uniforms.uCeramicWear.value.set(c.pool, c.edge, c.crackle, c.speckle);
       uniforms.uCeramicMore.value.set(c.pits, c.dust, c.fine, c.threads); uniforms.uCeramicFar.value.set(...c.ownColour, c.joints, c.jointWide);
-      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicReach.value.set(c.beside, c.corner, 0, 0);
+      uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, 0);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
     shapes!.read(scene, renderer.renderLists.get(scene, 0).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));

@@ -25,7 +25,7 @@ uniform vec4 uCeramicNight;
 uniform vec4 uCeramicMirror;
 /** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness) */
 uniform vec4 uCeramicOwn;
-/** metres a vertex looks for what holds the panes; metres of thick glaze against it */
+/** metres a vertex looks for what holds the panes; metres of thick glaze against it; how unevenly it lies */
 uniform vec4 uCeramicReach;
 uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
@@ -86,6 +86,8 @@ const SURFACE = /* glsl */`{${PLACE}
 	// light goes down through the glaze and comes back up: longer where it is thick, and where it is looked at aslant
 	float cPath = 0.5 + 0.5 / sqrt( 1.0 - ( 1.0 - cNV * cNV ) * 0.444 );
 	vec3 cColour = diffuseColor.rgb * exp( log( uCeramicDeep ) * uCeramicWear.x * 1.4 * max( cTint * cPath - 0.32, 0.0 ) );
+	// a poured glaze never lies even: over a hand's breadth or two it is a little thicker, deeper in colour, or a little thinner, as on an edge
+	cColour *= exp( log( uCeramicDeep ) * uCeramicReach.z * ( cRun - 0.4 * cOut ) );
 	cColour *= 1.0 + 0.14 * smoothstep( 0.15, 0.5, cStand );                                            // thin and pale, then stained, then gone
 	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.45 * cThin );
 	// crackle: a wide net where the glaze is thin, finer cracks between where it is thick
