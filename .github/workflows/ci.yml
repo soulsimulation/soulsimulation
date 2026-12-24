@@ -50,3 +50,6 @@ jobs:
       - name: The engine's own tests
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh lib
+      - name: Without it, red as meant
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh without
