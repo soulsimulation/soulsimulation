@@ -6,7 +6,7 @@ import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
-import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
+import { bodiesOf, cleft, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { FOOT, lumpGeometry, rockGeometry, rockTriangles } from './ground/rock.ts';
 import { AROUND, rockFeet } from './ground/rock-foot.ts';
@@ -139,6 +139,12 @@ void test('a rock is one sheet without a fold: seen from the middle of its foot,
     assert.equal(folded, 0); for (let v = 0; v < p.count; v++) assert.ok(Math.abs(a.fromBufferAttribute(q, v).length() - 1) < 1e-3);
   }
   for (const plain of [false, true]) { const g = lumpGeometry(31, plain ? 6 : 16, plain), s = g.boundingBox!.getSize(new THREE.Vector3()); assert.ok(Math.abs(Math.max(s.x, s.z) - 2) < 1e-3, 'as long as the other stones are'); }
+});
+void test('two blocks side by side with a narrow gap are one rock that has split: together no wider than they were, and less far apart', () => {
+  const block = (x: number, long: number, high: number) => new THREE.CylinderGeometry(0.8, 0.9, 1, 7).toNonIndexed().scale(0.5, high, long).translate(x, high / 2, 0), pair = (gap: number) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([block(-0.45 - gap / 2, 1, 1.3), block(0.45 + gap / 2, 0.95, 1.2)].flatMap((b) => Array.from(b.attributes.position.array)), 3)); g.computeBoundingBox(); return g; };
+  const near = pair(0.2), parts = bodiesOf(near); cleft(parts); assert.ok(parts.every((p) => p.split)); const g = restone(near, [], 6000, 3), was = near.boundingBox!, now = g.boundingBox!;
+  assert.ok(now.min.x > was.min.x - 0.05 && now.max.x < was.max.x + 0.05 && now.min.z > was.min.z - 0.05 && now.max.z < was.max.z + 0.05 && Math.abs(now.max.y - was.max.y) < 0.02, JSON.stringify([was, now]));
+  const far = bodiesOf(pair(0.9)); cleft(far); assert.ok(far.every((p) => !p.split), 'farther apart they are two');
 });
 void test('sand lies at the feet of rocks: on the ground wherever that is, never higher than a hand, and out at nothing', () => {
   const g = new THREE.IcosahedronGeometry(1, 1).scale(1.2, 0.8, 0.9).translate(0, 0.7, 0), rock = restone(g, [], 4000, 3), feet = rock.userData.feet; assert.equal(feet.length, 1); assert.equal(feet[0].reach.length, AROUND);

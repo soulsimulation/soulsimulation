@@ -8,7 +8,7 @@ import type { GroundMap } from './map.ts';
 import { hash, quiet, stoneMaterial } from './stones.ts';
 
 /** `rock`: pieces of one outcrop share a number, and are of one stone. `lean`: tipped by so much, going down towards `over`. */
-export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number; /** How far it reaches each way from its box's middle, level, `WAYS` round. */ reach?: Float32Array };
+export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number; /** How far it reaches each way from its box's middle, level, `WAYS` round. */ reach?: Float32Array; /** It is one half of a rock; the other lies that way, along its own x or z. */ split?: readonly [number, number] };
 const WAYS = 32;
 function reachOf(count: number, at: (i: number) => readonly [number, number]): Float32Array {
   const far = new Float32Array(WAYS); for (let i = 0; i < count; i++) { const [a, b] = at(i); for (let k = 0; k < WAYS; k++) far[k] = Math.max(far[k], a * Math.cos(k / WAYS * Math.PI * 2) + b * Math.sin(k / WAYS * Math.PI * 2)); } return far;
@@ -57,6 +57,30 @@ export function beds(parts: readonly Part[]): Part[] {
  *  rock that the world has placed singly: people walk round it, so it reaches as far each way as it did, and breaks as no other.
  *  `inset`: metres it is drawn smaller all round, for a coarse shape that casts the shadow of a finer one and must not shade it. */
 export const restone = (geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone?: number, inset = 0): THREE.BufferGeometry => finish(restoneWork(geometry, palette, most, alone, inset));
+/** Metres between the halves of a rock that has come apart. */
+const CLEFT = 0.12;
+/** Two blocks that stand side by side with a narrow gap, as long and nearly as high, are one rock that has split: as two pillars they
+ *  would stand there like gateposts. Each keeps its place, height and outer sides; only the gap between them narrows. */
+export function cleft(parts: Part[]): void {
+  const tall = (p: Part) => p.box.max.y - p.box.min.y, high = Math.max(...parts.map(tall)), two = parts.filter((p) => tall(p) > 0.7 * high); if (two.length !== 2) return;
+  const [a, b] = two; if (!a.reach || !b.reach) return; const bend = Math.abs(Math.sin(a.turn - b.turn)); if (bend > 0.2) return;
+  const centre = (p: Part) => { const x = (p.box.min.x + p.box.max.x) / 2, z = (p.box.min.z + p.box.max.z) / 2, c = Math.cos(p.turn), s = Math.sin(p.turn); return [p.middle.x + x * c - z * s, p.middle.y + x * s + z * c]; };
+  const [ax, az] = centre(a), [bx, bz] = centre(b), way = (p: Part, x: number, z: number) => [x * Math.cos(p.turn) + z * Math.sin(p.turn), z * Math.cos(p.turn) - x * Math.sin(p.turn)], [dx, dz] = way(a, bx - ax, bz - az);
+  const alongX = Math.abs(dx) > Math.abs(dz), off = Math.min(Math.abs(dx), Math.abs(dz)), away = Math.max(Math.abs(dx), Math.abs(dz)), half = (p: Part, x: boolean) => (x ? p.box.max.x - p.box.min.x : p.box.max.z - p.box.min.z) / 2;
+  const gap = away - half(a, alongX) - half(b, alongX), long = half(a, !alongX), other = half(b, !alongX); if (gap < 0 || gap > 0.5 || off > 0.3 * Math.min(long, other) || Math.max(long, other) > 1.4 * Math.min(long, other)) return;
+  // the whole rock is what a string round both would hold, and each half is its part of that, up to the cleft
+  const narrow = Math.min(gap, CLEFT), whole = [a, b].map((p, me) => {
+    const o = me ? a : b, [ox, oz] = me ? way(p, ax - bx, az - bz) : way(p, bx - ax, bz - az), dir = p.turn - o.turn;
+    return p.reach!.map((v, k) => { const t = k / WAYS * Math.PI * 2, n = Math.round((t + dir) / (Math.PI * 2) * WAYS + WAYS) % WAYS; return Math.max(v, ox * Math.cos(t) + oz * Math.sin(t) + o.reach![n]); });
+  });
+  for (const [k, p] of [a, b].entries()) {
+    const there = k ? way(p, ax - bx, az - bz) : [dx, dz], to = Math.sign(there[alongX ? 0 : 1]), e: [number, number] = alongX ? [to, 0] : [0, to], mine = half(p, alongX) + (gap - narrow) / 2, far = whole[k], at = (x: number, z: number) => far[Math.round((Math.atan2(z, x) / (Math.PI * 2) + 1) * WAYS) % WAYS];
+    // its box: from the outer side to the cleft, and as long as the whole rock; then everything seen from the middle of that
+    const x0 = e[0] < 0 ? -mine : -at(-1, 0), x1 = e[0] > 0 ? mine : at(1, 0), z0 = e[1] < 0 ? -mine : -at(0, -1), z1 = e[1] > 0 ? mine : at(0, 1), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, X = (p.box.min.x + p.box.max.x) / 2, Z = (p.box.min.z + p.box.max.z) / 2;
+    p.split = e; p.rock = 0; p.box.min.x = X + x0; p.box.max.x = X + x1; p.box.min.z = Z + z0; p.box.max.z = Z + z1;
+    p.reach = far.map((v, i) => { const t = i / WAYS * Math.PI * 2, c = Math.cos(t), s = Math.sin(t); return (c * e[0] + s * e[1] > 0.999 ? mine : v) - mx * c - mz * s; });
+  }
+}
 /** The same a row at a time, for a frame that has little time. */
 function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone: number | undefined, inset: number): Generator<void, THREE.BufferGeometry> {
   // as wide at the ground as anywhere, and deeper than it was, so that it lies in the sand and not on it. The thin plates that lie on
@@ -64,12 +88,13 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
   const bodies = bodiesOf(geometry), floor = Math.min(...bodies.map((b) => b.box.min.y)), high = Math.max(...bodies.map((b) => b.box.max.y)) - floor;
   const stand = bodies.filter(({ box: b }) => { const h = b.max.y - b.min.y, thin = h < 0.4 * Math.min(b.max.x - b.min.x, b.max.z - b.min.z); return !thin || (h > 0.25 && alone !== undefined) || (alone === undefined && b.min.y - floor < Math.min(0.12, 0.2 * high)); });
   // blocks of a group lie: none is taller than about half its length. A single one is a thing of the world and keeps its height
+  if (alone !== undefined) cleft(stand);
   const deep = (stand.length ? stand : bodies).map((p, k) => { const b = p.box, w = b.max.x - b.min.x, d = b.max.z - b.min.z; if (alone !== undefined) b.min.y = floor; else if (b.max.y - b.min.y > 0.45 * Math.min(w, d)) b.max.y = Math.min(b.max.y, b.min.y + Math.max(0.45 * Math.min(w, d), (0.42 + 0.18 * hash(k, 5, 91)) * Math.max(w, d))); p.box.min.y -= 0.45 * (p.box.max.y - p.box.min.y); return p; }), parts = alone === undefined ? beds(deep) : deep, size = new THREE.Vector3();
   // the larger a body, the more of the triangles are its own
   const share = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z) ** 1.6; }), all = share.reduce((a, b) => a + b, 0), cells = share.map((v) => Math.min(64, cellsFor(most * v / all, inset ? 4 : 6)));
   const pos: number[] = [], normal: number[] = [], own: number[] = [], kind: number[] = [], colour: number[] = [], index: number[] = [], feet: Foot[] = [], mid = new THREE.Vector3(), scale = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color(), from = new THREE.Vector3(), step = new THREE.Vector3(), tip = new THREE.Quaternion(), hinge = new THREE.Vector3();
   for (const [k, part] of parts.entries()) {
-    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = yield* rockWork(100 + k * 7 + parts.length + (alone ?? 0) * 17, size, cells[k], flat), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
+    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.5 * Math.min(size.x, size.z), g = yield* rockWork(100 + (part.split ? 0 : k * 7) + parts.length + (alone ?? 0) * 17, size, cells[k], flat, 0.3, part.split), before = pos.length / 3; for (const i of g.index!.array) index.push(before + i);
     g.boundingBox!.getCenter(from); g.boundingBox!.getSize(scale); scale.set(size.x / scale.x, size.y / scale.y, size.z / scale.z);
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
