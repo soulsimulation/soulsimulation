@@ -1,0 +1,44 @@
+# Trial, never merged (#10378): the oldest hours of a saved history are thinned: whole, and arms, each without one rule of it.
+name: trial-n25-thin
+on: { push: { branches: ['trial/n25-thin*'] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e; q() { grep -v 'Compiling\|Checking\|^$'; }
+          cargo fmt --all; echo FMT-PATCH-BEGIN; git --no-pager diff | base64 -w 0; echo; echo FMT-PATCH-END; test -z "$(git diff --name-only)"; f=$?; git checkout -q -- .
+          node tools/arch/check.mjs 2>&1 | tail -3; k=${PIPESTATUS[0]}
+          cargo test --locked -p archive --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/a.log" | q | grep -v ' ok$' | tail -150; a=${PIPESTATUS[0]}
+          cargo test --locked -p replica -p worldd --lib --bins --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/w.log" | q | grep -v ' ok$' | tail -120; w=${PIPESTATUS[0]}
+          grep -hE 'i10378|i10197|i10267|i10008|i9833|a_start_|large_ground|test result|finished in' "$RUNNER_TEMP/a.log" "$RUNNER_TEMP/w.log"
+          test "$(grep -hc 'i10378.* ok$' "$RUNNER_TEMP/a.log")" = 6 && grep -q 'i10378_an_hour_is_thinned.* ok$' "$RUNNER_TEMP/w.log"; t=$?
+          cargo clippy --locked -p archive -p replica -p worldd -p ops --all-targets -- -D warnings 2>&1 | q | tail -120; c=${PIPESTATUS[0]}
+          T=tools/archive/src/thin.rs; S=crates/worldd/src/serve.rs; cp $T "$RUNNER_TEMP/thin.rs"; cp $S "$RUNNER_TEMP/serve.rs"; cp tools/archive/src/lib.rs "$RUNNER_TEMP/lib.rs"; bad=
+          arm() { n=$1; cp "$RUNNER_TEMP/thin.rs" $T; cp "$RUNNER_TEMP/serve.rs" $S; cp "$RUNNER_TEMP/lib.rs" tools/archive/src/lib.rs; echo "ARM $1"; python3 ../.trial/arm-thin.py . "$1" || { bad="$bad $1"; return; }; shift
+            cargo test --locked "$@" i10378 > "$RUNNER_TEMP/arm.log" 2>&1; e=$?; grep -E '^error|FAILED|panicked|test result: F' "$RUNNER_TEMP/arm.log" | cut -c1-400 | head -12; grep -A1 panicked "$RUNNER_TEMP/arm.log" | cut -c1-400 | head -12
+            if [ $e = 0 ] || ! grep -q 'test result: FAILED' "$RUNNER_TEMP/arm.log"; then bad="$bad $n"; echo "NOT RED as it should be"; fi; }
+          for x in again grace row whose passed folder; do arm $x -p worldd --lib --bins; done
+          echo "EXITS fmt=$f arch=$k archive=$a worldd=$w mine=$t clippy=$c arms-not-red='$bad'"
+          test "$f$k$a$w$t$c$bad" = 000000
