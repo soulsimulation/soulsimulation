@@ -11,6 +11,7 @@ use directoryd::directory::store::{Memory, Object, Store, When};
 use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
+use replica::history::timeline::Timeline;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -2159,6 +2160,7 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
     const SECOND: i64 = 1_000_000;
     let two_minutes = |a: &mut Archiver<&Memory>,
                        store: &Memory,
+                       header: &Header,
                        mut n: u64,
                        part: &mut dyn FnMut(i64, u64) -> Vec<u8>| {
         let minutes = || -> Vec<(i64, Bundle)> {
@@ -2202,6 +2204,12 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
             61,
             "and the second holds every record"
         );
+        // Both play as a page plays them, the late record at the second one's start.
+        for ((start, b), late) in after.iter().zip([0, 1]) {
+            let to = start + 60 * SECOND - 1;
+            let played = Timeline::read(header.stored(), b.bytes(), &b.hash(), *start, to);
+            assert_eq!(played.expect("plays").stats.late.count, late);
+        }
     };
 
     let mut w = script::World::new();
@@ -2210,7 +2218,7 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
     let store = Memory::default();
     let mut a = opened(&store, &w.header, root, &kind);
     let header = w.header.clone();
-    two_minutes(&mut a, &store, 0, &mut |at, value| {
+    two_minutes(&mut a, &store, &header, 0, &mut |at, value| {
         w3c_set(&header, &mut w.tree, at, value)
     });
 
@@ -2219,7 +2227,7 @@ fn i10267_a_record_a_tick_back_over_a_minutes_border_leaves_both_minutes_whole()
     let mut a = Archiver::open_based(&store, PREFIX, &base).expect("opens");
     a.push(0, fork.head.clone()).expect("archives");
     let header = fork.header.clone();
-    two_minutes(&mut a, &store, 1, &mut |at, value| {
+    two_minutes(&mut a, &store, &header, 1, &mut |at, value| {
         let raw = w3c_set(&header, &mut fork.tree, at, value);
         w3c_append(&mut fork, &raw);
         raw
