@@ -547,7 +547,7 @@ fn i10415_what_was_in_one_that_is_not_back_goes_with_it() {
     ];
     assert_eq!(named, both);
     assert_eq!((x(&w, cr), x(&w, key)), (None, None));
-    assert_eq!(whys(&undo(&mut w)), [(cr, Fact::Place, Why::Gone)]);
+    assert_eq!(whys(&undo(&mut w)), [(cr, Fact::There, Why::Gone)]);
 }
 
 /// The shape of a thing that would stand through another so stays, and its other fields go back.
