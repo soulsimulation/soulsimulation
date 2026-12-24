@@ -922,6 +922,8 @@ pub struct Runner {
     out_lines: BTreeMap<Id, (Vec3, u64)>,
     /// The loads being carried, as the world last sampled them ([`Carried`]): a walker keeps apart from each as from
     /// bodies standing in a row, unless it carries it. Set by the world each tick ([`Runner::carrying`]).
+    /// Trial only.
+    n5_at: BTreeMap<Id, (Vec3, i64)>,
     carried: Vec<Carried>,
     /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
     /// world each tick ([`Runner::crews`]).
@@ -939,6 +941,16 @@ pub struct Runner {
     /// Per walk's order, the thing whose place it walks to, as the world read it at the walk's start (#5605): its mark
     /// says so to the spot tables. Set by the world ([`Runner::places_of`]); an order whose ask has ended is dropped.
     places_of: BTreeMap<Id, Id>,
+}
+
+/// Trial only: whether the file `n5-old` lies beside the program: the way before.
+fn old_way() -> bool {
+    static OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let old = std::env::current_exe().is_ok_and(|p| p.with_file_name("n5-old").exists());
+        eprintln!("n5-arm {}", if old { "old" } else { "new" });
+        old
+    });
+    *OLD
 }
 
 /// A load being carried (moving-group rule 3: a carry's rider), as a walker's `Ask::Near` sees it: the walkers' map
@@ -1623,6 +1635,7 @@ impl Runner {
             chunk: CHUNK,
             out_places: BTreeMap::new(),
             out_lines: BTreeMap::new(),
+            n5_at: BTreeMap::new(),
             carried: Vec::new(),
             crews: BTreeSet::new(),
             holders: BTreeSet::new(),
@@ -1897,7 +1910,61 @@ impl Runner {
         self.granted.remove(&body);
         self.overflow.remove(&body);
         self.route_metrics.remove(&body);
+        eprintln!("n5-end {:?} {name:?}", body.counter());
         self.ended.insert(body, (self.now, Progress::Failed(name)));
+    }
+
+    /// Trial only: once a second, who stands in whom or in a held load, and who has walked nowhere for ten seconds.
+    fn n5_look(&mut self, town: &Town) {
+        if self.now.rem_euclid(1_000_000) >= self.tick {
+            return;
+        }
+        let size = |b: Id| self.controller.build(b).map_or(250_000, |b| b.size.radius_mm() * 1000);
+        let all: Vec<Moved> = (self.controller.bodies())
+            .filter(|b| matches!(b.pose.support, Support::Surface { .. }) && !self.controller.carried(b.id))
+            .copied()
+            .collect();
+        let (mut pairs, mut in_load, mut off) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, a) in all.iter().enumerate() {
+            let p = a.pose.position;
+            for b in &all[k + 1..] {
+                let q = b.pose.position;
+                if node_of(a) != node_of(b) || (p.y - q.y).abs() > 1_000_000 {
+                    continue;
+                }
+                let d = ((p.x - q.x).pow(2) + (p.z - q.z).pow(2)).isqrt();
+                let least = size(a.id) + size(b.id);
+                if d < least - 20_000 {
+                    pairs.push((a.id.counter(), b.id.counter(), (least - d) / 1000));
+                }
+            }
+            for l in &self.carried {
+                let Some((ring, band)) = l.outline else { continue };
+                if l.node != node_of(a) || l.carriers.contains(&a.id) || band[0] > p.y + a.height_mm * 1000 || band[1] < p.y {
+                    continue;
+                }
+                let far = held_route::n5_off(ring, [p.x, p.z]);
+                if far < size(a.id) - 20_000 {
+                    in_load.push((a.id.counter(), l.load.counter(), (size(a.id) - far) / 1000));
+                }
+            }
+            if town.surfaces.get(&node_of(a)).is_some_and(|s| !s.holds([p.x, p.z])) {
+                off.push(a.id.counter());
+            }
+        }
+        let mut stands = 0;
+        for a in &all {
+            let p = a.pose.position;
+            let e = self.n5_at.entry(a.id).or_insert((p, self.now));
+            if !self.runs.iter().any(|r| r.body == a.id) || (e.0.x - p.x).abs() + (e.0.z - p.z).abs() > 300_000 {
+                *e = (p, self.now);
+            }
+            stands += usize::from(self.now - e.1 > 10_000_000);
+        }
+        eprintln!(
+            "n5-in t {} bodies {} running {} stands {stands} pairs {} load {} off {} | {pairs:?} | {in_load:?} | {off:?}",
+            self.now / 1_000_000, all.len(), self.runs.len(), pairs.len(), in_load.len(), off.len()
+        );
     }
 
     /// The world ends `body`'s order: its run, if any, and its ask (N9: the spot is released at the next tick).
@@ -2265,6 +2332,7 @@ impl Runner {
         // runner with no ladder keeps none.
         self.controller.landed_by_bound();
         let r = self.run_in(town, planned, &mut wants, joint);
+        self.n5_look(town);
         (wants, r)
     }
 
@@ -2470,6 +2538,7 @@ impl Runner {
                         .insert(F_SHORT, Value::Uint(1));
                 }
             }
+            eprintln!("n5-end {:?} {p:?}", who.counter());
             self.ended.insert(*who, (self.now, p.clone()));
         }
         let surfaces = replica::kinds::sizes::Size::ALL.map(|size| town.surfaces_for(size));
