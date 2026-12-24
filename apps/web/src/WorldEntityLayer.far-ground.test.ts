@@ -13,12 +13,12 @@ import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 import { SheetGround } from './v2-engine/source/sheet-ground.ts';
 
 type Inner = { model: WorldModel; seq: number; now: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; terrainGroup: THREE.Group; rebuildTerrain(only?: Set<string>): void; perM: number };
-async function layerOf(half: number, search = '', loaded = true) {
+async function layerOf(half: number, search = '', { palette, loaded = true }: { palette?: string; loaded?: boolean } = {}) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture' + search);
   const index = new URL('./gen-mesh/index.ts', import.meta.url).href;
   const hook = registerHooks({ load(url, ctx, next) { return url === index ? { format: 'module', shortCircuit: true, source: "export { meshFor } from './registry.ts';" } : next(url, ctx); } });
   const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts').finally(() => hook.deregister()); if (loaded) await loadFarGround();
-  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'far' }); model.library = coreLibrary();
+  const model = new WorldModel({ constants: { ground: 'land', extent: half * 2 }, seed: 'far', ...(palette ? { state: { ground: { palette } } as never } : {}) }); model.library = coreLibrary();
   const [x0, z0, x1, z1] = model.ground().extent; assert.deepEqual([x1 - x0, z1 - z0], [half * 2, half * 2]);
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1;
   layer.streamFrom(new THREE.Vector3(0, 10, 0)); self.rebuildTerrain();
@@ -28,7 +28,7 @@ async function layerOf(half: number, search = '', loaded = true) {
 
 // first: once loaded, the file stays for the tests after it
 test('a world that grew large while it was open: whole until the simple ground\'s file is here, then by distance', async () => {
-  const { layer, self, loadFarGround } = await layerOf(1000, '', false), simple = (): FarGround | null => self.far; assert.equal(simple(), null); assert.equal(self.sectors.size, 64, 'no hole meanwhile');
+  const { layer, self, loadFarGround } = await layerOf(1000, '', { loaded: false }), simple = (): FarGround | null => self.far; assert.equal(simple(), null); assert.equal(self.sectors.size, 64, 'no hole meanwhile');
   await loadFarGround(); await new Promise((r) => setTimeout(r)); const far = simple(); assert.ok(far, 'the simple ground came by itself'); assert.ok(self.sectors.size < 64 && self.sectors.has('0,0'), `${self.sectors.size} real squares`); assert.ok(far.isHidden('0,0') && !far.isHidden('3,3'));
   layer.dispose(); assert.equal(self.terrainGroup.children.length, 0);
 });
@@ -75,4 +75,16 @@ test('a ground that comes in pieces: real only where its tiles are here, simple 
   for (let x = 0; x <= 1200; x += 8) frame(x, 10, 0); assert.ok(!ground.held('-1,0') && ground.size < 60, `${ground.size} squares held`); assert.ok([...self.sectors.keys()].every((k) => ground.held(k)));
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture?stream=0'); self.rebuildTerrain(); assert.ok(self.far && self.sectors.size < 60, 'there are no other full tiles to draw the whole from');
   layer.dispose(); assert.equal(land.land, null); assert.equal(ground.on, null);
+});
+
+test('a worker that never answers: a square waits a few seconds for its finer colours, then comes with those it has', async () => {
+  const host = globalThis as { Worker?: unknown }, was = host.Worker, clock = performance.now.bind(performance); let asked = 0, ahead = 0;
+  host.Worker = class { postMessage() { asked++; } terminate() {} }; performance.now = () => clock() + ahead;
+  try {
+    const { layer, self, frame } = await layerOf(1500, '', { palette: 'playa' }), start = self.sectors.size;
+    for (let i = 0; i < 400; i++) frame(1200, 10, 0);
+    assert.ok(asked > 0, 'the worker was asked'); assert.ok(!self.sectors.has('4,0') && !self.far!.isHidden('4,0'), 'it waits, and the simple ground is there meanwhile');
+    for (let k = 0; k < 60 && !self.sectors.has('4,0'); k++) { ahead += 4100; for (let i = 0; i < 100; i++) frame(1200, 10, 0); }
+    assert.ok(self.sectors.has('4,0') && self.far!.isHidden('4,0'), `the ground under the camera is real (${start} at the start)`); layer.dispose();
+  } finally { host.Worker = was; performance.now = clock; }
 });

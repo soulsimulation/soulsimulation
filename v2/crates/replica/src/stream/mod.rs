@@ -78,6 +78,7 @@
 
 pub mod far;
 pub mod lz;
+pub mod named;
 pub mod public;
 #[cfg(any(test, all(target_arch = "wasm32", not(feature = "checker"))))]
 mod sample_json;

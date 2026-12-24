@@ -1534,6 +1534,16 @@ fn changed_with(before: &Tree, part: &Part, ends: bool) -> Vec<Id> {
                 {
                     ids.push(*node)
                 }
+                // #4932: a thing driven off is not where it stood, and one put down stands again.
+                Change::Set {
+                    node, field, to, ..
+                } if *field == replica::schedule::F_STEER => {
+                    let was = before.handle(*node).and_then(|h| before.node(h));
+                    let was = was.is_some_and(|n| scene::under_way(n.fields()));
+                    if was != scene::goes_somewhere(to) {
+                        ids.push(*node);
+                    }
+                }
                 Change::Link { ends: e, .. } if ends => ids.extend(e),
                 Change::Unlink { link } if ends => {
                     if let Some((_, e, ..)) = before.link(*link) {
