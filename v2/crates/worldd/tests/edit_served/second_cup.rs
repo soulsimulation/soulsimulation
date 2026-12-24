@@ -12,9 +12,10 @@ const DESK: &str = r#"{ "format": "souls-entry/1", "kind": "test:desk", "owner":
   "geometry": { "bounds_mm": [1400, 750, 700], "solids_mm": [[0, 0, 700, 350, 0, 0, 750]] } }"#;
 const BOOK: &str = r#"{ "format": "souls-entry/1", "kind": "test:book", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true }, "geometry": { "bounds_mm": [460, 60, 320] } }"#;
-/// Wide and high enough to leave no place beside it, and a hand can carry it: it has no boxes, so one walks through.
+/// Wide enough to leave no place beside it, and low enough (under `place::FLAT`) to have no boxes: one walks over it,
+/// and only its stated size tells that nothing goes down in it.
 const TUB: &str = r#"{ "format": "souls-entry/1", "kind": "test:tub", "owner": "thing",
-  "motion": { "how": "one_hand" }, "loose": { "ever": true }, "geometry": { "bounds_mm": [2100, 300, 2100] } }"#;
+  "motion": { "how": "one_hand" }, "loose": { "ever": true }, "geometry": { "bounds_mm": [2100, 200, 2100] } }"#;
 
 fn shipped(file: &str) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
