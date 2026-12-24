@@ -1679,7 +1679,10 @@ impl Forms {
     /// Of `bodies`, the one kept from its place (#10315) that gives up first, and when.
     fn first_to_give_up(&self, bodies: &BTreeSet<Id>) -> Option<(Id, Micros)> {
         let kept = |b: &Id| self.kept(*b).map(|until| (*b, until));
-        bodies.iter().filter_map(kept).min_by_key(|(_, until)| *until)
+        bodies
+            .iter()
+            .filter_map(kept)
+            .min_by_key(|(_, until)| *until)
     }
 
     /// Frees run `run`'s reservations: its whole thing's, its own thing's shared hold and its seats'.
@@ -2867,7 +2870,8 @@ impl Forms {
             _ => None,
         };
         if let Some((other, walks)) = other {
-            let left = time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
+            let left =
+                time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
             let (other, until) = (other.body, self.kept(other.body));
             self.held_by = vec![other];
             if let Some(until) = until.filter(|_| walks) {
