@@ -288,17 +288,29 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     assert!(course(car_2).is_none(), "on no course");
     assert_eq!(said(car_2).unwrap_or_default(), Calls::default());
 
-    let held = l.until("they wait on the way back", |c| {
-        c.at.is_none() && c.next == Some(0) && c.waits.is_some()
-    });
-    assert_eq!(held.waits.expect("a wait").0, None, "not for whom");
+    // Two laps long, how near the last of those that go comes to it, middle to middle, mm.
+    let place = |id: Id| match course(id) {
+        Some(c) => c.load().expect("it loads").at(l.now()).expect("where it is").0,
+        None => where_is(&l.w, id).2,
+    };
+    let (from, lap) = (l.now(), l.table().period);
+    let (mut least, mut held) = (i64::MAX, None);
+    while l.now() < from + 2 * lap && held.is_none() {
+        let [a, b] = [car_1, car_2].map(place);
+        let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
+        let apart = (dx * dx + dz * dz).isqrt();
+        if apart < least && (l.now() - from) % (4 * M) < M {
+            println!("#10182 {} s: {apart} mm, {:?}", (l.now() - from) / M, l.says().waits);
+        }
+        least = least.min(apart);
+        held = l.says().waits.filter(|_| l.says().next == Some(0));
+        pass(&l.w, Duration::from_millis(250));
+    }
+    println!("#10182 they came to {least} mm of it, middle to middle; {held:?}");
+    assert!(least >= 2 * CAR[1] / 1000, "through nothing: {least} mm");
+    assert_eq!(held.expect("they wait for it").0, None, "not for whom");
     pass(&l.w, Duration::from_secs(30));
     assert_eq!(where_is(&l.w, car_2), stood, "it stands");
-    let [a, b] = [car_1, car_2].map(|id| where_is(&l.w, id).2);
-    let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
-    let apart = (dx * dx + dz * dz).isqrt();
-    println!("#10182 they stand {apart} mm before it, middle to middle");
-    assert!(apart >= 2 * CAR[1] / 1000, "through nothing: {apart} mm");
 }
 
 /// The rails are moved a metre towards where a Soul stands beside the last one, with nobody in any of them: none is drawn
