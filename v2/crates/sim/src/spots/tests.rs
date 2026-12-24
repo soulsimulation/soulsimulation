@@ -1848,24 +1848,81 @@ fn i9024_the_first_ring_stop_finds_the_place_every_ring_finds() {
     }
 }
 
-/// Open ground with a board on it, 1.6 m by 0.4 m round the origin, and a fence along x = `fence` that a walk goes
-/// round by 10 m.
-struct Board {
-    fence: i64,
+/// Open ground with a board on it, 1.6 m by 0.4 m round the origin: where it is wet, no body stands; a walk to or from
+/// what is `behind` goes round by 10 m; `mouth` is a doorway's mouth. The walks measured on it are counted.
+struct Yard {
+    wet: fn(Vec3) -> bool,
+    behind: Box<dyn Fn(Vec3) -> bool>,
+    mouth: fn(Vec3) -> bool,
+    walks: usize,
 }
 
-impl Ground for Board {
-    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
-        (p.x.abs() > 1_080_000 || p.z.abs() > 480_000).then_some((p, p))
+fn yard(behind: impl Fn(Vec3) -> bool + 'static) -> Yard {
+    Yard {
+        wet: |_| false,
+        behind: Box::new(behind),
+        mouth: |_| false,
+        walks: 0,
     }
-    fn passage(&self, _: Id, _: Vec3) -> bool {
-        false
+}
+
+impl Ground for Yard {
+    fn stand(&self, _: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
+        let clear = p.x.abs() > 1_080_000 || p.z.abs() > 480_000;
+        (clear && !(self.wet)(p)).then_some((p, p))
+    }
+    fn passage(&self, _: Id, p: Vec3) -> bool {
+        (self.mouth)(p)
+    }
+    fn mouth(&self, _: Id, p: Vec3) -> bool {
+        (self.mouth)(p)
     }
     fn walk(&mut self, _: Id, a: Vec3, _: Id, b: Vec3) -> Option<i64> {
-        let past = |p: Vec3| p.x > self.fence;
-        let round = if past(a) == past(b) { 0 } else { 10_000_000 };
+        self.walks += 1;
+        let round = if (self.behind)(a) == (self.behind)(b) {
+            0
+        } else {
+            10_000_000
+        };
         Some(flat(a, b) + round)
     }
+}
+
+/// The board's stand point, 0.8 m before its middle.
+fn front() -> Target {
+    Target::new(node(), Vec3::new(0, 0, 800_000))
+}
+
+/// How far apart two of them rest.
+const BESIDE: i64 = 560_000;
+
+/// A move at the board's middle, its reach 600 mm, with those of `at` at rest.
+fn taken_by(at: &[Vec3]) -> Taken {
+    Taken {
+        by: Some(node()),
+        contact: [0, 65_000],
+        outline: Some(box_ring(800_000, 200_000).map(|p| [p.x, p.z])),
+        within: 830_000,
+        rests: at.iter().map(|p| ([p.x, p.z], BESIDE)).collect(),
+    }
+}
+
+/// Everyone who finds a place, one after the other from before the board and from behind it, the one on the stand point
+/// first, until none is left. The move touches the board at `contact`.
+fn filled(g: &mut Yard, contact: [i64; 2]) -> Vec<Vec3> {
+    let mut at = vec![front().point()];
+    for k in 0..100 {
+        let from = Vec3::new(0, 0, if k % 2 == 0 { -4_000_000 } else { 4_000_000 });
+        let taken = Taken {
+            contact,
+            ..taken_by(&at)
+        };
+        match past_taken(g, front(), &taken, (node(), from)) {
+            Some(p) => at.push(p),
+            None => return at,
+        }
+    }
+    panic!("a place for everybody: {at:?}")
 }
 
 /// #10293: a move at the board's middle, its reach 600 mm, whose stand point 0.8 m before it somebody rests on. Each who
@@ -1873,32 +1930,12 @@ impl Ground for Board {
 /// everyone there while such a place is left, then as near as a walk passes one; never past the fence; then none is left.
 #[test]
 fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_from() {
-    const APART: i64 = 560_000;
-    let t = Target::new(node(), Vec3::new(0, 0, 800_000));
     let ring = box_ring(800_000, 200_000).map(|p| [p.x, p.z]);
-    let filled = |fence: i64| {
-        let mut g = Board { fence };
-        let mut at = vec![t.point()];
-        for k in 0..100 {
-            let from = Vec3::new(0, 0, if k % 2 == 0 { -4_000_000 } else { 4_000_000 });
-            let taken = Taken {
-                by: Some(node()),
-                contact: [0, 65_000],
-                outline: Some(ring),
-                within: 830_000,
-                rests: at.iter().map(|p| ([p.x, p.z], APART)).collect(),
-            };
-            match past_taken(&mut g, t, &taken, (node(), from)) {
-                Some(p) => at.push(p),
-                None => return at,
-            }
-        }
-        panic!("a place for everybody: {at:?}")
-    };
+    let all = |fence: i64| filled(&mut yard(move |p| p.x > fence), [0, 65_000]);
     for fence in [i64::MAX, 700_000] {
-        let at = filled(fence);
+        let at = all(fence);
         let apart = |k: usize| at[..k].iter().map(|q| flat(*q, at[k])).min().unwrap();
-        let wide = (1..at.len()).take_while(|&k| apart(k) >= APART).count();
+        let wide = (1..at.len()).take_while(|&k| apart(k) >= BESIDE).count();
         println!(
             "fence at {fence}: {wide} places at two radii, {} in all: {at:?}",
             at.len() - 1
@@ -1915,5 +1952,83 @@ fn a_stand_point_somebody_rests_on_is_passed_over_for_a_place_the_move_reaches_f
         };
         assert!(at.iter().all(reached), "{at:?}");
     }
-    assert!(filled(i64::MAX).len() > filled(700_000).len());
+    assert!(all(i64::MAX).len() > all(700_000).len());
+}
+
+/// A move that touches its thing at the stand point itself is made from before the thing too, never from behind it.
+#[test]
+fn a_move_at_its_own_stand_point_is_made_from_before_its_thing_too() {
+    let at = filled(&mut yard(|_| false), [0, 800_000]);
+    println!("{} before it: {at:?}", at.len());
+    assert!(at.len() > 3 && at.iter().all(|p| p.z > 0), "{at:?}");
+}
+
+/// Whoever comes from where no body stands, out of the water or off the ground's edge, has a free place as well, on the
+/// stand point's side of the wall between them.
+#[test]
+fn one_who_comes_from_no_ground_has_a_place_past_a_taken_stand_point_too() {
+    let mut g = yard(|p| p.z > 1_000_000);
+    g.wet = |p| p.z > 3_000_000;
+    let from = (node(), Vec3::new(0, 0, 4_000_000));
+    let t = front();
+    let at = past_taken(&mut g, t, &taken_by(&[t.point()]), from);
+    println!("from the water: {at:?}");
+    let at = at.expect("a free place");
+    assert!(at.z <= 1_000_000 && flat(at, t.point()) >= BESIDE, "{at:?}");
+}
+
+/// A stand point in a recess, everything outside it a long way round: with no other place in it the answer takes a
+/// bounded number of walks, however far the move reaches; and a free place in it is found from far and near.
+#[test]
+fn a_taken_stand_point_in_a_recess_is_answered_after_a_bounded_number_of_walks() {
+    const MOST: usize = 130;
+    let t = front();
+    let recess = |half: i64| yard(move |p| p.x.abs() > half || p.z > 1_100_000);
+    let mut most = 0;
+    for from in [[3_000_000, 4_000_000], [0, 40_000_000]] {
+        let from = (node(), Vec3::new(from[0], 0, from[1]));
+        for within in [830_000, 20_000_000] {
+            let taken = Taken {
+                within,
+                ..taken_by(&[t.point()])
+            };
+            let mut g = recess(150_000);
+            assert_eq!(past_taken(&mut g, t, &taken, from), None);
+            println!("from {:?}, reach {within}: {} walks", from.1, g.walks);
+            most = most.max(g.walks);
+            let mut g = recess(450_000);
+            let at = past_taken(&mut g, t, &taken, from).expect("the free place in it");
+            println!("  {at:?} after {} walks", g.walks);
+            assert!(at.x.abs() <= 450_000 && at.z <= 1_100_000, "{at:?}");
+        }
+    }
+    assert!(most <= MOST, "{most} walks");
+}
+
+/// With somebody on the stand point, one the move reaches from where it stands stays there, however near the others
+/// are; not one behind the board or past a fence from its stand point.
+#[test]
+fn one_the_move_reaches_from_where_it_stands_stays_there() {
+    let t = front();
+    let others = filled(&mut yard(|_| false), [0, 65_000]);
+    let stays = |g: &mut Yard, x: i64, z: i64| {
+        let from = Vec3::new(x, 0, z);
+        past_taken(g, t, &taken_by(&others), (node(), from)) == Some(from)
+    };
+    assert!(stays(&mut yard(|_| false), 200_000, 1_000_000));
+    assert!(!stays(&mut yard(|_| false), 0, -500_000), "from behind it");
+    let mut fence = yard(|p| p.x > 700_000);
+    assert!(!stays(&mut fence, 900_000, 700_000), "past the fence");
+}
+
+/// A place nearer to those at rest, as far off as a walk passes them, comes before one in a doorway's mouth.
+#[test]
+fn a_place_near_those_at_rest_comes_before_a_doorways_mouth() {
+    let t = front();
+    let mut g = yard(|_| false);
+    g.mouth = |p| flat(p, front().point()) >= 500_000;
+    let from = (node(), Vec3::new(0, 0, 4_000_000));
+    let at = past_taken(&mut g, t, &taken_by(&[t.point()]), from).expect("a place");
+    println!("{} mm from the one at rest", flat(at, t.point()) / 1000);
+    assert!(flat(at, t.point()) < 500_000, "{at:?}");
 }

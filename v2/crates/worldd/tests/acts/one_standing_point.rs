@@ -70,9 +70,12 @@ fn played(
     let run = lockstep_kinds(world_of(zone_place(), built), make, store, kinds);
     let events = &run.world.events;
     let mut replies = Vec::new();
+    let mut asked: BTreeMap<Id, u64> = BTreeMap::new();
     for (tick, by, verb, target, given) in asks {
         let (reply, rx) = std::sync::mpsc::channel();
-        let bytes = intent_bytes(by, 1, verb, Some(target), given);
+        let sequence = asked.entry(by).or_default();
+        *sequence += 1;
+        let bytes = intent_bytes(by, *sequence, verb, Some(target), given);
         let ask = answers::Event::ArrivalAt { tick, bytes, reply };
         events.send(ask).unwrap();
         replies.push(rx);
@@ -115,14 +118,17 @@ fn posts(tick: i64, who: Id) -> Asked {
 }
 
 /// Everyone who comes uses the board, one after the other, and stays where it ended: the first `first` do, and any later
-/// one that does not is refused by one of `names`.
+/// one that does not is refused by one of `names`. Then each posts once more, and whoever did before does again.
 fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>, first: usize, names: &[&str]) {
     let who = comers();
-    let asks = (who.iter().enumerate())
-        .map(|(k, (b, _))| posts(1 + 400 * k as i64, *b))
+    let many = who.len() as i64;
+    let asks = (who.iter().zip(0..))
+        .map(|((b, _), k)| posts(1 + 400 * k, *b))
+        .chain((who.iter().zip(0..)).map(|((b, _), k)| posts(1 + 400 * many + 200 * k, *b)))
         .collect();
-    let (last, at) = played(make, &who, None, asks, 400 * who.len() as i64);
-    let all: Vec<_> = (who.iter().zip(&last))
+    let (last, at) = played(make, &who, None, asks, 600 * many);
+    let (last, again) = last.split_at(who.len());
+    let all: Vec<_> = (who.iter().zip(last))
         .map(|((b, _), f)| (*b, answer_in(f).1, of_board(at[b])))
         .collect();
     for (b, answer, p) in &all {
@@ -150,6 +156,14 @@ fn in_turn(make: fn() -> Result<Bodies, replica::effects::Refusal>, first: usize
         if let Err(name) = answer {
             assert!(names.contains(&name.as_str()), "{b:?}: {name}");
         }
+    }
+    let again: Vec<_> = again.iter().map(|f| answer_in(f).1).collect();
+    println!("once more: {again:?} mm of the board");
+    for ((b, before, p), now) in all.iter().zip(&again) {
+        assert!(
+            before.is_err() || now.is_ok(),
+            "{b:?} at {p:?} posted, then {now:?}"
+        );
     }
 }
 
@@ -245,4 +259,66 @@ fn a_point_taken_while_somebody_walks_to_it_is_passed_over_too() {
         "on its point: {o:?}"
     );
     assert!(p[1] > 65, "before the board: {p:?}");
+}
+
+/// One on the point, one 2 m beside it, and one who posts from before the board.
+fn beside_one_on_its_way() -> [(Id, Vec3); 3] {
+    let b = board_at();
+    let at = |x: i64, z: i64| Vec3::new(b.x + x, 0, b.z + z);
+    [
+        (id(380), at(0, 800_000)),
+        (id(381), at(2_000_000, 800_000)),
+        (id(382), at(0, 5_000_000)),
+    ]
+}
+
+/// The world moves the second one to and fro for the whole time: whoever posts is told at once where to walk all the same.
+#[test]
+fn whoever_comes_while_the_world_moves_somebody_near_the_board_uses_it_too() {
+    let make = || {
+        let [on_point, moved, _] = beside_one_on_its_way();
+        let mut b = about_board(&beside_one_on_its_way(), &[on_point.0, moved.0])?;
+        let end = |k: i64| Vec3::new(moved.1.x, 0, moved.1.z + (k % 2) * 1_000_000);
+        let track = sim::controller::Track {
+            link: None,
+            line: (1..=40).map(end).collect(),
+            speed: 700_000,
+            to: b.town.ground,
+            arrive: None,
+            hold: false,
+        };
+        b.runner.controller.carry(moved.0, track)?;
+        Ok(b)
+    };
+    let who = beside_one_on_its_way();
+    let (last, at) = played(make, &who, None, vec![posts(1, who[2].0)], 250);
+    let [_, moved, poster] = who.map(|(b, _)| of_board(at[&b]));
+    let said = answer_in(&last[0]).1;
+    println!("{said:?}: poster at {poster:?}, the moved one at {moved:?} mm of the board");
+    assert_ne!(moved, of_board(who[1].1), "the world moves it");
+    assert!(said.is_ok() && poster[1] > 65, "{said:?} at {poster:?}");
+}
+
+/// Two who post at the same moment while a third stays on the point both use the board, side by side.
+#[test]
+fn two_who_come_at_once_both_use_it_beside_who_stays_on_its_point() {
+    fn who() -> [(Id, Vec3); 3] {
+        let b = board_at();
+        let at = |x: i64, z: i64| Vec3::new(b.x + x, 0, b.z + z);
+        [
+            (id(390), at(0, 800_000)),
+            (id(391), at(-300_000, 5_000_000)),
+            (id(392), at(300_000, 5_000_000)),
+        ]
+    }
+    let make = || about_board(&who(), &[who()[0].0]);
+    let asks = who()[1..].iter().map(|(b, _)| posts(1, *b)).collect();
+    let (last, at) = played(make, &who(), None, asks, 800);
+    let said: Vec<_> = last.iter().map(|f| answer_in(f).1).collect();
+    let [_, p, q] = who().map(|(b, _)| of_board(at[&b]));
+    println!("{said:?}: at {p:?} and {q:?} mm of the board");
+    assert!(said.iter().all(Result::is_ok), "{said:?}");
+    assert!(p[1] > 65 && q[1] > 65, "both before the board");
+    let gap = ((p[0] - q[0]).pow(2) + (p[1] - q[1]).pow(2)).isqrt();
+    assert!(gap >= 315, "{gap} mm apart");
 }

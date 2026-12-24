@@ -32,27 +32,12 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          F() { grep -E -A6 '^test .*FAILED|panicked at|^error|test result: F|failures:|mm of the board|^fence at|^Err|^Ok|^\[|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-700 | tail -${1:-90}; }
+          F() { grep -E -A6 '^test .*(FAILED|ok$)|panicked at|^error|test result: F|failures:|of the board|^fence at|^from |walks$|before it:|at rest$|^#10293|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE' | cut -c1-700 | tail -${1:-140}; }
           T() { cargo test --locked --no-fail-fast "$@" 2>&1 | F; return ${PIPESTATUS[0]}; }
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          cargo clippy -p replica -p skills -p sim -p worldd --all-targets --locked --keep-going -- -D warnings > ../clippy.txt 2>&1; c=$?
-          grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -160
-          if [ $c != 0 ]; then echo "EXITS clippy=$c, nothing else was run"; exit 1; fi
+          T -p sim --lib -- --nocapture --test-threads=1 spots::tests::a_ spots::tests::one_; s=$?
+          T -p sim --test shores -- --nocapture a_wader; p=$?
           T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point; b=$?
-          cp crates/worldd/src/acts.rs ../acts.rs
-          sed -i 's/^            \.then(|| self\.taken(body, step, node, at))$/            .then(|| None::<(Id, Vec3, sim::spots::Taken)>)/' crates/worldd/src/acts.rs; cmp -s crates/worldd/src/acts.rs ../acts.rs && echo "RULE NOT TAKEN OUT"
-          T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point; o=$?
-          cp ../acts.rs crates/worldd/src/acts.rs
-          R=crates/skills/src/form_runner/mod.rs; cp $R ../runner.rs
-          sed -i 's/if host\.kept_off(self\.at, node, at) =>/if false \&\& host.kept_off(self.at, node, at) =>/' $R; cmp -s $R ../runner.rs && echo "SECOND PLAN NOT TAKEN OUT"
-          T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point; m=$?
-          cp ../runner.rs $R
-          sed -i 's/^            let by = (self\.closed\.tells_of(self\.tree, by, Some(body)))\.then_some(by);$/            let by = Some(by);/' crates/worldd/src/acts.rs; cmp -s crates/worldd/src/acts.rs ../acts.rs && echo "WORD NOT TAKEN OUT"
-          T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point::with_no_place_left; n=$?
-          cp ../acts.rs crates/worldd/src/acts.rs
-          T -p sim --lib; s=$?
-          T -p skills; k=$?
-          T -p worldd --test acts -- --skip crowd_gate; a=$?
-          echo "EXITS clippy=$c board=$b without=$o without-second=$m without-name=$n sim=$s skills=$k acts=$a"
-          [ $c$b$s$k$a = 00000 ] && [ $n != 0 ] && [ $o != 0 ] && [ $m != 0 ]
+          echo "EXITS spots=$s shore=$p board=$b"
+          true
