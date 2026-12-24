@@ -781,16 +781,6 @@ impl Bay {
         envs: &[(&str, &str)],
         serve: impl Fn(&Seeded, &Path, &[(&str, &str)]) -> Served,
     ) -> Bay {
-        Bay::serve_on(tag, souls, (fed, helped), envs, false)
-    }
-
-    fn serve_on(
-        tag: &str,
-        souls: u64,
-        (fed, helped): (bool, bool),
-        envs: &[(&str, &str)],
-        clocked: bool,
-    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed, helped);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -802,11 +792,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = if clocked {
-            serve_clocked_env(&w, &socket, envs)
-        } else {
-            super::serve_env(&w, &socket, None, envs)
-        };
+        let s = serve(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1301,12 +1287,12 @@ fn a_part_fed_out_whose_due_carrier_asks_to_walk_off_is_refused_and_the_part_com
 /// both joints and free the crew, even when the obstruction stays (#7793).
 #[test]
 fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
-    let mut k = Bay::serve_on(
+    let mut k = Bay::serve_by(
         "deck-fed-back-in",
         4,
         (true, false),
         &[("WORLDD_WAY_REFUSES", "1")],
-        true,
+        super::serve_clocked_env,
     );
     let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
     k.walk(&[(0, Bay::at(hx + 900, hz - 1_300))], "beside the feed");
@@ -1376,12 +1362,12 @@ fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
 /// where it is and says why. Neither waits for the other for good, and both carriers' leaves are answered.
 #[test]
 fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
-    let mut k = Bay::serve_on(
+    let mut k = Bay::serve_by(
         "deck-fed-out-walker",
         4,
         (true, false),
         &[("WORLDD_WAY_REFUSES", "1")],
-        true,
+        super::serve_clocked_env,
     );
     let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
     // Soul 1 beside the line the 2x4 is fed along, 1.3 m off it. Cross early while both low beams can bear the load.
