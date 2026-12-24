@@ -257,6 +257,31 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
     maps(&server);
 }
 
+/// One of those behind it is a Soul's own, which not everybody may be told of: the line goes without it, and it stands
+/// where it did.
+#[test]
+fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
+    let l = seeded("line-own");
+    // Served once, until what it wrote can be read: its log's first part, and the header its views' thread writes later.
+    let (first, _) = l.serve(&[]);
+    l.until("it is laid", |c| !c.calls.is_empty());
+    drop(first);
+    let [car_1, car_2] = CARS.map(|c| l.ids[c]);
+    let soul = l.w.souls[1].to_value();
+    plant(&l.w, &[car_2], replica::who_may::F_ACCESS, Value::Uint(2));
+    plant(&l.w, &[car_2], replica::who_may::F_OWNER, soul);
+    let (_server, _) = l.serve(&[]);
+    let stood = where_is(&l.w, car_2);
+    l.at("near");
+    l.between(4_000);
+    assert!(l.field_of(car_1, F_COURSE).is_some(), "the other goes");
+    let said = |id: Id| l.field_of(id, F_CALLS).as_ref().and_then(Calls::read);
+    assert_eq!(said(car_1).and_then(|c| c.behind), Some(l.bus));
+    assert!(l.field_of(car_2, F_COURSE).is_none(), "on no course");
+    assert_eq!(said(car_2).unwrap_or_default(), Calls::default());
+    assert_eq!(where_is(&l.w, car_2), stood, "it stands");
+}
+
 /// The rails are moved a metre towards where a Soul stands beside the last one, with nobody in any of them: none is drawn
 /// onto them while she stands there, not even those that have free ground, and all are once she has gone.
 #[test]
