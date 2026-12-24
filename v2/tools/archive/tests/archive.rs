@@ -2803,6 +2803,66 @@ fn m20_recorded_fork_archived_and_made_again() {
     );
 }
 
+/// #9833: an archive that is no fork's checks the records a start sends again as well: those its closed objects hold are
+/// taken, and the first that differs is refused by its number, with nothing added.
+#[test]
+fn records_sent_again_to_an_unbased_archive_are_checked_against_the_store() {
+    // Twelve ticks of one world; from the eighth on, `movers` bodies step in each.
+    let life = |movers: usize| {
+        let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Vec<u8>>::new()));
+        let logged = std::rc::Rc::clone(&made);
+        let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
+        let mut w = script::world(1, 2, Some(logger));
+        for t in 0..12u64 {
+            script::tick(&mut w, t * 20, if t < 8 { 2 } else { movers }, 0);
+        }
+        let parts = made.borrow().clone();
+        (w, parts)
+    };
+    let ((w, one), (_, other)) = (life(2), life(3));
+    let shared = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+    assert!(shared > 3 && shared < one.len(), "{shared} shared");
+    let node = w.tree.node(w.tree.root()).unwrap();
+    let store = Memory::default();
+    let open = || {
+        let (root, kind) = (node.id(), node.kind().clone());
+        let mut a = Archiver::open(&store, PREFIX, &w.header, root, kind).unwrap();
+        a.packer.set_target(1);
+        a
+    };
+    let private = || {
+        let keys = store.keys().into_iter();
+        keys.filter(|k| k.contains("archive/"))
+            .map(|k| (store.get(&k).unwrap().unwrap().bytes, k))
+            .collect::<Vec<_>>()
+    };
+    let mut a = open();
+    for (n, raw) in one.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    a.flush().unwrap();
+    let held = private();
+    // A start whose log is the archived one, and one whose log was cut.
+    let mut a = open();
+    for (n, raw) in one.iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    let mut a = open();
+    a.resume_public(3).unwrap();
+    for (n, raw) in one.iter().enumerate().skip(3) {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    assert_eq!(private(), held);
+    let mut a = open();
+    for (n, raw) in other[..shared].iter().enumerate() {
+        a.push(n as u64, raw.clone()).unwrap();
+    }
+    let e = a.push(shared as u64, other[shared].clone()).unwrap_err();
+    let want = format!("record {shared} is archived with other bytes");
+    assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+    assert_eq!(private(), held);
+}
+
 /// M20 (#5554): a start sends again the records since the log's last cut. Reopened, a based archive takes each one
 /// spread over several closed objects (read back from the store, not kept in memory) and refuses one that differs.
 #[test]
