@@ -63,7 +63,7 @@ const loadOldEden=()=>oldEdenLoad??=import('./old-eden.ts').then(m=>{setTimeout(
 // Patch shared lit-shader chunks before any program compiles (strength stays 0 outside Eden).
 installNightLighting();
 installLookToneCurve();installMaterialDetail();  // look pass (rendering/WorldLook.ts): tone curve + material detail chunks, before any program compiles
-import {arrivalMark,arrivalOver,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {activityWords,doingText} from './place-names.ts';
+import {arrivalMark,arrivalOver,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {doingText} from './place-names.ts';import { pastDoing } from './past-doing.ts';
 import {worldDepictionBeat,type WorldBeatSampler} from './WorldDepiction.ts';
 import {RecordedGaitContinuity} from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'; import { flushSync } from 'react-dom';
@@ -1225,7 +1225,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         if (cards) {
           const activity = at.entities[soul.entityId]?.activity;
           const away = past.current ? null : bodyLabel(soul.body);   // LINK: "Asleep" / "Zombie" over a body whose agent is away
-          const doing = past.current ? activityWords(activity,soul.id) : away ?? doingText(soul.doing,activity,soul.id);
+          const doing = past.current ? pastDoing(v2History(),soul,activity,at.tick,dt) : away ?? doingText(soul.doing,activity,soul.id);
           const card = cardText(cards.get(soul.id));
           const hovered = hover.hoveredSoul === soul.id;   // #1645: hovering shows the doing here, under the body, not in a bubble above
           const text = `${soul.name}|${doing}|${card}|${picked||groupSelection.has(soul.id)}|${hovered}`;
@@ -1799,7 +1799,7 @@ function InfoPanel({ sim, soul, thing, shown, card, past, close }: { sim: Souls;
   const regions = shown.take?.finalState.regions;
   if (soul) {
     const e = shown.entities[soul.entityId], where = e ? placeOf(e.p, regions) : null;
-    const doing = past ? activityWords(e?.activity,soul.id) : doingText(soul.doing,e?.activity,soul.id);
+    const doing = past ? pastDoing(v2History(),soul,e?.activity,shown.tick,dtOf(sim)) : doingText(soul.doing,e?.activity,soul.id);
     return (
       <div className="world-selection-info world-soul-info" style={panelStyle}>
         {head(soul.name)}

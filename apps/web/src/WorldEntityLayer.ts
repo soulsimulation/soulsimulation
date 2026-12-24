@@ -835,7 +835,7 @@ export class WorldEntityLayer {
       let p=this.past.get(id);if(p)p.pose=pose;else this.past.set(id,p={pose});
       const d=this.drawn.get(id);
       if(d){p.made?.dispose();p.made=undefined;this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
-      if(p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object);
+      if(this.model&&p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
       if(p.made){const o=p.made.object;o.visible=!!pose;if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);}}
     }
   }
@@ -1888,7 +1888,7 @@ export class WorldEntityLayer {
     const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
     // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
     const instKey = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built) ? built.userData.instanceKey as string : undefined;
-    if (instKey) { this.instancer.ensure(instKey, built); this.releaseGeometry(built); built = new THREE.Object3D(); }
+    if (instKey) { this.instancer.ensure(instKey, built, def); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
     const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: wp.s * 0.2 } : { p: target.clone(), s: wp.s };

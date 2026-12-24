@@ -740,7 +740,7 @@ fn free_place_of(
     entry: &Json,
     take: &Json,
     (anchor, now): (Option<Vec3>, Micros),
-    refuses: &dyn Fn(u64) -> bool,
+    refuses: &dyn Fn(u64) -> Option<Shut>,
 ) -> Result<String, NoPlace> {
     let most = |slot: u64| {
         let i = usize::try_from(slot).ok().and_then(|i| i.checked_sub(1));
@@ -766,18 +766,31 @@ fn free_place_of(
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         Some(d(at.x, me.x) + d(at.z, me.z))
     };
-    let shut = |slot: u64| full(slot) || refuses(slot);
+    let shut = |slot: u64| full(slot) || refuses(slot).is_some();
     thing_slot_pick(entry, take, &shut, &far).ok_or_else(|| {
         let mut no = NoPlace::default();
         for slot in thing_slots(entry, take) {
-            if refuses(slot) {
-                no.unfit = true;
-            } else {
-                no.taken = true;
+            match refuses(slot) {
+                Some(Shut::Unfit) => no.unfit = true,
+                why => {
+                    no.taken = true;
+                    // A full place is full whatever lies on it too: taking that away would open nothing.
+                    if why.is_some() && !full(slot) {
+                        no.blocked.get_or_insert(slot);
+                    }
+                }
             }
         }
         no
     })
+}
+
+/// Why the put would refuse a place, free or not: it does not take the thing, or something loose lies where it goes,
+/// which can be taken away as what is in a taken place can.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shut {
+    Unfit,
+    Blocked,
 }
 
 /// Why no place is given: some that would take the thing are taken, some do not take it ([`NoPlace::unfit`]), or
@@ -786,6 +799,8 @@ fn free_place_of(
 struct NoPlace {
     taken: bool,
     unfit: bool,
+    /// The first that is free but for something loose there ([`Shut::Blocked`]); it counts as taken.
+    blocked: Option<u64>,
 }
 
 /// The slots of `entry` that slot argument `take` may choose for a thing, by number: those that admit things and are
@@ -819,32 +834,42 @@ fn put_there(f: &Json, key: &str, node: Id, all: &skills::form_runner::Args) -> 
 }
 
 /// Whether slot `slot` of `on` would refuse `thing` at the put ([`sim::forms::amounts::place_takes`], over the rules the
-/// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground. So a place
-/// the world chooses is never one the put refuses. Never for no thing.
+/// put itself asks, [`sim::forms::Forms::rules`]; #8809): by kind, or a thing with solids into fixed ground; else whether
+/// something loose lies where it goes ([`sim::forms::amounts::place_blocked`]). So a place the world chooses is never one
+/// the put refuses. Never for no thing.
 fn refused_there(
     tree: &Tree,
     rules: &replica::tree::Rules,
+    by: sim::forms::amounts::Asks,
     thing: Option<Id>,
     on: Id,
     slot: u64,
-) -> bool {
-    thing.is_some_and(|t| sim::forms::amounts::place_takes(tree, rules, t, on, slot).is_some())
+) -> Option<Shut> {
+    use sim::forms::amounts::{place_blocked, place_takes};
+    let t = thing?;
+    if place_takes(tree, rules, t, on, slot).is_some() {
+        return Some(Shut::Unfit);
+    }
+    place_blocked(tree, rules, by, t, on, slot).map(|_| Shut::Blocked)
 }
 
 /// #8809: a place the caller names for argument `key` that would refuse `thing` at the put, refused before any walk by
 /// the put's own question ([`refused_there`]), after [`other_refused`] so a place kept from the Soul is never described:
-/// `child-not-admitted` with what the slot takes, or `solid-into-slot`.
+/// `child-not-admitted` with what the slot takes, `solid-into-slot`, or `place-blocked`.
+#[allow(clippy::too_many_arguments)]
 fn named_refused(
     tree: &Tree,
     kinds: &Json,
     rules: &replica::tree::Rules,
+    by: sim::forms::amounts::Asks,
     key: &str,
     thing: Id,
     on: Id,
     slot: u64,
 ) -> Option<Refusal> {
     let show = replica::world_model::show;
-    let no = sim::forms::amounts::place_takes(tree, rules, thing, on, slot)?;
+    let no = sim::forms::amounts::place_takes(tree, rules, thing, on, slot)
+        .or_else(|| sim::forms::amounts::place_blocked(tree, rules, by, thing, on, slot))?;
     let rest = match no.name {
         "child-not-admitted" => no
             .detail
@@ -3991,6 +4016,21 @@ impl AboutLink {
     }
 }
 
+/// Puts the sets a form's code hatch answers (`sets`) in place of the form's own sets of those fields.
+fn answer_by(
+    effects: &mut Vec<skills::form_runner::Effect>,
+    sets: Vec<skills::form_runner::Effect>,
+) {
+    let answered = |field: &u64| {
+        sets.iter()
+            .any(|s| matches!(s, skills::form_runner::Effect::Set { field: f, .. } if f == field))
+    };
+    effects.retain(
+        |e| !matches!(e, skills::form_runner::Effect::Set { field, .. } if answered(field)),
+    );
+    effects.extend(sets);
+}
+
 /// The links form `form` of `entry`, the thing `node`'s, makes from its actor that name a distance ([`AboutLink`]).
 fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
     let Some(kind) = entry.get("kind").and_then(Json::str) else {
@@ -4477,6 +4517,11 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 ///
 /// `off`: the nearest there is within reach across the ground but on another floor ([`off_this_floor`]), which the
 /// selector passes over. The words then say so, and where it is: never that there is none near.
+///
+/// With them, the step they name last as a fact (#10067), where it is to look for a thing of the kinds it names: one to
+/// hold, to have near or to put in the thing. It is made of the entry and of which words are said, so it tells nothing
+/// they do not; none beside words that say another step, that name no kind, or that seek a place on a thing (any thing
+/// of the kind would do for the step, a full one too).
 fn sought(
     key: &str,
     select: &Json,
@@ -4484,7 +4529,8 @@ fn sought(
     (far, nowhere): (bool, bool),
     unfit: Option<(Id, bool)>,
     off: Option<&OffFloor>,
-) -> String {
+) -> (String, Option<Box<replica::intents::NextStep>>) {
+    use replica::intents::{FindIn, NextStep};
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
@@ -4562,21 +4608,40 @@ fn sought(
         };
         let (it, m, next) = (replica::world_model::show(off.thing), off.metres, off.next);
         if off.carried {
-            return format!(
+            let words = format!(
                 "{key}: {it}, which you carry, is not on this floor or ground; next: {next}"
             );
+            return (words, None);
         }
-        return format!(
+        let words = format!(
             "{key}: {what} {place} on this floor or ground; the nearest, {it}, is {m} m away but not on it; next: {next}"
         );
+        return (words, None);
     }
     // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
     if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
-        return format!(
+        let words = format!(
             "{key}: no {what}{holds} is out anywhere in this world now, so walking finds none; next: choose another act"
         );
+        return (words, None);
     }
-    match (far, any) {
+    let set = match select.get("in").and_then(Json::str) {
+        _ if far || any || a_place => None,
+        Some("held") => Some(FindIn::Held),
+        Some("here") if !of_this => Some(FindIn::Here),
+        Some("this") => Some(FindIn::This),
+        _ => None,
+    };
+    // A kind without the field the thing must have would be found for nothing.
+    let has = select.get("has").and_then(Json::str);
+    let fits = |k: &&&str| {
+        let of = |f: &str| kinds.get(k)?.get("state")?.get(f);
+        has.is_none_or(|f| of(f).is_some())
+    };
+    let step = set
+        .and_then(|set| NextStep::find(ids.iter().filter(fits).copied(), set))
+        .map(Box::new);
+    let words = match (far, any) {
         (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
         (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
         (true, true) => format!(
@@ -4585,7 +4650,8 @@ fn sought(
         (true, false) => format!(
             "{key}: {what}{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
-    }
+    };
+    (words, step)
 }
 
 /// Whether kind entry `entry` has a form that puts the thing itself in the actor's hand.
@@ -5436,7 +5502,7 @@ pub(crate) enum AskedAt<'a> {
 ///
 /// - One the asker names and may not see is `thing-missing`, in the words of a thing that never was: nothing of where it
 ///   is. What the world picked by itself is not held to that (a search of a place closed to whoever searches it finds
-///   what is in it); only when it is no longer to be had is one out of sight told so.
+///   what is in it); only when it is no longer to be had is that told, without its id: the asker may never have seen it.
 /// - One in another body's hand that has to be in this thing, beside it or in the asker's hand is `held-by-another`.
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
@@ -5477,7 +5543,14 @@ pub(crate) fn named_right(
         };
         set.told = sim::forms::touch::told_by_use(f, key);
         let soul = soul_of(tree, body);
-        let missing = || refusal("thing-missing", gone_words(id));
+        let by_name = matches!(when, AskedAt::Start(named) if named.contains_key(key));
+        let missing = || match by_name {
+            true => refusal("thing-missing", gone_words(id)),
+            false => refusal(
+                "thing-missing",
+                format!("{key}: the thing meant is no longer there; next: ask again"),
+            ),
+        };
         if !shown_to(tree, n.audience(), (soul, body)) {
             return Err(missing());
         }
@@ -5490,7 +5563,7 @@ pub(crate) fn named_right(
                     kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
                 })
         };
-        if matches!(when, AskedAt::Start(named) if named.contains_key(key)) && unseen() {
+        if by_name && unseen() {
             return Err(missing());
         }
         let me = body_measured(tree, body, body_at);
@@ -5527,7 +5600,11 @@ pub(crate) fn named_right(
 
 /// Whether what is shown to `audience` is shown to the Soul of a body: to everyone, to itself, or to a group it is a
 /// member of ([`replica::audience::members`]).
-fn shown_to(tree: &Tree, audience: replica::world_model::Audience, (soul, body): (Id, Id)) -> bool {
+pub(crate) fn shown_to(
+    tree: &Tree,
+    audience: replica::world_model::Audience,
+    (soul, body): (Id, Id),
+) -> bool {
     let replica::world_model::Audience::Of(of) = audience else {
         return true;
     };
@@ -5856,7 +5933,7 @@ fn kept_from(tree: &Tree, kinds: &Json, thing: Id, soul: Id) -> bool {
 /// The one rule a walk asks too ([`crate::closed::Closed::hides_from`], #8812, #8878). What `body` itself holds, at any
 /// depth, is never hidden from it, also while it hides in a closed container: its Soul's copy has it, as the sync
 /// thread keeps a hidden body and what it holds in its own Soul's copy ([`crate::closed::Withhold`]).
-fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
+pub(crate) fn hidden_from(tree: &Tree, kinds: &Json, id: Id, body: Id) -> bool {
     let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
     !std::iter::successors(Some(id), up).any(|n| n == body)
         && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides_from(tree, id, body)
@@ -6030,7 +6107,7 @@ fn other_place(
     body: Id,
     (body_at, node_at): (Option<Vec3>, Option<Vec3>),
     is_body: &dyn Fn(Id) -> bool,
-    refuses: &dyn Fn(Id, u64) -> bool,
+    refuses: &dyn Fn(Id, u64) -> Option<Shut>,
     key: &str,
     now: Micros,
 ) -> R<Result<(Id, u64), NoPlace>> {
@@ -6409,6 +6486,7 @@ impl Acts {
             );
         }
         forms.kinds(&known);
+        forms.sizes(&kinds);
         forms.zone(header.clone());
         let timed_defaults = Arc::new(sim::timed::defaults_of(&kinds));
         forms.timed(Arc::clone(&timed_defaults));
@@ -7027,6 +7105,7 @@ impl Acts {
     pub fn recover(&mut self, tree: &Tree, log: &[Effect], now: Micros) {
         let mut forms = Forms::recover(log, now, &|id| tree.handle(id).is_none());
         forms.kinds(&loaded(&self.kinds));
+        forms.sizes(&self.kinds);
         forms.zone(self.zone.clone());
         forms.stocks(Arc::clone(&self.stocks));
         forms.timed(Arc::clone(&self.timed_defaults));
@@ -7375,6 +7454,62 @@ impl Acts {
         self.here = None;
     }
 
+    /// #9940: the refusal act `form` of `entry` at `node` would meet as its effects land, asked before anybody walks by the
+    /// landing's own rule ([`sim::forms::Forms::refused_ahead`]). A count past its limit names the act that moves it back,
+    /// where the entry has one (a full workbench's `tidy`).
+    #[allow(clippy::too_many_arguments)]
+    fn refused_ahead(
+        &mut self,
+        tree: &Tree,
+        bodies: &Bodies,
+        (body, node): (Id, Id),
+        (entry, form, all): (&Json, &str, &skills::form_runner::Args),
+        hatched: Option<&[skills::form_runner::Effect]>,
+        intent: &Intent,
+        now: Micros,
+    ) -> Option<Told> {
+        let steps = skills::form_runner::bind_with(entry, form, all).ok()?;
+        let mut effects = skills::form_runner::bind_effects_args(entry, form, all).ok()?;
+        if let Some(sets) = hatched {
+            answer_by(&mut effects, sets.to_vec());
+        }
+        let asking = sim::forms::ahead::Asking {
+            body,
+            node,
+            actor: intent.actor,
+            form: (entry, form),
+            steps: &steps,
+            effects: &effects,
+        };
+        let (n, refusal) =
+            self.forms
+                .refused_ahead(tree, &bodies.runner.controller, &self.mint, &asking, now)?;
+        let way = match effects.get(n) {
+            Some(skills::form_runner::Effect::Add { field, by }) => crate::needs::past_limit(
+                tree,
+                Some(bodies),
+                &self.kinds,
+                &self.forms.out,
+                body,
+                node,
+                (entry, form, all),
+                (*field, *by),
+                now,
+            ),
+            _ => None,
+        };
+        Some(match way {
+            Some(told) => Told {
+                refusal: Refusal {
+                    name: refusal.name,
+                    detail: told.refusal.detail,
+                },
+                ..told
+            },
+            None => Told::from(refusal),
+        })
+    }
+
     /// Starts the act's first candidate that starts (`(node, form)` in rank order) for intent `intent` on `body`, or
     /// the first refusal. A resend of an intent whose run is going joins it; one whose effects are logged gets them.
     #[allow(clippy::too_many_arguments)]
@@ -7401,6 +7536,13 @@ impl Acts {
             _ => body,
         };
         let by_soul = matches!(intent.actor, Actor::Soul(_));
+        let claims = bodies.as_deref().map(|b| &b.runner.controller);
+        let asks = sim::forms::amounts::Asks {
+            hands: claims
+                .and_then(|c| c.claims(body))
+                .map_or(0, |c| sim::slots::hands::hands(c.family()).len()),
+            soul,
+        };
         // Outside a held batch, the places are read afresh for this start, at its first `here` selector.
         let near = self.here.clone().unwrap_or_default();
         for (node, form) in candidates {
@@ -7493,7 +7635,16 @@ impl Acts {
                         if let Some(e) = other_refused(tree, &self.kinds, b, body, key, *on, *s) {
                             other = Some(e);
                         } else if let Some(e) = put_there(f, key, *node, &all).and_then(|t| {
-                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                            named_refused(
+                                tree,
+                                &self.kinds,
+                                self.forms.rules(),
+                                asks,
+                                key,
+                                t,
+                                *on,
+                                *s,
+                            )
                         }) {
                             other = Some(e);
                         } else if let Some(e) = b
@@ -7719,7 +7870,7 @@ impl Acts {
                         continue;
                     }
                     let thing = put_there(f, key, *node, &all);
-                    let pick = |refuses: &dyn Fn(Id, u64) -> bool| {
+                    let pick = |refuses: &dyn Fn(Id, u64) -> Option<Shut>| {
                         other_place(
                             tree,
                             &self.kinds,
@@ -7734,8 +7885,9 @@ impl Acts {
                             now,
                         )
                     };
-                    let refuses =
-                        |on: Id, s: u64| refused_there(tree, self.forms.rules(), thing, on, s);
+                    let refuses = |on: Id, s: u64| {
+                        refused_there(tree, self.forms.rules(), asks, thing, on, s)
+                    };
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.kinds, f, key, (*node, None), body, &all)
                     } else {
@@ -7765,20 +7917,22 @@ impl Acts {
                         pick(&refuses)
                     } else {
                         pick(&|on, s| {
-                            if refuses(on, s) {
-                                return true;
+                            if let Some(no) = refuses(on, s) {
+                                return Some(no);
                             }
                             let no = reached(on, s).is_err();
                             if no && !some_beside.get() {
                                 some_beside.set(by(on));
                             }
-                            no
+                            no.then_some(Shut::Unfit)
                         })
                     };
                     let mut beside = needs.is_empty();
                     if !beside && matches!(found, Ok(Err(_))) {
                         let looked = some_beside.get();
-                        found = pick(&|on, s| refuses(on, s) || looked && !by(on));
+                        found = pick(&|on, s| {
+                            refuses(on, s).or_else(|| (looked && !by(on)).then_some(Shut::Unfit))
+                        });
                         beside = looked && matches!(found, Ok(Ok(_)));
                     }
                     // #9075: a place on a thing riding one under way now is refused as away before it is measured, as
@@ -7860,9 +8014,10 @@ impl Acts {
             if let Some((key, select, unfit)) = none_selected {
                 let none = BTreeMap::<Id, BTreeSet<Id>>::new();
                 let own = select.get("in").and_then(Json::str) == Some("held");
-                let named: Result<(), Refusal> =
-                    sim::forms::may(tree, &none, &|_| None, body, *node, entry, form).and_then(
-                        |()| {
+                let named: Result<(), (Refusal, _)> =
+                    sim::forms::may(tree, &none, &|_| None, body, *node, entry, form)
+                        .map_err(|e| (e, None))
+                        .and_then(|()| {
                             if own
                                 || within_reach(tree, entry, body, (body_at, node_at), *node, more)
                             {
@@ -7887,21 +8042,20 @@ impl Acts {
                                     now,
                                 );
                                 let (all, off) = ((false, nowhere), off.as_ref());
-                                Err(refusal(
-                                    NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, all, unfit, off),
-                                ))
+                                let (words, step) =
+                                    sought(&key, select, &self.kinds, all, unfit, off);
+                                Err((refusal(NONE_SELECTED, words), step))
                             } else {
-                                Err(refusal(
-                                    "out-of-reach",
-                                    sought(&key, select, &self.kinds, (true, false), None, None),
-                                ))
+                                let far = (true, false);
+                                let (words, step) =
+                                    sought(&key, select, &self.kinds, far, None, None);
+                                Err((refusal("out-of-reach", words), step))
                             }
-                        },
-                    );
-                if let Err(e) = named
+                        });
+                if let Err((e, step)) = named
                     && first.is_none()
                 {
+                    next = step;
                     // #9480: `walk to it` says where as a fact too, the words as they were: by the thing the asker named,
                     // never what was sought in it. A thing under way, or in somebody's hand, is not walked to.
                     if e.name == "out-of-reach"
@@ -7932,7 +8086,16 @@ impl Acts {
                 && let Some(e) = all.iter().find_map(|(key, a)| match a {
                     skills::form_runner::Arg::Slot(on, s) => put_there(f, key, *node, &all)
                         .and_then(|t| {
-                            named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
+                            named_refused(
+                                tree,
+                                &self.kinds,
+                                self.forms.rules(),
+                                asks,
+                                key,
+                                t,
+                                *on,
+                                *s,
+                            )
                         }),
                     _ => None,
                 })
@@ -7954,7 +8117,8 @@ impl Acts {
                     }
                     let anchor = slot_anchor(tree, take, *node, (body_at, node_at));
                     let thing = put_there(f, key, *node, &all);
-                    let refuses = |s: u64| refused_there(tree, self.forms.rules(), thing, *node, s);
+                    let refuses =
+                        |s: u64| refused_there(tree, self.forms.rules(), asks, thing, *node, s);
                     // The first place the put is sure from (#8799); with none, the first there is: told below.
                     let needs = if walks_to(f, key) {
                         put_needs(tree, &self.kinds, f, key, (*node, Some(*node)), body, &all)
@@ -7982,13 +8146,13 @@ impl Acts {
                                     .is_err()
                             })
                     };
-                    let pick = |refuses: &dyn Fn(u64) -> bool| {
+                    let pick = |refuses: &dyn Fn(u64) -> Option<Shut>| {
                         free_place_of(tree, *node, entry, take, (anchor, now), refuses)
                     };
                     let mut found = if needs.is_empty() {
                         pick(&refuses)
                     } else {
-                        pick(&|s| refuses(s) || too_far(s))
+                        pick(&|s| refuses(s).or_else(|| too_far(s).then_some(Shut::Unfit)))
                     };
                     if !needs.is_empty() && found.is_err() {
                         found = pick(&refuses);
@@ -8001,7 +8165,12 @@ impl Acts {
                         Err(no) => {
                             // None of them takes it, free or not: waiting for one to be free would not help.
                             let unfit = thing.filter(|_| no.unfit && !no.taken);
-                            no_place = Some((key.clone(), unfit));
+                            // One of them is free but for something loose there: said, with what it is.
+                            let blocked = thing.zip(no.blocked).and_then(|(t, s)| {
+                                let rules = self.forms.rules();
+                                named_refused(tree, &self.kinds, rules, asks, key, t, *node, s)
+                            });
+                            no_place = Some((key.clone(), unfit, blocked));
                             break;
                         }
                     }
@@ -8178,10 +8347,11 @@ impl Acts {
                 first = Some(refusal("out-of-reach", words));
                 continue;
             }
-            if let Some((key, unfit)) = no_place {
-                first.get_or_insert(match unfit {
-                    Some(thing) => none_takes_refusal(&key, thing, *node),
-                    None => none_free_refusal(&key),
+            if let Some((key, unfit, blocked)) = no_place {
+                first.get_or_insert(match (blocked, unfit) {
+                    (Some(blocked), _) => blocked,
+                    (None, Some(thing)) => none_takes_refusal(&key, thing, *node),
+                    (None, None) => none_free_refusal(&key),
                 });
                 continue;
             }
@@ -8253,6 +8423,7 @@ impl Acts {
             };
             // Who may, then every need of the form, decided by the world on its own state (#3888): an act whose
             // intent the forms already hold is its run or its receipt, never checked again.
+            let mut permitted = false;
             if !self.forms.known(intent.id) {
                 let audiences = BTreeMap::<Id, BTreeSet<Id>>::new();
                 // The binder's refusals and who may's come first, from the run's own path below: a form the binder or who
@@ -8264,7 +8435,7 @@ impl Acts {
                         .is_ok(),
                     Err(_) => false,
                 } || crate::needs::place_not_listed(&entry, form, &all);
-                let permitted = bound
+                permitted = bound
                     && self
                         .forms
                         .may_or_linking(tree, &audiences, &|_| None, body, *node, &entry, form)
@@ -8375,6 +8546,25 @@ impl Acts {
                     continue;
                 }
             };
+            // #9940: what the act's effects would be refused for as they land, whatever changes on the way, is told now.
+            if permitted
+                && let Some(b) = bodies.as_deref()
+                && let Some(e) = self.refused_ahead(
+                    tree,
+                    b,
+                    (body, *node),
+                    (&entry, form, &all),
+                    hatched.as_deref(),
+                    &intent,
+                    now,
+                )
+            {
+                if first.is_none() {
+                    next = e.next;
+                }
+                first.get_or_insert(e.refusal);
+                continue;
+            }
             let was = match thing {
                 Some(t) => self.toward.insert(body, t),
                 None => self.toward.remove(&body),
@@ -8433,7 +8623,13 @@ impl Acts {
                 sim::forms::Forms::to_role_place(w, body, *node, &entry, form, &mut steps);
                 if let Some((key, thing, stand, from)) = &to_stand {
                     for s in &mut steps {
-                        if let skills::form_runner::Step::WalkTo { point, at, on: Some(on), approach: false, .. } = s
+                        if let skills::form_runner::Step::WalkTo {
+                            point,
+                            at,
+                            on: Some(on),
+                            approach: false,
+                            ..
+                        } = s
                             && *on == *thing
                             && point.as_str() == key
                         {
@@ -8443,28 +8639,46 @@ impl Acts {
                 }
                 let mut effects = skills::form_runner::bind_effects_args(&entry, form, &all)?;
                 // #8375: a put or take walks to the stand point that reaches its place, the one the check above found.
-                let build = w.controller.build(body).unwrap_or(sim::slots::STANDARD_BUILD);
+                let build = w
+                    .controller
+                    .build(body)
+                    .unwrap_or(sim::slots::STANDARD_BUILD);
                 let grips = |t: Id| held.get(&t).cloned().unwrap_or_default();
-                sim::slots::hand_places::aim_walk(w.tree, *node, &entry, &effects, &grips, build, &mut steps)?;
+                sim::slots::hand_places::aim_walk(
+                    w.tree, *node, &entry, &effects, &grips, build, &mut steps,
+                )?;
                 if let Some(end) = own_end.and_then(|p| into_frame(w.tree, *node, p, now))
                     && let Some((_, at)) = own_walk(&mut steps)
                 {
                     *at = end;
                 }
                 if let Some(sets) = hatched {
-                    effects.retain(|e| {
-                        !matches!(e, skills::form_runner::Effect::Set { field, .. }
-                            if sets.iter().any(|s| matches!(s, skills::form_runner::Effect::Set { field: f, .. } if f == field)))
-                    });
-                    effects.extend(sets);
+                    answer_by(&mut effects, sets);
                 }
                 forms.may_or_linking(w.tree, &audiences, &|_| None, body, *node, &entry, form)?;
                 // A slot of another thing is checked as `Forms::commit` checks it (E14): no body, nothing private
                 // to another, a slot its kind declares or a seat the world holds.
                 forms.other_slots(w, body, &entry, form, &all)?;
-                let act = sim::forms::touch::Act { node: *node, entry: &entry, form, args: &all };
+                let act = sim::forms::touch::Act {
+                    node: *node,
+                    entry: &entry,
+                    form,
+                    args: &all,
+                };
                 forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
-                forms.start(w, body, *node, intent, steps, effects, Limits { on_spot, ..limits() }, now)
+                forms.start(
+                    w,
+                    body,
+                    *node,
+                    intent,
+                    steps,
+                    effects,
+                    Limits {
+                        on_spot,
+                        ..limits()
+                    },
+                    now,
+                )
             });
             match r {
                 Ok(a) => {

@@ -252,7 +252,7 @@ test('#8132: the card table: four sit in, one deals, four cards in turn round th
   assert.equal(e.kind, 'eden:card_table');
   assert.equal(e.roles.player.open, true, 'a plain join takes a seat');
   assert.equal(e.links.player.most, c.people.length);
-  assert.deepEqual(e.roles.now, { floor: 'turn', stage: 'phase' });
+  assert.deepEqual(e.roles.now, { floor: 'turn' }, 'the links say how the round stands (#9938)');
   assert.equal(new Set(c.people.map((p) => p.body ?? `default:${p.look ?? ''}`)).size, c.people.length, 'each Soul looks different');
   assert.ok(c.people.every((p) => !p.body), 'all on the humanoid body, whose hands hold the cards');
   // the turns, replayed on the entry's own rules: the turn passes in joining order, the last card's player takes the pile

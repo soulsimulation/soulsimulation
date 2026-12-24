@@ -2,6 +2,7 @@
 //! #2730), the fork request (K6, #2670), and `serve`, a world from its folder behind the gateway (C1, #3365).
 
 mod compactor;
+mod entries_mend;
 mod entries_upgrade;
 mod fork;
 mod gateway_link;
@@ -9,7 +10,6 @@ mod gateway_link;
 #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
 mod heap;
 mod held_entries;
-mod kept_ways;
 // A disk that stops answering, on a test box only: built with `log-stall`.
 #[cfg(feature = "log-stall")]
 mod log_stall;

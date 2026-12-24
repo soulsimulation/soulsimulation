@@ -68,6 +68,15 @@ test('a floor built under a lamp and taken away, a table pushed under it, the la
   assert.notEqual(f.floorOf(lamp), null, 'a boat hung under it');
 });
 
+test('a lamp on a table lights the floor the table stands on, whichever of the two was put there first', async (t) => {
+  for (const order of [['core/platform@1', 'core/table@2'], ['core/table@2', 'core/platform@1']]) {
+    const f = await fixture(); t.after(f.dispose);
+    for (const def of order) f.put(def, def.slice(5, -2), [0, def === 'core/table@2' ? 2.265 : 1.965, 0]);
+    const lamp = f.put('core/desk-lamp@1', 'lamp', [0, 3, 0]); f.run(ARRIVE + 2 * A_SECOND);
+    assert.equal(f.floorOf(lamp), 2.27, `${order[0]} first: the platform's top, not the table's (3.02)`);
+  }
+});
+
 test('a new copy of the world asks every high light once more, and then nothing is asked but the slow round', async (t) => {
   const f = await fixture(); t.after(f.dispose);
   for (let i = 0; i < 20; i++) f.put('core/desk-lamp@1', `l${i}`, [i * 3, 3, 0]);

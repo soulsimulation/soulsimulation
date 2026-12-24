@@ -117,4 +117,24 @@ export function ownLiveChunk(raw:unknown):RecordedTakeChunk|null{
   if(reused)(result.data.take.finalState as Record<string,unknown>).entities=reused;
   freeze(result.data);owned.add(result.data);return result.data;}catch{return null;}
 }
+/** A chunk the page has just made itself (v2-engine/takes.ts chunkOf) and hands over here: nobody else has its lists and
+ *  records, so they are frozen where they stand and not copied, checked and copied again. What a change carries, a body's look
+ *  and an event may be somebody else's (a gesture's own record goes on changing in the bridge): those are taken as every chunk's
+ *  data is, as they are where frozen all the way down, else copied. A number that is none refuses the chunk, as ever. Its shape is
+ *  not asked again for each chunk: made-chunks.test.ts puts chunks of made-up bodies and of a recorded stream through the whole check.
+ *  A chunk from outside goes through ownLiveChunk. */
+export function ownMadeChunk(made:{fromTick:number;toTick:number;take:Record<string,unknown>}):RecordedTakeChunk|null{
+ try{
+  const budget:Budget={nodes:0,own:true},none=new Set<object>(),taken=(value:unknown)=>value&&typeof value==='object'?detachedData(value,none,budget,3):sound(value);
+  const {tracks,changes,finalState}=made.take as {tracks:Record<string,number[][]>;changes:unknown[][];finalState:Record<string,unknown>&{entities:Record<string,Record<string,unknown>>}};
+  for(const id in tracks){const track=tracks[id];for(const at of track){for(const n of at)if(!Number.isFinite(n))throw Error('Nonfinite live chunk');Object.freeze(at);}budget.nodes+=6*track.length;Object.freeze(track);}
+  for(const change of changes){sound(change[0]);change[3]=taken(change[3]);Object.freeze(change);}
+  if((budget.nodes+=5*changes.length)>LIVE_CHUNK_NODE_BUDGET)throw Error('Live chunk data budget');
+  for(const id in finalState.entities){const e=finalState.entities[id];for(const key in e)e[key]=taken(e[key]);Object.freeze(e);}
+  Object.freeze(tracks);Object.freeze(changes);Object.freeze(finalState.entities);
+  for(const [of,ours] of [[finalState,['entities']],[made.take,['tracks','changes','finalState']],[made,['take']]] as [Record<string,unknown>,string[]][]){for(const key in of)if(!ours.includes(key))of[key]=taken(of[key]);Object.freeze(of);}
+  owned.add(made);return made as unknown as RecordedTakeChunk;
+ }catch{return null;}
+}
+const sound=(value:unknown)=>{if(typeof value==='number'&&!Number.isFinite(value))throw Error('Nonfinite live chunk');return value;};
 export function ownedLiveChunk(raw:unknown):RecordedTakeChunk|null{return raw&&typeof raw==='object'&&owned.has(raw)?raw as RecordedTakeChunk:null;}
