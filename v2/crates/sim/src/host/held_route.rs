@@ -165,7 +165,7 @@ pub(super) fn corner(
             .filter(|l| l.node == node && !l.carriers.contains(&me.id))
             .filter_map(|l| l.outline.map(|(r, _)| (r.iter().map(|&p| far(p)).min().unwrap_or(0), l)))
             .filter(|&(d, _)| d < 3000)
-            .map(|(d, l)| (l.load.counter, d, l.velocity == Vec3::ZERO, l.carriers.iter().map(|c| c.counter).collect::<Vec<_>>(), l.outline.map(|o| o.0)))
+            .map(|(d, l)| (l.load.counter(), d, l.velocity == Vec3::ZERO, l.carriers.iter().map(|c| c.counter()).collect::<Vec<_>>(), l.outline.map(|o| o.0)))
             .collect();
         eprintln!(
             "way-stand {:?} at {from:?} aim {aim:?} obstacles {} in-room-of {inside} legs {} loads {loads:?}",
