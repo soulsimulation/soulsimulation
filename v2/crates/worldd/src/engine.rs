@@ -831,6 +831,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             .chain(carry.sides.iter().map(|s| s.0));
         if !carry_room::avoids(&self.loads, key, self.live, controller, path, crew) {
             // Another crew's load, no body of its own to name.
+            steps::look("step", format!("{} another crew's load", show(key)));
             lift_held(&mut e.lift_holds, key, None, at);
             carry.hold_lift(at);
             return false;
@@ -899,6 +900,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             (&e.loads, &e.grips),
             places_at,
         ) {
+            steps::look("step", format!("{} meets {by:?}, at {:?} {:?}, bodies {:?}", show(key), (f.x / 1000, f.z / 1000), (k.x / 1000, k.z / 1000), controller.bodies().map(|m| (show(m.id), show(m.pose.frame.node), m.pose.position.x / 1000, m.pose.position.y / 1000, m.pose.position.z / 1000)).collect::<Vec<_>>()));
             lift_held(&mut e.lift_holds, key, by, at);
             carry.hold_lift(at);
             return false;
@@ -919,6 +921,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 true
             }
             Some(held) => {
+                steps::look("step", format!("{} held by the fixed, at {:?} {:?}", show(key), (f.x / 1000, f.z / 1000), (k.x / 1000, k.z / 1000)));
                 e.joint_held.insert(key, held);
                 false
             }

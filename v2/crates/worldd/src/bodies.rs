@@ -4725,6 +4725,24 @@ impl Bodies {
         (out, walked)
     }
 
+    /// TRIAL: what its walk is now.
+    pub(crate) fn walk_said(&self, body: Id) -> String {
+        let r = &self.runner;
+        let at = |p: Vec3| (p.x / 1000, p.z / 1000);
+        format!(
+            "granted {:?} over {} asks {:?} live {:?} waiting {} moves {:?} off {:?} running {} ended {:?}",
+            r.granted.get(&body).map(|p| at(*p)),
+            r.overflow.contains(&body),
+            r.asks.get(&body).map(|(t, _)| at(t.point())),
+            self.live.contains_key(&body),
+            self.waiting.iter().any(|w| w.body == body),
+            self.place_moves.iter().filter(|(k, _)| k.1 == body).map(|(_, m)| at(m.1)).collect::<Vec<_>>(),
+            self.places_off.iter().filter(|(k, _)| k.1 == body).map(|(_, p)| at(*p)).collect::<Vec<_>>(),
+            r.running(body),
+            r.ended.iter().next_back().map(|(id, (_, p))| (replica::world_model::show(*id), format!("{p:?}").chars().take(200).collect::<String>())),
+        )
+    }
+
     /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of each
     /// comes nearer the other than both have room. Where only one is in the way, its own walk clears it.
     fn ways_meet(&self, (a, to_a): (Id, Vec3), (b, to_b): (Id, Vec3)) -> bool {

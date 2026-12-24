@@ -8449,6 +8449,7 @@ impl Engine {
         };
         if self.activities.everyone(crew).is_some_and(|all| all.len() > hands.len()) {
             look("beside", format!("{} carry {} led {} front {:?} back {:?} given up {:?} beside {:?} wait {:?} route {}", show(crew), carry.is_some(), self.beside.contains(&crew), (front.x / 1000, front.z / 1000), (back.x / 1000, back.z / 1000), given_up.as_ref().map(|g| g.1.detail.clone()), beside.map(|b| (b.0.x / 1000, b.0.y / 1000, b.0.z / 1000, b.1)), self.build_waits.get(&crew).map(|w| match w { BuildWait::Held(_, p, r) => format!("held at {:?}: {}", (p.x / 1000, p.z / 1000), r.detail), BuildWait::Off { at, .. } => format!("off at {:?}", (at.x / 1000, at.z / 1000)), _ => "other".into() }), self.route_said(crew)));
+            look("walk", b.walk_said(hands[0].body));
         }
         let c = &mut b.runner.controller;
         let standing = hands
