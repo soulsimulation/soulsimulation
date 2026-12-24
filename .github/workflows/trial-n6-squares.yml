@@ -1,0 +1,80 @@
+# Trial, never merged: the squares an edit cuts again are put on the map by a sweep; before, after, and both ways side by side.
+name: trial-n6-squares
+on: { push: { branches: [trial/n6-squares] } }
+permissions: { contents: read }
+concurrency: { group: trial-n6-squares, cancel-in-progress: true }
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -c rustfmt -c clippy
+      - name: Format
+        working-directory: v2
+        run: git rev-parse HEAD; git log -1 --format=%P; cargo fmt -p sim -- --check | head -80
+      - name: The tests of the map, the ground and the walks
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: |
+          set -o pipefail
+          cargo test -p sim --lib --locked -- routes:: mover:: walk:: edit:: ground:: 2>&1 | grep -v "\.\.\. ok$" | tail -60
+          cargo test -p sim --lib --locked -- a_sweep_along pieces_cut_again_leave 2>&1 | tail -8
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        working-directory: v2
+        run: cargo clippy -p sim --all-targets --locked -- -D warnings 2>&1 | tail -40
+  world:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { way: [before, after, side] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Free disk
+        run: |
+          free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          if [ "$free" -ge 60 ]; then echo "$free GB free: nothing cleared"; exit 0; fi
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - name: Install caddy
+        run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The pinned toolchain
+        working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update -t wasm32-unknown-unknown
+      - name: The engine this way (${{ matrix.way }})
+        run: |
+          git rev-parse HEAD; git log -1 --format=%P
+          case "${{ matrix.way }}" in before) git apply -R .local/n6/mend.patch;; side) git apply .local/n6/side.patch;; esac
+          git diff --stat; grep -n "model name" /proc/cpuinfo | head -1; nproc
+          env -u CI node v2/tools/dev/engine-build.mjs --env | tee /tmp/engine.env
+          cat /tmp/engine.env >> "$GITHUB_ENV"
+      - name: The two templates' worlds, and what the larger has more
+        run: |
+          set -o pipefail; mkdir -p .local/n6/w
+          for t in mars-two mars-bombay-beach; do node v2/tools/import-eden/export/export.ts --template worlds/templates/$t.json --map content/worlds/mars/map.json --out .local/import-eden/$t.facts.json | cut -c1-300; done
+          node v2/tools/import-eden/export/about.ts --template worlds/templates/mars-bombay-beach.json --world dev --out .local/n6/w/about.json | cut -c1-300
+          node .local/n6/export-of.mjs .local/import-eden/mars-two.facts.json old | cut -c1-300
+          node .local/n6/export-of.mjs .local/import-eden/mars-bombay-beach.facts.json new | cut -c1-300
+          node tools/worlds/extend/extend.mjs make --name bombay-beach --from .local/n6/w/old.world.json --to .local/n6/w/new.world.json --about .local/n6/w/about.json --without eden:cafe_terrace/eden:chair --out .local/n6/w/ext.json
+      - name: A lived-in world, extended, taken back, extended, restarted, taken back
+        run: |
+          set -o pipefail
+          EVERY=1 node .local/n6/trial.mjs hosted --undo --restart | cut -c1-1500
+      - name: Old and new side by side
+        if: ${{ matrix.way == 'side' && !cancelled() }}
+        run: |
+          L=.local/n6/w/hosted/logs/worldd.log
+          grep -c "SIDE cells" $L; grep -c "SIDE pairs" $L; grep -c "differ" $L || true
+          grep "SIDE cells" $L | sort -k11,11nr | head -4; grep "SIDE pairs" $L | sort -k10,10nr | head -8
+          grep SIDE $L | awk '{for(i=1;i<NF;i++){if($i=="old")o+=$(i+1);if($i=="new")n+=$(i+1)}} END {print "all together: old", o/1000, "ms, new", n/1000, "ms"}'

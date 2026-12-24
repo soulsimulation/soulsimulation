@@ -1,0 +1,80 @@
+--- a/v2/crates/sim/src/routes/mod.rs
++++ b/v2/crates/sim/src/routes/mod.rs
+@@ -803,6 +803,7 @@
+ /// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
+ /// the clock's tick longer the larger the ground was (#10541).
+ fn shared(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
++    let begun = std::time::Instant::now();
+     let mut by_start: Vec<usize> = (0..list.len()).collect();
+     by_start.sort_by_key(|&k| list[k].0);
+     let (mut open, mut out): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
+@@ -820,6 +821,32 @@
+         open.push(k);
+     }
+     out.sort_unstable();
++    let new = begun.elapsed();
++    let begun = std::time::Instant::now();
++    let mut old = Vec::new();
++    for (u, s) in list.iter().enumerate() {
++        for (k, t) in list[u + 1..].iter().enumerate() {
++            if s.2 == t.2 {
++                continue;
++            }
++            let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
++            if hi <= lo {
++                continue;
++            }
++            old.push((u, u + 1 + k, lo, hi));
++        }
++    }
++    let took = begun.elapsed();
++    assert!(old == out, "SIDE: the pairs of a line differ");
++    if list.len() > 200 {
++        eprintln!(
++            "SIDE pairs: {} stretches, {} pairs the same, old {} us, new {} us",
++            list.len(),
++            out.len(),
++            took.as_micros(),
++            new.as_micros()
++        );
++    }
+     out
+ }
+ 
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -557,6 +557,8 @@
+     /// Returns the first new piece's number.
+     pub fn replace(&mut self, drop: &[u32], add: Vec<Piece>, on: Vec<Vec<bool>>) -> u32 {
+         let c = Arc::make_mut(&mut self.cut);
++        let mut was = c.cells.clone();
++        let begun = std::time::Instant::now();
+         for &q in drop {
+             let Some(pc) = c.pieces.get_mut(q as usize) else {
+                 continue;
+@@ -578,7 +580,25 @@
+                 tris: Vec::new(),
+                 on: Vec::new(),
+             });
++        }
++        let new = begun.elapsed();
++        let begun = std::time::Instant::now();
++        if !drop.is_empty() {
++            for list in was.values_mut() {
++                if list.iter().any(|q| drop.contains(q)) {
++                    Arc::make_mut(list).retain(|q| !drop.contains(q));
++                }
++            }
+         }
++        let took = begun.elapsed();
++        assert!(was == c.cells, "SIDE: the cells differ");
++        eprintln!(
++            "SIDE cells: {} cells the same, {} pieces dropped, old {} us, new {} us",
++            was.len(),
++            drop.len(),
++            took.as_micros(),
++            new.as_micros()
++        );
+         let first = c.pieces.len() as u32;
+         let mut on = on.into_iter();
+         for (k, piece) in add.into_iter().enumerate() {

@@ -1,0 +1,255 @@
+diff --git a/v2/crates/sim/src/mover/mod.rs b/v2/crates/sim/src/mover/mod.rs
+index a99ebabcd1..0aaa08acb2 100644
+--- a/v2/crates/sim/src/mover/mod.rs
++++ b/v2/crates/sim/src/mover/mod.rs
+@@ -397,21 +397,27 @@ fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Arc<Vec<u32>>>)
+             }
+         }
+     }
++    for at in cells_of(&list) {
++        Arc::make_mut(cells.entry(at).or_default()).push(q);
++    }
++    list
++}
++
++/// The cells a piece of these triangles is listed in: all that their box meets.
++fn cells_of(tris: &[Tri]) -> Vec<(i64, i64)> {
+     let (mut lo, mut hi) = ([i128::MAX; 2], [i128::MIN; 2]);
+-    for (v, ..) in &list {
++    for (v, ..) in tris {
+         for p in v {
+             lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+             hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+         }
+     }
+-    if !list.is_empty() {
+-        for i in cell(lo[0])..=cell(hi[0]) {
+-            for j in cell(lo[1])..=cell(hi[1]) {
+-                Arc::make_mut(cells.entry((i, j)).or_default()).push(q);
+-            }
+-        }
++    if tris.is_empty() {
++        return Vec::new();
+     }
+-    list
++    (cell(lo[0])..=cell(hi[0]))
++        .flat_map(|i| (cell(lo[1])..=cell(hi[1])).map(move |j| (i, j)))
++        .collect()
+ }
+ 
+ impl Surface {
+@@ -555,6 +561,12 @@ impl Surface {
+             let Some(pc) = c.pieces.get_mut(q as usize) else {
+                 continue;
+             };
++            // It leaves the cells it is listed in, not looked for in every cell of the ground (#10541).
++            for at in cells_of(&pc.tris) {
++                if let Some(list) = c.cells.get_mut(&at) {
++                    Arc::make_mut(list).retain(|p| *p != q);
++                }
++            }
+             // A piece of its own, empty, so one another surface shares is not copied only to be emptied.
+             *pc = Arc::new(PieceCut {
+                 piece: Piece {
+@@ -567,13 +579,6 @@ impl Surface {
+                 on: Vec::new(),
+             });
+         }
+-        if !drop.is_empty() {
+-            for list in c.cells.values_mut() {
+-                if list.iter().any(|q| drop.contains(q)) {
+-                    Arc::make_mut(list).retain(|q| !drop.contains(q));
+-                }
+-            }
+-        }
+         let first = c.pieces.len() as u32;
+         let mut on = on.into_iter();
+         for (k, piece) in add.into_iter().enumerate() {
+diff --git a/v2/crates/sim/src/mover/tests.rs b/v2/crates/sim/src/mover/tests.rs
+index 05aadd770d..37649517fe 100644
+--- a/v2/crates/sim/src/mover/tests.rs
++++ b/v2/crates/sim/src/mover/tests.rs
+@@ -5,6 +5,7 @@ use crate::gaits::Ground;
+ use crate::ground::{Piece, SQUARE, exits};
+ use replica::ids::{Id, Scope};
+ use replica::pose::Vec3;
++use std::sync::Arc;
+ 
+ /// Whole numbers from -m to m, the same in every run.
+ fn drawn(seed: &mut u64, m: i64) -> i64 {
+@@ -212,3 +213,43 @@ fn a_bounded_search_reads_the_pieces_within_its_bound_alone() {
+     assert_eq!(small, large);
+     assert!(large[0] <= 16 && large[1] <= 32, "{large:?}");
+ }
++
++/// #10541: pieces cut again leave exactly the cells that looking through every cell of the ground for them finds, and
++/// every other cell keeps its list, in its order: over single squares, wide pieces, slivers and pieces of no triangle,
++/// some dropped twice or never there.
++#[test]
++fn pieces_cut_again_leave_the_cells_that_a_look_through_all_of_them_finds() {
++    let seed = &mut 0x2545_f491_4f6c_dd1d_u64;
++    let mut pieces = ground(16, |i, j| (i, j) == (3, -2));
++    pieces.push(piece(&square(-90_000, -20_000, 150_000), 3_000));
++    pieces.push(piece(&square(7, 9, SQUARE - 20), 0));
++    pieces.push(piece(&[[0, 0], [10, 0]], 0));
++    let some = |seed: &mut u64| {
++        let a = [drawn(seed, 150_000), drawn(seed, 150_000)];
++        let e = [drawn(seed, 90_000), drawn(seed, 90_000)];
++        let far = [a[0] - e[1] + 1, a[1] + e[0] + 1];
++        piece(&[a, [a[0] + e[0], a[1] + e[1]], far], 0)
++    };
++    pieces.extend((0..40).map(|_| some(seed)));
++    let mut surface = surface(pieces);
++    let mut left = 0;
++    for round in 0..200 {
++        let many = surface.pieces().len() as i64;
++        let drop: Vec<u32> = (0..1 + drawn(seed, 6).abs())
++            .map(|_| drawn(seed, many + 3).unsigned_abs() as u32)
++            .collect();
++        let mut wanted = surface.cut.cells.clone();
++        for list in wanted.values_mut() {
++            let was = list.len();
++            Arc::make_mut(list).retain(|q| !drop.contains(q));
++            left += was - list.len();
++        }
++        let add: Vec<Piece> = (0..drawn(seed, 3).abs()).map(|_| some(seed)).collect();
++        for (k, pc) in add.iter().enumerate() {
++            super::tris_of(pc, many as u32 + k as u32, &mut wanted);
++        }
++        assert_eq!(surface.replace(&drop, add, Vec::new()), many as u32);
++        assert!(surface.cut.cells == wanted, "round {round}, {drop:?} dropped");
++    }
++    assert!(left > 500, "{left} places in cells left");
++}
+diff --git a/v2/crates/sim/src/routes/mod.rs b/v2/crates/sim/src/routes/mod.rs
+index e7187b20ac..2dcc9050a2 100644
+--- a/v2/crates/sim/src/routes/mod.rs
++++ b/v2/crates/sim/src/routes/mod.rs
+@@ -798,6 +798,31 @@ fn stretches(pc: &Piece, sq: (i32, i32), id: u32, lines: &mut BTreeMap<(bool, i6
+     }
+ }
+ 
++/// The pairs of stretches of one line, of two squares each, that share ground of it: `(earlier, later, from, to)` by
++/// their places in `list`, in the order that comparing each with every later one finds them, as their portals are
++/// numbered. Found by a sweep along the line: a line crosses the whole ground, and comparing all of its stretches took
++/// the clock's tick longer the larger the ground was (#10541).
++fn shared(list: &[Stretch]) -> Vec<(usize, usize, i64, i64)> {
++    let mut by_start: Vec<usize> = (0..list.len()).collect();
++    by_start.sort_by_key(|&k| list[k].0);
++    let (mut open, mut out): (Vec<usize>, Vec<_>) = (Vec::new(), Vec::new());
++    for k in by_start {
++        let s = &list[k];
++        // Those begun before it that reach past its start.
++        open.retain(|&o| list[o].1 > s.0);
++        for &o in &open {
++            let t = &list[o];
++            let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
++            if s.2 != t.2 && hi > lo {
++                out.push((o.min(k), o.max(k), lo, hi));
++            }
++        }
++        open.push(k);
++    }
++    out.sort_unstable();
++    out
++}
++
+ /// What [`Map::build_cut`] gives: the map, the buildings it read (the open ground's gates last), before their floors
+ /// were joined, and those joins.
+ pub type Cut = (Map, Vec<Building>, Vec<(usize, Link)>);
+@@ -907,18 +932,9 @@ impl Map {
+         }
+         // Shared stretches of neighbouring squares' pieces.
+         for ((vertical, c), list) in &lines {
+-            for (u, s) in list.iter().enumerate() {
+-                for t in &list[u + 1..] {
+-                    if s.2 == t.2 {
+-                        continue;
+-                    }
+-                    let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
+-                    if hi <= lo {
+-                        continue;
+-                    }
+-                    let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
+-                    m.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
+-                }
++            for (u, t, lo, hi) in shared(list) {
++                let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
++                m.add_portal([list[u].3, list[t].3], pt(lo), pt(hi), NONE, 0);
+             }
+         }
+         // Each building: its floors, in its frame, and its stairs and ladders.
+@@ -1224,18 +1240,13 @@ impl Map {
+             }
+         }
+         for ((vertical, c), list) in &lines {
+-            for (u, s) in list.iter().enumerate() {
+-                for t in &list[u + 1..] {
+-                    if s.2 == t.2 || !(set.contains(&s.2) || set.contains(&t.2)) {
+-                        continue;
+-                    }
+-                    let (lo, hi) = (s.0.max(t.0), s.1.min(t.1));
+-                    if hi <= lo {
+-                        continue;
+-                    }
+-                    let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
+-                    self.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
++            for (u, t, lo, hi) in shared(list) {
++                let (s, t) = (list[u], list[t]);
++                if !(set.contains(&s.2) || set.contains(&t.2)) {
++                    continue;
+                 }
++                let pt = |v: i64| if *vertical { [*c, v] } else { [v, *c] };
++                self.add_portal([s.3, t.3], pt(lo), pt(hi), NONE, 0);
+             }
+         }
+         // The new pieces' shores and wet portals: across the edges each shares with a piece of its square or the four
+@@ -3698,3 +3709,48 @@ fn funnel(portals: &[([i64; 2], [i64; 2])]) -> Vec<[i64; 2]> {
+     }
+     out
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{Stretch, shared};
++
++    /// #10541: the sweep finds the pairs that comparing every stretch of a line with every later one finds, in that order.
++    #[test]
++    fn a_sweep_along_a_line_finds_every_pair_in_the_order_of_comparing_them_all() {
++        let every_pair = |list: &[Stretch]| {
++            let mut out = Vec::new();
++            for (u, s) in list.iter().enumerate() {
++                for (t, r) in list.iter().enumerate().skip(u + 1) {
++                    let (lo, hi) = (s.0.max(r.0), s.1.min(r.1));
++                    if s.2 != r.2 && hi > lo {
++                        out.push((u, t, lo, hi));
++                    }
++                }
++            }
++            out
++        };
++        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
++        let mut drawn = |m: u64| {
++            seed ^= seed << 13;
++            seed ^= seed >> 7;
++            seed ^= seed << 17;
++            (seed % m) as i64
++        };
++        let mut found = 0;
++        for case in 0..2_000 {
++            // Stretches that meet end to end, lie in one another, repeat, and come in any order; of few squares and many.
++            let (len, squares) = (1 + drawn(60), 1 + drawn(6) as u64);
++            let list: Vec<Stretch> = (0..len)
++                .map(|k| {
++                    let lo = 500 * (drawn(80) - 40) + if drawn(3) == 0 { drawn(500) } else { 0 };
++                    let long = 1 + if drawn(2) == 0 { 499 } else { drawn(6_000) };
++                    (lo, lo + long, (drawn(squares) as i32, 0), k as u32)
++                })
++                .collect();
++            let wanted = every_pair(&list);
++            found += wanted.len();
++            assert_eq!(shared(&list), wanted, "case {case}");
++        }
++        assert!(found > 10_000, "{found} pairs");
++    }
++}
