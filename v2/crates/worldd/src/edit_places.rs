@@ -123,6 +123,40 @@ pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim
         })
 }
 
+/// What a thing's entry says of one of its slots that holds a body, in the thing's own axes.
+pub(crate) struct Held {
+    pub given: sim::setdown::Given,
+    /// Each place of it: how far that is from the slot's point, and its turn.
+    faces: Vec<(Vec3, i64)>,
+}
+
+impl Held {
+    /// The way out of the place a body is held in, `at` from the slot's point, 1 m long: the slot's front
+    /// ([`sim::slots::slot_front`]), or of several places in it that place's own.
+    pub(crate) fn front(&self, at: Vec3) -> Option<Vec3> {
+        let off = |p: Vec3| (p.x - at.x).abs() + (p.z - at.z).abs();
+        let own = self.faces.iter().min_by_key(|(p, _)| off(*p))?;
+        sim::slots::slot_front(own.1).ok()
+    }
+}
+
+/// Slot `slot` of `thing` as its entry gives it ([`point_of`]), with the way out of each place in it.
+pub(crate) fn held_of(tree: &Tree, entries: &Json, (thing, slot): (Id, u64)) -> Option<Held> {
+    let (_, slots) = entry_and_slots(tree, entries, thing)?;
+    let s = slots.into_iter().find(|s| s.slot == slot)?;
+    let faces = if s.facings.is_empty() {
+        vec![(Vec3::ZERO, s.yaw)]
+    } else {
+        let places = std::iter::once(Vec3::ZERO).chain(s.more);
+        places.zip(s.facings).collect()
+    };
+    let given = sim::setdown::Given {
+        at: s.at,
+        stand: s.stand,
+    };
+    Some(Held { given, faces })
+}
+
 /// The entry `thing` reads its places from, and the slots of its that hold a body, in the thing's own axes.
 pub(crate) fn entry_and_slots(
     tree: &Tree,
