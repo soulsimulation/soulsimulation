@@ -473,7 +473,13 @@ impl Ride {
             loose: false,
             lying: false,
         };
-        let make = Make::new(&[size], Vec::new(), of.turn.map(|t| t * 1_000), of.speed * 1_000).unwrap();
+        let make = Make::new(
+            &[size],
+            Vec::new(),
+            of.turn.map(|t| t * 1_000),
+            of.speed * 1_000,
+        )
+        .unwrap();
         let mut ride = Ride {
             make,
             legs: Vec::new(),
@@ -863,10 +869,17 @@ fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_lik
         who.form("stand", body);
         let rows = place.on_foot(body);
         let end = ride.now();
-        assert!(beside(last_at(&rows), end.at, 2_500), "out beside it: {end:?}");
+        assert!(
+            beside(last_at(&rows), end.at, 2_500),
+            "out beside it: {end:?}"
+        );
         let on = rows.iter().rposition(|r| r.seat == Some(place.thing));
         let off = &rows[on.expect("in it")..];
-        assert!(jumps(off).0.is_empty(), "no jump out of it: {:?}", jumps(off).0);
+        assert!(
+            jumps(off).0.is_empty(),
+            "no jump out of it: {:?}",
+            jumps(off).0
+        );
     };
     let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 50_000]];
     // The passenger is no driver, whatever they ask.
@@ -878,18 +891,29 @@ fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_lik
     assert!(under_way.is_err(), "nobody gets out of a car that goes");
     b.done("carrier:stop", place.thing, BTreeMap::new());
     let ride = place.stands(Duration::from_secs(20));
-    assert!(!beside(ride.now().at, to[0].map(|v| v * 1_000), 20_000), "on the way");
+    assert!(
+        !beside(ride.now().at, to[0].map(|v| v * 1_000), 20_000),
+        "on the way"
+    );
     out(&mut b, second, &ride);
     a.done("carrier:steer", place.thing, there(to[1]));
     let ride = place.stands(Duration::from_secs(180));
-    assert!(beside(ride.now().at, to[1].map(|v| v * 1_000), 300), "{:?}", ride.now());
+    assert!(
+        beside(ride.now().at, to[1].map(|v| v * 1_000), 300),
+        "{:?}",
+        ride.now()
+    );
     out(&mut c, third, &ride);
     a.done("carrier:steer", place.thing, there(to[2]));
     let ride = place.stands(Duration::from_secs(120));
     let end = ride.now();
     assert!(beside(end.at, to[2].map(|v| v * 1_000), 300), "{end:?}");
     let (gone, near) = ride.check(&place.on_foot(second));
-    println!("{:.1} m; {:.3} m from whom it left", gone as f64 / 1e6, near as f64 / 1e6);
+    println!(
+        "{:.1} m; {:.3} m from whom it left",
+        gone as f64 / 1e6,
+        near as f64 / 1e6
+    );
     assert!(gone >= 1_000_000_000, "a kilometre: {gone} µm");
     out(&mut a, driver, &ride);
     drop(served);
@@ -931,7 +955,11 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
     }
     // At no tick is one in the other.
     let start = rides[0].legs[1].0.min(rides[1].legs[1].0);
-    let end = rides.iter().map(|r| r.legs.last().unwrap().0).max().unwrap();
+    let end = rides
+        .iter()
+        .map(|r| r.legs.last().unwrap().0)
+        .max()
+        .unwrap();
     let mut near = i64::MAX;
     for t in (start..=end).step_by(50_000) {
         let [p, q] = [0, 1].map(|k| rides[k].at(t));
@@ -1045,7 +1073,11 @@ fn a_car_and_a_crew_with_a_load_pass_each_other() {
     b.done("carry:set-down", carry, BTreeMap::new());
     a.done("activity:leave", carry, BTreeMap::new());
     b.done("activity:leave", carry, BTreeMap::new());
-    assert!(beside(ride.now().at, to.map(|v| v * 1_000), 300), "{:?}", ride.now());
+    assert!(
+        beside(ride.now().at, to.map(|v| v * 1_000), 300),
+        "{:?}",
+        ride.now()
+    );
     for who in [one, two] {
         let (_, near) = ride.check(&place.on_foot(who));
         println!("nearest to a carrier {:.3} m", near as f64 / 1e6);
@@ -1087,7 +1119,7 @@ fn whoever_lets_a_car_by_says_for_what_and_for_how_long_at_most() {
                     && (node, field) == (other, F_LETS_BY)
                     && let Value::Map(m) = to
                 {
-                    let us = |k| m.get(&k).and_then(|v| replica::sky::as_int(v));
+                    let us = |k| m.get(&k).and_then(replica::sky::as_int);
                     said.push((at, m.get(&1).cloned(), us(2), us(3)));
                 }
             }
@@ -1099,9 +1131,15 @@ fn whoever_lets_a_car_by_says_for_what_and_for_how_long_at_most() {
     };
     assert_eq!((by, none), (&Some(place.thing.to_value()), &None));
     let (since, until) = (since.unwrap(), until.unwrap());
-    assert!(since <= *at && *at < until && until - since < 12_000_000, "{said:?}");
     assert!(
-        !ride.said.iter().any(|s| matches!(s.1, Some(Does::Waits { .. }))),
+        since <= *at && *at < until && until - since < 12_000_000,
+        "{said:?}"
+    );
+    assert!(
+        !ride
+            .said
+            .iter()
+            .any(|s| matches!(s.1, Some(Does::Waits { .. }))),
         "the car went by without a stop: {:?}",
         ride.said
     );
@@ -1124,7 +1162,10 @@ fn a_sofa_on_castors_goes_by_the_same_rule() {
     let (gone, _) = ride.check(&[]);
     let end = ride.now();
     println!("{:.1} m to {end:?}", gone as f64 / 1e6);
-    assert!(gone >= 29_000_000 && beside(end.at, to.map(|v| v * 1_000), 300), "{end:?}");
+    assert!(
+        gone >= 29_000_000 && beside(end.at, to.map(|v| v * 1_000), 300),
+        "{end:?}"
+    );
     a.form("stand", me);
     let rows = place.on_foot(me);
     assert!(beside(last_at(&rows), end.at, 1_800), "off beside it");
