@@ -108,10 +108,11 @@ void test('the ground sends back blue light as it came; under green light lit sa
   const said = (name: string) => new RegExp(`${name}\\( .*? \\) \\{\\s*return (.*?);\\s*\\}`).exec(PANE_SUN_GLSL)![1], { smoothstep } = THREE.MathUtils, step = (a: number, z: number, x: number) => smoothstep(x, a, z); // the shader's own words
   const run = (words: string, given: Record<string, unknown>) => new Function(...Object.keys(given), `return ${words};`)(...Object.values(given));
   const blue = (c: unknown): number => run(said('paneSunBlue'), { c, smoothstep: step, max: Math.max }), light = ([r, g, b]: readonly number[]) => ({ r, g, b });
-  const share = (c: readonly number[]): number => run(said('paneSunShare'), { c: light(c), uPaneSunPale: 1, paneSunBlue: blue, min: Math.min, max: Math.max });
-  const red = (c: readonly number[], keep = 1.8): number => run(said('paneSunOnGround').replace('vec3(', '(').replace(', c.gb )', ' )'), { c: light(c), own: light(sand), uPaneSunRed: keep, paneSunBlue: blue, min: Math.min, max: Math.max });
+  const share = (c: readonly number[], low = 1): number => run(said('paneSunGroundShare'), { c: light(c), uPaneSunRed: { y: low }, paneSunBlue: blue, mix: THREE.MathUtils.lerp, paneSunShare: (of: unknown) => run(said('paneSunShare'), { c: of, uPaneSunPale: 1, min: Math.min, max: Math.max }) });
+  const red = (c: readonly number[], keep = 1.8): number => run(said('paneSunOnGround').replace('vec3(', '(').replace(', c.gb )', ' )'), { c: light(c), own: light(sand), uPaneSunRed: { x: keep, y: 1 }, paneSunBlue: blue, min: Math.min, max: Math.max });
   const sand = [0.3, 0.09, 0.03], green = [0.02, 1.37, 1.6], olive = [0.67, 1.27, 0.7], deep = [0, 1.2, 3.5];
   assert.ok(share(deep) > 0.9); for (const c of [green, olive, [0.9, 0.4, 0.5], [1, 1, 1]]) assert.equal(share(c), 0, c.join());
+  assert.ok(share(green, 0) > 0.9 && share(olive, 0) > 0.4, 'under a high sun light of any colour is sent back');
   assert.ok(Math.abs(red(green) * sand[0] / (green[1] * sand[1]) - 1.8) < 1e-6, 'green light'); assert.equal(red(green, 0), green[0], 'a high sun'); assert.equal(red(deep), 0, 'blue light');
   assert.ok(red(olive) <= 0.75 && red([1, 1, 1]) === 1, 'light that has red keeps it');
 });
