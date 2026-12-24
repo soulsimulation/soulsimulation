@@ -1497,7 +1497,8 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
 }
 
 /// #10063: a Soul's kept inbox beside a stand-in world that counts how often it is asked whose body is whose, and the
-/// real view tier.
+/// real view tier. The test gives the capture its beats ([`Away::beat`]): what is asked is counted by them, never by the
+/// clock.
 struct Away {
     gw: std::sync::Arc<crate::Gateway>,
     runtime: std::sync::Arc<Runtime>,
@@ -1591,6 +1592,7 @@ impl Away {
         let gw = crate::Gateway::new(tokens, vec![], Arc::new(|_| {}));
         let profiles = scratch.join("profiles");
         let runtime = Runtime::open(scratch.join("kept"), profiles.clone()).unwrap();
+        runtime.beats.set(super::runtime::Beats::new()).ok().unwrap();
         gw.inbox.set(runtime.clone()).ok().unwrap();
         let away = Away {
             tasks: vec![
@@ -1617,7 +1619,9 @@ impl Away {
         away.runtime
             .register(&away.gw, grant(), token.hash())
             .unwrap();
+        // No beat has been given yet: the first one finds it gone for so long.
         away.runtime.left(grant(), ms);
+        until("the world is connected", || away.gw.link.asks_bodies().0 > 0).await;
         away
     }
     fn named(&self, name: &str) {
@@ -1628,11 +1632,29 @@ impl Away {
     fn asked(&self) -> u64 {
         self.asks.load(std::sync::atomic::Ordering::SeqCst)
     }
-    /// How often the world is asked in the next `ms`.
-    async fn asked_in(&self, ms: u64) -> u64 {
+    /// One beat, whole: how often the world was asked in it.
+    async fn beat(&self) -> u64 {
         let before = self.asked();
-        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        self.runtime.beats.get().unwrap().give().await;
         self.asked() - before
+    }
+    /// The world is asked in each of the next three beats.
+    async fn asks_every_beat(&self, why: &str) {
+        for nth in 1..=3 {
+            assert!(self.beat().await > 0, "{why}: asked every beat, not in {nth}");
+        }
+    }
+    /// The question comes to rest after the beat that a word or a name may owe (one more if the world was too slow to
+    /// answer that), and then no beat asks.
+    async fn rests(&self) {
+        let mut asking = 0;
+        while self.beat().await > 0 {
+            asking += 1;
+            assert!(asking <= 2, "the question rests");
+        }
+        for _ in 0..3 {
+            assert_eq!(self.beat().await, 0, "the question rests");
+        }
     }
     /// `text` said to the Soul, whose body is `body`.
     fn say(&self, text: &str, body: Id) {
@@ -1663,27 +1685,34 @@ impl Away {
         let words = |i: &json::Value| i.get("words").and_then(json::Value::str).map(str::to_owned);
         items.arr().unwrap().iter().filter_map(words).collect()
     }
-    /// How long until `text` is kept, said once; `None` when it is not within `ms`.
-    async fn keeps(&self, text: &str, ms: u128) -> Option<u128> {
-        let from = tokio::time::Instant::now();
-        while !self.kept().iter().any(|w| w == text) {
-            if from.elapsed().as_millis() > ms {
-                return None;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        Some(from.elapsed().as_millis())
+    /// Waits until `text` is kept.
+    async fn keeps(&self, text: &str) {
+        until(text, || self.kept().iter().any(|w| w == text)).await;
     }
-    /// Waits until the capture hears words said to `body`: a probe is said until one is kept.
-    async fn hears(&self, probe: &str, body: Id, ms: u128) {
-        let from = tokio::time::Instant::now();
-        while from.elapsed().as_millis() < ms {
-            self.say(probe, body);
-            if self.keeps(probe, 100).await.is_some() {
-                return;
+    /// Waits until the capture hears words said to `body`: a probe is said until one is kept, since those said before the
+    /// view tier has its subscription are not sent. Then one more, the last: once that is kept, none is on its way.
+    async fn hears(&self, probe: &str, body: Id) {
+        let heard = || self.kept().iter().any(|w| w == probe);
+        let mut looks = 0;
+        until(probe, || {
+            if !heard() && looks % 10 == 0 {
+                self.say(probe, body);
             }
-        }
-        panic!("{probe}: not heard within {ms} ms");
+            looks += 1;
+            heard()
+        })
+        .await;
+        let last = format!("{probe} (the last)");
+        self.say(&last, body);
+        self.keeps(&last).await;
+    }
+}
+/// Waits for something that has to come. It measures nothing: the minute only ends a test in which it never does.
+async fn until(what: &str, mut come: impl FnMut() -> bool) {
+    let from = tokio::time::Instant::now();
+    while !come() {
+        assert!(from.elapsed().as_secs() < 60, "{what}: it never came");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 }
 
@@ -1691,43 +1720,46 @@ impl Away {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn i10063_a_word_said_to_a_soul_away_for_more_than_a_minute_is_kept_as_today() {
     let away = Away::new("i10063-word", 90_000, vec![public_body(id(2))]).await;
-    away.hears("are you there?", id(2), 10_000).await;
+    assert!(away.beat().await > 0);
+    away.hears("are you there?", id(2)).await;
     // The beat after a word asks once more.
-    tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
-    assert_eq!(away.asked_in(7_000).await, 0, "the question rests");
+    assert!(away.beat().await > 0);
+    away.rests().await;
+    // Kept with no beat given: it is proven by itself.
     let before = away.asked();
     away.say("said in the rest", id(2));
-    let took = away.keeps("said in the rest", 1_500).await;
-    assert!(took.is_some(), "a word is kept when it is said");
-    assert!(away.asked() > before, "and proven by itself");
+    away.keeps("said in the rest").await;
+    assert!(away.asked() > before, "and proven");
+    away.rests().await;
     // The body is another Soul's now: a word said to it is not kept, though nothing had asked since.
-    tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
-    assert_eq!(away.asked_in(3_000).await, 0, "it rests again");
     away.says.lock().unwrap().clear();
+    let before = away.asked();
     away.say("said to a body no longer its own", id(2));
-    let lost = away.keeps("said to a body no longer its own", 3_000).await;
-    assert_eq!(lost, None, "only what is proven is kept");
+    until("its proof is asked for", || away.asked() > before).await;
     // That body went while the Soul was away, and may be back: the world is asked every beat, and it is.
-    assert!(away.asked_in(5_000).await >= 2, "asked every beat");
+    away.asks_every_beat("its body went").await;
     away.says.lock().unwrap().push(public_body(id(2)));
-    away.hears("back again", id(2), 3_500).await;
+    assert!(away.beat().await > 0);
+    away.hears("back again", id(2)).await;
+    // Words are kept in their order: it would be here by now.
+    let lost = |w: &String| w == "said to a body no longer its own";
+    assert!(!away.kept().iter().any(lost), "only what is proven is kept");
     // Another name is asked about at the next beat.
-    tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
-    assert_eq!(away.asked_in(3_000).await, 0, "it rests again");
+    away.rests().await;
     away.named("Nour");
-    assert!(away.asked_in(2_500).await >= 1, "another name");
+    assert!(away.beat().await > 0, "another name");
 }
 
-/// #10063: the Soul's client is back while the question rests, with another body: what is said to it is heard after a
-/// beat, as before.
+/// #10063: the Soul's client is back while the question rests, with another body: the next beat asks, and what is said to
+/// it from then on is heard, as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn i10063_a_client_that_comes_back_in_the_middle_of_a_rest_hears_no_later_than_before() {
     for page in [false, true] {
         let test = format!("i10063-back-{page}");
         let away = Away::new(&test, 90_000, vec![public_body(id(2))]).await;
-        away.hears("while you were away", id(2), 10_000).await;
-        tokio::time::sleep(std::time::Duration::from_millis(2_500)).await;
-        assert_eq!(away.asked_in(3_000).await, 0, "the question rests");
+        assert!(away.beat().await > 0);
+        away.hears("while you were away", id(2)).await;
+        away.rests().await;
         *away.says.lock().unwrap() = vec![public_body(id(3))];
         let who = std::sync::Arc::new(crate::receipts::Who::default());
         let socket = away.gw.attach_if(grant(), None, 1, who, false, page);
@@ -1735,10 +1767,12 @@ async fn i10063_a_client_that_comes_back_in_the_middle_of_a_rest_hears_no_later_
         // The probe may have been said more than once before it was seen kept.
         let kept = away.kept();
         assert!(!kept.is_empty(), "given at once");
-        assert!(kept.iter().all(|w| w == "while you were away"), "{kept:?}");
+        let while_away = |w: &String| w.starts_with("while you were away");
+        assert!(kept.iter().all(while_away), "{kept:?}");
         // One beat, its question, and the subscription.
-        away.hears("welcome back", id(3), 3_500).await;
-        assert!(away.asked_in(6_500).await >= 3, "asked every beat");
+        assert!(away.beat().await > 0, "asked at the next beat");
+        away.hears("welcome back", id(3)).await;
+        away.asks_every_beat("its client is here").await;
     }
 }
 
@@ -1746,17 +1780,17 @@ async fn i10063_a_client_that_comes_back_in_the_middle_of_a_rest_hears_no_later_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn i10063_the_question_rests_for_a_soul_that_went_without_a_body() {
     let away = Away::new("i10063-went", 0, vec![]).await;
-    assert!(away.asked_in(5_000).await >= 2, "it has only just left");
+    away.asks_every_beat("it has only just left").await;
     away.runtime.left(grant(), 90_000);
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    assert_eq!(away.asked_in(7_000).await, 0, "the question rests");
+    away.rests().await;
     // Its client is back, and has a body again.
     away.runtime.left(grant(), 0);
     away.says.lock().unwrap().push(public_body(id(2)));
-    away.hears("a new body", id(2), 3_500).await;
+    assert!(away.beat().await > 0, "asked at the next beat");
+    away.hears("a new body", id(2)).await;
     // Not known when it went: asked every beat.
     let away = Away::new("i10063-unknown", 90_000, vec![]).await;
-    assert!(away.asked_in(9_000).await >= 3, "asked every beat");
+    away.asks_every_beat("not known when it went").await;
 }
 
 /// #10063: what ends a rest.
@@ -1765,13 +1799,11 @@ async fn i10063_an_answer_stands_for_a_minute_on_one_connection_once_the_soul_ha
     use super::runtime::{GONE_AFTER, RESTS_FOR};
     let away = Away::new("i10063-stands", GONE_AFTER + 1_000, vec![]).await;
     let rests = |at, connection| away.runtime.rests(&away.gw, grant(), (at, connection));
-    while away.asked() == 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
     let connection = away.gw.link.asks_bodies().0;
     let at = crate::times::stamp();
     assert!(rests(at, connection));
-    assert!(rests(at - RESTS_FOR + 5_000_000, connection));
+    // Well within its time, however long this test is held up.
+    assert!(rests(at + 5_000_000 - RESTS_FOR, connection));
     assert!(!rests(at - RESTS_FOR, connection), "it has stood its time");
     assert!(!rests(at, connection + 1), "another connection");
     away.runtime.left(grant(), GONE_AFTER - 5_000);
