@@ -143,12 +143,22 @@ function hand(held: readonly VolumeLamp[], painted: readonly VolumeLamp[], v: Lo
 export function lampPools(all: readonly VolumeLamp[], { pool, poolSize, color }: LookFrameContext['record']['volume']): NightShare['pools'] {
   return pool > 0 ? all.filter((l) => l.from === 'subject').map(({ x, y, z, weight }) => ({ x, y, z, radius: poolSize, halo: poolSize * 1.6, intensity: pool * weight, color })) : [];
 }
-/** To half a metre: a lamp that bobs is not a new one, nor is a pool drawn in another order (InstanceOrder.ts). A published light by its exact name, the one the painted map uses. */
-const lampsKey = (of: readonly VolumeLamp[]) => { const half = (m: number) => Math.round(m * 2); return of.map((l) => `${l.from === 'published' ? lightKey(l) : `${half(l.x)},${half(l.y)},${half(l.z)}`},${l.weight.toFixed(1)}`).sort().join(' '); };
+/** Metres. */
+const STILL = 0.5;
+/** Each lamp where it was `counted`, for as long as it is that near: one that bobs or sways is not added up again and again. The
+ *  order may differ (InstanceOrder.ts). A published light goes by its exact place, the one the painted map knows it by. */
+export function atRest(all: readonly VolumeLamp[], counted: readonly VolumeLamp[]): VolumeLamp[] {
+  const left: (VolumeLamp | null)[] = [...counted], near = (a: VolumeLamp, b: VolumeLamp | null | undefined) => !!b && a.from === 'subject' && b.from === 'subject' && Math.abs(a.weight - b.weight) <= 0.1 && Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= STILL;
+  const take = (i: number) => { const l = left[i]!; left[i] = null; return l; }, out = all.map((l, i) => near(l, left[i]) ? take(i) : l);
+  return out.map((l, i) => { if (l !== all[i] || l.from !== 'subject') return l; const k = left.findIndex((c) => near(l, c)); return k < 0 ? l : take(k); });
+}
+let counted: VolumeLamp[] = [];
+const standing = (all: readonly VolumeLamp[]) => (counted = atRest(all, counted));
+const lampsKey = (of: readonly VolumeLamp[]) => of.map((l) => `${lightKey(l)},${l.weight.toFixed(1)}`).sort().join(' ');
 function forget() {
   uniforms.uVolume.value?.dispose(); uniforms.uVolume.value = null; uniforms.uVolumeLight.value.setRGB(0, 0, 0);
   if (lamps.length) version++;
-  lamps = []; found = shellFound = ''; lookedAt = -Infinity; filling = walls = building = null; fade = 0;
+  lamps = []; counted = []; found = shellFound = ''; lookedAt = -Infinity; filling = walls = building = null; fade = 0;
   handed = null; shareNightLights(null);
 }
 
@@ -157,7 +167,7 @@ registerLookFrame({
   start: () => forget,
   frame({ scene, record, tier, night, changed, dt, shot }) {
     const { volume: v, subjects: { box } } = record, light = uniforms.uVolumeLight.value;
-    if (changed) { found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
+    if (changed) { counted = []; found = shellFound = ''; handed = handed && ''; lookedAt = -Infinity; filling = building = null; }
     if (!box || !(v.strength > 0)) { if (uniforms.uVolume.value || lamps.length || handed !== null) forget(); return; }
     const day = !(night > 0); if (day) light.setRGB(0, 0, 0);
     if (day && !(volumeShell.wanted && v.shell.length && tier === 'full')) return; // by day nothing is walked, filled or looked up, but for the shell
@@ -165,17 +175,17 @@ registerLookFrame({
     if (look) lookedAt = now;
     if (tier !== 'full') {
       if (!look) return;
-      const next = findLamps(scene, record), key = lampsKey(next);
+      const next = standing(findLamps(scene, record)), key = lampsKey(next);
       if (key !== found) { found = key; lamps = next; version++; hand([], next, v); }
       return;
     }
     const until = now + (shot ? Infinity : FILL_MS);
     if (look) {
-      const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = findLamps(scene, record, shell), key = shell?.length ? shellKey(shell) : '';
+      const shell: THREE.Mesh[] | undefined = v.shell.length ? [] : undefined, all = standing(findLamps(scene, record, shell)), key = shell?.length ? shellKey(shell) : '';
       if (key !== shellFound || !shell?.length) { shellFound = key; if (shell?.length) building = new ShellMask(box, volumeGrid(box, v.cell), shellParts(shell), v.seal); else walls = null; } // the old one holds until then
       if (!building && !day) refill(all, record, box);
     }
-    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(findLamps(scene, record), record, box); }
+    if (building?.step(until - performance.now())) { walls = building.closed ? building : null; building = null; found = ''; if (!day) refill(standing(findLamps(scene, record)), record, box); }
     if (day) return;
     if (filling?.fill.step(until - performance.now())) {
       show(filling.fill, box, v.push); lamps = filling.lamps; version++; hand(lamps, filling.outside, v); filling = null;
