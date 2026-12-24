@@ -1282,7 +1282,7 @@ impl Activities {
     }
 
     /// Proposes an activity of `kind` under `place`: its node, with no members, expiring after the kind's
-    /// `proposal_lasts`. Reserves nothing. `activity-kind-unknown`, `place-missing`.
+    /// `proposal_lasts`. Reserves nothing. `activity-kind-unknown`, `place-missing`, `activity-open-here` (#10278).
     pub fn propose(
         &mut self,
         tree: &mut Tree,
@@ -1306,6 +1306,17 @@ impl Activities {
                 name: "place-missing",
                 detail: show(place),
             })?;
+        if let Some((open, members)) = self.open_work(tree, kind, place, ask.at) {
+            let open = show(open);
+            return refuse(
+                "activity-open-here",
+                format!(
+                    "{open}, of the same kind, is open at {} already, with {members} in it: two there would work on the \
+                     same parts; next: `join {open}`",
+                    show(place)
+                ),
+            );
+        }
         let node = Node {
             revision: k.revision,
             state: State::Proposed,
@@ -1823,10 +1834,32 @@ impl Activities {
     fn kept_open(&self, a: Id, l: &Live) -> bool {
         !l.node.members.is_empty()
             && !self.timed_by_offer(a)
-            && self.worked.contains(plain(l.kind.as_str()))
-            && l.under_kind
-                .as_ref()
-                .is_some_and(|k| self.structure.is_assembly(k.as_str()))
+            && self.works_on(&l.kind, l.under_kind.as_ref())
+    }
+
+    /// Whether the world gives the members of an activity of `kind`, made under a node of kind `under`, their work on
+    /// that node: an assembly ([`Activities::set_worked`]).
+    fn works_on(&self, kind: &Name, under: Option<&Name>) -> bool {
+        self.worked.contains(plain(kind.as_str()))
+            && under.is_some_and(|k| self.structure.is_assembly(k.as_str()))
+    }
+
+    /// #10278: the activity of `kind` open at the assembly `place` whose members the world gives their work on it, and
+    /// how many are in it: the one with the most, then the oldest. A second would have the same parts to work on. None
+    /// anywhere else, where any number may be open, and none for one past its expiry.
+    fn open_work(&self, tree: &Tree, kind: &Name, place: Id, now: Micros) -> Option<(Id, usize)> {
+        if !self.works_on(kind, kind_of(tree, place).as_ref()) {
+            return None;
+        }
+        self.live
+            .iter()
+            .filter(|(a, l)| {
+                plain(l.kind.as_str()) == plain(kind.as_str())
+                    && parent(tree, **a) == Some(place)
+                    && !self.past_expiry(**a, l, now)
+            })
+            .map(|(a, l)| (*a, l.node.members.len()))
+            .min_by_key(|(a, members)| (std::cmp::Reverse(*members), *a))
     }
 
     /// Ends every unstarted activity past its expiry that no offer or pair waits on (B10): a proposal nobody started,
