@@ -6560,7 +6560,19 @@ impl Town {
         if s.land(body, at).is_ok() {
             return Some(at);
         }
-        let (_, q) = s.nearest(at)?;
+        // Only to measure: the old way beside the clock, against the new.
+        #[allow(clippy::disallowed_methods)]
+        let q = {
+            let t = std::time::Instant::now();
+            let found = s.nearest(at);
+            let (new, s) = (t.elapsed(), s.clone());
+            std::thread::spawn(move || {
+                let t = std::time::Instant::now();
+                let old = exits::nearest(s.pieces(), at);
+                eprintln!("landing off the surface: from the cells {} us, every triangle {} us, the same {}, pieces {}", new.as_micros(), t.elapsed().as_micros(), old == found, s.pieces().len());
+            });
+            found?.1
+        };
         (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)
             && s.land(body, q).is_ok())
         .then_some(q)
