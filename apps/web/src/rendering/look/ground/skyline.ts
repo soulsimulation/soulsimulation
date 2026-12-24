@@ -96,6 +96,8 @@ export function plainGeometry(cx: number, cz: number, level: number, inner: numb
 export type Range = { from: number; to: number; away: number; layer: number; crest: Float32Array };
 const BIN = 0.3;
 /** Reads the ranges back from that picture; null: there is water at the horizon, which stays the page's. */
+/** Degrees over which the end of a range comes down to the plain. */
+const NOSE = 4;
 export function rangesOf(geometry: THREE.BufferGeometry): Range[] | null {
   const p = geometry.attributes.position, far = geometry.attributes.far; if (!p || !far) return null;
   const by = new Map<number, { away: number; high: Float32Array }>(), n = Math.round(360 / BIN);
@@ -105,13 +107,19 @@ export function rangesOf(geometry: THREE.BufferGeometry): Range[] | null {
     const at = ((Math.atan2(p.getX(i), -p.getZ(i)) / DEG + 360) % 360) / BIN, y = p.getY(i);
     for (const k of [Math.floor(at + 0.1), Math.ceil(at - 0.1)]) r.high[k % n] = Math.max(r.high[k % n], y);
   }
-  return [...by].map(([layer, { away, high }]) => {
+  const ranges = [...by].map(([layer, { away, high }]) => {
     // it begins after the longest stretch without it
     let gap = 0, end = 0; for (let s = 0; s < n; s++) { let l = 0; while (l < n && high[(s + l) % n] <= 0.5) l++; if (l > gap) { gap = l; end = s + l; } if (l === n) break; }
     const start = gap ? end % n : 0, count = n - gap, crest = new Float32Array(Math.max(2, count + (gap ? 0 : 1)));
     for (let i = 0; i < crest.length; i++) crest[i] = Math.max(0, high[(start + i) % n]);
+    // single teeth in the picture's outline would stand as towers in a relief; and a range that stops short ends in a nose
+    for (let k = 0; k < 4; k++) { let was = crest[0]; for (let i = 1; i < crest.length - 1; i++) { const own = crest[i]; crest[i] = own * 0.5 + (was + crest[i + 1]) * 0.25; was = own; } }
     return { from: start * BIN, to: (start + crest.length - 1) * BIN, away, layer, crest };
   }).filter((r) => r.to - r.from > 1 && r.crest.some((y) => y > 1));
+  // an end that no nearer range stands before
+  const open = ranges.map((r) => r.to - r.from > 359 ? [false, false] : [r.from, r.to].map((b) => !ranges.some((o) => o.away < r.away && crestAt(o, b) / o.away > 0.5 * Math.max(crestAt(r, r.from + NOSE), crestAt(r, r.to - NOSE)) / r.away)));
+  ranges.forEach((r, k) => { for (let i = 0; i < r.crest.length; i++) for (const [end, at] of [[0, i], [1, r.crest.length - 1 - i]]) if (open[k][end] && at * BIN < NOSE) { const t = at * BIN / NOSE, bent = t + 1.6 * t * (1 - t) * (noise(at * BIN * 0.8, r.layer, 7 + end) - 0.4); r.crest[i] *= Math.min(1, Math.max(0, bent)); } });
+  return ranges;
 }
 
 export const rockUniforms = { uRockDust: { value: new THREE.Color() }, uRockSand: { value: new THREE.Color() }, uRockStone: { value: new THREE.Color() } };

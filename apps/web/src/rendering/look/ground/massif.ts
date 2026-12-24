@@ -57,7 +57,7 @@ function finer(from: Float32Array, w: number, d: number, W: number, D: number): 
   return out;
 }
 /** Furrows, coarsest first: how many to a height of the range, how deep in shares of it, and the grid that holds them. */
-const FURROWS = [[1.9, 0.080, 4], [4.4, 0.034, 2], [10.5, 0.0120, 2], [24, 0.0042, 1]] as const;
+const FURROWS = [[1.7, 0.095, 4], [4.4, 0.034, 2], [10.5, 0.0095, 2], [24, 0.0030, 1]] as const;
 /** Metres: a relief is cut no larger than this, or a mountain of 50 km would have gullies of 10. */
 const TALLEST = 9000;
 
@@ -69,7 +69,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   const smooth = new Float32Array(W), reach = Math.max(1, Math.round(0.16 * tall / step));
   { let sum = 0; for (let i = -reach; i <= reach; i++) sum += heights[clamp(i, 0, W - 1)]; for (let x = 0; x < W; x++) { smooth[x] = sum / (2 * reach + 1); sum += heights[clamp(x + reach + 1, 0, W - 1)] - heights[clamp(x - reach, 0, W - 1)]; } }
   const RUN = 2.05, stepIn = Math.max(step * 1.25, top * RUN / 420), D = Math.ceil(top * RUN * 1.12 / stepIn) + 4;
-  const beds = bedsFor(top, seed + 3, tall * 0.075), read = (t: Float32Array, y: number) => { const p = clamp(y / beds.step, 0, 1023.99), i = p | 0; return t[i] + (t[i + 1] - t[i]) * (p - i); };
+  const beds = bedsFor(top, seed + 3, tall * 0.085), thin = bedsFor(top, seed + 4, tall * 0.022), read = (t: Float32Array, y: number) => { const p = clamp(y / beds.step, 0, 1023.99), i = p | 0; return t[i] + (t[i + 1] - t[i]) * (p - i); };
   // the slope: flat out on the plain, 20 degrees where rubble lies, then steeper to the rim, then the flat top. A few large
   // buttresses stand out of it; between them the slope lies back. All that is large is worked out on a grid four times as coarse
   let wide = 4, w = Math.ceil(W / wide) + 2, d = Math.ceil(D / wide) + 2, field: Float32Array = new Float32Array(w * d);
@@ -107,31 +107,35 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
     }
     field = next;
   }
-  const loose = new Float32Array(W * D);
+  const loose = new Float32Array(W * D), leans = new Float32Array(W);
   // beds: hard ones stand as cliffs right round the buttresses, soft ones lie back under them
   for (let x = 0; x < W; x++) {
-    const crest = Math.max(heights[x], 0.5), X = x * step * unit, here = 0.8 + 0.25 * noise(X * 1.7, 5.5, seed + 21), leans = 0.02 * tall * (noise(X * 0.6, 2.5, seed + 22) - 0.5);
+    const crest = Math.max(heights[x], 0.5), X = x * step * unit, here = 0.8 + 0.25 * noise(X * 1.7, 5.5, seed + 21), lean = leans[x] = 0.02 * tall * (noise(X * 0.6, 2.5, seed + 22) - 0.5);
     for (let z = 0; z < D; z++) {
-      const i = z * W + x, m = field[i], wear = ease(0.16, 0.42, m / crest) * here; if (wear <= 0) { field[i] = clamp(m, 0, crest); continue; }
-      const tilt = leans + 0.010 * tall * (noise(X * 5, z * stepIn * unit * 5, seed + 23) - 0.5);
-      field[i] = clamp(m + (read(beds.to, m + tilt) - m - tilt) * wear, 0, crest);
+      const i = z * W + x, m = field[i], wear = ease(0.16, 0.42, m / crest) * here * (1 - ease(0.94, 0.995, m / crest)); if (wear <= 0) { field[i] = clamp(m, 0, crest); continue; }
+      const tilt = lean + 0.010 * tall * (noise(X * 5, z * stepIn * unit * 5, seed + 23) - 0.5);
+      const y = m + (read(beds.to, m + tilt) - m - tilt) * wear;
+      field[i] = clamp(y + 0.8 * (read(thin.to, y + tilt) - y - tilt) * wear, 0, crest);
     }
     if (x % 16 === 15) yield;
   }
   // rubble falls from the foot of a cliff and lies at its angle of rest, wider the further down: from the back to the front,
   // each place is at least as high as the one behind it less that slope; how much lies there differs along the range
   const rest = Math.tan(31 * Math.PI / 180) * stepIn, side = Math.tan(31 * Math.PI / 180) * Math.hypot(stepIn, step);
-  const heap = new Float32Array(field);
+  const heap = new Float32Array(field), down = new Float32Array(W).fill(1);
   for (let z = D - 2; z >= 0; z--) {
     for (let x = 0; x < W; x++) {
-      const i = z * W + x, X = x * step * unit, from = Math.max(heap[i + W] - rest, x ? heap[i + W - 1] - side : 0, x < W - 1 ? heap[i + W + 1] - side : 0);
+      const i = z * W + x, X = x * step * unit, from = Math.max(heap[i + W] - rest * down[x], x ? heap[i + W - 1] - side * down[x] : 0, x < W - 1 ? heap[i + W + 1] - side * down[x] : 0);
       const most = 0.05 * smooth[x] * (0.1 + 1.6 * noise(X * 3.1, z * stepIn * unit * 1.2, seed + 31)) * (1 - 0.75 * ease(0.45, 0.85, field[i] / Math.max(1, smooth[x])));
-      const h = Math.min(Math.max(field[i], from), field[i] + most);
+      const h = Math.min(Math.max(field[i], from), field[i] + most), lies = 0.62 + 0.7 * noise(X * 9, z * stepIn * unit * 9, seed + 33); down[x] = lies; // not all rubble lies at one angle
       loose[i] = h - field[i]; heap[i] = h;
     }
     if (z % 6 === 0) yield;
   }
-  field.set(heap);
+  // and is rounded where two cones meet
+  for (let z = 1; z < D - 1; z++) for (let x = 1; x < W - 1; x++) { const i = z * W + x, much = 0.8 * clamp(loose[i] / (0.006 * tall)); field[i] = heap[i] + much * ((heap[i - 1] + heap[i + 1] + heap[i - W] + heap[i + W]) * 0.17 + (heap[i - W - 1] + heap[i - W + 1] + heap[i + W - 1] + heap[i + W + 1]) * 0.08 - heap[i]); }
+  // the foot runs out on the plain instead of standing on it as a step
+  for (let z = 0; z < Math.min(D, 40); z++) for (let x = 0, most = z * stepIn * 0.42; x < W; x++) field[z * W + x] = Math.min(field[z * W + x], most);
   // how open a place is: against the mean of what lies about it, at two sizes
   const open = new Float32Array(W * D);
   for (const [size, weight] of [[0.035, 0.45], [0.13, 0.55]] as const) {
@@ -157,7 +161,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.deep[o] = (z - 1 + t) * stepIn; out.high[o] = y;
       out.open[o] = z ? open[i - W] * (1 - t) + open[i] * t : open[i];
       out.rubble[o] = Math.max(clamp(loose[i] / (0.012 * tall)), 1 - ease(0.03, 0.13, y / top));
-      out.bed[o] = read(beds.hard, y + 0.020 * tall * (noise(x * step * unit * 0.6, 2.5, seed + 22) - 0.5));
+      out.bed[o] = 0.7 * read(beds.hard, y + leans[x]) + 0.3 * read(thin.hard, y + leans[x]);
     }
     if (x % 64 === 63) yield;
   }
