@@ -19,7 +19,7 @@ import { WORLD_LOOKS } from './worlds.ts';
 /** What the open sky lays on level ground as the screen shows it, before the curve, without the sun; and the lamps' share of
  *  what they give at night. */
 function dusk(from: number, to: number, step: number) {
-  const k = resolveLook('full', Object.values(WORLD_LOOKS).find((w) => (w.tone?.late ?? 0) > 0)!), dome = new SkyDome().uniforms, air = airNow(), days = createEdenDaylight(), out: { at: string; light: number; lamps: number }[] = [];
+  const k = resolveLook('full', Object.values(WORLD_LOOKS).find((w) => (w.tone?.late ?? 0) > 0)!), dome = new SkyDome().uniforms, air = airNow(), days = createEdenDaylight(), out: { at: string; light: number; lamps: number; sun: number }[] = [];
   dome.uCloud.value.x = 0; dome.uBow.value.w = 0;
   setEquatorSun(true);
   try {
@@ -29,7 +29,7 @@ function dusk(from: number, to: number, step: number) {
       readAir(airOf(k.sky.kind)!, heightFor(sun, day), 0, air); dome.uZenith.value.copy(air.zenith); dome.uHorizon.value.copy(air.horizon); dome.uDusk.value.set(0, 0, 0, 0);
       const page = lookExposure(day, 1.4), shown = lookedExposure(page, day, k.tone), toNight = nightOver(page, day, k.tone);
       const { zenith, horizon } = readSky({ dome, background: new THREE.Color(), sun: new THREE.DirectionalLight(0xffffff, 0), daylight: day, toNight }, k.environment, skyColours());
-      out.push({ at, light: (luma(zenith) + luma(horizon)) / 2 * shown, lamps: lampsUp((1 - day) ** 1.5, sun, toNight) * shown / (1.4 * k.tone.nightExposure) });
+      out.push({ at, light: (luma(zenith) + luma(horizon)) / 2 * shown, lamps: lampsUp((1 - day) ** 1.5, sun, toNight) * shown / (1.4 * k.tone.nightExposure), sun: sunLeft(sun, k.light.sunsetFrom) });
     }
   } finally { setEquatorSun(false); }
   return out;
@@ -41,9 +41,21 @@ void test('from 17:10 to 19:20 it grows dark evenly: no step a visitor sees, and
   all.forEach(({ light }, i) => {
     least = Math.min(least, light);
     if (i) { const by = light / all[i - 1].light; assert.ok(by > 0.88 && by < 1.04, `${all[i].at}: ${by.toFixed(3)} times the light of two minutes before\n${said}`); }
-    assert.ok(light < 1.2 * least, `${all[i].at}: brighter again\n${said}`);
+    assert.ok(light < 1.09 * least, `${all[i].at}: brighter again\n${said}`);
   });
-  assert.ok(all[0].light > 1.4 * least, said);
+  assert.ok(all[0].light > 1.35 * least, said);
+});
+
+void test('the lamps are there when the sun goes, and a hall they light is never brighter later in the evening', () => {
+  const all = dusk(17 * 60 + 40, 22 * 60 + 30, 2), night = all.at(-1)!, said = all.map(({ at, lamps, sun }) => `${at} ${lamps.toFixed(2)} ${sun.toFixed(2)}`).join('  ');
+  let least = Infinity;
+  for (const { at, light, lamps, sun } of all) {
+    assert.ok(lamps + sun > 0.9, `${at}: the sun gone, the lamps not there\n${said}`);
+    if (sun > 0) continue;
+    // as the screen shows it: at night the lamps give a hall about as much again as the sky (measured in the served world's own)
+    const shown = (light / night.light + 0.86 * lamps) ** (1 / 2.2); least = Math.min(least, shown); assert.ok(shown < 1.025 * least, `${at}: ${(shown / least).toFixed(3)} times its darkest\n${said}`);
+  }
+  assert.ok(Math.abs(night.lamps - 1) < 1e-9);
 });
 
 void test('the sun\'s light, and every shadow with it, is gone once the disc is down, while the daylight goes on', async () => {

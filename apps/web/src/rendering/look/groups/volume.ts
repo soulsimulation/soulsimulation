@@ -42,12 +42,13 @@ export const volume = {
   poolSize: 5,
 };
 
-/** Degrees the sun sinks below the horizon while the lamps come up, where its own light ends there (`light.sunsetFrom`). */
-const LAMPS_UP = 4;
+/** Height of the sun, in degrees, between which the lamps come up, where its own light ends at the horizon (`light.sunsetFrom`).
+ *  They begin while it still shines and are all there when it is gone, or a hall would have its darkest minutes in between. */
+export const LAMPS_COME = [2, -0.5] as const;
 /** The lamps' share of their full strength. By the page's night lights they would come up with the dark and, on the screen,
  *  with the opening eye too, and a hall they light would be brightest at night. So where sunset is known they come up with it,
  *  and then look the same all night. */
-export const lampsUp = (night: number, height: number | null, toNight: number) => height === null ? night : THREE.MathUtils.smoothstep(-height, 0, LAMPS_UP) * toNight;
+export const lampsUp = (night: number, height: number | null, toNight: number) => height === null ? night : THREE.MathUtils.smoothstep(-height, -LAMPS_COME[0], -LAMPS_COME[1]) * toNight;
 
 const uniforms = {
   uVolume: { value: null as THREE.Data3DTexture | null },

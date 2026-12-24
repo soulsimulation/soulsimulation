@@ -74,12 +74,13 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
   look.dispose();
 });
 
-void test('where the sun\'s light ends at the horizon, the lamps take over there, by and by', () => {
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look } = viewOf({ ...world, light: { sunsetFrom: 4 } }, 'full', floor, pane(0, 0.5)), { uPaneSunHow } = compile(floor).uniforms;
+void test('where the sun\'s light ends at the horizon, its patches go over to one colour before, and only then the lamps begin', () => {
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look } = viewOf({ ...world, light: { sunsetFrom: 1 } }, 'full', floor, pane(0, 0.5)), { uPaneSunHow } = compile(floor).uniforms;
   const at = (height: number) => { const lamps = volumeUniforms()!.uVolumeLight.value; frame(0.4, height); return [uPaneSunHow.value.x as number, lamps.r]; };
-  assert.deepEqual(at(3), [1, 0]); assert.deepEqual(at(0.1), [1, 0]); // the picture as long as there is sun
-  assert.deepEqual(at(-0.001).map((v) => +v.toFixed(4)), [0, 0]);
-  const [, full] = at(-5), [, some] = at(-2); assert.ok(full > 0 && at(-9)[1] === full); assert.ok(some > 0.4 * full && some < 0.6 * full, `${some} of ${full}`); look.dispose();
+  assert.deepEqual(at(9), [1, 0]); assert.deepEqual(at(4), [1, 0]); assert.deepEqual(at(3), [0.5, 0]); assert.deepEqual(at(2), [0, 0]);
+  for (let h = 6; h > -3; h -= 0.05) { const [picture, lamps] = at(h); assert.ok(picture === 0 || lamps === 0, `one texture, one content, also at ${h}`); }
+  const [, full] = at(-1), [, some] = at(0.75); assert.ok(full > 0 && at(-9)[1] === full); assert.ok(some > 0.4 * full && some < 0.6 * full, `${some} of ${full}`);
+  assert.deepEqual(at(9), [1, 0], 'and backwards at sunrise'); look.dispose();
 });
 
 void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
