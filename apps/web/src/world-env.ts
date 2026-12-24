@@ -213,7 +213,7 @@ export class GodWorldLiving {
   private checkedAt = -Infinity;
   private checkedSource: {model:unknown;seq:unknown}|null = null;
   /** P1 phones: the light scan's inputs (the layer's model and its diff seq); unchanged inputs skip the scan. */
-  private scanned: { model: unknown; seq: number; at: number } | null = null;
+  private scanned: { model: unknown; seq: number; light: unknown; at: number } | null = null;
   private patterns: PatternNightMap | null = null;
   private patterned = false;
   private portable = new Map<string,{index:number;halo:number;at:readonly number[]}[]>();
@@ -337,9 +337,9 @@ export class GodWorldLiving {
     // P1 phones: the model changes only with a world diff (the layer's seq) or a resync (a new model), so the scan of
     // every entity (~4,900 on Eden 2026, ~4% of a phone frame) runs only then (and every 10 s, to be safe)
     const seq = (this.layer as unknown as { seq?: unknown }).seq, s = this.scanned;
-    if (typeof seq === 'number' && s && s.model === m && s.seq === seq && nowMs - s.at < 10_000) return;
+    if (typeof seq === 'number' && s && s.model === m && s.seq === seq && s.light === tracked.lightSeq && nowMs - s.at < 10_000) return;
     const usedFloors = new Set<string>(); this.floorUntil = performance.now() + FLOOR_BUDGET_MS;
-    this.scanned = typeof seq === 'number' ? { model: m, seq, at: nowMs } : null;
+    this.scanned = typeof seq === 'number' ? { model: m, seq, light: tracked.lightSeq, at: nowMs } : null;
     this.scans++;
     const sources: NightSource[] = [], poolLights: number[] = [], upperPools: NightSource[] = [], marks: HaloSource[] = [], beacons: [number, number, number][] = [];
     this.sourceScans++;

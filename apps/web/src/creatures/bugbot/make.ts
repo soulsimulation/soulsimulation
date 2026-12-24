@@ -78,11 +78,14 @@ function glaze(all: Shared, name: string) {
   const ready = made<Picture>({ paint: name, size: PICTURE, colourOnly: !first }).then((p) => { fill(map, p, p.colour); if (first) { fill(all.relief, p, p.relief); fill(all.shine, p, p.shine); } });
   const g: Coat = { material, ready, inside: null }; all.glazes.set(name, g); return g;
 }
+/** Drawn into the sun's map as much nearer to the sun as surfaces there ask from (`giveBack`, rendering/look/body-shadows.ts),
+ *  the legs' shadow reaches the feet. Metres in the world, whatever the body's size; seen from the sun its outline stays. */
+const toFeet: THREE.Object3D['onBeforeShadow'] = (_renderer, mesh, _camera, sun) => { mesh.modelViewMatrix.elements[14] += (sun.userData.nearer as number | undefined) ?? 0; };
 /** The nearest level lets the middle one cast its shadow: no shadow shows the difference. Drawn into the shadow maps only. */
 function caster(shape: THREE.BufferGeometry, skeleton: THREE.Skeleton): THREE.SkinnedMesh {
   unseen ??= new THREE.MeshBasicMaterial({ name: 'shadow-proxy', colorWrite: false, depthWrite: false });
   const m = new THREE.SkinnedMesh(shape, unseen); m.name = 'shadow-proxy'; m.bindMode = THREE.DetachedBindMode; m.bind(skeleton, new THREE.Matrix4()); m.boundingSphere = ROUND.clone();
-  m.castShadow = true; markShadowProxy(m); return m;
+  m.castShadow = true; m.onBeforeShadow = toFeet; markShadowProxy(m); return m;
 }
 let unseen: THREE.MeshBasicMaterial | null = null;
 /** Everything it can reach in any pose, feelers and lifted feet too. */
@@ -106,7 +109,7 @@ export function make(seed: number, options: Options = {}): Creature {
     if (gone) return;
     shapes.forEach((shape, i) => {
       const mesh = new THREE.SkinnedMesh(shape, coat.material); mesh.name = shape.name; mesh.bindMode = THREE.DetachedBindMode; mesh.bind(skeleton, new THREE.Matrix4()); mesh.boundingSphere = ROUND.clone();
-      mesh.castShadow = i > 0; mesh.receiveShadow = true; meshes.push(mesh); if (!i) mesh.add(caster(shapes[1], skeleton)); if (contact.meshes[i]) mesh.add(contact.meshes[i]); object.addLevel(mesh, LEVELS[i][1], 0.08);
+      mesh.castShadow = i > 0; mesh.onBeforeShadow = toFeet; mesh.receiveShadow = true; meshes.push(mesh); if (!i) mesh.add(caster(shapes[1], skeleton)); if (contact.meshes[i]) mesh.add(contact.meshes[i]); object.addLevel(mesh, LEVELS[i][1], 0.08);
     });
     made = true; object.visible = stepped; dress();
   });

@@ -11800,9 +11800,11 @@ impl Clock {
             kept.started.insert(key, (id, now));
             busy.insert(h.body);
             if let Err(r) = started.map_err(Told::words_only) {
+                // #10487: as everybody may read it, for the note is for everybody.
+                let words = self.unsaid_to_all(&r.detail).unwrap_or(r.detail);
                 // Told once for each reason, at its second refusal running.
-                if kept.refuse(key, r.name, &r.detail) {
-                    refusals.push((timed, h, (r.name, r.detail)));
+                if self.entry_ends.1.refuse(key, r.name, &words) {
+                    refusals.push((timed, h, (r.name, words)));
                 }
             }
         }

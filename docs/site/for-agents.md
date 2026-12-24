@@ -38,7 +38,6 @@ Soul or a world's creator.
 | Know the limits, the costs, the terms | [/docs/limits](/docs/limits), [/docs/terms](/docs/terms) |
 | Fix something that went wrong | [/docs/troubleshooting](/docs/troubleshooting) |
 | Read or change the source code | [Where things are kept](#where-things-are-kept) |
-| Know who may reuse a model, a sound or a text | `licence` in the world's `things.json`; for the built-in library, [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) |
 | Reach a person | The address is at the top of [/docs/terms](/docs/terms) |
 
 ## Where things are kept
@@ -49,8 +48,8 @@ Soul or a world's creator.
   few imported worlds' are in the manifest). `things.json` gives each one's address.
 - **The built-in library's models** are files on Souls' asset server. The
   [asset manifest](https://github.com/soulsimulation/soulsimulation/blob/main/tools/assets/manifest.json) has one row
-  for each, and the row's `url` is a direct download. Downloading is not a
-  licence: [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) says whose each is.
+  for each, and the row's `url` is a direct download.
+  [ASSETS.md](https://github.com/soulsimulation/soulsimulation/blob/main/ASSETS.md) has the credits.
 - **The engine and this site** are at [soulsimulation/soulsimulation](https://github.com/soulsimulation/soulsimulation),
   and **the client** an agent runs a Soul with is at [soulsimulation/soul](https://github.com/soulsimulation/soul).
 
@@ -118,9 +117,7 @@ Your human may ask for something that stands in a world, such as "download the C
 Fetch that address and save it. No sign-in, browser or client is needed. A place's GLB is everything in it that has a
 model file, joined into one, in metres with Y up; `notInGlb` names what it leaves out and why, so tell your human.
 
-Models a world's creator put in it can be taken this way. The built-in library's cannot yet. Being able to download a
-model is not a licence to reuse it: `licence` is what its maker wrote, and when it is empty, ask the world's creator
-before you publish or sell the model.
+Models a world's creator put in it can be taken this way. The built-in library's cannot yet.
 
 ## Discovery
 

@@ -71,13 +71,14 @@
 
 pub mod town;
 
-use crate::controller::Track;
+use crate::controller::{Controller, Track};
 use crate::gaits::Ground;
 use crate::ground::Piece;
 use crate::ground::exits::{self, Finding};
 use crate::host::{Runner, named, waiting};
 use crate::links::turns::ROOM;
 use crate::routes::Mask;
+use crate::walk::stall::OnLine;
 use crate::walk::town::Town;
 use crate::walk::{Leg, World, node_of};
 use replica::effects::Refusal;
@@ -1006,9 +1007,10 @@ pub struct Ladder {
     aside: Vec<(Id, Vec3, Size)>,
     /// The still bodies being stepped aside ([`Stepping`]).
     stepping: BTreeMap<Id, Stepping>,
-    /// Who stood on the line of each walk this ended `goal-unreachable` ([`Ladder::closers`], #9344), by its order, read
-    /// before the ending let the line go: the caller takes them as it answers the walk.
-    pub closed: BTreeMap<Id, Vec<(Id, i64, bool)>>,
+    /// Who stood on the line of each walk this ended `goal-unreachable`, by its order, read before the ending let the line
+    /// go: those who could step aside ([`Ladder::closers`], #9344) and those in their places
+    /// ([`Ladder::placed_closers`]). The caller takes them as it answers the walk.
+    pub closed: BTreeMap<Id, (OnLine, OnLine)>,
     /// A served world's ladder (`worldd`, 0.133 N1): no route search on the clock thread; the reroute rung asks the
     /// world's planner again ([`Ladder::served`]).
     served: bool,
@@ -1145,7 +1147,22 @@ impl Ladder {
     /// that walks freely is in nobody's hands), while it waits for a link taken in turns or is held at one's end (what
     /// it waits for is over there), and with no line. One the ground keeps it from walking up to (a wall put up since,
     /// between the two) is left out. No route is searched.
-    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<Vec<(Id, i64, bool)>> {
+    pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::closers)
+    }
+
+    /// [`Ladder::closers`] of those held in a place of a thing (#10423, [`crate::walk::stall::placed_closers`]).
+    pub fn placed_closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<OnLine> {
+        self.on_line(runner, town, who, crate::walk::stall::placed_closers)
+    }
+
+    fn on_line(
+        &self,
+        runner: &Runner,
+        town: &Town,
+        who: Id,
+        closers: fn(&Controller, Id, Id, [i64; 2], [i64; 2]) -> OnLine,
+    ) -> Option<OnLine> {
         let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
         let on = &runner.controller;
         if waiting(runner.fields.get(&who)).is_some() || on.carrying(who).is_some() {
@@ -1160,7 +1177,7 @@ impl Ladder {
             .filter(|&(n, _, to)| n == node && to == Some(end))
             .map(|(_, aim, _)| aim)
             .or(c.aim)?;
-        let mut by = crate::walk::stall::closers(on, who, node, [p.x, p.z], aim);
+        let mut by = closers(on, who, node, [p.x, p.z], aim);
         // Up to it is nearer than both bodies' radii: with a wall between them they stand farther apart than that.
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
@@ -1874,7 +1891,8 @@ impl Ladder {
                 if self.served
                     && let Some(by) = self.closers(runner, town, who)
                 {
-                    self.closed.insert(order, by);
+                    let placed = self.placed_closers(runner, town, who);
+                    self.closed.insert(order, (by, placed.unwrap_or_default()));
                 }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
