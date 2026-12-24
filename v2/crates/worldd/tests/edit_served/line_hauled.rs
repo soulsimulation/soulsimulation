@@ -291,7 +291,13 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     // Two laps long, or until they wait on the way back: how near the last of those that go comes to it, middle to
     // middle, mm.
     let place = |id: Id| match course(id) {
-        Some(c) => c.load().expect("it loads").at(l.now()).expect("where it is").0,
+        Some(c) => {
+            c.load()
+                .expect("it loads")
+                .at(l.now())
+                .expect("where it is")
+                .0
+        }
         None => where_is(&l.w, id).2,
     };
     let (from, lap) = (l.now(), l.table().period);
