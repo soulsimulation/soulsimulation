@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, LAYERS, layerHeight, sortScene } from './ground-light.ts';
 import './index.ts';
-import { lookPatches } from './registry.ts';
+import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
 import { WORLD_LOOKS } from './worlds.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
@@ -87,4 +87,13 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   assert.ok(groundLight.uGroundLightOn.value > 0 && groundLight.uGroundLightOn.value < 1, 'it comes up softly'); assert.equal(groundLight.uGroundLightMin.value.y, -2.5);
   now.seconds = 60; for (let i = 0; i < 3; i++) light.frame(now); assert.equal(light.drawings, 1, 'nothing came or went');
   light.dispose(); assert.equal(groundLight.uGroundLightOn.value, 0);
+});
+
+void test('roughness and metalness of one picture are read as one, and two pictures as two', () => {
+  const patch = lookPatches().find((p) => p.id === 'one-rough-map')!, record = resolveLook('full', { bounce: { strength: 1 } }), a = new THREE.Texture(), b = new THREE.Texture();
+  const on = (roughnessMap: THREE.Texture | null, metalnessMap: THREE.Texture | null, r = record) => patch.applies(new THREE.MeshStandardMaterial({ roughnessMap, metalnessMap }), null, r, 'full');
+  assert.equal(on(a, a), true); assert.equal(on(a, b), false); assert.equal(on(null, null), false); assert.equal(on(a, a, resolveLook('full')), false);
+  const shader = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as LookShader; patch.patch!(shader, { material: new THREE.MeshStandardMaterial(), record, tier: 'full' });
+  const text = shader.fragmentShader, at = (s: string) => text.indexOf(s);
+  assert.ok(at('#include <metalnessmap_pars_fragment>') < at('#define metalnessMap roughnessMap')); assert.ok(at('#define metalnessMap roughnessMap') < at('#include <metalnessmap_fragment>') && at('#include <metalnessmap_fragment>') < at('#undef metalnessMap'));
 });

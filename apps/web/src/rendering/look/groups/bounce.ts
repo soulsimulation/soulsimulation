@@ -26,6 +26,14 @@ export const bounce = {
 };
 
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
+// In a glTF roughness and metalness are one picture, and three binds it once for each. Read as one it leaves a texture free:
+// a material may have 16, and the grid is one more.
+const METAL = '#include <metalnessmap_fragment>';
+registerLookPatch({
+  id: 'one-rough-map', order: -10,
+  applies: (m: Lit & { roughnessMap?: THREE.Texture | null; metalnessMap?: THREE.Texture | null }, _object, { bounce: k }, tier) => tier === 'full' && k.strength > 0 && !!m.roughnessMap && m.roughnessMap === m.metalnessMap,
+  patch: (shader) => insertShaderText(shader, 'fragmentShader', METAL, '#define metalnessMap roughnessMap', 'before') && insertShaderText(shader, 'fragmentShader', METAL, '#undef metalnessMap'),
+});
 registerLookPatch({
   id: 'bounce', order: 140, uniforms: groundLight,
   // the ground itself looks up, and its surface (#9942) has no sampler to spare
