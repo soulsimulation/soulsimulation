@@ -718,8 +718,13 @@ pub fn carry_past(
             // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
-            // spot along the end if one stands where it lands then ([`Controller::hold_along`]).
-            Ok(Some(mut t)) if links.in_turns(link) && !controller.oncoming(body, &t) => {
+            // spot along the end if one stands where it lands then ([`Controller::hold_along`]). Nor does it set out
+            // abreast of one already on the line (#10258): it stands and asks again, below.
+            Ok(Some(mut t))
+                if links.in_turns(link)
+                    && !controller.oncoming(body, &t)
+                    && !controller.abreast(body, &t, LANDING_ROOM) =>
+            {
                 let landed = landings.get_or_insert_with(|| {
                     controller
                         .ids()
