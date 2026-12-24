@@ -4412,6 +4412,8 @@ mod live_ground;
 mod member_bay;
 #[path = "edit_served/member_choice.rs"]
 mod member_choice;
+#[path = "edit_served/member_storeys.rs"]
+mod member_storeys;
 #[path = "edit_served/member_crew.rs"]
 mod member_crew;
 #[path = "edit_served/member_frame.rs"]
