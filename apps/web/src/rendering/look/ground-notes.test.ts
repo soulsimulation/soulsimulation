@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GroundNotes } from './ground/notes.ts';
 import type { MapGround, MapThing } from './ground/map.ts';
 
-const SIDE = 1024, SCALES = { contact: 0.3, gather: 1.25, growth: 0.95, wind: 0.7 }, CELL = 0.25, EVERYWHERE = { x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity };
+const SIDE = 1024, SCALES = { contact: 0.3, gather: 1.25, growth: 0.95, border: 4, wind: 0.7 }, CELL = 0.25, EVERYWHERE = { x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity };
 const skin = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), put = (g: THREE.BufferGeometry, x: number, y: number, z: number, turn = 0) => { const m = new THREE.Mesh(g, skin); m.position.set(x, y, z); m.rotation.y = turn; m.updateMatrixWorld(true); return m; };
 /** Rolling land with a bed of tended soil on it, a wall, an open ring, a mat, a plant, stones in one mesh and a thing seen in a mirror. */
 function place() {
@@ -35,8 +35,8 @@ function card({ ground, standing }: ReturnType<typeof place>, half: number) {
     split.set([Math.max(s, l) / 4, s / 4 * (1 - 0.7 * p / 4), p / 4, t / 4, l / 4 * (1 - s / 4)], (j * n + i) * 5);
   }
   const at = (d: Float32Array, i: number, j: number, c: number) => i < 0 || j < 0 || i >= n || j >= n ? 0 : d[(j * n + i) * 5 + c], between = (d: Float32Array, x: number, z: number, c: number) => { const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j; return (at(d, i, j, c) * (1 - u) + at(d, i + 1, j, c) * u) * (1 - v) + (at(d, i, j + 1, c) * (1 - u) + at(d, i + 1, j + 1, c) * u) * v; };
-  const blur = (d: Float32Array, across: boolean) => { const out = new Float32Array(n * n * 5), wide = [SCALES.contact, SCALES.gather, SCALES.growth].map((w) => w / CELL), way = across ? [0, 0] : [-Math.cos(SCALES.wind), -Math.sin(SCALES.wind)].map((w) => w * SCALES.gather * 0.45 / CELL);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const sum = [0, 0, 0, 0], all = [0, 0, 0]; for (let k = -20; k <= 20; k++) { const x = i + (across ? k : 0), z = j + (across ? 0 : k); for (let c = 0; c < 3; c++) { const w = Math.exp(-0.5 * k * k / wide[c] ** 2); all[c] += w; sum[c] += w * (c === 1 ? between(d, x + way[0], z + way[1], 1) : at(d, x, z, c)); } if (Math.abs(k) < 3) sum[3] += at(d, x, z, 3) * 0.2; } out.set([sum[0] / all[0], sum[1] / all[1], sum[2] / all[2], sum[3], 0], (j * n + i) * 5); } return out; };
+  const blur = (d: Float32Array, across: boolean) => { const out = new Float32Array(n * n * 5), wide = [SCALES.contact, SCALES.gather, SCALES.growth, SCALES.border * 0.4].map((w) => w / CELL), way = across ? [0, 0] : [-Math.cos(SCALES.wind), -Math.sin(SCALES.wind)].map((w) => w * SCALES.gather * 0.45 / CELL);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const sum = [0, 0, 0, 0], all = [0, 0, 0, 0]; for (let k = -20; k <= 20; k++) { const x = i + (across ? k : 0), z = j + (across ? 0 : k); for (let c = 0; c < 4; c++) { const w = Math.exp(-0.5 * k * k / wide[c] ** 2); all[c] += w; sum[c] += w * (c === 1 ? between(d, x + way[0], z + way[1], 1) : at(d, x, z, c)); } } out.set([sum[0] / all[0], sum[1] / all[1], sum[2] / all[2], sum[3] / all[3], 0], (j * n + i) * 5); } return out; };
   const marks = blur(blur(split, true), false); for (let k = 0; k < n * n; k++) marks[k * 5 + 1] = (1 - Math.exp(-7 * marks[k * 5 + 1])) * (1 - 0.8 * split[k * 5 + 4]);
   return { n, high, split, marks };
 }

@@ -60,6 +60,8 @@ export const DOOR = 'right';
 export const LANE = 2.5, TURN = 15, CORNER = 14;
 const unit = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; };
 const r1 = (v) => Math.round(v * 10) / 10;
+/** The round in whole centimetres: its bends are pieces 1 m long, and 10 cm on those makes corners too sharp for a bus. */
+const r2 = (v) => Math.round(v * 100) / 100;
 /** The line `d` metres to the right of `path` as it is driven, its corners where the two moved sides meet. */
 export function right(path, d) {
   return path.map((p, i) => {
@@ -101,13 +103,13 @@ export const BUS_ROUND = (() => {
   const camp = turnRound(BUS_ROAD[0], BUS_ROAD[1]), beach = turnRound(BEACH_ROAD.at(-1), BEACH_ROAD.at(-2));
   const out = rounded(right([...BUS_ROAD, [X('a'), Z('1st')], [X('a'), Z('5th')], ...BEACH_ROAD], LANE));
   const back = rounded(right([...BEACH_ROAD.slice().reverse(), [X('d'), Z('2nd')], [X('e'), Z('2nd')], [X('e'), Z('1st')], ...BUS_ROAD.slice().reverse()], LANE));
-  const all = [...out.slice(0, -1), ...beach, ...back.slice(1, -1), ...camp].map(([x, z]) => [r1(x), r1(z)]);
+  const all = [...out.slice(0, -1), ...beach, ...back.slice(1, -1), ...camp].map(([x, z]) => [r2(x), r2(z)]);
   const line = all.filter((p, i) => !i || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 0.8);
   return DOOR === 'right' ? [...line, line[0]] : [...line, line[0]].reverse();
 })();
 /** The stops: at the road's outer edge, `STOP` metres from the bus's line; `drives` is the way of a bus with its door on
  *  the right, and turns the shelter's open side to the road. */
-const STOP = 3.5;
+export const STOP = 3.5;
 export const STOPS = [
   { id: 'inn', at: [X('a') - LANE - STOP, Z('1st') + 45], drives: 's' },
   { id: 'beach', at: [X('d') - LANE - STOP, 1480], drives: 's' },
@@ -118,6 +120,18 @@ export const STOPS = [
   const [a, b] = s.on, u = unit(a, b);
   return { id: s.id, dir: u, at: [r1(a[0] + (b[0] - a[0]) * s.t - u[1] * (LANE + STOP)), r1(a[1] + (b[1] - a[1]) * s.t + u[0] * (LANE + STOP))] };
 });
+
+// --- the train's two halts -----------------------------------------------------------------------------------------------
+/** The train goes along the railway, there and back, between a halt across the highway from Avenue A and one where the
+ *  rails come nearest to the camp. A halt stands `HALT` metres from the middle of the rails, on the highway's side. */
+export const HALT = 3.2;
+export const HALTS = [
+  { id: 'town', on: [RAILWAY[6], RAILWAY[7]], t: 0.14 },
+  { id: 'camp', on: [RAILWAY[10], RAILWAY[11]], t: 0.19 },
+].map(({ id, on: [a, b], t }) => { const u = unit(a, b), rail = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; return { id, dir: u, rail, at: [r2(rail[0] - u[1] * HALT), r2(rail[1] + u[0] * HALT)] }; });
+/** From behind a halt on foot: over the highway to Avenue A, and over the flats to the tyre ring. */
+const behind = ({ at, dir }) => [r1(at[0] - dir[1] * 1.4), r1(at[1] + dir[0] * 1.4)];
+export const HALT_PATHS = [['town', [behind(HALTS[0]), [-1876, 444]]], ['camp', [behind(HALTS[1]), [-300, -330], [-185, -212]]]];
 
 // --- the sea and the land above it ----------------------------------------------------------------------------------
 export const SHORE = [[-2800, 1640], [-1500, 1660], [-600, 1720], [0, 1780], [900, 1880], [1800, 2000], [2600, 2060]];

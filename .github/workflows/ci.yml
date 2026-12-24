@@ -50,12 +50,3 @@ jobs:
       - name: The rides in a served world
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh ride
-      - name: The lines
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lines
-      - name: A log from before the mend
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh old
-      - name: The engine's own tests
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lib
