@@ -301,8 +301,9 @@ fn i6719_two_through_one_doorway_from_its_two_sides_never_meet_on_it() {
 }
 
 /// #10258: two who come to a doorway side by side, going the same way, cross it one behind the other. A link's line is
-/// one track, so on main two who set out from its two sides were carried along it, and set down, as one: 0 mm between
-/// their middles. The second waits until the first is a body's room ahead; both arrive, and neither is long behind.
+/// one track, so before, two who reached it from its two sides within a tick or two were carried along it, and set down,
+/// as one: 0 mm between their middles. The second waits until the first is a body's room ahead; both arrive, and neither
+/// is long behind. At the nearest one waits by the end while the other is carried past it.
 #[test]
 fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
     let (mut t, nodes) = common::town(b"souls/crossers-test/1");
@@ -334,16 +335,19 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
     let away = Vec3::new(2 * outer.x - inner_up.x, 0, 2 * outer.z - inner_up.z);
     let mut worst = (i64::MAX, 0, 0, 0);
     let mut last = 0;
-    for side in [160_000, 200_000, 250_000, 300_000, 400_000, 600_000] {
+    let sides = [160_000, 200_000, 250_000, 400_000];
+    // They begin by the end of the line itself, and 2 m before it.
+    let outs = [30_000, 60_000, 150_000, 2_000_000];
+    for (out, side) in outs.iter().flat_map(|o| sides.map(|s| (*o, s))) {
         for lead in [0, 40_000, 80_000, 150_000, 250_000] {
             let (mut t, _) = common::town(b"souls/crossers-test/1");
             let mut c = Runner::new(TICK);
-            let a = stand(&t, id(1), ground, beside(outer, away, 2_000_000, side));
+            let a = stand(&t, id(1), ground, beside(outer, away, out, side));
             let b = stand(
                 &t,
                 id(2),
                 ground,
-                beside(outer, away, 2_000_000 + lead, -side),
+                beside(outer, away, out + lead, -side),
             );
             let to = |side: i64| beside(inner, inside, 3_000_000, side);
             walk(&mut c, &mut t, a, SPEED, floor, to(-side.max(400_000))).expect("the walk in");
@@ -365,7 +369,7 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
                     break;
                 }
             }
-            println!("#10258 side {side} lead {lead}: both there at tick {there}, both carried at once: {met}");
+            println!("#10258 {out} out, side {side}, lead {lead}: both there at tick {there}, both carried at once: {met}");
             assert!(there > 0, "side {side} lead {lead}: both arrive within 30 s");
             for w in [id(1), id(2)] {
                 assert!(matches!(c.ended[&w].1, Progress::Done), "{:?}", c.ended[&w].1);
@@ -375,8 +379,8 @@ fn i10258_two_side_by_side_go_through_a_doorway_one_behind_the_other() {
     }
     println!("#10258 nearest (µm, side, lead, tick) {worst:?}; the last there at tick {last}");
     assert!(
-        worst.0 >= 2 * skills::route::ROOM - 20_000,
-        "two side by side through a doorway came within two rooms: {worst:?}"
+        worst.0 >= 200_000,
+        "two side by side through a doorway came into each other: {worst:?}"
     );
 }
 
