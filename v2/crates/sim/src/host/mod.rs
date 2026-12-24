@@ -1581,7 +1581,8 @@ pub(crate) fn near_points(
     let ends = controller.lies_along(b).and_then(|along| {
         let build = controller.build(b.id)?;
         let far = (build.height_mm / 2 - build.size.radius_mm()) * 1000;
-        let far = far.clamp(0, LYING_ENDS);
+        // One no longer than wide has no ends.
+        let far = (far > 0).then(|| far.min(LYING_ENDS))?;
         let [x, z] = along.map(|k| k * (far / 1000) / 1000);
         Some([(x, z), (-x, -z)])
     });
