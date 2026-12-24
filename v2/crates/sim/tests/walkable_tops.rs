@@ -1678,8 +1678,9 @@ fn of_height(height_mm: i64) -> replica::kinds::sizes::Build {
 }
 
 /// #8145: a body's step beside something too low is the very step it was wherever that is allowed, over many at random,
-/// with nothing there, a wall, and a wall and rails. Where it is refused, the body goes along the edge, no farther than it
-/// asked, never back and never under it, or stands as before. A usual body never meets the difference.
+/// with nothing there, a wall, and a wall and rails. Where it is refused, the body goes along the edge, half of what it
+/// asked at least and no farther, never back and never under it, or stands as before. A usual body never meets the
+/// difference.
 #[test]
 fn headroom_beside_a_step_changes_no_step_that_is_allowed() {
     use replica::pose::{ControllerInput, Mode};
@@ -1739,7 +1740,10 @@ fn headroom_beside_a_step_changes_no_step_that_is_allowed() {
                 assert!(d[0] * v.x + d[1] * v.z > 0, "back: {p:?} {v:?} {q:?}");
                 let asked = (v.x.pow(2) + v.z.pow(2)).isqrt() / 20;
                 let went = (d[0].pow(2) + d[1].pow(2)).isqrt();
-                assert!(went <= asked + 3, "{went} of {asked}: {p:?} {v:?} {q:?}");
+                assert!(
+                    (asked / 2 - 3..=asked + 3).contains(&went),
+                    "{went} of {asked}: {p:?} {v:?} {q:?}"
+                );
             }
             println!(
                 "{height} mm, {} things: {same} the same, {along} along, {stood} stood",
@@ -1754,7 +1758,7 @@ fn headroom_beside_a_step_changes_no_step_that_is_allowed() {
 }
 
 /// #8145: who pushes at a rail that is too low for them never gets under it, however long and at whatever slant. Straight
-/// at it, and in the corner of it and a wall, they stand quite still. One of usual height walks under.
+/// at it, more at it than along it, and in the corner of it and a wall, they stand quite still. One of usual height walks under.
 #[test]
 fn headroom_is_never_pushed_under_little_by_little() {
     use replica::pose::{ControllerInput, Mode};
@@ -1813,8 +1817,8 @@ fn headroom_is_never_pushed_under_little_by_little() {
 }
 
 /// #8145: two of 2.00 m set out through the strip between the rails from its two ends and meet there. Each steps aside for
-/// the other and both come to the far end, never under a rail. Before, each stood at a rail's edge for good: its every step
-/// went a little sideways too, and was refused whole.
+/// the other and both come to the far end, never under a rail. Before, each stopped at a rail's edge: its step went a little
+/// sideways too, and was refused whole.
 #[test]
 fn headroom_beside_the_way_holds_nobody_who_steps_aside_there() {
     let mut late = Vec::new();

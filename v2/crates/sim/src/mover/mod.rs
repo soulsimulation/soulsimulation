@@ -15,7 +15,7 @@
 //!   inwards by a micrometre at a time until it is on the piece's side of the edge.
 //! - **Something too low for its head** (#8145) is no edge of a piece: the pieces are cut for a usual body. A step that
 //!   would go under it is refused whole; of a body that walks it is taken along that thing's edge instead
-//!   ([`Surface::step_beside`]), and refused as before where that leads nowhere.
+//!   ([`Surface::step_beside`]) where at least half of it is left there, and refused as before where less is.
 //! - **What is stored.** The pose (its frame is the body's parent, its support the surface with height 0, its height
 //!   the surface's at that point) and the velocity it moved at, relative to the frame. A step that changes neither
 //!   writes nothing; one that does gives T6's motion sample (`HandOff`, from mover to mover). A body standing on a
@@ -76,8 +76,6 @@ fn div_round(n: i128, d: i128) -> i128 {
 
 /// How far off the edge of what is too low a step along it ends at least, µm: past the rounding of both its numbers.
 const BESIDE: i128 = 2;
-/// The least a step along such an edge covers, µm: a shorter one leads nowhere, and its body stands.
-const ALONG: i128 = 1_000;
 
 /// The velocity `v` taken along the edge `p`–`q` of an outline, for a body at `a` outside it that `v` brings to `b` in
 /// `dt` µs, held off the edge by [`BESIDE`]. None where that way does not cross the edge (#8145).
@@ -1001,9 +999,9 @@ impl Surface {
 
     /// [`Surface::step`] of a body that walks (#8145): where that step is refused for something too low for its head, the
     /// step along that thing's edge, as one into a wall goes along the wall. It is a step like any other, held to the same
-    /// room over it, and no longer than what was asked. One that covers less than [`ALONG`] is none: straight at the
-    /// edge, or in a corner, the body stands and the step is refused as before. A dry run asks [`Surface::step`]: a line
-    /// under something is not clear, whatever leads along it.
+    /// room over it, and no longer than what was asked. Where less than half of that is left, more at the edge than along
+    /// it or in a corner, the body stands and the step is refused as before: it would creep, and its walk not end. A dry
+    /// run asks [`Surface::step`]: a line under something is not clear, whatever leads along it.
     pub fn step_beside(
         &self,
         body: &mut Body,
@@ -1036,7 +1034,9 @@ impl Surface {
             ways.extend(edges.filter_map(|e| along(e, (a, b), v, t)));
         }
         // The one that keeps most of the move; equals by their numbers, never by the order the outlines came in.
-        let kept = |w: &Vec3| i128::from(w.x) * i128::from(v.x) + i128::from(w.z) * i128::from(v.z);
+        let dot = |a: [i128; 2], b: [i128; 2]| a[0] * b[0] + a[1] * b[1];
+        let asked = [b[0] - a[0], b[1] - a[1]];
+        let kept = |w: &Vec3| dot([w.x, w.z].map(i128::from), asked);
         ways.sort_unstable_by_key(|w| (std::cmp::Reverse(kept(w)), w.x, w.z));
         ways.dedup();
         for velocity in ways {
@@ -1046,8 +1046,8 @@ impl Surface {
                 continue;
             };
             let q = moved.pose.position;
-            let [x, z] = [q.x - p.x, q.z - p.z].map(i128::from);
-            if x * x + z * z >= ALONG * ALONG {
+            let went = [q.x - p.x, q.z - p.z].map(i128::from);
+            if dot(went, asked) > 0 && 4 * dot(went, went) >= dot(asked, asked) {
                 *body = moved;
                 return Ok(sample);
             }
