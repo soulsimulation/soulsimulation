@@ -83,7 +83,7 @@ try {
   const { add, facts } = worldOf(world, dir);
   page = await startOldPage({ template: world.template, add, facts, dir: join(dir, 'world'), pinnedArtifacts: true, timeoutMs: 400_000, log: () => {} });
   say('the world and its page run');
-  const [ada, bo] = [await pairSeat({ world: page.world, dir: join(dir, 'seats'), label: 'ada' }), await pairSeat({ world: page.world, dir: join(dir, 'seats'), label: 'bo' })];
+  const [ada, bo] = [await pairSeat({ world: page.world, dir: join(dir, 'seats'), label: 'ada', name: 'Ada' }), await pairSeat({ world: page.world, dir: join(dir, 'seats'), label: 'bo', name: 'Bo' })];
   seats.push(ada, bo);
   const body = {}; for (const s of seats) body[s.label] = (await s.join()).body;
   say('two Souls joined', { ada: !!body.ada, bo: !!body.bo });
