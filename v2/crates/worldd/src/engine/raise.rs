@@ -1561,7 +1561,7 @@ impl Engine {
                     ra.part,
                     (bay, k, node.0, node.1),
                     ra.ground,
-                    ra.reach,
+                    (ra.geo.foot.y, ra.reach),
                     &|b| class_radius(c, b),
                 ),
                 None => asm.settle(
@@ -1575,7 +1575,7 @@ impl Engine {
                     ra.ground,
                     node,
                     true,
-                    ra.reach,
+                    (ra.geo.foot.y, ra.reach),
                     &|b| class_radius(c, b),
                 ),
             },
@@ -2546,7 +2546,7 @@ impl Engine {
                 ra.part,
                 (bay, k, to.0, to.1),
                 ra.ground,
-                ra.reach,
+                (ra.geo.foot.y, ra.reach),
                 &|b| class_radius(c, b),
             );
             match put {
@@ -2577,7 +2577,7 @@ impl Engine {
             ra.ground,
             (p, q),
             ra.up,
-            ra.reach,
+            (ra.geo.foot.y, ra.reach),
             &|b| class_radius(c, b),
         );
         match put {

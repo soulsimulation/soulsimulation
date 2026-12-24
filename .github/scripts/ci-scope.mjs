@@ -156,8 +156,9 @@ export const JOBS = [
   // Where a thing set down rests against the top that is drawn (#9806): when an entry, a kind of the kit, a template or a
   // map that names them, or what draws them changes. It pulls the few stored meshes it reads itself. `pathsOnly`.
   { name: 'set-down', kind: 'set-down', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(content\/(kinds\/|worlds\/[^/]+\/map\.json$)|worlds\/(templates\/[^/]+\.json$|core-assets\/)|packages\/(world-compiler|generators)\/src\/|apps\/web\/src\/gen-mesh\/|v2\/tools\/import-eden\/(export|bake)\/|tools\/set-down\/|tools\/entry\/look\.mjs$|tools\/mesh-floors\/tops\.mjs$)/ },
-  // Where a world template lays something where it can't lie (#10061): only when a template or the check changes. `pathsOnly`.
-  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/[^/]+\.json$|tools\/template-clear\/)/ },
+  // Where a world template lays something where it can't lie (#10061): when a template, the check, or what a template's facts
+  // come from changes: a map, a kind, the kit, a maker or the exporter. Under half a minute for all templates. `pathsOnly`.
+  { name: 'template-clear', kind: 'template-clear', light: true, assets: false, steps: [], pathsOnly: true, paths: /^(worlds\/templates\/[^/]+\.json$|content\/(kinds\/|worlds\/[^/]+\/map\.json$)|packages\/(world-compiler|generators)\/src\/|v2\/tools\/import-eden\/export\/|tools\/template-clear\/)/ },
   // tools/playtest's own unit tests (#6669; .github/scripts/playtest-tests.mjs): `pathsOnly`, so only a change under
   // tools/playtest (or the list itself), to a kind or an activity's short file, which its tests read (#9454 left
   // meal.test.mjs red on main), and the daily full run add it. The slow ones run in playtest-nightly below. It
@@ -189,6 +190,10 @@ export const JOBS = [
   // worldd's served slot exits (`ci.sh worldd-slots`: tests/slot_exits.rs's ignored tests, one at a time, about 14
   // minutes), full runs only like the nightly leg: on the worldd leg they took it past its 45-minute limit on 7 Dec (#6793).
   { name: 'v2-worldd-slots', kind: 'v2', leg: 'worldd-slots', assets: false, steps: [], fullOnly: true },
+  // The walk of every committed template (#10160: `ci.sh walk`, v2/tools/walk-gate/walk.mjs), when a template changes. Its
+  // gate step, V3-walk, is in the `packages` job, which is heavy, so a pull request left it to the daily run: a chalkboard that
+  // sealed off a corner of Eden's market was green (#10143). `within`: the full runs' packages leg walks them already.
+  { name: 'v2-walk', kind: 'v2', leg: 'walk', pnpm: true, within: 'packages', assets: false, steps: [], pathsOnly: true, paths: /^worlds\/templates\// },
   // The speed bars (`ci.sh speed-bars`), full runs only: their release build of the tests, 11 to 15 minutes, took the
   // client leg to its 45-minute limit on 21 Dec (#5540).
   { name: 'v2-speed-bars', kind: 'v2', leg: 'speed-bars', assets: false, steps: [], fullOnly: true },

@@ -55,7 +55,8 @@
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (and why its load may not come down yet, #8109, or it or a member's leave waits, #9545:
 //!    `replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
-//!    written and those the entry joins, and its end to those who left it before too. A word for one member (that it
+//!    written and those the entry joins, and its end to those who left it before too. Why a load may not come down
+//!    goes to the bodies it names in the way as well, where everybody may see the load (#10083). A word for one member (that it
 //!    holds nothing of its crew's part, that its hold is kept, #9552: `replica::activity::to_one`) goes to that one.
 //!
 //! 6. **Audience** (T7 rule 5, T8): a subscriber is sent the public entries and those of the audience ids it is in
@@ -969,6 +970,17 @@ impl Hub {
         }))
     }
 
+    /// The bodies entry `e` names in the way of a crew's load ([`replica::activity::in_loads_way`]), the world's own or
+    /// one of who asks to leave; none when that load is private or in a closed container.
+    fn in_loads_way(&self, e: &Effect) -> BTreeSet<Id> {
+        (e.events.iter().flatten())
+            .filter_map(|ev| replica::activity::in_loads_way(ev.name.as_str(), &ev.fields))
+            .filter(|(load, _)| !self.private.hides(*load) && !self.inside.hides(*load))
+            .flat_map(|(_, who)| who)
+            .filter(|b| self.places.is_body(*b))
+            .collect()
+    }
+
     /// The bodies that are members of `activity` now.
     fn members_of(&self, activity: Id) -> BTreeSet<Id> {
         self.members.of(activity).collect()
@@ -1346,6 +1358,10 @@ impl Hub {
                     Some(r) => actor.intersection(r).copied().collect(),
                 };
                 readers = Some(Arc::new(kept));
+            }
+            // #10083: who is in the way of a crew's load is told so, member or not, where everybody may see that load.
+            if e.envelope.audience == Audience::Everyone && kept_inside.is_none() {
+                members.extend(self.in_loads_way(e));
             }
             if let Some((c, was)) = &creator {
                 // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).

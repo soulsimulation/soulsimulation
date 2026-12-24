@@ -143,7 +143,7 @@ walk to it by name is refused `no-surface`, but one to the ground under a thin s
 may stand on it. The rows are in the kind's hash (section 7's keys 4 to 6).
 
 `howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
-act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}}`: a count or duration the form
+act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28}}`: a count or duration the form
 takes, or one of a choice's values; a thing, a slot or words stay the agent's (#7615). The every-act sweep
 (`tools/client-eval/every-act.mjs`) sets up each act from these facts alone: a Soul per required role, the steps in order,
 each by the Soul its form's `who` names, and a step's values; an act they leave unset is listed "not set up" with the
@@ -491,7 +491,9 @@ across and back (`returns` true, a cable car) each seat waits at the stop its `s
 keeping its offset from the stop's stand point and its height over the floor there; round a ring (`returns` false, three
 or more seats, a big wheel or a carousel) the seats turn one step at a time between their declared points. Each waits
 3 minutes at a stop. So a ride's seat is declared where it waits for riders, beside its stop and within standing reach.
-The old page draws a cabin at each seat that moves, unless the ride's def has cars of its own (a big wheel's gondolas). A rider
+The page draws a cabin at a seat that moves where the thing itself has nothing under the rider there: a ride whose `ground` is
+`air`, one there and back between stops more than 5 m apart, and a ring that turns over, unless the ride's def has cars of its
+own (a big wheel's gondolas); none in a cab or on a carousel's horse (#10093). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
 when the next with a free place is back, or that no place in them is free). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
@@ -899,7 +901,9 @@ list) and every `count` or `duration` argument the function may see, and nothing
 1 000 000; `answers` is `"verdict"` (the form can be done only if the function says yes), `{"field": <name>}` (its whole
 number answer is that field's new value) or `{"fields": [<name>, ...]}` (a verdict, and with a yes it writes these
 fields' new values, a list's records among them, in place of the form's own sets of them: the chess table's moves answer
-`pieces`, `en_passant` and `castling`); `why` names a text entry saying what no declared form could do. The function is
+`pieces`, `en_passant` and `castling`); `why` names a text entry, told to the Soul with
+the refusal when the function says no (`hatch-said-no`), as a need's `says` is: what the act asks for, in at most 240
+bytes (the chess table's names `promotion` and its values) (#10154). The function is
 pure: no I/O, no clock, no randomness, no float, the same bytes in Node, the browser and the new engine. The check gate
 (rule `hatch`) refuses a hatch that reads fewer than two things, or only bool fields with a verdict (a declared form's needs
 say those), and a kind with more than four. It prints the number of hatches in the kit, and marks an entry that names one
@@ -958,6 +962,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   them, optional `has`, a state field name: only things whose entry declares that field, such as a pitcher's pour
   `into` with `"has": "water"` (#8585), `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/soulsimulation/issues/2709)).
+  A `count`, a `duration`, a `value` or a `field` argument may state the value it has when the act leaves it out,
+  `"promotion": {"type": "count", "default": 0}`: a whole number, zero or more, or one of its `of` (#10154). The world
+  and the rules (`@souls/form-rules`) then judge and run the act as if it had given that value, so a plain chess move
+  is `from` and `to`. Only a form that `starts: act` may state one. One that states none, and that no `select`
+  chooses, must be given: `arg-missing` names it. A world of 0.197 or before reads the entry, passes over `default`
+  and asks for the argument as it did.
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
@@ -1183,7 +1193,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   goes away or is retired) gives the amount back as the thing's own leave would. A `remove` of `{"held": <kind>}` in a
   form that moves an amount out of that kind keeps each thing that still holds some of it: what did not fit is never
   deleted. The card table's `leave` puts the cards
-  left in the hand back in the pack and then removes the hand if it is empty.
+  left in the hand back in the pack and then removes the hand if it is empty. With the thing itself taken out of the
+  world while its leave ran, there is nothing left to give back to: what is held of the kind is removed as it is.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole
@@ -1573,7 +1584,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | Rule | Broken by | Format already refuses |
 |---|---|---|
 | `exact` | a float or a count in ticks | yes |
-| `targets` | an argument whose selector picks the wrong list, or that nothing uses; an act's count no how-to step gives a value and no `of` lists, or its thing or slot with no `select` and no `of` (#8533: an agent has nothing published to send; a body's own moves and a duration are the agent's) | partly (closed selector lists) |
+| `targets` | an argument whose selector picks the wrong list, or that nothing uses; an act's count no how-to step gives a value, no `of` lists and no `default` states, or its thing or slot with no `select` and no `of` (#8533: an agent has nothing published to send; a body's own moves and a duration are the agent's) | partly (closed selector lists) |
 | `makes` | a `create` that pays for nothing in its own form (a stock's take is paid by its count, lowered by the engine) | where it appears (`into`) |
 | `engine-names` | a name using a word of today's engine | closed lists of steps, needs, changes |
 | `no-waiting` | a timer form that arms itself, a time of day in a name | `wait` is stated microseconds |

@@ -74,13 +74,14 @@ export function chooseSubjects(scene: THREE.Scene, record: LookRecord, at: THREE
   const pixels = v.size / 2, step = Math.min(box[3] - box[0], box[4] - box[1], box[5] - box[2]) / 4; // how far away a small thing of many mostly stands
   const visit = (o: THREE.Object3D, sky: boolean) => {
     if (!o.visible) return;
+    if (o.userData.lookGround) { o.traverse((c) => { left.push(c); }); return; } // small stones and sand the ground lays round the camera: they come and go
     sky ||= o.name.startsWith('atmosphere'); // the sky's light is what shows where nothing stands
     const mesh = o as THREE.InstancedMesh, any = o as THREE.Object3D & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
     if (mesh.isMesh || any.isPoints || any.isLine || any.isSprite) {
       const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, orb = mesh.isMesh && isFilm('orbs', material, o, record);
       const px = mesh.isMesh ? across(mesh, at, step) * pixels : 0;
       // a body that moves would leave its likeness behind; glass that mirrors the picture would hide it
-      if (sky || any.isSkinnedMesh || o.userData.shadowProxy || px < (orb ? 0.25 : 1) * v.least || (material as THREE.MeshPhysicalMaterial).transmission > 0
+      if (sky || any.isSkinnedMesh || o.userData.shadowProxy || o.userData.undrawn /* another drawing stands in for it */ || px < (orb ? 0.25 : 1) * v.least || (material as THREE.MeshPhysicalMaterial).transmission > 0
         || (!orb && lookMatches(subjects.glass, material, o))) left.push(o);
       else {
         if (o.onBeforeRender !== plain) still.push(o);

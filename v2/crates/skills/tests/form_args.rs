@@ -18,7 +18,7 @@ use replica::time::Micros;
 
 use skills::form_runner::{
     Amount, Arg, Args, Effect, Limits, Next, Of, Place, Runner, Step, Woke, bind_effects_args,
-    bind_with, check,
+    bind_with, check, fill_stated,
 };
 
 const ENTRY: &str = r#"{
@@ -413,6 +413,39 @@ fn content_transfers_by_a_count_argument_bind_as_that_number() {
             .name,
         "effect-malformed"
     );
+}
+
+/// #10154: an argument left out that states a value of its own type has it; one given is kept, and one that states none,
+/// or a value it could not be given, stays left out.
+#[test]
+fn i10154_an_argument_left_out_has_the_value_its_entry_states() {
+    let filled = |takes: &str, given: &[(&str, Arg)]| {
+        let entry = format!(r#"{{"forms": {{"play": {{"takes": {takes}}}}}}}"#);
+        let mut all = args(given);
+        fill_stated(&parse(&entry).expect("JSON"), "play", &mut all);
+        all
+    };
+    let takes = r#"{"from": {"type": "count"}, "piece": {"type": "count", "default": 0},
+        "for": {"type": "duration", "default": 60},
+        "side": {"type": "value", "of": ["left", "right"], "default": "right"}}"#;
+    let side = || ("side", Arg::Name("right".into()));
+    assert_eq!(
+        filled(takes, &[]),
+        args(&[("piece", Arg::Int(0)), ("for", Arg::Int(60)), side()])
+    );
+    let given = [("piece", Arg::Int(5)), ("for", Arg::Int(1)), side()];
+    assert_eq!(filled(takes, &given), args(&given));
+    for wrong in [
+        r#"{"a": {"type": "count", "default": "0"}}"#,
+        r#"{"a": {"type": "count", "default": -1}}"#,
+        r#"{"a": {"type": "count", "default": 1.5}}"#,
+        r#"{"a": {"type": "count", "default": null}}"#,
+        r#"{"a": {"type": "value", "of": ["left", "right"], "default": "up"}}"#,
+        r#"{"a": {"type": "thing", "default": "left"}}"#,
+        r#"{"a": {"type": "slot", "default": 1}}"#,
+    ] {
+        assert_eq!(filled(wrong, &[]), Args::new(), "{wrong}");
+    }
 }
 
 /// #6321: the dumbbell kit's `assemble_*` forms make the dumbbell in the actor's hand. They made it `here`, which the

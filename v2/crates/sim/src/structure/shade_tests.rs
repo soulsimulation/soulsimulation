@@ -289,6 +289,14 @@ impl World {
             .collect()
     }
 
+    /// The fewest hands with which the site goes on once `place` is filled ([`Structure::hands_to_brace`]), two to a
+    /// part, with a part lying ready for every empty place but `none`.
+    pub(super) fn hands(&self, place: &str, none: &[&str]) -> Option<u64> {
+        let ready = |k: u64| (!none.contains(&self.place_name(k).as_str())).then_some(2);
+        let (tree, at) = (self.live.tree(), self.s.slots[place]);
+        self.s.structure.hands_to_brace(tree, self.site, at, ready)
+    }
+
     /// A place's name by its number.
     fn place_name(&self, k: u64) -> String {
         self.s
