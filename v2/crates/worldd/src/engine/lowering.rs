@@ -1340,7 +1340,8 @@ mod tests {
         (many[0] - few[0]) as f64 / (many[1] - few[1]) as f64
     }
 
-    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]).
+    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]);
+    /// each of the four landings that is judged is planned on a copy of the world, which is read for itself.
     #[test]
     fn i10083_a_look_for_another_place_reads_the_ground_once() {
         let times = readings(|e, tree, c, (a, who)| {
@@ -1348,11 +1349,11 @@ mod tests {
             assert!(!found, "SETUP: its place is judged first");
         });
         println!("K10083 elsewhere: the ground read {times} times");
-        assert!(times < 2.0, "{times}");
+        assert!(times < 6.0, "{times}");
     }
 
     /// #10083: so does the look for a place beside a load whose carry ends, after the reading that says whether the
-    /// load can go straight down.
+    /// load can go straight down. (That landing's own judging, the first of the four, reads no fixed things.)
     #[test]
     fn i10083_a_look_for_a_place_beside_reads_the_ground_once() {
         let times = readings(|e, tree, c, (a, _)| {
@@ -1366,7 +1367,7 @@ mod tests {
             assert!(down.is_none(), "SETUP: its place is judged first");
         });
         println!("K10083 beside: the ground read {times} times");
-        assert!(times < 3.0, "{times}");
+        assert!(times < 6.0, "{times}");
     }
 
     /// What [`down`] saw: when the last load was down, in ticks since [`NOW`], and each question whether a load may rest

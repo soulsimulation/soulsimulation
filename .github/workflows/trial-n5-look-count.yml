@@ -19,8 +19,8 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
       - name: Format, as a patch
         run: cd v2 && cargo fmt -p sim -p worldd && git diff -- . ; git checkout -- .
-      - name: The two looks
-        run: cd v2 && cargo test --locked -p worldd --lib -- --nocapture i10083_a_look i9440 i9665
+      - name: All of the library
+        run: cd v2 && cargo test --locked -p worldd --lib -- --nocapture
       - name: Without the one reading each look is red
         if: always()
         env:
