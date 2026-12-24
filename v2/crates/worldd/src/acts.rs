@@ -7613,6 +7613,8 @@ impl Acts {
                 first.get_or_insert(refusal("arg-ambiguous", key));
                 continue;
             }
+            // #10154: an argument left out that states its value has it, for the needs, the steps and the effects alike.
+            skills::form_runner::fill_stated(entry, form, &mut all);
             // A body's slot the caller left out, which the form selects from the thing's free slots, is the free one
             // whose stand point is nearest the body (C19's pick); a thing with none free is refused by name (#3802).
             // One the caller named that another body holds is refused `place-taken`, also before any walk. A seat

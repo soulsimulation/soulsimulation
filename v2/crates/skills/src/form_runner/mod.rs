@@ -1342,6 +1342,25 @@ pub fn args_in(
     Ok(args)
 }
 
+/// The arguments `form` of `entry` states a value for that `args` does not give, each at that value (#10154): so an act
+/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is.
+pub fn fill_stated(entry: &Value, form: &str, args: &mut Args) {
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get(form)?.get("takes")?.obj())
+        .unwrap_or(&[]);
+    for (k, take) in takes {
+        let stated = match replica::rules::stated_value(take) {
+            Some(Value::Int(n)) => i64::try_from(*n).ok().map(Arg::Int),
+            Some(Value::Str(t)) => Some(Arg::Name(t.clone())),
+            _ => None,
+        };
+        if let Some(v) = stated {
+            args.entry(k.clone()).or_insert(v);
+        }
+    }
+}
+
 /// [`bind_with`], with the form's thing arguments by id and its slot arguments by number (C12): a `walk_to` naming a
 /// slot argument walks to that slot's `stand` point, or to the slot itself when it names none; one naming a thing
 /// argument walks to that thing (C25, #3496).

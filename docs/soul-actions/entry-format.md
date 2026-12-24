@@ -143,7 +143,7 @@ walk to it by name is refused `no-surface`, but one to the ground under a thin s
 may stand on it. The rows are in the kind's hash (section 7's keys 4 to 6).
 
 `howtos` declares recipe metadata: a text key and an ordered chain of this kind's forms. A step may give the values its
-act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28, "promotion": 0}}`: a count or duration the form
+act is sent with, `{"form": "move_white", "args": {"from": 12, "to": 28}}`: a count or duration the form
 takes, or one of a choice's values; a thing, a slot or words stay the agent's (#7615). The every-act sweep
 (`tools/client-eval/every-act.mjs`) sets up each act from these facts alone: a Soul per required role, the steps in order,
 each by the Soul its form's `who` names, and a step's values; an act they leave unset is listed "not set up" with the
@@ -960,6 +960,12 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   them, optional `has`, a state field name: only things whose entry declares that field, such as a pitcher's pour
   `into` with `"has": "water"` (#8585), `in`: `this`, `here`, `parent` or `held`), an `anchor` (`me`, `this`), an `order` (`nearest`, `furthest`) and a `rank` (1, 2, ... or
   `last`), the same closed list as Engine v2 E2 ([#2709](https://github.com/soulsimulation/soulsimulation/issues/2709)).
+  A `count`, a `duration`, a `value` or a `field` argument may state the value it has when the act leaves it out,
+  `"promotion": {"type": "count", "default": 0}`: a whole number, zero or more, or one of its `of` (#10154). The world
+  and the rules (`@souls/form-rules`) then judge and run the act as if it had given that value, so a plain chess move
+  is `from` and `to`. Only a form that `starts: act` may state one. One that states none, and that no `select`
+  chooses, must be given: `arg-missing` names it. A world of 0.197 or before reads the entry, passes over `default`
+  and asks for the argument as it did.
   A body's slot left out, asked by a body already sitting or lying in one of those slots of the thing by a form whose
   one posture step is a sit or a lie, is that body's own slot, and the form is done where it is: no rise, no second
   link (a sleep asked by a Soul lying in the bed, #7193); `slot_free` counts that place as free to it.
@@ -1575,7 +1581,7 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | Rule | Broken by | Format already refuses |
 |---|---|---|
 | `exact` | a float or a count in ticks | yes |
-| `targets` | an argument whose selector picks the wrong list, or that nothing uses; an act's count no how-to step gives a value and no `of` lists, or its thing or slot with no `select` and no `of` (#8533: an agent has nothing published to send; a body's own moves and a duration are the agent's) | partly (closed selector lists) |
+| `targets` | an argument whose selector picks the wrong list, or that nothing uses; an act's count no how-to step gives a value, no `of` lists and no `default` states, or its thing or slot with no `select` and no `of` (#8533: an agent has nothing published to send; a body's own moves and a duration are the agent's) | partly (closed selector lists) |
 | `makes` | a `create` that pays for nothing in its own form (a stock's take is paid by its count, lowered by the engine) | where it appears (`into`) |
 | `engine-names` | a name using a word of today's engine | closed lists of steps, needs, changes |
 | `no-waiting` | a timer form that arms itself, a time of day in a name | `wait` is stated microseconds |
