@@ -22,7 +22,7 @@
     "seat_3": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [-450, 465, -620], "stand": "by_seat_3" },
     "seat_4": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [450, 465, -620], "stand": "by_seat_4" }
   },
-  "geometry": { "bounds_mm": [1770, 770, 1500] },
+  "geometry": { "bounds_mm": [1770, 770, 1500], "tops": [{ "top_mm": 765, "size_mm": [1760, 730], "at_mm": [5, 0] }] },
   "forms": {
     "wipe": {
       "who": "anyone",

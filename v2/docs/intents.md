@@ -236,6 +236,10 @@ every place is filled; a walk to a point ends at that point. One
 resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
 
+On an assembly, an activity whose members the world gives their work there (a build on its plan) is open once: a second of
+its kind, proposed or offered, is refused `activity-open-here` (#10278). The refusal names the open one, how many are in it,
+and the join, or that it has no free place. Anywhere else any number may be open.
+
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
 whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done
 (a lift, a take, a put, a set-down, a goal, a walk while the crew walks) is answered `souls:already-done`. `carry:goal`

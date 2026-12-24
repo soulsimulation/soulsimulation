@@ -499,3 +499,11 @@ test('#9006: where a load\'s crew stands sits beside its meaning: its hash keeps
   bad({carry_mm: [[0, 0, 760]]}, 'crew.carry_mm', 'two different places');
   bad({hold_mm: [[0, 0, 500], [0, 0, 500]]}, 'crew.hold_mm', 'two different places');
 });
+
+test('#10175: a kind states 1 to 16 tops, each within its bounds but for 50 mm', () => {
+  const table = tops => { const e = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/kinds/furniture/table.json', import.meta.url)), 'utf8')); e.geometry.tops = tops; return F.validateEntry(e).map(f => f.path); };
+  const row = {top_mm: 750, size_mm: [1170, 770], at_mm: [5, -5]};
+  assert.deepEqual([table([row]), table(Array(16).fill(row))], [[], []]);
+  assert.deepEqual([table([]), table(row), table(Array(17).fill(row))], [['geometry.tops'], ['geometry.tops'], ['geometry.tops']]);
+  for (const past of [{top_mm: 800}, {size_mm: [1400, 770]}, {at_mm: [0, 100]}]) assert.deepEqual(table([row, {...row, ...past}]), ['geometry.tops.1']);
+});

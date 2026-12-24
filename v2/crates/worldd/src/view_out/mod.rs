@@ -82,6 +82,7 @@
 //! Not here: serving (V2), history (V3), snapshot chunks for a reader that joins late, and drawing the words (W4).
 
 mod backup;
+mod grounds;
 #[cfg(test)]
 mod tests;
 
@@ -1639,6 +1640,7 @@ use directoryd::directory::store::{Store as ObjectStore, When};
 use replica::stream::public::{PublicPlayer, digest, project};
 use replica::views::{Redactions, View};
 
+use self::grounds::{Grounds, Rules, Sheets};
 use crate::closed::{Closed, Inside};
 
 /// The public projection of `tree` (#3948): with `closed`, what a closed container holds is left out, its links and
@@ -1646,13 +1648,20 @@ use crate::closed::{Closed, Inside};
 /// field of a node in the open (#9226: an activity's member, a crew's load). Without, the projection as before.
 ///
 /// With `keeps`, each node is without the fields its kind keeps to some ([`Inside::unkept`]): the public is nobody.
+///
+/// The tiles of `grounds` are given as sheets (#10197).
 fn shown(
     header: &Header,
     closed: Option<(&Closed, bool)>,
     keeps: Option<&Inside>,
+    grounds: &std::cell::RefCell<Grounds>,
     tree: &replica::tree::Tree,
 ) -> R<Value> {
-    let mut state = tree.to_state();
+    let rules = Rules {
+        closed: closed.map(|(c, _)| c),
+        keeps,
+    };
+    let mut state = tree.to_state_with(&grounds.borrow_mut().given(rules, tree)?);
     if let Some(k) = keeps.filter(|k| !k.keeps_none()) {
         for n in state.nodes.values_mut() {
             k.unkept(n.kind.as_str(), &mut n.fields);
@@ -1679,6 +1688,24 @@ fn shown(
         leave_out(&mut state, &bad.into_iter().map(|(id, _)| id).collect());
     }
     project(header, &state)
+}
+
+/// What a generation begun now from `tree` starts with: the grounds it gives as sheets, and the public state.
+fn begun_from(
+    header: &Header,
+    closed: &Closed,
+    inside: &Inside,
+    tree: &replica::tree::Tree,
+) -> R<(std::cell::RefCell<Grounds>, Value)> {
+    let keeps = keeps_new().then_some(inside);
+    let rules = Rules {
+        closed: Some(closed),
+        keeps,
+    };
+    let grounds = Grounds::begin(header, rules, tree);
+    let closed = Some((closed, unnames_new()));
+    let state = shown(header, closed, keeps, &grounds, tree)?;
+    Ok((grounds, state))
 }
 
 /// `state` without `ids`, the links with an end in them and their timers.
@@ -1891,6 +1918,8 @@ pub struct PublicWriter<S> {
     broken: bool,
     /// The world's closed kinds (#3948) and the containers and things it follows them by, for the entries.
     closed_kinds: Closed,
+    /// The grounds this generation gives as sheets (#10197).
+    grounds: std::cell::RefCell<Grounds>,
     inside: Inside,
     /// Whether this generation keeps what closed containers hold out (#3948): its recovery seed's field 17. A stream
     /// begun before keeps it all until its next generation ([`PublicWriter::rollover`]).
@@ -2455,6 +2484,8 @@ enum Op {
     ),
     /// An immutable file ([`immutable`]): a new generation's baseline.
     Immutable(PathBuf, Vec<u8>),
+    /// A large ground's files (#10197): before the part or the baseline that names them.
+    Sheets(Sheets),
     /// A text file written again from the store ([`text_again`]): a new generation's words.
     TextAgain(PathBuf, Vec<u8>),
     /// Old generations' folders, removed on the stream's clean-up thread ([`backup::Spool::prune_folders`]).
@@ -2471,7 +2502,10 @@ impl Op {
     /// Whether it is done on its own, after every step before it and before every step after it: what it does is not
     /// only naming files, and a step written with it would look at the disk, or at the chain, too early.
     fn alone(&self) -> bool {
-        matches!(self, Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..))
+        matches!(
+            self,
+            Op::Chain(..) | Op::Prune(_) | Op::Sheets(_) | Op::TextAgain(..)
+        )
     }
     /// Whether it may be written together with `ops`, which wait before it: not a [`LARGE`] one behind a part.
     fn joins(&self, ops: &[Op]) -> bool {
@@ -2492,6 +2526,7 @@ impl Op {
             Op::Head(..) => "head",
             Op::Chain(..) => "chain",
             Op::Immutable(..) => "immutable",
+            Op::Sheets(_) => "sheets",
             Op::TextAgain(..) => "text",
             Op::Prune(_) => "prune",
             Op::Pointer(..) => "pointer",
@@ -2514,6 +2549,7 @@ impl Op {
             | Op::Immutable(_, b)
             | Op::TextAgain(_, b)
             | Op::Pointer(_, b, _) => b.len(),
+            Op::Sheets(s) => s.bytes(),
             Op::Chain(..) | Op::Prune(_) | Op::Durable(_) | Op::Done(_) => 0,
         };
         n as u64
@@ -2685,7 +2721,12 @@ impl Disk<'_> {
             Op::Head(key, bytes) => self.spool()?.head_into(key, bytes, &mut group, taking)?,
             Op::Immutable(path, bytes) => group.immutable(path, bytes, taking)?,
             Op::Pointer(path, bytes, _) => group.last(path, bytes, taking)?,
-            Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..) | Op::Durable(_) | Op::Done(_) => {}
+            Op::Chain(..)
+            | Op::Prune(_)
+            | Op::Sheets(_)
+            | Op::TextAgain(..)
+            | Op::Durable(_)
+            | Op::Done(_) => {}
         }
         Ok(group)
     }
@@ -2723,7 +2764,7 @@ impl Disk<'_> {
                 let _ = answer.send(());
             }
             Op::Object(..) | Op::Immutable(..) => {}
-            Op::Chain(..) | Op::Prune(_) | Op::TextAgain(..) => {}
+            Op::Chain(..) | Op::Prune(_) | Op::Sheets(_) | Op::TextAgain(..) => {}
         }
         Ok(())
     }
@@ -2739,6 +2780,7 @@ impl Disk<'_> {
                 }
             }
             Op::TextAgain(path, bytes) => text_again(self.text, path, bytes)?,
+            Op::Sheets(sheets) => sheets.write()?,
             Op::Prune(old) => match self.spool {
                 Some(spool) => spool.prune_folders(old.clone()),
                 None => remove_old_generations(old),
@@ -3296,16 +3338,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         let mut inside = Inside::new(&closed);
         inside.seed(initial.tree());
-        let baseline = replica::stream::public::baseline_from_projection(
+        let (grounds, state) = begun_from(header, &closed, &inside, initial.tree())?;
+        let baseline = replica::stream::public::baseline_in(
+            grounds.borrow().format(),
             header,
-            &shown(
-                header,
-                Some((&closed, unnames_new())),
-                keeps_new().then_some(&inside),
-                initial.tree(),
-            )?,
+            &state,
             record,
         )?;
+        drop(state);
         let player = PublicPlayer::start(header.stored(), &baseline)?;
         let prefix = format!("stream-recovery/{}/", id_of(header));
         let dir = root.join(stream::dir(header, &key));
@@ -3377,6 +3417,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             files: None,
             broken: false,
             closed_kinds: closed,
+            grounds,
             inside,
             hides: true,
             unnames: unnames_new(),
@@ -3400,6 +3441,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Ok(generations) = fs::read_dir(w.dir.join("g")) {
             for g in generations.flatten() {
                 sweep_temporaries(&g.path());
+                sweep_temporaries(&g.path().join(grounds::FOLDER));
             }
         }
         let head_key = format!("{}head", w.prefix);
@@ -3662,6 +3704,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             w.commit(&manifest)?;
         }
         immutable(&w.root.join(stream::header_path(header)), header.stored())?;
+        w.sheets(w.generation_dir(), None)?;
         immutable(&w.generation_dir().join("baseline"), &opened)?;
         drop(opened);
         w.text_again(
@@ -3973,6 +4016,15 @@ impl<S: ObjectStore> PublicWriter<S> {
                     }
                 }
             }
+            // A ground's tiles that the state gives as sheets are told nowhere else (#10197).
+            match self.grounds.borrow().told(cut.as_ref().unwrap_or(e)) {
+                Some(Some(e)) => cut = Some(e),
+                Some(None) => {
+                    out.insert(sequence);
+                    continue;
+                }
+                None => {}
+            }
             if self.hides && self.unnames {
                 let now = cut.as_ref().unwrap_or(e);
                 let named = self.inside.named(now, &[]);
@@ -3996,7 +4048,29 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn shown(&self, tree: &replica::tree::Tree) -> R<Value> {
         let closed = self.hides.then_some((&self.closed_kinds, self.unnames));
         let keeps = self.keeps.then_some(&self.inside);
-        shown(&self.header, closed, keeps, tree)
+        shown(&self.header, closed, keeps, &self.grounds, tree)
+    }
+    /// This generation's rule for whose tiles everyone may have.
+    fn rules(&self) -> Rules<'_> {
+        Rules {
+            closed: self.hides.then_some(&self.closed_kinds),
+            keeps: self.keeps.then_some(&self.inside),
+        }
+    }
+    /// The files the state names that `generation`'s folder does not hold go there, and those it takes `over` from the
+    /// generation before: before anything that names them (#10197).
+    fn sheets(&self, generation: PathBuf, over: Option<PathBuf>) -> R<()> {
+        let mut grounds = self.grounds.borrow_mut();
+        let sheets = Sheets {
+            generation,
+            over: over.map(|from| (from, grounds.go_on())),
+            files: grounds.files(),
+        };
+        if sheets.is_empty() {
+            return Ok(());
+        }
+        drop(grounds);
+        self.send(Op::Sheets(sheets))
     }
     /// Whether node `id` of `tree` is kept out of this generation as in a closed container (#3948).
     fn hidden(&self, tree: &replica::tree::Tree, id: Id) -> bool {
@@ -4028,18 +4102,19 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
-        replica::stream::public::baseline_from_projection(
+        replica::stream::public::baseline_in(
+            self.grounds.borrow().format(),
             &self.header,
             self.player.state(),
             self.cursor,
         )
     }
-    /// What the next generation is made of, `state` being the public state it begins with (#8092). This thread cuts no
+    /// What the next generation is made of, `state` being the public state it begins with, in the format `new` (#8092). This thread cuts no
     /// part meanwhile, so every step reads the state, the writer's copy or the words' store in place, copying none, and
     /// half of them run beside the other half: on one thread, never more, as the clock and the answers may have few
     /// processors to share with it. A refusal, or a panic there, is told once both halves are done and before anything
     /// of the new generation is written.
-    fn make(&self, state: &Value) -> R<Made> {
+    fn make(&self, state: &Value, new: u64) -> R<Made> {
         let (published, format) = (self.player.state(), self.baseline_id().1);
         let tree = self.canonical.tree();
         #[cfg(test)]
@@ -4051,7 +4126,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             });
             let words = self.words_held(state);
             let baseline =
-                replica::stream::public::baseline_from_projection(&self.header, state, self.cursor);
+                replica::stream::public::baseline_in(new, &self.header, state, self.cursor);
             let (digest, tree) = other.join("a new generation's seed panicked")?;
             Ok(Made {
                 baseline: baseline?,
@@ -4133,28 +4208,46 @@ impl<S: ObjectStore> PublicWriter<S> {
         // The rule the next generation begins with ([`UNNAMES_NEW`], [`KEEPS_NEW`]): one that goes by another has no
         // hand-off either.
         let (unnames, keeps) = (unnames_new(), keeps_new());
-        let switch = !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
+        // Nor has one that gives other grounds as sheets (#10197): its state is another.
+        let large = Grounds::large(
+            &self.header,
+            Rules {
+                closed: Some(&self.closed_kinds),
+                keeps: keeps.then_some(&self.inside),
+            },
+            self.canonical.tree(),
+        );
+        let switch = !self.hides
+            || self.unnames != unnames
+            || self.keeps != keeps
+            || self.fresh
+            || !self.grounds.borrow().are(&large);
         let was = (self.hides, self.unnames, self.keeps);
+        let before = self.generation_dir();
+        let mut grounds = None;
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574).
         let at = self.text.as_ref().map(|s| s.list_entries());
         let begun;
         let state = if switch {
-            begun = shown(
+            let (g, state) = begun_from(
                 &self.header,
-                Some((&self.closed_kinds, unnames)),
-                keeps.then_some(&self.inside),
+                &self.closed_kinds,
+                &self.inside,
                 self.canonical.tree(),
             )?;
+            begun = state;
+            grounds = Some(g);
             &begun
         } else {
             self.player.state()
         };
+        let format = grounds.as_ref().unwrap_or(&self.grounds).borrow().format();
         let Made {
             baseline,
             words,
             digest,
             tree,
-        } = self.make(state)?;
+        } = self.make(state, format)?;
         let (words, held) = words;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
@@ -4229,6 +4322,12 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.held = Some(held);
         }
         self.held_at = at;
+        // Grounds worked out anew have every file to write; those that go on have most of theirs in the last folder.
+        let over = grounds.is_none().then_some(before);
+        if let Some(grounds) = grounds {
+            self.grounds = grounds;
+        }
+        self.sheets(self.generation_dir(), over)?;
         self.send(Op::Immutable(
             self.generation_dir().join("baseline"),
             baseline,
@@ -4296,15 +4395,17 @@ impl<S: ObjectStore> PublicWriter<S> {
         if (!now && real.saturating_sub(since) < ANEW_STILL_US) || a.taken_at == Some(self.cursor) {
             return Ok(false);
         }
-        let baseline = replica::stream::public::baseline_from_projection(
+        // As the rollover makes it, by the rules a new generation begins with: the same bytes, so the same address.
+        let (grounds, state) = begun_from(
             &self.header,
-            // As the rollover makes it, by the rules a new generation begins with: the same bytes, so the same address.
-            &shown(
-                &self.header,
-                Some((&self.closed_kinds, unnames_new())),
-                keeps_new().then_some(&self.inside),
-                self.canonical.tree(),
-            )?,
+            &self.closed_kinds,
+            &self.inside,
+            self.canonical.tree(),
+        )?;
+        let baseline = replica::stream::public::baseline_in(
+            grounds.borrow().format(),
+            &self.header,
+            &state,
             self.cursor,
         )?;
         let g = self
@@ -4312,8 +4413,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             .join("g")
             .join(replica::encode::to_hex(&replica::ids::sha256(&baseline)));
         let taken = fs::read_dir(&g).is_ok_and(|d| {
-            d.flatten()
-                .any(|e| !e.file_name().to_string_lossy().starts_with("baseline"))
+            d.flatten().any(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                !name.starts_with("baseline") && name != grounds::FOLDER
+            })
         });
         if taken {
             if let Some(a) = &mut self.anew {
@@ -4800,6 +4904,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         };
         self.inside = Inside::new(&self.closed_kinds);
         self.inside.seed(self.canonical.tree());
+        self.grounds = Grounds::named(self.player.state());
         self.cursor = record;
         self.chunk_start = record;
         if let Some(Value::Bytes(old_header)) = seed.get(&8)
@@ -4927,6 +5032,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             let bytes = self.get(&part)?;
             self.player.play_deferred(&bytes)?;
             played = true;
+            // The part's ground, whose files are written again with the generation's (#10197).
+            let rules = self.rules();
+            self.grounds
+                .borrow_mut()
+                .given(rules, self.canonical.tree())?;
             let text = obj_bytes(&m, 6)?;
             // Each file's name and object, read again when it is written (#6010): a generation's bytes are not held.
             if write {
@@ -4947,6 +5057,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if played && self.shown(self.canonical.tree())? != *self.player.state() {
             return Err(fault("stream-recovery", "canonical projection differs"));
         }
+        self.sheets(self.generation_dir(), None)?;
         for (name, hash) in files {
             let path = self.generation_dir().join(&name);
             let bytes = self.get(&hash)?;
@@ -5531,6 +5642,19 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.clear_pending();
             return Ok(());
         }
+        // A ground that this cut makes too large to give whole begins the next generation, which holds the cut (#10197).
+        if self.migration_cut.is_none()
+            && !self.force_remainder
+            && self.grounds.borrow().grown(
+                &self.header,
+                self.rules(),
+                self.canonical.tree(),
+                self.touched.iter(),
+            )
+        {
+            self.fresh = true;
+            return self.fresh_generation();
+        }
         let began = trace::on().then(trace::now_ms);
         let mut lap = prof::Lap::start();
         // A cut of motion and fields set only (#3799): the published state with the touched nodes' rows replaced, its
@@ -5561,9 +5685,10 @@ impl<S: ObjectStore> PublicWriter<S> {
             ids.extend(&self.gone);
             ids.extend(self.name_one_turned(tree));
             let mut sure = true;
+            let given = self.grounds.borrow_mut().given(self.rules(), tree)?;
             let rows = ids
                 .iter()
-                .filter_map(|id| match tree.node_state_of(*id) {
+                .filter_map(|id| match tree.node_state_of_with(*id, &given) {
                     Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
                         .then(|| {
                             if self.unnames {
@@ -6007,6 +6132,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             list,
         });
         files.durable = self.cursor;
+        self.sheets(self.generation_dir(), None)?;
         self.send(Op::Part(Box::new(files)))?;
         // #7986: what the part's text gave a reader, held from now on (a cut that failed before here wrote none)
         self.held = Some(held);

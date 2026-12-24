@@ -10,8 +10,15 @@
 //! Beside people on foot somebody has nearly always taken a step since the map was cut. When every guard holds and only
 //! that is so, the map is kept and the bodies alone are placed on it again off the clock, as an edit's are (B12b). In a
 //! crowd of 50 a load had waited 42 s: 16 of its 21 refusals were `edit.body-stale`, two seconds apart.
+//!
+//! A thing that goes over the ground by itself (#4932) stands only between two of its ways. Once it has gone on, the
+//! walkers are owed the ground it stood on; once it is put down, it is owed its map like a load.
+//!
+//! Whoever sits in the load came with it: that it lies there takes nothing from them. Whether they could still get out
+//! when they get up is judged as for anybody, so a load that would shut its own rider in waits for its map too.
 use super::*;
 use crate::measures::OWED_MAPS;
+use replica::schedule::F_STEER;
 use replica::tree::{Place, Tree};
 use replica::world_model::show;
 
@@ -28,8 +35,9 @@ const PLACED_MOST: u32 = 20;
 /// How long a map something stands in the way of waits when neither that nor the ground changes.
 const BLOCKED: Micros = 60_000_000;
 
-/// Where a thing lies: its frame's node and its place in it, in no slot.
-type Lies = (Id, Place);
+/// Where a thing lies: its frame's node and its place in it, in no slot; and whether it has gone on from there by
+/// itself ([`sim::ground::scene::under_way`]), and is nothing to go round any more.
+type Lies = (Id, Place, bool);
 
 /// What a refused map waits on: the ground it was refused on, and each body in its way as it stood then (none: only
 /// the ground). Either one changed is worth another ask; until then the answer would be the same.
@@ -54,9 +62,26 @@ struct Owed {
     /// How often the bodies about it were placed again on a map that held: they had walked on. An `edit.body-stale` in
     /// `refused` is then one of them that came or went.
     placed: u32,
+    /// Whether what comes of it is said: not at every stop of a thing that comes and goes.
+    says: bool,
 }
 
 impl Owed {
+    fn new(lies: Lies, now: Micros, says: bool) -> Owed {
+        Owed {
+            lies,
+            at: now,
+            wait: AGAIN,
+            stale: AGAIN,
+            waits: None,
+            said: BTreeSet::new(),
+            since: now,
+            refused: BTreeMap::new(),
+            placed: 0,
+            says,
+        }
+    }
+
     fn due(&self, now: Micros, b: &Bodies) -> bool {
         self.at <= now
             && self.waits.as_ref().is_none_or(|(w, longest)| {
@@ -96,6 +121,20 @@ pub(super) struct Ask {
     pub load: Id,
     pub lies: Lies,
     pub transfer: Id,
+    /// What the world has in the fields that say whether it goes on its way ([`WAY`]).
+    pub way: [Value; 1],
+}
+
+/// The fields that say whether a thing goes over the ground by itself, and has no place there meanwhile.
+const WAY: [u64; 1] = [F_STEER];
+
+/// What `tree` has in them of the thing `id`: an empty map for a field it does not have, as one is that was taken away.
+fn way_of(tree: &Tree, id: Id) -> [Value; 1] {
+    let node = tree.handle(id).and_then(|h| tree.node(h));
+    WAY.map(|f| {
+        let held = node.as_ref().and_then(|n| n.fields().get(&f).cloned());
+        held.unwrap_or(Value::Map(BTreeMap::new()))
+    })
 }
 
 /// Why there is no map yet, and what that waits on (None: the ask was stale).
@@ -171,12 +210,17 @@ fn lies(tree: &Tree, id: Id) -> Option<Lies> {
     if n.slot().is_some() {
         return None;
     }
-    Some((n.parent()?, n.place()?))
+    Some((
+        n.parent()?,
+        n.place()?,
+        sim::ground::scene::under_way(n.fields()),
+    ))
 }
 
-/// The load put where it lies, as a release's own transfer writes it, numbered from `next`.
-fn part(header: &replica::effects::Header, ask: &Ask, next: u64) -> R<Part> {
-    let (on, place) = ask.lies;
+/// The load put where it lies, as a release's own transfer writes it, numbered from `next`; and that it goes on from
+/// there or no longer does, where `tree`, the walkers', has it otherwise.
+fn part(header: &replica::effects::Header, tree: &Tree, ask: &Ask, next: u64) -> R<Part> {
+    let (on, place, _) = ask.lies;
     let entry = |k: u64, node, body| Effect {
         envelope: Envelope {
             sequence: next + k,
@@ -199,30 +243,41 @@ fn part(header: &replica::effects::Header, ask: &Ask, next: u64) -> R<Part> {
         orientation: place.orientation,
         support: place.support,
     };
-    part_of(
-        header,
-        &[
-            entry(
-                0,
-                ask.load,
-                Body::Transfer(TransferRec::Leave {
-                    transfer: ask.transfer,
-                    node: ask.load,
-                    lineage: header.lineage,
-                    zone: header.zone,
-                    pose,
-                }),
-            ),
-            entry(
-                1,
-                on,
-                Body::Transfer(TransferRec::Arrive {
-                    transfer: ask.transfer,
-                    carried: Vec::new(),
-                }),
-            ),
-        ],
-    )
+    let mut out = vec![
+        entry(
+            0,
+            ask.load,
+            Body::Transfer(TransferRec::Leave {
+                transfer: ask.transfer,
+                node: ask.load,
+                lineage: header.lineage,
+                zone: header.zone,
+                pose,
+            }),
+        ),
+        entry(
+            1,
+            on,
+            Body::Transfer(TransferRec::Arrive {
+                transfer: ask.transfer,
+                carried: Vec::new(),
+            }),
+        ),
+    ];
+    let fields = WAY
+        .into_iter()
+        .zip(way_of(tree, ask.load).into_iter().zip(&ask.way));
+    let differ = fields.filter(|(_, (was, is))| was != *is);
+    let sets: Vec<Change> = differ
+        .map(|(f, (_, is))| crate::carrier::set(ask.load, f, is.clone()))
+        .collect();
+    if !sets.is_empty() {
+        let (cause, actor) = (Cause::World, Actor::World);
+        let mut e = crate::carrier::entry(tree, ask.load, sets, 0, cause, actor)?;
+        e.envelope.sequence = next + 2;
+        out.push(e);
+    }
+    part_of(header, &out)
 }
 
 /// Whether the checker's town already has the load there: it was built whole from the published copy, and would show no
@@ -254,21 +309,23 @@ fn prepare(
         NoMap { reason, waits }
     };
     let header = &town.doors.header;
-    let p = part(header, ask, town.doors.next).map_err(|e| blocked(e, &[]))?;
+    let p = part(header, &town.tree, ask, town.doors.next).map_err(|e| blocked(e, &[]))?;
     let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
     let known = Known::of(town);
-    let (guard, class_guards, found) = sim::edit::safety::check_on_classes(
-        &town.tree,
-        header,
-        &p,
-        &bodies,
-        &known,
-        &snapshot.classes,
-    )
-    .map_err(|detail| {
+    let unchecked = |detail| {
         let name = "part.unsafe-check";
         blocked(Refusal { name, detail }, &[])
-    })?;
+    };
+    let classes = &snapshot.classes;
+    let sizes = bodies.iter().filter_map(|w| classes.get(&w.body).copied());
+    let (mut guard, mut class_guards, _) =
+        sim::edit::safety::guard_kept_classes(&town.tree, header, &p, &known, sizes)
+            .map_err(unchecked)?;
+    for g in std::iter::once(&mut guard).chain(class_guards.values_mut()) {
+        g.along(&town.tree, ask.load);
+    }
+    let found = sim::edit::safety::judge_by_class(&guard, &class_guards, classes, &bodies)
+        .map_err(|e| unchecked(e.to_string()))?;
     crate::setdown::part_verdict(&found)
         .map_err(|e| blocked(e.reason, &in_the_way(&found, &bodies)))?;
     let mut near = Vec::new();
@@ -392,20 +449,20 @@ impl Clock {
             }
             match lies(live, *node) {
                 Some(at) if lies(&b.town.tree, *node) != Some(at) => {
-                    let owed = Owed {
-                        lies: at,
-                        at: now,
-                        wait: AGAIN,
-                        stale: AGAIN,
-                        waits: None,
-                        said: BTreeSet::new(),
-                        since: now,
-                        refused: BTreeMap::new(),
-                        placed: 0,
-                    };
-                    self.owed.loads.insert(*node, owed);
+                    self.owed.loads.insert(*node, Owed::new(at, now, true));
                 }
                 _ => {}
+            }
+        }
+        // The ground that what goes by itself has left.
+        for id in self.engine.iter().flat_map(|e| e.gone_on()) {
+            let (Some(is), Some(has)) = (lies(live, id), lies(&b.town.tree, id)) else {
+                continue;
+            };
+            let owed = is.2 && !has.2;
+            let asked = self.owed.loads.get(&id).is_some_and(|o| o.lies == is);
+            if owed && !asked {
+                self.owed.loads.insert(id, Owed::new(is, now, false));
             }
         }
         if self.owed.loads.is_empty() {
@@ -453,6 +510,7 @@ impl Clock {
             load,
             lies,
             transfer,
+            way: way_of(live, load),
         };
         #[cfg(debug_assertions)]
         if std::env::var_os("WORLDD_TEST_MAP").is_some() {
@@ -541,8 +599,12 @@ impl Clock {
                 let waited = (now - o.since) / 1_000;
                 let refused: Vec<String> =
                     o.refused.iter().map(|(r, n)| format!("{n} {r}")).collect();
+                let says = o.says;
                 self.owed.loads.remove(&load);
                 OWED_MAPS.installed();
+                if !says {
+                    continue;
+                }
                 eprintln!(
                     "worldd: carry.map-installed: {} is on the walkers' map where it was let go, after {waited} ms; bodies placed again: {placed}; refused before: {}",
                     show(load),
@@ -555,6 +617,10 @@ impl Clock {
                 continue;
             };
             *o.refused.entry(no.reason.name).or_default() += 1;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WORLDD_TEST_MAP").is_some() {
+                eprintln!("worldd: test-owed: {}: {}", show(load), no.reason);
+            }
             // A stale answer is common and says nothing by itself: said once it has gone on for a while
             // ([`STALE_SAID`]). Something in the way is said at once.
             let stale = no.waits.is_none();
@@ -565,7 +631,8 @@ impl Clock {
             };
             o.at = now + *wait;
             *wait = (*wait * 2).min(most);
-            let (say, name) = (!stale || now - o.since >= STALE_SAID, no.reason.name);
+            let say = o.says && !stale || now - o.since >= STALE_SAID;
+            let name = no.reason.name;
             o.waits = no.waits.map(|w| (w, now + BLOCKED));
             if say && o.said.insert(name) {
                 eprintln!(
@@ -696,7 +763,7 @@ fn compare(live: &Tree, b: &Bodies, load: Id) {
     })
     .join()
     .expect("a start's map");
-    let (_, at) = lies(live, load).expect("where it lies");
+    let (_, at, _) = lies(live, load).expect("where it lies");
     let (mut cells, mut shut, mut differ) = (0, 0, 0);
     for size in classes.into_iter().chain([Size::Standard]) {
         let on =

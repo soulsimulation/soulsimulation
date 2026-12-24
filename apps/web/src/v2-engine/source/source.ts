@@ -65,6 +65,8 @@ export type NodeRec = {
   /** The open ground's terrain tiles: side mm (field 24) and `[tx, tz, heights, classes]` (field 25). */
   tileSize?: number;
   tiles?: [number, number, Uint8Array, Uint8Array][];
+  /** Which of them (`tx,tz`) are other than the page was last given; absent where all may be. */
+  tilesChanged?: string[];
   /** #10197: in a large world, in place of `tiles`, the names of its ground's sheets (far-ground.ts, which reads them). */
   far?: SheetName[];
   /** With `far`: the box the ground covers, `[x0, z0, x1, z1]` m, known before any sheet is here. */

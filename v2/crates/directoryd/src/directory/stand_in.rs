@@ -39,8 +39,8 @@ pub enum Fail {
 /// How many write answers are still to be failed, and how ([`StandIn::fail_writes`]).
 type Fails = Arc<Mutex<(usize, Option<Fail>)>>;
 
-/// How many reads (or writes) are still to be refused, with what status, what their target holds, and the method
-/// refused ([`StandIn::refuse_reads`], [`StandIn::refuse_writes`]).
+/// How many reads (or writes, or deletes) are still to be refused, with what status, what their target holds, and the
+/// method refused ([`StandIn::refuse_reads`], [`StandIn::refuse_writes`], [`StandIn::refuse_deletes`]).
 type Refused = Arc<Mutex<(usize, u16, String, &'static str)>>;
 
 /// A running stand-in. Its address is [`StandIn::url`]; its threads end with the test process.
@@ -103,6 +103,14 @@ impl StandIn {
     pub fn refuse_writes(&self, n: usize, status: u16, matching: &str) {
         if let Ok(mut r) = self.refused.lock() {
             *r = (n, status, matching.to_owned(), "PUT");
+        }
+    }
+
+    /// Answers the next `n` DELETEs whose target contains `matching` with `status`, not doing them; `n` 0 ends it. It
+    /// replaces any refusal of reads or writes.
+    pub fn refuse_deletes(&self, n: usize, status: u16, matching: &str) {
+        if let Ok(mut r) = self.refused.lock() {
+            *r = (n, status, matching.to_owned(), "DELETE");
         }
     }
 
