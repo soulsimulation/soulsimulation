@@ -444,7 +444,7 @@ fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
         assert!(on[0] != on[1], "{from:?}: one of them alone is carried, {on:?}");
         // By their own walks from the same places: the other is let in later, and both arrive.
         let (mut t, mut c) = two_walk_in(&d, from);
-        let (mut least, mut let_in) = (i64::MAX, [None; 2]);
+        let (mut least, mut let_in) = (i64::MAX, [None::<i64>; 2]);
         for tick in 0..600 {
             c.tick(&mut t)
                 .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
@@ -466,7 +466,7 @@ fn i10258_of_two_who_ask_for_one_doorway_in_one_tick_one_is_carried() {
         let [Some(a), Some(b)] = let_in else {
             panic!("{from:?}: {let_in:?}");
         };
-        assert!((1..=20_i32).contains(&(b - a).abs()), "{from:?}: {let_in:?}");
+        assert!((1..=20).contains(&(b - a).abs()), "{from:?}: {let_in:?}");
         assert!(least >= 100_000, "{least} µm");
     }
 }
