@@ -1,0 +1,277 @@
+//! #4932, served: what a creator puts down while something is driven. Nothing is put where it stands or is about to go;
+//! where its ride began is free again, and so is where it waited once it has gone on. Who is kept from anybody is waited
+//! for and not named.
+
+use super::*;
+use replica::effects::{Body, Change};
+use replica::schedule::course::{Course, Table};
+use replica::schedule::{F_COURSE, F_STEER};
+use sim::courses::driven::pose_of;
+
+/// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
+/// is moved about, mm.
+const START: [i64; 2] = [20_000, 22_000];
+const TO: [i64; 2] = [20_000, -60_000];
+const BESIDE: [i64; 2] = [26_000, -20_000];
+const ASIDE: [i64; 2] = [45_000, -90_000];
+
+struct Yard {
+    w: Seeded,
+    socket: PathBuf,
+    author: (Id, Actor),
+    bicycle: Id,
+    box_: Id,
+}
+
+fn seeded(tag: &str) -> Yard {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for f in ["body/humanoid.json", "vehicles/bicycle.json"] {
+        let name = Path::new(f).file_name().unwrap();
+        std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
+    }
+    let mut f = json::parse(&testworld::generate(1, 0).expect("the test world").text).unwrap();
+    let json::Value::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    let more = |id: &str, kind: &str, [x, z]: [i64; 2], solid: &str, n: u64| {
+        let row = format!(
+            r#"{{"ref":"core-{kind}@1","hash":"{n:064x}","name":"core:{kind}","form":"point"}}"#
+        );
+        let thing = format!(
+            r#"{{"id":"{id}","def":"core-{kind}@1","ref":"core-{kind}@1","parent":null,"pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","solids":[{solid}]}}"#
+        );
+        [row, thing].map(|t| json::parse(&t).expect("a row"))
+    };
+    let rows = [
+        more(
+            "bicycle",
+            "bicycle",
+            START,
+            "[0,0,100,850,0,0,1000,0,0]",
+            0x4932_0001,
+        ),
+        more(
+            "box",
+            "plinth",
+            ASIDE,
+            "[0,0,300,300,0,0,1000,0,0]",
+            0x4932_0002,
+        ),
+    ];
+    for (key, value) in top.iter_mut() {
+        let k = match key.as_str() {
+            "kinds" => 0,
+            "things" => 1,
+            _ => continue,
+        };
+        if let json::Value::Arr(a) = value {
+            a.extend(rows.iter().map(|r| r[k].clone()));
+        }
+    }
+    let text = f.to_json();
+    let nodes = import_eden::load(&text).expect("the facts load").nodes;
+    let w = seed_entries(&d, &text, 2, (12, 22), Some(&entries));
+    let author = creator(0xc8);
+    static_creator(&w, author.0);
+    Yard {
+        socket: d.join("s"),
+        w,
+        author,
+        bicycle: nodes["bicycle"],
+        box_: nodes["box"],
+    }
+}
+
+impl Yard {
+    /// Served on the test clock, each map its walkers get held against the one a start builds.
+    fn serve(&self) -> Served {
+        let s = serve_clocked_env(&self.w, &self.socket, &[("WORLDD_TEST_MAP", "1")]);
+        s.line("listening ", 120);
+        pass(&self.w, Duration::from_millis(50));
+        s
+    }
+
+    fn field(&self, f: u64) -> Option<Value> {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        t.node(t.handle(self.bicycle)?)?.fields().get(&f).cloned()
+    }
+
+    /// Where the bicycle is on its course now, mm.
+    fn now(&self) -> [i64; 2] {
+        let course = self.field(F_COURSE).as_ref().and_then(Course::read);
+        let table: Table = course.expect("under way").load().expect("it loads");
+        let (at, _) = table.at(world_tick(&self.w) * TICK_US).expect("a place");
+        [at.x / 1_000, at.z / 1_000]
+    }
+
+    /// Runs the world until the bicycle's note says `does` (0 it goes, 1 it waits; none: it stands at its way's end).
+    fn until(&self, does: Option<u64>) {
+        let from = world_tick(&self.w);
+        loop {
+            let said = match self.field(F_STEER) {
+                Some(Value::Map(m)) => match m.get(&6) {
+                    Some(Value::Uint(n)) => Some(*n),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if said == does {
+                return;
+            }
+            let gone = world_since(&self.w, from);
+            assert!(gone < Duration::from_secs(90), "{does:?}: {said:?}");
+            pass(&self.w, Duration::from_millis(200));
+        }
+    }
+
+    /// The creator puts the box at `at`; its first number `seq`.
+    fn put(&self, seq: u64, what: &str, [x, z]: [i64; 2]) -> Got {
+        let at = Spot {
+            slot: None,
+            position: v3(x * 1_000, 0, z * 1_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: self.w.ground,
+                height: 0,
+            },
+        };
+        let node = Ref::Node(self.box_);
+        let op = Op::Move { node, at };
+        let got = member_bay::try_edit_from(&self.w, &self.socket, self.author, seq, &[op], true);
+        println!("#4932 {what}: {} {} {}", got.kind, got.reason, got.detail);
+        got
+    }
+
+    /// Whom each of its notes named, in order: none for one that said it waits and for nobody by name.
+    fn waited_for(&self) -> Vec<Option<Id>> {
+        let mut out = Vec::new();
+        for p in logged_all(&self.w) {
+            for e in &p.effects {
+                let Body::Changes(cs) = &e.body else { continue };
+                for c in cs {
+                    if let Change::Set {
+                        node, field, to, ..
+                    } = &c.change
+                        && (*node, *field) == (self.bicycle, F_STEER)
+                        && let Value::Map(m) = to
+                    {
+                        println!("#4932 note at {} s: {m:?}", e.envelope.at / 1_000_000);
+                        if m.get(&6) != Some(&Value::Uint(1)) {
+                            continue;
+                        }
+                        out.push(m.get(&9).map(|v| replica::effects::read_id(v).unwrap()));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `soul` walks to (x, z), mm.
+fn goes(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
+    soul.walk_to(y.w.ground, v3(x * 1000, 0, z * 1000));
+    let got = socket_end(&mut soul.s);
+    assert_eq!(got.kind, 1, "the walk to ({x}, {z}): {got:?}");
+}
+
+/// `soul` gets on and steers to [`TO`].
+fn rides(y: &Yard, soul: &mut Hand) {
+    let got = soul.act("eden:ride", y.bicycle, BTreeMap::new());
+    assert_eq!(got.kind, 1, "on it: {got:?}");
+    let to = Value::Array(TO.map(|v| int(v * 1_000)).to_vec());
+    let got = soul.act("carrier:steer", y.bicycle, BTreeMap::from([(1, to)]));
+    assert_eq!(got.kind, 1, "off it goes: {got:?}");
+}
+
+/// `soul`, who stands beside its way, walks onto it.
+fn steps_in(y: &Yard, soul: &mut Hand) {
+    let course = y.field(F_COURSE).as_ref().and_then(Course::read);
+    let course = course.expect("under way");
+    let table = course.load().expect("it loads");
+    let places = (0..=course.within / 50_000).map(|k| pose_of(&table, 0, k * 50_000).at);
+    let at = places.min_by_key(|p| (p[1] / 1_000 - BESIDE[1]).abs());
+    goes(y, soul, at.expect("a place").map(|v| v / 1_000));
+}
+
+#[test]
+fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
+    let y = seeded("driven-put");
+    let server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut bea, BESIDE);
+    rides(&y, &mut ada);
+    steps_in(&y, &mut bea);
+    // Under way: where it began is free, and before it and on it is not.
+    let got = y.put(1, "where the ride began", START);
+    assert_eq!(got.kind, 1, "nobody is there any more: {got:?}");
+    let [x, z] = y.now();
+    let got = y.put(30, "4 m before it", [x, z - 4_000]);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "ground-in-use"));
+    let refused = ["ground-in-use", "edit.would-bury", "edit.would-cut-off"];
+    let got = y.put(60, "on it", y.now());
+    assert!(refused.contains(&got.reason.as_str()), "{got:?}");
+    // Waiting for Bea: where it stands, and beside it where its rider steps off.
+    y.until(Some(1));
+    pass(&y.w, Duration::from_secs(2));
+    let stood = y.now();
+    for (seq, what, off) in [
+        (90, "on it as it waits", 0),
+        (120, "beside it", 700),
+        (150, "on its other side", -700),
+    ] {
+        let got = y.put(seq, what, [stood[0] + off, stood[1]]);
+        assert!(refused.contains(&got.reason.as_str()), "{got:?}");
+    }
+    y.until(Some(0));
+    y.until(None);
+    let got = y.put(180, "where it waited, once it has gone on", stood);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let bea = body_of(&y.w, y.w.souls[1]);
+    let named = y.waited_for();
+    assert!(
+        named.contains(&Some(bea)),
+        "it names whom it waits for: {named:?}"
+    );
+    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
+    assert_eq!(got.kind, 1, "off it: {got:?}");
+    // The walkers' maps cut meanwhile are those a start builds.
+    let maps: Vec<String> = (server.lines.try_iter())
+        .filter(|l| l.contains("test-map "))
+        .collect();
+    println!("#4932 maps: {maps:#?}");
+    assert!(maps.iter().all(|l| l.contains("differ=0 ")), "{maps:#?}");
+    assert!(maps.len() >= 2, "where it began and where it stands");
+}
+
+/// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
+/// everybody reads, says that it waits and not for whom.
+#[test]
+fn i4932_who_is_private_is_waited_for_and_not_named() {
+    let y = seeded("driven-private");
+    // Served once: its bodies are born.
+    let mut first = y.serve();
+    pass(&y.w, Duration::from_secs(1));
+    let soul = y.w.souls[1];
+    let bea = body_of(&y.w, soul);
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
+    plant(&y.w, &[bea], replica::who_may::F_OWNER, soul.to_value());
+    plant(&y.w, &[bea], replica::who_may::F_ACCESS, Value::Uint(2));
+    let _server = y.serve();
+    let [mut ada, mut other] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut other, BESIDE);
+    rides(&y, &mut ada);
+    steps_in(&y, &mut other);
+    y.until(Some(1));
+    y.until(None);
+    let named = y.waited_for();
+    assert!(
+        !named.is_empty() && named.iter().all(Option::is_none),
+        "{named:?}"
+    );
+}
