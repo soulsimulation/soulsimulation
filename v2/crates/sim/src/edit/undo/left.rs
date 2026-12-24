@@ -791,7 +791,7 @@ fn then(
                     let h = tree.handle(what).and_then(|h| tree.node(h));
                     let all = h.is_some_and(|n| n.audience() == Audience::Everyone);
                     return in_use(format!(
-                        "{} is on {}, put there since; next: ask again once it is taken off",
+                        "{} is on {}, put there since; next: ask again once a Soul has taken it off",
                         if all {
                             show(what)
                         } else {

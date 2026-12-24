@@ -176,7 +176,8 @@ fn i10415_with_no_clear_spot_so_near_it_is_refused_by_name() {
     assert_eq!(r.name, OVERLAPS);
     assert!(r.detail.contains(&show(w.boxes[0])), "{}", r.detail);
     assert!(
-        r.detail.contains("no clear spot within 3 m; next: move "),
+        r.detail
+            .ends_with("no clear spot within 3 m; next: bring it back by hand at another place"),
         "{}",
         r.detail
     );
@@ -230,5 +231,5 @@ fn i10415_what_has_to_be_exact_is_refused() {
         };
     }
     let said = why(wide);
-    assert!(said.contains("not its place"), "{said}");
+    assert!(said.ends_with("not its place; next: change it by hand"), "{said}");
 }

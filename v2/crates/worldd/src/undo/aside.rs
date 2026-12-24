@@ -6,7 +6,9 @@
 //! - **What was there first keeps its place.** Only a thing the undo itself puts somewhere is put elsewhere, with all that
 //!   is in it. Two that it brings back together stand as they stood.
 //! - **What has to be exactly where it was is refused**, naming what is in its way: a thing in a slot, one joined to
-//!   something that stays, one that goes with others on a line from there, and one with no clear spot so near. So is one that the undo only gives another shape.
+//!   something that stays, one that goes with others on a line from there, and one with no clear spot so near. So is one
+//!   that the undo only gives another shape. What a refusal says to do next leads on from there: to move away what is in
+//!   the way would be the creator's newest edit, which their next undo takes back first.
 //! - Not here: a body in the way, which the guard judges for the spot found (`super::check`).
 
 use super::{part_on, refused};
@@ -32,6 +34,9 @@ mod tests;
 
 /// How far beside its place a thing may come back, µm.
 pub const REACH: i64 = 3_000_000;
+
+/// What to do about a thing that can't go back.
+const BY_HAND: &str = "bring it back by hand at another place";
 
 /// How many times one undo puts a thing elsewhere, at most: each is judged on the world with those before it.
 const MOST: usize = 16;
@@ -129,15 +134,11 @@ pub fn beside(
             return Ok((effects, asides));
         };
         let blocked = |who: Option<Id>, why: &str| {
+            let next = if who.is_some() { BY_HAND } else { "change it by hand" };
             let who = who.map_or_else(|| "it".to_owned(), |id| the(&after, id));
             let by = the(&after, by);
-            Err(refused(
-                OVERLAPS,
-                format!(
-                    "{who} can't go back: {by} stands there by now, {why}; next: move {by} away, \
-                     then ask again"
-                ),
-            ))
+            let said = format!("{who} can't go back: {by} stands there by now, {why}; next: {next}");
+            Err(refused(OVERLAPS, said))
         };
         let Some((who, pose)) = who.and_then(|id| Some((id, poses.remove(&id)?))) else {
             return blocked(who, "and what changes is its shape, not its place");
@@ -163,7 +164,7 @@ pub fn beside(
     }
     Err(refused(
         OVERLAPS,
-        "too much stands where it would go back; next: clear the ground there, then ask again",
+        format!("too much stands where it would go back; next: {BY_HAND}"),
     ))
 }
 
