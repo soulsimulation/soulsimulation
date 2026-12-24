@@ -32,25 +32,82 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          F() { grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|µm from the desk|^the other at|SCENE|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-700 | tail -${1:-60}; }
+          F() { grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|µm from the desk|m ahead: |^a wall on one|its middle, told|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-500 | tail -${1:-60}; }
+          T() { cargo test --locked --no-fail-fast "$@" 2>&1 | F; return ${PIPESTATUS[0]}; }
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
           cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -120
           if [ $c != 0 ]; then echo "EXITS clippy=$c, nothing else was run"; exit 1; fi
-          cargo test -p sim --lib --locked --no-fail-fast -- --nocapture spots 2>&1 | F; s=${PIPESTATUS[0]}
-          cargo test -p sim --test spots --locked --no-fail-fast 2>&1 | F; p=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast -- --nocapture --test-threads 1 a_walk_to_a_desk_ends 2>&1 | F; m=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | F; w=${PIPESTATUS[0]}
-          cargo test -p worldd --test join --locked --no-fail-fast 2>&1 | F; j=${PIPESTATUS[0]}
-          cargo test -p worldd --test join --locked -- --nocapture --exact motion_history_is_bit_identical_to_its_pinned_hash 2>&1 | grep "motion history:"
-          cargo test -p worldd --test carry_served --locked --no-fail-fast -- walk_goal 2>&1 | F; g=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | F; a=${PIPESTATUS[0]}
-          sed -i 's/if !keeps \&\& !beside {/if !keeps {/' crates/sim/src/spots/mod.rs; git --no-pager diff --stat
-          cargo test -p sim --lib --locked a_body_beside_the_asker > ../off.txt 2>&1
-          cargo test -p worldd --lib --locked a_walk_to_a_desk_ends >> ../off.txt 2>&1
-          cargo test -p worldd --test join --locked -- --nocapture --exact motion_history_is_bit_identical_to_its_pinned_hash 2>&1 | grep "motion history:"
-          grep -E -A4 '^error|panicked at|^test .*(ok|FAILED)$' ../off.txt | cut -c1-600 | tail -30
-          o=$(grep -cE '^test .*FAILED$' ../off.txt)
-          echo "EXITS clippy=$c spots=$s spots2=$p mine=$m worldd=$w join=$j goal=$g acts=$a off_failed=$o"
-          [ $c$s$p$m$w$j$g$a$o = 000000002 ]
+          T -p sim --lib -- --nocapture a_body_beside_the_asker; n=$?
+          T -p worldd --lib -- --nocapture --test-threads 1 a_walk_to_a_desk_ends; m=$?
+          T -p sim; s=$?
+          T -p worldd --lib; w=$?
+          T -p worldd --test join; j=$?
+          T -p worldd --test sit_by_kind; k=$?
+          T -p worldd --test carry_served -- walk_goal; g=$?
+          T -p worldd --test acts; a=$?
+          cp crates/sim/src/spots/mod.rs ../spots.rs; cp crates/worldd/tests/join.rs ../join.rs
+          off() { cargo test --locked --no-fail-fast "$@" > ../off.txt 2>&1; grep -E '^error' ../off.txt | head -5 >&2; grep -cE '^test .*FAILED$' ../off.txt; }
+          sed -i 's/ \&\& on_floor(p.world).is_some();/ \&\& p.at == p.world;/' crates/sim/src/spots/mod.rs; cmp -s crates/sim/src/spots/mod.rs ../spots.rs && echo "NOT TAKEN OUT"
+          o1=$(off -p worldd --lib a_walk_to_a_desk_ends); grep -E 'panicked at' -A3 ../off.txt | cut -c1-300
+          cp ../spots.rs crates/sim/src/spots/mod.rs
+          sed -i 's/if !keeps \&\& !beside {/if !keeps {/' crates/sim/src/spots/mod.rs; cmp -s crates/sim/src/spots/mod.rs ../spots.rs && echo "NOT TAKEN OUT"
+          o2=$(off -p sim --lib a_body_beside_the_asker); o3=$(off -p worldd --lib a_walk_to_a_desk_ends)
+          # How near bodies stand to one another at rest in the pinned history, without the rule and with it.
+          python3 - <<'P'
+          p='crates/worldd/tests/join.rs'; s=open(p).read()
+          a='    assert!(motions > 500, "the run wrote motion: {motions}");\n'
+          assert s.count(a)==1
+          s=s.replace(a,a+'''    {
+                  let mut nth: BTreeMap<Id, usize> = BTreeMap::new();
+                  let mut at: BTreeMap<Id, (Vec3, i64)> = BTreeMap::new();
+                  let mut near: BTreeMap<(usize, usize), (i64, i64, i64, [i64; 4])> = BTreeMap::new();
+                  let mut last: BTreeMap<usize, Vec<(i64, usize)>> = BTreeMap::new();
+                  for r in records.iter().filter(|r| !sim::recorder::is_input(r)) {
+                      let part = Part::read(r).unwrap();
+                      let Some(Value::Uint(t)) = part.rest.get(&answers::TICK) else { continue };
+                      let t = *t as i64;
+                      if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                          for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                              let n = nth.len();
+                              nth.entry(id).or_insert(n);
+                              let moved = at.get(&id).is_none_or(|(p, _)| *p != pose.position);
+                              if moved && pose.frame.node == ground() {
+                                  at.insert(id, (pose.position, t));
+                              } else if pose.frame.node != ground() {
+                                  at.remove(&id);
+                              }
+                          }
+                      }
+                      let still: Vec<(usize, Vec3)> = at.iter().filter(|(_, (_, since))| t - since >= 20).map(|(id, (p, _))| (nth[id], *p)).collect();
+                      last.clear();
+                      for (i, (a, p)) in still.iter().enumerate() {
+                          for (b, q) in still.iter().skip(i + 1) {
+                              let (dx, dz) = (p.x - q.x, p.z - q.z);
+                              let d = ((i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() / 1_000) as i64;
+                              last.entry(*a).or_default().push((d, *b));
+                              last.entry(*b).or_default().push((d, *a));
+                              if d < 1_000 {
+                                  let e = near.entry((*a.min(b), *a.max(b))).or_insert((d, t, t, [p.x / 1_000, p.z / 1_000, q.x / 1_000, q.z / 1_000]));
+                                  *e = (e.0.min(d), e.1, t, e.3);
+                              }
+                          }
+                      }
+                  }
+                  for ((a, b), (d, from, to, xz)) in &near {
+                      println!("REST pair {a} {b}: {d} mm, ticks {from} to {to}, at {xz:?}");
+                  }
+                  for (a, v) in &mut last {
+                      v.sort();
+                      let p = at.iter().find(|(id, _)| nth[id] == *a).map(|(_, (p, _))| (p.x / 1_000, p.z / 1_000));
+                      println!("REST end {a} at {p:?}: {:?}", &v[..v.len().min(3)]);
+                  }
+              }
+          ''')
+          open(p,'w').write(s)
+          P
+          H() { cargo test -p worldd --test join --locked -- --nocapture --exact motion_history_is_bit_identical_to_its_pinned_hash > ../$1.txt 2>&1; grep -E '^error' -A9 ../$1.txt | head -30; grep "motion history:" ../$1.txt; echo "REST-$1"; grep -oE 'REST .*' ../$1.txt | sort -V; }
+          H without; cp ../spots.rs crates/sim/src/spots/mod.rs; H with
+          echo "EXITS clippy=$c spot=$n desk=$m sim=$s worldd=$w join=$j kind=$k goal=$g acts=$a off=$o1/$o2/$o3"
+          [ $c$n$m$s$w$j$k$g$a$o1$o2$o3 = 000000000111 ]
