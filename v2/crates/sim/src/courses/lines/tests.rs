@@ -581,6 +581,7 @@ fn trial_a_long_round() {
         let mut c = Case::new([1_280_000, 5_065_000], 10 * M, 8 * M, false, &[[0, 0], [1, 1]], width);
         c.door = [side * 1_880_000, 250_000];
         c.way.line = way.iter().map(mm).collect();
+        c.way.line.dedup();
         c.stops = stops.iter().map(mm).collect();
         let began = std::time::Instant::now();
         let laid = match c.lay() {
