@@ -26,6 +26,10 @@ jobs:
         run: |
           cargo test -p sim --locked --lib nearest_point -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
           cargo test -p sim --locked --lib a_landing_off_the_ground -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
+          cargo test -p sim --locked --lib a_bounded_search -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
+          cargo test -p sim --locked --lib i8451 -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
+          cargo test -p worldd --locked --lib a_check_only_edit -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
+          cargo test -p worldd --locked --lib undo_twice -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
           cargo test -p sim --locked --lib a_surface_ -- --nocapture 2>&1 | grep -v "Compiling" | tail -n 40
       - name: The same nearest search over every triangle in an optimised build, and from the cells
         if: always()
@@ -38,11 +42,12 @@ jobs:
           def r(p,a,b):
               s=open(p).read(); assert s.count(a)==1,a; open(p,'w').write(s.replace(a,b))
           m='crates/sim/src/mover/mod.rs'
-          if sys.argv[1]=='1': r('crates/sim/src/walk/town.rs',"let (_, q) = s.nearest(at)?;","let (_, q) = exits::nearest(s.pieces(), at)?;")
+          if sys.argv[1]=='1': r('crates/sim/src/walk/town.rs',"let (_, q) = s.nearest_within(at, most, &|_| true)?;","let (_, q) = exits::nearest(s.pieces(), at)?;")
           elif sys.argv[1]=='2': r(m,"&& (all || d <= reach)","&& (all || d <= 4 * reach)")
+          elif sys.argv[1]=='4': r(m,"let last = (i128::from(most) + 2_000).pow(2);","let last = (i128::from(most) + 100_000_000).pow(2);")
           else: r(m,"            let all = (2 * out + 1) * (2 * out + 1) >= cells.len() as i64;","            let all = true;")
           P
-          for n in 1 2 3; do
+          for n in 1 2 3 4; do
             python3 /tmp/r.py $n
             if cargo test -p sim --locked --lib > red.txt 2>&1; then echo "GREEN $n"; exit 1; fi
             grep -h "^test .*FAILED\|test result\|panicked\|times the whole" red.txt
@@ -50,6 +55,7 @@ jobs:
               1) grep -q "a_landing_off_the_ground.*FAILED" red.txt;;
               2) grep -q "from_the_cells_about.*FAILED" red.txt;;
               3) grep -q "however_large.*FAILED" red.txt;;
+              4) grep -q "a_bounded_search.*FAILED" red.txt;;
             esac
             git checkout -q -- crates
           done
@@ -58,7 +64,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: { leg: [sim] }
+      matrix: { leg: [rust, sim, optimised, worldd, worldd-slow, worldd-long, worldd-edit-0, worldd-edit-1] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }

@@ -1212,6 +1212,9 @@ fn remember_orders(active: &mut Vec<Effect>, effects: &[Effect]) {
 pub type Entries = Vec<(String, replica::rules::json::Value)>;
 
 pub struct Config {
+    /// How many edits and undos the clock has handed off to be dropped ([`Clock::let_go`]).
+    #[cfg(test)]
+    let_go: Arc<std::sync::atomic::AtomicUsize>,
     /// Debug-only observation of the live map after a form's atomic effect/map commit (#7820).
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
@@ -1605,6 +1608,8 @@ impl Config {
 
     pub fn new(lineage: Scope, epoch: u64) -> Config {
         Config {
+            #[cfg(test)]
+            let_go: Arc::default(),
             #[cfg(any(test, debug_assertions))]
             form_committed: None,
             #[cfg(any(test, debug_assertions))]
@@ -2065,6 +2070,8 @@ impl EditsOf {
 }
 
 struct Clock {
+    #[cfg(test)]
+    let_go: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(any(test, debug_assertions))]
     form_committed: Option<FormCommitHook>,
     replica: Replica,
@@ -2547,9 +2554,9 @@ enum CheckJob {
     PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
-    /// #10197: committed edits with the ground their guards were judged on, dropped here for the same reason: in a world
-    /// 4 km a side that takes 9 to 15 ms. Nothing reads them again.
-    Spent(Vec<Planned>),
+    /// #10197: edits and undos that are over, written or not, with the ground they were judged on, dropped here for the
+    /// same reason: in a world 4 km a side that takes 9 to 15 ms. Nothing reads them again.
+    Spent(Vec<Box<dyn Send>>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
     PlaceClasses(Box<(Vec<sim::slots::PlaceAt>, BTreeSet<Id>)>),
 }
@@ -5397,7 +5404,7 @@ impl Clock {
                         })
                 };
                 let done = match (&mut self.bodies, maps, c.walk) {
-                    (Some(b), Some(maps), _) => b.commit_map(maps, write),
+                    (Some(b), Some(mut maps), _) => b.commit_map(&mut maps, write),
                     // A thing walkers go round never reaches the world without its maps.
                     (Some(_), None, true) => Err(Refused {
                         op: None,
@@ -5965,7 +5972,7 @@ impl Clock {
                         })
                     };
                     match (&mut self.bodies, maps) {
-                        (Some(b), Some(maps)) => b.commit_map(maps, write),
+                        (Some(b), Some(mut maps)) => b.commit_map(&mut maps, write),
                         _ => write(),
                     }
                 };
@@ -6258,7 +6265,7 @@ impl Clock {
     }
 
     fn undos(&mut self, now: Micros) {
-        let mut kept = Vec::new();
+        let (mut kept, mut spent) = (Vec::new(), Vec::<Box<dyn Send>>::new());
         for (id, checked) in std::mem::take(&mut self.undone) {
             let mut checked = checked;
             let mut keep = |c: &mut Result<crate::undo::Checked, Refused>| {
@@ -6269,18 +6276,19 @@ impl Clock {
                     kept.push(std::mem::take(&mut maps.surfaces));
                 }
             };
+            keep(&mut checked);
             let Some(o) = self.open.get(&id) else {
-                keep(&mut checked);
+                spent.push(Box::new(checked));
                 continue;
             };
             let (actor, sequence) = (o.actor, o.sequence);
             if expired(o.expiry, now) {
-                keep(&mut checked);
+                spent.push(Box::new(checked));
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
             let mut update = None;
-            let mut weather_stays = false;
+            let (mut weather_stays, mut held) = (false, None);
             let done = checked.and_then(|k| {
                 let crate::undo::Checked {
                     redo,
@@ -6290,6 +6298,7 @@ impl Clock {
                     souls,
                     maps,
                 } = k;
+                let (guard, classes, maps) = held.insert((guard, classes, maps));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -6351,7 +6360,7 @@ impl Clock {
                             .map_or(&self.structure, |u| &u.structure)
                             .check(live.tree(), list)
                             .map_err(refused)?;
-                        crate::undo::judge(&guard, &classes, &sizes, &bodies)?;
+                        crate::undo::judge(guard, classes, &sizes, &bodies)?;
                         if let Some(engine) = self.engine.as_ref() {
                             engine
                                 .clear_of_loads(live.tree(), preview.tree(), list)
@@ -6373,7 +6382,7 @@ impl Clock {
                     })
                 };
                 match (&mut self.bodies, maps) {
-                    (Some(b), Some(mut maps)) => {
+                    (Some(b), Some(maps)) => {
                         let mine = maps.checker.take();
                         b.commit_map(maps, write).map(|c| (c, mine))
                     }
@@ -6386,6 +6395,9 @@ impl Clock {
                     (None, _) => write().map(|c| (c, None)),
                 }
             });
+            if let Some(over) = held {
+                spent.push(Box::new(over));
+            }
             match done {
                 Ok((c, mine)) => {
                     self.unsealed = true;
@@ -6432,10 +6444,23 @@ impl Clock {
                 Err(r) => self.end(id, |c| c.edit_refusal(actor, sequence, &r)),
             }
         }
-        if !kept.is_empty()
-            && let Some(tx) = &self.edits
-        {
+        self.let_go(kept, spent);
+    }
+
+    /// Hands what the tick's edits and undos are done with to the edit checker's thread, to be dropped there (B12b,
+    /// #10197).
+    fn let_go(&self, kept: Vec<sim::walk::town::RebindSurfaces>, spent: Vec<Box<dyn Send>>) {
+        #[cfg(test)]
+        self.let_go
+            .fetch_add(spent.len(), std::sync::atomic::Ordering::SeqCst);
+        let Some(tx) = &self.edits else {
+            return;
+        };
+        if !kept.is_empty() {
             let _ = tx.send(CheckJob::Release(kept));
+        }
+        if !spent.is_empty() {
+            let _ = tx.send(CheckJob::Spent(spent));
         }
     }
 
@@ -6444,7 +6469,7 @@ impl Clock {
     /// whole, naming the failing operation. Placed nodes take their ids from the world's lineage, on the counter its
     /// intent ids use, so the two never meet.
     fn edits(&mut self, now: Micros) {
-        let (mut kept, mut spent) = (Vec::new(), Vec::new());
+        let (mut kept, mut spent) = (Vec::new(), Vec::<Box<dyn Send>>::new());
         let mut keep = |checked: &mut Result<Checked, Refused>| {
             if let Ok((.., Some(maps), _, _, _)) = checked {
                 kept.push(std::mem::take(&mut maps.surfaces));
@@ -6452,12 +6477,12 @@ impl Clock {
         };
         for (id, mut checked) in std::mem::take(&mut self.edited) {
             let Some(o) = self.open.get(&id) else {
-                keep(&mut checked);
+                spent.push(Box::new(checked));
                 continue;
             };
             let (actor, sequence, check) = (o.actor, o.sequence, o.check);
             if expired(o.expiry, now) {
-                keep(&mut checked);
+                spent.push(Box::new(checked));
                 self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
                 continue;
             }
@@ -6487,7 +6512,7 @@ impl Clock {
                     checked
                 }
                 Err(r) => {
-                    keep(&mut checked);
+                    spent.push(Box::new(checked));
                     Err(r)
                 }
             };
@@ -6499,13 +6524,12 @@ impl Clock {
             };
             let (checked, weather) = match weather {
                 Err(r) => {
-                    let mut checked = checked;
-                    keep(&mut checked);
+                    spent.push(Box::new(checked));
                     (Err(r), None)
                 }
                 Ok(w) => (checked, w),
             };
-            let checked = checked.and_then(|prepared| {
+            let stands: Result<(), Refused> = checked.as_ref().map_or(Ok(()), |prepared| {
                 if prepared.6.0 != definition_basis(self.replica.tree()) {
                     return Err(Refused {
                         op: None,
@@ -6540,8 +6564,17 @@ impl Clock {
                             detail: r.detail,
                         })?;
                 }
-                Ok(prepared)
+                Ok(())
             });
+            let checked = match stands {
+                Ok(()) => checked,
+                Err(r) => {
+                    spent.push(Box::new(checked));
+                    Err(r)
+                }
+            };
+            // The edit itself and its maps, kept past its commit or its refusal to be let go off the clock.
+            let mut held = None;
             // #8271: a check-only edit, judged by every guard below as its commit would be (the walkers' town's own
             // transaction among them, rolled back), and answered with what the commit would answer, a receipt with no
             // entries and no names; nothing is written, installed or kept for an undo.
@@ -6549,6 +6582,7 @@ impl Clock {
                 let judged = checked.and_then(|prepared| {
                     let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
                         prepared;
+                    let (c, maps) = held.insert((c, maps));
                     let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                     if let Some(b) = &self.bodies {
                         places.check(&b.slots, &b.runner.controller)?;
@@ -6562,7 +6596,7 @@ impl Clock {
                         sim::edit::check_guarded_classes_with(
                             &self.replica,
                             &mut reserved,
-                            &c,
+                            c,
                             current.as_deref().unwrap_or(&souls),
                             now,
                             structure,
@@ -6582,6 +6616,9 @@ impl Clock {
                     }
                     .map(|_| brought)
                 });
+                if let Some(over) = held {
+                    spent.push(Box::new(over));
+                }
                 self.steps.remove(&id);
                 match judged {
                     Ok(brought) => self.end(id, |_| {
@@ -6594,6 +6631,7 @@ impl Clock {
             let committed = checked.and_then(|prepared| {
                 let (c, souls, classes, mut reserved, maps, places, (_, update), brought) =
                     prepared;
+                let (c, maps) = held.insert((c, maps));
                 let structure = update.as_ref().map_or(&self.structure, |u| &u.structure);
                 if let Some(b) = &self.bodies {
                     places.check(&b.slots, &b.runner.controller)?;
@@ -6615,7 +6653,7 @@ impl Clock {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
                         &mut reserved,
-                        &c,
+                        c,
                         current.as_deref().unwrap_or(&souls),
                         now,
                         structure,
@@ -6625,7 +6663,7 @@ impl Clock {
                     )
                 };
                 let done = match (&mut self.bodies, maps) {
-                    (Some(b), Some(mut maps)) => {
+                    (Some(b), Some(maps)) => {
                         let mine = maps.checker.take();
                         b.commit_map(maps, commit).map(|c| (c, mine))
                     }
@@ -6637,11 +6675,14 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
-                done.map(|(done, mine)| (done, mine, places, before, update, brought, c))
+                done.map(|(c, mine)| (c, mine, places, before, update, brought))
             });
+            if let Some(over) = held {
+                spent.push(Box::new(over));
+            }
             let step = self.steps.remove(&id);
             match committed {
-                Ok((c, mine, places, before, update, brought, planned)) => {
+                Ok((c, mine, places, before, update, brought)) => {
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
@@ -6691,19 +6732,11 @@ impl Clock {
                         let entries = k.receipts.entries(id).to_vec();
                         edit_receipt((actor, sequence, id), entries, c.names, brought)
                     });
-                    spent.push(planned);
                 }
                 Err(r) => self.end(id, |k| k.edit_refusal(actor, sequence, &r)),
             }
         }
-        if let Some(tx) = &self.edits {
-            if !kept.is_empty() {
-                let _ = tx.send(CheckJob::Release(kept));
-            }
-            if !spent.is_empty() {
-                let _ = tx.send(CheckJob::Spent(spent));
-            }
-        }
+        self.let_go(kept, spent);
     }
 
     /// G2 (0.133, from #3998): a Soul's look put on its default body, one write of [`skills::wear::LOOK`] by the
@@ -10156,7 +10189,7 @@ impl Clock {
                         })
                 };
                 let done = match (&mut self.bodies, maps) {
-                    (Some(b), Some(maps)) => b.commit_map(maps, write),
+                    (Some(b), Some(mut maps)) => b.commit_map(&mut maps, write),
                     // A thing walkers go round never moves without its maps.
                     _ => Err(Refused {
                         op: None,
@@ -14002,6 +14035,8 @@ pub fn start<S: Storage + 'static>(
     let containers = crate::closed::Containers::of(&closed, world.tree());
     let closed_kinds = Arc::clone(&closed);
     let build = move || Clock {
+        #[cfg(test)]
+        let_go: Arc::clone(&cfg.let_go),
         #[cfg(any(test, debug_assertions))]
         form_committed: cfg.form_committed.take(),
         replica: world,
@@ -15615,18 +15650,18 @@ fn edit_checker(
                                 places.passages_after(
                                     t,
                                     &places_part,
-                                    maps.as_ref().map(|m| &m.live),
+                                    maps.as_ref().and_then(|m| m.live.as_ref()),
                                     seat_reach,
                                 )?;
                             }
                             stages.end(measures::EDIT_MAPS);
-                            if let Some(m) = &maps {
-                                let classes = m.live.whole_classes();
+                            if let Some(live) = maps.as_ref().and_then(|m| m.live.as_ref()) {
+                                let classes = live.whole_classes();
                                 stages.ground(
-                                    m.live.whole() || !classes.is_empty(),
-                                    m.live.why.or_else(|| classes.iter().find_map(|(_, w)| *w)),
-                                    m.live.squares(),
-                                    m.live.buildings(),
+                                    live.whole() || !classes.is_empty(),
+                                    live.why.or_else(|| classes.iter().find_map(|(_, w)| *w)),
+                                    live.squares(),
+                                    live.buildings(),
                                 );
                             }
                             Ok((
@@ -18577,6 +18612,8 @@ mod tests {
             offsets: vec![(0, 0)],
         };
         cfg.sky = Some(sim::daylight::Config::today(cal, 3695));
+        let over = Arc::clone(&cfg.let_go);
+        let over = || over.load(std::sync::atomic::Ordering::SeqCst);
         let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
         let set = |field, to| Op::Set {
             node: Ref::Node(root),
@@ -18660,12 +18697,13 @@ mod tests {
             ("the claim is redone", parameters_of(&Asked::Redo)),
             ("the storm is redone", parameters_of(&Asked::Redo)),
         ];
-        let mut now = now;
+        let (mut now, before) = (now, over());
         for (n, (what, p)) in steps.into_iter().enumerate() {
             let (kind, reason, v) = run(intent(2 + n as u64, now, p));
             assert_eq!(kind, 1, "{what}: {reason:?}");
             now = v;
         }
+        assert_eq!(over() - before, 6, "each is dropped off the clock (#10197)");
         world.stop();
         let mut live = initial;
         let mut roots = Vec::new();
@@ -18955,6 +18993,8 @@ mod tests {
         cfg.lockstep = true;
         cfg.measures = false;
         cfg.edits = Some(edit::World { creator, kinds });
+        let over = Arc::clone(&cfg.let_go);
+        let over = || over.load(std::sync::atomic::Ordering::SeqCst);
         let world = start(w.replica, toggles::rules(), store.clone(), cfg).unwrap();
         let place = Op::Place {
             name: 1,
@@ -19008,6 +19048,11 @@ mod tests {
             "a check-only edit the world would take is a receipt"
         );
         assert!(entries.is_empty(), "a check writes no entry");
+        assert_eq!(
+            over(),
+            1,
+            "and what it was judged on is dropped off the clock"
+        );
         let Value::Map(m) = decode(&checked).unwrap().value else {
             panic!("a frame")
         };
@@ -19035,6 +19080,7 @@ mod tests {
         let (kind, _, entries) = read(&placed);
         assert_eq!(kind, 1, "the edit commits");
         assert!(!entries.is_empty(), "the edit writes its entries");
+        assert_eq!(over(), 2, "an edit's too");
         assert_ne!(store.bytes(), before, "the edit is logged");
         world.stop();
     }

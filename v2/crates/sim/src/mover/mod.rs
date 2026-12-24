@@ -317,7 +317,7 @@ impl Body {
 thread_local! {
     /// How often [`Surface::keeps`] asked for the nearest point.
     pub(crate) static NEAREST_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many pieces [`Surface::nearest_where`] has read the triangles of.
+    /// How many pieces [`Surface::nearest_within`] has read the triangles of, each time it read them.
     pub(crate) static PIECES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -658,6 +658,19 @@ impl Surface {
     /// The cells about `at` are read, then those twice as far out. A piece none of the cells read has is farther off
     /// than they reach, so a point nearer than that is the nearest of all, and the first of several as near.
     pub fn nearest_where(&self, at: Vec3, ok: &dyn Fn(Vec3) -> bool) -> Option<(u32, Vec3)> {
+        self.nearest_within(at, i64::MAX, ok)
+    }
+
+    /// [`Self::nearest_where`] for a caller that takes no point farther than `most` (µm) from `at`: the search ends
+    /// there. A point is up to 1.5 mm off the edge it was found by, so one a little farther than `most` can still come:
+    /// the caller's own bound stays its own.
+    pub fn nearest_within(
+        &self,
+        at: Vec3,
+        most: i64,
+        ok: &dyn Fn(Vec3) -> bool,
+    ) -> Option<(u32, Vec3)> {
+        let last = (i128::from(most) + 2_000).pow(2);
         let (i, j) = (cell(at.x.into()), cell(at.z.into()));
         let Cut { pieces, cells, .. } = &*self.cut;
         let numbered = |q: u32| (q, &pieces[q as usize].piece);
@@ -681,19 +694,22 @@ impl Surface {
                 let of: BTreeSet<u32> = columns.flat_map(|(_, qs)| qs.iter().copied()).collect();
                 of.into_iter().collect()
             };
-            #[cfg(test)]
-            PIECES_READ.set(PIECES_READ.get() + read.len());
+            let off = |skip: &[u32]| {
+                #[cfg(test)]
+                PIECES_READ.set(PIECES_READ.get() + read.len());
+                exits::nearest_off(read.iter().map(|&q| numbered(q)), at, skip)
+            };
             let reach = (i128::from(out) * i128::from(SQUARE) * 1000).pow(2);
-            while let Some((d, q, p)) =
-                exits::nearest_off(read.iter().map(|&q| numbered(q)), at, &skip)
+            while let Some((d, q, p)) = off(&skip)
                 && (all || d <= reach)
+                && d <= last
             {
                 if ok(p) {
                     return Some((q, p));
                 }
                 skip.push(q);
             }
-            if all {
+            if all || last <= reach {
                 return None;
             }
             out *= 2;
