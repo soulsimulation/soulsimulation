@@ -580,8 +580,8 @@ fn a_bicycle_goes_300_m_round_a_wall_and_round_whoever_steps_in_its_way() {
     place.end();
 }
 
-/// No way that fits: into a pen with no gate. Refused by name before anything moves, with the nearest place it can come
-/// to; a steer there is taken.
+/// No way that fits: into a pen with no gate. Refused by name before anything moves, with about the nearest place it can
+/// come to; a steer there is taken.
 #[test]
 fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
     let place = Place::new("no-way");
@@ -597,7 +597,7 @@ fn a_place_it_cannot_come_to_is_refused_with_the_nearest_it_can() {
         .expect_err("no way into the pen");
     assert!(why.starts_with("no-way-for-its-size"), "{why}");
     assert!(place.ride().legs.iter().all(|l| l.3.is_none()), "unmoved");
-    let near = why.split("come to is (").nth(1).expect("the nearest place");
+    let near = why.split("can come to (").nth(1).expect("the nearest place");
     let near: Vec<f64> = near
         .split(')')
         .next()

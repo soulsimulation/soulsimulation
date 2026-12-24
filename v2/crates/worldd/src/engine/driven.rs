@@ -4,7 +4,7 @@
 //!
 //! - **`carrier:steer`** from the drive seat, parameter 1 a point on the ground as for a boat. Its way is searched off
 //!   the clock ([`DriveAsk`], [`sim::courses::driven::Seek`]) and is one it has room for and that is level enough, all
-//!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place it can come to. Asked under way, it brakes
+//!   along. None: `no-way-for-its-size`, nothing moved, and about the nearest place it can come to. Asked under way, it brakes
 //!   first and goes on from where it stands.
 //! - **On its way** it is on a course ([`F_COURSE`]) with its headings, its paces and a clock of its own; its riders'
 //!   frames are its slots, so they go with it, and nothing is written per tick.
@@ -1112,8 +1112,11 @@ impl Engine {
                 let next = near.map_or_else(
                     || "it has no room to move off from where it stands; next: rise, and wheel it to open ground".to_owned(),
                     |p| {
+                        if p == asked.at {
+                            return "it stands about as near as it can come; next: rise, and go on on foot".to_owned();
+                        }
                         format!(
-                            "the nearest it can come to is ({:.1}, {:.1}) m; next: carrier:steer there",
+                            "it can come to ({:.1}, {:.1}) m, about as near as there is room for it; next: carrier:steer there",
                             m(p[0]),
                             m(p[1])
                         )
