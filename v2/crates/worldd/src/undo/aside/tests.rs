@@ -173,14 +173,28 @@ fn i10415_with_no_clear_spot_so_near_it_is_refused_by_name() {
 #[test]
 fn i10415_what_has_to_be_exact_is_refused() {
     let w = world(&[([0, 0], 300), ([8_000, 0], 300), ([-2_000, 0], 300)]);
+    // One that was in the slot and was taken away: as the second box is, under another id.
+    let holder = w.boxes[2];
     let mut to = moves(&w, &[(w.boxes[1], [0, 0])]);
-    for pose in posed(&mut to).into_values() {
-        pose.frame = Frame {
-            node: w.boxes[2],
-            slot: Some(1),
+    let tree = w.live.tree();
+    let like = tree.node(tree.handle(w.boxes[1]).unwrap()).unwrap();
+    to[0].envelope.node = holder;
+    if let Body::Changes(cs) = &mut to[0].body {
+        cs[0].change = Change::Create {
+            node: Id::new(Scope([0x0e; 16]), 1).unwrap(),
+            kind: like.kind().clone(),
+            pose: Pose {
+                frame: Frame {
+                    node: holder,
+                    slot: Some(1),
+                },
+                position: Vec3::new(0, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields: like.fields().clone(),
         };
-        pose.position = Vec3::new(0, 0, 0);
-        pose.support = Support::Slot;
     }
     let why = |effects: Vec<Effect>| {
         let r = asked(&w, effects).expect_err("in its way");
