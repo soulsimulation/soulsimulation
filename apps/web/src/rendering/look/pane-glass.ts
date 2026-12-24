@@ -56,6 +56,9 @@ export const paneGlass = {
   /** Strength of what the inner faces mirror, and are lit by, of the inside (#9596: its picture); 1 is physical. 0, or no
    *  picture: they mirror the sky. */
   inside: 1,
+  /** How much softer they mirror what is farther away, as thick, slightly uneven glass does: levels of that picture for what is
+   *  as far from the pane as from the picture's middle. 0: as sharp as `roughness` leaves it. */
+  insideSoft: 0,
   /** Cast glass is thin in the middle and gathers at the rim: its depth there, as shares of `thickness` (1: even), and how many
    *  metres in from the rim it is deep. */
   middle: 1,
@@ -94,8 +97,8 @@ export const paneUniforms = {
   uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
   uPaneCovered: { value: 0 }, uPaneDepth: { value: new THREE.Vector3(1, 1, 1) },
 };
-/** The picture of the inside, its strength, and its last level, where all of a half space is one colour. */
-const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector2() }, ...mirrorPlace };
+/** The picture of the inside, its strength, its last level, where all of a half space is one colour, and `insideSoft`. */
+const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector3() }, ...mirrorPlace };
 export const PARS = /* glsl */`
 uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform vec3 uPaneDepth;
 `;
@@ -183,6 +186,8 @@ const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 			vec3 ray = mirrorMeet( transformNormalByInverseViewMatrix( reflect( - geometryViewDir, normal ), viewMatrix ) );
 			// no finer than the pixels: beside a rim neighbours look into quite other corners of the room
 			float lod = max( uPaneRoom.y * roughnessFactor * ( 2.0 - roughnessFactor ), min( uPaneRoom.y, log2( max( length( fwidth( normalize( ray ) ) ), 1e-6 ) ) + uPaneRoom.y + 2.0 ) );
+			float far = uMirrorMiddle.w > 0.5 ? distance( uMirrorAt + ray, vPaneAt ) / max( length( ray ), 1.0 ) : 0.0; // as the glaze has it (groups/ceramic.ts)
+			lod = min( uPaneRoom.y, lod + uPaneRoom.z * log2( 1.0 + far ) );
 			paneMirror = textureLod( uPaneInside, ray, lod ).rgb * uPaneRoom.x
 				* ( 0.04 + 0.96 * pow( 1.0 - clamp( dot( normal, geometryViewDir ), 0.0, 1.0 ), 5.0 ) );
 		}
@@ -230,7 +235,7 @@ function patchPane(shader: LookShader, phone: boolean): boolean {
   const at = (stage: 'vertexShader' | 'fragmentShader', anchor: string, text: string, where?: 'before') => insertShaderText(shader, stage, anchor, text, where), F = 'fragmentShader';
   return at('vertexShader', '#include <common>', CORNER) && at('vertexShader', '#include <begin_vertex>', VERTEX)
     && shader.fragmentShader.includes('#include <lights_fragment_begin>')
-    && at(F, '#include <common>', `${PARS}uniform float uPaneWhole;\nvarying vec4 vPane; varying vec3 vPaneAt;\n${SHARED}${phone ? '' : `uniform samplerCube uPaneInside; uniform vec2 uPaneRoom;\n${MEET.replaceAll('vEdenNightWorld', 'vPaneAt')}`}`)
+    && at(F, '#include <common>', `${PARS}uniform float uPaneWhole;\nvarying vec4 vPane; varying vec3 vPaneAt;\n${SHARED}${phone ? '' : `uniform samplerCube uPaneInside; uniform vec3 uPaneRoom;\n${MEET.replaceAll('vEdenNightWorld', 'vPaneAt')}`}`)
     && at(F, '#include <roughnessmap_fragment>', ROUGH) && (phone || at(F, '#include <normal_fragment_maps>', SURFACE))
     && at(F, '#include <opaque_fragment>', LIGHT(phone, !phone && shader.fragmentShader.includes('uniform sampler3D uVolume;')))
     && at(F, '#include <fog_fragment>', BEFORE_FOG, 'before') && at(F, '#include <fog_fragment>', phone ? AFTER_FOG_PHONE : AFTER_FOG);
@@ -380,7 +385,7 @@ registerLookFrame({
       paneUniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); paneUniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); paneUniforms.uPaneCovered.value = v.covered; paneUniforms.uPaneDepth.value.set(v.middle, v.rimDepth, Math.max(v.rimWidth, 1e-3));
     }
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
-    inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1);
+    inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1, v.insideSoft);
     // a merged batch or a second copy wears the same material: what was drawn last names them all
     for (const { object, material } of renderer.renderLists.get(scene, 0).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
     const here: THREE.Mesh[] = [];
