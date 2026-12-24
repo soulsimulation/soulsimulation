@@ -79,7 +79,7 @@ fn i10182_with_nobody_near_a_step_asks_nothing_of_the_world() {
     let steps = |u: &mut Under| {
         let began = std::time::Instant::now();
         for t in (0..lap).step_by(STEP as usize) {
-            std::hint::black_box(u.about(t));
+            std::hint::black_box(u.about(t).count());
             u.step(t, &met).unwrap();
         }
         began.elapsed().as_nanos() / u128::try_from(lap / STEP).unwrap()
