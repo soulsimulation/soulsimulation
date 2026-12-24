@@ -1721,11 +1721,7 @@ const IN_IT: i64 = 28_500;
 /// The world with [`GAP`], in which it has just come to stand before Bea, who does not go. Ada wants to go in between and
 /// does (`then`) what is to end by itself: what she said meanwhile is that she waits and until when at most, that no end
 /// of it is known, and that she waits no more.
-fn beside_one_held(
-    tag: &str,
-    from: i64,
-    then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> Got,
-) {
+fn beside_one_held(tag: &str, from: i64, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> Got) {
     let side = EDGES[2] + HALF[0] / 1_000;
     let wall = |id, x| turned(id, "plinth", [x, side + GAP + 200], 0, [2_600, 200, 1_000]);
     let by = [IN_IT, side + GAP / 2];

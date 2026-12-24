@@ -44,7 +44,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
-use replica::schedule::course::{Course, FULL_RATE};
+use replica::schedule::course::{Course, FULL_RATE, Table};
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky::{as_int, int};
 use replica::time::Micros;
@@ -1856,7 +1856,11 @@ impl Engine {
         // Under way it goes on there from the end of its way, when it is about to come to that and does not turn back for
         // it; else it brakes first, and the way there is searched from where it then stands.
         let moving = self.road.on.get(&id).map(|d| d.going.at(now));
-        let on = self.road.on.get(&id).is_some_and(|d| d.looks == Looks::On(a.id));
+        let on = self
+            .road
+            .on
+            .get(&id)
+            .is_some_and(|d| d.looks == Looks::On(a.id));
         let onward = self.road.on.get(&id).and_then(|d| d.on_from(to, now));
         let from = onward.or(moving).unwrap_or(driven.at);
         let far = |k: usize| i128::from(to[k] - from.at[k]) * i128::from(to[k] - from.at[k]);
@@ -2008,7 +2012,10 @@ impl Engine {
         }
         Err(match on {
             true => Refusal {
-                detail: format!("{}; meanwhile it goes on to where it was steered", refused.detail),
+                detail: format!(
+                    "{}; meanwhile it goes on to where it was steered",
+                    refused.detail
+                ),
                 ..refused
             },
             false => refused,

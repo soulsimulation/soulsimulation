@@ -659,7 +659,7 @@ impl Seek {
 
     /// The bend from `pose`, on a circle of the radius `turn`, that brings its front to face `aim`, and the straight there;
     /// `None` for a point inside that circle.
-    fn toward(&self, pose: Pose, aim: Xz, turn: i64) -> Option<Vec<Pose>> {
+    pub(super) fn toward(&self, pose: Pose, aim: Xz, turn: i64) -> Option<Vec<Pose>> {
         // Which side the point lies of the front, seen from pose `p`: +, its own +x; 0, straight on.
         let side = |p: Pose| {
             let [right, ahead] = axes(p.yaw);

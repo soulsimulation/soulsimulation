@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { coreLibrary } from '@souls/world-compiler';
+// @ts-expect-error the look gate is plain JS.
 import { shapeInMetres } from '../../../../tools/entry/look.mjs';
 import { buildKit, parseKitArgs } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
