@@ -294,8 +294,7 @@ fn candidate(copy: &impl Read, rules: &Rules, body: Id, soul: Id, c: &Candidate)
     // read on the copy, outside the read set, so a busy room does not send every act in it to a re-check; the clock
     // thread asks again on the live tree before it commits the candidate it takes (`answers`), so a mark set since
     // still binds.
-    if replica::who_may::refusal_of(replica::who_may::ownership_read(copy, c.this), soul).is_some()
-    {
+    if replica::who_may::kept_from_read(copy, c.this, (soul, body)).is_some() {
         return no("object.private", r);
     }
     let (this_id, body_id) = (show(c.this), show(body));

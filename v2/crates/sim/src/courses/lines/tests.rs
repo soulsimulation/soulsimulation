@@ -783,3 +783,72 @@ fn a_thing_drawn_onto_its_way_goes_over_all_the_ground_between() {
     let stays = Swept::drawn(&c.make, pose(0, 0), pose(0, 0));
     assert!(stays.nearer([3 * M, 3 * M], 300_000).is_none());
 }
+
+/// #10440: each number of a line, of what goes by itself and of what is driven, at the most and the least a kind may have,
+/// one at a time and all at once: it is laid and runs, with somebody who comes and somebody who is getting on, or it is
+/// refused by name.
+#[test]
+fn every_number_of_a_line_at_its_most_and_least_is_run_or_refused() {
+    use crate::courses::driven::Moving;
+    use replica::kinds::defined::{TOP, most_of};
+    let ride = |n: [i128; 4]| {
+        parse(&format!(
+            r#"{{"ride":{{"line":{{"along":["w"],"calls_at":["s"],"stands_ms":{},"waits_ms":{}}},"returns":false,"speed_mm_s":{},"turn_mm":{},"ground":"level"}}}}"#,
+            n[0], n[1], n[2], n[3]
+        ))
+        .unwrap()
+    };
+    let of = |k| most_of(TOP.named(k, false)).0;
+    let most = ["stands_ms", "waits_ms", "speed_mm_s", "turn_mm"].map(of);
+    let plain = [20_000, 60_000, 8_000, 10_000];
+    let mut tried = vec![most, [1; 4]];
+    for k in 0..4 {
+        for n in [most[k], 1, 0, -most[k]] {
+            let mut one = plain;
+            one[k] = n;
+            tried.push(one);
+        }
+    }
+    let mut laid = 0;
+    for n in tried {
+        let entry = ride(n);
+        let Some(section) = Section::of(&entry) else {
+            continue;
+        };
+        for (name, mut c) in cases() {
+            c.section = Section {
+                returns: c.section.returns,
+                ..section.clone()
+            };
+            let turn = section.turn.unwrap();
+            c.make = made(c.make.half, turn, section.speed);
+            let l = match c.lay() {
+                Ok(l) => l,
+                Err(why) => {
+                    println!("{name} {n:?}: {}", why.name);
+                    continue;
+                }
+            };
+            laid += 1;
+            let table = l.course.load().unwrap();
+            for t in [0, table.period / 2, table.period, 400 * 86_400 * S] {
+                pose(&table, t);
+                let on = Moving {
+                    make: c.make.clone(),
+                    table: table.clone(),
+                    placed: 0,
+                };
+                on.over(on.span(t));
+            }
+            slowing(c.make.speed);
+            for who in [
+                Boarding::None,
+                Boarding::Coming(who(1)),
+                Boarding::Crossing(who(1)),
+            ] {
+                run(&l, section.waits, 60 * S, |_| who);
+            }
+        }
+    }
+    assert!(laid > 12, "{laid} were laid");
+}
