@@ -7,9 +7,11 @@
 //!   way or comes to it. Everybody reads where it is from these and the world's time; nothing is written as it goes.
 //! - **What is chosen** is [`sim::roam`]'s: here is its ground (the walkers' own, less what is near a passage or a place
 //!   somebody stands at to use a thing) and who is near (the walkers, and the loads being carried).
-//! - **What it costs.** A world whose entries name no such kind does nothing here. A thing nobody is near looks once in ten
-//!   seconds and writes nothing. It is no due time of the world's: a world falls asleep over it, and as its walk is read
-//!   from the time, it has gone on when the world wakes.
+//! - **What it costs.** A world where no kind roams only looks, each tick, whether one was defined. A thing nobody is near
+//!   looks once in ten seconds and writes nothing. It is no due time of the world's: a world falls asleep over it, and as
+//!   its walk is read from the time, it has gone on when the world wakes.
+//! - **Whose word it is.** A library kind's entry, or a creator's own definition, each revision by itself: the engine's
+//!   entries hold only those of a creator's kinds that carry or join something (`engine/physical.rs`).
 //! - **A start** reads the walks as the nodes hold them.
 //!
 //! Its home is where the tree has it, which never changes as it walks: a creator who moves the thing moves its home.
