@@ -225,6 +225,10 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
 #[test]
 fn i4932_who_is_private_is_waited_for_and_not_named() {
     let y = seeded("driven-private");
+    // Served once: its bodies are born.
+    let mut first = y.serve();
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
     let soul = y.w.souls[1];
     let bea = body_of(&y.w, soul);
     plant(&y.w, &[bea], replica::who_may::F_OWNER, soul.to_value());
