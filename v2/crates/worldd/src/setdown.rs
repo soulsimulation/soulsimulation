@@ -27,7 +27,9 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest, Told};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
+};
 use std::collections::BTreeMap;
 
 use replica::encode::{Name, Value};
@@ -36,11 +38,12 @@ use replica::intents::{Intent, Stand, Target};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Pose, Support, Vec3};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Place, Rules, Tree};
 use replica::world_model::show;
+use sim::compare::{Boxes, Pairs};
 use sim::edit::safety::{self, Guard, Known, Who};
 use sim::ground::scene::{slot_point, xform_to};
 use sim::setdown::{self as e4, What};
@@ -54,6 +57,9 @@ type R<T> = Result<T, Refusal>;
 
 /// The verb of a set-down.
 pub const VERB: &str = "hands:set-down";
+/// The name by which a receipt says, beside its words, that what was put down counts as somebody else's now
+/// (`replica::who_may::counts_as`).
+pub const COUNTS_AS: &str = "souls:counts-as";
 /// The namespace of a placement word or a facing in the intent: a text in a part is a namespaced name
 /// (`v2/docs/effects.md`), so `here` is sent as `place:here`.
 pub const NS: &str = "place:";
@@ -293,6 +299,8 @@ pub struct Checked {
     pub surface: Id,
     pub at: Vec3,
     pub beside: BTreeMap<Id, Rests>,
+    /// Whether what it goes in and what it stands on were private to someone else when it was chosen ([`shut`]).
+    pub shut: [bool; 2],
 }
 
 /// The ask of intent `id` driving `body`: its thing, words and facing, or the reason it is not one. `at`: the tick's
@@ -596,7 +604,7 @@ pub fn check(
             header,
             mint,
         };
-        e4::plan_told(&mut w, &ask, a.at)
+        e4::plan_told(&mut w, &ask, a.at, a.clock)
     });
     // #8833: a place out of reach, with where to stand for it as a fact beside the words.
     let planned = planned.map_err(|n| far_told(n, open))?;
@@ -642,6 +650,7 @@ pub fn check(
         surface,
         at,
         beside,
+        shut: not_ones_own(copy.tree(), [parent, surface], a.soul),
     })
 }
 
@@ -1057,13 +1066,98 @@ fn beside<'a>(
         })
 }
 
+/// A thing that a form brings to rest and that is not written yet ([`landing`]): the node it goes to, where in that
+/// node's frame, and whether it is only made then.
+pub struct Landing {
+    thing: Id,
+    on: Id,
+    at: Vec3,
+    turn: Quat,
+    made: bool,
+}
+
+/// The things `effects`, not written yet, move or make: each that goes to a place with a point or to none.
+pub fn landing<'a>(tree: &Tree, effects: impl Iterator<Item = &'a Effect>) -> Vec<Landing> {
+    let mut out = Vec::new();
+    let mut lands = |thing: Id, pose: &Pose, made: bool| {
+        let (on, turn) = (pose.frame.node, pose.orientation);
+        out.extend(point_in(tree, pose).map(|at| Landing {
+            thing,
+            on,
+            at,
+            turn,
+            made,
+        }));
+    };
+    for e in effects {
+        match &e.body {
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => lands(*node, pose, false),
+            Body::Changes(changes) => {
+                for c in changes {
+                    match &c.change {
+                        Change::Create { node, pose, .. } => lands(*node, pose, true),
+                        Change::Reparent { node, pose, .. } => lands(*node, pose, false),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where `pose` is in the frame of the node it is on or in; none in a place with no point (a hand).
+fn point_in(tree: &Tree, pose: &Pose) -> Option<Vec3> {
+    let point = match pose.frame.slot {
+        Some(slot) => slot_point(tree, tree.handle(pose.frame.node)?, slot)?,
+        None => Vec3::ZERO,
+    };
+    point.plus(pose.position).ok()
+}
+
+impl Landing {
+    /// Whether it goes to `parent` or `surface`, within [`BESIDE`] of point `at` of `parent`.
+    fn near(&self, tree: &Tree, [parent, surface]: [Id; 2], at: Vec3) -> bool {
+        let close = |a: i64, b: i64| a.abs_diff(b) <= BESIDE;
+        [parent, surface].contains(&self.on)
+            && e4::across(tree, parent, at, self.on)
+                .is_ok_and(|p| close(p.x, self.at.x) && close(p.z, self.at.z))
+    }
+}
+
 /// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
 /// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
-/// changes nothing.
-pub fn came(tree: &Tree, rules: &Rules, c: &Checked) -> bool {
-    beside(tree, [c.parent, c.surface], c.at, (c.thing, &c.souls)).any(|(id, rests)| {
-        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, &c.outline)
+/// changes nothing. `lands` is what forms put there and is written after it, counted the same way; one only made then is
+/// not there to be measured, and counts wherever it is near. All of it is compared as a choice of place compares what
+/// lies there ([`Pairs`]).
+pub fn came(tree: &Tree, rules: &Rules, c: &Checked, lands: &[Landing]) -> bool {
+    let Some(own) = Boxes::outlines(c.outline.clone()) else {
+        return false;
+    };
+    let pairs = Pairs::default();
+    let own = (&own, &pairs);
+    let to = [c.parent, c.surface];
+    beside(tree, to, c.at, (c.thing, &c.souls)).any(|(id, rests)| {
+        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, own)
+    }) || lands.iter().any(|l| {
+        let there = (l.thing, l.on, l.at, l.turn);
+        l.thing != c.thing
+            && l.near(tree, to, c.at)
+            && (l.made || e4::will_meet(rules, tree, there, c.parent, own))
     })
+}
+
+/// Which of `on` are private to someone other than `soul`.
+fn not_ones_own(tree: &Tree, on: [Id; 2], soul: Id) -> [bool; 2] {
+    on.map(|n| replica::who_may::private_to(tree, n, soul).is_some())
+}
+
+/// Whether what `c` goes in or stands on was made private to someone other than `soul` since that was chosen: it is
+/// planned again, so the words asked for choose as on a thing that was private all along.
+pub fn shut(tree: &Tree, c: &Checked, soul: Id) -> bool {
+    let now = not_ones_own(tree, [c.parent, c.surface], soul);
+    now.iter().zip(c.shut).any(|(now, then)| *now && !then)
 }
 
 /// The commit's lookups: the thing is still in the same hand of the same body, and its new parent still stands.

@@ -9,9 +9,9 @@
 //! `cargo test -p worldd --test acts shared_meal -- --nocapture`.
 use super::*;
 
-/// Every move the parts of `links` were given, in log order: the body, the node it aims at and the contact it names
-/// (the `souls:form-move` record a viewer draws it from).
-fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String)> {
+/// Every move the parts of `links` were given, in log order: the body, the node it aims at, the contact it names and
+/// the hands it is made with (the `souls:form-move` record a viewer draws it from).
+fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String, Vec<String>)> {
     let scopes: Vec<_> = links.iter().map(|l| worldd::parts::scope_of(*l)).collect();
     let mut out = Vec::new();
     for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
@@ -39,7 +39,18 @@ fn part_moves(store: &Mem, links: &[Id]) -> Vec<(Id, Id, String)> {
                     Some(Value::Text(t)) => t.as_str().to_owned(),
                     _ => String::new(),
                 };
-                out.push((body, target, contact));
+                let hands = match r.get(&4) {
+                    Some(Value::Array(limbs)) => limbs
+                        .iter()
+                        .filter_map(|l| match l {
+                            Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+                            _ => None,
+                        })
+                        .filter(|l| l.starts_with("souls:hand-"))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                out.push((body, target, contact, hands));
             }
         }
     }
@@ -194,6 +205,8 @@ fn lunch_with(diners: usize, listed_later: bool) {
     // The cook's ladle, which it takes with the pot (#9134).
     const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
     rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
+    const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
+    rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
     let slot_of = |n: &str| {
         let i = meal
             .get("slots")
@@ -217,6 +230,18 @@ fn lunch_with(diners: usize, listed_later: bool) {
     for k in 0..n {
         built.push(create(member(k), WALKER, g, at(k)));
     }
+    // #10386: with two diners the cook comes with a thing in its left hand, so its ladle goes to the right.
+    let cook_hand = if diners == 2 {
+        let (_, mut held) = create(id(690), VESSEL, member(0), Vec3::ZERO);
+        if let Change::Create { pose, .. } = &mut held {
+            pose.frame.slot = Some(1);
+            pose.support = Support::Slot;
+        }
+        built.push((member(0), held));
+        "souls:hand-right"
+    } else {
+        "souls:hand-left"
+    };
     let initial = world_of(zone_place(), built);
     let store = Mem::with(Vec::new());
     let start = |table: &Json, store: Mem| {
@@ -570,11 +595,16 @@ fn lunch_with(diners: usize, listed_later: bool) {
     }
     let ladled = part_moves(&store, &at_pot);
     assert!(!ladled.is_empty(), "{label}: the cook's hand moves");
-    for (body, target, contact) in &ladled {
+    for (body, target, contact, hands) in &ladled {
         assert_eq!(
             (*body, *target, contact.as_str()),
             (member(0), circle(), "pot"),
             "{label}: the cook's hand at the pot"
+        );
+        assert_eq!(
+            hands,
+            &[cook_hand],
+            "{label}: the hand that holds its ladle"
         );
     }
     // #8301: each diner's eating hand goes to the bowl of its own place: every dine move it is given names the table
@@ -597,12 +627,46 @@ fn lunch_with(diners: usize, listed_later: bool) {
             .unwrap();
         let mine: Vec<_> = moves.iter().filter(|m| m.0 == member(k)).collect();
         assert!(!mine.is_empty(), "{label}: diner {k}'s hand moves");
-        for (_, target, contact) in &mine {
+        for (_, target, contact, hands) in &mine {
+            assert_eq!(
+                hands,
+                &["souls:hand-left"],
+                "{label}: diner {k} eats with the hand that took the spoon"
+            );
             assert_eq!(*target, circle(), "{label}: diner {k} eats at the table");
             assert_eq!(contact, own, "{label}: diner {k}'s hand at its own bowl");
         }
     }
     assert_eq!(other, 0, "{label}: nothing but the acts' own records");
+    // #9134: all leave in one tick: each puts back what it took, so the table has all its ladles and spoons again.
+    let t = t + 125 * SECOND;
+    let leave = |k: usize| {
+        let verb = if k == 0 {
+            "test:leave_cook"
+        } else {
+            "test:leave_diner"
+        };
+        intent_bytes(member(k), 50, verb, Some(circle()), BTreeMap::new())
+    };
+    ok(
+        all((0..n).map(leave).collect(), t + 1, t + 10 * SECOND),
+        "all left",
+    );
+    let r = replay(&initial, &store);
+    let tree = r.tree();
+    let table = tree
+        .handle(circle())
+        .and_then(|h| tree.node(h))
+        .expect("the table");
+    assert_eq!(
+        [32, 33].map(|f| table.fields().get(&f).cloned()),
+        [Some(Value::Uint(6)), Some(Value::Uint(12))],
+        "{label}: ladles and spoons as at first"
+    );
+    for k in 0..n {
+        let kept = r.children(member(k), None).unwrap_or_default().len();
+        assert_eq!(kept, usize::from(k == 0 && diners == 2), "{label}: {k}");
+    }
     println!(
         "#8131 {label}: served at {served}, bread passed {passed} times, finished at {finished}; {} part runs",
         runs.len()

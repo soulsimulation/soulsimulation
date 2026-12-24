@@ -4,6 +4,7 @@
 //! - **The choice of its places** ([`choose::Choice`]): resting places round its home, each pair joined by ways it may
 //!   walk whatever their bow, all of it on ground a grown body may stand on, clear of passages, of places where somebody
 //!   stands to use a thing, and of everybody who stands still.
+//! - **Setting out** ([`keep::onto`]): it goes within seconds of being given a walk, each in its own time.
 //! - **Keeping clear** ([`keep::look`]): when somebody comes along its way, it goes aside or stands, waits, and goes back to
 //!   its walk; when somebody comes to it, it waits for them. It never holds anybody up: nobody's way is planned round it.
 //!

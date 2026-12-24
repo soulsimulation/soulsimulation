@@ -7,12 +7,12 @@ use archive::{
     Archiver, Segment, fetch, rebuild_bundles, restore, state_hash, stored_bundles, words,
     words_in_bundle, words_in_object,
 };
-use directoryd::directory::store::{Memory, Object, Store, When};
+use directoryd::directory::store::{Memory, Object, Store, Tag, When, md5};
 use replica::effects::{Header, Refusal, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
 use replica::history::timeline::Timeline;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -2199,7 +2199,9 @@ fn many_older_copies_go_a_few_at_a_time_and_none_another_index_names() {
     let mut left = named.clone();
     left.extend(elsewhere);
     assert_eq!(bundles_and_rows(&store).0, left);
-    assert_eq!(go(60, &BTreeSet::new()), 1, "nobody names it any more");
+    // The other index named it until now: a reader who has that one may still come for it.
+    assert_eq!(go(119, &BTreeSet::new()), 0, "a grace once more");
+    assert_eq!(go(120, &BTreeSet::new()), 1, "nobody names it any more");
     assert_eq!(bundles_and_rows(&store).0, named);
 }
 
@@ -3013,4 +3015,299 @@ fn a_forks_bundles_tell_nothing_of_a_kept_field() {
         without("kept-as-made") > 0 && without("kept-when-set") > 0,
         "as a build from before makes them"
     );
+}
+
+/// A store that keeps what was asked of it, each call's name and key, and whose list says of each object what `tags`
+/// makes of its bytes.
+struct Asked {
+    store: Memory,
+    tags: fn(&[u8]) -> Tag,
+    calls: RefCell<Vec<(&'static str, String)>>,
+    /// Whether the answer to a delete is lost once it is done.
+    lost: Cell<bool>,
+}
+
+impl Asked {
+    fn note(&self, call: &'static str, key: &str) {
+        self.calls.borrow_mut().push((call, key.to_owned()));
+    }
+
+    /// The calls for a bundle, no day's index, since the last time this was asked.
+    fn for_bundles(&self) -> Vec<(&'static str, String)> {
+        let calls = self.calls.take().into_iter();
+        calls
+            .filter(|(call, k)| {
+                *call != "list" && k.contains("/bundles/") && !k.ends_with("/index")
+            })
+            .collect()
+    }
+
+    /// Every public object, by its key.
+    fn public(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let keys = self.store.keys().into_iter();
+        keys.filter(|k| !k.contains("/archive/"))
+            .map(|k| {
+                let bytes = self.store.get(&k).unwrap().unwrap().bytes;
+                (k, bytes)
+            })
+            .collect()
+    }
+
+    /// `bytes` at `key`, whatever is there.
+    fn lay(&self, key: &str, bytes: &[u8]) {
+        self.store.delete(key).unwrap();
+        self.store.put(key, bytes, When::Absent).unwrap();
+    }
+}
+
+impl Store for Asked {
+    fn get(&self, key: &str) -> archive::R<Option<directoryd::directory::store::Object>> {
+        self.note("get", key);
+        self.store.get(key)
+    }
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
+        self.note("put", key);
+        match self.store.put(key, bytes, when) {
+            // As a served world's store does: a public object that has no hash in its key is written over.
+            Err(e)
+                if e.name == "precondition-failed"
+                    && when == When::Absent
+                    && !key.contains("/archive/")
+                    && !key.contains('-') =>
+            {
+                let there = self.get(key)?.expect("it is there");
+                if there.bytes == bytes {
+                    return Ok(there.etag);
+                }
+                self.store.put(key, bytes, When::Is(&there.etag))
+            }
+            done => done,
+        }
+    }
+    fn list(&self, prefix: &str) -> archive::R<Vec<String>> {
+        self.note("list", prefix);
+        self.store.list(prefix)
+    }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        let one = |k: String| {
+            let tag = (self.tags)(&self.store.get(&k)?.expect("listed").bytes);
+            Ok((k, tag))
+        };
+        self.list(prefix)?.into_iter().map(one).collect()
+    }
+    fn delete(&self, key: &str) -> archive::R<()> {
+        self.note("delete", key);
+        self.store.delete(key)?;
+        match self.lost.get() {
+            true => Err(Refusal {
+                name: "store-unreachable",
+                detail: "staged: the answer is lost".into(),
+            }),
+            false => Ok(()),
+        }
+    }
+}
+
+/// What a store's list says of an object: its MD5, as R2's does; nothing, as a folder's; or something of its own.
+const TAGS: [fn(&[u8]) -> Tag; 3] = [
+    |b| Tag(Some((b.len() as u64, md5(b)))),
+    |_| Tag::default(),
+    |b| Tag(Some((b.len() as u64, to_hex(&replica::ids::sha256(b))))),
+];
+
+/// #10008: `run` archives the same world over again, as a start does, on a store whose list says `tags`. Whatever that
+/// is, what the store lacks is sent, a minute that no index names is named again, and the public history ends as the
+/// first run left it. Where the list says each object's MD5, no minute is sent that is there, nor read back, but for the
+/// newest: a fork's is still open, and is published as it stands.
+fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: impl Fn(&Asked)) {
+    use replica::history::DayIndex;
+    let store = Asked {
+        store: Memory::default(),
+        tags,
+        calls: RefCell::default(),
+        lost: Cell::default(),
+    };
+    let says = tags(b"a") == TAGS[0](b"a");
+    let nothing: [(&str, String); 0] = [];
+    run(&store);
+    let whole = store.public();
+    let is_bundle = |k: &&String| k.contains("/bundles/") && !k.ends_with("/index");
+    let bundles: Vec<String> = whole.keys().filter(is_bundle).cloned().collect();
+    assert!(bundles.len() >= 4, "several minutes: {bundles:?}");
+    let newest = bundles.last().unwrap();
+    let closed = || {
+        let calls = store.for_bundles().into_iter();
+        calls.filter(|(_, k)| k != newest).collect::<Vec<_>>()
+    };
+    closed();
+
+    run(&store);
+    match says {
+        true => assert_eq!(closed(), nothing, "no closed minute again"),
+        false => assert_eq!(closed().len(), 2 * (bundles.len() - 1), "each compared"),
+    }
+    assert!(store.public() == whole, "and the same history");
+
+    let lost = [&bundles[0], &bundles[2]];
+    for key in lost {
+        store.store.delete(key).unwrap();
+    }
+    run(&store);
+    if says {
+        let sent = lost.map(|k| ("put", k.clone()));
+        assert_eq!(closed(), sent, "what the store lacks");
+    }
+    assert!(store.public() == whole, "and the same history");
+
+    let day = format!("{}index", &bundles[0][..bundles[0].rfind('/').unwrap() + 1]);
+    let mut index = DayIndex::read(&whole[&day]).unwrap();
+    index.bundles.truncate(1);
+    store.lay(&day, &index.to_bytes().unwrap());
+    closed();
+    run(&store);
+    if says {
+        assert_eq!(closed(), nothing, "they are there");
+    }
+    assert!(store.public() == whole, "and the index names them again");
+
+    // A minute that is another's by one bit, which only a key without a hash can be: it is written over.
+    if !bundles[1].contains('-') {
+        let mut bad = whole[&bundles[1]].clone();
+        bad[9] ^= 1;
+        store.lay(&bundles[1], &bad);
+        run(&store);
+        assert!(store.public() == whole, "the minute is as it was made");
+    }
+}
+
+#[test]
+fn i10008_a_world_started_again_sends_only_the_minutes_that_are_not_there() {
+    let queue = Rc::new(RefCell::new(Vec::<Vec<u8>>::new()));
+    let q = queue.clone();
+    let mut w = script::world(
+        3,
+        10,
+        Some(Box::new(move |b: &[u8]| q.borrow_mut().push(b.to_vec()))),
+    );
+    for t in (0..360u64).chain(86_400..86_430) {
+        script::tick(&mut w, t * 20, 5, 7 * 20);
+    }
+    let parts = queue.borrow_mut().drain(..).collect::<Vec<_>>();
+    let root = w.tree.node(w.tree.root()).expect("root").id();
+    let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+    // From its log's first part, and from a cut: the parts before it come from the archive's closed objects.
+    let cut = parts.len() - 20;
+    for (cut, tags) in [(0, TAGS[0]), (cut, TAGS[0]), (cut, TAGS[1]), (cut, TAGS[2])] {
+        i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
+            let mut a = Archiver::open(store, PREFIX, &w.header, root, kind.clone()).unwrap();
+            a.packer.set_target(20_000);
+            let from = if a.durable_cursor() == 0 { 0 } else { cut };
+            a.resume_public(from as u64).unwrap();
+            for (n, p) in parts.iter().enumerate().skip(from) {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.flush().unwrap();
+        });
+    }
+}
+
+#[test]
+fn i10008_a_fork_started_again_sends_only_the_minutes_that_are_not_there() {
+    use replica::effects::{Body, Change, ChangeRec};
+    use replica::world_model::Audience;
+    let (_scratch, mut fork, base) = w3c_fork("again");
+    let zone = fork.header.zone;
+    let mut raws = vec![fork.head.clone()];
+    for minute in 1..=6u64 {
+        let change = Change::Set {
+            node: zone,
+            field: 77,
+            to: Value::Uint(minute),
+            by: None,
+        };
+        let body = Body::Changes(vec![ChangeRec {
+            change,
+            rest: Default::default(),
+        }]);
+        let at = minute as i64 * 60_000_000;
+        raws.push(w3c_fork_effect(
+            &mut fork,
+            at,
+            zone,
+            Audience::Everyone,
+            body,
+        ));
+    }
+    for tags in TAGS {
+        i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
+            let mut a = Archiver::open_based(store, PREFIX, &base).unwrap();
+            for (n, raw) in raws.iter().enumerate().skip(a.source_cursor() as usize) {
+                a.push(n as u64, raw.clone()).unwrap();
+            }
+            a.flush().unwrap();
+        });
+    }
+}
+
+/// #10008 with #10267: a fork is started again while a minute is open. The minute's last copy, which the start found in
+/// the store, gives way to one with less in it and is let go. Once the minute holds as much as before, that copy is sent
+/// again: what the index names is there, also when the store let the copy go and its answer was `lost`.
+#[test]
+fn a_copy_let_go_since_the_start_is_sent_again_when_it_is_made_again() {
+    for lost in [false, true] {
+        a_copy_let_go_is_sent_again(lost);
+    }
+}
+
+#[allow(clippy::disallowed_methods)] // A start for made-up times; no clock is read after it.
+fn a_copy_let_go_is_sent_again(lost: bool) {
+    let tag = if lost { "let-go-lost" } else { "let-go" };
+    let (_scratch, mut fork, base) = w3c_fork(tag);
+    let mut raws = vec![fork.head.clone()];
+    for second in 1..=3u64 {
+        let at = 60_000_000 + second as i64 * 1_000_000;
+        let raw = w3c_set(&fork.header, &mut fork.tree, at, second);
+        w3c_append(&mut fork, &raw);
+        raws.push(raw);
+    }
+    let store = Asked {
+        store: Memory::default(),
+        tags: TAGS[0],
+        calls: RefCell::default(),
+        lost: Cell::new(lost),
+    };
+    let start = || {
+        let a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+        assert_eq!(a.source_cursor(), 0, "its closed objects hold none of it");
+        a
+    };
+    let push = |a: &mut Archiver<&Asked>, parts: std::ops::Range<usize>| {
+        for n in parts {
+            a.push(n as u64, raws[n].clone()).unwrap();
+        }
+        a.publish_open().unwrap();
+        let (bundles, rows) = bundles_and_rows(&store.store);
+        let newest = rows.last().unwrap().1.clone();
+        assert!(bundles.contains(&newest), "{newest} is named and there");
+        newest
+    };
+    let last = push(&mut start(), 0..4);
+
+    let mut a = start();
+    assert_ne!(push(&mut a, 0..2), last, "less is in it");
+    let began = std::time::Instant::now();
+    let grace = std::time::Duration::from_secs(60);
+    let go = |a: &mut Archiver<&Asked>, at| {
+        let gone = a.shelf.let_go(at, grace, |_| BTreeSet::new(), |_| Ok(()));
+        gone.map_err(|e| e.name)
+    };
+    assert_eq!(go(&mut a, began), Ok(0));
+    let answer = if lost {
+        Err("store-unreachable")
+    } else {
+        Ok(1)
+    };
+    assert_eq!(go(&mut a, began + grace), answer);
+    assert!(!bundles_and_rows(&store.store).0.contains(&last), "it went");
+    assert_eq!(push(&mut a, 2..4), last, "and is made again");
 }

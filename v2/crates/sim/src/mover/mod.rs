@@ -13,6 +13,9 @@
 //! - **Rounding.** A point is put on the micrometre grid toward where the walk last stood, then checked: one that
 //!   rounding put outside its triangle falls back to the last point that was inside one. A slid point is moved
 //!   inwards by a micrometre at a time until it is on the piece's side of the edge.
+//! - **Something too low for its head** (#8145) is no edge of a piece: the pieces are cut for a usual body. A step that
+//!   would go under it is refused whole; of a body that walks it is taken along that thing's edge instead
+//!   ([`Surface::step_beside`]) where at least half of it is left there, and refused as before where less is.
 //! - **What is stored.** The pose (its frame is the body's parent, its support the surface with height 0, its height
 //!   the surface's at that point) and the velocity it moved at, relative to the frame. A step that changes neither
 //!   writes nothing; one that does gives T6's motion sample (`HandOff`, from mover to mover). A body standing on a
@@ -51,6 +54,9 @@ const SEAM: u32 = u32::MAX - 1;
 
 type R<T> = Result<T, Refusal>;
 
+/// What a step is refused by that would go under something too low for its body's head.
+const NO_HEADROOM: &str = "no-route";
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -66,6 +72,40 @@ fn div_round(n: i128, d: i128) -> i128 {
     } else {
         -((-n + d / 2) / d)
     }
+}
+
+/// How far off the edge of what is too low a step along it ends at least, µm: past the rounding of both its numbers.
+const BESIDE: i128 = 2;
+
+/// How many ways along such edges a step is tried by, of those that keep most of it: by a corner two are to be had, and
+/// between two low things four.
+const WAYS: usize = 4;
+
+/// The velocity `v` taken along the edge `p`–`q` of an outline, for a body at `a` outside it that `v` brings to `b` in
+/// `dt` µs, held off the edge by [`BESIDE`]. None where that way does not cross the edge (#8145).
+fn along(
+    [p, q]: [[i128; 2]; 2],
+    (a, b): ([i128; 2], [i128; 2]),
+    v: Vec3,
+    dt: i128,
+) -> Option<Vec3> {
+    let e = [q[0] - p[0], q[1] - p[1]];
+    let ee = e[0] * e[0] + e[1] * e[1];
+    let side = orient(p, q, a).signum();
+    let across = side * orient(p, q, b).signum() <= 0
+        && orient(a, b, p).signum() * orient(a, b, q).signum() <= 0;
+    if ee == 0 || side == 0 || !across {
+        return None;
+    }
+    let dot = i128::from(v.x) * e[0] + i128::from(v.z) * e[1];
+    // Off the edge, to the side the body is on.
+    let off = [-e[1] * side, e[0] * side];
+    let len = ee.isqrt() * dt;
+    let by = |k: usize| {
+        let w = div_round(dot * e[k], ee) + div_round(off[k] * BESIDE * 1_000_000, len);
+        i64::try_from(w).ok()
+    };
+    Some(Vec3::new(by(0)?, 0, by(1)?))
 }
 
 /// Which side of `a`–`b` the point `p` lies: positive to the left.
@@ -465,7 +505,7 @@ impl Surface {
             [start.x, start.z],
             [end.x, end.z],
         ) {
-            return refuse("no-route", "not enough headroom");
+            return refuse(NO_HEADROOM, "not enough headroom");
         }
         Ok(())
     }
@@ -475,6 +515,20 @@ impl Surface {
         let terrain = self.cut.terrain.as_deref();
         let (a, b) = ([a.x, a.z], [b.x, b.z]);
         self.cut.headroom.permits(terrain, body.extent(), a, b)
+    }
+
+    /// Whether the ground carries `body` straight from where it stands to `to` (x and z, µm) with headroom all the way:
+    /// the walk a step first tries ends on that very point, before a slope shortens it ([`Surface::step`]). On level
+    /// ground a step of that length ends there too, or neither does.
+    pub fn leads_to(&self, body: &Body, to: [i64; 2]) -> bool {
+        let p = body.pose.position;
+        let end = [i128::from(to[0]), i128::from(to[1])];
+        let from = [i128::from(p.x), i128::from(p.z)];
+        matches!(body.pose.support, Support::Surface { surface, .. } if surface == self.node)
+            && self.walk(body.piece, body.tri, from, end).2 == end
+            && self
+                .check_headroom(body, Vec3::new(to[0], p.y, to[1]))
+                .is_ok()
     }
 
     /// The outlines about `bb` (µm), grown by its radius, of what hangs too low for `body` alone:
@@ -737,6 +791,76 @@ impl Surface {
             .flat_map(|qs| qs.iter())
             .flat_map(|&q| &self.cut.pieces[q as usize].tris)
             .any(|(v, ..)| (0..2).all(|k| (v[0][k] + v[1][k] + v[2][k]) / 3 == p[k]))
+    }
+
+    /// Where the ground ends in the 16 m square `at` or on its border: each edge of it, µm, that no other of its
+    /// triangles lies along on the other side. The ground is on the left of an edge, from its first end to its second.
+    /// Two pieces that meet at a slant with corners of their own there leave the edge in: it is never left out wrongly.
+    pub fn edges(&self, at: (i64, i64)) -> Vec<[[i64; 2]; 2]> {
+        // A piece is listed in the square its far border lies on, but not in the one before its near border.
+        let about = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| (at.0 + x, at.1 + z));
+        let pieces: std::collections::BTreeSet<u32> = (about.iter())
+            .filter_map(|c| self.cut.cells.get(c))
+            .flat_map(|qs| qs.iter().copied())
+            .collect();
+        let side = i128::from(SQUARE) * 1000;
+        let (lo, hi) = (
+            [i128::from(at.0) * side, i128::from(at.1) * side],
+            [i128::from(at.0 + 1) * side, i128::from(at.1 + 1) * side],
+        );
+        // By the line an edge lies on where that is straight across or along, each with the way it runs; else by its ends.
+        type Run = (i128, i128, bool);
+        let mut lines: BTreeMap<(usize, i128), Vec<Run>> = BTreeMap::new();
+        let mut slant: std::collections::BTreeSet<[[i128; 2]; 2]> = Default::default();
+        for q in pieces {
+            let tris = &self.cut.pieces[q as usize].tris;
+            let flat = |(v, ..): &Tri| orient(v[0], v[1], v[2]) == 0;
+            for (v, _, across) in tris.iter().filter(|t| !flat(t)) {
+                // One that has no area is no ground on the other side.
+                let ends = |&k: &usize| tris.get(across[k] as usize).is_none_or(flat);
+                for k in (0..3).filter(ends) {
+                    let (a, b) = (v[k], v[(k + 1) % 3]);
+                    let meets = |i: usize| a[i].max(b[i]) >= lo[i] && a[i].min(b[i]) <= hi[i];
+                    if !(meets(0) && meets(1)) {
+                        continue;
+                    }
+                    match (0..2).find(|&i| a[i] == b[i]) {
+                        Some(i) => {
+                            let (from, to) = (a[1 - i], b[1 - i]);
+                            let run = (from.min(to), from.max(to), from < to);
+                            lines.entry((i, a[i])).or_default().push(run);
+                        }
+                        None => {
+                            slant.insert([a, b]);
+                        }
+                    }
+                }
+            }
+        }
+        let um = |p: [i128; 2]| p.map(|v| v as i64);
+        let mut out: Vec<[[i64; 2]; 2]> = (slant.iter())
+            .filter(|&&[a, b]| !slant.contains(&[b, a]))
+            .map(|&[a, b]| [um(a), um(b)])
+            .collect();
+        for ((i, on), runs) in lines {
+            let mut ends: Vec<i128> = runs.iter().flat_map(|r| [r.0, r.1]).collect();
+            ends.sort_unstable();
+            ends.dedup();
+            for w in ends.windows(2) {
+                let runs_so = |up: bool| {
+                    let over = |r: &&Run| r.2 == up && r.0 <= w[0] && w[1] <= r.1;
+                    runs.iter().any(|r| over(&r))
+                };
+                let (up, down) = (runs_so(true), runs_so(false));
+                if up == down {
+                    continue;
+                }
+                let end = |v: i128| um(if i == 0 { [on, v] } else { [v, on] });
+                let ends = if up { [w[0], w[1]] } else { [w[1], w[0]] };
+                out.push(ends.map(end));
+            }
+        }
+        out
     }
 
     /// The piece and triangle holding `p`, other than piece `not`.
@@ -1035,6 +1159,76 @@ impl Surface {
             target = s;
             entry = None;
         }
+    }
+
+    /// [`Surface::step`] of a body that walks (#8145): where that step is refused for something too low for its head, the
+    /// step along that thing's edge, as one into a wall goes along the wall. It is a step like any other, held to the same
+    /// room over it, and no longer than what was asked. Where less than half of that is left, more at the edge than along
+    /// it or in a corner, the body stands and the step is refused as before: it would creep, and its walk not end. Only
+    /// the few ways that keep most of it ([`WAYS`]) are walked. A dry run asks [`Surface::step`]: a line under something is
+    /// not clear, whatever leads along it.
+    ///
+    /// Who chose `input` kept clear of everybody near by the step it asked for, not by the one along the edge. Of each
+    /// such step `keeps` is asked, with where the step asked for would have ended (x, z) and where this one does: it is
+    /// taken only on a yes.
+    pub fn step_beside(
+        &self,
+        body: &mut Body,
+        input: ControllerInput,
+        dt: Micros,
+        at: Micros,
+        keeps: &dyn Fn([i64; 2], [i64; 2]) -> bool,
+    ) -> R<Option<HandOff>> {
+        let refused = match self.step(body, input, dt, at) {
+            Err(r) if r.name == NO_HEADROOM => r,
+            done => return done,
+        };
+        let (p, v, t) = (body.pose.position, input.velocity, i128::from(dt));
+        let to = |p: i64, v: i64| i128::from(p) + div_round(i128::from(v) * t, 1_000_000);
+        let (a, b) = (
+            [i128::from(p.x), i128::from(p.z)],
+            [to(p.x, v.x), to(p.z, v.z)],
+        );
+        let fit = |v: i128| i64::try_from(v).unwrap_or(if v < 0 { i64::MIN } else { i64::MAX });
+        let bb = [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ];
+        let point = |[x, z]: [i64; 2]| [i128::from(x), i128::from(z)];
+        let dot = |a: [i128; 2], b: [i128; 2]| a[0] * b[0] + a[1] * b[1];
+        let of = |w: Vec3| [w.x, w.z].map(i128::from);
+        // At least half as long as what was asked: a shorter one is refused below.
+        let half = |w: &Vec3| 4 * dot(of(*w), of(*w)) >= dot(of(v), of(v));
+        let mut ways: Vec<Vec3> = Vec::new();
+        for ring in self.low_over(body, bb.map(fit)) {
+            let n = ring.len();
+            let edges = (0..n).map(|k| [point(ring[k]), point(ring[(k + 1) % n])]);
+            ways.extend(edges.filter_map(|e| along(e, (a, b), v, t)).filter(half));
+        }
+        // The one that keeps most of the move; equals by their numbers, never by the order the outlines came in.
+        let asked = [b[0] - a[0], b[1] - a[1]];
+        let kept = |w: &Vec3| dot(of(*w), asked);
+        ways.sort_unstable_by_key(|w| (std::cmp::Reverse(kept(w)), w.x, w.z));
+        ways.dedup();
+        for velocity in ways.into_iter().take(WAYS) {
+            let mut moved = *body;
+            let beside = ControllerInput { velocity, ..input };
+            let Ok(sample) = self.step(&mut moved, beside, dt, at) else {
+                continue;
+            };
+            let q = moved.pose.position;
+            let went = [q.x - p.x, q.z - p.z].map(i128::from);
+            if dot(went, asked) > 0
+                && 4 * dot(went, went) >= dot(asked, asked)
+                && keeps(b.map(fit), [q.x, q.z])
+            {
+                *body = moved;
+                return Ok(sample);
+            }
+        }
+        Err(refused)
     }
 
     /// One tick of walking: `body` moves by `input` for `dt` µs, ending at world time `at`. Returns T6's motion
