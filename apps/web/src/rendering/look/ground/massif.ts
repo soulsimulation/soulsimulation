@@ -68,7 +68,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   // the slope's own line: a smoothed crest, so that a small notch in it is a notch and not a valley
   const smooth = new Float32Array(W), reach = Math.max(1, Math.round(0.16 * tall / step));
   { let sum = 0; for (let i = -reach; i <= reach; i++) sum += heights[clamp(i, 0, W - 1)]; for (let x = 0; x < W; x++) { smooth[x] = sum / (2 * reach + 1); sum += heights[clamp(x + reach + 1, 0, W - 1)] - heights[clamp(x - reach, 0, W - 1)]; } }
-  const RUN = 2.05, stepIn = Math.max(step * 1.25, top * RUN / 420), D = Math.ceil(top * RUN * 1.12 / stepIn) + 4;
+  const RUN = 2.05, stepIn = Math.max(step * 1.25, top * RUN / 420), D = Math.ceil(top * RUN * 1.2 / stepIn) + 4;
   const beds = bedsFor(top, seed + 3, tall * 0.085), thin = bedsFor(top, seed + 4, tall * 0.022), read = (t: Float32Array, y: number) => { const p = clamp(y / beds.step, 0, 1023.99), i = p | 0; return t[i] + (t[i + 1] - t[i]) * (p - i); };
   // the slope: flat out on the plain, 20 degrees where rubble lies, then steeper to the rim, then the flat top. A few large
   // buttresses stand out of it; between them the slope lies back. All that is large is worked out on a grid four times as coarse
@@ -76,9 +76,9 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   for (let x = 0; x < w; x++) {
     const full = Math.min(W - 1, x * wide), crest = Math.max(heights[full], 0.5), body = Math.max(1, 0.25 * crest + 0.75 * smooth[full]), run = RUN * body, X = x * wide * step * unit;
     for (let z = 0; z < d; z++) {
-      const Z = z * wide * stepIn * unit, bent = X + 0.22 * (noise(X * 1.7, Z * 1.7, seed + 5) - 0.5) + 0.07 * (noise(X * 5.1, Z * 5.1, seed + 6) - 0.5), s0 = z * wide * stepIn / run;
+      const Z = z * wide * stepIn * unit, bent = X + 0.22 * (noise(X * 1.7, Z * 1.7, seed + 5) - 0.5) + 0.07 * (noise(X * 5.1, Z * 5.1, seed + 6) - 0.5), s0 = z * wide * stepIn / run - 0.12; // buttresses need room before the foot
       const big = Math.pow(ridge(bent * 0.80, 0.5 + Z * 0.25, seed + 11), 1.2), mid = ridge(bent * 1.9 + 0.5 * big, 3 + Z * 0.5, seed + 12);
-      const s = s0 + (0.30 * (big - 0.5) + 0.12 * (mid - 0.5)) * Math.min(1, tall / body) * ease(-0.05, 0.25, s0) * (1 - 0.8 * ease(0.75, 1.05, s0)), t = clamp(s);
+      const s = s0 + (0.30 * (big - 0.5) + 0.12 * (mid - 0.5)) * Math.min(1, tall / body) * ease(-0.10, 0.25, s0) * (1 - 0.8 * ease(0.75, 1.05, s0)), t = clamp(s);
       const y = t < 0.42 ? 0.62 * t + 0.24 * t * t : 0.302736 + (t - 0.42) * 0.8216 + 0.62 * (t - 0.42) * (t - 0.42);
       field[z * w + x] = Math.min(1, y / 0.98785) * crest;
     }
@@ -160,7 +160,8 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.into[o] = (field[i] - before) / stepIn;
       out.deep[o] = (z - 1 + t) * stepIn; out.high[o] = y;
       out.open[o] = z ? open[i - W] * (1 - t) + open[i] * t : open[i];
-      out.rubble[o] = Math.max(clamp(loose[i] / (0.012 * tall)), 1 - ease(0.03, 0.13, y / top));
+      const steep = Math.hypot(out.along[o], out.into[o]); // no loose stone stays on what is steeper than it lies
+      out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.10, y / tall));
       out.bed[o] = 0.7 * read(beds.hard, y + leans[x]) + 0.3 * read(thin.hard, y + leans[x]);
     }
     if (x % 64 === 63) yield;

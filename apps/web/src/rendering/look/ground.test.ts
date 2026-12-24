@@ -7,6 +7,8 @@ import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts'
 import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
 import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
+import { massif, sunlit } from './ground/massif.ts';
+import { plainGeometry, rangesOf, risesAt, Skyline } from './ground/skyline.ts';
 import { groundUniforms } from './ground/surface.ts';
 import { findGround, ground } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
@@ -134,4 +136,44 @@ void test('what the ground lays round the camera is not in the picture glass mir
   const before = chooseSubjects(scene, record, at); assert.notEqual(before.key, '');
   const sand = new THREE.Group(), tile = mesh('look ground drift'); sand.userData.lookGround = true; tile.scale.setScalar(30); tile.position.x = 25; sand.add(tile); scene.add(sand); scene.updateMatrixWorld(true);
   const after = chooseSubjects(scene, record, at); assert.equal(after.key, before.key); assert.ok(after.left.includes(tile));
+});
+
+/** The page's far picture in small: a flat skirt and two ranges, one 30 degrees wide in the north, a nearer one beside it. */
+function farPicture(water = 0): THREE.Mesh {
+  const position: number[] = [], far: number[] = [], colour: number[] = [], put = (b: number, y: number, layer: number, away: number) => { const r = b * Math.PI / 180; position.push(Math.sin(r), y, -Math.cos(r)); far.push(away, 0, layer); colour.push(0.37, 0.18, 0.06); };
+  for (let b = 0; b < 360; b += 10) put(b, 0, -(0.5 + water), -0.5);
+  for (const [layer, away, from, high] of [[1, 60000, -15, 6000], [2, 40000, 11, 5000]]) for (let b = from; b <= from + 30; b += 0.3) { put(b, 0, layer, away); put(b, high + 300 * Math.sin(b), layer, away); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('far', new THREE.Float32BufferAttribute(far, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(colour, 3));
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uBase: { value: 0 }, uVis: { value: 45000 } } })); m.name = 'panorama'; return m;
+}
+const whole = <T>(w: Generator<void, T>) => { for (;;) { const s = w.next(); if (s.done) return s.value; } };
+
+void test('the ranges are read from the page\'s picture, over north too; one end stands free, the other behind its neighbour', () => {
+  const [a, b] = rangesOf(farPicture().geometry)!; assert.equal(a.away, 60000); assert.equal(b.away, 40000);
+  assert.ok(Math.abs(a.from - 345) < 0.7 && Math.abs(a.to - a.from - 30) < 1, `${a.from} ${a.to}`);
+  const middle = a.crest[Math.round(a.crest.length / 2)]; assert.ok(Math.abs(middle - 6000) < 330, `${middle}`);
+  assert.ok(a.crest[0] < 100, 'the free end comes down to the plain'); assert.ok(a.crest.at(-1)! > 5000, 'the covered one does not');
+  assert.equal(rangesOf(farPicture(1).geometry), null, 'a world with a sea keeps the page\'s picture');
+});
+void test('a range seen from the front: beds, gullies and rubble under the outline the world gave it, and the sun knows its sides', () => {
+  const heights = Float32Array.from({ length: 300 }, (_, x) => 5000 + 600 * Math.sin(x / 40)), side = whole(massif({ heights, step: 40, rows: 90, seed: 5 }));
+  for (let x = 20; x < 280; x++) assert.ok(Math.abs(side.crest[x] - heights[x]) < 0.05 * heights[x], `outline at ${x}: ${side.crest[x]} for ${heights[x]}`);
+  for (const k of ['along', 'into', 'deep', 'open', 'bed', 'rubble'] as const) assert.ok(side[k].every(Number.isFinite), k);
+  const mean = (a: Float32Array, from: number, to: number) => { let s = 0; for (let i = from * 300; i < to * 300; i++) s += a[i]; return s / ((to - from) * 300); };
+  assert.ok(mean(side.rubble, 0, 12) > 0.6 && mean(side.rubble, 0, 12) > 2 * mean(side.rubble, 60, 90), 'rubble lies at the foot'); assert.ok(mean(side.into, 60, 80) > 1.3 * mean(side.into, 2, 12), 'and it is steeper above');
+  const lit = (sun: [number, number, number]) => { const out = new Uint8Array(300 * 90); whole(sunlit(side, () => sun, out)); return out.reduce((s, v) => s + v, 0) / out.length / 255; };
+  assert.ok(lit([0, 0.9, -0.43]) > 0.85, 'a high sun before it reaches nearly all'); const low = lit([0.95, 0.3, -0.05]); assert.ok(low > 0.15 && low < 0.8, `a low one from the side throws shadows: ${low}`); assert.equal(lit([0, -0.1, -1]), 0);
+});
+void test('the plain is flat where feet and the ring of land are, and rises beyond by what a ruled horizon lacks', () => {
+  const g = plainGeometry(500, 0, 0, 1800, () => 0, 90), p = g.attributes.position; let most = 0;
+  for (let i = 0; i < p.count; i++) { const away = Math.hypot(p.getX(i) - 500, p.getZ(i)); if (away < 2340) assert.ok(Math.abs(p.getY(i)) < 0.5); else most = Math.max(most, p.getY(i)); }
+  assert.ok(most > 40 && most < 400, `${most}`); const seen = new Set<number>(); for (let b = 0; b < 360; b += 3) { let up = -1; for (let r = 2400; r < 40000; r *= 1.05) { const x = r * Math.sin(b / 57.3), z = -r * Math.cos(b / 57.3); up = Math.max(up, (risesAt(x, z, r) - 3) / r - r * 6.8e-8); } seen.add(Math.round(up / 0.0007)); }
+  assert.ok(seen.size >= 4, `the horizon keeps to ${seen.size} pixel rows`);
+});
+void test('the land itself takes the place of the page\'s picture only once all of it is there, and gives it back', () => {
+  const scene = new THREE.Scene(), picture = farPicture(), plain = new THREE.MeshStandardMaterial(), s = new Skyline(picture, rangesOf(picture.geometry)!.map((r) => ({ ...r, crest: r.crest.map((y) => y / 20) })), plain, null, false), sun = new THREE.Vector3(0.3, 0.8, 0.2).normalize(); scene.add(s.group);
+  s.step(sun, 0); assert.equal(s.ready, false); for (let i = 0; i < 1e5 && !s.ready; i++) s.step(sun, performance.now() + 1); assert.ok(s.ready); assert.equal(s.rocks.length, 2);
+  for (const m of s.group.children) assert.ok(m.userData.cameraTransparent && !m.frustumCulled);
+  assert.ok(!findGround(scene, [''], []).ground.length && !findGround(scene, [], []).standing.length, 'the far land is neither ground to be dressed nor a thing sand gathers at');
+  s.dispose(); assert.equal(picture.visible, true); assert.equal(s.group.parent, null);
 });
