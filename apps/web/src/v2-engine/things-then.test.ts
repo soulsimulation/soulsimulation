@@ -28,6 +28,17 @@ test('what stands on a moved thing moved with it; frames, bodies, things on a co
   assert.deepEqual(said(world(node('b', 'x:body', [0, 0, 0], { soul: 's' }), node('c', 'x:cup', [0, 0, 0], { parent: 'b' })), world(node('b', 'x:body', [0, 0, 0], { soul: 's' }), node('c', 'x:cup', [4, 0, 0])))[entityId('c')], [null, true]);
 });
 
+test('a thing the world itself moves is drawn where it goes, not here; one that stood then or stands today is told', () => {
+  const at = (x: number, roam = {}) => world(node('c', 'x:cart', [x, 0, 0], roam)), goes = { roam: { walk: new Uint8Array(1) } };
+  assert.deepEqual(said(at(1, goes), at(2, goes)), {});
+  // it stands today, and went about then: today's picture is hidden; the other way about it shows where it stood
+  assert.deepEqual(said(at(1, goes), at(2))[entityId('c')], [null, false]);
+  assert.deepEqual(said(at(1), at(2, goes))[entityId('c')], [[1, 0, 0], false], 'with a picture of then: today it has none here');
+  // its home is where it was: it differs all the same
+  assert.deepEqual(said(at(1, goes), at(1))[entityId('c')], [null, false]);
+  assert.deepEqual(said(at(1), at(1, goes))[entityId('c')], [[1, 0, 0], false]);
+});
+
 const KIT = { format: 'souls-entry/1', kind: 'x:bath', owner: 'thing', geometry: { bounds_mm: [600, 900, 600], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 80, h: 800, tint: 'stone' }], palette: { stone: '#9a9488' } } };
 test('a thing that is gone today is drawn by its kind, a thing of the world\'s own as its first scene has it', () => {
   const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), then = world(node('a.1', 'x:bath@aa', [2, 0, -1]), node('a.2', 'eden:bench', [3, 0, 0], { origin: 'e_abcd1234' })), now = world(kind);

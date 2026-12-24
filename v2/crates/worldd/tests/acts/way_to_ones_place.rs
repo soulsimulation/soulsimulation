@@ -16,6 +16,8 @@ struct Together {
     seats: bool,
     /// Content's petanque piste as it is written, its places being `places`.
     piste: bool,
+    /// Walls about it: each its middle and its half sizes, mm.
+    walls: Vec<[i64; 4]>,
 }
 
 /// Two rows of three, 1.6 m apart: slots 1 to 3 in the west row, 4 to 6 in the east one.
@@ -25,6 +27,7 @@ fn dance() -> Together {
         places: [row(-800), row(800)].concat(),
         seats: false,
         piste: false,
+        walls: Vec::new(),
     }
 }
 
@@ -35,6 +38,7 @@ fn meal() -> Together {
         places: [row(-1_300), row(1_300)].concat(),
         seats: true,
         piste: false,
+        walls: Vec::new(),
     }
 }
 
@@ -45,6 +49,7 @@ fn petanque() -> Together {
         places: [side(-800), side(800)].concat(),
         seats: false,
         piste: true,
+        walls: Vec::new(),
     }
 }
 
@@ -56,6 +61,7 @@ fn block(rows: i64, each: i64) -> Together {
         places: (0..rows).flat_map(row).collect(),
         seats: false,
         piste: false,
+        walls: Vec::new(),
     }
 }
 
@@ -186,7 +192,10 @@ fn dancer(k: usize) -> Id {
 
 /// The Souls of `comers` on open ground, and the places as a served world registers them.
 fn standing(what: &Together, comers: &[Comer]) -> Result<Bodies, replica::effects::Refusal> {
-    let (town, ground) = town();
+    let (town, ground) = match what.walls[..] {
+        [] => town(),
+        _ => super::blocked_by_whom::town_walled(reel_at(), &what.walls),
+    };
     let frame = Frame {
         node: ground,
         slot: None,
@@ -497,6 +506,41 @@ fn shut_in() -> Vec<Comer> {
     let mut all: Vec<Comer> = vec![([-4_000, 0], Some((2, 1)))];
     all.extend(ring.map(|[x, z]| ([x - 800, z], None)));
     all
+}
+
+/// A room 3 m wide about the thing with one gap, 0.84 m wide, in its west wall, and its one place in that gap.
+fn kept_door() -> Together {
+    Together {
+        places: vec![[-1_500, 0]],
+        seats: false,
+        piste: false,
+        walls: vec![
+            [-1_500, -960, 50, 540],
+            [-1_500, 960, 50, 540],
+            [0, -1_500, 1_550, 50],
+            [0, 1_500, 1_550, 50],
+            [1_500, 0, 50, 1_550],
+        ],
+    }
+}
+
+/// #10423: a walk of its own into a room whose one gap somebody keeps, in their place there, ends as it comes no nearer.
+/// They step aside for nobody, so it is told who it is and to walk to another point first, as a first walk of an act is.
+#[test]
+fn i10423_a_walk_closed_off_by_one_in_its_place_names_it() {
+    // (whoever asks for nothing stays by its own order, and the world watches no walk of theirs: this one asks after the end)
+    let all: Vec<Comer> = vec![([-3_750, 0], Some((1, 1))), ([-5_000, 0], Some((1, 9_000)))];
+    let (fared, said) = played_on(&kept_door(), &all, &[(1, Then::Walks([0, 0]), 300)], 1_600);
+    let (tick, answer) = fared[0].answer.as_ref().expect("answered");
+    assert!(answer.is_ok() && *tick < 300, "{tick}, {}", fared[0].words);
+    let (tick, how, words) = said[0].as_ref().expect("answered");
+    println!("#10423 a walk into the kept room: {how:?} at {tick}: {words}");
+    assert_eq!(*how, Err("goal-unreachable".to_owned()), "{words}");
+    let says = format!(
+        "{} is in the way, in its place there; next: walk to another point first, then send this again",
+        replica::world_model::show(dancer(0))
+    );
+    assert!(words.contains(&says), "{words}");
 }
 
 /// A place nobody can get to is no wait without an end: the join is refused by what keeps it out, with what to do next.

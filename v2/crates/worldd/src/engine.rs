@@ -40,6 +40,7 @@
 //!
 //! Not here: the view tier addressing an offer to the bodies asked (#3368's follow-up).
 
+use crate::answers::EDIT_FAILED;
 use crate::stalled::Tried;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -1091,6 +1092,8 @@ pub struct Engine {
     found: BTreeMap<Id, (WayAsk, Way)>,
     /// What [`Engine::resting`] keeps between calls.
     resting: Resting,
+    /// What the world's facts say of the points their things list ([`Engine::with_laid`]).
+    laid: Arc<import_eden::FactPlaces>,
     /// The world's entries by kind ([`Engine::with_loads`]): a seat's slots, which a touch reaches a seated body at.
     /// The world's one shared library (M13, #5512).
     entries: Arc<Json>,
@@ -1163,6 +1166,8 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
+    /// By plan, the part its joined build's crew is on its way to lift (#9142).
+    choices: BTreeMap<Id, steps::Choice>,
     /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
     /// instead ([`Engine::decide_bracing`]).
     bracing: BTreeMap<Id, steps::Bracing>,
@@ -1237,6 +1242,8 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// Those of [`Engine::no_ground`] that are there only as their landing could not be worked out (#10427): until it is.
+    unworked: BTreeSet<Id>,
     /// #9719: the kept crews whose load found no ground on the rings beside it, and how many looks between them
     /// ([`shift_of`]) found none either. Only how far the looking has come, as [`Engine::probes`]: the looks come in one
     /// order, so a world just started finds the same place, and where a load goes down is on its own track.
@@ -1367,6 +1374,154 @@ pub fn thing_slot_rows(entry: &Json) -> Option<Value> {
         })
         .then(|| replica::kinds::defined::slots_of(entry))
         .flatten()
+}
+
+/// What a start reads once of a kind whose things stand, to give each the places its entry has by now
+/// ([`added_slot_rows`]).
+pub struct KindPlaces<'a> {
+    /// Its plain or full name, and its entry.
+    pub kind: &'a str,
+    pub entry: &'a Json,
+    /// The places for things to which the entry gives a point (`replica::tree::Sizes::pointed`).
+    pub pointed: &'a BTreeSet<u64>,
+    /// Every place's row, as a thing placed now lists it ([`thing_slot_rows`]).
+    pub rows: &'a Value,
+    /// What the world's facts say of the points its things list.
+    pub laid: Option<&'a import_eden::FactPoints>,
+}
+
+/// The slots field of a thing of the kind `of` that stands with `fields`, where its entry has a place for things of
+/// which the thing lists no point: the points it lists, and after them those it does not, as a thing placed now has them,
+/// laid on its outline or at its scale where it has one. So a place a release adds to a kind is a place of every thing of
+/// it that stands, and what was put into it before stands at its point.
+///
+/// The facts number a thing's other points after its places (where somebody stands before a shelf), so a place added may
+/// want the number of one. Such a point is kept, under the next free number: an entry names none, so nothing asks for it
+/// by number, and what reads every point of a thing still finds it. It keeps its number where what is in it stands by it
+/// (`within`: whether something is in a place, and whether that is a body): a body, or a thing where the facts put one.
+/// Then its row holds 0, and a put is told so ([`sim::forms::amounts::no_point`]).
+///
+/// None when nothing is to be changed, so a start after writes none. None too for one that goes by another kind's entry,
+/// and for one that lists no point at all, as somebody said it has none. A smaller one of its kind gets no place: where
+/// the entry has it may be beside it. That is one which lists fewer places than the facts gave its kind: one of the facts
+/// (`seeded`), or one whose own points are not its entry's. A body's place is left out: who sits there is held by the
+/// entry.
+pub fn added_slot_rows(
+    of: &KindPlaces,
+    fields: &BTreeMap<u64, Value>,
+    seeded: bool,
+    within: &dyn Fn(u64) -> Option<bool>,
+) -> Option<Value> {
+    let number = |r: &Value| match r {
+        Value::Array(c) => match c.first() {
+            Some(Value::Uint(n)) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    };
+    let point = |r: &Value| -> Option<[i64; 4]> {
+        let Value::Array(c) = r else { return None };
+        let mm = |v: &Value| match v {
+            Value::Uint(v) => i64::try_from(*v).ok(),
+            Value::Nint(v) => i64::try_from(*v).ok().map(|v| -v - 1),
+            _ => None,
+        };
+        Some([
+            mm(c.get(1)?)?,
+            mm(c.get(2)?)?,
+            mm(c.get(3)?)?,
+            mm(c.get(4)?)?,
+        ])
+    };
+    let no_place = |r: &Value| {
+        let (Some(laid), Some(at)) = (of.laid, point(r)) else {
+            return false;
+        };
+        laid.others.contains(&at)
+    };
+    let Some(Value::Array(had)) = fields.get(&sim::ground::scene::F_SLOTS) else {
+        return None;
+    };
+    let listed: BTreeMap<u64, &Value> = had.iter().filter_map(|r| Some((number(r)?, r))).collect();
+    let wanted = |n: &u64| listed.get(n).is_none_or(|r| no_place(r));
+    if listed.is_empty()
+        || !of.pointed.iter().any(wanted)
+        || import_eden::entry_name(of.kind, fields) != plain(of.kind)
+    {
+        return None;
+    }
+    let laid_out = import_eden::slot_rows_on_outline(of.kind, of.entry, fields);
+    let Value::Array(all) = laid_out.as_ref().unwrap_or(of.rows) else {
+        return None;
+    };
+    let scale = match fields.get(&import_eden::F_SCALE) {
+        Some(Value::Uint(ppm)) if laid_out.is_none() => *ppm,
+        _ => 1_000_000,
+    };
+    let by_entry: BTreeMap<u64, Value> = (all.iter())
+        .filter_map(|r| Some((number(r)?, row_at_scale(r, scale))))
+        .collect();
+    let its_own = |n: u64, r: &Value| by_entry.get(&n).is_none_or(|e| point(e) == point(r));
+
+    let mut out = had.clone();
+    let slots = of
+        .entry
+        .get("slots")
+        .and_then(Json::obj)
+        .map_or(0, <[_]>::len) as u64;
+    let mut last = listed.keys().last().copied().unwrap_or(0).max(slots);
+    for r in &mut out {
+        let Some(n) = number(&*r).filter(|n| of.pointed.contains(n)) else {
+            continue;
+        };
+        if !no_place(&*r) || its_own(n, &*r) {
+            continue;
+        }
+        let at = point(&*r);
+        let put_there = of
+            .laid
+            .zip(at)
+            .is_some_and(|(laid, at)| laid.filled.contains(&at));
+        let stays = within(n).is_some_and(|body| body || put_there);
+        let Value::Array(cells) = r else { continue };
+        if stays {
+            if let Some(most) = cells.get_mut(5) {
+                *most = Value::Uint(0);
+            }
+        } else {
+            last += 1;
+            cells[0] = Value::Uint(last);
+        }
+    }
+    let has: BTreeSet<u64> = out.iter().filter_map(number).collect();
+    let missing: Vec<u64> = of.pointed.difference(&has).copied().collect();
+    let fewer = of
+        .laid
+        .is_some_and(|l| missing.iter().any(|n| l.places.contains(n)));
+    let as_entered = || listed.iter().all(|(n, r)| no_place(r) || its_own(*n, r));
+    if !fewer || (!seeded && as_entered()) {
+        out.extend(missing.iter().filter_map(|n| by_entry.get(n).cloned()));
+    }
+    (out != *had).then_some(Value::Array(out))
+}
+
+/// A slot's row (`replica::kinds::defined::slots_of`) at `ppm` parts per million: its point, how far what hangs in it
+/// hangs and its places are lengths; its number, turn, count and way of hanging are not.
+fn row_at_scale(row: &Value, ppm: u64) -> Value {
+    let Value::Array(cells) = row else {
+        return row.clone();
+    };
+    let of = |v: u64| u64::try_from(u128::from(v) * u128::from(ppm) / 1_000_000).unwrap_or(v);
+    let cells = cells.iter().enumerate().map(|(k, c)| match (k, c) {
+        (0 | 4 | 5 | 7, _) => c.clone(),
+        (_, Value::Uint(v)) => Value::Uint(of(*v)),
+        (_, Value::Nint(v)) => match of(*v + 1) {
+            0 => Value::Uint(0),
+            v => Value::Nint(v - 1),
+        },
+        _ => c.clone(),
+    });
+    Value::Array(cells.collect())
 }
 
 /// A lift's way, found: none for a straight way, else the poses of one that turns the load, or its refusal.
@@ -1671,6 +1826,8 @@ enum Beside {
     Goes(Carry),
     /// One place is being judged off the clock.
     Judging(Carry),
+    /// Whether it may go down at one place could not be worked out (#10427): no other is looked at meanwhile.
+    Failed(Carry),
     /// None is clear, and whom each refused one would have harmed.
     Nowhere(Carry, Vec<replica::edit::Unsafe>),
 }
@@ -1721,6 +1878,7 @@ struct Probe {
     proof: Option<LandingProof>,
     board: Id,
     rest: (Id, Vec3, replica::pose::Quat),
+    // Refused for nobody: it could not be worked out (#10427).
     answer: Option<(Micros, Result<(), Vec<replica::edit::Unsafe>>)>,
 }
 
@@ -1755,10 +1913,12 @@ fn release_hands(effects: &[Effect], activity: Id) -> Option<Holds> {
         })
 }
 
-/// A landing's verdict for a load about to go down (#7353): clear, still out, or refused for the Souls it names.
+/// A landing's verdict for a load about to go down (#7353): clear, still out, refused for the Souls it names, or not to
+/// be worked out though asked twice (#10427): its crew keeps holding it.
 enum Judged {
     Clear,
     Pending,
+    Failed,
     Refused(Vec<replica::edit::Unsafe>),
 }
 
@@ -2374,6 +2534,8 @@ struct KindRest<'a> {
     entry: std::borrow::Cow<'a, Json>,
     solids: Result<Option<Value>, String>,
     slots: Option<Value>,
+    /// The places for things to which the entry gives a point; read at a start alone.
+    pointed: BTreeSet<u64>,
 }
 
 /// The joined-part rule read from the engine's entries, kept for as long as they are the same allocation (#9440): it
@@ -3812,6 +3974,13 @@ impl Engine {
         self
     }
 
+    /// The engine knowing what the world's facts say of the points their things list, which a start asks
+    /// ([`Engine::starting_geometry`]).
+    pub fn with_laid(mut self, laid: &Arc<import_eden::FactPlaces>) -> Engine {
+        self.laid = Arc::clone(laid);
+        self
+    }
+
     /// #8844: a slot's point as the world's entries give it whenever it is asked ([`crate::edit_places::point_of`]),
     /// for a body seated in a place its thing lists no point for: what a give, and the walkers' follower guard, read it
     /// by. It reads the engine's entries as they are then (`seat_entries`), never a copy of them as they were.
@@ -3885,7 +4054,8 @@ impl Engine {
         self.resting(tree, now, false)
     }
 
-    /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, what
+    /// The resting geometry a world records at start-up ([`Engine::resting_geometry`]), and, at start-up only, the
+    /// points of the places its entry has beside those a thing lists ([`added_slot_rows`]: a release added them), and what
     /// a slot of several holds at its one point stood at the slot's places ([`Engine::seated_apart`], #7748). A take,
     /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already.
     pub fn starting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
@@ -3903,7 +4073,8 @@ impl Engine {
         while let Some(h) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let f = n.fields();
-            if !(f.contains_key(&F_SOLIDS) && f.contains_key(&F_SLOTS)) {
+            // At a start, one that lists places too: its entry may have more by now ([`added_slot_rows`]).
+            if !f.contains_key(&F_SOLIDS) || !f.contains_key(&F_SLOTS) || start {
                 without.push((n.id(), h));
             }
             stack.extend(tree.children(h).unwrap_or(&[]));
@@ -3954,6 +4125,10 @@ impl Engine {
                 Some(KindRest {
                     solids: sim::ground::scene::solids_for_entry(&entry),
                     slots: thing_slot_rows(&entry),
+                    pointed: match start {
+                        true => replica::tree::Sizes::of(&entry).pointed,
+                        false => BTreeSet::new(),
+                    },
                     entry,
                 })
             });
@@ -3981,6 +4156,31 @@ impl Engine {
             {
                 given.insert(id, rows.clone());
                 sets.push((F_SLOTS, rows.clone()));
+            }
+            if start
+                && has_slots
+                && let Some(rows) = &rest.slots
+            {
+                let of = KindPlaces {
+                    kind,
+                    entry: &rest.entry,
+                    pointed: &rest.pointed,
+                    rows,
+                    laid: self.laid.kinds.get(plain(kind)),
+                };
+                // Whatever is not known as a thing is taken for a body, which nothing moves at a start.
+                let body = |k: &str| self.rules.kinds.get(k).is_none_or(|k| k.owner != "thing");
+                let within = |n: u64| {
+                    let children = tree.children(*h).unwrap_or(&[]).iter();
+                    let there =
+                        children.filter_map(|c| tree.node(*c).filter(|c| c.slot() == Some(n)));
+                    there.map(|c| body(c.kind().as_str())).max()
+                };
+                let seeded = self.laid.things.contains(&id);
+                if let Some(rows) = added_slot_rows(&of, fields, seeded, &within) {
+                    given.insert(id, rows.clone());
+                    sets.push((F_SLOTS, rows));
+                }
             }
             if sets.is_empty() {
                 continue;
@@ -4207,6 +4407,7 @@ impl Engine {
             waiting: BTreeMap::new(),
             found: BTreeMap::new(),
             resting: Resting::default(),
+            laid: Arc::default(),
             entries: Arc::new(Json::Null),
             seat_entries: Arc::new(std::sync::RwLock::new(Arc::new(Json::Null))),
             led: BTreeMap::new(),
@@ -4236,6 +4437,7 @@ impl Engine {
             counted: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
+            choices: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
@@ -4266,6 +4468,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            unworked: BTreeSet::new(),
             between: BTreeMap::new(),
             ground_read: false,
             judges: false,
@@ -7157,6 +7360,17 @@ impl Engine {
                             self.hold(activity, a);
                             return Ok(());
                         }
+                        Ok(Judged::Failed) => {
+                            return Err(refusal(
+                                EDIT_FAILED,
+                                format!(
+                                    "{}: where its load would rest could not be worked out, so the crew keeps holding \
+                                     it; next: carry it elsewhere, then carry:set-down {} again",
+                                    show(activity),
+                                    show(activity)
+                                ),
+                            ));
+                        }
                         Ok(Judged::Refused(found)) => {
                             let who: BTreeSet<Id> = found.iter().map(|u| u.soul).collect();
                             let rule = found.first().map_or(replica::edit::BURIES, |u| u.name);
@@ -7382,7 +7596,7 @@ impl Engine {
         &mut self,
         c: &Controller,
         tree: &mut Tree,
-        carry: Carry,
+        mut carry: Carry,
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
@@ -7436,6 +7650,7 @@ impl Engine {
                     }
                 }
                 Ok(Judged::Pending) => {}
+                Ok(Judged::Failed) => self.not_worked_out(c, tree, &mut carry, here, why, by),
                 Ok(Judged::Refused(v)) => self.say_refused(tree, (activity, load), why, &v, by),
             }
             self.carries.insert(activity, carry);
@@ -7495,6 +7710,46 @@ impl Engine {
             (rule, why),
             (None, None),
             in_way,
+            by,
+        );
+    }
+
+    /// #10427: whether kept `carry`'s load may come down could not be worked out. Its crew is told so by [`EDIT_FAILED`],
+    /// naming nobody, and until it can be, it is as with no ground near that takes the load ([`Engine::down_beside`]):
+    /// its crew may carry it on, its last holder may let go, and it is judged again ever more seldom.
+    fn not_worked_out(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        carry: &mut Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+    ) {
+        let (activity, load) = (carry.activity, carry.board);
+        if why == RESTARTED
+            && carry.span == 0
+            && let Some((at, _)) = here
+        {
+            let _ = self.ready_to_walk(tree, c, carry, at, by.0);
+        }
+        self.between.remove(&activity);
+        self.barred = Some(lowering::Barred::default());
+        if self.no_ground.insert(activity) {
+            self.unworked.insert(activity);
+            eprintln!(
+                "worldd: carry.no-clear-ground: {} stays where it is, unsupported: whether it may come down could not \
+                 be worked out",
+                show(load)
+            );
+        }
+        let rule = (EDIT_FAILED, why);
+        self.say_waiting(
+            tree,
+            (activity, load),
+            rule,
+            (None, None),
+            BTreeSet::new(),
             by,
         );
     }
@@ -7620,6 +7875,12 @@ impl Engine {
                 return Some(carry);
             }
             Beside::Judging(carry) => {
+                self.carries.insert(activity, carry);
+                self.kept.insert(activity, (why, here));
+                return None;
+            }
+            Beside::Failed(mut carry) => {
+                self.not_worked_out(c, tree, &mut carry, here, why, by);
                 self.carries.insert(activity, carry);
                 self.kept.insert(activity, (why, here));
                 return None;
@@ -7852,6 +8113,11 @@ impl Engine {
                     carry.aside = None;
                     carry.bend = None;
                     return Beside::Judging(carry);
+                }
+                Ok(Judged::Failed) => {
+                    carry.aside = None;
+                    carry.bend = None;
+                    return Beside::Failed(carry);
                 }
                 Ok(Judged::Refused(v)) => {
                     // The guard reads more of the world than is looked at here.
@@ -9502,6 +9768,8 @@ impl Engine {
             // Of the place it is held at: a crew that carried its load on is looked for anew.
             let kept = &self.kept;
             self.no_ground.retain(|a| kept.contains_key(a));
+            let without = &self.no_ground;
+            self.unworked.retain(|a| without.contains(a));
             self.between.retain(|a, _| kept.contains_key(a));
             self.elsewhere
                 .retain(|a, _| carries.contains_key(a) || self.carry_landings.contains_key(a));
@@ -13569,6 +13837,7 @@ impl Engine {
             return Ok(match &p.answer {
                 None => Judged::Pending,
                 Some((_, Ok(()))) => Judged::Clear,
+                Some((_, Err(v))) if v.is_empty() => Judged::Failed,
                 Some((_, Err(v))) => Judged::Refused(v.clone()),
             });
         }
@@ -13683,7 +13952,8 @@ impl Engine {
             .is_some_and(|p| p.iter().any(|x| x.answer.is_none()))
     }
 
-    /// The guard's verdict on crew `r.activity`'s judge-only landing (#7353): `Ok`, refused naming the Souls, or
+    /// The guard's verdict on crew `r.activity`'s judge-only landing (#7353): `Ok`, refused naming the Souls (none: it
+    /// could not be worked out, #10427), or
     /// `None` when it could not be judged in time (its maps stale: asked again). The acts held meanwhile run again.
     pub(crate) fn probe_answered(
         &mut self,
@@ -13725,6 +13995,11 @@ impl Engine {
         match answer {
             Some(a) => {
                 self.unjudged.remove(&r.activity);
+                // #10427: worked out again: it comes down, or waits for whoever is in its way as any load does.
+                let known = !matches!(&a, Err(v) if v.is_empty());
+                if known && self.unworked.remove(&r.activity) {
+                    self.no_ground.remove(&r.activity);
+                }
                 match &a {
                     Ok(()) => self.refused.remove(&r.activity),
                     Err(_) => self.refused.insert(r.activity),
@@ -13764,15 +14039,30 @@ impl Engine {
     /// no checker): set down on the clock from then, as before this cut, so a load never hangs at its track's end.
     pub fn landing_unmapped(&mut self, activity: Id) {
         self.probes.remove(&activity);
-        if self
-            .carry_landings
-            .get(&activity)
-            .and_then(|p| p.0.hoist)
-            .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
-        {
+        if self.goes_back(activity) {
             return;
         }
         self.landings_unmapped.insert(activity);
+    }
+
+    /// Whether crew `activity`'s prepared landing is a load going back down to where it was lifted from, which is never
+    /// set down on the clock.
+    fn goes_back(&self, activity: Id) -> bool {
+        self.carry_landings
+            .get(&activity)
+            .and_then(|p| p.0.hoist)
+            .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
+    }
+
+    /// #10427: `r`, when it is such a landing ([`Engine::goes_back`]), is not looked at again yet: the crew holds on, and
+    /// the acts held meanwhile run again, as after one that was refused. Whether it is.
+    pub(crate) fn goes_back_later(&mut self, r: &crate::assembly::Ready) -> bool {
+        let back = r.step == crate::assembly::Step::GenericLanding && self.goes_back(r.activity);
+        if back {
+            self.resume_landing(r);
+            self.unhold(r.activity);
+        }
+        back
     }
 
     /// The bodies a landing waits for (#7128), said by the world as `souls:landing-waiting` on the crew: field 1 the
@@ -14056,6 +14346,12 @@ impl Engine {
             || (a.verb == Verb::Leave
                 && (self.activities.holder(a.body) == Some(target)
                     || self.leave_child(tree, a).is_some()))
+    }
+
+    /// The Souls who are in `activity` now.
+    pub fn souls_in(&self, activity: Id) -> Vec<Id> {
+        let members = self.activities.everyone(activity);
+        members.map_or(Vec::new(), |all| all.iter().map(|m| m.soul).collect())
     }
 
     /// Only an actual join of this activity grants leave through its access mark.

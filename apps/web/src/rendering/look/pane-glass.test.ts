@@ -61,6 +61,15 @@ void test('the colour follows its panes: hidden with what they are part of, fade
   look.dispose();
 });
 
+void test('a mesh of panes that takes the place of another has its colour in the same frame, before any list names it', () => {
+  const first = pane('pane-1', true), second = new THREE.Mesh(first.geometry.clone(), first.material), third = new THREE.Mesh(first.geometry.clone(), first.material); second.scale.copy(first.scale); third.scale.copy(first.scale); third.visible = false;
+  const { look, scene, frame, colours } = view('full', first, third), of = () => colours().filter((c) => c.visible).map((c) => c.geometry);
+  assert.deepEqual(new Set(of()), new Set([first.geometry]));
+  first.removeFromParent(); scene.add(second); second.updateMatrixWorld(true); frame(); assert.ok(of().length === 2 && of().every((g) => g === second.geometry), 'exchanged');
+  second.visible = false; third.visible = true; frame(); assert.ok(of().length === 2 && of().every((g) => g === third.geometry), 'hidden, and another shown');
+  look.dispose();
+});
+
 void test('at dusk the colour of the near panes goes from after the lamps to before them bit by bit, and the parts are always the whole', () => {
   const { frame, colours, look } = view('full', pane('pane-1', true)), parts = (night: number) => { frame(night); return colours().map((c) => c.visible ? c.material.uniforms.uPart.value as number : 0); };
   assert.deepEqual(parts(0), [1, 0, 1]); assert.deepEqual(parts(1), [1, 1, 0]);
