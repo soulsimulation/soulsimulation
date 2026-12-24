@@ -60,8 +60,9 @@ export const AUDIENCE_RULES = Object.freeze(['everyone', 'owner', 'linked', 'cre
 /** `place`: a node whose kind is a place (owner `place`), such as the place a thing stands in; a `state` need reads its
  *  fields through the link, never from the tree (contract T2: a parent means lifetime and frame only). */
 export const LINK_ENDS = Object.freeze(['soul', 'body', 'thing', 'place']);
-/** `joint`: a connector, where a part joins another (Engine v2 B17, #3338): its own `connector` kind and the kind it `mates` with. */
-export const POINT_ROLES = Object.freeze(['stand', 'grip', 'contact', 'outlet', 'joint']);
+/** `joint`: a connector, where a part joins another (Engine v2 B17, #3338): its own `connector` kind and the kind it `mates` with.
+ *  `hand_over`: where one apart from a load's crew takes it over on its way (#9142); its crew never holds it there. */
+export const POINT_ROLES = Object.freeze(['stand', 'grip', 'hand_over', 'contact', 'outlet', 'joint']);
 export const SLOT_ADMITS = Object.freeze(['body', 'thing']);
 /** A row's ends: the first and the last place of a row of slots, found by `place` (SA-D3, #2855). */
 export const ROW_ENDS = Object.freeze(['first', 'last']);
@@ -163,18 +164,25 @@ export const GRIP_CLEAR_MM = 150;
 // packages/form-rules/cases/words/numbers.json lists which name has which range, and both sides are tested against it.
 export const LENGTH_MOST_MM = 100_000_000, OWN_LENGTH_MOST_MM = 1_000_000, SPEED_MOST_MM_S = 100_000, TIME_MOST_US = 31_536_000_000_000, DAY_S = 86_400;
 export const OWN_SECTIONS = ['geometry', 'points', 'slots', 'areas', 'crew'];
-export const mostOf = (key, step, own = false) =>
+// #10471: the lengths of a drawn shape (`looks.shape`), whole mm whose names don't say so, and its stretch in permille.
+export const DRAWN_LENGTHS = ['at', 'size', 'r', 'r2', 'h', 'round', 'profile', 'path', 'polygon', 'holes', 'top', 'p', 'pivot', 'width', 'height', 'depth', 'first', 'column', 'row'];
+export const DRAWN_SCALE_MOST = 10_000;
+/** The part of an entry that what is named `key` is in, given the part around it: as `Under::named` in the world. */
+export const partOf = (part, key) => part === 'whole' ? (OWN_SECTIONS.includes(key) ? 'own' : key === 'looks' ? 'looks' : 'other')
+  : part === 'looks' ? (key === 'shape' ? 'drawn' : 'other') : part;
+export const mostOf = (key, step, part = 'other') =>
   ['set_us', 'from_us', 'to_us'].includes(key) ? [Number.MAX_SAFE_INTEGER, 'a whole number']
     : key === 'us' && step ? [DAY_S * 1_000_000, 'a wait of a day at most']
     : ['lasts_s', 'for_s'].includes(key) ? [DAY_S, 'a time of a day at most']
     : key.endsWith('_mm_s') ? [SPEED_MOST_MM_S, 'a speed of 100 m/s at most']
-    : own && key.endsWith('_mm') ? [OWN_LENGTH_MOST_MM, 'a length of 1 km at most']
+    : part === 'drawn' && key === 'scale' ? [DRAWN_SCALE_MOST, 'a stretch of ten times at most']
+    : (part === 'own' && key.endsWith('_mm')) || (part === 'drawn' && DRAWN_LENGTHS.includes(key)) ? [OWN_LENGTH_MOST_MM, 'a length of 1 km at most']
     : key.endsWith('_mm') ? [LENGTH_MOST_MM, 'a length of 100 km at most']
     : key === 'us' || key.endsWith('_us') ? [TIME_MOST_US, 'a time of a year at most']
     : key.endsWith('_ms') ? [DAY_S * 1_000, 'a time of a day at most']
     : [Number.MAX_SAFE_INTEGER, 'a whole number'];
 /** The least: as far below 0, but for how far off somebody or something may be, 1 mm or more. */
-export const leastOf = (key, step, own = false) => key === 'within_mm' ? 1 : -mostOf(key, step, own)[0];
+export const leastOf = (key, step, part = 'other') => key === 'within_mm' ? 1 : -mostOf(key, step, part)[0];
 /** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
 export const SLOT_PLACES_MOST = 64, PLACES_MOST = 256, SOLIDS_MOST = 64;
 /** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
@@ -422,7 +430,7 @@ export function validateEntry(entry) {
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
-    if (pt.hand_offsets_mm !== undefined && (pt.role !== 'grip' || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
+    if (pt.hand_offsets_mm !== undefined && (!['grip', 'hand_over'].includes(pt.role) || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip or hand_over only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
     // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
     if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
     else if (pt.brace !== undefined && !(typeof pt.brace === 'string' && IDENT.test(pt.brace))) err(`${p}.brace`, 'the brace\'s name, lower_snake_case');
@@ -584,20 +592,20 @@ function arrange(s, points, p, err) {
 }
 
 // Rules that hold anywhere in an entry: no floats, nothing in ticks, words by reference, no Soul named in a value.
-function scan(v, path, err, key = '', step = false, own = false) {
+function scan(v, path, err, key = '', step = false, part = 'whole') {
   if (typeof v === 'number' && !isInt(v)) err(path, `a floating-point number (${v}); write a whole number in stated units`);
   else if (typeof v === 'number') {
-    const [most, what] = mostOf(key, step, own), least = leastOf(key, step, own);
+    const [most, what] = mostOf(key, step, part), least = leastOf(key, step, part);
     if (v < least || v > most) err(path, `${v} is not ${what}, from ${least} to ${most}; next: write a number in that range`);
   } else if (typeof v === 'string' && !path.startsWith('text.')) {
     if (TICK.test(v)) err(path, 'nothing is counted in ticks; durations are microseconds, rates per second');
     if (SOUL_ID.test(v)) err(path, 'names a Soul inside a field; a relation is a link');
     if (/\s/.test(v)) err(path, 'human words go in the text table and are named by reference');
-  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err, key, step, own));
+  } else if (Array.isArray(v)) v.forEach((x, i) => scan(x, `${path}.${i}`, err, key, step, part));
   else if (isObj(v)) for (const [k, x] of Object.entries(v)) {
     const p = path ? `${path}.${k}` : k;
     if (TICK.test(k)) err(p, 'nothing is counted in ticks; durations are microseconds, rates per second');
-    scan(x, p, err, k, 'step' in v, own || (key === '' && OWN_SECTIONS.includes(k)));
+    scan(x, p, err, k, 'step' in v, partOf(part, k));
   }
 }
 

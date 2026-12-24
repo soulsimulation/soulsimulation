@@ -4327,6 +4327,8 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/hand_up.rs"]
+mod hand_up;
 #[path = "edit_served/heard.rs"]
 mod heard;
 #[path = "edit_served/held_entries.rs"]

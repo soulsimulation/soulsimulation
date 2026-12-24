@@ -4849,13 +4849,37 @@ fn a_soul_walks_to_a_bed_lies_in_it_and_gets_up() {
     }
 }
 
-/// Where the commons shore pond's punt is moored, x and z m: at the end of the west shore path, the pond's one bank with
-/// a place for its plank and both its exits.
-const COMMONS_MOORING: [f64; 2] = [-37.0, 0.0];
+/// Where Eden's punts are moored, x and z m: each where its rider steps off onto what lies at the water's height. The
+/// commons shore pond's first.
+const MOORINGS: [(&str, [f64; 2]); 4] = [
+    ("the commons pond", [-37.0, 0.0]),
+    ("the west lake", [-134.5, 36.5]),
+    ("the park pond", [-6.5, 107.0]),
+    ("the koi pond", [-71.0, -154.5]),
+];
 
-/// The commons shore pond's punt as `worldd seed` from `facts` placed it: its number, its home and plank (x, z m), its
-/// loop's period and start. Asked by its place (#10448): with no punt there the nearest one is another water's.
-fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
+/// A punt as `worldd seed` placed it: its number, its home and plank (x, z m), its loop's period and start.
+type Punt = (u64, [f64; 4], i64, i64);
+
+/// The point 22.8 m out over the water from a punt's home, x and z m, straight away from its plank: the commons
+/// pond's middle, the west lake's open water.
+fn out_on_the_water([hx, hz, px, pz]: [f64; 4]) -> (f64, f64) {
+    let m = 22.8 / (hx - px).hypot(hz - pz);
+    (hx + (hx - px) * m, hz + (hz - pz) * m)
+}
+
+/// The punt of `punts` at mooring `k` of [`MOORINGS`]. Asked by its place (#10448): with no punt there the nearest one
+/// is another water's.
+fn moored(punts: &[Punt], k: usize) -> Punt {
+    let (water, [x, z]) = MOORINGS[k];
+    let ours = punts
+        .iter()
+        .find(|(_, h, _, _)| (h[0] - x).hypot(h[1] - z) < 1.0);
+    *ours.unwrap_or_else(|| panic!("no punt at {water} ({x}, {z}) m; moored: {punts:?}"))
+}
+
+/// Every punt `worldd seed` places from `facts`, each once (it prints them at each reading of the facts).
+fn punts(facts: &str, tag: &str) -> Vec<Punt> {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let probe = std::env::temp_dir().join(format!("eden-{tag}-probe-{}", std::process::id()));
     let seeded = Command::new(env!("CARGO_BIN_EXE_worldd"))
@@ -4870,7 +4894,7 @@ fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&probe);
-    let punts: Vec<_> = String::from_utf8_lossy(&seeded.stdout)
+    let mut punts: Vec<Punt> = String::from_utf8_lossy(&seeded.stdout)
         .lines()
         .filter_map(|l| {
             let l = l
@@ -4888,20 +4912,21 @@ fn commons_punt(facts: &str, tag: &str) -> (u64, [f64; 4], i64, i64) {
             Some((k.parse().ok()?, [hx, hz, px, pz], period as i64, t0 as i64))
         })
         .collect();
-    let [x, z] = COMMONS_MOORING;
-    let ours = punts
-        .iter()
-        .find(|(_, h, _, _)| (h[0] - x).hypot(h[1] - z) < 1.0);
-    *ours.unwrap_or_else(|| panic!("no punt at the commons pond ({x}, {z}) m; moored: {punts:?}"))
+    punts.sort_by_key(|p| p.0);
+    punts.dedup_by_key(|p| p.0);
+    punts
 }
 
-/// #10448: the commons shore pond has its punt. `ci.sh walk` runs it when a world's template changes: the search moors
-/// one only where a rider can step off, so a path laid otherwise takes the punt away without a word.
+/// #10448: each of Eden's waters has its punt where its rider steps off on foot. `ci.sh eden-uses` runs it when Eden's
+/// template changes: a path laid otherwise takes a punt away without a word, or leaves it under a jetty.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn the_commons_pond_has_its_punt() {
-    let (k, home, ..) = commons_punt(&facts_path(), "moored");
-    println!("the commons punt: rowing-punt-{k}, home and plank {home:?} m");
+fn every_punt_lies_at_its_landing() {
+    let punts = punts(&facts_path(), "moored");
+    for (k, (water, _)) in MOORINGS.iter().enumerate() {
+        println!("{water}: {:?}", moored(&punts, k));
+    }
+    assert_eq!(punts.len(), MOORINGS.len(), "{punts:?}");
 }
 
 /// Each body's last logged place in the world's log in `dir`: its frame's node and slot, and x and z m.
@@ -4996,17 +5021,29 @@ fn stand_on_something(heights: &[(f64, Option<f64>)]) {
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
+    two_in_a_punt(0, "p2");
+}
+
+/// The same at the west lake (#10448), where the second rider gets off onto the lowest board.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn p2_two_ride_the_west_lakes_punt_and_get_off_at_its_steps() {
+    two_in_a_punt(1, "p2-west");
+}
+
+fn two_in_a_punt(mooring: usize, tag: &str) {
     use replica::sky::int;
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts, "p2");
+    let (k1, places, period, t0) = moored(&punts(&facts, tag), mooring);
+    let ([hx, hz, px, pz], (ox, oz)) = (places, out_on_the_water(places));
     println!(
-        "the commons punt: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
+        "{tag}: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
         period as f64 / 1e6
     );
     let at = format!("{:.2},{:.2}", px - 1.0, pz);
-    let (served, mut driver, dir, lines) = serve_lines(&facts, &at, "p2", lineage);
+    let (served, mut driver, dir, lines) = serve_lines(&facts, &at, tag, lineage);
     let mut passenger = join(&dir, 2, lineage);
     let tag = format!("punt: rowing-punt-{k1} is ");
     let shown = lines
@@ -5032,7 +5069,7 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
     if p < 32_000_000 {
         std::thread::sleep(Duration::from_micros((32_000_000 - p) as u64));
     }
-    let out = driver.act("carrier:steer", Some(punt), point(-59.8, 0.0));
+    let out = driver.act("carrier:steer", Some(punt), point(ox, oz));
     println!("the rider steers out: {out:?}");
     // Out on the water, standing where the steer took it: the Soul on the bank asks to board.
     std::thread::sleep(Duration::from_secs(15));
@@ -5062,9 +5099,9 @@ fn p2_only_the_driver_steers_and_nobody_boards_the_punt_offshore() {
         }
     }
     println!("the second Soul boards seat 2 at home: {second:?}");
-    let not_driver = passenger.act("carrier:steer", Some(punt), point(-60.0, -2.0));
+    let not_driver = passenger.act("carrier:steer", Some(punt), point(ox - 0.2, oz - 2.0));
     let not_driver_land = passenger.act("carrier:land", Some(punt), BTreeMap::new());
-    let steered = driver.act("carrier:steer", Some(punt), point(-59.8, 0.0));
+    let steered = driver.act("carrier:steer", Some(punt), point(ox, oz));
     println!(
         "the passenger steers: {not_driver:?}, lands: {not_driver_land:?}; the driver steers: {steered:?}"
     );
@@ -5204,26 +5241,38 @@ fn public_parts(dir: &Path) -> Vec<Vec<u8>> {
 
 /// #3603: a Soul boards the commons pond's rowing punt at its plank in its boarding stop, rides its loop, steers it
 /// over the pond, stops it there (it holds where it is), lands it by a point at its home (one across the pond is refused
-/// `no-landing-spot`), and gets off at the plank, through the gateway. A stop in its boarding stop is refused
-/// `not-aloft`. Before boarding a steer is refused
+/// `no-landing-spot`), and gets off at the plank, through the gateway; then up the steps and down again, never below
+/// what it stands on (#10448). A stop in its boarding stop is refused `not-aloft`. Before boarding a steer is refused
 /// `not-aboard`; on the water a rise is refused `boarding-frame-away` and the body stays seated; a steer with no point,
 /// or 2 km away, is refused by name. The log and the public stream carry the punt's courses (its loop, the steer, the
 /// way back, its loop again) and the rider in its seat.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
 fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
+    ride_a_punt(0, "p1");
+}
+
+/// The same at the west lake (#10448): its boards count as ground, all the way up the bank and down.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn p1_a_soul_rides_the_west_lakes_punt_and_walks_its_steps() {
+    ride_a_punt(1, "p1-west");
+}
+
+fn ride_a_punt(mooring: usize, tag: &str) {
     use replica::sky::int;
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    let (k1, [hx, hz, px, pz], period, t0) = commons_punt(&facts, "p1");
+    let (k1, places, period, t0) = moored(&punts(&facts, tag), mooring);
+    let ([hx, hz, px, pz], (ox, oz)) = (places, out_on_the_water(places));
     println!(
-        "the commons punt: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
+        "{tag}: rowing-punt-{k1}, home ({hx:.1}, {hz:.1}) m, plank ({px:.2}, {pz:.2}) m, lap {:.1} s",
         period as f64 / 1e6
     );
     // Born 1 m east of the plank's dry end.
     let at = format!("{:.2},{:.2}", px - 1.0, pz);
-    let (served, mut soul, dir, lines) = serve_lines(&facts, &at, "p1", lineage);
+    let (served, mut soul, dir, lines) = serve_lines(&facts, &at, tag, lineage);
     let tag = format!("punt: rowing-punt-{k1} is ");
     let shown = lines
         .iter()
@@ -5237,7 +5286,7 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
             Value::Array(vec![int((x * 1e6) as i64), int((z * 1e6) as i64)]),
         )])
     };
-    let ashore = soul.act("carrier:steer", Some(punt), point(-59.8, 0.0));
+    let ashore = soul.act("carrier:steer", Some(punt), point(ox, oz));
     println!("steer from the bank: {ashore:?}");
     // Board in the punt's boarding stop (its first 30 s each lap): wait for the next when less than 20 s are left.
     let phase = |t: i64| (t - t0).rem_euclid(period);
@@ -5268,8 +5317,8 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     let no_point = soul.act("carrier:steer", Some(punt), BTreeMap::new());
     let far = soul.act("carrier:steer", Some(punt), point(1500.0, 1500.0));
     println!("steer with no point: {no_point:?}; 2 km away: {far:?}");
-    let steered = soul.act("carrier:steer", Some(punt), point(-59.8, 0.0));
-    println!("steer toward the pond's middle: {steered:?}");
+    let steered = soul.act("carrier:steer", Some(punt), point(ox, oz));
+    println!("steer out over the water: {steered:?}");
     std::thread::sleep(Duration::from_secs(5));
     // Stop: it holds where it is; the next 5 s it does not move.
     let stopped = soul.act("carrier:stop", Some(punt), BTreeMap::new());
@@ -5333,6 +5382,17 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
         into.map(|i| samples[i].1),
         out.map(|i| samples[i].1)
     );
+    // #10448: then up the steps to the dry ground 6 m behind the plank, and down to it again.
+    let climbed = [6.0, 0.0].map(|m| {
+        let (x, z) = (px + (px - hx) / 3.1 * m, pz + (pz - hz) / 3.1 * m);
+        let to = vec![int((x * 1e6) as i64), int(0), int((z * 1e6) as i64)];
+        let to = BTreeMap::from([(1, Value::Array(to))]);
+        let walked = soul.act("eden:walk", Some(im.nodes["ground"]), to);
+        std::thread::sleep(Duration::from_secs(3));
+        let on = heights(&facts, &dir);
+        println!("walked to ({x:.2}, {z:.2}) m: {walked:?}; feet and ground, m: {on:?}");
+        (walked, sunk(&dir), on)
+    });
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(ashore, Err("not-aboard".to_owned()));
@@ -5364,6 +5424,13 @@ fn p1_a_soul_boards_rides_steers_and_lands_the_commons_punt() {
     assert!(d < 1.5, "at the plank: {d:.2} m from it");
     assert_eq!((below, on.len()), (0, 1), "never below what it stands on");
     stand_on_something(&on);
+    for (walked, below, on) in &climbed {
+        walked.as_ref().expect("walked the steps");
+        assert_eq!((*below, on.len()), (0, 1), "never below what it stands on");
+        stand_on_something(on);
+    }
+    let [up, down] = climbed.map(|c| c.2[0].0);
+    assert!(up > down + 1.0, "up the steps: {up:.2} m from {down:.2} m");
     let shapes: Vec<u64> = logged.iter().map(|c| c.1).collect();
     assert_eq!(
         shapes,

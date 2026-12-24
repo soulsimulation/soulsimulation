@@ -4,8 +4,11 @@ import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
 import { volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
-import { lampPools, volumeLamps } from './groups/volume.ts';
+import { lampPools, shellKey, volumeLamps, volumeShell } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
+import { chooseSubjects } from './groups/reflections.ts';
+import { sortScene } from './ground-light.ts';
+import { placeModel, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 import { lightKey, publishedLights, sharedNightLights } from '../../WorldNightLights.ts';
 import { GodWorldLiving } from '../../world-env.ts';
 
@@ -87,4 +90,33 @@ void test('phone: the published lights stay painted, and each lamp nobody publis
   assert.deepEqual(painted(), ALL); const pools = sharedNightLights()!.pools; assert.deepEqual(pools.map((p) => p.x), [3, -3, -34]); assert.ok(pools.every((p) => p.intensity > 0));
   assert.deepEqual(lampPools(volumeLamps.all, resolveLook('phone', VALUES, { volume: { pool: 0 } }).volume), []);
   look.dispose(); assert.equal(sharedNightLights(), null);
+});
+
+/** A placed file with the hall's shell in it, and another level of detail of it to draw instead (./detail-levels.ts). */
+function placedHall(scene: THREE.Scene) {
+  const glass = new THREE.MeshStandardMaterial({ name: 'shell' }), level = (fine: number) => { const g = new THREE.Group(); for (const x of hall(0.3, fine)) g.add(new THREE.Mesh(x, glass)); return g; };
+  const thing = new THREE.Group(), object = new THREE.Group(), model = level(1), near = level(2); object.add(model); thing.add(object); scene.add(thing);
+  placeModel({ gltf: {}, object, model } as unknown as PlacedModel);
+  const draw = (o: THREE.Object3D) => { object.clear(); object.add(o); scene.updateMatrixWorld(true); }; draw(model);
+  return { thing, model, near, draw, glass };
+}
+
+void test('another level of detail of a placed file is the same shell, scene and mirror picture; a moved, added or taken part is not', () => {
+  const scene = new THREE.Scene(), h = placedHall(scene), record = resolveLook('full', { subjects: { box: BOX } });
+  const names = () => { const meshes: THREE.Mesh[] = []; scene.traverseVisible((o) => { if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh); }); return [shellKey(meshes), String(sortScene(scene).key), chooseSubjects(scene, record, new THREE.Vector3(0, 1, 0)).key]; };
+  const was = names(); assert.ok(was.every((n) => n && n !== '0'));
+  h.draw(h.near); assert.deepEqual(names(), was); h.draw(h.model); assert.deepEqual(names(), was);
+  h.thing.position.x = 3; h.draw(h.near); assert.notEqual(names()[0], was[0], 'moved'); h.thing.position.x = 0; h.draw(h.near); assert.deepEqual(names(), was);
+  const more = placedHall(scene); names().forEach((n, i) => assert.notEqual(n, was[i], 'a part more')); more.thing.removeFromParent(); assert.deepEqual(names(), was);
+  h.thing.removeFromParent(); names().forEach((n, i) => assert.notEqual(n, was[i], 'gone'));
+});
+
+void test('a level of detail keeps the shell; one that moved is worked out again, and the old one holds until it is ready', (t) => {
+  const scene = new THREE.Scene(), h = placedHall(scene), { look, frame } = looking(scene, 'full'); let now = performance.now(); t.mock.method(performance, 'now', () => now += 0.05);
+  const until = (done: () => boolean) => { let n = 0; while (!done() && n < 20_000) { frame(false); n++; } return n; }, later = () => { now += 3000; frame(false); };
+  until(() => !!volumeShell.now); const first = volumeShell.now; assert.ok(first?.closed);
+  h.draw(h.near); later(); for (let i = 0; i < 50; i++) { frame(false); assert.equal(volumeShell.now, first); }
+  h.thing.position.x = 4; h.draw(h.near); later(); const took = until(() => { assert.ok(volumeShell.now, 'never without'); return volumeShell.now !== first; });
+  assert.ok(took >= 1 && took < 20_000, `${took}`); assert.ok(volumeShell.now!.closed);
+  h.thing.removeFromParent(); later(); until(() => { now += 100; return !volumeShell.now; }); assert.ok(!volumeShell.now); look.dispose();
 });

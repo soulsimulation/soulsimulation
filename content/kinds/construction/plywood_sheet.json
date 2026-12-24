@@ -103,10 +103,46 @@
     9,
     0
    ]
+  },
+  "hand_over_1": {
+   "role": "hand_over",
+   "at_mm": [
+    -914,
+    9,
+    -300
+   ],
+   "hand_offsets_mm": [[0, 0, -50], [0, 0, 50]]
+  },
+  "hand_over_2": {
+   "role": "hand_over",
+   "at_mm": [
+    -914,
+    9,
+    300
+   ],
+   "hand_offsets_mm": [[0, 0, -50], [0, 0, 50]]
+  },
+  "hand_over_3": {
+   "role": "hand_over",
+   "at_mm": [
+    914,
+    9,
+    -300
+   ],
+   "hand_offsets_mm": [[0, 0, -50], [0, 0, 50]]
+  },
+  "hand_over_4": {
+   "role": "hand_over",
+   "at_mm": [
+    914,
+    9,
+    300
+   ],
+   "hand_offsets_mm": [[0, 0, -50], [0, 0, 50]]
   }
  },
  "crew": {
-  "carry_mm": [[-1264, 0, 0], [1264, 0, 0]]
+  "carry_mm": [[-1200, 0, 0], [1200, 0, 0]]
  },
  "geometry": {
   "bounds_mm": [
