@@ -5,6 +5,7 @@ import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
 import type { WorldLookEntry } from './record.ts';
 import { volumeUniforms } from './air-light.ts';
+import { registerLookPatch } from './registry.ts';
 import { lookFromSun, PANE_SUN_GLSL, paneMean, paneSunUniforms, sunThroughPanes } from './pane-sun.ts';
 
 const world: WorldLookEntry = { subjects: { glass: ['pane*'], box: [-30, 0, -30, 30, 30, 30] }, volume: { strength: 1 }, glass: { bothSidesFrom: tiered(20, 0), thickness: 0.1, sunlight: 1 } };
@@ -55,6 +56,12 @@ void test('what the sun lights is coloured on full; panes themselves and phones 
   assert.ok(compile(lit).fragmentShader.includes('paneSunlight( vEdenNightWorld )')); assert.ok(!compile(glass).fragmentShader.includes('paneSunlight'));
   full.look.set(false); assert.ok(!compile(lit).fragmentShader.includes('paneSunlight')); full.look.dispose();
   const far = floor(), phone = view('phone', far, pane(0, 0.5)); assert.ok(!compile(far).fragmentShader.includes('paneSunlight')); assert.equal(phone.drawn.length, 0); phone.look.dispose();
+});
+
+void test('a body whose lights another patch has written out is coloured too', () => {
+  registerLookPatch({ id: 'test-lights-written-out', order: 40, applies: (m) => m.name === 'body', patch: (shader) => { shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', () => THREE.ShaderChunk.lights_fragment_begin); } });
+  const [floor, body] = ['floor', 'body'].map((name) => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name }))), { look } = view('full', floor, body, pane(0, 0.5)), text = compile(body).fragmentShader;
+  assert.equal(text.split('directLight.color *= paneSunColour;').length, 2); assert.equal(text, compile(floor).fragmentShader); look.dispose();
 });
 
 void test('the picture is drawn once, and again only when the sun or a pane has moved; the renderer is left as it was', () => {
