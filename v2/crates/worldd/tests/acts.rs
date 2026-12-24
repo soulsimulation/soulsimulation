@@ -532,6 +532,10 @@ fn entries() -> Json {
             { "step": "walk_to", "point": "yonder" }], "effects": [] },
         "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
           "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
+        "ring_with": { "who": "anyone", "starts": "act", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }, { "need": "hand", "holds": "test:vessel" }],
+          "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
         "ring": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
@@ -2161,6 +2165,8 @@ mod place_on_another;
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+// Its worlds are set up through hooks that only a debug build has.
+#[cfg(debug_assertions)]
 #[path = "acts/same_moment.rs"]
 mod same_moment;
 #[path = "acts/seat_held.rs"]
@@ -2888,7 +2894,7 @@ fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
 
 /// #10386: with a can in its left hand and the vessel in its right, a Soul's sip from the vessel, and a press whose form
 /// needs the vessel in a hand, are made with the right hand, which holds it, not with the first free one, and are
-/// recorded so. With the left empty the sip still is; a move that needs nothing held takes the left, as before.
+/// recorded so; a press whose form's argument names one of the two, with the hand that holds that one. With the left empty the sip still is; a move that needs nothing held takes the left, as before.
 #[test]
 fn i10386_a_move_made_with_a_held_thing_names_the_hand_that_holds_it() {
     let (run, mut a, _) = serve_on("i10386", Mem::with(Vec::new()));
@@ -2921,6 +2927,20 @@ fn i10386_a_move_made_with_a_held_thing_names_the_hand_that_holds_it() {
         ["souls:hand-right"],
         "the hand that holds what it needs"
     );
+    // The thing its form's argument names comes before one of a kind it needs: with either named, the hand that holds it.
+    for (thing, hand) in [
+        (near_can(), "souls:hand-left"),
+        (vessel(), "souls:hand-right"),
+    ] {
+        let seen = records_of_move(&run, "souls:press").len();
+        let named = Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"item".to_vec()),
+            thing.to_value(),
+        ])]);
+        a.act("test:ring_with", Some(rack()), p(&[(1, named)]))
+            .expect("the ring lands");
+        assert_eq!(limbs_of_move(&run, "souls:press", seen), [hand], "named");
+    }
     let item = Value::Array(vec![Value::Array(vec![
         Value::Bytes(b"item".to_vec()),
         near_can().to_value(),

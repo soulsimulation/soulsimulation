@@ -41,13 +41,14 @@ enough) and claims nothing:
    with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
    history to that part from the archive's closed objects (#6761). An archive whose next part is past the shipped
    pieces' last, or a fork's whose next record is, is refused (`restore-archive-ahead`, naming both): the world would
-   number new parts, a fork new records, that the archive already holds. The operator first checks the generation: rerun with `--generation` set to the label the world
-   last shipped under (the store's newest for this world). If that is the label, the store lost records the archive
-   holds; do not delete or move archive objects to get past it: file an issue with the refusal line and keep the
-   store as it is (#7641). That reads the pieces from record 0, the one read
-   beyond step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the
-   checkpoint's must come out exactly. The log is read back by its own reader. With no checkpoint shipped, the whole
-   log from record 0. A refused restore takes away what it wrote.
+   number new parts, a fork new records, that the archive already holds. If the world still runs, restore again a
+   minute later. Then the operator checks the generation: rerun with `--generation` set to the label the world last
+   shipped under (the store's newest for this world). If that is the label, the archive holds records the shipped log
+   lacks (the last records may not have been shipped, or the store lost some); do not delete or move archive objects
+   to get past it: file an issue with the refusal line and keep the store as it is (#7641). That reads the pieces
+   from record 0, the one read beyond step 1, and it grows with the world's age; every record's place is worked out
+   as the writer made it, and the checkpoint's must come out exactly. The log is read back by its own reader. With no
+   checkpoint shipped, the whole log from record 0. A refused restore takes away what it wrote.
 4. **`header`** from the pieces, and the world's own stores (`log.text/`, `tokens`, `tokens.souls`) by O20's restore
    from `$SOULS_BACKUP_URL`'s bucket (else the world's store), with the key `$SOULS_BACKUP_KEY_FILE` names.
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,

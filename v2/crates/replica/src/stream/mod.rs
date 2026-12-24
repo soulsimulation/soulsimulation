@@ -75,6 +75,8 @@
 //!     the newest baseline. The boundary is a part count and each rollover is in the recovery chain, so a restart
 //!     publishes the same bytes. The current and previous generations are always kept; older ones are removed once
 //!     their last write is `SOULS_STREAM_PRUNE_GRACE_S` (600) seconds old. World time and the tick are untouched.
+//!     A new world whose first cut makes 1,000 things or more (what it is made of, from a template or another world's
+//!     export) closes its empty first generation there, with no part: the next one's baseline holds the world once.
 
 pub mod far;
 pub mod lz;
