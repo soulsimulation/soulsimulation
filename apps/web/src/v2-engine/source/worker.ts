@@ -236,10 +236,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
   const box = f.get(PART_BOX);
   if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
-  // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
-  const tint = f.get(145);
-  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
-  if (Array.isArray(tint)) rec.tint = tint.flatMap((r) => (Array.isArray(r) && r.length === 2 && text(r[0]) !== null ? [[text(r[0])!, num(r[1])] as [string, number]] : []));
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;

@@ -546,6 +546,15 @@ export class CreatorKinds {
     return this.selfs.get(kind) ?? undefined;
   }
 
+  /** #10372: the state a thing of this record, today's or another moment's, is drawn by as the layer's `e` (`look` gives a
+   *  thing its state so); its words are not in it. */
+  stateOf(n: NodeLike, e: { def?: string }, resolvedDef: (ref: string) => unknown): Record<string, boolean | number | string> {
+    const d = [this.defs.get(n.kind), this.selfDrawn(n.kind), this.shapes.get(n.kind)].find((x) => x?.def.ref === e.def);
+    // without its origin: `thingState` hands on the words of a thing that has one
+    const state = d ? (d.fields ? shownState(n.fields as Fields | undefined, d) : {}) : drawnState(thingState({ ...n, origin: undefined }) ?? {}, (e.def ? resolvedDef(e.def) : null) as Parameters<typeof drawnState>[1]);
+    return { ...state, tint: tintState(n.tint) ?? '' };
+  }
+
   /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 
@@ -734,4 +743,7 @@ export class CreatorKinds {
 }
 
 // A callback into the live hook's existing catalogue; no duplicate registry or definition ownership.
-export const setHeldKinds = (kinds: CreatorKinds | null) => setHeldKindResolver(kinds ? entry => kinds.held(entry) : null);
+let live: CreatorKinds | null = null;
+/** The kinds the page's world draws by (for things-then.ts); null before there is one. */
+export const liveKinds = () => live;
+export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null));

@@ -3,6 +3,7 @@
 // page's first load does not carry it (the bundle gate: history.ts is in a chunk every visitor loads).
 import type { HeldEntry, HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import type { HeldPicture } from '../../../../mars/viewer/app/engine-view/held-projection.ts';
+import type { Entity } from '@souls/world-compiler';
 import type { CarriedParts } from './take-parts.ts';
 import type { V2Bridge } from './bridge.ts';
 import type { GesturesAt } from './history-nodes.ts';
@@ -121,7 +122,12 @@ export function weatherIn(s: Seeked): [number, OldWeather][] {
 /** #9849: what the world layer is told of a thing at a past moment, by the layer's id for it: its record, and where it was
  *  (`pose`; null while it is in a hand, or not in the world). One that is not today as it was comes with its picture
  *  (`made`, things-then.ts), which stays that file's. */
-export type PastThings = Record<string, { entry?: HeldEntry; pose: Pick<NativePose, 'p' | 'q'> | null; made?: Pick<HeldPicture, 'object' | 'dispose'> }>;
+export type PastThings = Record<string, { entry?: HeldEntry; pose: Pick<NativePose, 'p' | 'q'> | null; made?: Made;
+  /** #10372: with `made`: what it is a picture of (its lights are read from it), and the thing of today it stands in for on the
+   *  spot (it is hidden with the storey that one is on). */
+  e?: Entity; inPlaceOf?: string }>;
+/** A picture made of a thing of the past; `step`: its glow and flame at page time (s), each frame it is drawn. */
+export type Made = Pick<HeldPicture, 'object' | 'dispose'> & { step?(t: number): void };
 
 /** #9849: the things that are in a hand at any time in a past window, and where each is at a moment of it. Whether one is in
  *  a hand is read from what the bodies are drawn with (`entities`), so it is never in a hand and at a place at once. */

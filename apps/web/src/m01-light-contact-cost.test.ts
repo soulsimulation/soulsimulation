@@ -56,3 +56,24 @@ test('M01: a switched publisher refreshes halos without walking the scene; a det
   other.removeFromParent();frame(.03);assert.equal(halos.count,1);assert.equal(atmosphere.inspect().lightCollects,collects+1,'a detached publisher: full collect');
  }finally{atmosphere.dispose();}
 });
+
+test('#10372: looking back, a lamp put out since is lit, lights the ground then and there, and a door shut since stands open; today is as it was, with nothing built again',async()=>{
+ const f=await fixture(),q=[1,0,0,0] as [number,number,number,number],glow=(o:THREE.Object3D)=>{let g=0;o.traverse(x=>{const m=(x as THREE.Mesh).material as THREE.MeshStandardMaterial|undefined;if(m?.emissive&&x.visible)g=Math.max(g,m.emissiveIntensity*Math.max(m.emissive.r,m.emissive.g,m.emissive.b));});return g;};
+ f.layer.applyEdge([f.diff(1,f.lamp,{on:false})]);f.living.update(1016,0);assert.equal(f.living.lights,0,'today it is out');
+ const lampToday=f.inner.drawn.get(f.lamp.id)!.obj,doorToday=f.inner.drawn.get(f.door.id)!.obj,seq=f.layer.lightSeq;
+ const lit={...f.model.get('lamp')!,state:{on:true}} as typeof f.lamp,open={...f.model.get('door')!,state:{open:true}} as typeof f.door;
+ const lamp=f.layer.pictureThen({e:lit,defs:[]})!,door=f.layer.pictureThen({e:open,defs:[]})!;assert.ok(lamp&&door);
+ let leaf:THREE.Object3D|null=null;door.object.traverse(o=>{if(o.userData.role==='door')leaf=o;});assert.ok(Math.abs(leaf!.rotation.y)>1,'its leaf stands open');
+ const then={[f.lamp.id]:{pose:null},[`${f.lamp.id}@then`]:{pose:{p:[3,0,0] as [number,number,number],q},made:lamp,e:lit,inPlaceOf:f.lamp.id},[f.door.id]:{pose:null},[`${f.door.id}@then`]:{pose:{p:[-3,0,0] as [number,number,number],q},made:door,e:open,inPlaceOf:f.door.id}};
+ f.layer.pastThings(then);assert.equal(f.layer.lightSeq,seq+1);f.living.update(1032,0);assert.equal(f.living.lights,1,'its light is on the ground on that frame');
+ assert.deepEqual([lamp.object.visible,door.object.visible],[true,true]);assert.ok(glow(lamp.object)>0,'its shade glows');
+ const scans=f.living.scans;for(let i=0;i<10;i++){f.layer.pastThings(then);f.living.update(1040+i,0);}assert.equal(f.living.scans,scans,'nothing is read again while nothing changes');
+ // a hand on the door then swings the picture's leaf; let go, it stands as its state has it
+ const at=leaf!.rotation.y,m:HandActuatorMotion={target:f.door.id,at:[-3,1,0],startTick:100,opening:{hinge:[-3.5,0,0],yaw:0,radius:.88,height:2.1,handleY:1.04,from:0,to:HAND_OPEN_ANGLE,side:1,bodyPolicy:'door-natural-v2'}};
+ f.layer.drawHandActuators({a:{state:{handActuator:m}}},100,.05);assert.equal(leaf!.rotation.y,0);f.layer.drawHandActuators({},101,.05);assert.equal(leaf!.rotation.y,at);
+ // it stood elsewhere: so does its light
+ f.layer.pastThings({...then,[`${f.lamp.id}@then`]:{pose:{p:[20,0,5],q},made:lamp,e:lit}});const c=[...f.layer.lightCandidates()!].filter(e=>e.id.startsWith(f.lamp.id));assert.deepEqual(c.map(e=>[e.id,e.p,e.state?.on]),[[`${f.lamp.id}@then`,[20,0,5],true]]);
+ f.layer.pastThings();f.living.update(1100,0);assert.equal(f.living.lights,0,'today it is out again');
+ assert.equal(f.inner.drawn.get(f.lamp.id)!.obj,lampToday);assert.equal(f.inner.drawn.get(f.door.id)!.obj,doorToday);assert.deepEqual([lamp.object.parent,door.object.parent],[null,null]);
+ lamp.dispose();door.dispose();f.living.dispose();
+});

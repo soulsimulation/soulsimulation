@@ -1,7 +1,7 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
 import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
-import type { PastThings } from './v2-engine/history-feed.ts';
+import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
@@ -394,7 +394,7 @@ export class WorldEntityLayer {
   drawHandActuators(entities:Record<string,{state:Record<string,unknown>}>,tick:number,dt:number){
     // M01: no per-frame array; leaf parts found once per drawn object; an unchanged angle (the release and
     // idle hand-off) leaves the leaf and its matrices alone. The angle is still the depicted tick's.
-    const peeled=new Set<THREE.Object3D>();
+    const peeled=new Set<THREE.Object3D>(),swung=new Set<THREE.Object3D>();
     this.movingBoxes.clear();this.movingAt=this.now;
     for(const rope of this.tugged)rope.rotation.x=0;this.tugged.clear();
     for(const id in entities){
@@ -408,6 +408,12 @@ export class WorldEntityLayer {
       this.movingBoxes.add(m.target);
       const d=this.drawn.get(m.target);if(!d)continue;
       const sec=(tick-m.startTick)*dt,f=handActuatorFrame(m,sec);
+      // #10372: looking back, the leaf or drawer of the picture that stands in for it moves too
+      this.past.get(`${m.target}@then`)?.made?.object.traverse(o=>{
+        const leaf=!m.slide&&o.userData.role==='door';if(!leaf&&!(m.slide&&o.userData.role==='drawer'&&typeof o.userData.restZ==='number'))return;
+        if(!this.swung.has(o))this.swung.set(o,[o.rotation.y,o.position.z]);swung.add(o);
+        if(leaf)o.rotation.y=f.angle;else o.position.z=o.userData.restZ+f.pos/(d.to.s||1);
+      });
       // entry 42: what is kept in a drawer rides with it (its places are where the drawer is pulled out to), and it is
       // seen while the drawer or door moves; at rest a shut container hides it (interiorVisible).
       // Before M01's early `continue`s (a drawer's slide, an unchanged leaf angle), so every moving container is covered.
@@ -443,10 +449,12 @@ export class WorldEntityLayer {
       if(!open){if(k.inst?k.shown!==false:k.obj.visible)this.showKept(id,k,false);}
       else if(k.obj.position.distanceToSquared(k.to.p)>1e-8&&k.settled){k.obj.position.copy(k.to.p);this.showKept(id,k,true);}
     }
+    for(const[o,[turn,z]]of this.swung)if(!swung.has(o)){o.rotation.y=turn;o.position.z=z;this.swung.delete(o);} // the hand let go: as its state has it
     for(const o of this.peeled)if(!peeled.has(o)){o.visible=true;this.thawOwner(o);}
     this.peeled=peeled;
   }
   private peeled=new Set<THREE.Object3D>();
+  private readonly swung=new Map<THREE.Object3D,[number,number]>();
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
   private readonly lockParts=new WeakMap<THREE.Object3D,{o:THREE.Object3D;role:string}[]>();
   /** Entry 32: a lock turning under a hand. Until the turn's end the world still has the old state, so the drawn lock
@@ -482,8 +490,9 @@ export class WorldEntityLayer {
   redrawTagged(tag:string){const m=this.model;if(!m)return;for(const id of [...this.drawn.keys()]){   // a copy: draw() deletes and re-adds the key (a live Map iterator would visit it again, forever)
     const e=m.entities.get(id),def=e&&m.resolvedDef(e.def);if(e&&def?.tags.includes(tag))this.draw(e,false,true);}}
   /** Does this placed thing publish a lamp pool or a lighthouse beam (world-env's scan)? */
-  private lit(id:string){const e=this.model?.entities.get(id),def=e&&this.model!.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
-  /** M01: bumped only by a diff that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
+  private lit(id:string){const e=this.model?.entities.get(id);return !!e&&this.shines(e);}
+  private shines(e:Entity){const def=this.model?.resolvedDef(e.def);return !!def&&(defLights(def.components).length>0||!!def.tags?.includes('lighthouse'));}
+  /** M01: bumped only by a diff, or a moment of the past (`pastThings`), that can change a lamp pool (world-env's immediate repaint); other diffs keep its 2 Hz gate. */
   lightSeq = 0;
   /** Entry 42: show or hide a stored thing where its drawn object is now (instanced or not). */
   private showKept(id:string,k:Drawn,shown:boolean){
@@ -868,33 +877,45 @@ export class WorldEntityLayer {
   }
   /** #9849: looking back, what is in a hand at some time in the window shown (history-feed.ts thingsHeld), where it was then.
    *  What the layer draws today is moved there; what it does not (in a hand today, or gone since) is made from its record. */
-  private past=new Map<string,{pose:PastThings[string]['pose'];made?:Pick<HeldPicture,'object'|'dispose'>|null;lent?:boolean}>();
+  private lampMoves=false;private lampMovedAt=-Infinity;
+  private past=new Map<string,{pose:PastThings[string]['pose'];made?:Made|null;lent?:boolean;e?:Entity}>();
   /** A picture made here goes; one that is lent (things-then.ts keeps it) only leaves the scene. */
-  private noPast(p:{made?:Pick<HeldPicture,'object'|'dispose'>|null;lent?:boolean}){if(p.lent){p.made!.object.removeFromParent();this.staticRevision++;}else p.made?.dispose();p.made=undefined;p.lent=false;}
+  private noPast(p:{made?:Made|null;lent?:boolean}){if(p.lent){p.made!.object.removeFromParent();this.staticRevision++;}else p.made?.dispose();p.made=undefined;p.lent=false;}
   pastThings(things:PastThings={}){
-    for(const[id,was]of this.past)if(!things[id]){this.noPast(was);this.past.delete(id);
+    // the lamps of the past light the ground where they stood (world-env.ts scans anew): at once when one comes or goes, twice a
+    // second while one is moving
+    let lamps=false;const lamp=(id:string,e?:Entity)=>(e?this.shines(e):this.lit(id));
+    for(const[id,was]of this.past)if(!things[id]){lamps||=lamp(id,was.e);this.noPast(was);this.past.delete(id);
       // back in the present it lies as it does now, turned as it is
       const d=this.drawn.get(id),e=this.model?.entities.get(id);if(d&&e){d.obj.rotation.set(0,this.model!.worldPose(e).yaw,0);applyTilt(d.obj,e);d.settled=false;this.live.add(id);}}
-    for(const[id,{entry,pose,made}]of Object.entries(things)){
-      let p=this.past.get(id);if(p)p.pose=pose;else this.past.set(id,p={pose});
+    for(const[id,{entry,pose,made,e,inPlaceOf}]of Object.entries(things)){
+      let p=this.past.get(id);const at=p?.pose;if(!p||p.e!==e||!at!==!pose)lamps||=lamp(id,p?.e)||lamp(id,e);
+      else if(at&&pose&&at!==pose&&Math.hypot(at.p[0]-pose.p[0],at.p[1]-pose.p[1],at.p[2]-pose.p[2])>.01&&lamp(id,e))this.lampMoves=true;
+      if(p)p.pose=pose;else this.past.set(id,p={pose});p.e=e;
       const d=this.drawn.get(id);
       if(d){this.noPast(p);this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
       if(made){if(p.made!==made){this.noPast(p);p.made=made;p.lent=true;this.thingsGroup.add(made.object);this.staticRevision++;}}
       else if(entry&&this.model&&p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
-      if(p.made){const o=p.made.object;o.visible=!!pose;if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);}}
+      if(p.made){const o=p.made.object,there=inPlaceOf===undefined?undefined:this.drawn.get(inPlaceOf);o.visible=!!pose&&(!there||this.storeySeen(inPlaceOf!,there));if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);p.made.step?.(this.now/1000);}}
     }
+    if(lamps||(this.lampMoves&&this.now-this.lampMovedAt>=500)){this.lampMoves=false;this.lampMovedAt=this.now;this.lightSeq++;}
   }
   /** For things-then.ts: what it asks of the page's picture, and one picture of a thing as it was, made as today's are. */
   worldNow(){return this.model;}
   draws(id:string){return this.drawn.has(id);}
   near(x:number,z:number){const c=this.ring?.centre;return !c||Math.hypot(x-c.x,z-c.z)<=this.ring!.inner;}
-  pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Pick<HeldPicture,'object'|'dispose'>|null{
+  pictureThen({e,defs}:{e:Entity;defs:StoredDef[]}):Made|null{
     const m=this.model;if(!m)return null;
     for(const d of defs)if(!m.defs.has(d.ref)){m.defs.set('sha:'+d.hash,d);m.defs.set(d.ref,d);}
-    const def=m.resolvedDef(e.def),object=def&&this.build(e,def);if(!object)return null;
+    const def=m.resolvedDef(e.def),object=def&&this.build(e,def,true);if(!object)return null;
     if(e.s!==undefined)object.scale.setScalar(e.s);
+    // what `draw` adds by a thing's state: running water, plants, and each frame its glow, its flame and what turns while it runs
+    {const jets=waterJets(def as never,e.state,e.params??{});if(jets)object.add(jets);}
+    if(isGrowingDef(def as never)||object.userData.lookGrowth!==undefined){const look=this.plantsNow(object,e,def);object.add(plantGroup(seedOf(e.id),look));setPatch(object,look.m);}
+    const c=def.components,runs=hasMotion(def)&&(hasFlames(def)||!hasMotion({...def,components:{...c,light:undefined,lights:undefined,spin:undefined}} as StoredDef));
+    const step=runs?(t:number)=>animate(object,e,def,t,{y:object.position.y,yaw:object.rotation.y}):undefined;step?.(this.now/1000);
     object.userData.laid=!!meshFor(def)?.world;this.retainGeometry(object);
-    return{object,dispose:()=>{object.removeFromParent();disposeObject(object);this.releaseGeometry(object);}};
+    return{object,...(step?{step}:{}),dispose:()=>{object.removeFromParent();disposeObject(object);this.releaseGeometry(object);}};
   }
   private recordedItems = new Set<string>();
   private missingItemAt = new Map<string,number>();
@@ -1019,10 +1040,17 @@ export class WorldEntityLayer {
   /** K4 (0.135): the id of the top-level thing named `name` (a new-engine world records a ride under its thing's id). */
   idNamed(name: string): string | undefined { return this.entityNamed(name)?.id; }
   /** PERF-STREAM: the records a scan of the world's lights should visit: under streaming only the drawn things (a lamp beyond
-   *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. */
+   *  the ring lights nothing anyone sees); else null (every record, as before). world-env.ts. #10372: looking back, what is not as it
+   *  is today is read as it was then: in its state, where it stood, or not at all. */
   lightCandidates(): Iterable<Entity> | null {
-    const m = this.model; if (!this.ring || !m) return null;
-    const out: Entity[] = []; for (const id of this.drawn.keys()) { const e = m.entities.get(id); if (e) out.push(e); }
+    const m = this.model; if (!m || (!this.ring && !this.past.size)) return null;
+    const out: Entity[] = [], then = (e: Entity, { p, q: [w, x, y, z] }: NonNullable<PastThings[string]['pose']>): Entity => e.shape ? e
+      : { ...e, in: { parent: 'world' }, p: [...p], r: Math.atan2(2 * (w * y + x * z), 1 - 2 * (x * x + y * y)), s: e.in.parent === 'world' ? e.s : m.worldPose(e).s } as Entity;
+    for (const id of (this.ring ? this.drawn : m.entities).keys()) {
+      const e = m.entities.get(id), past = this.past.get(id);
+      if (e && past?.pose !== null) out.push(past ? then(e, past.pose) : e);
+    }
+    for (const [id, { made, e, pose }] of this.past) if (made && e && pose) out.push({ ...then(e, pose), id });
     return out;
   }
   /** Draw the god thing named `name` where its native twin is (`p`: the recorded engine position), or at its own pose (null).
@@ -1562,6 +1590,10 @@ export class WorldEntityLayer {
     const past = this.past.get(id); if (past?.pose === null) return false;   // #9849: looking back, in a hand then
     // entry 42: a thing kept in a shut drawer or locker is not seen, unless a hand is opening or closing it right now
     const box = this.keptIn.get(id); if (box && !past && !(this.movingBoxes.has(box) && this.now - this.movingAt < 200) && this.model.entities.get(box)?.state?.open !== true) return false;
+    return this.storeySeen(id, d);
+  }
+  /** Whether the storey a thing is on is drawn now. */
+  private storeySeen(id: string, d: Drawn): boolean {
     // PERF-EVENTLOOP: which building (if any) holds a thing, and on which slot, is resolved once and again only when an ancestor
     // it walked through is drawn, redrawn or removed (touchDependents), or its host's object left the scene (redrawn since)
     let c = d.interior;
@@ -1987,7 +2019,7 @@ export class WorldEntityLayer {
     // carried by its handle (a `carry` slot) is posed from the hand every frame, so never instanced
     if (isGrowingDef(def as never) || built.userData.lookGrowth !== undefined) {   // SA-D2: or a looks-table grow row
       // a table plant (SA-D2) wilts only by its wilt row and keeps its soil part whole
-      const look = plantLookOf(e.state, def as never); if (built.userData.lookGrowth !== undefined) { look.g = Math.min(4, (built.userData.lookGrowth as number) / 1000); look.w = Math.min(1, ((built.userData.lookWilt as number | undefined) ?? 0) / 1000); look.m = 1; } const shown = this.plantShown.get(e.id) ?? look;
+      const look = this.plantsNow(built, e, def), shown = this.plantShown.get(e.id) ?? look;
       built.add(plantGroup(seedOf(e.id), shown)); delete built.userData.instanceKey; setPatch(built, shown.m); this.growing.add(e.id);
       if (!sameLook(shown, look)) this.plantTweens.set(e.id, { from: shown, to: look, t0: this.now, dur: lookSeconds(shown, look) * 1000 }); else this.plantTweens.delete(e.id);
       this.plantShown.set(e.id, shown);
@@ -2042,6 +2074,12 @@ export class WorldEntityLayer {
     if (this.ring && !this.model?.entities.has(id)) this.ring.delete(id);   // PERF-STREAM: gone from the world
     const d = this.drawn.get(id); if (!d || d.removing) return;
     d.removing = true; d.settled = false; d.from = { p: d.obj.position.clone(), s: d.obj.scale.x }; d.to = { p: d.obj.position.clone().add(new THREE.Vector3(0, 2, 0)), s: 0.01 }; d.t0 = this.now + delaySeconds * 1000; d.dur = atOnce || this.reducedMotion() ? 0.001 : EASE_OUT_S;
+  }
+  /** How a planter's plants stand, by its state, or by its looks table's growth and wilt rows. */
+  private plantsNow({ userData }: THREE.Object3D, e: Entity, def: StoredDef): PlantLook {
+    const look = plantLookOf(e.state, def as never);
+    if (userData.lookGrowth !== undefined) { look.g = Math.min(4, (userData.lookGrowth as number) / 1000); look.w = Math.min(1, ((userData.lookWilt as number | undefined) ?? 0) / 1000); look.m = 1; }
+    return look;
   }
   /** Pictures that stand until the one that replaces them is filled, by thing. */
   private readonly stays = new Map<string, Drawn>();
@@ -2100,12 +2138,12 @@ export class WorldEntityLayer {
   }
 
   /** One Object3D for an entity, from its def's mesh half (gen-mesh registry). Null when it has no picture (landforms, prefab roots, bodies). */
-  private build(e: Entity, def: StoredDef): THREE.Object3D | null {
+  private build(e: Entity, def: StoredDef, preview = false): THREE.Object3D | null {
     const builder = this.builderFor(e, def);
     if (!builder) return null;
     // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
     const p = this.parts; let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
-    if (p?.done && p.m === this.model && p.e === e) { this.parts = null; made = p; ctx = p.ctx; } else ctx = this.ctxFor(e, def);
+    if (p?.done && p.m === this.model && p.e === e) { this.parts = null; made = p; ctx = p.ctx; } else ctx = { ...this.ctxFor(e, def), ...(preview ? { preview } : {}) };
     try { if (made?.error !== undefined) throw made.error; const obj = made ? made.obj : builder.build(ctx); if (obj) { obj.name ||= `entity ${e.name ?? e.id}`; obj.userData.entity ??= e.id; /* K4: a click on it names its entity (the camera follows one the takes carry) */ const k = builder.instanceKey?.(ctx); if (k) obj.userData.instanceKey = `${def.make.kind === 'gen' ? def.make.gen : def.make.kind}|${k}`; } return obj; } catch (err) { this.stats.lastError = `${def.ref}: ${String(err)}`; return null; }
   }
   /** The builder that draws a thing, or none (landforms, prefab roots, bodies; flags while they are switched off). */
