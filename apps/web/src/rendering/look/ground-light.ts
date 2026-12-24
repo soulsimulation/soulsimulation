@@ -467,7 +467,7 @@ export class GroundLight {
     if (!r.done) return;
     const plan = r.value; this.planning = null; if (!plan) { this.noHall = shell.mask; return; }
     const map = new THREE.DataTexture(Uint16Array.from(plan.data, THREE.DataUtils.toHalfFloat), plan.nx, plan.nz, THREE.RGFormat, THREE.HalfFloatType); map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
-    const deep = new THREE.Data3DTexture(Uint16Array.from(plan.deep, THREE.DataUtils.toHalfFloat), plan.nx, plan.ny, plan.nz); deep.format = THREE.RedFormat; deep.type = THREE.HalfFloatType; deep.minFilter = deep.magFilter = THREE.LinearFilter; deep.needsUpdate = true;
+    const deep = new THREE.Data3DTexture(plan.deep, plan.nx, plan.ny, plan.nz); deep.format = THREE.RedFormat; deep.unpackAlignment = 1; deep.minFilter = deep.magFilter = THREE.LinearFilter; deep.needsUpdate = true;
     this.eye.position.copy(plan.middle);
     const hall: Hall = { mask: shell.mask, plan, map, deep, views: this.colourTarget(SEEN * 6, SEEN * 2), next: 0, seen: false, thick: null, lit: false };
     if (this.hall?.seen) { this.drop(this.coming); this.coming = hall; } else { this.leave(); this.hall = hall; }
@@ -643,7 +643,7 @@ export class GroundLight {
     uniform highp sampler3D uHallDeep; uniform float uHallHigh;
     float howDeep( vec3 world ) { // outside its box, less by the way to it
       vec3 size = vec3( uHallSize.x, uHallHigh, uHallSize.y ), at = world - vec3( uHallMin.x, uHallFoot, uHallMin.y ), near = clamp( at, vec3( 0.0 ), size );
-      return uHallSize.x > 0.0 ? max( 0.0, textureLod( uHallDeep, near / size, 0.0 ).r - distance( at, near ) ) : 0.0;
+      return uHallSize.x > 0.0 ? max( 0.0, ${(2 * HALL_DEEP).toFixed(1)} * textureLod( uHallDeep, near / size, 0.0 ).r - distance( at, near ) ) : 0.0;
     }
     void main() {
       vec4 here = textureLod( uGround, vAt, 0.0 ); float inside = smoothstep( 0.1, 0.5, textureLod( uGround, vAt, 1.0 ).g ), y = max( uHigh, here.r + 0.05 );
