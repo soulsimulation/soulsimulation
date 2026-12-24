@@ -330,7 +330,10 @@ impl Planner {
         };
         let Some(s) = self
             .town
-            .surfaces_for(self.town.size_of(body.id))
+            .surfaces_on(
+                self.town.size_of(body.id),
+                self.town.water.ground(body.id),
+            )
             .and_then(|s| s.get(&surface))
         else {
             return Ok(*body);
@@ -361,6 +364,7 @@ impl Planner {
             out.map = Some(Arc::clone(map));
         }
         self.town.body_classes.clone_from(&w.classes);
+        self.town.water.grounds.clone_from(&w.grounds);
         if let Some(marks) = &w.marks {
             trace.line("spots-start", String::new);
             let result = self.town.spots(marks, w.at);

@@ -1425,6 +1425,15 @@ impl Town {
         }
     }
 
+    /// Every body wades and swims from now on, but one [`Town::allow`] gives other abilities. The wet surfaces are cut now.
+    pub fn everyone_swims(&mut self) {
+        self.water.everyone = true;
+        if !self.water.built {
+            self.water
+                .cut(&self.map, self.ground, self.basis.open.terrain.as_ref());
+        }
+    }
+
     /// The surfaces a body of class `size` steps on while it stands on `ground` (#3225): its class's on dry ground,
     /// the open ground's wet surfaces otherwise (the standard class only).
     pub fn surfaces_on(

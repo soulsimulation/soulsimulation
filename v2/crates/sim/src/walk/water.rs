@@ -27,6 +27,8 @@ use crate::routes::{CLIMB, HANDS, Map, Mask, Spot, needs};
 
 /// What a body not listed in [`Water::abilities`] has: hands, and the climb up a ladder (racks T6).
 pub const WALKER: Mask = HANDS | CLIMB;
+/// What a body not listed has in a town where everyone swims ([`Water::everyone`]): a walker's, and wading and swimming.
+pub const SWIMMER: Mask = WALKER | crate::routes::WADE | crate::routes::SWIM;
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -36,8 +38,10 @@ use std::sync::Arc;
 /// The open ground's wet surfaces and each body's abilities and ground.
 #[derive(Clone, Default)]
 pub struct Water {
-    /// Each body's abilities; a body not listed has [`WALKER`]'s.
+    /// Each body's abilities; a body not listed has [`WALKER`]'s, or [`SWIMMER`]'s where everyone swims.
     pub abilities: BTreeMap<Id, Mask>,
+    /// Whether a body not listed wades and swims: so in a served world (`Town::everyone_swims`).
+    pub everyone: bool,
     /// The bodies off dry ground and theirs, as the controller left them at the tick's start.
     pub grounds: BTreeMap<Id, Ground>,
     /// Wading ground and water: each a surface of the open ground with its pieces' numbers in the map.
@@ -62,9 +66,10 @@ fn spot_at(map: &Map, q: u32, p: Vec3) -> Spot {
 }
 
 impl Water {
-    /// `body`'s abilities: [`WALKER`]'s when not listed.
+    /// `body`'s abilities: [`WALKER`]'s when not listed, or [`SWIMMER`]'s where everyone swims.
     pub fn has(&self, body: Id) -> Mask {
-        self.abilities.get(&body).copied().unwrap_or(WALKER)
+        let unlisted = if self.everyone { SWIMMER } else { WALKER };
+        self.abilities.get(&body).copied().unwrap_or(unlisted)
     }
 
     /// The ground `body` stands on.

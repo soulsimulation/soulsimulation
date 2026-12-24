@@ -1070,6 +1070,8 @@ pub type ReachKey = (Id, Id, u64, Id);
 pub struct Wants {
     /// Non-default admitted classes of this exact body snapshot.
     pub classes: BTreeMap<Id, replica::kinds::sizes::Size>,
+    /// The bodies off dry ground and theirs, so that the planner's town knows who is in the water.
+    pub grounds: BTreeMap<Id, crate::gaits::Ground>,
     /// The tick's end, world time: the spot tables are written for it.
     pub at: Micros,
     /// Every body's mark, for the spot tables (N9): `None` in a batch of reach questions alone, which writes none.

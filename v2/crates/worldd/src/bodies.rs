@@ -746,6 +746,9 @@ impl Bodies {
         // The spot tables' record is a test's: a served world keeps none (#2803).
         town.spots.forget_record();
         copy.spots.forget_record();
+        // Every Soul wades and swims: in the world's town, and in the planner's, which finds the ways.
+        town.everyone_swims();
+        copy.everyone_swims();
         let planner = Thread::spawn(Planner::new(copy)).map_err(|e| Refusal {
             name: "planner-thread",
             detail: e.to_string(),
@@ -2097,6 +2100,7 @@ impl Bodies {
 
     /// Hands a batch to the planner, counted (S8).
     fn send(&mut self, mut w: Wants) {
+        w.grounds.clone_from(&self.town.water.grounds);
         for (body, _, order) in &w.places {
             let size = self.town.size_of(body.id);
             if size > Size::Standard && self.walked_to.contains_key(order) {
