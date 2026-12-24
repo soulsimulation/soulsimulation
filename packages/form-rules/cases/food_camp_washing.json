@@ -14,7 +14,7 @@
       "act": {"this": "ws1", "form": "wash", "args": {"bowl": "mk1"}},
       "state": {"actor": "b1", "nodes": {"ws1": {"kind": "eden:wash_station", "fields": {"clean_water": 0, "dirt": 1}, "slots": {"board": ["mk1"]}}, "mk1": {"kind": "eden:mess_kit"}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "clean_water", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "clean_water", "found": 0, "wanted": {"at_least": 1}}, "fix": {"form": "change_water"}}
     },
     {
       "name": "wash_station_wash_hands_full",
