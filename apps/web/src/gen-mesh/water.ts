@@ -12,8 +12,9 @@ export function tickWater(nowMs = performance.now()) { if (nowMs !== last) { las
 
 const cache = new Map<string, THREE.MeshStandardMaterial>();
 /** Where water that goes on past the view's end is let go, in parts of the camera's far end: whole up to the first, gone at
- *  the second, short of where the camera cuts it off in a line (#10314). */
-export const LET_GO = [0.45, 0.92] as const;
+ *  the second, short of where the camera cuts it off in a line (#10314). The first lies past the end of the far land's
+ *  ground (scenery.mesh.ts, `viewPast`): let go earlier, the sea bed's round end shows through the water. */
+export const LET_GO = [0.84, 0.99] as const;
 /** `flow` m/s along +u (rivers), 0 for still water. `color` the deep tint. `letGo`: see LET_GO (waterMesh sets the end). */
 export function waterMaterial(opts: { flow?: number; color?: string; opacity?: number; letGo?: boolean } = {}): THREE.MeshStandardMaterial {
   const flow = opts.flow ?? 0, color = opts.color ?? '#3a7ca8', opacity = opts.opacity ?? 0.8, letGo = opts.letGo === true;

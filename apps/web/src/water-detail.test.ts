@@ -46,7 +46,7 @@ void test('W5 fog: the still-water glint cap comes before the fog, so a far lake
 
 void test('#10314: water that goes on past the view is let go before the camera\'s far end, measured on the camera that draws it; other water is as it was',()=>{
  const m=waterMaterial({letGo:true}),plain=waterMaterial();assert.ok(m!==plain);assert.notEqual(m.customProgramCacheKey(),plain.customProgramCacheKey());
- const s=compile(m,'physical'),f=s.fragmentShader,gone=f.indexOf('diffuseColor.a *= 1.0 - smoothstep(0.45 * uViewEnd, 0.92 * uViewEnd');
+ const s=compile(m,'physical'),f=s.fragmentShader,gone=f.indexOf('diffuseColor.a *= 1.0 - smoothstep(0.84 * uViewEnd, 0.99 * uViewEnd');
  assert.ok(gone>0&&f.indexOf('#include <opaque_fragment>')>gone,'before the alpha is written');assert.equal(f.split('uniform float uViewEnd;').length,2);
  const p=compile(plain,'physical');assert.doesNotMatch(p.fragmentShader,/uViewEnd/);assert.ok(!('uViewEnd' in p.uniforms));
  const mesh=waterMesh(new THREE.PlaneGeometry(2,2),m,'far land: sea');mesh.onBeforeRender(null as never,null as never,new THREE.PerspectiveCamera(45,1,0.1,7000),null as never,null as never,null as never);
