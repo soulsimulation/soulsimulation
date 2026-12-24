@@ -248,6 +248,15 @@ fn carries(
 
 /// The yard served, with `souls` Souls in it and its creator.
 fn busy(name: &str, souls: usize) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
+    busy_with(name, souls, &[])
+}
+
+/// The same, with what a debug build is told.
+fn busy_with(
+    name: &str,
+    souls: usize,
+    env: &[(&str, &str)],
+) -> (Seeded, import_eden::Import, Actor, PathBuf, Served) {
     let text = yard();
     let d = scratch(name);
     let entries = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -256,7 +265,7 @@ fn busy(name: &str, souls: usize) -> (Seeded, import_eden::Import, Actor, PathBu
     let author = creator(0xda);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let served = serve_with(&w, &socket, None);
+    let served = serve_env(&w, &socket, None, env);
     served.line("listening ", 120);
     (w, im, author.1, socket, served)
 }
@@ -350,6 +359,49 @@ fn i10418_everybody_has_their_turn() {
         println!("#10418 {edits} edits and undos in {all:?}; the Souls' longest waits {longest:?}");
         assert!(edits > 2, "SETUP: the creator was at work all the while");
     });
+}
+
+/// Three edits of one creator at once, each of which would be looked at for 60 s: the first by the checker, the others in
+/// the line behind it. All three are answered after 8 s, in one tick, and with that nobody looks at them any longer: what
+/// a Soul picks up meanwhile has its turn then, not after the look's own end.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the long look is a debug build's only"
+)]
+fn i10418_a_look_ends_once_its_edit_is_answered_whoever_else_is_answered_then() {
+    let env = [("WORLDD_TEST_LOOK_MS", "60000")];
+    let (w, im, author, socket, served) = busy_with("i10418-look", 1, &env);
+    let _tells = Tells(&w, &served, Instant::now());
+    let stool = im.nodes["stool0"];
+    let [x, z] = post(0);
+    let mut soul = Hand::new(&socket, &w, w.souls[0]);
+    goes(&mut soul, &w, [x, z + 1]);
+    let mut link = connect_socket(&socket);
+    link.set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    let mut burst = Vec::new();
+    for sequence in 1..=3 {
+        let asked = edit_batch_intent(&w, author, sequence, 0, chairs(&w, &im, 1));
+        burst.extend(u32::try_from(asked.len()).unwrap().to_be_bytes());
+        burst.extend(asked);
+    }
+    let sent = Instant::now();
+    link.write_all(&burst).unwrap();
+    // The checker has the first of them before the stool is asked for.
+    std::thread::sleep(Duration::from_secs(1));
+    let named = Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
+    let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
+    let got = soul.act("eden:pick_up", body_of(&w, soul.soul), named);
+    let took = sent.elapsed();
+    println!("#10418 a stool asked for behind three long looks: {got:?} after {took:?}");
+    assert_eq!(got.kind, 1, "{got:?}");
+    let after = Duration::from_secs(7)..Duration::from_secs(25);
+    assert!(after.contains(&took), "once all three were answered: {took:?}");
+    for _ in 0..3 {
+        let got = socket_end(&mut link);
+        assert_eq!(got.reason, "act.timed-out", "{got:?}");
+    }
 }
 
 /// Says what the world said, and how long its ticks took, when a test fails.

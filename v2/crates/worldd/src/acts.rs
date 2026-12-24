@@ -1051,7 +1051,12 @@ struct Planning {
     current: BTreeMap<FormKey, (FormQuestion, Arc<Versions>)>,
     answers: BTreeMap<FormKey, FormAnswer>,
     queued: BTreeMap<FormKey, FormQuestion>,
+    /// How many maps in a row went by before the answer (#10418). None: not one.
+    lost: BTreeMap<FormKey, usize>,
 }
+
+/// How many maps in a row may go by before a way is found, at most, before the next one waits for it (#10418).
+const WAY_LOST_MOST: usize = 2;
 
 impl Planning {
     fn keep(&mut self, context: &BTreeMap<Id, (Id, usize, usize)>) {
@@ -1059,6 +1064,7 @@ impl Planning {
             .retain(|k, _| context.get(&k.body) == Some(&(k.intent, k.stage, k.step)));
         self.answers.retain(|k, _| self.current.contains_key(k));
         self.queued.retain(|k, _| self.current.contains_key(k));
+        self.lost.retain(|k, _| self.current.contains_key(k));
     }
 
     fn receive(&mut self, answers: BTreeMap<FormKey, FormAnswer>) {
@@ -1073,11 +1079,12 @@ impl Planning {
         }
     }
 
-    /// The ways asked for on `map` and not found yet. One left over from another map is asked no more: it would be asked
-    /// again on this one.
+    /// The ways asked for on `map` and not found yet, of those that [`WAY_LOST_MOST`] maps in a row left without an
+    /// answer. One left over from another map is asked no more: it would be asked again on this one.
     fn asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
         let waits = |(k, (_, m)): &(&FormKey, &(FormQuestion, Arc<Versions>))| {
-            Arc::ptr_eq(m, map) && !self.answers.contains_key(*k)
+            let lost = self.lost.get(*k).is_some_and(|n| *n >= WAY_LOST_MOST);
+            lost && Arc::ptr_eq(m, map) && !self.answers.contains_key(*k)
         };
         let open = self.current.iter().filter(waits);
         open.map(|(k, (q, _))| (*k, q.generation)).collect()
@@ -1133,6 +1140,11 @@ impl Planning {
                 && Arc::ptr_eq(m, map)
         });
         if !unchanged {
+            match self.current.get(&key) {
+                Some((_, m)) if Arc::ptr_eq(m, map) => {}
+                Some(_) => *self.lost.entry(key).or_default() += 1,
+                None => _ = self.lost.remove(&key),
+            }
             self.generation += 1;
             let q = FormQuestion {
                 key,
@@ -1143,8 +1155,9 @@ impl Planning {
             self.current.insert(key, (q, Arc::clone(map)));
             self.answers.remove(&key);
         }
-        if let Some(answer) = self.answer(&key, map) {
-            return Some(answer.clone());
+        if let Some(answer) = self.answer(&key, map).cloned() {
+            self.lost.remove(&key);
+            return Some(answer);
         }
         self.queued.insert(key, self.current[&key].0.clone());
         None
@@ -7334,7 +7347,8 @@ impl Acts {
         self.no_reach = Arc::new(next);
     }
 
-    /// The ways Souls' forms asked for on the walkers' map `map` and that are not found yet (#10418).
+    /// The ways Souls' forms asked for on the walkers' map `map` and that are not found yet, of those lost to
+    /// [`WAY_LOST_MOST`] maps before it (#10418).
     pub(crate) fn ways_asked(&self, map: &Arc<Versions>) -> Vec<WayAsked> {
         self.planning.borrow().asked(map)
     }

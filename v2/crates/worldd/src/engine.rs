@@ -13171,7 +13171,6 @@ impl Engine {
                 // A raise stops held where it stands; a set-in's seating is refused as before.
                 return self.raise_busy(&r, now, live);
             }
-            self.raise_waits(r.activity);
         } else {
             let n = self.retried.entry(r.activity).or_insert(0);
             *n += 1;
@@ -13180,6 +13179,8 @@ impl Engine {
                 return false;
             }
         }
+        // It came back: a raise waits anew for its take, as for its end (#10418).
+        self.raise_waits(r.activity);
         if matches!(
             r.step,
             crate::assembly::Step::GenericLift | crate::assembly::Step::GenericLanding
@@ -14155,6 +14156,13 @@ impl Engine {
                 "the part was being laid down again before its seating was written",
             ));
         }
+        // #10418: nor is a take whose raise was given up meanwhile: nothing would go on with the part.
+        if ready.step == crate::assembly::Step::Taken && !self.take_awaited(ready) {
+            return Err(refusal(
+                "part.turned-back",
+                "its raise was given up before the part was taken; next: ask again",
+            ));
+        }
         // A holder gone from its crew meanwhile (left, or left the world) cancels its lift too.
         let members = self.activities.members(ready.activity).unwrap_or_default();
         if ready.step == crate::assembly::Step::GenericLift
@@ -14169,6 +14177,12 @@ impl Engine {
             ));
         }
         Ok(())
+    }
+
+    /// Whether what crew `take.activity` does still waits for its `take` (#10418): a part it takes up, or the raise or
+    /// lowering that asked for it.
+    fn take_awaited(&self, take: &crate::assembly::Ready) -> bool {
+        self.taking.contains_key(&take.activity) || self.raises_by(take.activity, take.by)
     }
 
     /// A lift's own entries moved to `now` when it is written after the tick it was prepared for (#7128): its
@@ -14371,6 +14385,10 @@ impl Engine {
         // Written or refused for good: its retries of stale maps are over.
         self.retried.remove(&r.activity);
         self.seat_since.remove(&r.activity);
+        // #10418: a take nobody waits for any more: what its crew does since is not touched.
+        if r.step == crate::assembly::Step::Taken && !self.take_awaited(r) {
+            return;
+        }
         // #7773: the part a member was kept for lies on the ground, so the world asks again to let that member go. Not
         // under its own kept leave, which goes through now and is answered as its Soul's.
         if r.step == crate::assembly::Step::Laid
