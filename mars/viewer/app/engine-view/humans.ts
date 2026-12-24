@@ -318,7 +318,7 @@ type View = {
   /** #10373: the hand the world recorded for the looped move under way (eating), also while the other hand does something else. */
   loopHand?: 'left' | 'right';
   /** #10451: the hands the world's moves under way are made with, each named alone in its record; absent: none is. */
-  moveHand?: 'left' | 'right' | 'both';
+  moveHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
   handAt?: [number, number, number];
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
@@ -508,7 +508,7 @@ export type SampledHuman = {
   gestureHand?: 'left' | 'right';
   /** #10373: the hand the world recorded for the looped move under way (eating), also while the other hand does something else. */
   loopHand?: 'left' | 'right';
-  moveHand?: 'left' | 'right' | 'both';
+  moveHand?: 'left' | 'right';
   /** #8301: where the world says the moving hand touches (a diner's bowl), world metres [x, y, z]. */
   handAt?: [number, number, number];
   /** #8653: while one hand reaches for a thing, where the body's other move under way touches, world metres. */
@@ -1653,7 +1653,7 @@ export class HumanViews {
     const handFree = (hand: 'left' | 'right') => { const k = hand === 'left' ? 0 : 1; return !act?.rootHands?.[k] && (!act?.hands?.[k] || !!act.rest?.[k] || !!reaching[hand]); };
     // #10451: the hand that holds stays with its thing through any animation of the standing body, unless the world's record
     // names it as the hand the move is made with (a sip, a kettle poured, a raised glass): then the thing goes along with it
-    const works = (hand: 'left' | 'right') => !!reaching[hand] || v.moveHand === hand || v.moveHand === 'both' || v.gestureHand === hand && ONE_HAND_GESTURES.has(v.activity) || v.loopHand === hand && LOOPED.has(v.activity) || v.activity === 'read';
+    const works = (hand: 'left' | 'right') => !!reaching[hand] || v.moveHand === hand || v.gestureHand === hand && ONE_HAND_GESTURES.has(v.activity) || v.loopHand === hand && LOOPED.has(v.activity) || v.activity === 'read';
     const overClip = !armsElsewhere && !act?.hands && (clipBody && lib.cur!.pick.body === 'stand' || waveClip || interactClip);
     v.heldArmOwner = !heldArmBlocked && canonicalArmFree && (canonicalHeld || !!v.heldArmOrigin);
     const carried = (held || canonicalHeld) && canonicalArmFree && (sitW === 0 || canonicalHeld) && !fp && !gait;

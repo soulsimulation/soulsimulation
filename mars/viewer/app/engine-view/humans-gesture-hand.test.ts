@@ -28,14 +28,14 @@ test('a wave and a touch recorded on one hand are drawn on that arm; with no han
   try {
     for(const name of Object.keys(CHARACTER_WIRE)){
       const {template:source,waveClip}=await template(name);
-      // A handshake and a high-five stay on the right arm whatever hand is named (activity-poses.ts ONE_HAND_GESTURES).
-      for(const activity of ['handshake','high-five'])await t.test(`${name} ${activity} on any hand: as before`,()=>{
+      // #10451: a handshake and a high five too: the world names the left hand while the right one holds something.
+      for(const activity of ['handshake','high-five'])await t.test(`${name} ${activity} on the recorded arm`,()=>{
         const views=new HumanViews();views.setTemplates([source]);
         const draw=(extra:Partial<SampledHuman>)=>{
           for(let step=0;step<=10;step++){views.setFrame([{id:'x',p:[1,0,-1],yaw:.4,walk:0,walkDist:0,activity,baseActivity:'idle',activityAge:step*.05,...extra}],40+step*.05);views.render(1);}
-          return (views.bones().x.arms as Arm[]).map(a=>[...a.palm]);
+          return Object.fromEntries((views.bones().x.arms as Arm[]).map(a=>[a.side,[...a.palm]]));
         };
-        try {assert.deepEqual(draw({gestureHand:'left'}),draw({}));assert.deepEqual(draw({gestureHand:'right'}),draw({}));} finally {views.clear();}
+        try {const none=draw({}),left=draw({gestureHand:'left'});assert.deepEqual(draw({gestureHand:'right'}),none);assert(left.left[1]>left.right[1]+.08&&none.right[1]>none.left[1]+.08,`${activity}: the named arm is the one raised`);} finally {views.clear();}
       });
       for(const activity of ['wave','touch'])for(const seated of [false,true])await t.test(`${name} ${activity}${seated?' seated':''}`,()=>{
         const views=new HumanViews();views.setTemplates([source]);

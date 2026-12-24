@@ -325,12 +325,13 @@ export function towardAt(gestures: readonly Gesture[] | undefined, t: number): [
 /** How long a one-hand gesture's recorded hand still names the arm after its end, µs: past a wave's own return
  *  (wave-blend.ts, 2 s) and a gesture's crossfade back to rest, so the arm that lowers is the arm that rose. */
 export const HAND_RETURN = 2_500_000;
-/** #6028: the hand the world recorded for the newest begun one-hand gesture (ONE_HAND_GESTURES), while it plays and
- *  returns. Other moves (a look or a nod over a wave, a point on its own arm) leave it as it is. Null when that gesture
+/** #6028: the hand the world recorded for the one-hand gesture (ONE_HAND_GESTURES) that is drawn, or, under another move (a look or
+ *  a nod over a wave) and as its arm returns, for the one that ends last. Null when that gesture
  *  names two hands or none, or there is none (drawn as it always was). */
 export function gestureHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
-  let g: Gesture | undefined;
-  for (const candidate of gestures ?? []) if (candidate.start <= t && candidate.activity && ONE_HAND_GESTURES.has(candidate.activity)) g = candidate;
+  const oneHand = (g: Gesture | null) => !!g?.activity && ONE_HAND_GESTURES.has(g.activity);
+  let g = gestureNow(gestures, t);
+  if (!oneHand(g)) { g = null; for (const x of gestures ?? []) if (x.start <= t && oneHand(x) && (!g || x.end >= g.end)) g = x; }
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
@@ -342,13 +343,13 @@ export function loopHandAt(gestures: readonly Gesture[] | undefined, t: number):
   return g?.hand && t < g.end + HAND_RETURN ? g.hand : null;
 }
 
-/** #10451: the hands the world's moves under way at `t` are made with, whatever is drawn for them: a hand that holds a thing
- *  leaves its hold for its own move only. A move that names two hands, or none, says nothing of one, nor
- *  does a reach, which the page draws and the world does not name. Null with none. */
-export function moveHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | 'both' | null {
-  let hand: 'left' | 'right' | 'both' | null = null;
-  for (const g of gestures ?? []) if (g.activity && g.activity !== REACH && g.hand && g.start <= t && t < g.end) hand = hand && hand !== g.hand ? 'both' : g.hand;
-  return hand;
+/** #10451: the hand the world recorded for the move that is drawn at `t`: a hand that holds a thing leaves its hold for its own
+ *  move only. Of the drawn one alone, so the hand changes in the frame the activity does, where the arms' ease begins: with an
+ *  older move still going on under it, it would jump as that one ended. Null when it names two hands or none, and for a reach,
+ *  which the page draws and the world does not name. */
+export function moveHandAt(gestures: readonly Gesture[] | undefined, t: number): 'left' | 'right' | null {
+  const g = gestureNow(gestures, t);
+  return g?.activity && g.activity !== REACH && g.hand ? g.hand : null;
 }
 
 /** The activity of the gesture playing at world time t, or null (none, or a hand hold). */

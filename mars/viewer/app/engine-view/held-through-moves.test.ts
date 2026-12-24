@@ -63,6 +63,25 @@ test('#10451: a held thing is drawn as itself, its hand at it, through every mov
   } finally {setHumanGround(null);}
 });
 
+type Side='left'|'right';
+type Move={move:string;start:number;end:number;hand?:Side|'both';aimed?:boolean};
+const side=(hand:Side)=>hand==='left'?0:1;
+/** Both palms (left, right) at each frame from `from` to `to`, s, by the take path: the world's record of the moves and of what is held. */
+function film(source:Awaited<ReturnType<typeof template>>,name:string,id:string,moves:readonly Move[],held:readonly ReturnType<typeof holds>[],[from,to,fps]:readonly [number,number,number],clock=40){
+  const gestures=moves.map(m=>{const g=gestureFrom({name:'souls:'+m.move,start:m.start*1e6,ends:[m.end*1e6],...(m.hand?{limbs:(m.hand==='both'?['left','right']:[m.hand]).map(l=>'souls:hand-'+l)}:{})});assert(g,m.move);if(m.aimed)g.target='other';return g;});
+  const body={entity:id,node:id,soul:'s',name:'P',heading:0,samples:[{at:0,p:[0,0,0] as [number,number,number]}],held:[],heldEntries:held,gestures,look:{family:'humanoid',model:name,params:{},nativeBody:'b',nativeKindHash:kindHash,nativeResources:resources}};
+  const other={...body,entity:'other',node:'other',samples:[{at:0,p:[1500,0,0]}],heldEntries:[holds([])],gestures:[],look:{...body.look,nativeBody:'c'}};
+  const people=new TakePeople(chunkOf([body,other] as unknown as Parameters<typeof chunkOf>[0],0,{rulesVersion:'held-through',datetime:null},140).take as unknown as ConstructorParameters<typeof TakePeople>[0],{heldPicture:picture});
+  people.setTemplates([source]);people.setBodyTemplates(new Map([[name,source]]));
+  const out:THREE.Vector3[][]=[];
+  try {
+    for(let at=from;at<to;at+=1/fps){people.show(at,clock+at);const arms=(people as unknown as {humans:HumanViews}).humans.bones()[id].arms as {side:Side;palm:number[]}[];out.push((['left','right'] as const).map(w=>new THREE.Vector3(...arms.find(a=>a.side===w)!.palm)));}
+  } finally {people.dispose();}
+  return out;
+}
+/** The longest way either palm goes in one frame, m. */
+const furthest=(f:readonly THREE.Vector3[][])=>f.reduce((most,now,i)=>i?Math.max(most,...now.map((p,k)=>p.distanceTo(f[i-1][k]))):0,0);
+
 test('#10451: the hand comes to its hold and leaves it without a jump: at the ends of a move, and as a thing is taken or put down in the middle of one', async t => {
   setHumanGround(()=>0);
   try {
@@ -70,28 +89,50 @@ test('#10451: the hand comes to its hold and leaves it without a jump: at the en
       const source=await template(name);
       for(const activity of ['listen','nod','cheer','clap','wave','stretch','bow'])for(const aimed of [false,true])await t.test(`${name} ${activity}${aimed?' at another body':''}`,()=>{
         const move=Object.entries(DRAWS).find(([,d])=>d.activity===activity)![0];
-        /** The longest way either palm goes in one frame of the move (1 s to 4 s), made with `limbs`. */
-        const step=(limbs:readonly ('left'|'right')[],held:readonly ReturnType<typeof holds>[])=>{
-          const gesture=gestureFrom({name:'souls:'+move,start:1e6,ends:[4e6],limbs:limbs.map(l=>'souls:hand-'+l)});assert(gesture);if(aimed)gesture.target='other';
-          const body={entity:id,node:id,soul:'s',name:'P',heading:0,samples:[{at:0,p:[0,0,0] as [number,number,number]}],held:[],heldEntries:held,gestures:[gesture],look:{family:'humanoid',model:name,params:{},nativeBody:'b',nativeKindHash:kindHash,nativeResources:resources}};
-          const other={...body,entity:'other',node:'other',samples:[{at:0,p:[1500,0,0]}],heldEntries:[holds([])],gestures:[],look:{...body.look,nativeBody:'c'}};
-          const people=new TakePeople(chunkOf([body,other] as unknown as Parameters<typeof chunkOf>[0],0,{rulesVersion:'held-through',datetime:null},140).take as unknown as ConstructorParameters<typeof TakePeople>[0],{heldPicture:picture});
-          people.setTemplates([source]);people.setBodyTemplates(new Map([[name,source]]));
-          let last:THREE.Vector3[]|null=null,most=0;
-          try {
-            for(let at=.8;at<6.6;at+=1/60){
-              people.show(at,40+at);
-              const now=((people as unknown as {humans:HumanViews}).humans.bones()[id].arms as {palm:number[]}[]).map(a=>new THREE.Vector3(...a.palm));
-              if(last)now.forEach((p,i)=>{most=Math.max(most,p.distanceTo(last![i]));});last=now;
-            }
-          } finally {people.dispose();}
-          return most;
-        };
+        const step=(limbs:readonly Side[],held:readonly ReturnType<typeof holds>[])=>furthest(film(source,name,id,[{move,start:1,end:4,hand:limbs.length>1?'both':limbs[0],aimed}],held,[.8,6.6,60]));
         const none=holds([]), most=Math.max(.13,step(['left'],[none])+.04);
         for(const [why,limbs,held] of [
           ['made with the free hand',['left'],[none,holds([2],1e5)]], ['made with the hand that holds',['right'],[none,holds([2],1e5)]], ['with both hands full',['left','right'],[none,holds([1,2],1e5)]],
           ['a thing taken in the middle',['left','right'],[none,holds([2],25e5)]], ['a thing put down in the middle',['left','right'],[none,holds([2],1e5),holds([],25e5)]],
         ] as const){const far=step(limbs,held);assert(far<most,`${why}: a hand goes ${far.toFixed(3)} m in one frame; with empty hands it is at most ${(most-.04).toFixed(3)}`);}
+      });
+    }
+  } finally {setHumanGround(null);}
+});
+
+test('#10451: the hand that holds goes back to its hold without a jump as another move begins over its own, and as its own ends under that', async t => {
+  setHumanGround(()=>0);
+  try {
+    for(const [name,id] of [['casual','ab'],['woman','soul-7']] as const){
+      const source=await template(name);
+      for(const own of ['raise_glass','wave','touch'])for(const over of ['listen','nod','shrug','wave'])for(const hand of ['left','right'] as const)if(own!==over)await t.test(`${name} ${own} with the ${hand} hand, ${over} over it`,()=>{
+        const moves:Move[]=[{move:own,start:1,end:3,hand},{move:over,start:2.5,end:4.5,...(over==='wave'?{hand:hand==='left'?'right':'left'}:{})}];
+        const far=furthest(film(source,name,id,moves,[holds([]),holds([hand==='left'?1:2],1e5)],[.8,7,60])),empty=furthest(film(source,name,id,moves,[holds([])],[.8,7,60]));
+        assert(far<Math.max(.13,empty+.04),`a hand goes ${far.toFixed(3)} m in one frame; with empty hands ${empty.toFixed(3)}`);
+      });
+    }
+  } finally {setHumanGround(null);}
+});
+
+/** Animations the page has for the right arm only: with that hand holding, the free left one does nothing yet. And listening, which
+ *  goes over into its other animation. */
+const NO_FREE_HAND=new Set(['clip:craft','clip:fill','clip:pour','listen']);
+test('#10451: the free hand makes the move while the other one holds, as it does with both empty', async t => {
+  setHumanGround(()=>0);
+  try {
+    for(const name of Object.keys(CHARACTER_WIRE)){
+      const source=await template(name);
+      await t.test(name,()=>{
+        /** How far each hand gets from where it hangs at the same moments without the move, m; the clock at a time when the idle body is quiet. */
+        const reach=(move:string,hand:Side,held:readonly ReturnType<typeof holds>[])=>{
+          const [f,still]=[[{move,start:1,end:4,hand}],[]].map(moves=>film(source,name,'ab',moves,held,[1.2,4,10],10));
+          return [0,1].map(k=>Math.max(...f.map((p,i)=>p[k].distanceTo(still[i][k]))));
+        };
+        for(const [move,d] of Object.entries(DRAWS))if(d.activity&&!NO_FREE_HAND.has(d.activity))for(const free of ['left','right'] as const){
+          const k=side(free),empty=reach(move,free,[holds([])]),far=reach(move,free,[holds([]),holds([free==='left'?2:1],1e5)])[k];
+          assert(far>empty[k]*.8-.03,`${move}: the free ${free} hand goes ${far.toFixed(2)} m, and ${empty[k].toFixed(2)} with both empty`);
+          assert(empty[1-k]<.4||far>.13,`${move}: only the other hand makes it (${empty[1-k].toFixed(2)} m), the free ${free} one goes ${far.toFixed(2)}`);
+        }
       });
     }
   } finally {setHumanGround(null);}
