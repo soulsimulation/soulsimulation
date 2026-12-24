@@ -8,9 +8,9 @@
 // Decided, not physical: a pane changes the hue of the sun's light and hardly its strength (`sunBright`, a share of white
 // light's luminance). Real glass of these colours takes two thirds of it, and a patch of teal light on red sand is then the
 // dullest place of the floor; it is meant to be the brightest. For the same reason what lies in a patch sends back a share
-// of that light as it came (`sunPale`), as dust does. The glass is pale in the
-// middle and deep at the rim (`sunMiddle`, `rimDepth` in ./pane-glass.ts), so red sand stays warm inside a patch, and the patch gets
-// a coloured edge.
+// of that light as it came (`sunPale`), as dust does.
+// The glass is pale in the middle and deep at the rim (`sunMiddle`, `rimDepth` in ./pane-glass.ts), so red sand stays warm
+// inside a patch, and the patch gets a coloured edge, never lighter than its middle.
 //
 // No new texture unit: the ground has none left. The light volume (groups/volume.ts) shows lamps after dark, and by day its
 // unit is free, so the picture of the panes is that texture's other content: a volume of one layer.
@@ -122,7 +122,8 @@ void main() {
 	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
 	left *= 1.0 - paneDust( vPaneAt, n, paneInward( vPaneAt, n, vPane.z ), vPane.z, px );
 	// the hue of the pane at (nearly) the strength of white light
-	left *= max( 1.0, uBright / max( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.02 ) ); left = mix( vec3( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ) ), left, uHue );
+	float whole = uBright * mix( 0.8, 1.0, smoothstep( 0.0, uPaneDepth.z, vPane.z ) ); // the deep rim is never lighter than the middle
+	left *= max( 1.0, whole / max( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.02 ) ); left = mix( vec3( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ) ), left, uHue );
 	// soft towards the frame: the sun is not a point
 	left *= mix( 0.6, 1.0, smoothstep( 0.0, 0.3, vPane.z ) );
 	// melted glass is a little uneven: rays come together along a soft net, as on the floor of a pool
