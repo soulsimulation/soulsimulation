@@ -1,0 +1,109 @@
+name: trial-10179-walk
+on:
+  push:
+    branches: [trial/10179-walk-20]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1, ref: main, path: older }
+      - name: An older engine
+        run: |
+          cat > "$RUNNER_TEMP/old.py" <<'PY'
+          # applied only in a trial: after its last stop, the served test starts the world with an older worldd (WORLDD_OLD), and then again with its own
+          import sys
+          p='crates/worldd/tests/edit_served.rs'; t=open(p).read()
+          a='''    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+              command.envs(envs.iter().copied());
+          '''
+          assert t.count(a)==1
+          t=t.replace(a,'''    let older = OLDER.load(std::sync::atomic::Ordering::SeqCst);
+              let mut command = Command::new(match older {
+                  true => std::env::var("WORLDD_OLD").expect("the older worldd"),
+                  false => env!("CARGO_BIN_EXE_worldd").to_owned(),
+              });
+              command.envs(envs.iter().copied());
+          ''')
+          t=t.replace('''fn serve(w: &Seeded, socket''','''static OLDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+          fn serve(w: &Seeded, socket''',1)
+          open(p,'w').write(t)
+          p='crates/worldd/tests/edit_served/roams.rs'; t=open(p).read()
+          i=t.rindex('    drop(s);\n}')
+          t=t[:i]+'''    drop(s);
+              let kept = |w: &Seeded| {
+                  let (copy, _) = served_copy(w);
+                  let t = copy.tree();
+                  let n = t.node(t.handle(thing).expect("it is there")).unwrap();
+                  (n.fields().get(&F_ROAM).cloned(), n.fields().get(&F_ROAM_NOW).cloned(), n.place().map(|p| p.position))
+              };
+              let before = kept(&w);
+              for older in [true, false] {
+                  OLDER.store(older, std::sync::atomic::Ordering::SeqCst);
+                  let s = serve(&w, &socket, &bucket);
+                  s.line("listening ", 60);
+                  std::thread::sleep(Duration::from_secs(5));
+                  let mut hand = Hand::new(&socket, &w, w.souls[0]);
+                  hand.walk_to(w.ground, Vec3::new(home.x - 5 * M, 0, home.z + 6 * M));
+                  println!("way back: older {older}: a Soul's walk ended {:?}", socket_end(&mut hand.s));
+                  drop(hand);
+                  let now = kept(&w);
+                  println!("way back: older {older}: walk kept {}, change kept {}, home kept {}", now.0 == before.0, now.1 == before.1, now.2 == before.2);
+                  if older { assert_eq!(now, before, "an older engine leaves it all as it is"); }
+                  for l in s.lines.try_iter().filter(|l| l.contains("kind") || l.contains("roam") || l.contains("refus")).take(12) { println!("way back: said: {l}"); }
+                  drop(s);
+              }
+          }
+          '''
+          open(p,'w').write(t)
+          PY
+          (cd older/v2 && CARGO_TARGET_DIR="$RUNNER_TEMP/older" cargo build -p worldd --bin worldd 2>&1 | tail -3)
+          cp "$RUNNER_TEMP/older/debug/worldd" "$RUNNER_TEMP/worldd-older" && rm -rf older "$RUNNER_TEMP/older"
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo test --release -p worldd --test roam --no-run 2>&1 | tail -1
+          (set -o pipefail; ROAM_MINUTES=1440 cargo test --release -p worldd --test roam among_walk -- --nocapture > day.txt 2>&1) & day=$!
+          node tools/arch/check.mjs 2>&1 | tail -2; k=${PIPESTATUS[0]}
+          cargo check -p worldd --all-targets 2>&1 | grep -v 'Checking\|Compiling' | tail -150; h=${PIPESTATUS[0]}
+          cargo test -p worldd --test roam -- --nocapture --test-threads=1 2>&1 | grep -v Compiling | tail -80; r=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served -- roams --nocapture 2>&1 | grep -v Compiling | tail -400; e=${PIPESTATUS[0]}
+          python3 "$RUNNER_TEMP/old.py"
+          WORLDD_OLD="$RUNNER_TEMP/worldd-older" cargo test -p worldd --test edit_served -- roams --nocapture 2>&1 | grep -v 'Compiling\|^track' | tail -60; o=${PIPESTATUS[0]}
+          git checkout -q -- crates
+          cargo test -p worldd --lib -- a_thing_the_world_moves --nocapture 2>&1 | grep -v 'Compiling\| ok$' | tail -40; a=${PIPESTATUS[0]}
+          cargo test -p replica --lib -- roam kinds:: 2>&1 | grep -v 'Compiling\| ok$' | tail -40; b=${PIPESTATUS[0]}
+          cargo test -p sim --lib -- roam --nocapture 2>&1 | grep -v 'Compiling' | tail -40; s=${PIPESTATUS[0]}
+          ROAM_MINUTES=60 cargo test --release -p worldd --test roam among_walk -- --nocapture 2>&1 | grep -v Compiling | tail -40; u=${PIPESTATUS[0]}
+          wait $day; d=$?; grep -v Compiling day.txt | tail -400
+          cargo test --release -p worldd --test roam -- --ignored --nocapture what_they_cost 2>&1 | grep -v Compiling | tail -60; q=${PIPESTATUS[0]}
+          cargo clippy -p replica -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -120; c=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f arch=$k check=$h world=$r served=$e acts=$a replica=$b sim=$s hour=$u cost=$q day=$d older=$o clippy=$c"
+          test "$f$k$h$r$e$a$b$s$u$q$d$o$c" = 0000000000000
