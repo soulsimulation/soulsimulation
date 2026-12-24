@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { LookNext, tiered, type LookFrameContext } from './index.ts';
 import type { LookTier } from './tiered.ts';
 import type { WorldLookEntry } from './record.ts';
+import { volumeUniforms } from './air-light.ts';
 import { lookFromSun, paneMean, sunThroughPanes } from './pane-sun.ts';
 
 const world: WorldLookEntry = { subjects: { glass: ['pane*'], box: [-30, 0, -30, 30, 30, 30] }, volume: { strength: 1 }, glass: { bothSidesFrom: tiered(20, 0), thickness: 0.1, sunlight: 1 } };
@@ -13,13 +14,14 @@ function pane(x: number, colour: number) {
   m.position.set(x, 12, 0); return m;
 }
 /** A page's renderer as far as the picture needs one; says what was drawn where. */
-function view(tier: LookTier, ...meshes: THREE.Object3D[]) {
+const view = (tier: LookTier, ...meshes: THREE.Object3D[]) => viewOf(world, tier, ...meshes);
+function viewOf(entry: WorldLookEntry, tier: LookTier, ...meshes: THREE.Object3D[]) {
   const scene = new THREE.Scene(), drawn: { target: unknown; children: number }[] = []; scene.add(...meshes); scene.updateMatrixWorld(true);
   let at: unknown = null; const none = () => {};
   const renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) }, extensions: { has: () => false }, shadowMap: { autoUpdate: true, needsUpdate: true }, autoClear: true, getRenderTarget: () => at, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearAlpha: () => 0.5, getClearColor: (c: THREE.Color) => c.set('#123456'), setClearColor: none, clear: none, setRenderTarget: (t: unknown) => { at = t; }, render: (s: THREE.Scene) => { drawn.push({ target: at, children: s.children.length }); } } as unknown as THREE.WebGLRenderer;
   const sun = new THREE.DirectionalLight(); sun.position.set(10, 40, 5); sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
-  const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: world } });
-  const frame = (night = 0) => look.frame({ night, renderer, scene, light: { sun, setLookScale() {} } } as unknown as LookFrameContext);
+  const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: entry } });
+  const frame = (night = 0, elevation: number | null = null) => look.frame({ night, renderer, scene, shot: true, light: { sun, elevation, setLookScale() {} } } as unknown as LookFrameContext);
   look.scan(scene); frame(); frame();
   return { look, scene, drawn, frame, sun, renderer };
 }
@@ -62,6 +64,14 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
   one.position.y += 1; scene.updateMatrixWorld(true); frame(); assert.equal(drawn.length, 3);
   assert.equal(renderer.getRenderTarget(), null); assert.deepEqual([renderer.shadowMap.autoUpdate, renderer.shadowMap.needsUpdate, renderer.autoClear], [true, true, true]);
   look.dispose();
+});
+
+void test('where the sun\'s light ends at the horizon, the lamps take over there, by and by', () => {
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ name: 'floor' })), { frame, look } = viewOf({ ...world, light: { sunsetFrom: 4 } }, 'full', floor, pane(0, 0.5)), { uPaneSunHow } = compile(floor).uniforms;
+  const at = (height: number) => { const lamps = volumeUniforms()!.uVolumeLight.value; frame(0.4, height); return [uPaneSunHow.value.x as number, lamps.r]; };
+  assert.deepEqual(at(3), [1, 0]); assert.deepEqual(at(0.1), [1, 0]); // the picture as long as there is sun
+  assert.deepEqual(at(-0.001).map((v) => +v.toFixed(4)), [0, 0]);
+  const [, full] = at(-5), [, some] = at(-2); assert.ok(full > 0 && at(-9)[1] === full); assert.ok(some > 0.4 * full && some < 0.6 * full, `${some} of ${full}`); look.dispose();
 });
 
 void test('by night there is no picture: the texture is the lamps\' again', () => {
