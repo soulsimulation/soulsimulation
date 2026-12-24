@@ -10,7 +10,7 @@ import { bodiesOf, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
 import { airBefore, plainGeometry, rangesOf, risesAt, shadowOver, Skyline, walkedOf } from './ground/skyline.ts';
 import { groundUniforms } from './ground/surface.ts';
-import { findGround, ground } from './groups/ground.ts';
+import { findGround, ground, laidOn } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -186,6 +186,13 @@ void test('the land itself takes the place of the page\'s picture only once all 
   assert.ok(!findGround(scene, [''], []).ground.length && !findGround(scene, [], []).standing.length, 'the far land is neither ground to be dressed nor a thing sand gathers at');
   s.dispose(); assert.equal(picture.visible, true); assert.equal(s.group.parent, null);
 });
+test('the first pictures of the ground are laid on over a second and more, never in one step, and a still picture has them at once', () => {
+  const frames = Array.from({ length: 101 }, (_, k) => laidOn(k * 1000 / 60, false)), steps = frames.slice(1).map((w, k) => w - frames[k]);
+  assert.equal(frames[0], 0); assert.equal(frames.at(-1), 1); assert.ok(Math.min(...steps) >= 0 && Math.max(...steps) < 0.02, `${Math.max(...steps)}`); assert.equal(laidOn(0, true), 1);
+  // by the clock, not by frames: a slow page is as far on as a quick one, and whoever comes back to a hidden tab finds it done
+  assert.equal(laidOn(1500, false), 1); assert.equal(laidOn(60_000, false), 1);
+});
+
 test('the air before a range changes along it, towards the range that goes on from its end', () => {
   const crest = new Float32Array(4).fill(1000), near = { from: 88, to: 122, away: 42600, layer: 7, crest }, far = { from: 58, to: 92, away: 63400, layer: 5, crest }, both = [near, far];
   const a = airBefore(near, both), b = airBefore(far, both);
