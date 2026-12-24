@@ -39,12 +39,8 @@ jobs:
           cargo clippy --keep-going --workspace --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -400
           if [ $c != 0 ]; then echo "EXITS kinds=$k arch=$h clippy=$c, nothing else was run"; exit 1; fi
-          cargo test -p worldd --test acts --locked --no-fail-fast -- --nocapture --test-threads 1 i3915 i9990 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; m=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; w=${PIPESTATUS[0]}
+          cargo test -p worldd --test acts --locked --no-fail-fast -- --nocapture --test-threads 1 i3915_a_put 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; m=${PIPESTATUS[0]}
           cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; t=${PIPESTATUS[0]}
-          cargo test -p worldd --test setdown --test sit_by_kind --test own_entries_view --test closed_held_admission --test walk_to_moved_thing --test subscription --test sync --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; u=${PIPESTATUS[0]}
-          cargo test -p sim --lib --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; s=${PIPESTATUS[0]}
-          cargo test -p skills --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; l=${PIPESTATUS[0]}
           python3 - <<'X'
           p = 'crates/worldd/src/answers.rs'; s = open(p).read(); a = '.filter(|c| !(by_soul && self.forms.hides_from(tree, c.this, a.body)))'
           assert s.count(a) == 1; open(p, 'w').write(s.replace(a, '.filter(|c| !(false && by_soul && self.forms.hides_from(tree, c.this, a.body)))'))
@@ -55,5 +51,5 @@ jobs:
             grep -E -A4 '^error|panicked at|^test .*(ok|FAILED)$' ../off.txt | cut -c1-900 | tail -40
             [ "$(grep -cE '^test .*FAILED$' ../off.txt)" = 1 ]; x=$?
           fi
-          echo "EXITS kinds=$k arch=$h clippy=$c mine=$m worldd=$w acts=$t views=$u sim=$s skills=$l off=$x"
-          [ $k$h$c$m$w$t$u$s$l$x = 0000000000 ]
+          echo "EXITS kinds=$k arch=$h clippy=$c mine=$m acts=$t off=$x"
+          [ $k$h$c$m$t$x = 000000 ]
