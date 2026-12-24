@@ -1342,6 +1342,25 @@ pub fn args_in(
     Ok(args)
 }
 
+/// The arguments `form` of `entry` states a value for that `args` does not give, each at that value (#10154): so an act
+/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is.
+pub fn fill_stated(entry: &Value, form: &str, args: &mut Args) {
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get(form)?.get("takes")?.obj())
+        .unwrap_or(&[]);
+    for (k, take) in takes {
+        let stated = match replica::rules::stated_value(take) {
+            Some(Value::Int(n)) => i64::try_from(*n).ok().map(Arg::Int),
+            Some(Value::Str(t)) => Some(Arg::Name(t.clone())),
+            _ => None,
+        };
+        if let Some(v) = stated {
+            args.entry(k.clone()).or_insert(v);
+        }
+    }
+}
+
 /// [`bind_with`], with the form's thing arguments by id and its slot arguments by number (C12): a `walk_to` naming a
 /// slot argument walks to that slot's `stand` point, or to the slot itself when it names none; one naming a thing
 /// argument walks to that thing (C25, #3496).
@@ -2334,7 +2353,7 @@ fn field_value(entry: &Value, n: u64, w: &[i64]) -> Result<encode::Value, Refusa
 }
 
 /// A hatch's verdict, the steps it took and, with a yes, the fields it answered with their new values, in its
-/// declared order. A no refuses the act with the hatch's `why` (`hatch-said-no`).
+/// declared order. A no refuses the act with the words of the hatch's `why` (`hatch-said-no`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub yes: bool,
@@ -2389,11 +2408,14 @@ pub fn run_hatch(
     })
 }
 
-/// The refusal a hatch's no gives the act: `hatch-said-no`, with its `why`.
-pub fn hatch_no(hatch: &Hatch) -> Refusal {
+/// The refusal a hatch's no gives the act: `hatch-said-no`, with the words its `why` names in the text table of `entry`,
+/// as a need's `says` is told; the key itself where the entry has none.
+pub fn hatch_no(entry: &Value, hatch: &Hatch) -> Refusal {
+    let why = hatch.why.as_str();
+    let words = entry.get("text").and_then(|t| t.get(why)?.str());
     Refusal {
         name: "hatch-said-no",
-        detail: hatch.why.as_str().to_owned(),
+        detail: words.unwrap_or(why).to_owned(),
     }
 }
 
@@ -2737,6 +2759,11 @@ impl Runner {
         !self.ended && !self.leaving && !self.effected && self.hand == Some(self.at)
     }
 
+    /// Whether the effect's instant has come: from then on what the act was asked with may be where the act put it.
+    pub fn landed(&self) -> bool {
+        self.effected
+    }
+
     fn effect_now(&mut self) {
         if !self.effected {
             self.effected = true;
@@ -2914,8 +2941,9 @@ impl Runner {
                 if arm_reach.is_none() {
                     self.arm = ArmPlan::Wide;
                 }
-                // A thing argument's place is read now, at the step's start (F14).
-                let Some(node) = host.read(on.unwrap_or(self.node)) else {
+                // A thing argument's place is read now, at the step's start (F14): where it stands, not the whole of
+                // it (#10197).
+                let Some((stands_in, place)) = host.placed(on.unwrap_or(self.node)) else {
                     // #9728: a leave has nothing to walk to once its thing is gone: the body stays where it is.
                     if self.leave {
                         self.planning = false;
@@ -2924,9 +2952,9 @@ impl Runner {
                     return self.end(host, name("node-gone"));
                 };
                 let to = Vec3::new(
-                    node.position.x.saturating_add(at.x),
-                    node.position.y.saturating_add(at.y),
-                    node.position.z.saturating_add(at.z),
+                    place.x.saturating_add(at.x),
+                    place.y.saturating_add(at.y),
+                    place.z.saturating_add(at.z),
                 );
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
@@ -2942,7 +2970,7 @@ impl Runner {
                 .saturating_add(host.reach_more().max(0));
                 // An arm reaches from the shoulder: the body's class adds nothing to it (as for a hand's place).
                 let reach = arm_reach.unwrap_or(reach);
-                let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
+                let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
                 if self.timer.is_none() {
@@ -3056,7 +3084,9 @@ impl Runner {
                 Next::Walk(Box::new(walk))
             }
             // #9728: nor has it anything to make a move at; the effect the move would land comes with the steps' end.
-            Step::Move { on, .. } if self.leave && host.read(on.unwrap_or(self.node)).is_none() => {
+            Step::Move { on, .. }
+                if self.leave && host.placed(on.unwrap_or(self.node)).is_none() =>
+            {
                 if self.hand == Some(self.at) {
                     self.hand = None;
                 }
@@ -3157,7 +3187,7 @@ impl Runner {
             // The thing is in the body's hand: its parent in the tree is the body (B4's take).
             Step::UseHeld => {
                 let body = host.body();
-                if host.read(self.node).and_then(|n| n.parent) != Some(body) {
+                if host.placed(self.node).and_then(|(stands_in, _)| stands_in) != Some(body) {
                     return self.end(host, name("not-held"));
                 }
                 if self.hand == Some(self.at) {

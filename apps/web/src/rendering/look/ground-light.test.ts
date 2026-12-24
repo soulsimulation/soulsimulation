@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, LAYERS, layerHeight, sortScene } from './ground-light.ts';
+import './index.ts';
+import { lookPatches, type LookShader } from './registry.ts';
+import { resolveLook } from './record.ts';
+import { WORLD_LOOKS } from './worlds.ts';
+import { installNightLighting } from '../../WorldNightLights.ts';
+
+void test('the map lies in front of the viewer, on whole steps, and stays until the viewer is well away', () => {
+  const at = groundMiddle({ x: 3, z: 1 }, { x: 103, z: 1 }, 128, null);
+  assert.deepEqual(at, { x: 32, z: 0 });
+  assert.equal(groundMiddle({ x: 12, z: 5 }, { x: 112, z: 5 }, 128, at), at, 'a few steps on it is the same map');
+  const next = groundMiddle({ x: 23, z: 1 }, { x: 123, z: 1 }, 128, at);
+  assert.notEqual(next, at); assert.equal(next.x % 8, 0);
+  assert.deepEqual(groundMiddle({ x: 0, z: 0 }, { x: 0, z: 0 }, 128, null), { x: 0, z: 0 }, 'looking straight down');
+  assert.deepEqual(groundMiddle({ x: 0, z: 0 }, { x: 8, z: 0 }, 128, null), { x: 8, z: 0 }, 'not past what it looks at');
+});
+
+void test('whatever wears the look of the ground is ground, also a mesh no record names', () => {
+  const [bounce, ground] = ['bounce', 'ground'].map((id) => lookPatches().find((p) => p.id === id)!), record = resolveLook('full', { bounce: { strength: 1 }, ground: { of: ['land *'] } });
+  const sand = new THREE.MeshStandardMaterial(), stone = new THREE.MeshStandardMaterial(), mesh = (m: THREE.Material, name: string) => Object.assign(new THREE.Mesh(new THREE.BufferGeometry(), m), { name });
+  const lit = (m: THREE.Material, name: string) => bounce.applies(m, mesh(m, name), record, 'full'), was = ground.applies;
+  assert.ok(lit(sand, 'a bank nobody has heard of')); assert.ok(!lit(sand, 'land 3'));
+  ground.applies = (m) => m === sand;
+  try { assert.ok(!lit(sand, 'a bank nobody has heard of')); assert.ok(lit(stone, 'a stone on it')); } finally { ground.applies = was; }
+});
+
+void test('the light has faded out before the end of the map, wherever the viewer is when the map moves on', () => {
+  let at: ReturnType<typeof groundMiddle> | null = null, most = 0;
+  for (let i = 0; i < 4000; i++) {
+    const turn = i * 0.013, eye = { x: i * 0.11, z: 30 * Math.sin(i / 90) }, target = { x: eye.x + 50 * Math.cos(turn), z: eye.z + 50 * Math.sin(turn) };
+    at = groundMiddle(eye, target, 128, at); const now = groundAhead(eye, target, 128);
+    most = Math.max(most, Math.abs(now.x - at.x), Math.abs(now.z - at.z));
+  }
+  assert.ok(most > 5 && most + FADED * 128 < 64, String(most));
+});
+
+void test('layers start at the ground, end at the top and lie closer together near the ground', () => {
+  const all = Array.from({ length: LAYERS }, (_, i) => layerHeight(i, 60));
+  assert.equal(all[0], 0); assert.ok(Math.abs(all.at(-1)! - 60) < 1e-9);
+  for (let i = 2; i < LAYERS; i++) assert.ok(all[i] - all[i - 1] > all[i - 1] - all[i - 2]);
+});
+
+void test('the level is the one most of the ground is at, whatever stands or falls away beside it', () => {
+  assert.equal(commonLevel([-2.2, -2.2, -2.2, 14, -30, NaN, -2.2]), -2.2);
+  assert.equal(commonLevel([NaN]), null);
+});
+
+void test('sky, bodies and glow are no ground, light comes through glass, and the key tells when something comes or goes', () => {
+  const scene = new THREE.Scene(), box = new THREE.BoxGeometry(), add = (name: string, m: THREE.Material, mesh = new THREE.Mesh(box, m)) => { mesh.name = name; scene.add(mesh); return mesh; };
+  const floor = add('floor', new THREE.MeshStandardMaterial()), pane = add('pane', new THREE.MeshStandardMaterial({ transparent: true })), halo = add('halo', new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending }));
+  const body = add('body', new THREE.MeshStandardMaterial(), new THREE.SkinnedMesh(box, new THREE.MeshStandardMaterial())), hidden = add('hidden', new THREE.MeshStandardMaterial()); hidden.visible = false;
+  const grown = add('published plant, drawn by another', new THREE.MeshStandardMaterial()), stones = add('stones round the viewer', new THREE.MeshStandardMaterial()); grown.userData.undrawn = true; stones.userData.lookGround = true;
+  const sky = new THREE.Group(), dome = new THREE.Mesh(box, new THREE.MeshBasicMaterial()); sky.name = 'atmosphere (test)'; sky.add(dome); scene.add(sky);
+  const hemi = new THREE.HemisphereLight(); scene.add(hemi); floor.onBeforeRender = () => {};
+  const was = sortScene(scene);
+  assert.deepEqual(new Set(was.left), new Set([halo, body, grown, stones, dome])); assert.deepEqual(was.clear, [pane]); assert.deepEqual(was.hooked, [floor]); assert.deepEqual(was.lights, [hemi]);
+  assert.equal(sortScene(scene).key, was.key);
+  add('bench', new THREE.MeshStandardMaterial()); assert.notEqual(sortScene(scene).key, was.key);
+});
+
+void test('one lookup in every lit material on full, none on phones, and off by default', () => {
+  installNightLighting();
+  const patch = lookPatches().find((p) => p.id === 'bounce')!, lit = new THREE.MeshStandardMaterial(), world = WORLD_LOOKS['verdelis-eden-1'];
+  assert.equal(patch.applies(lit, null, resolveLook('full', {}), 'full'), false);
+  assert.equal(patch.applies(lit, null, resolveLook('phone', world), 'phone'), false);
+  assert.equal(patch.applies(lit, null, resolveLook('full', world), 'full'), true);
+  assert.equal(patch.applies(new THREE.MeshBasicMaterial(), null, resolveLook('full', world), 'full'), false);
+  const land = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); land.name = 'far land: ground';
+  assert.equal(patch.applies(land.material, land, resolveLook('full', world), 'full'), false, 'the ground gets none, and has no sampler left for it');
+  for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
+    const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
+    assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);
+    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 2);
+  }
+  assert.equal(groundLight.uGroundLightOn.value, 0);
+});
+
+void test('a new map is drawn over a dozen frames, in one even light, and the page finds everything as it left it', async () => {
+  const scene = new THREE.Scene(), box = new THREE.BoxGeometry(), floor = new THREE.Mesh(box, new THREE.MeshStandardMaterial()), body = new THREE.SkinnedMesh(box, new THREE.MeshStandardMaterial());
+  const sun = new THREE.DirectionalLight(0xffeecc, 3), hemi = new THREE.HemisphereLight(0x8899ff, 0x554433, 0.7), hook = () => {};
+  scene.add(floor, body, sun, hemi); scene.fog = new THREE.FogExp2(0x999999, 0.01); scene.background = new THREE.Color(0x123456); scene.environmentIntensity = 0.7; floor.onBeforeRender = hook; scene.updateMatrixWorld(true);
+  let target: unknown = null, clear = 0x777777, depth = 1; const drawn: string[] = [];
+  const renderer = { toneMappingExposure: 1.3, autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, getRenderTarget: () => target, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { target = t; }, initRenderTarget: () => {},
+    getClearColor: (c: THREE.Color) => c.setHex(clear), getClearAlpha: () => 1, setClearColor: (c: THREE.Color | number) => { clear = typeof c === 'number' ? c : c.getHex(); }, state: { buffers: { depth: { setClear: (d: number) => { depth = d; } } } },
+    render: (s: THREE.Scene) => { if (s !== scene) return; assert.equal(body.layers.mask, 0); assert.equal(renderer.shadowMap.autoUpdate, false); assert.notEqual(floor.onBeforeRender, hook);
+      if (s.overrideMaterial) { assert.equal(depth, 0); drawn.push('height'); } else { assert.equal(depth, 1); assert.equal(sun.intensity, 0); assert.equal(hemi.intensity, Math.PI); assert.equal(s.environmentIntensity, 0); drawn.push('colour'); } } };
+  const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(20, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, walls: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null, shell: null, groundHeight: (x: number) => (x > 40 ? null : -2) } as unknown as GroundLightNow;   // and no way to read anything back
+  const same = () => { assert.deepEqual([body.layers.mask, floor.onBeforeRender === hook, sun.intensity, hemi.intensity, hemi.color.getHex(), hemi.groundColor.getHex(), scene.environmentIntensity, (scene.fog as THREE.FogExp2).density, scene.overrideMaterial, scene.matrixWorldAutoUpdate, renderer.toneMappingExposure, renderer.shadowMap.autoUpdate, clear, depth, target],
+    [1, true, 3, 0.7, 0x8899ff, 0x554433, 0.7, 0.01, null, true, 1.3, true, 0x777777, 1, null]); };
+  for (let i = 0; i < 14; i++) { const before = drawn.length; light.frame(now); same(); assert.ok(drawn.length - before <= 1, 'one draw of the scene a frame'); await Promise.resolve(); await Promise.resolve(); now.seconds += 0.1; }
+  assert.deepEqual(drawn, [...Array(4).fill('colour'), ...Array(4).fill('height')]); assert.equal(light.drawings, 1);
+  assert.ok(groundLight.uGroundLightOn.value > 0 && groundLight.uGroundLightOn.value < 1, 'it comes up softly'); assert.equal(groundLight.uGroundLightMin.value.y, -2.5);
+  now.seconds = 60; for (let i = 0; i < 3; i++) light.frame(now); assert.equal(light.drawings, 1, 'nothing came or went');
+  light.dispose(); assert.equal(groundLight.uGroundLightOn.value, 0);
+});
+
+void test('roughness and metalness of one picture are read as one, and two pictures as two', () => {
+  const patch = lookPatches().find((p) => p.id === 'one-rough-map')!, record = resolveLook('full', { bounce: { strength: 1 } }), a = new THREE.Texture(), b = new THREE.Texture();
+  const on = (roughnessMap: THREE.Texture | null, metalnessMap: THREE.Texture | null, r = record) => patch.applies(new THREE.MeshStandardMaterial({ roughnessMap, metalnessMap }), null, r, 'full');
+  assert.equal(on(a, a), true); assert.equal(on(a, b), false); assert.equal(on(null, null), false); assert.equal(on(a, a, resolveLook('full')), false);
+  const shader = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as LookShader; patch.patch!(shader, { material: new THREE.MeshStandardMaterial(), record, tier: 'full' });
+  const text = shader.fragmentShader, at = (s: string) => text.indexOf(s);
+  assert.ok(at('#include <metalnessmap_pars_fragment>') < at('#define metalnessMap roughnessMap')); assert.ok(at('#define metalnessMap roughnessMap') < at('#include <metalnessmap_fragment>') && at('#include <metalnessmap_fragment>') < at('#undef metalnessMap'));
+});
+
+void test('a shell without a hall is walked once, not every frame, and once more after the values changed', () => {
+  let asked = 0, shot = true; const mask = { at: () => { asked++; return 0; }, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
+  const light = new GroundLight(), enter = () => (light as unknown as { enter(now: unknown): void }).enter({ shell: { mask }, tuning: { walls: 1 }, shot });
+  enter(); assert.equal(asked, 8); enter(); enter(); assert.equal(asked, 8);
+  light.forget(); enter(); assert.equal(asked, 16);
+  // a page that runs works on it for a moment a frame and has no hall until it is done; another shell meanwhile starts anew
+  const now = performance.now, wide = { ...mask, at: () => { asked++; return 1; }, grid: { ...mask.grid, nz: 40 } }, plain = light as unknown as { hall: object | null }; let clock = 0; shot = false; asked = 0;
+  performance.now = () => (clock += 3);
+  try { mask.at = wide.at; mask.grid = wide.grid; light.forget(); enter(); assert.ok(asked > 0 && asked < 40); assert.equal(plain.hall, null); for (let i = 0; i < 200 && !plain.hall; i++) enter(); assert.ok(plain.hall); assert.equal(asked, 160, 'each cell once'); } finally { performance.now = now; }
+  light.dispose();
+});

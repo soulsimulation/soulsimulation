@@ -16,7 +16,7 @@ const hooks = registerHooks({ load(url, context, next) {
 } });
 const browserGlobal = globalThis as unknown as { location?: URL };
 browserGlobal.location ??= new URL('http://offline.invalid/w/fixture');
-const { parseShotHour, shotClockAt, GodWorldLiving, whenShotClock } = await import('../world-env.ts');
+const { parseShotHour, shotClockAt, GodWorldLiving, momentCuts, skyDrawn, whenShotClock } = await import('../world-env.ts');
 const { Daylight } = await import('../WorldGeometry.ts');
 const { createWorldAtmosphere } = await import('../WorldAtmosphere.ts');
 const { skyBodies } = await import('./astro.ts');
@@ -78,8 +78,12 @@ test('LiveWorld sends the shot clock to lighting/atmosphere and the real clock t
   // 3.2: a visitor's time-of-day preview (visitor-hour.ts, view only) stands in for the shot hour when no shot hour is set
   // P7d: before its first take, an adopted early renderer's clock (the page's HTML clock, early-render.ts) stands in
   // #1649 part 3: the world clock passes through the sky easer (a 20+ minute jump eases; shots, scrubbing and reduced motion cut)
-  assert.match(source, /clock:shotClockAt\(skyEase\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null,\{cut:cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
+  assert.match(source, /clock:shotClockAt\(skyEase\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null,\{cut:skyCut\|\|cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
   assert.match(source, /cutClock=\(\)=>!!past\.current\|\|shotMode\|\|/);
+  // #10225: the past keeps its sky, with the weather of then, for the sky and the lightning alike
+  assert.match(source, /eden:skyDrawn\(\{god:!!godSky,expansion:!!expansion,past:!!past\.current,scene:sceneKey\}\)/);
+  assert.match(source, /then=past\.current\?\{weather:v2History\(\)\?\.weather\(.+?\)\?\?null\}:undefined,godSky=.+?godLiving\.atmosphere\(shown\.current\?\.tick\?\?NaN,then\)/);
+  assert.match(source, /godLightning\?\.update\(.+?,then\)/);
   assert.match(source, /sites\.setWorldClock\(datetime,dayTicks\?86400\/\(dayTicks\*dt\):1\)/);
   assert.match(source, /shown\.current = \{ tick: depictedTick, datetime, take, entities: sampled\.entities \}/);
 });
@@ -127,4 +131,37 @@ test('a light-state world diff bypasses the half-second pool throttle and refres
  const layer={active:true,group:new THREE.Group(),groundAt:()=>0,model,seq:1};const living=new GodWorldLiving(layer);scene.add(living.group);
  const frame=(ms:number)=>{living.update(ms,0);atmosphere.update({seconds:ms/1000,dt:1/30,clock:model.state.datetime,daylight:0,camera,eden:true,profile:'world',reducedMotion:true});};
  try{frame(0);assert.equal(living.lights,1);const halos=scene.getObjectByName('atmosphere: lamp glow') as THREE.InstancedMesh;assert.equal(halos.count,1);entity.state.on=false;layer.seq++;frame(16);assert.equal(living.lights,0,'pool disappears on diff frame, not 500 ms later');assert.equal(halos.count,0,'halo disappears on the same frame');entity.state.on=true;layer.seq++;frame(32);assert.equal(living.lights,1);assert.equal(halos.count,1);}finally{living.dispose();atmosphere.dispose();}
+});
+
+test('#10225: a world\'s own sky is drawn in the past as live; an old recording on plain ground and the old landscape\'s past stay without', () => {
+  const at = { god: true, expansion: false, past: false, scene: 'current-unbound' };
+  assert.equal(skyDrawn(at), true); assert.equal(skyDrawn({ ...at, past: true }), true, 'looking back does not switch the sky off');
+  assert.equal(skyDrawn({ ...at, past: true, scene: 'history-unbound' }), false);
+  assert.equal(skyDrawn({ ...at, god: false }), false, 'a world without this sky');
+  assert.equal(skyDrawn({ ...at, god: false, expansion: true }), true); assert.equal(skyDrawn({ ...at, god: false, expansion: true, past: true }), false);
+});
+
+test('#10225: the sky cuts at each jump while looking back and on the way back to live, and at nothing else', () => {
+  const cut = momentCuts();
+  assert.deepEqual([cut(1000, false), cut(1000.1, false), cut(5000, false)], [false, false, false], 'live, also over a jump of its own');
+  assert.deepEqual([cut(200, true), cut(200.1, true), cut(201, true), cut(900, true), cut(100, true)], [true, false, false, true, true], 'into the past, playing, and a slider pulled both ways');
+  assert.deepEqual([cut(100, false), cut(5001, false), cut(5001.1, false), cut(9000, false)], [false, true, false, false], 'back to live, once its moment is shown');
+});
+
+test('#10225: looking back shows the weather of then at once, not today\'s and not on its way there', () => {
+  const scene = new THREE.Scene(), atmosphere = createWorldAtmosphere(scene), camera = new THREE.PerspectiveCamera();
+  const rain = { kind: 'rain', clouds: 0.9, rain: 0.8, wind: 0.3, fog: 0, intensity: 1, until: 1e9 }, clear = { kind: 'clear', clouds: 0.1, rain: 0, wind: 0.1 };
+  const layer = { active: true, group: new THREE.Group(), groundAt: () => 0, model: { state: { weather: rain }, entities: new Map(), resolvedDef: () => null, worldPose: () => null } };
+  const living = new GodWorldLiving(layer);
+  const show = (seconds: number, cut: boolean, then?: { weather: typeof clear | null }) => {
+    atmosphere.update({ seconds, dt: 1 / 30, clock: '2026-10-15T12:00:00', daylight: 1, camera, eden: true, profile: 'world', reducedMotion: true, cut, ...living.atmosphere(100, then) });
+    return atmosphere.inspect().state.rain;
+  };
+  try {
+    assert.equal(show(0, false), 0.8, 'live: it rains');
+    assert.equal(show(0.1, true, { weather: clear }), 0, 'back to a clear hour: dry in the same frame');
+    assert.equal(show(0.2, true), 0.8, 'live again: rain in the same frame');
+    assert.ok(show(0.3, false, { weather: clear }) > 0.7, 'without a jump the weather eases, as before');
+    assert.equal(living.atmosphere(100, { weather: null }).weather, null, 'a history that says no weather: none of today\'s');
+  } finally { atmosphere.dispose(); living.dispose(); }
 });

@@ -301,7 +301,7 @@ jobs:
       # of, and its 9 GB took them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'speed-bars' && matrix.leg != 'crowd-gate' && matrix.leg != 'walk') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

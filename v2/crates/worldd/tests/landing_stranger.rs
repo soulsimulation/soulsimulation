@@ -312,12 +312,14 @@ include!("landing_stranger/sitter.rs");
 include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
+include!("landing_stranger/driven_round.rs");
 include!("landing_stranger/owed_landing.rs");
 include!("landing_stranger/left_in_air.rs");
 include!("landing_stranger/waiting_leave.rs");
 include!("landing_stranger/busy_square.rs");
 include!("landing_stranger/walk_while_held.rs");
 include!("landing_stranger/elsewhere.rs");
+include!("landing_stranger/told_in_the_way.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -1081,6 +1083,15 @@ fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case
 
 /// The pen with Soul 2 inside, before the crew takes its crate up at the first point.
 fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Vec3) {
+    pen_walls_with(tag, more, |_| ())
+}
+
+/// [`pen_walls`], its folder made ready by `first` before the world is seeded.
+fn pen_walls_with(
+    tag: &str,
+    more: &[(&str, Vec3, [i64; 2], i64)],
+    first: impl FnOnce(&Path),
+) -> (Case, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
@@ -1102,6 +1113,7 @@ fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Ve
             .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
         boxes.extend_from_slice(more);
+        first(d);
         with_boxes(d, text, &boxes)
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);

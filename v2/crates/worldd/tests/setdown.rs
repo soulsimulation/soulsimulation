@@ -44,6 +44,7 @@ use sim::walk::town::Town;
 use worldd::answers::{self, Config, JOIN, Join};
 use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
+use worldd::closed::Closed;
 
 mod body_steps;
 /// #9282: a hand with a thing in it holds no rung as its body climbs.
@@ -2475,7 +2476,7 @@ mod makes {
             worldd::setdown::check(
                 &ask,
                 &self.copy,
-                entries,
+                (entries, &Closed::of(entries.obj().unwrap_or(&[]))),
                 Some(&mut self.town),
                 &self.rules,
                 &mut self.mint,

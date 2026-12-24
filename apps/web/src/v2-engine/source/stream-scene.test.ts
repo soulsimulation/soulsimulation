@@ -4,9 +4,12 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, tileHeights } from './stream-scene.ts';
+import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { streamed } from '../ground-versions.ts';
+import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
 import type { NodeRec } from './source.ts';
+import { WorldState } from '../world-state.ts';
 
 const Q = 2 ** 30;
 const at = (id: string, kind: string, parent: string | null, pos: [number, number, number], extra: Partial<NodeRec> = {}): NodeRec =>
@@ -32,6 +35,7 @@ const WORLD: NodeRec[] = [
   at('bench', 'eden:bench@1', 'room', [2_000_000, 0, 0], { origin: 'e_bench1', def: 'core-bench@1' }),
   at('door', 'eden:door@1', 'g', [1_000_000, 0, 2_000_000], { origin: 'e_door1', def: 'core-door@2', fields: { 6: 1 } }),
   at('odd', 'eden:lab_thing@1220abcd', 'g', [5_000_000, 0, 5_000_000], { origin: 'e_odd1', def: 'lab-thing@1', solids: [[0, 0, 500, 250, 0, 0, 2000, 0, 0]] }),
+  at('water', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.water', outline: [[10_000, 10_000], [20_000, 10_000], [20_000, 20_000]], waterLevel: -200 }),
   at('shore', 'eden:place@1', 'g', [0, 0, 0], { origin: 'e_pond1.shore', outline: [[0, 0], [1, 0], [1, 1]] }),
   at('soul', 'souls:humanoid@1', 'g', [0, 0, 0], { soul: 's_1' }),
 ];
@@ -53,7 +57,7 @@ test('a hamlet from its stream: things at their world pose by their library defs
   assert.match(byId.get('e_odd1')!.def, /^v2-eden-lab-thing-/);
   assert.ok(s.plain.some((p) => p.startsWith('eden:lab_thing: its solids')));
   assert.deepEqual(s.state, { sky: { palette: 'dusk' }, time: { clock: 'real' } });
-  assert.equal(s.heights.get('0,0')![0], 1.5);
+  assert.equal((s.heights as Map<string, Float32Array>).get('0,0')![0], 1.5);
   // the snapshot is one the old page's model reads
   const m = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
   assert.equal(m.entities.size, 5);
@@ -90,6 +94,13 @@ test('the scene is offered once the stream has shown the open ground', () => {
   assert.equal((globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene, undefined);
   scene.receive({ t: 'part', p: { nodes: WORLD.slice(1), removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: { entities: number } }).__soulsStreamScene?.entities, 5);
+  // a creator shapes the ground while the page is open: the layer is given it, with the tiles that changed; two before it took one: any may have
+  groundTime.named = null; const again = (mm: number) => scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(mm)], tilesChanged: ['0,0'] }], removed: [] } });
+  assert.equal(groundTime.now!.get('0,0')![0], 1.5); again(7500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [7.5, ['0,0']]);
+  again(8500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [8.5, undefined]); groundTime.named = null;
+  // the connection is renewed: a ground that waited is older than the new copy, and equal tiles stay the ones that are drawn
+  again(9500); const was = groundTime.now!; new SceneFromStream('w').receive({ t: 'snapshot', s: { nodes: WORLD, removed: [] } });
+  assert.equal(tileHeights(groundTime.named!).get('0,0')![0], 1.5, 'the new copy, not the 9.5 m that waited'); assert.equal(streamed(groundTime.named!), false); assert.equal(groundTime.now, was, 'nothing is made again'); groundTime.named = null;
   // K1: flat ground with no terrain tiles (N2's test world) is the open ground too
   delete (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene;
   const flat = new SceneFromStream('flat');
@@ -151,4 +162,26 @@ test('a scatter\'s species named by def (a Mars camp\'s rock-field) come with th
   assert.deepEqual(s.entities[0].params, params);
   const refs = s.defs.map((d) => d.ref);
   for (const r of ['core-rock-field@1', 'core-grass-tuft@1', 'core-cactus@1']) assert.ok(refs.includes(r), `${r} in ${refs}`);
+});
+
+// #10185: what is in a hand when the page opens was left out of the first picture and never drawn again, not even once it was set down.
+test('what is in a hand in the first picture, or on something in a hand, is known, drawn nowhere, and drawn where it is set down', () => {
+  const tray = (parent: string, pos: [number, number, number], slot: number | null = null) => at('tray', 'eden:tray@1', parent, pos, { origin: 'e_tray1', def: 'core-tray@1', slot, solids: [[0, 0, 200, 150, 0, 0, 40]] });
+  const cup = at('cup', 'eden:cup@1', 'tray', [100_000, 40_000, 0], { origin: 'e_cup1', def: 'core-cup@2', scale: 1_200_000 });
+  const nodes = [...WORLD.map((n) => (n.id === 'soul' ? { ...n, slots: [[5, 0, 1000, 300]] } : n)), tray('soul', [0, 0, 0], 5), cup] as NodeRec[];
+  const s = streamSnapshot(nodes, 'hamlet'), without = streamSnapshot(WORLD, 'hamlet');
+  assert.deepEqual(s.entities, without.entities, 'the picture has neither');
+  assert.deepEqual(s.held.map((e) => [e.id, e.p, e.s]), [['e_tray1', undefined, undefined], ['e_cup1', undefined, 1.2]]);
+  assert.ok(s.held.every((e) => s.defs.some((d) => d.ref === e.def)), 'and what they are drawn by');
+  assert.deepEqual(without.held, []);
+  const model = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
+  const world = new WorldState(), layer = { seq: 0, fromStream: true, model } as never;
+  world.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  world.knows(s.held);
+  const held = () => (world.diff(layer, 0)?.diff.upserts ?? []).map((e) => (e as { id: string }).id).filter((id) => /tray|cup/.test(id));
+  assert.deepEqual(held(), [], 'nothing of them while the tray is in the hand');
+  // the stream names the tray alone: the cup on it has no new record
+  world.receive({ t: 'part', p: { nodes: [tray('g', [4_000_000, 0, 3_000_000])], removed: [], from: 0, to: 500_000 } } as never);
+  const put = (world.diff(layer, 0)!.diff.upserts as { id: string; p: number[]; s?: number }[]).filter((e) => /tray|cup/.test(e.id));
+  assert.deepEqual(put.map((e) => [e.id, e.p.map((v) => Math.round(v * 1000) / 1000), e.s]).sort(), [['e_cup1', [4.1, 0.04, 3], 1.2], ['e_tray1', [4, 0, 3], undefined]]);
 });

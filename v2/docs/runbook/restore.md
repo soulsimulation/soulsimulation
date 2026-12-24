@@ -85,6 +85,13 @@ enough) and claims nothing:
    `templates/.aside/eden-2026.own`: the template of a world made from it under the release that build is pinned to.
    Nothing else gives back an older `eden-2026` or a `mars-camp`: a release makes them again from what the machine's
    catalogue holds.
+   **Which template (#9580):** the world's row in the directory's `world-list` can say two things. `template_hash`,
+   `1220` and the SHA-256 of a `<template>/template` file, finds a kept copy: the one whose file has that hash. It
+   says nothing against a template made again: each making gives a template a lineage of its own, so that file is
+   another one every time, and the right template made again never has the row's hash. There `made_release` counts,
+   the release whose commit and `worldd` to take. While a row has no `made_release`, take the release that was
+   installed at the row's `made` (seconds since 1970), and for a world made close to a release try both. One that does
+   not fit is refused (`restore-support-mismatch`) and nothing is left, so a wrong try costs only its time.
    If the template its release made does not fit either, the world's facts or header in the
    bucket are what is wrong: keep the bucket as it is and file an issue with the refusal's lines.
    A support given with `--support` is always used as given (`ops world-restore --from <folder> --from-only`).

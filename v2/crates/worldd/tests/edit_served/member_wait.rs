@@ -12,6 +12,8 @@ use sim::activity::F_MEMBER_WAIT;
 use sim::activity::carry::Load;
 use worldd::assembly::in_slot;
 
+mod leave_braces;
+
 /// A thing nobody carries stands beside the way of the carrier who walks the part in. The feed finds no ground for that
 /// walk and the put is refused as out of reach, the feed's own refusal inside its words: its name and words are as
 /// they were, and it states that it was tested against what is at rest, which thing, and no body. The reason is on the
@@ -267,6 +269,10 @@ fn a_body_standing_where_the_part_goes_is_named_and_waited_for_a_minute() {
 const DECK: (&str, &str) = (
     "construction/deck_single.json",
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+);
+const SHADE: (&str, &str) = (
+    "carpentry/shade_site.json",
+    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
 );
 
 /// #9380. The stool blocks the exact station. The bystander keeps the
@@ -2944,8 +2950,53 @@ struct Building {
     _crew: [Hand; 4],
 }
 
-/// The plan `file` staged with its parts, its entries changed first by `change`, the four in `preset`'s body when one
-/// is given. `before`: what the opener does before anybody joins, with the loose parts by the label of the place each was
+/// The Soul of `hand` stands at `to`, to the millimetre: a walk may end a few centimetres short of its goal, so it comes
+/// again until it does. Where it stands.
+fn stand_at(w: &Seeded, hand: &mut Hand, tag: &str, to: Vec3) -> Vec3 {
+    let by = body_of(w, hand.soul);
+    for n in 0..8 {
+        hand.walk_to(w.ground, to);
+        assert_eq!(socket_end(&mut hand.s).kind, 1);
+        if flat(body_at(w, by), to) <= 1_000 {
+            break;
+        }
+        let off = Vec3::new(to.x, to.y, to.z + (700 + 13 * n) * 1000);
+        hand.walk_to(w.ground, off);
+        assert_eq!(socket_end(&mut hand.s).kind, 1);
+    }
+    let stands = body_at(w, by);
+    assert!(flat(stands, to) <= 1_000, "{tag}: {stands:?}");
+    stands
+}
+
+/// The kind of loose thing `id`, and how it lies.
+fn lying(live: &replica::apply::Replica, id: Id) -> (String, replica::tree::Place) {
+    let t = live.tree();
+    let n = t.node(t.handle(id).unwrap()).unwrap();
+    let kind = n.kind().as_str().split('@').next().unwrap().to_owned();
+    (kind, n.place().unwrap())
+}
+
+/// Another such thing is put down as that one lay, `lay` mm from there.
+fn bring(
+    w: &Seeded,
+    (socket, author): (&Path, (Id, Actor)),
+    (kind, pose): (String, replica::tree::Place),
+    lay: (i64, i64),
+) {
+    let (_, rules) = served_copy(w);
+    let at = pose.position;
+    let at = (at.x + lay.0 * 1000, at.z + lay.1 * 1000);
+    let mut part = on_ground(w, &rules, &kind, at);
+    let Op::Place { at: spot, .. } = &mut part else {
+        unreachable!()
+    };
+    spot.orientation = pose.orientation;
+    edit_more(w, socket, author, &[part]);
+}
+
+/// The plan `file` staged with its parts, its entries changed first by `change`, the opener in `preset`'s body when
+/// one is given. `before`: what the opener does before anybody joins, with the loose parts by the label of the place each was
 /// staged for.
 fn building(
     tag: &str,
@@ -2984,7 +3035,7 @@ fn building(
         Some(&entries),
     );
     if let Some(preset) = preset {
-        install_presets(&w, [preset; 4]);
+        install_presets(&w, ["usual", "usual", "usual", "usual", preset]);
     }
     let author = creator(0xe8);
     static_creator(&w, author.0);
@@ -3352,27 +3403,55 @@ pub(super) fn station_kept(
     assert!((2..=3).contains(&rounds), "{tag}: {steps:?}");
 }
 
-/// #8717: the plan `file` built from nothing by four of 2 m who joined, its `part`'s own entry changed so its crew stands
-/// too near the part's line: beside the seated part a carrier has too little headroom, which is found only as the map with
-/// the part in its place is made, after the put was let begin. So each put at `places` is turned back, whichever of
-/// the two is tried. The first is passed over about a minute after its first refusal and the part is set down; the
-/// build goes on to the second; and a minute after it was passed over the first is tried again.
-pub(super) fn turned_back(tag: &str, file: &str, hash: &str, part: &str, places: [&str; 2]) {
+/// #8717: the plan `file` built from nothing by four, while a Soul 2 m tall who is no member stands at `at` (mm from the
+/// plan). It is beside where a part goes at the first of `places`, clear of it by its own radius and not by what the
+/// ground leaves round a thing: once the part is in, that Soul would have too little headroom, which is found only as
+/// the map with the part in its place is made, after the put was let begin. So each put there is turned back, whichever
+/// of the two parts is tried. The place is passed over about a minute after its first refusal and the part is set down;
+/// the build goes on to the second; and a minute after it was passed over the first is tried again.
+pub(super) fn turned_back(
+    tag: &str,
+    (file, hash): (&str, &str),
+    places: [&str; 2],
+    at: (i64, i64),
+) {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let plan = pinned(&kinds.join(file), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let [first, second] = places.map(|label| number(slots, label));
-    let nearer = |entries: &Path| {
-        let part = entries.join(format!("{part}.json"));
-        let text = std::fs::read_to_string(&part).unwrap();
-        let near = text.replace("\"put_off_mm\": 450", "\"put_off_mm\": 350");
-        assert_ne!(
-            near, text,
-            "SETUP: the part's entry says where its crew stands"
+    // Their parts are brought only once that Soul stands there.
+    let mut brought = Vec::new();
+    let mut b = building(
+        tag,
+        (file, slots),
+        |_| (),
+        Some("tall"),
+        |w, stock, _, edit| {
+            let live = served_copy(w).0;
+            for label in places {
+                brought.push(lying(&live, stock[label]));
+                let node = Ref::Node(stock[label]);
+                edit(&[Op::Remove { node }]);
+            }
+        },
+    );
+    let missed =
+        |b: &Building| said_on(&b.w, b.parent).is_some_and(|s| s.name == "member.part-missing");
+    let from = world_tick(&b.w);
+    while !missed(&b) {
+        let now = said_on(&b.w, b.parent);
+        assert!(
+            world_since(&b.w, from) < Duration::from_secs(90),
+            "{tag}: {now:?}"
         );
-        std::fs::write(&part, near).unwrap();
-    };
-    let b = building(tag, (file, slots), nearer, Some("tall"), |_, _, _, _| {});
+        pass(&b.w, Duration::from_secs(1));
+    }
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let point = Vec3::new((x + at.0) * 1000, 0, (z + at.1) * 1000);
+    let stands = stand_at(&b.w, &mut b.opener, tag, point);
+    for part in brought {
+        bring(&b.w, (&b.socket, b.author), part, (0, 0));
+    }
     let (w, site, parent) = (&b.w, b.site, b.parent);
 
     let worked_on = || worked_on(w, site);
@@ -3427,6 +3506,107 @@ pub(super) fn turned_back(tag: &str, file: &str, hash: &str, part: &str, places:
     });
     let away = world_since(w, passed_tick);
     assert!(away >= Duration::from_secs(59), "{tag}: {away:?}");
+    assert_eq!(
+        body_at(w, body_of(w, b.opener.soul)),
+        stands,
+        "{tag}: nobody moved it"
+    );
+}
+
+/// #10138: a Soul who is no member stands at `at` (mm from the plan), two bodies' width beside where a carrier of the
+/// last part `label` must stand (it is brought, `lay` mm from where it was staged, once that Soul stands there), so that
+/// carrier is stopped a millimetre or two short of its place. It pressed on for good, and the build said nothing. Now
+/// its order ends and the put is asked with all its checks. Where they pass, the build is finished beside that Soul.
+/// Else (`named`) the build names it and the crew gives the part up, and the build is finished once it has gone. Nobody
+/// is moved.
+fn beside_a_carriers_place(
+    tag: &str,
+    (file, hash): (&str, &str),
+    label: &str,
+    lay: (i64, i64),
+    at: (i64, i64),
+    named: bool,
+) {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let point = |(dx, dz): (i64, i64)| {
+        let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+        Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000)
+    };
+    // The last part is brought only once the stranger stands there.
+    let mut brought = None;
+    let mut b = building(
+        tag,
+        (file, slots),
+        |_| (),
+        None,
+        |w, stock, opener, edit| {
+            brought = Some(lying(&served_copy(w).0, stock[label]));
+            let node = Ref::Node(stock[label]);
+            edit(&[Op::Remove { node }]);
+            opener.walk_to(w.ground, point((at.0, at.1 + 8_000)));
+            assert_eq!(socket_end(&mut opener.s).kind, 1);
+        },
+    );
+    let (w, parent, site) = (&b.w, b.parent, b.site);
+    let filled = || {
+        let live = served_copy(w).0;
+        let all = 1..=slots.len() as u64;
+        all.filter(|k| in_slot(live.tree(), site, *k).is_some())
+            .count()
+    };
+    let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
+        let from = world_tick(w);
+        while !done() {
+            if world_since(w, from) >= Duration::from_secs(secs) {
+                let now = (filled(), worked_on(w, site), said_on(w, parent));
+                let feet = [0, 1, 2, 3, 4].map(|n| body_at(w, body_of(w, w.souls[n])));
+                panic!("{tag}: {what}: not in {secs} s: {now:?} {feet:?}");
+            }
+            pass(w, Duration::from_secs(1));
+        }
+        let on = world_since(w, from);
+        eprintln!(
+            "{tag}: {what} after {on:?}, {} filled, {:?}",
+            filled(),
+            said_on(w, parent)
+        );
+    };
+    until("only the last part is missing", 300, &mut || {
+        filled() == slots.len() - 1
+    });
+    let by = body_of(w, b.opener.soul);
+    let stands = stand_at(w, &mut b.opener, tag, point(at));
+    bring(w, (&b.socket, b.author), brought.unwrap(), lay);
+    if named {
+        until("it is named", 40, &mut || {
+            said_on(w, parent).is_some_and(|s| s.words.contains(&replica::world_model::show(by)))
+        });
+        // A put refused for a body in its way is counted for a minute (#8717).
+        until("the part is given up", 75, &mut || {
+            worked_on(w, site).is_empty()
+        });
+        assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+        b.opener.walk_to(w.ground, point((-10_000, -7_500)));
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        until("the build is finished", 90, &mut || filled() == slots.len());
+        return;
+    }
+    until("the build is finished", 60, &mut || filled() == slots.len());
+    assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+}
+
+#[test]
+fn i10138_a_bay_is_finished_beside_a_stranger_who_stops_a_carrier_a_millimetre_short() {
+    let at = (1_082, 1_167);
+    beside_a_carriers_place("beside-bay", DECK, "sheet_1_2", (0, 0), at, false);
+}
+
+#[test]
+fn i10138_a_shade_names_a_stranger_who_stops_a_carrier_a_millimetre_short() {
+    let at = (-1_423, 2_075);
+    beside_a_carriers_place("beside-shade", SHADE, "cloth", (0, 5_000), at, true);
 }
 
 /// The places of `site` a crew works on now.

@@ -91,8 +91,9 @@ node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberat
 node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
-`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-1`
+leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
 worse, is in the same pull request as the change that moves it, with one line saying why.
 
 ## Crowd gate
