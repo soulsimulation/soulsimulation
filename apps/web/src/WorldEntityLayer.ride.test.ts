@@ -75,3 +75,16 @@ test('#4932: a thing driven over the ground, whatever its kind and its name, is 
     assert.deepEqual([+obj.position.x.toFixed(3), +obj.rotation.y.toFixed(3)], [x, -yaw]);
   }
 });
+
+test('#4932: the wheels of a thing the take drives turn by the way it goes, and stand still with it', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('bicycle');
+  (layer as unknown as { model: { resolvedDef: () => unknown } }).model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  const wheel = new THREE.Group(); wheel.position.y = 0.33; Object.assign(wheel.userData, { role: 'wheel', pivoted: true });
+  wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.02, 4, 12).rotateY(Math.PI / 2))); obj.add(wheel);
+  isDriven('e1');
+  const to = (x: number) => { layer.poseOverride('e1', [x, 0, -9], -Math.PI / 2); frame(); return +wheel.rotation.x.toFixed(3); };   // it faces +x
+  to(-20);
+  assert.equal(to(-19.9), +(0.1 / 0.33).toFixed(3)); assert.equal(to(-19.8), +(0.2 / 0.33).toFixed(3));
+  for (let f = 0; f < 30; f++) assert.equal(to(-19.8), +(0.2 / 0.33).toFixed(3), 'it stands: no clock turns them');
+  assert.equal(to(-20), 0, 'pushed back');
+});

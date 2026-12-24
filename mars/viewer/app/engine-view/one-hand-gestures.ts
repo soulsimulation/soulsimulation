@@ -7,3 +7,6 @@ import { DRAWS } from '../../../../apps/web/src/v2-engine/draws.generated.ts';
  *  with a goal for the right hand alone (content/draws) is one too, by its activity id. */
 export const ONE_HAND_GESTURES: ReadonlySet<string> = new Set(['wave', 'touch', 'operate', 'reach',
   ...Object.entries(DRAWS).filter(([, d]) => d.keys?.every((k) => k.hands && !k.hands[0] && k.hands[1])).map(([, d]) => d.activity!)]);
+/** #10373: the drawings of moves that go on until they are ended. Where one of them works with one hand (the other rests or
+ *  is free: eating), it is drawn on the hand the record of that move names, which it keeps while the other hand does something. */
+export const LOOPED: ReadonlySet<string> = new Set(Object.values(DRAWS).filter((d) => d.loop && d.activity).map((d) => d.activity!));

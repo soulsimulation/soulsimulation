@@ -116,7 +116,8 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
-    if (alone !== undefined) c.multiplyScalar((0.17 + 0.03 * t) / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); // one that people stand before is never coal: darker than sand, no darker than a bed's soil
+    // one that people stand before is never coal: darker than sand, no darker than a bed's soil, and a warm grey
+    if (alone !== undefined) { c.multiplyScalar(1 / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); c.setRGB(0.4 * c.r + 0.66, 0.4 * c.g + 0.591, 0.4 * c.b + 0.522).multiplyScalar(0.265 + 0.03 * t); }
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);

@@ -72,7 +72,7 @@ use std::path::{Path, PathBuf};
 
 use archive::{R, refuse};
 use directoryd::directory::store::{Object, Store, When};
-use replica::encode::{Name, to_hex};
+use replica::encode::to_hex;
 use sim::log::{At, FileStore, Log};
 use supervisor::bucket::{Bucket, Generation, Under};
 use worldd::shipping::{self, Piece};
@@ -337,6 +337,9 @@ fn restore(args: &[String], began: &mut Option<std::fs::File>) -> R<()> {
         world,
         generation.as_deref(),
     ));
+    // Before the pieces: a world that still runs ships and archives meanwhile, and its archive is not to look ahead of
+    // the pieces for that.
+    let archived = Archived::read(&store, instance, &world)?;
     let f = shipping::fetch(&store, &world.lineage, world.zone)?;
     for line in &f.log {
         say(line);
@@ -347,9 +350,10 @@ fn restore(args: &[String], began: &mut Option<std::fs::File>) -> R<()> {
         .last()
         .map_or(0, |p| p.first + p.records.len() as u64);
     io(&to, std::fs::create_dir_all(&to))?;
-    // Any other world's is asked for as its log is rebuilt ([`kept_log`]).
+    let reach = archived.next(fork, &header)?;
+    // Any other world's is held against its parts as its log is rebuilt ([`kept_log`]).
     if fork {
-        fork_not_ahead(archived_records(&store, instance, &world)?, end)?;
+        fork_not_ahead(reach, end)?;
     }
     let first = rebuild_log(
         &to,
@@ -358,7 +362,7 @@ fn restore(args: &[String], began: &mut Option<std::fs::File>) -> R<()> {
         fork,
         &f.pieces,
         |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
-        |kind| archived(&store, instance, &world, &header, kind),
+        reach,
     )?;
     io(&to, std::fs::write(to.join("header"), &header))?;
     // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
@@ -520,8 +524,8 @@ fn own_support(
 /// their end (`pieces` as fetched, `piece(at)` a piece starting at `at` read from the store); the record the log starts at.
 /// The log is kept from the checkpoint's place, which is at or before its record (`sim::checkpoint` rule 7: the log's
 /// durable place when it was sealed), or from earlier as [`kept_log`] says: for a world that is not a fork, from the
-/// part `reach(kind)` gives, its archive's closed objects' reach for the checkpoint's root kind, if that is earlier
-/// (#6761). A world with no checkpoint is kept from record 0.
+/// part `archived`, which its archive's closed objects reach, if that is earlier (#6761). A world with no checkpoint is
+/// kept from record 0.
 fn rebuild_log(
     to: &Path,
     world: &supervisor::World,
@@ -529,7 +533,7 @@ fn rebuild_log(
     fork: bool,
     pieces: &[Piece],
     piece: impl FnMut(u64) -> R<Option<Piece>>,
-    reach: impl FnOnce(Name) -> R<u64>,
+    archived: u64,
 ) -> R<u64> {
     let end = pieces
         .last()
@@ -538,7 +542,7 @@ fn rebuild_log(
         // A fork's archive numbers by record and fills what it lacks from the pieces: the log from the checkpoint's
         // place.
         Some((record, bytes)) if fork => {
-            let (place, _) = checked_checkpoint(to, world, record, bytes)?;
+            let place = checked_checkpoint(to, world, record, bytes)?;
             write_cut_log(
                 &to.join("log"),
                 place,
@@ -552,8 +556,7 @@ fn rebuild_log(
         // its start the world brings its public history to that part from the archive's closed objects (#6761).
         // Every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
         Some((record, bytes)) => {
-            let (place, kind) = checked_checkpoint(to, world, record, bytes)?;
-            let archived = reach(kind)?;
+            let place = checked_checkpoint(to, world, record, bytes)?;
             let (cut, note, records) = kept_log(piece, place, end, archived)?;
             say(&format!(
                 "log: kept from record {} (part {note}; the archive's closed objects reach part {archived})",
@@ -563,7 +566,12 @@ fn rebuild_log(
             cut.record
         }
         None => {
-            write_whole_log(&to.join("log"), &records_from(pieces, 0, end)?)?;
+            let records = records_from(pieces, 0, end)?;
+            if !fork {
+                let parts = records.iter().filter(|r| !sim::recorder::is_input(r));
+                parts_not_ahead(archived, parts.count() as u64, end)?;
+            }
+            write_whole_log(&to.join("log"), &records)?;
             0
         }
     })
@@ -618,12 +626,7 @@ fn records_from(pieces: &[Piece], from: u64, end: u64) -> R<Vec<Vec<u8>>> {
 /// Writes the shipped checkpoint to `<to>/checkpoints/` and reads it as a served world's start does: it must verify,
 /// be this world's, hold `record` records and name its place in the log, at or before `record` (the log's durable
 /// place when it was sealed, often a few records behind: #7041). That place is where the log is opened from.
-fn checked_checkpoint(
-    to: &Path,
-    world: &supervisor::World,
-    record: u64,
-    bytes: &[u8],
-) -> R<(At, Name)> {
+fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: &[u8]) -> R<At> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
     let path = dir.join(format!("ckpt-{record:020}"));
@@ -643,13 +646,11 @@ fn checked_checkpoint(
             "the checkpoint is another world's",
         );
     }
-    let kind = r
-        .tree
-        .node(r.tree.root())
-        .map(|n| n.kind().clone())
-        .ok_or_else(|| err("restore-checkpoint-bad", "the checkpoint has no root"))?;
+    if r.tree.node(r.tree.root()).is_none() {
+        return refuse("restore-checkpoint-bad", "the checkpoint has no root");
+    }
     match r.root.log {
-        Some(at) if at.record <= record => Ok((at, kind)),
+        Some(at) if at.record <= record => Ok(at),
         Some(at) => refuse(
             "restore-checkpoint-no-place",
             format!(
@@ -664,44 +665,59 @@ fn checked_checkpoint(
     }
 }
 
-/// How far the world's archive in the store reaches: the part its last closed object ends at (0 with none). Read as
-/// `worldd serve`'s archiver opens it (its keys under the world's history folder), through the read-only store.
-fn archived<S: Store>(
-    store: &S,
-    instance: &str,
-    world: &supervisor::World,
-    header: &[u8],
-    kind: Name,
-) -> R<u64> {
-    let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
-    let header = replica::effects::Header::read(header)?;
-    let history = Under { store, prefix };
-    let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
-    Ok(archiver.durable_cursor())
+/// How far a world's archive in the store reaches, by its head and the newest manifest, as its archiver resumes from
+/// them. No object is read.
+struct Archived {
+    based: bool,
+    /// The newest manifest's, the oldest first; none with nothing closed.
+    rows: Vec<archive::Row>,
 }
 
-/// How far a fork's archive in the store reaches: the record its last closed object ends at (0 with none), by its head
-/// and the newest manifest, as its archiver resumes from them. No object is read.
-fn archived_records<S: Store>(store: &S, instance: &str, world: &supervisor::World) -> R<u64> {
-    let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
-    let history = Under { store, prefix };
-    let Some(head) = history.get("archive/head")? else {
-        return Ok(0);
-    };
-    let newest = archive::Head::read(&head.bytes)?.newest;
-    if newest.is_empty() {
-        return Ok(0);
+impl Archived {
+    fn read<S: Store>(store: &S, instance: &str, world: &supervisor::World) -> R<Archived> {
+        let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
+        let history = Under { store, prefix };
+        let mut out = Archived {
+            based: false,
+            rows: Vec::new(),
+        };
+        let Some(head) = history.get("archive/head")? else {
+            return Ok(out);
+        };
+        let head = archive::Head::read(&head.bytes)?;
+        out.based = head.base.is_some();
+        if !head.newest.is_empty() {
+            let Some(manifest) = history.get(&head.newest)? else {
+                return refuse("archive-missing", head.newest);
+            };
+            out.rows = archive::Manifest::read(&manifest.bytes)?.rows;
+            if out.rows.is_empty() {
+                return refuse("archive-gap", "the newest manifest names no range");
+            }
+        }
+        Ok(out)
     }
-    let Some(manifest) = history.get(&newest)? else {
-        return refuse("archive-missing", newest);
-    };
-    let manifest = archive::Manifest::read(&manifest.bytes)?;
-    let end = |r: &archive::Row| r.first.checked_add(r.count);
-    manifest
-        .rows
-        .last()
-        .and_then(end)
-        .ok_or_else(|| err("archive-gap", "the newest manifest names no range"))
+
+    /// The number after its last closed record: a fork's record; any other world's part, of the epoch its log's
+    /// `header` names. 0 with none.
+    fn next(&self, fork: bool, header: &[u8]) -> R<u64> {
+        let last = if fork {
+            self.rows.last()
+        } else if self.based {
+            return refuse(
+                "archive-based-head",
+                "a fork's archive, and the world is none",
+            );
+        } else {
+            let epoch = replica::effects::Header::read(header)?.epoch;
+            self.rows.iter().rev().find(|r| r.epoch == epoch)
+        };
+        let Some(last) = last else {
+            return Ok(0);
+        };
+        let end = last.first.checked_add(last.count);
+        end.ok_or_else(|| err("archive-gap", "range overflow"))
+    }
 }
 
 /// A fork's archive whose next record, `next`, is past the end of the shipped pieces is refused, as any other world's is
@@ -794,6 +810,12 @@ fn kept_log(
             crc,
         };
     }
+    parts_not_ahead(archived, parts, end)?;
+    Ok((from.0, from.1, kept))
+}
+
+/// An archive whose next part, `archived`, is past the `parts` the shipped pieces hold is refused.
+fn parts_not_ahead(archived: u64, parts: u64, end: u64) -> R<()> {
     if archived > parts {
         return refuse(
             "restore-archive-ahead",
@@ -803,7 +825,7 @@ fn kept_log(
             ),
         );
     }
-    Ok((from.0, from.1, kept))
+    Ok(())
 }
 
 /// The log as the compactor leaves it: the header, a hole to `place`, the records from there chained from its
@@ -1195,7 +1217,7 @@ mod tests {
                         fork,
                         &pieces,
                         piece,
-                        |_| Ok(0),
+                        0,
                     )
                     .unwrap_or_else(|e| panic!("record {record}, place {p}, fork {fork}: {e}"));
                     assert!(first <= p as u64, "kept from {first}, after the place {p}");
@@ -1224,7 +1246,7 @@ mod tests {
                         fork,
                         &pieces,
                         piece,
-                        |_| Ok(0),
+                        0,
                     );
                     assert_eq!(
                         refused.err().map(|e| e.name),
@@ -1236,8 +1258,29 @@ mod tests {
         }
     }
 
-    /// How far a fork's archive reaches is read from its head and its newest manifest; one that names a manifest the
-    /// store does not have is refused.
+    /// With no checkpoint shipped the log is kept whole, and an archive past its last part is refused all the same.
+    #[test]
+    fn a_whole_log_is_refused_when_the_archive_is_ahead_of_it() {
+        let (records, _, _) = world();
+        let world_ = supervisor::World::parse(&format!("{0}-{0}-0", "11".repeat(16))).unwrap();
+        let pieces = [Piece {
+            header: vec![1],
+            first: 0,
+            records,
+        }];
+        let rebuilt = |archived: u64| {
+            let (to, (_, _, piece)) = (scratch("whole"), world());
+            let first = rebuild_log(&to, &world_, None, false, &pieces, piece, archived);
+            let _ = std::fs::remove_dir_all(&to);
+            first.map_err(|e| e.name)
+        };
+        // Ten records, two of them inputs.
+        assert_eq!(rebuilt(8), Ok(0));
+        assert_eq!(rebuilt(9), Err("restore-archive-ahead"));
+    }
+
+    /// How far an archive reaches is read from its head and its newest manifest; one that names a manifest the store does
+    /// not have is refused, and a fork's for a world that is none.
     #[test]
     fn a_forks_archive_reaches_its_last_objects_end() {
         use archive::{Head, Manifest, Row};
@@ -1246,12 +1289,14 @@ mod tests {
         let store = Folder::new(d.join("bucket"));
         let instance = format!("{0}-{0}-0", "11".repeat(16));
         let world = supervisor::World::parse(&instance).unwrap();
-        let reach = || archived_records(&store, &instance, &world).map_err(|e| e.name);
+        let header = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let read = || Archived::read(&store, &instance, &world).map_err(|e| e.name);
+        let reach = || read()?.next(true, &header).map_err(|e| e.name);
         let at = |key: &str| format!("h/{instance}/{}/{key}", "11".repeat(16));
         let head = |newest: &str| {
             let head = Head {
                 root: world.zone,
-                kind: Name::new("souls:place@1").unwrap(),
+                kind: replica::encode::Name::new("souls:place@1").unwrap(),
                 newest: newest.into(),
                 base: Some([7; 32]),
             };
@@ -1282,6 +1327,8 @@ mod tests {
             .put(&at("archive/range/b"), &bytes, When::Absent)
             .unwrap();
         assert_eq!(reach(), Ok(47));
+        let other = read().unwrap().next(false, &header).unwrap_err();
+        assert_eq!(other.name, "archive-based-head");
         fork_not_ahead(47, 47).expect("the pieces hold all of it");
         let ahead = fork_not_ahead(47, 46).expect_err("refused");
         assert_eq!(ahead.name, "restore-archive-ahead");
