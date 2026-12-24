@@ -62,6 +62,14 @@ void test('three itself holds the page for every program in the frame that needs
   calm.stop(); assert.equal(renderer.renderBufferDirect, before.draw); assert.ok(!Object.hasOwn(renderer.info.programs!, 'push')); add(); assert.equal(frame(), 0); assert.equal(seen.held, at + 3);
 });
 
+void test('a material that brings its own surroundings: three turns them into its own form in the middle of a draw, and that render is whole and closed', () => {
+  const { renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), sky = new THREE.DataTexture(new Uint8Array(64 * 32 * 4), 64, 32); sky.mapping = THREE.EquirectangularReflectionMapping; sky.needsUpdate = true;
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ envMap: sky }))); const lists = renderer.renderLists, get = lists.get, asked: [boolean, number][] = []; lists.get = (of, depth) => { asked.push([of === scene, depth]); return get(of, depth); };
+  const frame = () => { calm.begin(scene); try { renderer.render(scene, camera); } finally { calm.end(); } return calm.count(); };
+  calm.start(renderer); assert.ok(frame() > 0, 'the scene is still not waited for'); assert.ok(asked.some(([own, depth]) => !own && depth === 1), 'they were made in the middle of it');
+  const made = asked.length; frame(); frame(); assert.deepEqual(asked.slice(made), [[true, 0], [true, 0]], 'once, and nothing is left open'); calm.stop();
+});
+
 void test('once somebody looks, a few new programs a turn, and none for what has no copies yet, though the page had linked its material early', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), calm = new Unhurried(), late = new Set<THREE.Material>(), own = new THREE.MeshPhongMaterial(), none = new THREE.InstancedMesh(new THREE.BoxGeometry(), own, 4); none.count = 0; none.frustumCulled = false;
   const frame = () => { calm.begin(scene); try { renderer.render(scene, camera); } finally { calm.end(); } return calm.count(); }; calm.start(renderer); seen.ready = true; while (frame()); calm.watched(late); scene.add(none); let { linked } = seen;

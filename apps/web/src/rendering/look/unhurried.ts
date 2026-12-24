@@ -53,6 +53,8 @@ export class Unhurried {
     };
     programs.forEach(watch); programs.push = (...more) => { this.asks += more.length; more.forEach(watch); return push.apply(programs, more); };
     const patient: typeof draw = (camera, scene, geometry, material, object, group) => {
+      // a picture three makes in the middle of a draw (a material's surroundings, turned into three's own form): left out, it would leave that render open for good, or be kept unfinished
+      if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const ours = !!scene && (this.kept || scene === this.open); // another scene, or none: something drawn once and kept, as the map of a shadow
       // none of it is there: nothing is missing in the picture, and nothing is asked for
       if (ours && (object as THREE.InstancedMesh).isInstancedMesh && !(object as THREE.InstancedMesh).count) return;
