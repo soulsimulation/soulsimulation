@@ -257,12 +257,46 @@ fn rejects_corruption_and_malformed_input() {
             &h,
             &s,
             &[
-                effect(0, 2, h.zone, vec![set(h.zone, 1)]),
-                effect(1, 1, h.zone, vec![set(h.zone, 2)]),
+                effect(0, 2_000_000, h.zone, vec![set(h.zone, 1)]),
+                effect(1, 999_999, h.zone, vec![set(h.zone, 2)]),
             ],
             observed,
         );
-        assert!(Timeline::read(h.stored(), b.bytes(), &b.hash(), 0, 3).is_err());
+        let read = Timeline::read(h.stored(), b.bytes(), &b.hash(), 0, 3_000_000);
+        assert!(read.is_err(), "more than a second back");
+    }
+}
+/// #10251: worlds hold minutes in which a record is a tick older than the one before it. It is played at that one's
+/// time, what it changed kept, and counted; a second back is the most.
+#[test]
+fn a_record_up_to_a_second_older_plays_at_the_time_of_the_one_before() {
+    let h = header();
+    let a = id(&h, 1);
+    let s = State::start(h.zone, h.kinds[0].clone());
+    let es = [
+        effect(0, 1_000_000, h.zone, vec![create(&h, a, h.zone)]),
+        effect(1, 5_000_000, h.zone, vec![set(h.zone, 1)]),
+        effect(2, 4_950_000, a, vec![set(a, 7)]),
+        effect(3, 4_000_000, h.zone, vec![set(h.zone, 2)]),
+        effect(4, 6_000_000, a, vec![Change::Remove { node: a }]),
+    ];
+    for observed in [false, true] {
+        let b = bundle(&h, &s, &es, observed);
+        let t = read(&h, &b, 0);
+        let at: Vec<_> = t.transitions.iter().map(|t| t.at).collect();
+        assert_eq!(at, [1_000_000, 5_000_000, 5_000_000, 5_000_000, 6_000_000]);
+        assert_eq!((t.stats.late.count, t.stats.late.first), (2, Some(2)));
+        let Value::Map(out) = t.to_value() else {
+            panic!("a map")
+        };
+        let said = Value::Array(vec![Value::Uint(2), Value::Uint(2)]);
+        assert_eq!(out.get(&8), Some(&said));
+        parity(&h, &b, 0, &[4_960_000, 5_000_000, 5_500_000, 6_000_000]);
+        let in_order = bundle(&h, &s, &es[..2], observed);
+        let Value::Map(out) = read(&h, &in_order, 0).to_value() else {
+            panic!("a map")
+        };
+        assert_eq!(out.get(&8), None, "nothing to say");
     }
 }
 #[test]
