@@ -88,9 +88,12 @@ fn handed_out() -> i64 {
         ran_to(&w, *t);
         left(&w) == 4
     });
+    let at = at.expect("a ticket handed out");
+    // (the answer goes out after the tick that wrote it)
+    ran_to(&w, at + 10);
     assert_eq!(last_word(&got), Ok(()));
     w.run.stop();
-    at.expect("a ticket handed out")
+    at
 }
 
 /// One Soul takes a ticket as another clears a cart out of the way and gives a ticket for it: that act waits for the
