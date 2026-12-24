@@ -609,8 +609,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     read_as(sent, boot, false)
 }
 
-/// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), last: a number with a rule of its own (a
-/// state field's `n`, the bounds) is refused by that rule's name.
+/// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), after the numbers with a rule of
+/// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name.
 fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Defined, Why> {
     if sent.len() > ENTRY_MOST {
         return Err((
@@ -719,6 +719,17 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
             format!("{} bytes, over {ENTRY_MOST}", bytes.len()),
         ));
     }
+    // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
+    // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
+    places_within(&entry)?;
+    let full = full_name(name, &bytes);
+    let name = name.to_owned();
+    let name = name.as_str();
+    // From here on every number is within its most, so the kind and the entry say the same.
+    if new {
+        numbers_within(&entry, "", ("", false))?;
+    }
+    within_most(&mut entry, ("", false));
     // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
     let meaning = Json::Obj(
         entry
@@ -779,15 +790,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
-    // Each place a body takes (a slot that admits a body: a seat, a bed's side) lies within its bounds, and every
-    // length the world reads for it is bounded ([`places_within`]), so a god's chair gets its seat as a boot chair does.
-    places_within(&entry)?;
     let cover = cover_in(&entry, name)?;
-    let full = full_name(name, &bytes);
-    if new {
-        numbers_within(&entry, "", ("", false))?;
-    }
-    within_most(&mut entry, ("", false));
     Ok(Defined {
         full,
         bytes,
@@ -2329,6 +2332,32 @@ mod tests {
         assert_eq!(most_of("speed_mm_s", false).0, SPEED_MOST_MM_S);
         for at in ["set_us", "from_us", "to_us"] {
             assert_eq!(most_of(at, false).0, NUMBER_MOST, "{at} is a point in time");
+        }
+    }
+
+    /// #10440: the kind the engine loads from a record and the entry its rules read say the same number, a stored one's
+    /// too; and one the kind loader can't take is refused by where it stands and what it may be, as any other.
+    #[test]
+    fn a_records_kind_and_its_entry_have_the_same_numbers() {
+        let sent = |most: i128, at: i128| {
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", "state": {{"left": {{"n": 28, "type": "int", "min": 0, "max": {most}, "default": 9, "audience": {{"rule": "everyone"}}}}}}, "points": {{"grip": {{"role": "grip", "at_mm": [{at}, 0, 0]}}}}}}"#
+            )
+        };
+        let old = read(sent(100_000_000_000_000_000, 0).as_bytes(), &|_| false).unwrap();
+        let left = old.entry.get("state").and_then(|s| s.get("left")).unwrap();
+        assert_eq!(left.get("max"), Some(&Json::Int(NUMBER_MOST)));
+        assert_eq!(old.state[&28].max.map(i128::from), Some(NUMBER_MOST));
+        let past = i128::from(i64::MAX) + 1;
+        for (bad, at, most) in [
+            (sent(past, 0), "state.left.max", NUMBER_MOST),
+            (sent(9, past), "points.grip.at_mm.0", LENGTH_MOST_MM),
+            (sent(9, i128::MAX), "points.grip.at_mm.0", LENGTH_MOST_MM),
+        ] {
+            let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(name, "kind.invalid", "{detail}");
+            assert!(detail.starts_with(&format!("{at}: ")), "{detail}");
+            assert!(detail.ends_with(&format!("to {most}")), "{detail}");
         }
     }
 

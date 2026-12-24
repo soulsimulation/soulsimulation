@@ -2,8 +2,8 @@
 //! of the shipped kinds (`content/kinds`, every file) and of [`MORE`]; together they have every number with a unit that the
 //! entry check knows (`tools/entry/format.mjs`). For each, the kind it is in is defined with it as far up and as far down
 //! as a new definition may have it; then what the world works out from it on its clock is worked out (where its members
-//! stand, how its timed amounts run), and a thing of it stands in a world where two Souls do every act of it. No answer is
-//! asked for but that there is one: the world goes on.
+//! stand, how its timed amounts run), and a thing of it stands in a world where two Souls do every act of it. Each act
+//! works or is refused with a reason.
 //!
 //! What only a page draws (`looks`, `card`, `text`, `howtos`) is not here. A ride's and a vehicle's own numbers, which no
 //! creator's kind has, are in `sim::courses::lines`' tests.
@@ -218,7 +218,7 @@ fn body_places(entry: &Json, floor: Id) -> Vec<sim::slots::PlaceAt> {
 }
 
 /// A thing of kind `entry` on the open ground with two Souls by it, who do each act of it, `first` before the others: the
-/// world answers each and goes on.
+/// world answers each.
 fn used(entry: &Json, first: Option<&str>, what: &str) {
     let Json::Obj(mut kinds) = entries() else {
         unreachable!()
@@ -280,17 +280,17 @@ fn used(entry: &Json, first: Option<&str>, what: &str) {
                     bytes,
                     reply: tx.clone(),
                 })
-                .unwrap_or_else(|_| panic!("{what}: the world has stopped before {act}"));
+                .unwrap_or_else(|_| panic!("{what}: no answer from {act} on"));
             tick += 20;
         }
     }
     let (done, ran) = std::sync::mpsc::channel();
     let to = tick + 40;
     let sent = world.events.send(answers::Event::RunTo { tick: to, done });
-    assert!(sent.is_ok(), "{what}: the world has stopped");
+    assert!(sent.is_ok(), "{what}: no answer");
     assert!(
         ran.recv_timeout(Duration::from_secs(120)).is_ok(),
-        "{what}: the world stopped while {acts:?} were done"
+        "{what}: no answer to {acts:?}"
     );
     drop(tx);
     let answers = rx
@@ -335,7 +335,7 @@ fn shipped() -> Vec<Json> {
 }
 
 #[test]
-fn every_number_of_a_kind_at_its_most_and_at_its_least_leaves_the_world_going() {
+fn every_number_of_a_kind_at_its_most_and_at_its_least_works_or_is_refused() {
     let kinds = shipped();
     // Each number once, in the shortest kind a creator may define that has it.
     let mut cases: BTreeMap<String, (usize, &Json, Number)> = BTreeMap::new();
@@ -387,4 +387,32 @@ fn every_number_of_a_kind_at_its_most_and_at_its_least_leaves_the_world_going() 
             }
         }
     }
+}
+
+/// Two places of one thing, each at the end of the range: the grips of every load the shipped kinds have, side by side
+/// there. It is a load, or it is refused with a reason.
+#[test]
+fn grips_at_the_end_of_the_range_make_a_load_or_are_refused() {
+    use sim::activity::carry::Load;
+    let mut defined = 0;
+    for e in shipped() {
+        if !taken(&e) || Load::of(&e).is_err() {
+            continue;
+        }
+        let mut all = Vec::new();
+        numbers(&e, &mut Vec::new(), ("", false), &mut all);
+        let role = |name: &str| e.get("points")?.get(name)?.get("role")?.str();
+        all.retain(|n| {
+            n.path[0] == "points" && n.path[2] == "at_mm" && role(&n.path[1]) == Some("grip")
+        });
+        for side in [1, -1] {
+            let mut far = e.clone();
+            for (k, n) in (0..).zip(&all) {
+                *at_mut(&mut far, &n.path) = Json::Int(side * (n.most - k));
+            }
+            defined += usize::from(taken(&far));
+            let _ = Load::of(&far);
+        }
+    }
+    assert!(defined > 0, "none may be defined");
 }
