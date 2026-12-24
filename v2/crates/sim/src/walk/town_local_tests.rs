@@ -4610,24 +4610,53 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
         node: t.ground,
         slot: None,
     };
-    let spots = (-60..60).flat_map(|x| (-60..60).map(move |z| Vec3::new(x * M / 2, 0, z * M / 2)));
+    // All over the ground and 5 m past its rim, and close beside the rim.
+    let of = |k: usize| {
+        let all = ground.pieces().iter().flat_map(|p| p.vertices.iter());
+        let (lo, hi) = all.fold((i64::MAX, i64::MIN), |(lo, hi), v| {
+            (lo.min(v[k].into()), hi.max(v[k].into()))
+        });
+        (lo * 1000, hi * 1000)
+    };
+    let ((x0, x1), (z0, z1)) = (of(0), of(2));
+    let at = |a: i64, b: i64, k: i64| a - 5 * M + (b - a + 10 * M) * k / 120;
+    let spots = (0..=120).flat_map(|i| (0..=120).map(move |j| (i, j)));
+    let spots = spots.map(|(i, j)| Vec3::new(at(x0, x1, i), 0, at(z0, z1, j)));
     let (on, off): (Vec<Vec3>, Vec<Vec3>) = spots.partition(|p| ground.holds([p.x, p.z]));
+    let beside: Vec<Vec3> = (4..=116)
+        .map(|j| Vec3::new(x0 - 50_000, 0, at(z0, z1, j)))
+        .collect();
     let body = on
         .iter()
         .find_map(|&at| ground.place(new_id(&t, 1), frame, at, Quat::IDENTITY).ok())
         .expect("a body on the ground");
     let whole = &crate::ground::exits::WHOLE_READS;
     whole.set(0);
-    let lands = |spots: &[Vec3]| {
-        let stood = spots.iter().filter(|&&p| t.stands(&body, t.ground, p));
-        stood.count()
+    let land = |spots: &[Vec3]| -> Vec<Option<Vec3>> {
+        let spots = spots.iter();
+        spots.map(|&p| t.landing(&body, t.ground, p)).collect()
     };
-    let (lands_on, lands_off) = (lands(&on), lands(&off));
-    println!(
-        "{lands_on} of {} on the ground, {lands_off} of {} off it",
-        on.len(),
-        off.len()
-    );
-    assert!(lands_on > 100 && off.len() > 100 && lands_off == 0);
+    let lands = [&on, &off, &beside].map(|spots| land(spots));
     assert_eq!(whole.get(), 0, "times the whole ground was read");
+    let [lands_on, lands_off, lands_beside] =
+        [0, 1, 2].map(|k: usize| lands[k].iter().flatten().count());
+    println!(
+        "{lands_on} of {} on the ground, {lands_off} of {} off it, {lands_beside} of {} beside its rim",
+        on.len(),
+        off.len(),
+        beside.len()
+    );
+    assert!(lands_on > 1_000 && off.len() > 200 && lands_off < off.len() / 2);
+    assert!(lands_beside > 0);
+    // Off it, each lands where the nearest point of every triangle says.
+    for (p, landed) in off
+        .iter()
+        .chain(&beside)
+        .zip(lands[1].iter().chain(&lands[2]))
+    {
+        let (_, q) = crate::ground::exits::nearest(ground.pieces(), *p).expect("there is ground");
+        let near = flat2(q, *p) <= i128::from(LAND).pow(2) && ground.land(&body, q).is_ok();
+        let there = ground.land(&body, *p).is_ok().then_some(*p);
+        assert_eq!(*landed, there.or(near.then_some(q)), "{p:?}");
+    }
 }
