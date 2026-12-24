@@ -374,7 +374,7 @@ pub const STEP: Micros = 50_000;
 
 /// How far ahead of the time it is read for the booked ground reaches, µs: two steps of the bodies, so what is booked at
 /// one step has room for braking begun at the next.
-const AHEAD: Micros = 2 * STEP;
+pub const AHEAD: Micros = 2 * STEP;
 
 impl Moving {
     /// The time the thing takes to brake from its full speed to a stand, or to come up to it, µs.
@@ -567,6 +567,18 @@ impl Swept {
         let ([a, b], [c, d]) = (self.bounds, other.bounds);
         (0..2).all(|k| a[k] <= d[k] && c[k] <= b[k])
     }
+}
+
+/// The last time of `poses` that the thing is within `room` of `q`, µm, the first time it comes by; none where it does not.
+pub fn while_near(
+    make: &Make,
+    poses: impl Iterator<Item = (Micros, Pose)>,
+    q: Xz,
+    room: i64,
+) -> Option<Micros> {
+    let near = |(_, p): &(Micros, Pose)| make.off(*p, q) <= room;
+    let by = poses.skip_while(|p| !near(p)).take_while(near);
+    by.last().map(|(t, _)| t)
 }
 
 /// Where a thing on `table` is when `phase` µs of the course's own time have gone.
