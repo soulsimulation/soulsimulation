@@ -1165,7 +1165,8 @@ impl Ladder {
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
             on.body(id).is_some_and(|b| {
-                town.walks_within(body, b.pose.position, radius(who) + radius(id) - 1)
+                let at = crate::host::near_point(on, b);
+                town.walks_within(body, at, radius(who) + radius(id) - 1)
             })
         });
         Some(by)
@@ -2838,7 +2839,7 @@ mod tests {
 
     /// A surface keeps a point (its cells) exactly when `exits::nearest` (every triangle) gives that point back: on the
     /// ground, off it, within a few µm of edges and corners and of a cell's line, and at the centres of triangles so
-    /// thin that the centre, rounded, lies off them. Every triangle is read for such a centre and for nothing else.
+    /// thin that the centre, rounded, lies off them. The nearest point is asked for such a centre and for nothing else.
     #[test]
     fn a_surface_keeps_the_points_that_are_their_own_nearest() {
         let node = Id::new(replica::ids::Scope([7; 16]), 2).unwrap();
@@ -2912,8 +2913,8 @@ mod tests {
         });
         assert_eq!(off_theirs, [(false, true, true); 2], "on, given back, kept");
         let centres: BTreeSet<[i64; 2]> = triangles.iter().map(centre).collect();
-        let reads = &crate::mover::WHOLE_READS;
-        reads.set(0);
+        let asked = &crate::mover::NEAREST_ASKED;
+        asked.set(0);
         let mut centres_off = 0;
         let (mut on, mut off, mut rounded) = (0, 0, 0);
         for case in 0..20_000 {
@@ -2947,9 +2948,9 @@ mod tests {
         assert!(on > 1000 && off > 1000, "{on} kept, {off} not");
         assert!(rounded > 0, "no rounded centre was met");
         assert_eq!(
-            reads.get(),
+            asked.get(),
             centres_off,
-            "every triangle is read for a rounded centre only"
+            "the nearest point is asked for a rounded centre only"
         );
     }
 }

@@ -115,7 +115,7 @@ impl Named {
             // the entry's events count its changes.
             let mut after = BTreeMap::new();
             for (k, c) in changes(&e.body).iter().enumerate() {
-                let one = self.change(&c.change, public, &may, &mut small)?;
+                let mut one = self.change(&c.change, public, &may, &mut small)?;
                 if let Change::Set {
                     node,
                     field: TILE_SIZE,
@@ -125,8 +125,15 @@ impl Named {
                     after.extend(one.map(|c| (*node, c)));
                     continue;
                 }
-                if let Some(node) = ground_of(&c.change) {
-                    after.remove(&node);
+                // The copy still holds the tiles as `after` has not told them yet: rows go into tiles, never into names,
+                // so where the tiles are whole again the first rows after it are told as the tiles they leave.
+                if let Some(node) = ground_of(&c.change)
+                    && after.remove(&node).is_some()
+                    && one.is_none()
+                    && matches!(c.change, Change::Rows { .. })
+                {
+                    let now = small.get(&node).and_then(|f| f.get(&TILES));
+                    one = now.map(|v| set(node, v.clone()));
                 }
                 new.extend(one.map(|c| (k, c)));
             }
