@@ -1888,6 +1888,195 @@ fn a_row_added_in_a_world_from_before_blocks_is_a_set_of_the_field() {
     }
 }
 
+/// A row at (`k`, 0) of `bytes` bytes, each `b`.
+fn tile(k: u64, b: u8, bytes: usize) -> Value {
+    Value::Array(vec![
+        Value::Uint(k),
+        Value::Uint(0),
+        Value::Bytes(vec![b; bytes]),
+    ])
+}
+
+/// A world made now, which keeps a field of tiles in blocks, or one from before.
+fn world_of(in_blocks: bool) -> (W, Id) {
+    let bytes = fixture_bytes(FIXTURE_HEADER).expect("bytes");
+    let mut header = Header::read(&bytes).expect("a header");
+    if in_blocks {
+        header = header.beginning(1).expect("a header");
+    }
+    let mut w = W::under(header, KEPT_MOST);
+    assert_eq!(w.live.header().tiles_in_blocks(), in_blocks);
+    let (_, cr, _, _) = w.furnish(None);
+    (w, cr)
+}
+
+/// #10197: an undo's conflict check reads a field in blocks as it is now, never as a save last had it. Another writer's
+/// change to a tile, to one far from the edit's or to the edit's own, refuses the undo with no save in between and with
+/// one; that change taken back lets it through.
+#[test]
+fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
+    const ROWS: u64 = 90;
+    for (saved_after_edit, saved_after_other) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        for other in [5, 60] {
+            let what = format!("{saved_after_edit} {saved_after_other} {other}");
+            let (mut w, cr) = world_of(true);
+            let save = |w: &mut W| {
+                let tree = w.live.tree_for_seal();
+                tree.state_hashes().expect("the state's hashes");
+            };
+            let whole = Value::Array((0..64).map(|k| tile(k, 1, 4096)).collect());
+            let (node, field) = (Ref::Node(cr), ROWS);
+            let to = whole.clone();
+            w.edit(vec![Op::Set { node, field, to }], None);
+            save(&mut w);
+            let rows = vec![tile(5, 2, 4096)];
+            w.edit(vec![Op::Rows { node, field, rows }], None);
+            if saved_after_edit {
+                save(&mut w);
+            }
+            let put = |w: &mut W, b: u8| {
+                let rows = vec![tile(other, b, 4096)];
+                let (node, len) = (cr, None);
+                w.foreign(
+                    cr,
+                    Change::Rows {
+                        node,
+                        field,
+                        rows,
+                        len,
+                    },
+                );
+            };
+            put(&mut w, 7);
+            if saved_after_other {
+                save(&mut w);
+            }
+            let e = w.undo(&mut ok()).expect_err("another changed it since");
+            assert_eq!(e.name, "undo.conflict", "{what}");
+            put(&mut w, if other == 5 { 2 } else { 1 });
+            w.undo(&mut ok()).expect("as the edit left it");
+            let tree = w.live.tree();
+            let n = tree.node(tree.handle(cr).expect("the crate"));
+            assert_eq!(n.expect("the crate").fields().get(&ROWS), Some(&whole));
+        }
+    }
+}
+
+/// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
+/// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
+/// step is taken by both or refused by both by the same name, and leaves the same field. An edit writes rows the field
+/// holds, adds some, takes the last ones off, or sets the field and writes rows of it or another field at once; so the
+/// field is now in blocks and now one record, on either side of 64 KiB. The last world's is always one record.
+#[test]
+fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
+    const ROWS: u64 = 90;
+    let (mut taken, mut crossed) = (0, 0);
+    let mut refused = BTreeMap::<&str, u32>::new();
+    for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 4096), (5, 64)] {
+        let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut draw = |n: u64| {
+            at ^= at << 13;
+            at ^= at >> 7;
+            at ^= at << 17;
+            at % n
+        };
+        let mut worlds = [world_of(true), world_of(false)];
+        let held = |w: &W, cr: Id| {
+            let tree = w.live.tree();
+            let n = tree.node(tree.handle(cr).expect("the crate"));
+            let v = n.expect("the crate").fields().get(&ROWS).cloned();
+            let cut = v.as_ref().is_some_and(|v| tree.keeps_in_blocks(ROWS, v));
+            (v, cut)
+        };
+        let whole = |n: u64, b: u8| Value::Array((0..n).map(|k| tile(k, b, bytes)).collect());
+        for step in 0..400 {
+            let what = if step == 0 { 11 } else { draw(17) };
+            let (now, cut) = held(&worlds[0].0, worlds[0].1);
+            let len = match &now {
+                Some(Value::Array(rows)) => rows.len() as u64,
+                _ => 0,
+            };
+            // The field's length after a set: 16 rows and more are 64 KiB.
+            let to = [3, 14, 17, 40, 64][draw(5) as usize];
+            let mut some = |n: u64| -> Vec<Value> {
+                let picked: BTreeSet<u64> = (0..=draw(3)).map(|_| draw(n.max(1))).collect();
+                let rows = picked.iter();
+                rows.map(|k| tile(*k, draw(3) as u8, bytes)).collect()
+            };
+            let mut rows = some(if what == 14 { to } else { len });
+            if what == 12 {
+                rows.extend((0..=draw(3)).map(|k| tile(len + k, 5, bytes)));
+            }
+            let mut said = Vec::new();
+            for (w, cr) in &mut worlds {
+                let (node, field) = (Ref::Node(*cr), ROWS);
+                let written = |rows: &[Value]| Op::Rows {
+                    node,
+                    field,
+                    rows: rows.to_vec(),
+                };
+                let set = |field: u64, to: Value| Op::Set { node, field, to };
+                let ops = match what {
+                    0..=3 | 12 => vec![written(&rows)],
+                    11 => vec![set(ROWS, whole(64, 1))],
+                    // the last rows taken off, the others as they are
+                    13 => match &now {
+                        Some(Value::Array(all)) if to < len => {
+                            vec![set(ROWS, Value::Array(all[..to as usize].to_vec()))]
+                        }
+                        _ => vec![set(ROWS, whole(to, 2))],
+                    },
+                    14 => vec![set(ROWS, whole(to, 1)), written(&rows)],
+                    15 => vec![written(&rows), set(91, Value::Uint(step))],
+                    _ => Vec::new(),
+                };
+                let got = match what {
+                    4..=6 => w.undo(&mut ok()).map(|_| ()),
+                    7 => w.redo().map(|_| ()),
+                    8 | 9 => {
+                        let node = *cr;
+                        let rows = rows.clone();
+                        let change = Change::Rows {
+                            node,
+                            field,
+                            rows,
+                            len: None,
+                        };
+                        w.foreign(node, change);
+                        Ok(())
+                    }
+                    10 | 16 => {
+                        let tree = w.live.tree_for_seal();
+                        tree.state_hashes().expect("the state's hashes");
+                        Ok(())
+                    }
+                    _ => {
+                        w.edit(ops, None);
+                        Ok(())
+                    }
+                };
+                said.push((got.map_err(|e| e.name), w.history.depth(), held(w, *cr).0));
+            }
+            assert_eq!(said[0].0, said[1].0, "seed {seed}, step {step}");
+            assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
+            crossed += u32::from(cut != held(&worlds[0].0, worlds[0].1).1);
+            match said[0].0 {
+                Err(name) => *refused.entry(name).or_default() += 1,
+                Ok(()) if (4..=7).contains(&what) => taken += 1,
+                Ok(()) => {}
+            }
+        }
+    }
+    println!("{taken} undos and redos taken, refused {refused:?}, {crossed} times across 64 KiB");
+    let conflicts = refused.get("undo.conflict").copied().unwrap_or(0);
+    assert!(
+        taken > 200 && conflicts > 20 && crossed > 100,
+        "every answer was met often: {taken} taken, {refused:?}, {crossed} across"
+    );
+}
+
 /// #8380: an edit that changes nothing is a batch of its own: its undo writes nothing and leaves the edit before it in
 /// place, also when another writer has since changed the node it read; the edit before it is undone by the next undo.
 #[test]
