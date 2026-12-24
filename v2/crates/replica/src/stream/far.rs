@@ -64,7 +64,7 @@ fn tile(row: &Value) -> Option<(At, &[u8], &[u8])> {
     };
     let n = classes.len().isqrt();
     let fits = n >= 4
-        && TILE_M as usize % n == 0
+        && (TILE_M as usize).is_multiple_of(n)
         && n * n == classes.len()
         && heights.len() == (n + 1) * (n + 1) * 4;
     fits.then_some(((blocks::number(x)?, blocks::number(z)?), heights, classes))
