@@ -1793,7 +1793,7 @@ export class WorldEntityLayer {
   }
   private groundShown: Heights | null = null;
   private groundNext: Terrain | null = null;
-  private groundJob: { to: Heights; steps: Generator<void> } | null = null;
+  private groundJob: { to: Heights; steps: Generator<void>; again: boolean } | null = null;
   /** Tiles whose far form, or what lies on them, may still be of another ground: a job that was given up leaves them here. */
   private readonly groundOwed = new Set<string>();
   /** Draws the ground as it was at a moment of the past (µs), or as it is (null); each frame, a few ms of work in one. The old
@@ -1802,9 +1802,10 @@ export class WorldEntityLayer {
   groundOf(us: number | null) {
     if (!this.groundShown || !this.model || !this.active || this.building) return;
     const to = groundTime.at(us) ?? this.groundJob?.to ?? this.groundShown;
-    if (this.groundJob?.to !== to) {
+    // another moment meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
+    if (this.groundJob?.to !== to && !this.groundJob?.again) {
       if (!this.groundJob && to === this.groundShown) return;
-      this.groundJob?.steps.return(undefined); this.groundJob = { to, steps: this.groundSteps(to) };
+      const again = !!this.groundJob; this.groundJob?.steps.return(undefined); this.groundJob = { to, steps: this.groundSteps(to), again };
     }
     const until = performance.now() + STREAM_SECTOR_MS;
     do if (this.groundJob!.steps.next().done) { this.groundJob = null; return; } while (performance.now() < until && !this.groundWaits);

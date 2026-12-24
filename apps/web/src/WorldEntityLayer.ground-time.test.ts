@@ -53,6 +53,12 @@ test('a large world: the far form follows too, near and far', async () => {
   assert.deepEqual([high('0,0'), high('5,5'), high('3,3')], [40, 40, 0]); groundTime.now(heights); await settle(null); assert.deepEqual([high('0,0'), high('5,5')], [0, 0]); layer.dispose();
 });
 
+test('edits faster than the work takes are shown all the same, and the last one stays', async () => {
+  const { layer, self, heights, drawn, settle } = await layerOf(300); let last = heights;
+  for (let e = 1; e <= 400; e++) { groundTime.now(last = raised(heights, e / 100, '0,0')); layer.groundOf(null); await new Promise((r) => setTimeout(r)); }
+  assert.ok(layer.groundChanges.count > 3, `${layer.groundChanges.count} shown while they came`); await settle(null); await settle(null); assert.equal(self.groundShown, last); assert.equal(drawn('0,0'), 4); layer.dispose();
+});
+
 test('200 edits leave nothing behind', async () => {
   const { layer, self, heights, settle } = await layerOf(300), children = () => { let n = 0; layer.group.traverse(() => n++); return n; }, n = children(), squares = self.sectors.size; let made = 0, gone = 0;
   const watch = () => { for (const m of self.sectors.values()) if (!m.userData.watched) { m.userData.watched = true; made++; m.geometry.addEventListener('dispose', () => gone++); } }; watch();
