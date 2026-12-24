@@ -262,7 +262,7 @@ fn off_given_up(kept: &KeptOff, public: impl Fn(Id) -> bool) -> (Refusal, Option
         (None, Until::Near(..)) => {
             format!("{place}, though there is standing room nearby on the map")
         }
-        (None, Until::Low(_, there)) => format!("{place}: {} for its head", too_low(there)),
+        (None, Until::Low(_, there)) => format!("{place}: {}", too_low(there)),
         (None, Until::At(_)) => format!("{place}, though the ground leads there"),
     };
     let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
@@ -315,11 +315,12 @@ fn instead<W>(
         .map(|w| w.1)
 }
 
-/// Where something hangs too low for one's head ([`Until::Low`]).
+/// Where something hangs too low for one's head ([`Until::Low`]): over the place, or beside where it stood when its walk
+/// ended. The ground leads there all the same then, so this says no more than that it had little room.
 fn too_low(there: bool) -> &'static str {
     match there {
-        true => "something hangs too low there",
-        false => "something hangs too low on its way there",
+        true => "something hangs too low there for its head",
+        false => "it has little room beside something too low for its head",
     }
 }
 
@@ -351,11 +352,17 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         (None, Until::Near(..)) => format!(
             "{place}, though there is standing room nearby on the map. {WAIT} within a minute."
         ),
-        (None, Until::Low(_, there)) => format!(
-            "{place}: {} for its head. {WAIT} by another member, or a minute on. Next, one of no more than {} mm joins.",
-            too_low(there),
-            sim::ground::BODY_HIGH
-        ),
+        (None, Until::Low(_, there)) => {
+            let next = match there {
+                true => format!(
+                    " Next, one of no more than {} mm joins.",
+                    sim::ground::BODY_HIGH
+                ),
+                false => String::new(),
+            };
+            let low = too_low(there);
+            format!("{place}: {low}. {WAIT} by another member, or a minute on.{next}")
+        }
         (None, Until::At(_)) => {
             format!("{place}, though the ground leads there. {WAIT} a minute on.")
         }
@@ -4874,7 +4881,7 @@ mod station_tests {
             (
                 None,
                 Until::Low(0, false),
-                ": something hangs too low on its way there for its head",
+                ": it has little room beside something too low for its head",
                 None,
             ),
         ] {
@@ -5066,7 +5073,7 @@ mod station_tests {
             (
                 kept(None, Until::Low(0, false)),
                 format!(
-                    "{place}: something hangs too low on its way there for its head. {wait} by another member, or a minute on. Next, one of no more than 1800 mm joins."
+                    "{place}: it has little room beside something too low for its head. {wait} by another member, or a minute on."
                 ),
             ),
         ] {

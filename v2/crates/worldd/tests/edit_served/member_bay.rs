@@ -114,13 +114,19 @@ fn two_tall_and_two_usual_bodies_fill_every_place_of_a_bay() {
 }
 
 #[test]
-#[ignore = "nightly: two whole joined builds (#8145)"]
+#[ignore = "nightly: three whole joined builds (#8145)"]
 fn two_tall_and_two_usual_bodies_fill_every_place_of_a_shade() {
     tall("mixed-shade", ROOF, ["tall", "usual", "tall", "usual"]);
     tall(
         "mixed-shade-tall-last",
         ROOF,
         ["usual", "usual", "tall", "tall"],
+    );
+    // The two tall ones set out for the cloth from its two ends and meet between the rails.
+    tall(
+        "mixed-shade-tall-first",
+        ROOF,
+        ["tall", "tall", "usual", "usual"],
     );
 }
 
@@ -135,18 +141,6 @@ fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_bay() {
 #[ignore = "gap: #8145"]
 fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
     tall("four-tall-wide-shade", ROOF, ["medium"; 4]);
-}
-
-/// The shade by the two tall ones first: it stops before the cloth. The tall ones stand between the end frames, the usual
-/// ones walk to and fro between two pairs of places at the cloth, and nobody takes it up. Why is not known yet.
-#[test]
-#[ignore = "gap: #8145"]
-fn two_tall_bodies_first_and_two_usual_ones_fill_every_place_of_a_shade() {
-    tall(
-        "mixed-shade-tall-first",
-        ROOF,
-        ["tall", "tall", "usual", "usual"],
-    );
 }
 
 type Whole = (&'static str, &'static str, (usize, usize));
@@ -819,7 +813,7 @@ fn run_build_as(
                                 temporary && n == 13 && pending == "member.crew-missing";
                             // #8145: a tall one shut in between low parts and its mates changes places with one of them.
                             let instead = pending == "member.place-unreachable"
-                                && text(3).contains("too low on its way there for its head");
+                                && text(3).contains("little room beside something too low for its head");
                             if !pending.is_empty() && !joining && !releasing && !instead {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",

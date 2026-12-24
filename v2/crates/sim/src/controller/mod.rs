@@ -2797,7 +2797,7 @@ impl Slot {
             velocity: gait_cut(self.input.velocity, self.ground),
             mode: self.input.mode,
         };
-        match on.step(&mut self.moved, input, dt, at) {
+        match on.step_beside(&mut self.moved, input, dt, at) {
             Ok(Some(h)) => o.samples.push(h),
             Ok(None) => {}
             Err(r) => o.refused.push((id, r)),
