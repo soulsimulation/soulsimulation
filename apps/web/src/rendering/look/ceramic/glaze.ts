@@ -13,7 +13,7 @@ const DECLARE = /* glsl */`
 uniform sampler2D uCeramicFine, uCeramicBroad;
 /** coat, its roughness, relief, body roughness */
 uniform vec4 uCeramicCoat;
-/** pool, edge, crackle, speckle */
+/** pool, edge, nothing, speckle */
 uniform vec4 uCeramicWear;
 /** pits, dust, metres a pixel covers when the fine map is half gone, rust drawn down by water */
 uniform vec4 uCeramicMore;
@@ -23,12 +23,10 @@ uniform vec4 uCeramicFar;
 uniform vec4 uCeramicNight;
 /** what the glaze mirrors, times the light the body gets from it: the sky, the ground, the picture of the inside (0: there is none); how much it mirrors at the rim */
 uniform vec4 uCeramicMirror;
-/** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness), how much more the crackle counts where a pixel is wider than its lines */
+/** how much of the shape's large tones is laid on a shape that brings vertex colours, how strong the slow waves are, the least blur of what is mirrored (roughness) */
 uniform vec4 uCeramicOwn;
 /** metres a vertex looks for what holds the panes; metres of thick glaze against it; how unevenly it lies */
 uniform vec4 uCeramicReach;
-/** how much the shine follows how thick the glaze lies */
-uniform float uCeramicRuns;
 uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
 varying vec4 vCeramicBend; varying vec4 vCeramicSeal; varying float vCeramicSpan; varying vec4 vCeramicAlong;
@@ -82,10 +80,10 @@ const SURFACE = /* glsl */`{${PLACE}
 	float cAway = 1e3; if ( vCeramicSeal.w > 1e-3 ) cAway = max( distance( cP, vCeramicSeal.xyz / vCeramicSeal.w ), 0.5 * vCeramicBend.w / vCeramicSeal.w );
 	cAway *= 1.0 - 0.5 * cRun;
 	float cCorner = uCeramicReach.w * ( 1.0 - smoothstep( 0.35 * uCeramicReach.y, 1.3 * uCeramicReach.y, cAway ) ), cHollow = saturate( cCrook + cCorner );
-	float cLies = 0.36 + 0.16 * cRun * cSeen + 0.10 * ( cSlow.y - 0.5 ) - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cClose = 1.0 - smoothstep( 0.6, 1.6, cPixel / uCeramicMore.z );
-	// from a few metres, by day and under lamps, its colour changes gently from place to place; from farther off that would be clouds on a wall
+	float cLies = 0.36 + 0.16 * cRun * cSeen + 0.10 * ( cSlow.y - 0.5 ) - 0.5 * cOut, cThick = saturate( cLies + 1.5 * cHollow ), cClose = 1.0 - smoothstep( 0.45, 1.0, cPixel / uCeramicMore.z );
+	// from up to three metres, by day and under lamps, its colour changes gently from place to place; from farther off that would be clouds on a wall
 	float cTint = saturate( cLies + cClose * ( 0.30 * cRun * ( 1.0 - 0.5 * cSeen ) + 0.25 * ( cSlow.y - 0.5 ) ) + 1.5 * saturate( cTones * max( cCrook, 0.0 ) + cCorner ) );
-	float cStand = cTones * ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 ) - 0.03 * cMarks.x;
+	float cStand = cTones * ( 1.1 * cOut + 0.25 * max( vCeramicBend.y, 0.0 ) ) * ( 1.0 - 0.7 * cRun ) + 0.08 * ( cSlow.y - 0.5 );
 	float cThin = smoothstep( 0.40, 0.95, cStand ) * uCeramicWear.y;
 
 	// light goes down through the glaze and comes back up: longer where it is thick, and where it is looked at aslant
@@ -95,12 +93,6 @@ const SURFACE = /* glsl */`{${PLACE}
 	cColour *= exp( log( uCeramicDeep ) * uCeramicReach.z * cSeen * ( cRun - 0.4 * cOut ) );
 	cColour *= 1.0 + 0.14 * smoothstep( 0.15, 0.5, cStand );                                            // thin and pale, then stained, then gone
 	cColour = mix( cColour, cColour * uCeramicStain * 2.0, 0.45 * cThin );
-	// crackle: glaze tears where it lies thick, in patches a metre or so wide and in hollows, into pieces of one to four centimetres. At a patch's border the fine tears end first
-	// and the long ones run out a little farther, then nothing: long lines alone over a whole wall are a cracked wall, and an even net is wallpaper. Lines this thin are lost
-	// from some two metres on; what they cover is still there, as a tone
-	float cGather = smoothstep( 0.46, 0.68, cSlow.y + 0.25 * cRun + 0.5 * cHollow - 0.6 * cOut ), cNet = mix( 0.62, 0.0, smoothstep( 0.15, 0.55, cGather ) ), cHair = 1.0 - smoothstep( 0.3, 0.75, cPixel / uCeramicMore.z );
-	float cLine = mix( 0.04 * uCeramicOwn.w, sqrt( saturate( ( cMarks.x - cNet ) / ( 1.0 - cNet ) ) ), cHair ) * smoothstep( 0.0, 0.4, cGather ) * uCeramicWear.z;
-	cColour *= mix( vec3( 1.0 ), uCeramicStain * 1.1, 0.8 * cLine );
 	cColour = mix( cColour, uCeramicIron, 0.85 * cSpeck * uCeramicWear.w );
 	// rust: it begins on a rim, and water draws it down from there in threads that thin out; the broad map again, stretched
 	float cRust = 0.0, cWash = vCeramicBend.z;
@@ -111,7 +103,7 @@ const SURFACE = /* glsl */`{${PLACE}
 		// level places have no side: there it is the blot itself
 		cDrawn = mix( cSlow, cDrawn, saturate( 8.0 * ( cShare.x + cShare.z ) ) );
 		float cWhere = smoothstep( 0.42, 0.90, cSlow.y + 0.3 * cRun );                                        // not every rim rusts
-		cRust = cWash * cWhere * uCeramicMore.w * ( 0.30 * cTones + 0.9 * smoothstep( mix( 0.50, 0.30, cTones ), 0.95, cDrawn.x ) ) * ( 1.0 + 0.8 * cLine );
+		cRust = cWash * cWhere * uCeramicMore.w * ( 0.30 * cTones + 0.9 * smoothstep( mix( 0.50, 0.30, cTones ), 0.95, cDrawn.x ) );
 		cRust = 1.0 - exp( - 1.6 * cRust * cRust - 0.35 * cRust );
 		cColour = mix( cColour, mix( cColour * uCeramicStain * 2.2, uCeramicClay * ( 0.8 + 0.5 * cSlow.x ), cRust * cRust ), 0.9 * cRust );
 	}
@@ -147,13 +139,10 @@ const SURFACE = /* glsl */`{${PLACE}
 	vec3 cTurnX = dFdx( clearcoatNormal ), cTurnY = dFdy( clearcoatNormal ), cCalmX = dFdx( cCalm ), cCalmY = dFdy( cCalm );
 	float cFolded = 0.0008 * ( 1.0 - cNear ) * pow2( uCeramicCoat.z );
 	// thick glaze ran smooth and shines, thin glaze is drier: colour and shine change together
-	// a poured glaze runs: over a hand's breadth to an arm's length it lies thicker here and is gone to a dry skin there, and it pulls away from what stands out. Its colour hardly
-	// tells, its shine does: a long even band of light over all of it would be a car's
-	float cDry = uCeramicRuns * ( 1.0 - smoothstep( 0.34, 0.66, cSlow.x + 0.3 * ( cSlow.y - 0.5 ) + 0.5 * cHollow - 0.6 * cOut ) );
-	float cRough = uCeramicCoat.y * mix( 1.55, 0.75, smoothstep( 0.1, 0.65, cThick ) ) * ( 1.0 + 0.7 * cDry ) + 0.35 * cDust + 0.05 * cLine;
-	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.75 * cDry ) * ( 1.0 - 0.85 * cRust ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.7 * cJoint ),
+	float cRough = uCeramicCoat.y * mix( 1.55, 0.75, smoothstep( 0.1, 0.65, cThick ) ) + 0.35 * cDust;
+	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.85 * cRust ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.7 * cJoint ),
 		CERAMIC_WIDE( cRough, cFolded + dot( cTurnX, cTurnX ) + dot( cTurnY, cTurnY ) + uCeramicNight.x * uCeramicNight.w ) );
-	roughnessFactor = mix( mix( mix( uCeramicCoat.w, 0.9, 0.85 * cDry ), 0.86, cRust ), 0.95, cDust ); metalnessFactor = 0.0;
+	roughnessFactor = mix( mix( uCeramicCoat.w, 0.86, cRust ), 0.95, cDust ); metalnessFactor = 0.0;
 	ceramicGlint = vec4( cCalm, mix( CERAMIC_WIDE( cRough, cFolded + dot( cCalmX, cCalmX ) + dot( cCalmY, cCalmY ) ), roughnessFactor, max( cRust, cDust ) ) );
 	ceramicMade = max( cNear, 1.0 - smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
 }`;
