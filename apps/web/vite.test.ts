@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkPhaseOne, kindBounds, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
+import { checkPhaseOne, grownSinceMain, kindBounds, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
@@ -79,4 +79,22 @@ test('#6514: the first phase is the early entry and its static imports; past the
   assert.doesNotThrow(() => checkPhaseOne(p, 6_000));
   assert.throws(() => checkPhaseOne(p, 5_999), (e: Error) => /6000 raw bytes, over the ceiling of 5999/.test(e.message) && /three\/build\/three\.core\.js 4000 \(vendor-b\.js\); node_modules\/zod\/index\.js 2000/.test(e.message));
   assert.ok(PHASE_ONE_CEILING % 51_200 === 0, 'the ceiling is a whole number of 50 KB');
+});
+
+test('past the ceiling the build also names the first phase files that grew since main', () => {
+  const m = (id: string) => ({ id, bytes: 1, file: 'layer-c.js' });
+  const modules = [m('/r/apps/web/src/a.ts'), m('/r/apps/web/src/new.ts'), m('/r/apps/web/src/less.ts'), m('/r/apps/web/src/same.ts'), m('/r/node_modules/three/three.core.js')];
+  const was: Record<string, string> = { 'apps/web/src/a.ts': '100', 'apps/web/src/less.ts': '500' };
+  const git = (...a: string[]) => {
+    if (a[0] === 'merge-base') return 'abc';
+    if (a[0] === 'rev-parse') return '/r';
+    if (a[0] === 'diff') return 'apps/web/src/a.ts\napps/web/src/less.ts\napps/web/src/late.ts';
+    if (a[0] === 'ls-files') return 'apps/web/src/new.ts';
+    const size = was[a[2].replace('abc:', '')]; if (!size) throw Error('no such file'); return size;
+  };
+  const grown = grownSinceMain(modules, git, () => 400);
+  assert.deepEqual(grown, [{ path: 'apps/web/src/new.ts', by: 400 }, { path: 'apps/web/src/a.ts', by: 300 }], 'not the smaller, the unchanged or a file outside the first phase');
+  assert.throws(() => checkPhaseOne({ total: 2, modules }, 1, () => grown), /Grown since main \(source bytes\): apps\/web\/src\/new\.ts \+400; apps\/web\/src\/a\.ts \+300\. Largest/);
+  assert.equal(grownSinceMain(modules, () => { throw Error('no git'); }, () => 1), null);
+  assert.throws(() => checkPhaseOne({ total: 2, modules }, 1), /Grown since main \(source bytes\): unknown/);
 });

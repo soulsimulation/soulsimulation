@@ -27,6 +27,7 @@ pub(crate) mod blocks;
 mod check;
 #[cfg(test)]
 mod orphan_tests;
+mod rowed;
 mod seal;
 
 pub(crate) use blocks::number;
@@ -908,6 +909,12 @@ impl Tree {
         to: Value,
         squares: Option<BTreeSet<blocks::At>>,
     ) {
+        // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
+        let fields = &self.nodes[slot as usize].fields;
+        if Arc::strong_count(fields) > 1 {
+            let to = Arc::new(rowed::but(fields, field, to));
+            return self.set_fields(slot, field, to, squares);
+        }
         self.touch(slot);
         self.holds_field(field);
         self.recut(slot, field, squares.as_ref());
@@ -919,6 +926,24 @@ impl Tree {
                 Some(v) => f.insert(field, v),
                 None => f.remove(&field),
             };
+        });
+    }
+
+    /// [`Tree::set_rows`] with all the node's fields as they then are, `to`: `field` alone is another.
+    fn set_fields(
+        &mut self,
+        slot: u32,
+        field: u64,
+        to: Arc<BTreeMap<u64, Value>>,
+        squares: Option<BTreeSet<blocks::At>>,
+    ) {
+        self.touch(slot);
+        self.holds_field(field);
+        self.recut(slot, field, squares.as_ref());
+        let was = std::mem::replace(&mut self.nodes[slot as usize].fields, to);
+        self.log(move |t| {
+            t.recut(slot, field, squares.as_ref());
+            t.nodes[slot as usize].fields = was;
         });
     }
 
@@ -1500,9 +1525,14 @@ impl Tree {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let now = self.nodes[slot as usize].fields.get(field);
-                let to = crate::effects::rows_into(now, rows, *len)?;
-                self.set_rows(slot, *field, to, blocks::touched(rows));
+                let fields = &self.nodes[slot as usize].fields;
+                match rowed::fields_with(fields, *field, rows, *len)? {
+                    Some(to) => self.set_fields(slot, *field, to, blocks::touched(rows)),
+                    None => {
+                        let to = crate::effects::rows_into(fields.get(field), rows, *len)?;
+                        self.set_rows(slot, *field, to, blocks::touched(rows));
+                    }
+                }
             }
             Change::Link {
                 link,
