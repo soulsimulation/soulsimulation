@@ -15881,6 +15881,7 @@ impl Engine {
         town: &sim::walk::town::Town,
         (now, tick): (Micros, Micros),
         coming: &dyn Fn(Id) -> Option<Id>,
+        told: &dyn Fn(Id) -> bool,
     ) {
         let on = crate::lines::On {
             live,
@@ -15888,6 +15889,7 @@ impl Engine {
             town,
             now,
             tick,
+            told,
         };
         self.out.extend(self.lines.tick(&on, slots, coming));
     }

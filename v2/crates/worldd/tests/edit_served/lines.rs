@@ -377,12 +377,15 @@ impl Line {
     }
 }
 
-/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's.
+/// What was said of the walkers' maps cut since it was asked last: none of them other than a start's, once no other
+/// thing is owed its own.
 fn maps(server: &Served) -> usize {
     let said = server.lines.try_iter();
     let maps: Vec<String> = said.filter(|l| l.contains("test-map ")).collect();
-    let same = |l: &&String| l.contains("differ=0 ");
-    assert!(maps.iter().all(|l| same(&l)), "a start's map: {maps:#?}");
+    let same = |l: &String| l.contains("differ=0 ") || !l.ends_with(" others=0");
+    assert!(maps.iter().all(same), "a start's map: {maps:#?}");
+    let last = maps.last().is_none_or(|l| l.ends_with(" others=0"));
+    assert!(last, "the last of them is whole: {maps:#?}");
     maps.len()
 }
 
@@ -475,7 +478,7 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
     let waited = l
         .said()
         .iter()
-        .any(|c| c.waits.is_some_and(|(who, _)| who == b));
+        .any(|c| c.waits.is_some_and(|(who, _)| who == Some(b)));
     assert!(waited, "it says that it waits for Bea");
     l.between(0);
     println!("#10182 it left {} ms late", (l.now() - leaves) / 1000);
@@ -653,7 +656,7 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     let holds = |who: Id, down: bool| {
         move |c: &Calls| {
             c.waits
-                .is_some_and(|(w, until)| w == who && c.at.is_none() && until.is_none() == down)
+                .is_some_and(|(w, until)| w == Some(who) && c.at.is_none() && until.is_none() == down)
         }
     };
     l.until("it waits for her", holds(b, false));
@@ -680,8 +683,20 @@ fn i10182_what_is_on_the_way_is_never_run_over_and_locks_nobody_in() {
     );
     println!("#10182 {}", got.detail);
     drop(server);
-    let (_server, _) = l.serve(&[]);
+    let (server, _) = l.serve(&[]);
     assert_eq!(l.says(), said, "it goes on as it was");
+    // One that not everybody may be told of is not named to them, nor after one more start.
+    drop(server);
+    let private = replica::who_may::F_ACCESS;
+    plant(&l.w, &[b], private, Value::Uint(2));
+    let (server, _) = l.serve(&[]);
+    let untold = |c: &Calls| c.waits == Some((None, None));
+    l.until("it waits for somebody", untold);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    assert!(untold(&l.says()), "it goes on as it was");
+    let itself = |c: &Calls| c.waits.is_some_and(|(who, _)| who == Some(l.bus));
+    assert!(!l.said().iter().any(itself), "it waits for another");
     let [mut ada, mut bea] = [&ada, &bea].map(|s| {
         let mut again = Hand::new(&l.socket, &l.w, s.soul);
         again.sequence = s.sequence;
