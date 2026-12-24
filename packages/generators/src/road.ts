@@ -133,7 +133,7 @@ function straight(a: Vec2, b: Vec2, step: number): Vec2[] {
   return l < 1e-6 ? [a] : Array.from({ length: n + 1 }, (_, k): Vec2 => (k === n ? b : [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]));
 }
 export const railwayGen: Generator = {
-  id: 'railway/1', form: 'path', owner: 'L3', doc: 'A railway along a path: straight between its points, a 24 m circle at each; a ballast bed with sleepers and two rails, the same in section as core-rail-track; graded like a road, only flatter; bridges water.',
+  id: 'railway/1', form: 'path', owner: 'L3', doc: 'A railway along a path: straight between its points, a 24 m circle at each; a ballast bed level with the ground, sleepers and two rails; graded like a road, only flatter; bridges water.',
   params: {
     width: { type: 'number', min: 2.4, max: 6, default: RAILWAY.width, doc: 'the bed; the rails keep their gauge' },
     maxGrade: { type: 'number', min: 0, max: 0.1, default: RAILWAY.maxGrade, doc: 'carve/fill to keep slope below this (0 = follow terrain)' },

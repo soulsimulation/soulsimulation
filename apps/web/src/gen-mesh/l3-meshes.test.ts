@@ -105,6 +105,8 @@ test('#10182: a railway keeps its gauge and its height over the graded ground, t
   placeP(w, 'core/railway@1', 'railway', { path });
   const c = railLine(path), g = (draw(w, 'railway') as THREE.Mesh).geometry, p = g.attributes.position, col = g.attributes.color;
   const off = (x: number, z: number) => Math.min(...c.slice(1).map((b, i) => { const a = c[i], vx = b[0] - a[0], vz = b[1] - a[1], k = Math.max(0, Math.min(1, ((x - a[0]) * vx + (z - a[1]) * vz) / (vx * vx + vz * vz))); return Math.hypot(x - a[0] - vx * k, z - a[1] - vz * k); }));
+  // As near the corner as a train goes by it that turns on a circle of 24 m (`sim/src/courses/lines/tests.rs`, `one_that_hauls_keeps_to_the_middle_of_its_way`).
+  assert.ok(Math.abs(Math.min(...c.map(([x, z]) => Math.hypot(x - 70, z))) - 9.941) < 0.08); // its points are 2 m apart
   const high = Math.max(...Array.from({ length: p.count }, (_, v) => p.getY(v)));
   assert.ok(high > 1, 'it climbs the hill');
   let rails = 0;
@@ -113,7 +115,7 @@ test('#10182: a railway keeps its gauge and its height over the graded ground, t
     if (tone < 0.8 || tone > 1.05 || Math.abs(col.getZ(v) / steel.b - tone) > 0.01) continue;
     const x = p.getX(v), z = p.getZ(v), over = p.getY(v) - w.terrain.sample(x, z);
     assert.ok(Math.abs(off(x, z) - 0.72) < 0.06, `a rail ${off(x, z).toFixed(2)} m from the middle at ${x.toFixed(2)}, ${z.toFixed(2)}`);
-    assert.ok(over > 0.2 && over < 0.5, `a rail ${over.toFixed(2)} m over the ground at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+    assert.ok(over > -0.02 && over < 0.2, `a rail ${over.toFixed(2)} m over the ground at ${x.toFixed(1)}, ${z.toFixed(1)}`);
     rails++;
   }
   assert.ok(rails > 1000, `${rails} corners of rail`);

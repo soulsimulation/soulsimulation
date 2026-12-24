@@ -7,7 +7,7 @@
 //! - **Its way** is the drawn middle line of the place it stands on (`along`), followed in the order of its points, its
 //!   corners rounded to the thing's turning circle and never farther off the drawn line than the way's own width leaves
 //!   room for, but for a corner too sharp for that. A line that does not return needs a way that comes back to where it
-//!   begins; one that returns goes to the way's end and back again without turning round.
+//!   begins; one that returns goes round there too, and on a way with ends to its end and back again without turning round.
 //! - **Its stops** are the things it calls at that stand beside that way on the side its riders step off to. It stops with
 //!   its door abreast of each. A line needs two.
 //! - **Its course** is a loop through the stops ([`Course`], headed and paced by [`super::driven::course`]), dwelling at each: read
@@ -82,7 +82,7 @@ pub struct Section {
     /// How long it stands at each stop, and how long at most it waits there for one who is on the way to it, µs.
     pub stands: Micros,
     pub waits: Micros,
-    /// Whether it goes to its way's end and back again.
+    /// Whether it goes to its way's end and back again, where its way has ends.
     pub returns: bool,
     /// Its speed, µm a second, and its turning circle's radius, µm, where its entry says one.
     pub speed: i64,
@@ -204,16 +204,16 @@ pub fn off(line: &[Xz], p: Xz) -> i64 {
     pieces.chain(ends).min().unwrap_or(i64::MAX)
 }
 
-/// Whether a thing that stands at `p` goes along `line` from its end to its beginning: nowhere about as near as its nearest
-/// piece does the line go the way it faces.
+/// Whether a thing that stands at `p` goes along `line` from its end to its beginning: of the pieces about as near as the
+/// nearest, the one most nearly along the thing goes the other way than it faces.
 fn against(line: &[Xz], p: Pose) -> bool {
     let near = off(line, p.at) + MEET;
-    let mut about = line
+    let about = line
         .windows(2)
         .filter(|w| w[0] != w[1] && off_piece(w[0], w[1], p.at).0 <= near)
-        .map(|w| yaw_toward(w[1][0] - w[0][0], w[1][1] - w[0][1], 0).unwrap_or(0))
-        .peekable();
-    about.peek().is_some() && about.all(|y| turn(y, p.yaw).abs() > 90_000)
+        .map(|w| yaw_toward(w[1][0] - w[0][0], w[1][1] - w[0][1], 0).unwrap_or(0));
+    let by = about.map(|y| turn(y, p.yaw).abs());
+    by.max_by_key(|t| ((t - 90_000).abs(), *t <= 90_000)).is_some_and(|t| t > 90_000)
 }
 
 /// The way a thing that turns on a circle of `radius` takes along `drawn`, its corners rounded, from its beginning to its
@@ -570,7 +570,8 @@ pub fn lay(
     let Some(first) = cars.first() else {
         return refuse(NO_WAY, "nothing goes along it".into());
     };
-    let round = !section.returns;
+    let closed = way.line.first().zip(way.line.last()).is_some_and(|(a, b)| len(minus(*a, *b)) <= MEET);
+    let round = !section.returns || (closed && way.line.len() > 3);
     let across = |c: &Car| c.make.half[0] + c.make.middle[0].abs();
     let mut line = way.line.clone();
     if against(&line, first.at) {

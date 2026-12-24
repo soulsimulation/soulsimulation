@@ -280,7 +280,7 @@
   "schema": "def/1",
   "name": "core-railway",
   "version": 1,
-  "description": "A railway along a path: two steel rails on timber sleepers on a ballast bed, straight between the points of the path with a bend of 24 m radius at each, graded gently and bridged over water. A path that ends where it begins is a loop.",
+  "description": "A railway along a path: two steel rails on timber sleepers in a ballast bed level with the ground, straight between the points of the path with a bend of 24 m radius at each, graded gently and bridged over water. A path that ends where it begins is a loop.",
   "tags": [
    "rail",
    "railway",
