@@ -855,7 +855,11 @@ fn i9142_a_restart_with_a_beam_going_in_above_three_metres() {
 fn i9142_a_way_back_that_stays_blocked_ends() {
     // The third under the beam's way, a body's room from each of the two who take it, and all three clear of the
     // ladders.
-    let above = [(2, (572, -580)), (3, (572, -1_660)), (4, (390, -1_120))];
+    let above = [
+        (2, (572, -580)),
+        (3, (572, -1_660)),
+        (4, (390, -1_120)),
+    ];
     let place = ("beam_1_upper_r", 1);
     let (mut k, crew, beam, put) = beam_below_by("9142-up-blocked", place, &above);
     k.join_apart(crew, 2);
