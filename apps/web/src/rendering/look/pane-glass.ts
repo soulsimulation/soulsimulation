@@ -12,6 +12,9 @@
 //  - what is mirrored, from the same faces, by the material itself, with every light and patch it has.
 // The colour is drawn in two halves: panes the eye is within first of all see-through things, panes it is outside of last,
 // so a bubble in the hall is tinted by the pane in front of it and not by the pane behind it. Lit lamps are left out, see below.
+// Which side of a pane is outside is told from the middle of the body it belongs to, see `paneBodies`.
+// One thing is shared by all materials of panes in a world: `uPaneWhole`, the opacity their files give them. Two files with
+// unlike opacities would need one each.
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
 import { filmMirror, isFilm, wearFilm } from './glass-film.ts';
@@ -45,6 +48,8 @@ export const paneGlass = {
   body: 0,
 };
 
+/** As many bodies with panes as a world is drawn with; more than that, and the smallest go by the box they stand in. */
+const BODIES = 6;
 const uniforms = {
   /** thickness, edge, edgeWidth, roughness */
   uPane: { value: new THREE.Vector4(1, 0, 1, 0) },
@@ -54,8 +59,8 @@ const uniforms = {
   uPaneDust: { value: new THREE.Vector4() },
   /** dustWidth, body, shine, and how far the tone curve's foot pulls dark colours down */
   uPaneMore: { value: new THREE.Vector4(1, 0, 1, 0) },
-  /** About the middle of the shell, near its foot: what faces away from it is outside. */
-  uPaneMiddle: { value: new THREE.Vector3() },
+  /** The boxes of the bodies that have panes, least corner and most corner in turn, the smallest body first. */
+  uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
   uPaneCovered: { value: 0 },
 };
 const PARS = /* glsl */`
@@ -88,8 +93,20 @@ float paneDust( vec3 p, vec3 n, vec3 inward, float edge, float px ) {
 }
 `;
 
-const VERTEX_PARS = 'attribute vec3 _pane;\nuniform vec3 uPaneMiddle; uniform float uPaneCovered;\nvarying vec4 vPane; // _pane, and above 0 on faces turned outwards\nvarying vec3 vPaneAt;';
-const VERTEX = 'vPaneAt = ( modelMatrix * vec4( position, 1.0 ) ).xyz;\nvPane = vec4( _pane.xy, _pane.z - uPaneCovered, dot( mat3( modelMatrix ) * normal, vPaneAt - uPaneMiddle ) );';
+const CORNER = /* glsl */`
+attribute vec3 _pane; uniform vec3 uPaneBody[ ${BODIES * 2} ]; uniform float uPaneCovered;
+varying vec4 vPane; // _pane, and above 0 on faces turned outwards
+varying vec3 vPaneAt;
+void paneCorner( vec3 at, vec3 n ) {
+	// outside is what faces away from the middle of its body, taken near the foot: of the smallest body it stands in
+	vec3 from = vec3( 0.0 );
+	for ( int i = ${BODIES * 2 - 2}; i >= 0; i -= 2 ) {
+		vec3 least = uPaneBody[ i ], most = uPaneBody[ i + 1 ];
+		if ( all( greaterThan( at, least - 0.05 ) ) && all( lessThan( at, most + 0.05 ) ) ) from = at - mix( least, most, vec3( 0.5, 0.25, 0.5 ) );
+	}
+	vPaneAt = at; vPane = vec4( _pane.xy, _pane.z - uPaneCovered, dot( n, from ) );
+}`;
+const VERTEX = 'paneCorner( ( modelMatrix * vec4( position, 1.0 ) ).xyz, mat3( modelMatrix ) * normal );';
 /** The surface as glass is: not quite flat, and rounded beside the seal. After it `normal` is the bent one. */
 const SURFACE = /* glsl */`
 vec3 paneFlat = normal, paneN = transformNormalByInverseViewMatrix( normal, viewMatrix );
@@ -153,7 +170,7 @@ export function isPane(material: THREE.Material, object: THREE.Object3D | null, 
 }
 function patchPane(shader: LookShader, phone: boolean): boolean {
   const at = (stage: 'vertexShader' | 'fragmentShader', anchor: string, text: string, where?: 'before') => insertShaderText(shader, stage, anchor, text, where), F = 'fragmentShader';
-  return at('vertexShader', '#include <common>', VERTEX_PARS) && at('vertexShader', '#include <begin_vertex>', VERTEX)
+  return at('vertexShader', '#include <common>', CORNER) && at('vertexShader', '#include <begin_vertex>', VERTEX)
     && shader.fragmentShader.includes('#include <lights_fragment_begin>')
     && at(F, '#include <common>', `${PARS}uniform vec4 uGlassMirror; uniform float uPaneWhole;\nvarying vec4 vPane; varying vec3 vPaneAt;\n${SHARED}`)
     && at(F, '#include <roughnessmap_fragment>', ROUGH) && (phone || at(F, '#include <normal_fragment_maps>', SURFACE))
@@ -173,19 +190,18 @@ for (const phone of [false, true]) registerLookPatch({
     Object.assign(material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, premultipliedAlpha: false, blendEquationAlpha: null,
       blendSrc: phone ? THREE.SrcAlphaFactor : THREE.OneFactor, blendDst: phone ? THREE.SrcColorFactor : THREE.OneMinusSrcColorFactor,
       blendSrcAlpha: phone ? THREE.ZeroFactor : THREE.OneFactor, blendDstAlpha: phone ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor });
-    if (!phone && (object as THREE.Mesh | null)?.isMesh) found.add(object as THREE.Mesh);
+    if ((object as THREE.Mesh | null)?.isMesh) found.add(object as THREE.Mesh);
     return () => { takeOff(); wears.delete(material); Object.assign(material, had); };
   },
 });
 
 // ---- the colour: two meshes beside each mesh of panes, sharing its geometry
 const COLOUR_VERTEX = /* glsl */`
-attribute vec3 color, _pane; uniform vec3 uPaneMiddle; uniform float uPaneCovered;
-varying vec3 vColour, vFacing, vPaneAt; varying vec4 vPane;
+attribute vec3 color; varying vec3 vColour, vFacing;
+${CORNER}
 #include <fog_pars_vertex>
 void main() {
-	vPaneAt = ( modelMatrix * vec4( position, 1.0 ) ).xyz; vFacing = mat3( modelMatrix ) * normal; vColour = color;
-	vPane = vec4( _pane.xy, _pane.z - uPaneCovered, dot( vFacing, vPaneAt - uPaneMiddle ) );
+	vFacing = mat3( modelMatrix ) * normal; vColour = color; paneCorner( ( modelMatrix * vec4( position, 1.0 ) ).xyz, vFacing );
 	vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 ); gl_Position = projectionMatrix * mvPosition;
 	#include <fog_vertex>
 }`;
@@ -208,13 +224,13 @@ void main() {
 	#endif
 	gl_FragColor = vec4( mix( vec3( 1.0 ), paneShows( left ), shown ), 1.0 );
 }`;
-type Tint = { far: THREE.Mesh; near: THREE.Mesh; middle: THREE.Vector3; order: number; geometry: THREE.BufferGeometry };
-const found = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>(), box = new THREE.Box3();
-function colourMesh(of: THREE.Mesh, far: boolean, middle: THREE.Vector3): THREE.Mesh {
+type Tint = { far: THREE.Mesh; near: THREE.Mesh; order: number; geometry: THREE.BufferGeometry };
+const found = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>();
+function colourMesh(of: THREE.Mesh, far: boolean): THREE.Mesh {
   // the weather's own numbers, by reference, as every fogged material has them (atmosphere/chunks.ts)
   const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
   const material = new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...uniforms, uPaneMiddle: { value: middle }, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...uniforms, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 } },
     // alpha is left as it is: glass dims all of the light behind it alike
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const mesh = new THREE.Mesh(of.geometry, material);
@@ -227,9 +243,42 @@ function drop(mesh: THREE.Mesh) {
   for (const m of [t.far, t.near]) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
 }
 function top(o: THREE.Object3D): { root: THREE.Object3D; visible: boolean } { let visible = o.visible; while (o.parent) { o = o.parent; visible &&= o.visible; } return { root: o, visible }; }
+/** The boxes of the bodies these meshes are the panes of, the smallest first. Meshes of one thing are one body. So are meshes
+ *  that meet, unless they are known to be of two things: a shell can come in tiles, and in a set of them for each level of
+ *  detail. (Two shells in one merged mesh are taken for one.) */
+export function paneBodies(meshes: Iterable<THREE.Mesh>): THREE.Box3[] {
+  const bodies: { box: THREE.Box3; thing: THREE.Object3D | null }[] = [], size = new THREE.Vector3(), long = (b: THREE.Box3) => b.getSize(size).length();
+  for (const mesh of meshes) {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const body = { box: mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld), thing: null as THREE.Object3D | null };
+    for (let o: THREE.Object3D | null = mesh; o && !body.thing; o = o.parent) if (o.userData.entity !== undefined) body.thing = o;
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i], same = b.thing && body.thing ? b.thing === body.thing : b.box.clone().expandByScalar(0.1 * Math.min(long(b.box), long(body.box))).intersectsBox(body.box);
+      if (!same) continue;
+      // the two are one, and that one may meet others
+      body.box.union(b.box); body.thing ??= b.thing; bodies.splice(i, 1); i = -1;
+    }
+    bodies.push(body);
+  }
+  return bodies.map((b) => b.box).sort((a, b) => long(a) - long(b));
+}
+const NOWHERE = { min: new THREE.Vector3().setScalar(1e9), max: new THREE.Vector3().setScalar(-1e9) };
+/** Where the panes stood when their bodies were last worked out. */
+let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>();
+function placeBodies(meshes: readonly THREE.Mesh[]) {
+  if (meshes.length === stood.size && meshes.every((m) => { const s = stood.get(m); return s && s.geometry === m.geometry && s.at.equals(m.matrixWorld); })) return;
+  stood = new Map(meshes.map((m) => [m, { at: m.matrixWorld.clone(), geometry: m.geometry }]));
+  const boxes = paneBodies(meshes).slice(-BODIES), at = uniforms.uPaneBody.value;
+  for (let i = 0; i < BODIES; i++) { at[2 * i].copy(boxes[i]?.min ?? NOWHERE.min); at[2 * i + 1].copy(boxes[i]?.max ?? NOWHERE.max); }
+}
 registerLookFrame({
   id: 'panes', order: 60,
-  start: ({ scene }) => () => { for (const m of [...tints.keys()]) if (top(m).root === scene || tints.get(m)!.far.parent === scene) drop(m); },
+  start: ({ scene }) => () => {
+    for (const m of [...tints.keys()]) if (top(m).root === scene || tints.get(m)!.far.parent === scene) drop(m);
+    // a mesh holds its whole world by its parents: none is kept, also of what was taken out of the scene before
+    for (const m of found) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) found.delete(m); }
+    stood.clear();
+  },
   frame({ renderer, scene, record: { glass: v, tone }, tier, changed, night }) {
     if (changed) {
       const c = new THREE.Color(v.dustColour);
@@ -237,17 +286,18 @@ registerLookFrame({
       uniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
       uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); uniforms.uPaneCovered.value = v.covered;
     }
-    if (tier !== 'full') return;
     // a merged batch or a second copy wears the same material: what was drawn last names them all
     for (const { object, material } of renderer.renderLists.get(scene, 0).transparent) if (material && wears.has(material) && (object as THREE.Mesh).isMesh) found.add(object as THREE.Mesh);
+    const here: THREE.Mesh[] = [];
     for (const mesh of found) {
       const material = mesh.material as Glass, { root, visible } = top(mesh);
       if (!wears.has(material) || root !== scene) { if (!wears.has(material) || !(root as THREE.Scene).isScene) { found.delete(mesh); drop(mesh); } continue; }
+      here.push(mesh);
+      if (tier !== 'full') continue;
       let t = tints.get(mesh);
       if (t && t.geometry !== mesh.geometry) { drop(mesh); t = undefined; }
       if (!t) {
-        const middle = new THREE.Vector3();
-        tints.set(mesh, t = { far: colourMesh(mesh, true, middle), near: colourMesh(mesh, false, middle), middle, order: mesh.renderOrder, geometry: mesh.geometry });
+        tints.set(mesh, t = { far: colourMesh(mesh, true), near: colourMesh(mesh, false), order: mesh.renderOrder, geometry: mesh.geometry });
         // before, and after, what else is see-through and keeps the usual order; then what the panes mirror
         t.far.renderOrder = t.order - 0.5; mesh.renderOrder = t.order + 0.6;
         scene.add(t.far, t.near);
@@ -255,15 +305,11 @@ registerLookFrame({
       // a lit lamp is many times brighter than white and stays white through any of these panes; what the screen shows of it
       // is only white, and would turn green. So after dark see-through things, and the lamps are such, come after the colour
       t.near.renderOrder = t.order + (night > 0.5 ? -0.25 : 0.5);
-      if (!t.far.matrix.equals(mesh.matrixWorld) || changed) {
-        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-        box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld).getCenter(t.middle); t.middle.y = box.min.y + 0.25 * (box.max.y - box.min.y);
-        uniforms.uPaneMiddle.value.copy(t.middle);
-      }
       for (const m of [t.far, t.near]) {
         if (!m.matrix.equals(mesh.matrixWorld)) { m.matrix.copy(mesh.matrixWorld); m.matrixWorldNeedsUpdate = true; }
         m.visible = visible; m.layers.mask = mesh.layers.mask; (m.material as THREE.ShaderMaterial).uniforms.uShown.value = Math.min(1, material.opacity * whole.value);
       }
     }
+    placeBodies(here);
   },
 });

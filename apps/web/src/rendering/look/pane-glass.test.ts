@@ -59,6 +59,50 @@ void test('the colour follows its panes: hidden with what they are part of, fade
   look.dispose();
 });
 
+/** What the shader does for one corner: above 0, its face is turned outwards. */
+function outwards(m: THREE.Mesh, corner: number) {
+  const boxes = compile(m).uniforms.uPaneBody.value as THREE.Vector3[], at = new THREE.Vector3().fromBufferAttribute(m.geometry.attributes.position, corner).applyMatrix4(m.matrixWorld), n = new THREE.Vector3().fromBufferAttribute(m.geometry.attributes.normal, corner);
+  for (let i = 0; i < boxes.length; i += 2) { const box = new THREE.Box3(boxes[i], boxes[i + 1]).clone().expandByScalar(0.05); if (box.containsPoint(at)) return Math.sign(n.dot(at.sub(new THREE.Vector3((boxes[i].x + boxes[i + 1].x) / 2, boxes[i].y * 0.75 + boxes[i + 1].y * 0.25, (boxes[i].z + boxes[i + 1].z) / 2)))); }
+  return 0;
+}
+/** Upright slabs in a ring, `cut` meshes of one material; each entry of `sides` is one corner's side. */
+function shell(cut: number, x = 0, radius = 20) {
+  const material = new THREE.MeshStandardMaterial({ name: 'pane-1', transparent: true, opacity: 0.5, vertexColors: true }), group = new THREE.Group(), slabs = 24;
+  for (let part = 0; part < cut; part++) {
+    const position: number[] = [], normal: number[] = [];
+    for (let i = part * slabs / cut; i < (part + 1) * slabs / cut; i++) {
+      const g = new THREE.BoxGeometry(4, 10, 0.2).toNonIndexed().translate(0, 5, radius).rotateY(i / slabs * 2 * Math.PI);
+      position.push(...g.attributes.position.array); normal.push(...g.attributes.normal.array);
+    }
+    const g = new THREE.BufferGeometry(), n = position.length / 3;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(n * 4).fill(0.3), 4)); g.setAttribute('_pane', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(0.1), 3));
+    group.add(new THREE.Mesh(g, material));
+  }
+  group.position.x = x; return { group, sides: () => (group.children as THREE.Mesh[]).flatMap((m) => Array.from({ length: m.geometry.attributes.position.count }, (_, i) => outwards(m, i))) };
+}
+void test('a shell in four meshes has the same outside as in one, beside another shell and with a small one standing in it', () => {
+  const one = shell(1), first = view('full', one.group), whole = one.sides(); first.look.dispose();
+  assert.ok(whole.includes(1) && whole.includes(-1) && !whole.includes(0));
+  const four = shell(4), beside = shell(2, 60), within = shell(1, 8, 4); four.group.userData.entity = 'a'; within.group.userData.entity = 'b';
+  const { look, frame, drawn } = view('full', four.group, beside.group, within.group);
+  for (const { children } of [four.group, beside.group, within.group]) for (const object of children as THREE.Mesh[]) drawn.transparent.push({ object, material: object.material as THREE.Material });
+  frame();
+  assert.deepEqual(four.sides(), whole); assert.deepEqual(beside.sides(), whole);
+  const small = shell(1, 0, 4), alone = view('full', small.group), itself = small.sides(); alone.look.dispose();
+  frame(); assert.deepEqual(within.sides(), itself);
+  look.dispose();
+});
+
+void test('no pane is kept once the look is off, and with it its world', async () => {
+  const gone: WeakRef<object>[] = [];
+  (() => { const thick = pane('pane-1', true), taken = pane('pane-2', true), { look, scene } = view('full', thick, taken); taken.removeFromParent(); look.set(false); look.dispose(); scene.clear(); gone.push(new WeakRef(thick), new WeakRef(taken)); })();
+  const { setFlagsFromString } = await import('node:v8'), { runInNewContext } = await import('node:vm'); setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+  for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 0)); collect(); }
+  assert.deepEqual(gone.map((g) => g.deref()?.constructor.name), [undefined, undefined]);
+});
+
 void test('a phone draws them once, with the colour in the blend; no second mesh', () => {
   const thick = pane('pane-1', true), { look, colours } = view('phone', thick), m = thick.material as THREE.Material, text = compile(thick).fragmentShader;
   assert.equal(colours().length, 0); assert.deepEqual([m.blendSrc, m.blendDst, m.side], [THREE.SrcAlphaFactor, THREE.SrcColorFactor, THREE.FrontSide]);
