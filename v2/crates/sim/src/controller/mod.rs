@@ -2626,34 +2626,38 @@ pub(crate) fn gait_cut(v: Vec3, ground: Ground) -> Vec3 {
 }
 
 /// Whether a step along an edge keeps `body` clear of everybody `near` as the walk skill's guard does (#8145, #4215):
-/// from `from` on `node` to `to`, where the step it asked for would have ended at `asked`. It closes on each by at most
-/// half of what is between them beyond two personal radii and slack ([`LANDING_ROOM`]), for the other may close the
-/// other half; or it ends no nearer to them than the step asked for, or than it began.
+/// from `from` on `node` to `to`, where the step it asked for would have ended at `asked` (both x and z). What of it goes
+/// toward another is at most half of what is between them beyond two personal radii and slack ([`LANDING_ROOM`]), for the
+/// other may close the other half in the same tick; or no more than what the step asked for goes toward them. Who stands
+/// a floor above or below ([`skills::route::LEVEL`]) is not in its way, as for that guard.
 fn keeps_apart(
     near: &Index,
     body: Id,
-    (node, from): (Id, [i64; 2]),
+    (node, from): (Id, Vec3),
     asked: [i64; 2],
     to: [i64; 2],
 ) -> bool {
-    let apart = |a: [i64; 2], b: [i64; 2]| {
-        let d = [0, 1].map(|k| i128::from(a[k]) - i128::from(b[k]));
-        d[0] * d[0] + d[1] * d[1]
-    };
-    let whole = |square: i128| i64::try_from(square.isqrt()).unwrap_or(i64::MAX);
+    let start = [from.x, from.z];
+    let off = |p: [i64; 2]| [0, 1].map(|k| i128::from(p[k]) - i128::from(start[k]));
+    let dot = |a: [i128; 2], b: [i128; 2]| a[0] * b[0] + a[1] * b[1];
+    let (asked, step) = (off(asked), off(to));
     // Whoever is farther off than this keeps the half, however the step goes.
-    let reach = whole(apart(from, to))
+    let reach = i64::try_from(dot(step, step).isqrt())
+        .unwrap_or(i64::MAX)
         .saturating_mul(2)
         .saturating_add(LANDING_ROOM + 10);
-    near.bodies_within(node, from, reach)
+    let level = |id| {
+        near.height_of(id)
+            .is_none_or(|y| (y - from.y).abs() < skills::route::LEVEL)
+    };
+    near.bodies_within(node, start, reach)
         .into_iter()
-        .filter(|&(id, _)| id != body)
-        .filter_map(|(id, gap)| near.body(id).map(|(_, at)| (gap, at)))
-        .all(|(gap, at)| {
-            let after = apart(at, to);
-            after >= apart(at, from)
-                || after >= apart(at, asked)
-                || whole(after).saturating_mul(2) > gap + LANDING_ROOM
+        .filter(|&(id, _)| id != body && level(id))
+        .filter_map(|(id, gap)| near.body(id).map(|(_, at)| (i128::from(gap), off(at))))
+        .all(|(gap, other)| {
+            // Each toward them, times what is between the two.
+            let most = (gap - i128::from(LANDING_ROOM)).max(0) * gap / 2;
+            dot(step, other) <= most.max(dot(asked, other))
         })
 }
 
@@ -2852,7 +2856,8 @@ impl Slot {
             velocity: gait_cut(self.input.velocity, self.ground),
             mode: self.input.mode,
         };
-        let (node, from) = crate::index::place_of(&self.moved);
+        let (node, _) = crate::index::place_of(&self.moved);
+        let from = self.moved.pose.position;
         let keeps = |asked: [i64; 2], to: [i64; 2]| keeps_apart(near, id, (node, from), asked, to);
         match on.step_beside(&mut self.moved, input, dt, at, &keeps) {
             Ok(Some(h)) => o.samples.push(h),

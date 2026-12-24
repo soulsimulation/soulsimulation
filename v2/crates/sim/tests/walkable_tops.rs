@@ -1816,11 +1816,12 @@ fn headroom_is_never_pushed_under_little_by_little() {
     }
 }
 
-/// #8145: a step along something too low ends no nearer to anybody than the step that was asked for could: over many at
-/// random beside somebody who stands, each asked for as a walk's guard lets it, the body closes at most half of what is
-/// between them beyond 315 mm. Some of them would, were nobody looked at: those are refused, as every one was before.
+/// #8145: two who go along something too low in the same tick, or one who does while the other goes as it asked, end no
+/// nearer to each other than 315 mm, or than they were: over many at random about two rails that draw together, each
+/// asking for no more than a walk's guard lets it. Some would, were nobody looked at. Who stands a metre higher, on a
+/// deck above, holds nobody off.
 #[test]
-fn headroom_beside_a_step_keeps_clear_of_who_is_near() {
+fn headroom_beside_a_step_keeps_two_apart_who_both_go_along_an_edge() {
     use replica::bodies::{Class, SkillShape, Want};
     use replica::pose::{ControllerInput, Mode};
     use sim::controller::{Controller, LANDING_ROOM};
@@ -1830,7 +1831,8 @@ fn headroom_beside_a_step_keeps_clear_of_who_is_near() {
         blocks: Vec::new(),
         cancelled_by: Vec::new(),
     };
-    let things = [boxes("rails", [0, 0], [900, 1550], 2000, RAILS)];
+    let rails = "[-850,0,50,1550,10000,1900,2000],[850,0,50,1550,-10000,1900,2000]";
+    let things = [boxes("rails", [0, 0], [1200, 1600], 2000, rails)];
     let (t, g, _) = yard(&things, [-7000, -7000, 7000, 7000]);
     let frame = Frame {
         node: g,
@@ -1839,6 +1841,21 @@ fn headroom_beside_a_step_keeps_clear_of_who_is_near() {
     let build = of_height(2000);
     let surfaces = t.surfaces_for(build.size).unwrap();
     let s = &surfaces[&g];
+    let asks = |velocity: Vec3| ControllerInput {
+        velocity,
+        mode: Mode::Surface,
+    };
+    // Where the two are after one tick of the controller.
+    let tick = |two: [(Body, Vec3); 2]| {
+        let mut c = Controller::new();
+        for (body, _) in two {
+            c.add_built(common::humanoid(), body, build).unwrap();
+        }
+        let asked = two.map(|(b, v)| (b.id, c.claim(b.id, &legs).unwrap(), asks(v)));
+        assert!(c.set_velocities(&asked).is_empty());
+        c.step(surfaces, TICK, TICK);
+        two.map(|(b, _)| c.body(b.id).unwrap().pose.position)
+    };
     let mut seed = 0x4215_u64;
     let mut n = |most: i64| {
         seed ^= seed << 13;
@@ -1847,60 +1864,62 @@ fn headroom_beside_a_step_keeps_clear_of_who_is_near() {
         i64::try_from(seed >> 1).unwrap() % (2 * most + 1) - most
     };
     let far = |a: Vec3, b: Vec3| ((a.x - b.x).pow(2) + (a.z - b.z).pow(2)).isqrt();
-    let (mut beside, mut kept_off, mut nearer) = (0, 0, 0);
-    for _ in 0..60_000 {
-        let side = if n(1) < 0 { -1 } else { 1 };
-        let from = Vec3::new(side * (420_000 + n(39_000)), 0, n(1_200_000));
-        let other = Vec3::new(from.x + n(700_000), 0, from.z + n(700_000));
-        let v = Vec3::new(n(1_400_000), 0, n(1_400_000));
-        let (gap, asked) = (
-            far(from, other),
-            Vec3::new(from.x + v.x / 20, 0, from.z + v.z / 20),
+    // What the guard lets a walker ask for: toward the other, half of what is beyond the room, or nothing.
+    let guarded = |from: Vec3, v: Vec3, other: Vec3| {
+        let gap = far(from, other).max(1);
+        let toward = (v.x / 20 * (other.x - from.x) + v.z / 20 * (other.z - from.z)) / gap;
+        gap > 100_000 && toward <= (gap - LANDING_ROOM).max(0) / 2 - 10
+    };
+    let (mut some, mut both, mut kept_off, mut nearer) = (0, 0, 0, 0);
+    for _ in 0..300_000 {
+        let me = Vec3::new(n(900_000), 0, n(1_500_000));
+        let them = Vec3::new(me.x + n(600_000), 0, me.z + n(600_000));
+        let [v, w] = [(); 2].map(|()| Vec3::new(n(3_000_000), 0, n(3_000_000)));
+        if !guarded(me, v, them) || !guarded(them, w, me) {
+            continue;
+        }
+        let [Ok(a), Ok(b)] = [(2, me), (3, them)]
+            .map(|(k, at)| s.place_built(id(k), frame, at, Quat::IDENTITY, build))
+        else {
+            continue;
+        };
+        let two = [(a, v), (b, w)];
+        let low = two.map(|(mut body, v)| s.step(&mut body, asks(v), TICK, 0).is_err());
+        if low == [false; 2] {
+            continue;
+        }
+        let alone = two.map(|(mut body, v)| {
+            let _ = s.step_beside(&mut body, asks(v), TICK, 0, &|_, _| true);
+            body.pose.position
+        });
+        let [p, q] = tick(two);
+        let least = far(me, them).min(LANDING_ROOM) - 3;
+        assert!(
+            far(p, q) >= least,
+            "{} apart: {me:?} {v:?} to {p:?}, {them:?} {w:?} to {q:?}",
+            far(p, q)
         );
-        // What the guard lets a walker ask for: toward the other, half of what is beyond the room, or nothing.
-        let toward = (v.x / 20 * (other.x - from.x) + v.z / 20 * (other.z - from.z)) / gap.max(1);
-        if gap < 100_000 || toward > (gap - LANDING_ROOM).max(0) / 2 - 10 {
-            continue;
+        some += 1;
+        both += u32::from(low == [true; 2] && p != me && q != them);
+        nearer += u32::from(far(alone[0], alone[1]) < least);
+        if p == me && alone[0] != me {
+            kept_off += 1;
+            let mut above = b;
+            above.pose.position.y = skills::route::LEVEL;
+            assert_eq!(tick([(a, v), (above, Vec3::ZERO)])[0], alone[0]);
+            above.pose.position.y -= 1;
+            assert_eq!(tick([(a, v), (above, Vec3::ZERO)])[0], me);
         }
-        let (Ok(me), Ok(them)) = (
-            s.place_built(id(2), frame, from, Quat::IDENTITY, build),
-            s.place_built(id(3), frame, other, Quat::IDENTITY, build),
-        ) else {
-            continue;
-        };
-        let input = ControllerInput {
-            velocity: v,
-            mode: Mode::Surface,
-        };
-        let mut tried = me;
-        if s.step(&mut tried, input, TICK, 0).is_ok() {
-            continue;
-        }
-        let mut alone = me;
-        let went = s.step_beside(&mut alone, input, TICK, 0, &|_, _| true);
-        let mut c = Controller::new();
-        for body in [me, them] {
-            c.add_built(common::humanoid(), body, build).unwrap();
-        }
-        let driver = c.claim(id(2), &legs).unwrap();
-        assert!(c.set_velocities(&[(id(2), driver, input)]).is_empty());
-        c.step(surfaces, TICK, TICK);
-        let q = c.body(id(2)).unwrap().pose.position;
-        let least = far(asked, other).min(gap).min((gap + LANDING_ROOM) / 2);
-        assert!(far(q, other) >= least - 2, "{from:?} {v:?} {other:?} {q:?}");
-        nearer += u32::from(went.is_ok() && far(alone.pose.position, other) < least - 2);
-        beside += u32::from(q != from);
-        kept_off += u32::from(q == from && went.is_ok());
     }
     println!(
-        "from beside somebody: {beside} along the edge, {kept_off} refused, {nearer} would end nearer"
+        "{some} pairs with a step under a rail: {both} both along it, {kept_off} held off, {nearer} would end too near"
     );
-    assert!(beside > 500 && nearer > 20);
+    assert!(both > 200 && kept_off > 50 && nearer > 50);
 }
 
 /// #8145: two of 2.00 m set out through the strip between the rails from its two ends and meet there. Each steps aside for
-/// the other and both come to the far end, never under a rail. Before, each stopped at a rail's edge: its step went a little
-/// sideways too, and was refused whole.
+/// the other and both come to the far end, never under a rail nor nearer to each other than 300 mm. Before, each stopped
+/// at a rail's edge: its step went a little sideways too, and was refused whole.
 #[test]
 fn headroom_beside_the_way_holds_nobody_who_steps_aside_there() {
     let mut late = Vec::new();
@@ -1937,10 +1956,12 @@ fn headroom_beside_the_way_holds_nobody_who_steps_aside_there() {
             while !r.runs.is_empty() && ticks < 600 {
                 l.step(&mut r, &mut t).unwrap();
                 ticks += 1;
-                for (who, ..) in two {
-                    let p = r.controller.body(who).unwrap().pose.position;
+                let [p, q] = two.map(|(who, ..)| r.controller.body(who).unwrap().pose.position);
+                for p in [p, q] {
                     assert!(!under_a_rail(p), "from {x} and {z}: under it at {p:?}");
                 }
+                let apart = ((p.x - q.x).pow(2) + (p.z - q.z).pow(2)).isqrt();
+                assert!(apart >= 300_000, "from {x} and {z}: {apart} µm apart");
             }
             let there = two.map(|(who, ..)| arrived(&r, who).is_some());
             println!("from {x} and {z}: {there:?} after {ticks} ticks");

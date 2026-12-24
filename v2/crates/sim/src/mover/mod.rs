@@ -77,6 +77,10 @@ fn div_round(n: i128, d: i128) -> i128 {
 /// How far off the edge of what is too low a step along it ends at least, µm: past the rounding of both its numbers.
 const BESIDE: i128 = 2;
 
+/// How many ways along such edges a step is tried by, of those that keep most of it: by a corner two are to be had, and
+/// between two low things four.
+const WAYS: usize = 4;
+
 /// The velocity `v` taken along the edge `p`–`q` of an outline, for a body at `a` outside it that `v` brings to `b` in
 /// `dt` µs, held off the edge by [`BESIDE`]. None where that way does not cross the edge (#8145).
 fn along(
@@ -1076,8 +1080,9 @@ impl Surface {
     /// [`Surface::step`] of a body that walks (#8145): where that step is refused for something too low for its head, the
     /// step along that thing's edge, as one into a wall goes along the wall. It is a step like any other, held to the same
     /// room over it, and no longer than what was asked. Where less than half of that is left, more at the edge than along
-    /// it or in a corner, the body stands and the step is refused as before: it would creep, and its walk not end. A dry
-    /// run asks [`Surface::step`]: a line under something is not clear, whatever leads along it.
+    /// it or in a corner, the body stands and the step is refused as before: it would creep, and its walk not end. Only
+    /// the few ways that keep most of it ([`WAYS`]) are walked. A dry run asks [`Surface::step`]: a line under something is
+    /// not clear, whatever leads along it.
     ///
     /// Who chose `input` kept clear of everybody near by the step it asked for, not by the one along the edge. Of each
     /// such step `keeps` is asked, with where the step asked for would have ended (x, z) and where this one does: it is
@@ -1108,19 +1113,22 @@ impl Surface {
             a[1].max(b[1]),
         ];
         let point = |[x, z]: [i64; 2]| [i128::from(x), i128::from(z)];
+        let dot = |a: [i128; 2], b: [i128; 2]| a[0] * b[0] + a[1] * b[1];
+        let of = |w: Vec3| [w.x, w.z].map(i128::from);
+        // At least half as long as what was asked: a shorter one is refused below.
+        let half = |w: &Vec3| 4 * dot(of(*w), of(*w)) >= dot(of(v), of(v));
         let mut ways: Vec<Vec3> = Vec::new();
         for ring in self.low_over(body, bb.map(fit)) {
             let n = ring.len();
             let edges = (0..n).map(|k| [point(ring[k]), point(ring[(k + 1) % n])]);
-            ways.extend(edges.filter_map(|e| along(e, (a, b), v, t)));
+            ways.extend(edges.filter_map(|e| along(e, (a, b), v, t)).filter(half));
         }
         // The one that keeps most of the move; equals by their numbers, never by the order the outlines came in.
-        let dot = |a: [i128; 2], b: [i128; 2]| a[0] * b[0] + a[1] * b[1];
         let asked = [b[0] - a[0], b[1] - a[1]];
-        let kept = |w: &Vec3| dot([w.x, w.z].map(i128::from), asked);
+        let kept = |w: &Vec3| dot(of(*w), asked);
         ways.sort_unstable_by_key(|w| (std::cmp::Reverse(kept(w)), w.x, w.z));
         ways.dedup();
-        for velocity in ways {
+        for velocity in ways.into_iter().take(WAYS) {
             let mut moved = *body;
             let beside = ControllerInput { velocity, ..input };
             let Ok(sample) = self.step(&mut moved, beside, dt, at) else {
