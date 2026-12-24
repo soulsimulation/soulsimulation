@@ -1441,11 +1441,15 @@ impl Skill for Route {
             clearance,
             self.slide.map(|(t, _)| t),
         );
-        if !spaces.is_empty()
-            && step != [0, 0]
-            && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride)
-        {
-            step = surface_step(host, p, step, self.tick, &near, clearance);
+        if step != [0, 0] && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride) {
+            if !spaces.is_empty() {
+                step = surface_step(host, p, step, self.tick, &near, clearance);
+            } else if host.step_position(walking(step), self.tick).is_some() {
+                // #9192: the ground can turn a step toward somebody whom the step asked kept off, once the walk has
+                // forgotten the edge it slid along. Wherever it turns it, it ends no nearer anybody than the least
+                // room any walk leaves. A world that cannot preview a step walks the step asked.
+                step = surface_step(host, p, step, self.tick, &near, |_| squeeze + SLACK);
+            }
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
