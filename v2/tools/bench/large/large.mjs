@@ -6,7 +6,7 @@
 // checkpoint that holds it, and its undo. Linux (it reads /proc). Local worlds only; no model.
 //
 //   node v2/tools/bench/large/large.mjs --sizes 1200,4000,8000 [--layouts camp,far] [--souls 20] [--arms even,uneven]
-//        [--rest 60] [--walk 120] [--repeats 1] [--ground flat|rolling] [--out <folder>] [--work <short folder>]
+//        [--history] [--rest 60] [--walk 120] [--repeats 1] [--ground flat|rolling] [--out <folder>] [--work <short folder>]
 //
 // `even`: the Souls walk to places all over the camp. `uneven`: they all walk to one place at once.
 import { execFileSync } from 'node:child_process';
@@ -68,7 +68,7 @@ async function measure({ size, layout, arm, repeat }, o) {
     const facts = makeFacts({ size, layout, ground: o.ground, out: join(dir, 'facts.json') });
     note('factsMb', mb(statSync(facts).size));
     const more = join(dir, 'worldd-args'), env = process.env.V2_BIN ? { V2_BIN: binWith(process.env.V2_BIN, join(dir, 'bin'), more) } : {};
-    world = await startWorld({ facts, dir: join(dir, 'w'), log: join(out, 'run.log'), readyMs: 1_800_000, env });
+    world = await startWorld({ facts, dir: join(dir, 'w'), log: join(out, 'run.log'), readyMs: 1_800_000, env, history: o.history });
     note('seedStartReadyS', Math.round(world.bootMs / 100) / 10);
     note('firstStart', stages(wlog));
     let p = programs(world.pid);
@@ -187,6 +187,12 @@ async function measure({ size, layout, arm, repeat }, o) {
       return got;
     });
     note('memoryAtEndMb', Object.fromEntries(Object.entries(programs(world.pid)).map(([k, pid]) => [k, [rss(pid), peak(pid)]])));
+    // The world's public history: a bundle for each busy minute, the newest written again every few seconds.
+    if (o.history) await tried('history', async () => {
+      const files = execFileSync('find', ['-L', join(dir, 'w'), '-type', 'f', '-path', '*/bundles/*', '-printf', '%s %P\\n'], { encoding: 'utf8', maxBuffer: 1 << 28 }).split('\n').filter(Boolean).map((l) => [Number(l.split(' ')[0]), l.slice(l.indexOf(' ') + 1)]);
+      const bundles = files.filter(([, f]) => !f.endsWith('/index')), said = [...read(wlog).matchAll(/^.*(?:history|archive|store).*$/gmi)].map((m) => m[0].slice(0, 300));
+      return { bundles: bundles.length, mb: mb(bundles.reduce((n, [b]) => n + b, 0)), largest: bundles.sort((x, y) => y[0] - x[0]).slice(0, 4).map(([b, f]) => [mb(b), f.slice(-90)]), said: [said.length, ...said.slice(0, 6), ...said.slice(-6)], threads: execFileSync('ps', ['-L', '-o', 'comm=,time=', '-p', String(p.worldd)], { encoding: 'utf8' }).split('\n').filter(Boolean).sort().slice(0, 60) };
+    });
     note('wholeBuilds', [...read(wlog).matchAll(/^.*(?:ground-whole|whole).*$/gm)].map((m) => m[0]).slice(-12));
   } catch (e) { note('failed', String(e.stack ?? e).slice(0, 1500)); } finally {
     await god?.quit().catch(() => null);
@@ -201,7 +207,7 @@ async function measure({ size, layout, arm, repeat }, o) {
 async function main(argv) {
   const opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; }, list = (k, d) => String(opt(k, d)).split(',').filter(Boolean);
   if (process.platform !== 'linux') throw new Error('Linux only: it reads /proc');
-  const o = { ground: opt('ground', 'flat'), rest: Number(opt('rest', 60)), walk: Number(opt('walk', 120)), souls: Number(opt('souls', 20)), out: resolve(opt('out', join(REPO, '.local/large/out'))), work: resolve(opt('work', existsSync('/dev/shm') ? '/dev/shm' : tmpdir())) };
+  const o = { history: argv.includes('--history'), ground: opt('ground', 'flat'), rest: Number(opt('rest', 60)), walk: Number(opt('walk', 120)), souls: Number(opt('souls', 20)), out: resolve(opt('out', join(REPO, '.local/large/out'))), work: resolve(opt('work', existsSync('/dev/shm') ? '/dev/shm' : tmpdir())) };
   mkdirSync(o.out, { recursive: true });
   for (let repeat = 1; repeat <= Number(opt('repeats', 1)); repeat++) for (const size of list('sizes', '1200,4000,8000').map(Number)) for (const layout of list('layouts', 'camp,far')) for (const arm of list('arms', 'even')) appendFileSync(join(o.out, 'rows.jsonl'), JSON.stringify(await measure({ size, layout, arm, repeat }, o)) + '\n');
   return 0;
