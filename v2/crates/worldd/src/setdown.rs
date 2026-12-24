@@ -105,19 +105,62 @@ pub(crate) fn descent_blockers(
     rest: &[replica::kinds::solid::Solid],
     rise: i64,
 ) -> R<Vec<Id>> {
+    let standing = bodies_on(tree, (entries, now), controller, ground)?;
+    blockers_among(&standing, rest, rise)
+}
+
+/// A body as a landing meets it: the point it stands at in the ground's frame, and its measure.
+#[derive(PartialEq)]
+pub(crate) struct Standing {
+    id: Id,
+    at: Vec3,
+    radius_mm: i64,
+    height_mm: i64,
+    /// How much farther than its radius it may reach as it lies or sits, µm.
+    long: i64,
+}
+
+/// [`descent_blockers`] of the bodies `standing` ([`bodies_on`]).
+pub(crate) fn blockers_among(
+    standing: &[Standing],
+    rest: &[replica::kinds::solid::Solid],
+    rise: i64,
+) -> R<Vec<Id>> {
     use sim::ground::{BODY_HIGH, BODY_LOW, cut_round, scene};
 
-    let bad = |detail: String| refusal("setdown.body-check", detail);
     if rest.is_empty()
         || rise < 0
         || rest
             .iter()
             .any(|q| q.y1 <= q.y0 || q.y1.checked_add(rise).is_none())
     {
-        return Err(bad(
-            "a resting load needs an outline and a positive height span".into(),
-        ));
+        let why = "a resting load needs an outline and a positive height span";
+        return Err(refusal("setdown.body-check", why));
     }
+    let bars = |b: &&Standing| {
+        rest.iter().any(|q| {
+            let touches = q.y1 + rise > b.at.y
+                && q.y0 < b.at.y + b.height_mm * 1000
+                && scene::within(&q.ring, [b.at.x, b.at.z], b.radius_mm * 1000 + b.long);
+            let off_ground = q.y1 > b.at.y + BODY_LOW * 1000
+                && q.y0 < b.at.y + BODY_HIGH * 1000
+                && cut_round(&q.ring, [b.at.x, b.at.z], b.radius_mm);
+            touches || off_ground
+        })
+    };
+    let mut blocked: Vec<Id> = standing.iter().filter(bars).map(|b| b.id).collect();
+    blocked.sort();
+    Ok(blocked)
+}
+
+/// Where each body `controller` has stands on `ground` at `now`.
+pub(crate) fn bodies_on(
+    tree: &Tree,
+    (entries, now): (&Json, Micros),
+    controller: &sim::controller::Controller,
+    ground: Id,
+) -> R<Vec<Standing>> {
+    let bad = |detail: String| refusal("setdown.body-check", detail);
     let frame = tree
         .handle(ground)
         .ok_or_else(|| bad("no resting ground".into()))?;
@@ -128,7 +171,7 @@ pub(crate) fn descent_blockers(
     } else {
         replica::pose::Quat::new(w, -x, -y, -z).map_err(|e| bad(format!("{e:?}")))?
     };
-    let mut blocked = Vec::new();
+    let mut out = Vec::new();
     for id in controller.ids() {
         let body = controller
             .body(id)
@@ -165,10 +208,9 @@ pub(crate) fn descent_blockers(
             world.y - to_root.pos.y,
             world.z - to_root.pos.z,
         );
-        let p = inverse
+        let at = inverse
             .rotate(relative)
             .map_err(|e| bad(format!("{e:?}")))?;
-        let radius = build.size.radius_mm();
         let lies = controller
             .input(id)
             .ok_or_else(|| bad(format!("no input for {}", show(id))))?
@@ -179,20 +221,15 @@ pub(crate) fn descent_blockers(
         } else {
             0
         };
-        if rest.iter().any(|q| {
-            let touches = q.y1 + rise > p.y
-                && q.y0 < p.y + build.height_mm * 1000
-                && scene::within(&q.ring, [p.x, p.z], radius * 1000 + long);
-            let off_ground = q.y1 > p.y + BODY_LOW * 1000
-                && q.y0 < p.y + BODY_HIGH * 1000
-                && cut_round(&q.ring, [p.x, p.z], radius);
-            touches || off_ground
-        }) {
-            blocked.push(id);
-        }
+        out.push(Standing {
+            id,
+            at,
+            radius_mm: build.size.radius_mm(),
+            height_mm: build.height_mm,
+            long,
+        });
     }
-    blocked.sort();
-    Ok(blocked)
+    Ok(out)
 }
 
 /// A set-down as the clock thread takes it, for the checker.
