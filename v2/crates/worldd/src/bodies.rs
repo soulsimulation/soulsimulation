@@ -1273,6 +1273,27 @@ impl Bodies {
                     // thing's boxes, #7129) is left where it was, held until its own walk walks it out. Never refused
                     // while its floor holds a point, so one body never stops the others starting.
                     Some(s) => {
+                        // The bodies the log has standing on this floor, each with the least distance the two keep:
+                        // gathered only where a step off is gone on with (#10249).
+                        let stand = std::cell::OnceCell::new();
+                        let taken = |q: Vec3| {
+                            let stand: &Vec<(Vec3, i64)> = stand.get_or_init(|| {
+                                let apart = |o: Id| {
+                                    let size = self.runner.controller.build(o);
+                                    let size = size.map_or(Size::Standard, |b| b.size);
+                                    build.size.apart_mm(size) * 1000
+                                };
+                                placed
+                                    .iter()
+                                    .filter(|(o, (q, _))| **o != body.id && q.frame == p.frame)
+                                    .map(|(o, (q, _))| (q.position, apart(*o)))
+                                    .collect()
+                            });
+                            stand.iter().any(|(o, apart)| {
+                                let (dx, dz) = (i128::from(q.x - o.x), i128::from(q.z - o.z));
+                                dx * dx + dz * dz < i128::from(*apart).pow(2)
+                            })
+                        };
                         let r = self.slots.resume(
                             &self.town,
                             s,
@@ -1281,6 +1302,7 @@ impl Bodies {
                             p.position,
                             p.orientation,
                             build,
+                            &taken,
                         );
                         let clean = r.to();
                         match r {
