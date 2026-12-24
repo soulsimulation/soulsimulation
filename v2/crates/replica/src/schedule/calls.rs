@@ -128,7 +128,7 @@ mod tests {
     #[test]
     fn what_a_line_says_reads_back_and_half_of_it_does_not() {
         let id = |n| Id::new(Scope([3; 16]), n).unwrap();
-        let calls = |k| Call {
+        let calls = |k: usize| Call {
             station: 7 * k,
             stop: id(k as u64 + 1),
         };

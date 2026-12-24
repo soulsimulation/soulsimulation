@@ -327,14 +327,15 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
         (2, "boarding-frame-away")
     );
 
-    // Bea asks at the second stop with two seconds left, and is let in: it leaves later than its time.
+    // Bea, some seconds' walk away, asks at the second stop with three seconds left, and is let in: it leaves later
+    // than its time.
     l.at("stop_2");
     let left = || {
         let stopped = l.table().stopped(l.now()).ok().flatten();
         stopped.map_or(0, |s| s.left)
     };
     let leaves = l.now() + left();
-    while left() > 2 * M {
+    while left() > 3 * M {
         pass(&l.w, Duration::from_millis(100));
     }
     let bea_in = boards(&l, &mut bea, b);

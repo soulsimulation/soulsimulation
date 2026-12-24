@@ -284,7 +284,7 @@ pub(crate) fn stops_of(live: &Tree, c: &Calls) -> Vec<(usize, Id, Vec3)> {
 fn placed(live: &Tree, thing: Id) -> R<(Placed, Pose)> {
     let gone = || refusal("not-a-carrier", show(thing));
     let n = (live.handle(thing).and_then(|h| live.node(h))).ok_or_else(gone)?;
-    let p = *n.place().ok_or_else(gone)?;
+    let p = n.place().ok_or_else(gone)?;
     let front = p.orientation.rotate(Vec3::new(0, 0, 1_000_000));
     let front = front.map_err(|e| refusal("not-a-carrier", format!("its turn: {e:?}")))?;
     let pose = Pose {
