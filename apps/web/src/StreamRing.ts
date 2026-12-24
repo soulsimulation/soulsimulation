@@ -101,21 +101,3 @@ export class StreamRing {
     return c;
   }
 }
-
-/** The terrain sectors (keys `sx,sz` of `sectorM` m squares) within `radius` of a point, nearest first, clipped to the
- *  ground's extent; and whether a sector is beyond `radius` (to drop it). Shared by the layer's sector streaming. */
-export function sectorsWithin(x: number, z: number, radius: number, sectorM: number, extent: readonly [number, number, number, number]): string[] {
-  const [bx0, bz0, bx1, bz1] = extent;
-  const sx0 = Math.floor(bx0 / sectorM), sx1 = Math.ceil(bx1 / sectorM) - 1, sz0 = Math.floor(bz0 / sectorM), sz1 = Math.ceil(bz1 / sectorM) - 1;
-  const out: [number, string][] = [];
-  for (let sz = Math.max(sz0, Math.floor((z - radius) / sectorM)); sz <= Math.min(sz1, Math.floor((z + radius) / sectorM)); sz++)
-    for (let sx = Math.max(sx0, Math.floor((x - radius) / sectorM)); sx <= Math.min(sx1, Math.floor((x + radius) / sectorM)); sx++) {
-      const d = rectDistance(x, z, sx * sectorM, sz * sectorM, (sx + 1) * sectorM, (sz + 1) * sectorM);
-      if (d <= radius) out.push([d, `${sx},${sz}`]);
-    }
-  return out.sort((a, b) => a[0] - b[0]).map(([, k]) => k);
-}
-export function sectorDistance(key: string, x: number, z: number, sectorM: number): number {
-  const [sx, sz] = key.split(',').map(Number);
-  return rectDistance(x, z, sx * sectorM, sz * sectorM, (sx + 1) * sectorM, (sz + 1) * sectorM);
-}
