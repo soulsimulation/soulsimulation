@@ -1417,7 +1417,9 @@ pub struct Shelf<S: Store> {
     older: BTreeMap<String, Older>,
 }
 
-/// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them.
+/// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them. A
+/// new form of these files takes a folder of its own: a build that does not know the form counts them as damaged here,
+/// and a start removes damaged ones (#10378).
 pub const GROUNDS: &str = "history/f/";
 
 impl<S: Store> Shelf<S> {
