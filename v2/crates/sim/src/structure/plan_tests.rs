@@ -320,6 +320,8 @@ fn i6499_the_hands_to_go_on_count_who_holds_what_is_not_braced() {
     assert_eq!(b.w.hands("beam_1_low_l", &[]), None, "nobody holds a beam");
     accepted(b.raise("frame_1", 1), "frame_1 raised and held");
     assert_eq!(b.w.hands("frame_2", &[]), Some(4));
+    let theirs = b.w.hands_if("frame_2", &[], false);
+    assert_eq!(theirs, Some(3), "frame_1 is held by somebody else");
     assert_eq!(
         b.w.hands("frame_3", &[]),
         Some(5),
@@ -343,6 +345,31 @@ fn i6499_the_hands_to_go_on_count_who_holds_what_is_not_braced() {
     let shade = World::of(shade_with(&[], "mars:shade_site"));
     assert_eq!(shade.hands("bent_a", &[]), Some(4));
     assert_eq!(shade.hands("bent_a", &["rail_l", "rail_r"]), None);
+}
+
+/// #9983: what is still to come before a standing part's holder may go: the parts that join it to another standing part,
+/// and that other one while its place is empty. Nothing else of the plan, and nothing once it is braced.
+#[test]
+fn i9983_what_braces_a_standing_part_is_what_is_left_to_bring() {
+    let mut b = Build::rows();
+    let beams = ["high_l", "high_r", "low_l", "low_r"].map(|p| format!("beam_1_{p}"));
+    let none = Vec::<String>::new();
+    assert_eq!(b.w.to_brace("frame_1"), none, "nothing stands there yet");
+    accepted(b.raise("frame_1", 1), "frame_1 raised and held");
+    let mut first = beams.to_vec();
+    first.push("frame_2".into());
+    assert_eq!(b.w.to_brace("frame_1"), first);
+    accepted(b.raise("frame_2", 1), "frame_2 raised and held");
+    assert_eq!(b.w.to_brace("frame_1"), beams);
+    assert_eq!(b.w.to_brace("beam_1_low_l"), none, "nobody holds a beam");
+    for p in ["beam_1_low_l", "beam_1_low_r", "beam_1_high_l"] {
+        accepted(b.put(p), &format!("{p} put"));
+    }
+    assert_eq!(b.w.to_brace("frame_1"), ["beam_1_high_r"]);
+    accepted(b.put("beam_1_high_r"), "the last beam put");
+    for f in ["frame_1", "frame_2"] {
+        assert_eq!(b.w.to_brace(f), none, "{f} stands by itself");
+    }
 }
 
 /// E201.1: a join braces only when the part joined there is also joined to another standing part. Two rails held by

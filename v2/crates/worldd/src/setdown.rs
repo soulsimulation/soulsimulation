@@ -47,6 +47,7 @@ use sim::setdown::{self as e4, What};
 use sim::slots::hands::Entry;
 use sim::walk::town::Town;
 
+use crate::closed::Closed;
 use crate::edit_places::point_of;
 
 type R<T> = Result<T, Refusal>;
@@ -483,12 +484,13 @@ pub(crate) fn stood(
 
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
-/// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind.
+/// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind, and
+/// `closed` the closed kinds among them: a table its Soul may not see is never named as the next step.
 #[allow(clippy::too_many_arguments)]
 pub fn check(
     a: &Ask,
     copy: &Replica,
-    entries: &Json,
+    (entries, closed): (&Json, &Closed),
     town: Option<&mut Town>,
     rules: &Rules,
     mint: &mut Minter,
@@ -540,6 +542,7 @@ pub fn check(
     };
     let header = copy.header();
     let none = |_: &Name| None;
+    let unseen = |id| closed.hidden_from(&tree, id, a.body);
     // #8843: a body of another class out of reach is sent to a point on its own class's ground.
     let planned = town.with_grounds(reach.size, |_, ground, sized| {
         let mut w = e4::World {
@@ -548,6 +551,7 @@ pub fn check(
             ground,
             sized,
             outlines: &none,
+            unseen: &unseen,
             header,
             mint,
         };
@@ -851,6 +855,7 @@ pub fn check_makes(
                     ground: &mut *ground,
                     sized: None,
                     outlines: &outline,
+                    unseen: &|_| false,
                     header,
                     mint: &mut *mint,
                 };
