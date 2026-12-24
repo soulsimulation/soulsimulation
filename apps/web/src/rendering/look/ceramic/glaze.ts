@@ -27,6 +27,8 @@ uniform vec4 uCeramicMirror;
 uniform vec4 uCeramicOwn;
 /** metres a vertex looks for what holds the panes; metres of thick glaze against it; how unevenly it lies */
 uniform vec4 uCeramicReach;
+/** how much the shine follows how thick the glaze lies */
+uniform float uCeramicRuns;
 uniform samplerCube uCeramicInside;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
 varying vec4 vCeramicBend; varying vec4 vCeramicSeal; varying float vCeramicSpan; varying vec4 vCeramicAlong;
@@ -145,10 +147,13 @@ const SURFACE = /* glsl */`{${PLACE}
 	vec3 cTurnX = dFdx( clearcoatNormal ), cTurnY = dFdy( clearcoatNormal ), cCalmX = dFdx( cCalm ), cCalmY = dFdy( cCalm );
 	float cFolded = 0.0008 * ( 1.0 - cNear ) * pow2( uCeramicCoat.z );
 	// thick glaze ran smooth and shines, thin glaze is drier: colour and shine change together
-	float cRough = uCeramicCoat.y * mix( 1.55, 0.75, smoothstep( 0.1, 0.65, cThick ) ) + 0.35 * cDust + 0.05 * cLine;
-	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.85 * cRust ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.7 * cJoint ),
+	// a poured glaze runs: over a hand's breadth to an arm's length it lies thicker here and is gone to a dry skin there, and it pulls away from what stands out. Its colour hardly
+	// tells, its shine does: a long even band of light over all of it would be a car's
+	float cDry = uCeramicRuns * ( 1.0 - smoothstep( 0.34, 0.66, cSlow.x + 0.3 * ( cSlow.y - 0.5 ) + 0.5 * cHollow - 0.6 * cOut ) );
+	float cRough = uCeramicCoat.y * mix( 1.55, 0.75, smoothstep( 0.1, 0.65, cThick ) ) * ( 1.0 + 0.7 * cDry ) + 0.35 * cDust + 0.05 * cLine;
+	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.75 * cDry ) * ( 1.0 - 0.85 * cRust ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.7 * cJoint ),
 		CERAMIC_WIDE( cRough, cFolded + dot( cTurnX, cTurnX ) + dot( cTurnY, cTurnY ) + uCeramicNight.x * uCeramicNight.w ) );
-	roughnessFactor = mix( mix( uCeramicCoat.w, 0.86, cRust ), 0.95, cDust ); metalnessFactor = 0.0;
+	roughnessFactor = mix( mix( mix( uCeramicCoat.w, 0.9, 0.85 * cDry ), 0.86, cRust ), 0.95, cDust ); metalnessFactor = 0.0;
 	ceramicGlint = vec4( cCalm, mix( CERAMIC_WIDE( cRough, cFolded + dot( cCalmX, cCalmX ) + dot( cCalmY, cCalmY ) ), roughnessFactor, max( cRust, cDust ) ) );
 	ceramicMade = max( cNear, 1.0 - smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
 }`;

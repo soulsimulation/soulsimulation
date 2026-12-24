@@ -37,6 +37,8 @@ export const ceramic = {
    *  one by one ('body:kalama'); `share`: how much of the coat (0: none of this); `rough`: how blurred its highlight is; `matt`: the scan's
    *  roughness from which on the coat thins, and where it is gone. No pattern of ours: that lies in the world and would swim over what moves. */
   scans: { of: [] as readonly string[], share: 0, rough: 0.28, matt: [0.65, 0.9] as readonly [number, number] },
+  /** How much the shine follows how thick the glaze lies, over 30 to 70 cm: gone to a dry skin where it is thin and on what stands out. 0: even, as on a car. */
+  runs: 1,
   /** Roughness of the clay body under it. */
   bodyRough: 0.55,
   /** Depth of the waves, pinholes and orange peel in the glaze; 0: flat. */
@@ -113,7 +115,7 @@ const uniforms = {
   uCeramicFine: { value: null as THREE.Texture | null }, uCeramicBroad: { value: null as THREE.Texture | null },
   uCeramicCoat: { value: new THREE.Vector4() }, uCeramicWear: { value: new THREE.Vector4() }, uCeramicMore: { value: new THREE.Vector4() }, uCeramicFar: { value: new THREE.Vector4() }, uCeramicNight: { value: new THREE.Vector4() },
   uCeramicMirror: { value: new THREE.Vector4(1, 1, 0, 0.5) }, uCeramicInside: { value: null as THREE.Texture | null }, ...mirrorPlace,
-  uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 }, uCeramicTrimFar: { value: new THREE.Vector2() },
+  uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicRuns: { value: 0 }, uCeramicTrim: { value: 0 }, uCeramicTrimFar: { value: new THREE.Vector2() },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
 registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
@@ -158,7 +160,7 @@ registerLookFrame({
     const { strength, bounce } = record.environment, day = daylight ?? 1, seen = c.mirror * day, sky = 1 + (1 / Math.max(0.1, strength) - 1) * seen;
     uniforms.uCeramicInside.value = insidePicture();
     uniforms.uCeramicMirror.value.set(sky, sky * (1 + (1 / Math.max(0.1, bounce) - 1) * seen), uniforms.uCeramicInside.value ? Math.min(c.mirror, 1 + (c.mirror - 1) * day) : 0, c.mirrorRim);
-    if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, c.crackleFar); }
+    if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, c.crackleFar); uniforms.uCeramicRuns.value = c.runs; }
     if (!own) return;
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
