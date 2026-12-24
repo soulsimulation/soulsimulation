@@ -533,8 +533,9 @@ fn a_copy_that_reads_on_while_an_edit_lands_has_the_old_ground_whole() {
     w.seal();
     let before = w.field_hash();
     let old = w.replica.tree().frozen();
+    let ground_id = w.ground;
     let fields = |t: &Tree| {
-        let n = t.node(t.handle(w.ground).unwrap()).unwrap();
+        let n = t.node(t.handle(ground_id).unwrap()).unwrap();
         std::sync::Arc::clone(n.shared_fields())
     };
     let shared = fields(&old);
@@ -543,7 +544,6 @@ fn a_copy_that_reads_on_while_an_edit_lands_has_the_old_ground_whole() {
         std::sync::atomic::AtomicBool::new(false),
         std::sync::atomic::AtomicBool::new(false),
     );
-    let ground_id = w.ground;
     std::thread::scope(|s| {
         use std::sync::atomic::Ordering::SeqCst;
         let reader = s.spawn(|| {
