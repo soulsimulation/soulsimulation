@@ -1329,7 +1329,9 @@ fn copy_log(state: &Path, scratch: &Path, window: usize) -> Result<Copied, Strin
     // A served world's first record is its import's part, the world from empty (C1), and a large ground's tiles are in
     // the few after it: always copied.
     let import = import_parts(found.after(from));
-    let mut to = end.saturating_sub(window as u64).max(end.min(from + import));
+    let mut to = end
+        .saturating_sub(window as u64)
+        .max(end.min(from + import));
     // A fork's first record follows its checkpoint (K6), and `serve` starts a fork from its checkpoint or refuses it
     // (`served-fork-checkpoint-missing`); a compacted log follows one too (`log-compacted-past-checkpoint`). Only the
     // last two are kept, so a copy whose window begins before the oldest reaches that one: the oldest the log still

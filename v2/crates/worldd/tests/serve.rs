@@ -4641,7 +4641,10 @@ fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len() + 1);
     let this = schemas_said(&said);
     assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
-    assert!(FIRST_KEPT.iter().all(|f| this.kept_reads.contains(*f)), "{this:?}");
+    assert!(
+        FIRST_KEPT.iter().all(|f| this.kept_reads.contains(*f)),
+        "{this:?}"
+    );
     let writes: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
     assert_eq!(writes, ["carry 1", "checkpoint 2", "cut 1", "log 1"]);
     // 0.197's answer: this build's without the lines it did not have.
@@ -4649,8 +4652,15 @@ fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     let old = schemas_said(&before.join("\n"));
     assert_eq!(rollback_check(&old, &this, false), Ok(()));
     let why = rollback_check(&old, &this, true).unwrap_err();
-    assert!(why.starts_with("rollback.kept-unread") && why.contains("checkpoint 2"), "{why}");
-    assert_eq!(rollback_check(&this, &old, true), Ok(()), "and forward again");
+    assert!(
+        why.starts_with("rollback.kept-unread") && why.contains("checkpoint 2"),
+        "{why}"
+    );
+    assert_eq!(
+        rollback_check(&this, &old, true),
+        Ok(()),
+        "and forward again"
+    );
 }
 
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads

@@ -43,7 +43,11 @@ fn split(import: Vec<u8>, most: usize) -> Result<Vec<Vec<u8>>, Refusal> {
                     }
                     let Value::Array(rows) = v else { continue };
                     let mut stood = run(rows, room);
-                    room -= rows[..stood].iter().map(encoded_len).sum::<usize>().min(room);
+                    room -= rows[..stood]
+                        .iter()
+                        .map(encoded_len)
+                        .sum::<usize>()
+                        .min(room);
                     let rest = rows.split_off(stood);
                     let mut rest = rest.as_slice();
                     while !rest.is_empty() {
@@ -108,7 +112,11 @@ mod tests {
         let (root, ground) = (h.zone, Id::new(h.zone.scope(), 10).unwrap());
         let tile = |k| {
             let bytes = vec![k as u8; 3_000];
-            Value::Array(vec![Value::Uint(k % 8), Value::Uint(k / 8), Value::Bytes(bytes)])
+            Value::Array(vec![
+                Value::Uint(k % 8),
+                Value::Uint(k / 8),
+                Value::Bytes(bytes),
+            ])
         };
         let change = Change::Create {
             node: ground,
@@ -126,7 +134,10 @@ mod tests {
                 },
             },
             audience: Audience::Everyone,
-            fields: BTreeMap::from([(1, Value::Uint(7)), (TILES, Value::Array((0..n).map(tile).collect()))]),
+            fields: BTreeMap::from([
+                (1, Value::Uint(7)),
+                (TILES, Value::Array((0..n).map(tile).collect())),
+            ]),
         };
         let e = Effect {
             envelope: Envelope {
@@ -159,7 +170,11 @@ mod tests {
         whole.apply_bytes(&part).unwrap();
         for most in [20_000, 50_000, 100_000] {
             let parts = split(part.clone(), most).unwrap();
-            println!("{} bytes in parts of {:?}", part.len(), parts.iter().map(Vec::len).collect::<Vec<_>>());
+            println!(
+                "{} bytes in parts of {:?}",
+                part.len(),
+                parts.iter().map(Vec::len).collect::<Vec<_>>()
+            );
             assert!(parts.len() > part.len() / most);
             // A row's head and a part's own take a little beside the rows.
             assert!(parts.iter().all(|p| p.len() <= most + 300));
