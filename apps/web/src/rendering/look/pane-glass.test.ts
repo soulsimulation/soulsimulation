@@ -167,6 +167,9 @@ void test('a shell in several things is one body where the record names it as on
   // a part that comes later moves the middle: the faces are asked again, and look as in the whole
   const sheet = (m: THREE.Mesh) => { const g = m.geometry, n = g.attributes.position.count; g.setIndex(Array.from({ length: n }, (_, i) => i)); return m; }, all = paneBodies(a, ['pane-a'])[0], at = all.getCenter(new THREE.Vector3()), part = sheet(a[0]), p = part.geometry.attributes._pane as THREE.BufferAttribute;
   for (const _ of markPaneSides(part, at)); const { version } = p; for (const _ of markPaneSides(part, at.clone().addScalar(0.1))); assert.equal(p.version, version); for (const _ of markPaneSides(part, at.clone().addScalar(9))); assert.equal(p.version, version + 1);
+  // the same window in two houses: the first one tells the faces, the other never asks again
+  const first = sheet(shell(1).group.children[0] as THREE.Mesh), second = new THREE.Mesh(first.geometry, first.material), q = first.geometry.attributes._pane as THREE.BufferAttribute; second.position.x = 60; second.updateMatrixWorld(true);
+  const before = q.version; for (let i = 0; i < 2; i++) for (const m of [first, second]) for (const _ of markPaneSides(m, at)); assert.equal(q.version, before + 1);
 });
 
 void test('a pane that bends far round, or stands askew, has one outer face and one inner face', () => {
