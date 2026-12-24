@@ -80,6 +80,9 @@ enum Stage {
     Way(Line),
 }
 
+/// The lines where the ground ends about some square of it.
+type Ends = Arc<Vec<[Xz; 2]>>;
+
 /// The search for a way, in slices ([`Seek::go`]).
 pub struct Seek {
     pub ground: Ground,
@@ -88,7 +91,7 @@ pub struct Seek {
     to: Xz,
     pub(super) blocks: Blocks,
     /// By square of [`EASY`]: where the ground ends within the thing's reach of it, and whether its middle is ground.
-    easy: BTreeMap<(i64, i64), (Arc<Vec<[Xz; 2]>>, bool)>,
+    easy: BTreeMap<(i64, i64), (Ends, bool)>,
     stage: Stage,
     tried: Vec<Tried>,
     open: BinaryHeap<Reverse<(i64, usize)>>,

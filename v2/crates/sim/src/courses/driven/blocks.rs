@@ -6,7 +6,7 @@
 //! between them, and where they do there may be one.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use super::{COVERS, Ground, Make, len};
@@ -52,7 +52,7 @@ pub(super) struct Blocks {
     squares: BTreeMap<(i64, i64), Arc<Vec<Edge>>>,
     /// Each block judged, and for one that is split the edges near it. Only looked up, never gone through: its order is
     /// not the same on every machine.
-    judged: HashMap<Block, (Is, Arc<Vec<Edge>>)>,
+    judged: BTreeMap<Block, (Is, Arc<Vec<Edge>>)>,
     /// Places taken out: the thing was tried there and did not come through.
     plugs: Vec<(Xz, i64)>,
     /// How many blocks were judged.
@@ -105,7 +105,7 @@ impl Blocks {
             round,
             wide: make.half[0].min(make.half[1]),
             squares: BTreeMap::new(),
-            judged: HashMap::new(),
+            judged: BTreeMap::new(),
             plugs: Vec::new(),
             read: 0,
         }
