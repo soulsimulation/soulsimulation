@@ -58,6 +58,9 @@ export const paneGlass = {
   inside: 1,
   /** Smears in the melt, along the way each pane was poured: by how much the colour is deeper in them, and thinner between. */
   streaks: 0,
+  /** How much more a pane shows of the lamps' faint far light (`volume.faint`) than a wall does: melt gathers light. What a lamp
+   *  close by gives is not raised. */
+  lamps: 1,
 };
 
 /** As many bodies with panes as a world is drawn with; more than that, and the smallest go by the box they stand in. */
@@ -73,12 +76,12 @@ const uniforms = {
   uPaneMore: { value: new THREE.Vector4(1, 0, 1, 0) },
   /** The boxes of the bodies that have panes, least corner and most corner in turn, the smallest body first. */
   uPaneBody: { value: Array.from({ length: BODIES * 2 }, (_, i) => new THREE.Vector3().setScalar(i % 2 ? -1e9 : 1e9)) },
-  uPaneCovered: { value: 0 }, uPaneStreaks: { value: 0 },
+  uPaneCovered: { value: 0 }, uPaneStreaks: { value: 0 }, uPaneLamps: { value: 1 },
 };
 /** The picture of the inside, its strength, and its last level, where all of a half space is one colour. */
 const inside = { uPaneInside: { value: null as THREE.Texture | null }, uPaneRoom: { value: new THREE.Vector2() }, ...mirrorPlace };
 const PARS = /* glsl */`
-uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform float uPaneStreaks;
+uniform vec4 uPane, uPaneBend, uPaneDust, uPaneMore; uniform float uPaneStreaks, uPaneLamps;
 `;
 /** What both draws work out the same way. `p`: place in the world, `n`: the surface there, towards the eye. */
 const SHARED = /* glsl */`
@@ -187,7 +190,8 @@ const LIGHT = (phone: boolean, volume: boolean) => /* glsl */`
 	if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) { // the lamps themselves, read a little within
 		vec3 at = ( vPaneAt - paneOut * uVolumePush * 2.0 - uVolumeMin ) / uVolumeSize;
 		vec4 cell = textureLod( uVolume, clamp( at, 0.0, 1.0 ), 0.0 );
-		paneFallIn += max( 0.0, 0.25 * cell.w - 0.5 * dot( cell.xyz, paneOut ) ) * uVolumeLight * RECIPROCAL_PI;
+		float lamps = max( 0.0, 0.25 * cell.w - 0.5 * dot( cell.xyz, paneOut ) );
+		paneFallIn += lamps * mix( uPaneLamps, 1.0, smoothstep( 0.004, 0.03, lamps ) ) * uVolumeLight * RECIPROCAL_PI;
 	}` : ''}
 	vec3 paneLight = ( reflectedLight.directSpecular + paneMirror ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
@@ -371,7 +375,7 @@ registerLookFrame({
       const c = new THREE.Color(v.dustColour);
       uniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
       uniforms.uPaneBend.value.set(Math.tan(v.tilt * THREE.MathUtils.DEG2RAD), Math.tan(v.waves * THREE.MathUtils.DEG2RAD), v.lip, Math.max(v.lipWidth, 1e-4));
-      uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); uniforms.uPaneCovered.value = v.covered; uniforms.uPaneStreaks.value = v.streaks;
+      uniforms.uPaneDust.value.set(c.r, c.g, c.b, v.dust); uniforms.uPaneMore.value.set(Math.max(v.dustWidth, 1e-3), v.body, v.shine, tone.curve === 'neutral' ? 0.1 : 0); uniforms.uPaneCovered.value = v.covered; uniforms.uPaneStreaks.value = v.streaks; uniforms.uPaneLamps.value = v.lamps;
     }
     const picture = inside.uPaneInside.value = v.inside > 0 ? insidePicture() : null;
     inside.uPaneRoom.value.set(picture ? v.inside : 0, mirrorLevels(mirror.size) - 1);
