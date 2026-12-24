@@ -53,7 +53,7 @@ index 0b216181a2..af71e7374c 100644
      /// None within what one search may read and try, so there may be one all the same; and a place on the ground read
      /// that the thing can come to, the nearest it was found a way to.
 diff --git a/v2/crates/sim/src/courses/driven/blocks.rs b/v2/crates/sim/src/courses/driven/blocks.rs
-index 330cf543ce..ab1ef14dd5 100644
+index 330cf543ce..78b4f3c055 100644
 --- a/v2/crates/sim/src/courses/driven/blocks.rs
 +++ b/v2/crates/sim/src/courses/driven/blocks.rs
 @@ -4,12 +4,15 @@
@@ -73,20 +73,44 @@ index 330cf543ce..ab1ef14dd5 100644
  use crate::ground::SQUARE;
  use crate::ground::scene::Xz;
  
-@@ -196,7 +199,11 @@ impl Blocks {
+@@ -25,6 +28,10 @@ const DEAR: [i64; DEEPEST as usize + 1] = [4, 4, 4, 6, 10, 16, 16];
+ /// The side of the smallest, µm.
+ pub(super) const LEAST: i64 = SIDE >> DEEPEST;
+ 
++/// From a place that a thing takes up, how far off a point of it may be at most that no body can stand at because of
++/// that place, µm ([`Blocks::round`]).
++const INSIDE: i64 = COVERS * 20 / 9;
++
+ /// How often [`SIDE`] was halved for it, and which it is of its size.
+ pub(super) type Block = (u8, i64, i64);
+ /// Where the ground ends: the ground on the left, from the first end to the second.
+@@ -196,17 +203,22 @@ impl Blocks {
              true => Is::Free,
              false => Is::Shut,
          };
 -        if near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
 +        let own = ground.own_near(c, half);
-+        if own && self.beside(ground, c, half) {
++        if ground.own_near(c, self.round.max(0) + INSIDE) && self.beside(ground, c, half) {
 +            return (Is::Shut, Vec::new());
 +        }
 +        if !own && near.is_empty() && !about().chain(plugs()).any(|(d, r)| d - half < r) {
              return (open(), Vec::new());
          }
-         // A place no body can stand, just off the ground's end, that is that near to all of the block.
-@@ -216,7 +223,7 @@ impl Blocks {
+-        // A place no body can stand, just off the ground's end, that is that near to all of the block.
++        // A place no body can stand, just off the ground's end, that is that near to all of the block. Not by the thing's
++        // own cut, where a body may stand nearer to a box than the ground is cut round it: there [`Blocks::beside`] says.
+         let shuts = near.iter().any(|&(d, q, [a, b])| {
+             d + half + 2_000 <= self.round && {
+                 let out = [b[1] - a[1], a[0] - b[0]];
+                 let l = len(out).max(1);
+                 let past =
+                     [0, 1].map(|k| q[k] + (i128::from(out[k]) * 1_000 / i128::from(l)) as i64);
+-                !ground.open(past)
++                !ground.open(past) && !ground.own_near(past, INSIDE)
+             }
+         });
+         if shuts {
+@@ -216,7 +228,7 @@ impl Blocks {
              let ends_in_it = near.iter().any(|(d, ..)| *d <= half);
              let is = if plugs().any(|(d, r)| d < r) {
                  Is::Shut
@@ -95,7 +119,7 @@ index 330cf543ce..ab1ef14dd5 100644
                  Is::Free
              } else {
                  open()
-@@ -226,6 +233,22 @@ impl Blocks {
+@@ -226,6 +238,22 @@ impl Blocks {
          (Is::Split, near.into_iter().map(|(.., e)| e).collect())
      }
  
@@ -118,7 +142,7 @@ index 330cf543ce..ab1ef14dd5 100644
      /// The block that holds `p`, and whether it is free.
      pub fn find(&mut self, ground: &Ground, p: Xz) -> (Block, bool) {
          self.find_from(ground, p, 0)
-@@ -280,7 +303,7 @@ impl Blocks {
+@@ -280,7 +308,7 @@ impl Blocks {
      }
  
      /// Every block that touches `b`, were it at a corner, and whether it is free.
@@ -127,7 +151,7 @@ index 330cf543ce..ab1ef14dd5 100644
          let [lo, hi] = bounds(b);
          let mut out = self.over(ground, lo, hi);
          out.retain(|(n, _)| *n != b);
-@@ -368,7 +391,7 @@ impl Front {
+@@ -368,7 +396,7 @@ impl Front {
              if !self.done.insert(b) {
                  continue;
              }
