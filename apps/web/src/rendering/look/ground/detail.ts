@@ -22,18 +22,6 @@ float noise( vec2 uv, int n, int s ) {
   return mix( mix( hash( wrap( i, n ), s ), hash( wrap( i + ivec2( 1, 0 ), n ), s ), u.x ), mix( hash( wrap( i + ivec2( 0, 1 ), n ), s ), hash( wrap( i + ivec2( 1, 1 ), n ), s ), u.x ), u.y );
 }
 float fbm( vec2 uv, int n, int s, int octaves ) { float a = 0.5, v = 0.0, w = 0.0; for ( int i = 0; i < octaves; i ++ ) { v += a * noise( uv, n, s + i ); w += a; a *= 0.5; n *= 2; } return v / w; }
-/** Round bodies strewn about, one a cell: the height of the highest here (in cells), and its number. */
-vec2 bodies( vec2 uv, int n, int s, float least, float most, float share ) {
-  vec2 p = uv * float( n ), best = vec2( 0.0, 0.5 ); ivec2 i = ivec2( floor( p ) );
-  for ( int y = -1; y <= 1; y ++ ) for ( int x = -1; x <= 1; x ++ ) {
-    ivec2 c = i + ivec2( x, y ), w = wrap( c, n ); if ( hash( w, s + 5 ) > share ) continue;
-    float r = mix( least, most, pow( hash( w, s + 2 ), 2.0 ) ), turn = hash( w, s + 3 ) * 6.2832, flat_ = mix( 0.62, 1.0, hash( w, s + 4 ) );
-    vec2 d = p - vec2( c ) - 0.18 - 0.64 * vec2( hash( w, s ), hash( w, s + 1 ) ); d = mat2( cos( turn ), sin( turn ), - sin( turn ), cos( turn ) ) * d; d.y /= flat_;
-    float q = 1.0 - dot( d, d ) / ( r * r ); if ( q <= 0.0 ) continue;
-    float h = r * sqrt( q ) * 0.8; if ( h > best.x ) best = vec2( h, hash( w, s + 6 ) );
-  }
-  return best;
-}
 /** Broken stone, half sunk: few large, most small, in drifts with bare sand between. Height of the highest here (in cells), how
  *  far inside its outline this is (in cells, below zero outside), and its number. An outline is that of five straight breaks,
  *  each side as steep as it likes, the top flat and tilted. */
@@ -84,10 +72,10 @@ vec2 relief( vec2 uv ) {
     return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * cell * ( 0.7 + 0.6 * noise( uv, 200, 97 ) ), clamp( 0.5 + grit.y * cell * 50.0, 0.25, 1.0 ) );
   }
   if ( uLayer == ${LAYER.crust} ) { // a thin crust, broken: ragged flakes with one side raised and the other level with the sand, and clods between
-    vec2 bent = uv + 0.035 * vec2( fbm( uv, 17, 3, 4 ) - 0.5, fbm( uv, 17, 13, 4 ) - 0.5 ), clod = bodies( bent, 40, 61, 0.10, 0.55, 0.40 );
+    vec2 bent = uv + 0.035 * vec2( fbm( uv, 17, 3, 4 ) - 0.5, fbm( uv, 17, 13, 4 ) - 0.5 ); vec3 clod = chips( mix( uv, bent, 0.3 ), 44, 61, 0.10, 0.62, 0.75, 5 );
     float flake = fbm( bent, 9, 81, 5 ), worn = 0.012 + 0.16 * pow( noise( uv, 14, 95 ), 2.0 ), lie = smoothstep( 0.54, 0.54 + worn, flake ), high = lie * ( 0.004 + 0.012 * noise( uv, 7, 91 ) + 0.004 * fbm( uv, 22, 99, 5 ) );
-    float lump = clod.x * ${(TILE.crust).toFixed(3)} / 40.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
-    return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.05, 0.25, clod.x ) ), 0.0, 1.0 ) );
+    float lump = clod.x * ${(TILE.crust).toFixed(3)} / 44.0 * ( 0.35 + 0.7 * noise( uv, 90, 97 ) );
+    return vec2( max( high, lump ) + 0.007 * fbm( uv, 18, 31, 5 ), clamp( max( lie, 0.5 * smoothstep( 0.0, 0.08, clod.y ) ), 0.0, 1.0 ) );
   }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
     vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), part = plates( bent, 11, 191 );
