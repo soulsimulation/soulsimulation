@@ -207,6 +207,20 @@ impl Step {
     pub(crate) fn seating(self) -> bool {
         matches!(self, Self::Seated | Self::ExplicitPut)
     }
+
+    /// Whether it ends what a crew or a load is in the middle of (#10418): the load comes to rest. Not one that begins it.
+    pub(crate) fn ends(self) -> bool {
+        !matches!(
+            self,
+            Self::GenericLift | Self::Together | Self::Taken | Self::Probe
+        )
+    }
+
+    /// Whether it goes where that was chosen as it was asked for, whatever came to lie there since (#10418). A landing
+    /// and a load let down are looked at again as they are written, and choose anew.
+    pub(crate) fn keeps_its_place(self) -> bool {
+        self.ends() && !matches!(self, Self::GenericLanding | Self::LetDown)
+    }
 }
 
 /// A take or a seating, to be committed through the walkers' maps: its intent and Soul, its crew, its entries.
@@ -4086,13 +4100,17 @@ pub fn places_there(
 /// slot hangs what it holds: the world's one choice ([`sim::ground::scene::slot_spot`]), as a Soul's put and a seeded
 /// holder take it. A place that states its own spot in the slot keeps it. The places taken are those of the slot's
 /// holders in `tree` and of things placed into it earlier in the batch; the holder's slots field is the tree's, or the
-/// one its own place in the batch carries.
-pub fn placed_in_slots(edit: &mut replica::edit::Edit, tree: &Tree) {
-    use replica::edit::{Op, Ref};
-    use sim::ground::scene::{F_SLOTS, slot_holders, slot_spot};
+/// one its own place in the batch carries. Of a slot that names more places than are looked at
+/// ([`sim::ground::scene::slot_spots`]), with those taken, it is refused `slot-occupied`, as a Soul's put is.
+pub fn placed_in_slots(
+    edit: &mut replica::edit::Edit,
+    tree: &Tree,
+) -> Result<(), replica::edit::Refused> {
+    use replica::edit::{Op, Ref, Refused};
+    use sim::ground::scene::{F_SLOTS, slot_holders, slot_places, slot_spot, slot_spots};
     let mut rows: BTreeMap<u64, replica::encode::Value> = BTreeMap::new();
     let mut taken: BTreeMap<(Ref, u64), Vec<Vec3>> = BTreeMap::new();
-    for op in &mut edit.ops {
+    for (i, op) in edit.ops.iter_mut().enumerate() {
         let Op::Place {
             name,
             parent,
@@ -4127,6 +4145,17 @@ pub fn placed_in_slots(edit: &mut replica::edit::Edit, tree: &Tree) {
             Ref::New(_) => Vec::new(),
         });
         let Some((spot, turn)) = slot_spot(&slots, k, used) else {
+            let looked = slot_spots(&slots, k).map_or(0, |(s, _)| s.len());
+            if slot_places(&slots, k) > looked {
+                return Err(Refused {
+                    op: Some(i),
+                    name: "slot-occupied",
+                    detail: format!(
+                        "slot {k} holds {looked} things, all that go into one slot; next: place it in another slot, or \
+                         on a surface"
+                    ),
+                });
+            }
             continue;
         };
         used.push(spot);
@@ -4135,6 +4164,7 @@ pub fn placed_in_slots(edit: &mut replica::edit::Edit, tree: &Tree) {
             at.orientation = q;
         }
     }
+    Ok(())
 }
 
 /// The changes that set `assembly`'s facts to what they are as `tree` has it (#5374, E209): what its empty places
@@ -9371,7 +9401,7 @@ mod tests {
             ],
             claim: None,
         };
-        placed_in_slots(&mut edit, &tree);
+        placed_in_slots(&mut edit, &tree).expect("places for all");
         let at = |k: usize| match &edit.ops[k] {
             Op::Place { at, .. } => *at,
             _ => unreachable!(),
@@ -9390,6 +9420,58 @@ mod tests {
             "{along:?}"
         );
         assert_eq!(at(0).position, Vec3::ZERO);
+    }
+
+    /// Of a slot that names more places than are looked at, the first take a thing each and the next thing is refused, with
+    /// what to do; one that states its own spot in the slot, or goes to another slot, is placed.
+    #[test]
+    fn i10498_a_thing_placed_past_the_places_of_a_slot_is_refused() {
+        use replica::edit::{Edit, Op, Ref, Spot};
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let tree = Tree::start(id(1), Name::new("souls:zone").expect("a name"));
+        let most = sim::ground::scene::SLOT_PLACES_MOST;
+        let slot = |n: i64| {
+            let places = (0..100).flat_map(|k| [k * 40, 700, 0]);
+            let row = [n, 0, 700, 0, 0, 100, 0, 0].into_iter().chain(places);
+            replica::encode::Value::Array(row.map(replica::sky::int).collect())
+        };
+        let rows = replica::encode::Value::Array(vec![slot(1), slot(2)]);
+        let place = |name, parent, slot, x, fields| Op::Place {
+            name,
+            kind: Name::new("yard:thing").expect("a kind"),
+            parent,
+            at: Spot {
+                slot,
+                position: Vec3::new(x, 0, 0),
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            },
+            audience: Audience::Everyone,
+            fields,
+        };
+        let slots = BTreeMap::from([(sim::ground::scene::F_SLOTS, rows)]);
+        let placed = |things: &[(u64, i64)]| {
+            let mut ops = vec![place(1, Ref::Node(id(1)), None, 0, slots.clone())];
+            for (n, (slot, x)) in (2..).zip(things) {
+                ops.push(place(n, Ref::New(1), Some(*slot), *x, BTreeMap::new()));
+            }
+            let mut edit = Edit {
+                intent: id(2),
+                actor: replica::effects::Actor::World,
+                planned: 0,
+                ops,
+                claim: None,
+            };
+            placed_in_slots(&mut edit, &tree)
+        };
+        let mut things = vec![(1, 0); most];
+        assert!(placed(&things).is_ok());
+        things.extend([(2, 0), (1, 5_000)]);
+        assert!(placed(&things).is_ok(), "another slot, and its own spot");
+        things.push((1, 0));
+        let no = placed(&things).expect_err("one more");
+        assert_eq!((no.name, no.op), ("slot-occupied", Some(most + 3)));
+        assert!(no.detail.contains("; next: "), "{}", no.detail);
     }
 
     /// FOR-FABLE 6: a 2x4 fed west over a beam, its crew in line east of the bay. It is raised, then slid; the carrier

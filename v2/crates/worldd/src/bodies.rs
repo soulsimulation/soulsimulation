@@ -915,16 +915,28 @@ impl Bodies {
     ) -> Result<(), replica::edit::Refused> {
         match self.check_map_or_walked(maps)? {
             None => Ok(()),
-            Some(_) => Err(replica::edit::Refused {
-                op: None,
-                name: "edit.body-stale",
-                detail: sim::controller::BODY_MOVED.into(),
-            }),
+            Some(_) => {
+                // One of them is in the world no more (#8744), else one walked on, came or went.
+                let gone = |t: &sim::controller::PreparedRebind| {
+                    let body = t.before.moved.id;
+                    self.runner.controller.build_basis(body).is_none()
+                };
+                let said = match maps.rebinds.iter().any(gone) {
+                    true => sim::controller::BODY_LEFT,
+                    false => sim::controller::BODY_MOVED,
+                };
+                Err(replica::edit::Refused {
+                    op: None,
+                    name: "edit.body-stale",
+                    detail: said.into(),
+                })
+            }
         }
     }
 
-    /// As `check_map`, but when every guard holds and an affected body only walked out of its prepared triangle
-    /// (B12b), the current bases of exactly the prepared bodies, in order, for a reprepare off the clock.
+    /// As `check_map`, but when the map holds and only the bodies about the change differ, the current bases of those it
+    /// concerns now, for a reprepare off the clock: one walked out of its prepared triangle (B12b), or came onto the
+    /// changed ground, went from it, or began or ended something there (#10418).
     pub(crate) fn check_map_or_walked(
         &self,
         maps: &crate::buildsafe::PreparedMaps,
@@ -937,44 +949,35 @@ impl Bodies {
             });
         }
         let live = maps.live()?;
-        let current: BTreeSet<_> = self
+        let current: Vec<_> = self
             .runner
             .controller
             .bodies()
             .filter_map(|body| self.runner.controller.build_basis(body.id))
             .filter(|b| live.affects(b, self.town.ground))
-            .map(|b| b.moved.id)
             .collect();
+        let now: BTreeSet<_> = current.iter().map(|b| b.moved.id).collect();
         let prepared: BTreeSet<_> = maps
             .rebinds
             .iter()
             .map(|target| target.before.moved.id)
             .collect();
-        if current != prepared {
-            // One of them is in the world no more (#8744), else one came to the edited ground or went from it.
-            let left = prepared
-                .iter()
-                .any(|id| self.runner.controller.build_basis(*id).is_none());
-            let said = if left {
-                sim::controller::BODY_LEFT
-            } else {
-                sim::controller::BODY_MOVED
-            };
-            return Err(replica::edit::Refused {
-                op: None,
-                name: "edit.body-stale",
-                detail: said.into(),
-            });
+        if now != prepared {
+            return Ok(Some(current));
         }
-        let certified = self
-            .runner
-            .controller
-            .certify_or_walked(&maps.rebinds)
-            .map_err(|r| replica::edit::Refused {
-                op: None,
-                name: r.name,
-                detail: r.detail,
-            })?;
+        let certified = match self.runner.controller.certify_or_walked(&maps.rebinds) {
+            Ok(certified) => certified,
+            Err(r) if r.name == "edit.body-stale" && r.detail == sim::controller::BODY_MOVED => {
+                return Ok(Some(current));
+            }
+            Err(r) => {
+                return Err(replica::edit::Refused {
+                    op: None,
+                    name: r.name,
+                    detail: r.detail,
+                });
+            }
+        };
         self.town
             .check_install(live)
             .and_then(|()| self.town.check_landings(live, &self.runner.controller))
@@ -985,17 +988,7 @@ impl Bodies {
             })?;
         match certified {
             sim::controller::Certified::Ready(_) => Ok(None),
-            sim::controller::Certified::WalkedOn => maps
-                .rebinds
-                .iter()
-                .map(|t| self.runner.controller.build_basis(t.before.moved.id))
-                .collect::<Option<Vec<_>>>()
-                .map(Some)
-                .ok_or(replica::edit::Refused {
-                    op: None,
-                    name: "edit.body-stale",
-                    detail: sim::controller::BODY_LEFT.into(),
-                }),
+            sim::controller::Certified::WalkedOn => Ok(Some(current)),
         }
     }
 
@@ -3799,8 +3792,8 @@ impl Bodies {
                 // #9344: one the ladder ended says who stands on the line it had, as an act's walk does.
                 if matches!(&how, Err(n) if n == "goal-unreachable")
                     && let Some(w) = world
-                    && let Some(by) = on_line.remove(&id)
-                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by)
+                    && let Some((by, placed)) = on_line.remove(&id)
+                    && let Some(by) = crate::acts::way_closed(w.closed, w.tree, body, by, placed)
                 {
                     let detail = format!("its walk came no nearer: {by}");
                     self.no_spot.insert(
@@ -4101,7 +4094,8 @@ impl Bodies {
     pub fn way_closed(&self, tree: &Tree, body: Id) -> Option<String> {
         let ladder = &self.unstuck.ladder;
         let by = ladder.closers(&self.runner, &self.town, body)?;
-        crate::acts::way_closed(&self.closed, tree, body, by)
+        let placed = ladder.placed_closers(&self.runner, &self.town, body)?;
+        crate::acts::way_closed(&self.closed, tree, body, by, placed)
     }
 
     /// Intent `id`'s deadline passed (`act.timed-out`): as [`Bodies::cancel`], and a walk it stops is then stepped
@@ -5262,15 +5256,23 @@ mod map_tests {
         then(&mut bodies, body, &mut maps)
     }
 
-    /// #8744: an edit prepared again off the clock (B12b) for bodies that are no longer the ones it was prepared with
-    /// says so, and the next step, as the commit's own check does. Before, "affected bodies changed", with no step.
+    /// #10418: an edit prepared again off the clock (B12b) is bound to who is there now: one that left is looked at no
+    /// more, and one that came is placed on the ground the edit leaves, on a surface built for it when none was kept.
+    /// Before, it was refused for either, and in a crowd somebody always comes or goes.
     #[test]
-    fn i8744_an_edit_prepared_again_for_other_bodies_says_to_ask_again() {
-        let e = prepared(|_, _, maps| maps.reprepare(&[]).unwrap_err());
-        assert_eq!(
-            (e.name, e.detail.as_str()),
-            ("edit.body-stale", sim::controller::BODY_MOVED)
-        );
+    fn i10418_an_edit_prepared_again_is_bound_to_who_is_there_now() {
+        prepared(|bodies, body, maps| {
+            let there = bodies.runner.controller.build_basis(body).unwrap();
+            maps.reprepare(&[]).unwrap();
+            assert!(maps.rebinds.is_empty(), "nobody was there");
+            let now = bodies.check_map_or_walked(maps).unwrap();
+            let now = now.expect("somebody is there now");
+            assert!(now == [there], "the one body");
+            drop(std::mem::take(&mut maps.surfaces));
+            maps.reprepare(&now).unwrap();
+            assert_eq!(maps.rebinds.len(), 1);
+            bodies.check_map(maps).expect("bound to who is there");
+        });
     }
 
     #[test]

@@ -8483,7 +8483,14 @@ impl Engine {
             Some(k) if !self.beside.contains(&crew) => {
                 let lies = k.node_at(front, back)?.1.then(k.load.turn);
                 let lies = lies.map_err(|_| invalid_station())?;
-                self.raises_beside(tree, b, crew, (plan, slot), (stock, lies))
+                let got = self.raises_beside(tree, b, crew, (plan, slot), (stock, k, lies));
+                if let Some((at, q)) = got {
+                    let of = |d: i64| q.rotate(k.place_from_node([d, 0]).ok()?).ok()?.plus(at).ok();
+                    look("beside", format!("{} at {at:?} turn {q:?} front {:?} back {:?}; now {front:?} {back:?}; load turn {:?}", show(crew), of(k.span / 2), of(-k.span / 2), k.load.turn));
+                } else {
+                    look("beside", format!("{} none; now {front:?} {back:?}; load turn {:?}", show(crew), k.load.turn));
+                }
+                got
             }
             _ => None,
         };
@@ -8724,6 +8731,9 @@ impl Engine {
                         .map_err(|_| invalid_station())?;
                     let v = [axis.x, 0, axis.z].map(replica::sky::int).to_vec();
                     act(self, c, Verb::Turn, BTreeMap::from([(3, Value::Array(v))]))?;
+                    if self.turning_crew(c, crew) {
+                        return Ok(None);
+                    }
                 }
                 self.beside.insert(crew);
                 return Ok(None);

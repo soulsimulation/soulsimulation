@@ -413,6 +413,56 @@ fn one_on_a_seated_floor_is_seen_where_they_stand_and_a_walker_goes_under_them()
     assert!(off <= 10_000, "straight under them, {off} um off its line");
 }
 
+/// #9142: so it is when what holds the slot is turned and the slot is off its middle, and from the deck down as from the
+/// ground up: each sees the other where the tree has them.
+#[test]
+fn a_seated_floor_and_the_ground_see_each_other_where_the_holder_is_turned() {
+    for yaw in [0, 90_000, 30_000] {
+        let site = "[20000, 0, 0, 0]";
+        assert_eq!(YARD.matches(site).count(), 2);
+        let yard = (YARD.replace(site, &format!("[20000, 0, 0, {yaw}]")))
+            .replace(r#""at": [0, 2000, 0]"#, r#""at": [1500, 2000, 700]"#);
+        let im = import_eden::load(&yard).expect("loads");
+        let (site, sheet) = (im.nodes["e_site"], im.nodes["e_sheet"]);
+        let deck = im.nodes["e_sheet/floor-1"];
+        let (mut t, _) = common::town_of(im, b"souls/deck-floor/3");
+        let ground = t.ground;
+        let slot = Frame {
+            node: site,
+            slot: Some(1),
+        };
+        let part = moved(&t, sheet, slot, Vec3::ZERO, id(100));
+        commit(&mut t, &part, "the sheet seated off the middle");
+        let (up, down) = (
+            Vec3::new(300_000, 18_000, -200_000),
+            Vec3::new(18 * M, 0, 2 * M),
+        );
+        let mut r = Runner::new(TICK);
+        for (who, node, at) in [(id(1), deck, up), (id(2), ground, down)] {
+            r.add_body(common::humanoid(), stand(&t, who, node, at))
+                .expect("a body");
+        }
+        let handle = |n| t.tree.handle(n).expect("a node");
+        let to_ground = sim::ground::scene::xform_to(&t.tree, handle(deck), handle(ground))
+            .expect("the deck's frame");
+        let seen = |by, of| {
+            let near = r.near(by, 10 * M, &t);
+            near.iter().find(|n| n.id == of).expect("seen").position
+        };
+        let close = |a: Vec3, b: Vec3| {
+            let d = [a.x - b.x, a.y - b.y, a.z - b.z];
+            d.iter().all(|d| d.abs() <= 1_000)
+        };
+        // Up: where the tree has the one on the deck. Down: the point of the deck's frame that is the ground's there.
+        let (above, below) = (seen(id(2), id(1)), seen(id(1), id(2)));
+        println!("turned {yaw}: the deck's seen at {above:?}, the ground's at {below:?}");
+        let want = to_ground.point(up).expect("on the deck");
+        assert!(close(above, want), "turned {yaw}: {above:?}, not {want:?}");
+        let there = to_ground.point(below).expect("below the deck");
+        assert!(close(there, down), "turned {yaw}: {there:?}, not {down:?}");
+    }
+}
+
 /// How each of the flights is read, by thing, and that every crossing reads as in a town started anew (a restart).
 fn read_anew(t: &Town, flights: [Id; 2]) -> [&'static str; 2] {
     let restarted = common::yard::anew(t);

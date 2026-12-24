@@ -12,7 +12,7 @@ use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
 use replica::tree::Tree;
 use replica::world_model::plain;
-use sim::activity::carry::{GRIP_REACH, Load, yaw_toward};
+use sim::activity::carry::{Carry, GRIP_REACH, Load, yaw_toward};
 use sim::ground::scene::{FLOOR, Surface, Xform, floors_held, slot_point, stood_on, xform_to};
 
 /// How much nearer than its reach a grip has to be for one who is to take it, µm: the crew and the one above each end a
@@ -233,12 +233,12 @@ impl Engine {
     }
 
     /// Whether the crew `hands` (front, back) can raise the part `beside` its place: the ground leads each to where it
-    /// stands under it, and no floor of the build is over it there.
+    /// stands (`feet`, from the part's middle), and no floor of the build is over the part there.
     fn raised(
         &self,
         b: &Bodies,
         goes: &Goes,
-        (axis, hands): ([i64; 2], &[Id]),
+        (axis, hands, feet): ([i64; 2], &[Id], [Vec3; 2]),
         beside: Vec3,
     ) -> bool {
         let Ok(middle) = goes
@@ -254,9 +254,8 @@ impl Engine {
             let [x, z] = Load::stand_at(at, axis, [along, 0]);
             Vec3::new(x, goes.level, z)
         };
-        let [back, front] = goes.load.places();
-        let stands = hands.iter().zip([front, back]).all(|(body, along)| {
-            let p = under(along);
+        let stands = hands.iter().zip(feet).all(|(body, foot)| {
+            let p = Vec3::new(at[0] + foot.x, goes.level, at[1] + foot.z);
             let c = &b.runner.controller;
             let spot = c
                 .body(*body)
@@ -287,8 +286,13 @@ impl Engine {
         let axis = goes.load.lies_along(goes.at.1).ok()??;
         let holds = self.grips_there(goes, true);
         let far = GRIP_REACH - SPARE;
+        let [back, front] = goes.load.places();
+        let under = [front, back].map(|along| {
+            let [x, z] = Load::stand_at([0, 0], axis, [along, 0]);
+            Vec3::new(x, 0, z)
+        });
         tries(axis, 2 * far)
-            .filter(|d| self.raised(b, goes, (axis, hands), *d))
+            .filter(|d| self.raised(b, goes, (axis, hands, under), *d))
             .find_map(|d| {
                 // From each grip as the first one's, the next always the one that is reached best.
                 let all = (0..holds.len()).filter_map(|first| {
@@ -314,15 +318,16 @@ impl Engine {
             .map(|got| got.into_iter().map(|s| s.spot).collect())
     }
 
-    /// Where crew `crew` raises `part`, which it holds turned as `turned`, for those of it who stand on a floor above to
-    /// take it over into place `slot` of `plan`: the pose of the carry there. None for a crew with nobody above.
+    /// Where crew `crew` raises `part`, which it holds by `carry` turned as `turned`, for those of it who stand on a floor
+    /// above to take it over into place `slot` of `plan`: the pose of the carry there. The part may be held at an angle to
+    /// the line its carriers stand on, as it lay when they took it. None for a crew with nobody above.
     pub(super) fn raises_beside(
         &self,
         tree: &Tree,
         b: &Bodies,
         crew: Id,
         (plan, slot): (Id, u64),
-        (part, turned): (Id, Quat),
+        (part, carry, turned): (Id, &Carry, Quat),
     ) -> Option<(Vec3, Quat)> {
         let c = &b.runner.controller;
         let all = self.activities.everyone(crew)?;
@@ -349,12 +354,13 @@ impl Engine {
         // Each ended its walk a little off its place.
         let far = i128::from(GRIP_REACH - SPARE / 3).pow(2);
         let takes = |f: &Vec3, d: Vec3| holds.iter().any(|h| worst(*f, *h, d) <= far);
+        let (at, turn) = carry.load.lying(goes.at).ok()?;
+        let from = |d: i64| turn.rotate(carry.place_from_node([d, 0]).ok()?).ok();
+        let under = [from(carry.span / 2)?, from(-carry.span / 2)?];
         let d = tries(axis, 2 * GRIP_REACH)
             .filter(|d| feet.iter().all(|f| takes(f, *d)))
-            .find(|d| self.raised(b, &goes, (axis, &hands), *d))?;
-        let at = goes.at.0;
-        let there = Vec3::new(at.x + d.x, at.y, at.z + d.z);
-        goes.load.lying((there, goes.at.1)).ok()
+            .find(|d| self.raised(b, &goes, (axis, &hands, under), *d))?;
+        Some((Vec3::new(at.x + d.x, at.y, at.z + d.z), turn))
     }
 }
 
