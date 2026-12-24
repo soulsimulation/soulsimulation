@@ -1052,6 +1052,8 @@ pub struct Engine {
     feeds_kept: BTreeMap<Id, FeedKept>,
     /// #7793: by take-apart crew, the place one of it was last told to stand at, where it stood then, and since when.
     pub(crate) told_walks: BTreeMap<Id, (Vec3, Vec3, Micros)>,
+    /// A body that lets another of its build pass before it sets out for its place: that place, and since when.
+    pub(crate) let_pass: BTreeMap<Id, (Vec3, Micros)>,
     /// #7793: by take-apart crew, the places for laying its part down it has given up.
     pub(crate) lay_tries: BTreeMap<Id, LayTries>,
     /// #7793: by take-apart crew, its way to where its part is laid.
@@ -3083,7 +3085,12 @@ fn way_out(
         // A planned way out (more than one leg, or held off its carriers' middle) has not yet run on a served world:
         // until it has (#9169) it is taken only where the world refuses; elsewhere the part goes straight, as before,
         // and the world says so.
-        Ok(way) if (way.legs.len() > 1 || way.held) && !crate::assembly::way_refuses() => {
+        // A joined crew's part takes it: nobody asked for a straight one.
+        Ok(way)
+            if (way.legs.len() > 1 || way.held)
+                && !joined_take
+                && !crate::assembly::way_refuses() =>
+        {
             let words = match way.held {
                 true => {
                     "goes straight: its way out held off its carriers' middle is not taken here"
@@ -3092,17 +3099,6 @@ fn way_out(
                     "goes straight: its planned way out over what is in the way is not taken here"
                 }
             };
-            if joined_take {
-                return Err(crate::assembly::way_blocked(
-                    None,
-                    format!(
-                        "{} needs a different way out; next: carry leave {}",
-                        show(part),
-                        show(crew)
-                    ),
-                )
-                .refusal);
-            }
             crate::assembly::way_unclear("out", part, words);
             return Ok(sim::assembly::Way {
                 legs: vec![taken.to],
@@ -4372,6 +4368,7 @@ impl Engine {
             fed_outs: std::collections::BTreeSet::new(),
             feeds_kept: BTreeMap::new(),
             told_walks: BTreeMap::new(),
+            let_pass: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
             lay_ways: BTreeMap::new(),
             joining: None,
@@ -6765,7 +6762,7 @@ impl Engine {
                         )
                     };
                     let feeds_out = a.verb == Verb::Unseat
-                        && crate::assembly::way_refuses()
+                        && (joined_take || crate::assembly::way_refuses())
                         && beside.is_empty();
                     let mut fed_out = None;
                     if feeds_out
