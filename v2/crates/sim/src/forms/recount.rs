@@ -1,10 +1,9 @@
 //! A count is changed as an act's effects are written, never from a number read earlier.
 //!
 //! What an act makes of a count (one more, two taken out of another, all there is room for) is worked out as its
-//! effects are emitted, and they are written later: at the end of the tick, after what a creator changed in it, or some
-//! ticks on, when they also move something walkers go round and the walkers' maps are prepared first
-//! ([`Forms::map_effects`]). Another act or an edit may change the count in between, and the number worked out before
-//! would undo that. So each such effect is remembered with what it read ([`Counted`]), and where the count is no longer
+//! effects are emitted, and they are written later: at the end of the tick, or some ticks on, when they also move
+//! something walkers go round and the walkers' maps are prepared first ([`Forms::map_effects`]). Another act may change
+//! the count in between, and the number worked out before would undo that. So each such effect is remembered with what it read ([`Counted`]), and where the count is no longer
 //! that as the effects are written, the same effect is worked out again on the count as it is then
 //! ([`Forms::recount`]): both changes stand, and one the count has no room for any more is refused.
 

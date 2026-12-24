@@ -10277,8 +10277,8 @@ impl Clock {
         }
     }
 
-    /// The forms' `effects`, about to be written, each count they move worked out again where an edit or a held back act
-    /// changed it since ([`sim::forms::Forms::recount`]); an act its count has no room for any more is refused.
+    /// The forms' `effects`, about to be written, each count they move worked out again where a held back act changed
+    /// it since ([`sim::forms::Forms::recount`]); an act its count has no room for any more is refused.
     fn recounted(&mut self, effects: &mut Vec<Effect>, now: Micros) {
         while let Some((id, r)) = (self.forms.forms).recount(self.replica.tree(), effects) {
             let its = |e: &Effect| e.envelope.cause == Cause::Intent(id);
