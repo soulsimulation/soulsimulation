@@ -3,10 +3,12 @@
 //   with dashed centre and edge lines; gravel: speckled; dirt / sand: with wheel ruts; wood: a
 //   boardwalk. Kerbs (chamfered) along both edges, stopping where another road's ribbon begins;
 //   junction patches round T and X crossings (drawn once, by the lower id) with kerb arcs; verges;
-//   bridge spans (from the frozen grade) as stone arches or timber trestles.
-import { centreLine, deckAt, gradeOf, railLine, type Span } from '@souls/generators';
+//   bridge spans (from the frozen grade) as stone arches or timber trestles. A worn road (`wear`) has a ragged edge that
+//   melts into the ground beside it, and dust lies on it; one with `surface: false` is only a line, and nothing is drawn.
+import { centreLine, deckAt, fbm, gradeOf, railLine, type Span } from '@souls/generators';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
+import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, dirAt, line, type Line } from './l3-path.ts';
 import { Soup, h01, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
@@ -22,7 +24,7 @@ const lookOf = (mat: unknown, color: unknown) => `${String(mat)} ${typeof color 
 function otherRoads(model: WorldModel, self: Entity): Other[] {
   const out: Other[] = [];
   for (const e of model.entities.values()) {
-    if (e.id === self.id || !e.shape || !('path' in e.shape)) continue;
+    if (e.id === self.id || !e.shape || !('path' in e.shape) || e.params?.surface === false) continue;
     const d = model.resolvedDef(e.def); if (!d || d.make.kind !== 'gen' || (d.make.gen !== 'road/1' && d.make.gen !== 'path/1')) continue;
     const w = num(e.params?.width, typeof d.params.width?.default === 'number' ? d.params.width.default : d.make.gen === 'road/1' ? 6 : 1.6);
     const c = centreLine(e.shape); const L = line(c);
@@ -152,7 +154,7 @@ const inPatch = (j: Junction, x: number, z: number, pad = 0) => (j.kind === 'x' 
  * with kerbs round the arcs. A flare follows both edges as they run, at whatever angle they meet, and is left out where one of
  * them is missing beside it: the ending road stops short, or the through road has ended (#9953).
  */
-function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: number, z: number, lift: number) => V3, col: RGB, kerb: boolean) {
+function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: number, z: number, lift: number) => V3, col: (x: number, z: number, r: number) => RGB, kerb: boolean) {
   const T = j.other.L, e0 = j.wThru! / 2, last = L.c[L.c.length - 1];
   const back = Math.hypot(L.c[0][0] - j.x, L.c[0][1] - j.z) > Math.hypot(last[0] - j.x, last[1] - j.z);
   for (const side of [1, -1]) {
@@ -171,8 +173,8 @@ function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: numbe
     if (![0.1, 0.5, 0.9].every((f) => { const a = at(T, c + way * RF * f, left * (e0 - 0.25)); return others.some((o) => inBB(o, a[0], a[1]) && paves(o, a[0], a[1])); })) continue;
     // its rim: along the arc, and 0.3 m under both roads; filled from the corner outwards, in steps short enough to lie on a slope
     const O = [-0.3, -0.3], rim = [[RF, -0.3], ...Array.from({ length: 9 }, (_, k) => [RF - Math.sin((Math.PI * k) / 16) * RF, RF - Math.cos((Math.PI * k) / 16) * RF]), [-0.3, RF]];
-    const on = (k: number, r: number) => { const [x, z] = P(O[0] + (rim[k][0] - O[0]) * r, O[1] + (rim[k][1] - O[1]) * r); return G(x, z, UNDER); };
-    for (let k = 0; k < rim.length - 1; k++) for (let r = 0; r < 1; r += 0.25) soup.topQuad(on(k, r), on(k, r + 0.25), on(k + 1, r + 0.25), on(k + 1, r), col);
+    const on = (k: number, r: number) => { const [x, z] = P(O[0] + (rim[k][0] - O[0]) * r, O[1] + (rim[k][1] - O[1]) * r); return G(x, z, UNDER); }, tint = (v: V3, r: number) => col(v[0], v[2], r);
+    for (let k = 0; k < rim.length - 1; k++) for (let r = 0; r < 1; r += 0.25) { const a = on(k, r), b = on(k, r + 0.25), c = on(k + 1, r + 0.25), d = on(k + 1, r); soup.topQuad(a, b, c, d, [tint(a, r), tint(b, r + 0.25), tint(c, r + 0.25), tint(d, r)]); }
     // the kerb follows the arc
     if (kerb) for (let k = 0; k < 8; k++) {
       const a0 = (Math.PI / 2) * (k / 8), a1 = (Math.PI / 2) * ((k + 1) / 8);
@@ -184,6 +186,7 @@ function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: numbe
 
 export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D | null {
   const e = ctx.entity; if (!e.shape || !('path' in e.shape)) return null;
+  if (ctx.params.surface === false) return null; // only a line to go along
   const p = ctx.params, w = num(p.width, kind === 'road' ? 6 : 1.6), sh = num(p.shoulder, kind === 'road' ? 0.6 : 0), mat = String(p.material ?? (kind === 'road' ? 'cobble' : 'gravel'));
   const kerb = p.kerb !== false && kind === 'road' && mat !== 'dirt' && mat !== 'sand', lines = p.lines === true || (mat === 'asphalt' && kind === 'road' && p.lines !== false && w >= 5);
   const L = line(centreLine(e.shape));
@@ -203,18 +206,33 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const tone = (a: number, b: number, k = 0) => 0.86 + h01(a, b, k) * 0.24;
   const stations = (step: number) => { const out: number[] = []; for (let q = 0; q < L.total; q += step) out.push(q); out.push(L.total); return out; };
 
-  // 1) base ribbon (grout for setts, the surface itself otherwise), in 1 m stations, 3 lanes across
-  const qs = stations(kind === 'road' ? 1 : 0.8), cols = mat === 'asphalt' || mat === 'gravel' ? 4 : 2;
+  // a worn surface: `e` metres in from its nearest edge, how much of the ground beside it lies on it, by place alone, so that
+  // two roads that meet agree. Its edge is ragged: `rim` metres are gone from it here
+  const wear = mat in GROUT || mat === 'wood' ? 0 : Math.max(0, Math.min(1, num(p.wear, 0))), ramp = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v * v * (3 - 2 * v));
+  const groundColor = terrainColorFor((ctx.model.state as { ground?: { palette?: string } }).ground?.palette), gc = new THREE.Color(), level = ctx.model.constants?.base ?? 0;
+  const worn = (x: number, z: number, e: number): RGB => {
+    groundColor(gc, level, 0, level, x, z);
+    const drift = 1 - ramp(e / (0.4 + 1.1 * fbm(x, z, 4, 2, 71))), dust = 0.55 * ramp((fbm(x, z, 9, 2, 72) - 0.46) / 0.3);
+    return mix(scale(base, 0.9 + 0.2 * fbm(x, z, 14, 2, 73)), [gc.r, gc.g, gc.b], Math.min(1, wear * Math.max(drift, dust)));
+  };
+  // how far in from the edge of this road, or of one of its look that it meets, whichever is more: no edge runs across a mouth
+  const met = wear ? [...new Set(juncs.map((j) => j.other))].filter((o) => o.look === look) : [];
+  const inside = (x: number, z: number, e: number) => met.reduce((m, o) => (inBB(o, x, z) ? Math.max(m, o.w / 2 - nearestOn(o.L, x, z).d) : m), e);
+  const rim = (q: number, side: number) => { const [x, z] = at(L, q, (side * w) / 2); return inside(x, z, 0) > 0 ? 0 : Math.min(w / 8, wear * 1.1 * fbm(x, z, 3, 2, 74)); };
+  // 1) base ribbon (grout for setts, the surface itself otherwise), in 1 m stations, 3 lanes across; a worn one in 2 m stations,
+  // its corners close together at its edges
+  const qs = stations(wear ? 2 : kind === 'road' ? 1 : 0.8), across = wear ? [1, 1 - Math.min(0.5, 2 / w), 0.35, -0.35, Math.min(0.5, 2 / w) - 1, -1] : null, cols = across ? across.length - 1 : mat === 'asphalt' || mat === 'gravel' ? 4 : 2;
+  const lane = (q: number, c: number) => (!across ? w / 2 - (w * c) / cols : (across[c] * w) / 2 - (c === 0 ? rim(q, 1) : c === cols ? -rim(q, -1) : 0));
   const baseCol = mat in GROUT ? rgb(GROUT[mat]) : base, edge = scale(base, 0.95); // `edge`: beside another road, where a flag may be left out
   for (let k = 0; k < qs.length - 1; k++) {
     const q0 = qs[k], q1 = qs[k + 1]; if (inSpan((q0 + q1) / 2)) continue;
     for (let cI = 0; cI < cols; cI++) {
-      const t0 = w / 2 - (w * cI) / cols, t1 = w / 2 - (w * (cI + 1)) / cols;
-      const a = at(L, q0, t0), b = at(L, q1, t0), c = at(L, q1, t1), d = at(L, q0, t1);
+      const T = [lane(q0, cI), lane(q1, cI), lane(q1, cI + 1), lane(q0, cI + 1)];
+      const a = at(L, q0, T[0]), b = at(L, q1, T[1]), c = at(L, q1, T[2]), d = at(L, q0, T[3]);
       const V = [a, b, c, d], over = V.map((v) => giveWay(v[0], v[1])); if (over.every(Boolean)) continue;
       const [A, B, C, D] = V.map((v, i) => G(v[0], v[1], over[i] ? UNDER : 0.05)); // corner by corner, so that no slit opens to the next cell
       const speck = (x: number, z: number) => mat === 'gravel' ? scale(base, 0.82 + h01(Math.round(x * 3), Math.round(z * 3), 1) * 0.3) : mat === 'asphalt' ? scale(base, 0.94 + h01(Math.round(x), Math.round(z), 2) * 0.1) : (mat === 'dirt' || mat === 'sand') ? scale(base, 0.92 + h01(Math.round(x * 2), Math.round(z * 2), 3) * 0.14) : baseCol;
-      const tint = V.map((v, i) => (over[i] ? edge : speck(v[0], v[1]))) as [RGB, RGB, RGB, RGB];
+      const tint = V.map((v, i) => (wear ? worn(v[0], v[1], inside(v[0], v[1], (cI === 0 && i < 2) || (cI === cols - 1 && i > 1) ? 0 : w / 2 - Math.abs(T[i]))) : over[i] ? edge : speck(v[0], v[1]))) as [RGB, RGB, RGB, RGB];
       soup.topQuad(A, B, C, D, tint);
     }
     // wheel ruts on dirt / sand tracks
@@ -259,12 +277,16 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   for (const j of juncs) {
     if (j.kind === 't-theirs' || (j.kind === 'x' && !(e.id < j.other.id))) continue;
     const col = mat in GROUT ? scale(base, 0.95) : base;
-    if (j.kind === 't-mine') { if (!j.join) fillets(soup, j, L, others, G, col, kerb); continue; }
+    if (j.kind === 't-mine') { if (!j.join) fillets(soup, j, L, others, G, wear ? (x, z, r) => worn(x, z, 1.4 * (1 - r)) : () => col, kerb); continue; }
     // where both roads look the same its rim lies on them: raised, the gap under it shows as a dark arc from close by. Setts keep theirs
-    const segs = 24, rim = j.other.look === look && !(mat in GROUT) ? 0.052 : 0.075;
+    const segs = 24, lip = j.other.look === look && !(mat in GROUT) ? 0.052 : 0.075;
     for (let k = 0; k < segs; k++) {
       const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
-      soup.topQuad(G(j.x, j.z, 0.075), G(j.x + Math.cos(a0) * j.r, j.z + Math.sin(a0) * j.r, rim), G(j.x + Math.cos(a1) * j.r, j.z + Math.sin(a1) * j.r, rim), G(j.x, j.z, 0.075), col);
+      const on = (a: number, r: number, lift: number): [V3, RGB] => { const x = j.x + Math.cos(a) * r, z = j.z + Math.sin(a) * r; return [G(x, z, lift), wear ? worn(x, z, inside(x, z, w / 2 - nearestOn(L, x, z).d)) : col]; };
+      // a worn one in two rings: only the outer one, between the mouths, fades into the ground
+      const mid = wear ? Math.min(w, j.other.w) / 2 : j.r, [C, A, B] = [on(0, 0, 0.075), on(a0, mid, wear ? 0.075 : lip), on(a1, mid, wear ? 0.075 : lip)];
+      soup.topQuad(C[0], A[0], B[0], C[0], [C[1], A[1], B[1], C[1]]);
+      if (wear) { const D = on(a0, j.r, lip), E = on(a1, j.r, lip); soup.topQuad(A[0], D[0], E[0], B[0], [A[1], D[1], E[1], B[1]]); }
     }
     if (mat === 'cobble' || mat === 'stone') for (let ring = 1; ring * 0.5 < j.r; ring++) { // radial setts in a crossing
       const r0 = ring * 0.5 - 0.5, r1 = ring * 0.5 - 0.05, nn = Math.max(6, Math.round((2 * Math.PI * r1) / 0.42));

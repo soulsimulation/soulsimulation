@@ -66,6 +66,8 @@ const land = [
     i ? undefined : { title: 'The Bushy Wash', what: 'Dry stream beds side by side, full of green bushes, from the highway down to the green basin east of camp.', aliases: ['wash', 'ravine', 'bushy ravine'], kind: 'wash', role: 'landmark', salience: 2 })),
   ...area('core/desert-scrub@1', 'green-basin', L.BASIN, { density: 0.014, ...thick },
     { title: 'The Green Basin', what: 'Where the strands of the wash meet: a dense green thicket east of the camp, above the flats.', aliases: ['basin', 'thicket'], kind: 'scrub', role: 'landmark', salience: 2 }),
+  // dry bushes on the open lots; none grows on a street or against a house
+  ...area('core/desert-scrub@1', 'town-bushes', [L.TOWN_BOX[0], [L.TOWN_BOX[1][0], L.TOWN_BOX[0][1]], L.TOWN_BOX[1], [L.TOWN_BOX[0][0], L.TOWN_BOX[1][1]]], { density: 0.0016, cluster: 0.5, minHeight: 0.3, maxHeight: 1.1, grass: 4 }),
   ...area('core/desert-scrub@1', 'basin-fan', L.FAN, { density: 0.003, ...thick }),
 ];
 // A later batch of mars-two speaks of this scrub by its name: where no wash is inside the box, its old patch stays.
@@ -82,17 +84,22 @@ far.params = {
 };
 
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
-const street = (name, line, title, aliases, width = 9) => path('core/road@1', name, line, { width, material: 'gravel', kerb: false, shoulder: 0, lines: false }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
+/** Old asphalt, bleached by the sun, its edges eaten and sand drifted over it. */
+const PAVED = { material: 'asphalt', color: '#7d7871', wear: 0.9, kerb: false, shoulder: 0, lines: false };
+const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
 const [[west, north], [east, south]] = L.TOWN_BOX;
 const roads = [
-  ...path('core/street@1', 'highway-111', L.HIGHWAY, { width: 12, material: 'asphalt', kerb: false, shoulder: 0, lines: true },
+  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }),
   ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
-  // the bus's one closed way; it lies on the camp road and the streets, of the same pale gravel, and shows only where it turns
-  ...path('core/track@1', 'bus-round', L.BUS_ROUND, { width: 3, material: 'gravel', shoulder: 0, maxGrade: 0 },
+  ...path('core/road@1', 'north-road', L.NORTH_ROAD, { width: L.WIDTH.dirt, material: 'gravel', kerb: false, shoulder: 0, lines: false },
+    { title: 'North Road', what: 'The dirt road from the camp, past the tyre ring, north to Highway 111.', aliases: ['road to the highway', 'way to the highway'], kind: 'road', role: 'landmark', salience: 2 }),
+  // the bus's one closed way; it lies on the camp road and the streets, whose surface shows, and has one of its own only where it turns
+  ...path('core/track@1', 'bus-round', L.BUS_ROUND, { width: 3, surface: false, shoulder: 0, maxGrade: 0 },
     { title: 'Bus Round', what: 'The way the bus drives: from the camp to Bombay Beach, past the inn, down to the beach, past the café and back.', aliases: ['bus road', 'bus line', 'bus route'], kind: 'road', role: 'minor', salience: 1 }),
-  ...street('town-entry', L.ENTRY, 'Avenue A North', ['town entry', 'way to the highway'], 8),
+  ...L.TURNS.flatMap((line, i) => path('core/track@1', `bus-turn-${i + 1}`, line, { width: 3, material: 'gravel', shoulder: 0, maxGrade: 0 })),
+  ...street('town-entry', L.ENTRY, 'Avenue A North', ['town entry']),
   ...L.AVENUES.flatMap(([id]) => street(`avenue-${id}`, [[L.avenueX(id), north], [L.avenueX(id), south]], id === 'palms' ? 'Aisle of Palms' : `Avenue ${id.toUpperCase()}`, [id === 'palms' ? 'palms' : `${id} avenue`])),
   ...L.STREETS.flatMap(([id]) => street(`street-${id}`, [[west, L.streetZ(id)], [east, L.streetZ(id)]], `${id} Street`, [`${id} st`])),
   ...path('core/road@1', 'beach-road', L.BEACH_ROAD, { width: 9, material: 'gravel', kerb: false, shoulder: 0, lines: false },

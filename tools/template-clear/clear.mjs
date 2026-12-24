@@ -39,10 +39,10 @@ export const LIMITS = {
 
 // --- Plan geometry, metres (x, z); a box is {x, z, hx, hz, a, y0, y1} ------------------------------------------------
 const turn = (a, u, v) => [u * Math.cos(a) + v * Math.sin(a), -u * Math.sin(a) + v * Math.cos(a)];
-const corners = (b) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const [x, z] = turn(b.a, u * b.hx, v * b.hz); return [b.x + x, b.z + z]; });
+export const corners = (b) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => { const [x, z] = turn(b.a, u * b.hx, v * b.hz); return [b.x + x, b.z + z]; });
 const bounds = (p) => [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
 const meet = (a, b, m = 0) => a[0] < b[2] + m && b[0] < a[2] + m && a[1] < b[3] + m && b[1] < a[3] + m;
-function inside(p, x, z) {
+export function inside(p, x, z) {
   let r = false;
   for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) r = !r;
   return r;
@@ -68,7 +68,7 @@ export function into(a, b) {
 }
 
 // --- The facts, read as metres ----------------------------------------------------------------------------------------
-function groundOf(g) {
+export function groundOf(g) {
   const tiles = new Map(g.tiles.map((t) => { const b = Buffer.from(t.heights, 'base64'); return [`${t.tx},${t.tz}`, new Int32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))]; }));
   const M = g.tileM;
   return (x, z) => {
@@ -80,6 +80,12 @@ function groundOf(g) {
   };
 }
 
+/** One solid part `b` of the thing `t`, as it stands in the world. */
+export function boxOf(t, b, ground) {
+  const [X, Y, Z, W] = t.world, a = (W / 1000) * (Math.PI / 180), [u, v] = turn(a, b[0], b[1]), x = (X + u) / 1000, z = (Z + v) / 1000, y = t.worldShape ? (b[8] ? 0 : ground(x, z)) : Y / 1000;
+  return { x, z, hx: b[2] / 1000, hz: b[3] / 1000, a: a + (b[4] / 1000) * (Math.PI / 180), y0: y + b[5] / 1000, y1: y + b[6] / 1000 };
+}
+
 /** Everything of `facts` that lies where it can't. `sizes`: each thing's drawn size by its id, [across, up, along] in metres. */
 export function wrong(facts, sizes = new Map()) {
   const ground = groundOf(facts.ground), kind = new Map(facts.kinds.map((k) => [k.ref, k])), byId = new Map(facts.things.map((t) => [t.id, t]));
@@ -87,7 +93,7 @@ export function wrong(facts, sizes = new Map()) {
   const things = facts.things.map((t) => {
     const [X, Y, Z, W] = t.world, a = (W / 1000) * (Math.PI / 180), s = (t.scale_ppm ?? 1e6) / 1e6;
     const at = ([x, z]) => { const [u, v] = turn(a, x, z); return [(X + u) / 1000, (Z + v) / 1000]; };
-    const boxes = (t.solids ?? []).map((b) => { const [x, z] = at(b), y = t.worldShape ? (b[8] ? 0 : ground(x, z)) : Y / 1000; return { x, z, hx: b[2] / 1000, hz: b[3] / 1000, a: a + (b[4] / 1000) * (Math.PI / 180), y0: y + b[5] / 1000, y1: y + b[6] / 1000 }; });
+    const boxes = (t.solids ?? []).map((b) => boxOf(t, b, ground));
     const floors = (t.floors ?? []).map((f) => ({ ...f, p: f.polygon.map(at), up: f.y / 1000, abs: !!f.abs }));
     const size = sizes.get(t.id), k = kind.get(t.ref);
     let top = t; while (top.parent && byId.has(top.parent)) top = byId.get(top.parent);
