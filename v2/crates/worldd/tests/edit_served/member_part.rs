@@ -1191,8 +1191,8 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
 
 /// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
 /// it, and stays. The leader is at its place, so no walk of its own is counted; the build still says within 10 s that
-/// it waits and names who stands there. Within a minute the sheet is down or in its place, or, where the body stands
-/// under it, the build says that this is why it cannot go down; and once the body has gone the crew goes on.
+/// it waits and names who stands there. Within a minute the sheet is down or in its place: where the body stands under it,
+/// its crew has carried it aside. The body is never moved, and once it has gone the sheet is seated.
 #[test]
 fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_not_held_for_ever() {
     for (tag, dz) in [("there", 0), ("south", 500), ("north", -500)] {
@@ -1227,42 +1227,29 @@ fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_no
             }
             words.clone()
         };
-        let (mut said, mut down, mut under) = (None, None, None);
-        while down.is_none() && under.is_none() {
+        let stood = body_at(&y.w, body_of(&y.w, y.w.souls[2]));
+        let (mut said, mut down) = (None, None);
+        while down.is_none() {
             let since = world_since(&y.w, lifted);
             assert!(since <= Duration::from_secs(62), "{tag}: still held");
-            let words = hear(&y);
-            if said.is_none() && words.iter().any(|w| w.contains(&who)) {
+            if said.is_none() && hear(&y).iter().any(|w| w.contains(&who)) {
                 said = Some(since);
-            }
-            if words
-                .iter()
-                .any(|w| w.starts_with("edit.would-bury") && w.contains(&who))
-            {
-                under = Some(since);
             }
             if over(&y) {
                 down = Some(since);
             }
             pass(&y.w, Duration::from_secs(1));
         }
-        println!("#9242 {tag}: named {said:?}, over {down:?}, under it {under:?}");
+        println!("#9242 {tag}: named {said:?}, over {down:?}");
         assert!(
             said.is_some_and(|t| t <= Duration::from_secs(12)),
             "{tag}: named {said:?}"
         );
-        if under.is_some() {
-            y.walk(&[(2, (1_105, -6_000))], "Soul 3 goes");
-            let gone = world_tick(&y.w);
-            while !over(&y) {
-                hear(&y);
-                assert!(
-                    world_since(&y.w, gone) <= Duration::from_secs(40),
-                    "{tag}: held on after Soul 3 has gone"
-                );
-                pass(&y.w, Duration::from_secs(1));
-            }
-        }
+        assert_eq!(body_at(&y.w, body_of(&y.w, y.w.souls[2])), stood);
+        y.walk(&[(2, (1_105, -6_000))], "Soul 3 goes");
+        let seated = seated_in(&y, site, y.slots["s1"], stock);
+        hear(&y);
+        assert!(seated, "{tag}: seated once Soul 3 has gone");
     }
 }
 
@@ -1860,4 +1847,79 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
         );
     }
     assert!(phase(&y.w, stock, "souls:raised"));
+}
+
+/// #9242: a frame turned back on its way up comes down over somebody who has come to stand under it meanwhile and stays:
+/// it leans there, held. Whoever stopped it on its way up goes: the build stands it up again and seats it, and the one
+/// under it has not moved.
+#[test]
+fn i9242_a_frame_held_leaning_over_somebody_who_stays_is_stood_up_again() {
+    let (mut y, site, stock, _) = prepare_in(
+        "i9242-leans",
+        "upright_a",
+        (-3_200, -1_508),
+        3,
+        None,
+        false,
+        Layout::OnePlace,
+    );
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || phase(&y.w, stock, "souls:set-down"));
+    let ground = y.w.ground;
+    until(&y.w, || where_is(&y.w, stock).0 == Some(ground));
+    let lies = served_copy(&y.w).0;
+    let lies = lies
+        .tree()
+        .node(lies.tree().handle(stock).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+    let along = lies.orientation.rotate(v3(0, M, 0)).unwrap();
+    let off = |mm: i64| {
+        v3(
+            lies.position.x + along.x * mm / 1000,
+            0,
+            lies.position.z + along.z * mm / 1000,
+        )
+    };
+    let said = |y: &Yard| -> Vec<String> {
+        let words = track_words(&y.w, 0, stock).into_iter().map(|w| w.0);
+        words.skip_while(|w| w != "souls:raise").collect()
+    };
+    let wait = |y: &Yard, what: &str| {
+        let t0 = world_tick(&y.w);
+        while !phase(&y.w, stock, what) {
+            pass(&y.w, Duration::from_millis(100));
+            assert!(
+                world_since(&y.w, t0) < Duration::from_secs(60),
+                "never {what}: {:?}",
+                said(y)
+            );
+        }
+    };
+    y.hands[2].walk_to(ground, off(-1_200));
+    wait(&y, "souls:raise");
+    let got = socket_end(&mut y.hands[2].s);
+    assert_eq!(got.kind, 1, "behind the frame's foot: {got:?}");
+    y.hands[2].walk_to(ground, off(-300));
+    wait(&y, "souls:raise-waits");
+    // Under it, from the side, where it leans high enough for a body.
+    y.hands[3].walk_to(ground, off(1_300));
+    wait(&y, "souls:raise-held");
+    let under = body_of(&y.w, y.hands[3].soul);
+    let stood = body_at(&y.w, under);
+    println!("#9242 held over somebody at {stood:?}, {} mm from its foot: {:?}", super::super::member_unloaded::flat(stood, lies.position) / 1000, said(&y));
+    y.hands[2].walk_to(ground, off(-3_000));
+    let t0 = world_tick(&y.w);
+    while where_is(&y.w, stock).0 != Some(site) {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never stood up again: {:?}",
+            said(&y)
+        );
+    }
+    println!("#9242 seated {:?} on: {:?}", world_since(&y.w, t0), said(&y));
+    assert_eq!(body_at(&y.w, under), stood, "nobody moved the one under it");
+    assert!(!phase(&y.w, stock, "souls:lowered"), "never laid down");
 }

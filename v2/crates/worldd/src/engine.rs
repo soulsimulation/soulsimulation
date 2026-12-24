@@ -1101,6 +1101,9 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     departures: steps::Departures,
+    /// Each crew's ways aside in this lift (#9242).
+    asides: BTreeMap<Id, steps::Aside>,
+    no_asides: bool,
     leave_waits: BTreeMap<Id, Id>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
@@ -3389,15 +3392,20 @@ fn under(
                 .build(*id)
                 .map_or(sim::ground::HUMAN_RADIUS, |b| b.size.radius_mm())
                 * 1000;
-            let square = [
-                [p[0] - r, p[1] - r],
-                [p[0] + r, p[1] - r],
-                [p[0] + r, p[1] + r],
-                [p[0] - r, p[1] + r],
-            ];
-            sim::activity::carry::overlap(outline, &square)
+            stands_in(outline, p, r)
         })
         .collect()
+}
+
+/// Whether a body of radius `r` at `p` (µm) stands inside `outline`.
+fn stands_in(outline: &sim::activity::carry::Quad, p: [i64; 2], r: i64) -> bool {
+    let square = [
+        [p[0] - r, p[1] - r],
+        [p[0] + r, p[1] - r],
+        [p[0] + r, p[1] + r],
+        [p[0] - r, p[1] + r],
+    ];
+    sim::activity::carry::overlap(outline, &square)
 }
 
 /// Where side carrier `body` is among `carry`'s sides when the carry goes on without it (0.135 C5): its load's crew is
@@ -4175,6 +4183,10 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             departures: steps::Departures::default(),
+            asides: BTreeMap::new(),
+            // A debug build's switch, so that a test can hold a crew where it finds no place aside.
+            no_asides: cfg!(debug_assertions)
+                && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
             leave_waits: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
