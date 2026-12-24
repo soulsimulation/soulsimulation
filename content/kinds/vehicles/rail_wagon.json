@@ -78,9 +78,31 @@
     "model": "look:rail_wagon",
     "shape": {
       "shapes": [
-        {"kind":"extrude","at":[0,520,0],"polygon":[[-780,-1680],[780,-1680],[780,1680],[-780,1680]],"h":860,"tint":"body"},
-        {"kind":"box","at":[0,1420,0],"size":[1660,60,3460],"round":0,"tint":"trim"},
-        {"kind":"extrude","at":[0,380,0],"polygon":[[-580,-1780],[580,-1780],[580,1780],[-580,1780]],"h":140,"tint":"chassis"},
+        {"kind":"extrude","at":[0,410,0],"polygon":[[-760,-1780],[760,-1780],[760,1780],[-760,1780]],"h":80,"tint":"chassis"},
+        {"kind":"box","at":[-770,760,-1090],"size":[60,500,1260],"round":0,"tint":"body"},
+        {"kind":"box","at":[-770,1030,-1090],"size":[100,50,1300],"round":0,"tint":"trim"},
+        {"kind":"box","at":[-770,760,1090],"size":[60,500,1260],"round":0,"tint":"body"},
+        {"kind":"box","at":[-770,1030,1090],"size":[100,50,1300],"round":0,"tint":"trim"},
+        {"kind":"box","at":[770,760,-1090],"size":[60,500,1260],"round":0,"tint":"body"},
+        {"kind":"box","at":[770,1030,-1090],"size":[100,50,1300],"round":0,"tint":"trim"},
+        {"kind":"box","at":[770,760,1090],"size":[60,500,1260],"round":0,"tint":"body"},
+        {"kind":"box","at":[770,1030,1090],"size":[100,50,1300],"round":0,"tint":"trim"},
+        {"kind":"box","at":[0,980,-1700],"size":[1600,940,60],"round":0,"tint":"body"},
+        {"kind":"box","at":[0,1420,-1700],"size":[1660,60,100],"round":0,"tint":"trim"},
+        {"kind":"box","at":[0,980,1700],"size":[1600,940,60],"round":0,"tint":"body"},
+        {"kind":"box","at":[0,1420,1700],"size":[1660,60,100],"round":0,"tint":"trim"},
+        {"kind":"extrude","at":[-450,640,-1200],"polygon":[[-230,-190],[230,-190],[230,190],[-230,190]],"h":40,"tint":"seat"},
+        {"kind":"box","at":[-450,565,-1200],"size":[400,110,60],"round":0,"tint":"chassis"},
+        {"kind":"extrude","at":[450,640,-1200],"polygon":[[-230,-190],[230,-190],[230,190],[-230,190]],"h":40,"tint":"seat"},
+        {"kind":"box","at":[450,565,-1200],"size":[400,110,60],"round":0,"tint":"chassis"},
+        {"kind":"extrude","at":[-450,640,0],"polygon":[[-230,-190],[230,-190],[230,190],[-230,190]],"h":40,"tint":"seat"},
+        {"kind":"box","at":[-450,565,0],"size":[400,110,60],"round":0,"tint":"chassis"},
+        {"kind":"extrude","at":[450,640,0],"polygon":[[-230,-190],[230,-190],[230,190],[-230,190]],"h":40,"tint":"seat"},
+        {"kind":"box","at":[450,565,0],"size":[400,110,60],"round":0,"tint":"chassis"},
+        {"kind":"extrude","at":[-450,640,1200],"polygon":[[-230,-190],[230,-190],[230,190],[-230,190]],"h":40,"tint":"seat"},
+        {"kind":"box","at":[-450,565,1200],"size":[400,110,60],"round":0,"tint":"chassis"},
+        {"kind":"extrude","at":[450,640,1200],"polygon":[[-230,-190],[230,-190],[230,190],[-230,190]],"h":40,"tint":"seat"},
+        {"kind":"box","at":[450,565,1200],"size":[400,110,60],"round":0,"tint":"chassis"},
         {"kind":"cyl","at":[-600,350,1100],"r":350,"h":120,"segments":10,"tint":"wheel","roll":90000,"role":"wheel"},
         {"kind":"cyl","at":[600,350,1100],"r":350,"h":120,"segments":10,"tint":"wheel","roll":90000,"role":"wheel"},
         {"kind":"cyl","at":[-600,350,-1100],"r":350,"h":120,"segments":10,"tint":"wheel","roll":90000,"role":"wheel"},
@@ -89,17 +111,17 @@
         {"kind":"sphere","at":[0,450,-1900],"r":120,"segments":5,"tint":"chassis"}
       ],
       "round": 20,
-      "palette": {"body":"#3f6b4f","trim":"#c9b26b","chassis":"#2b2b2b","wheel":"#4a4f4d"},
+      "palette": {"body":"#3f6b4f","trim":"#c9b26b","chassis":"#2b2b2b","wheel":"#4a4f4d","seat":"#8a5a3a"},
       "tags": ["transport","vehicle","rail","train","wagon","moving"]
     }
   },
   "text": {
-    "card": "An open rail wagon with six seats; it goes where the locomotive pulls it.",
+    "card": "An open rail wagon with six seats; it runs coupled behind a locomotive.",
     "getting_around": "transport",
     "train": "train",
     "carriage": "carriage",
     "wagon": "wagon",
-    "howto_board": "Climb in and take a seat; the train carries you along its line."
+    "howto_board": "Wait at a stop until the train stands there, then take a seat; rise at the stop where you get off."
   },
   "card": {"text":"card","category":"getting_around","synonyms":["train","carriage","wagon"]},
   "howtos": {"board":{"text":"howto_board","steps":[{"form":"board"}]}}
