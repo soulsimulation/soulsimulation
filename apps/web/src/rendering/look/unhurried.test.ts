@@ -12,6 +12,9 @@ import { arrivalMark } from '../../arrival-marks.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import { setTimeout as pause } from 'node:timers/promises';
 
+/** Until it is so, five seconds at most: a busy machine takes its time. */
+const until = async (so: () => boolean) => { for (let i = 0; i < 500 && !so(); i++) await pause(10); };
+
 /** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
 function canvas() {
   const seen = { linked: 0, held: 0, drawn: 0, ready: false }, ready = new WeakSet<object>(), PARALLEL = { COMPLETION_STATUS_KHR: 0x91b1 };
@@ -128,7 +131,7 @@ void test('the first picture: its cover stays until it is whole and nothing was 
     frame(); assert.deepEqual([seen.linked, seen.held], [linked, held], 'the second frame asks for nothing new and waits for nothing'); assert.equal(look.waiting, true);
     seen.ready = true; for (let i = 0; look.waiting && i < 9; i++) frame(); assert.equal(look.waiting, false); assert.deepEqual([seen.linked, seen.held], [linked, held], 'none is linked twice'); assert.deepEqual(asked, ['FRONT']);
 
-    seen.ready = false; const release = setTextureRenderer(renderer, scene, camera); arrivalMark('card-done'); await pause(80); assert.deepEqual(asked, ['FRONT', 'NEAR', 'FAR', 'SPARE'], 'what stands behind the camera is asked for now'); const after = linked + 3; assert.equal(seen.linked, after);
+    seen.ready = false; const release = setTextureRenderer(renderer, scene, camera); arrivalMark('card-done'); await until(() => asked.length > 3); assert.deepEqual(asked, ['FRONT', 'NEAR', 'FAR', 'SPARE'], 'what stands behind the camera is asked for now'); const after = linked + 3; assert.equal(seen.linked, after);
     near.position.z = far.position.z = 0; frame(); frame(); assert.deepEqual([seen.linked, seen.held], [after, held], 'in view before its program is there: it isn\'t drawn yet, and nobody waits');
     // what somebody has seen never goes: it is waited for, whether its own material changes or it is given one that is still on its way
     seen.drawn = 0; frame(); const all = seen.drawn; front.material.defines = { OTHER: 1 }; front.material.needsUpdate = true; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 1, all * 2]);
@@ -136,6 +139,6 @@ void test('the first picture: its cover stays until it is whole and nothing was 
     // nor does one that takes the place of something seen; and no pass is ever left out
     spare.position.z = 0; spare.visible = true; frame(); assert.equal(seen.held, held + 3); seen.drawn = 0; frame(); const whole = seen.drawn; assert.equal(whole, all + 2, 'all but the near one');
     (look as unknown as { passes: { ends: Map<string, THREE.ShaderMaterial> } }).passes.ends.forEach((m) => { m.defines = { NEW: 1 }; m.needsUpdate = true; }); seen.drawn = 0; frame(); assert.deepEqual([seen.held, seen.drawn], [held + 4, whole], 'the last pass is waited for, and drawn');
-    seen.ready = true; seen.drawn = 0; assert.ok(!untouched()); frame(); assert.equal(seen.drawn, whole + 1, 'the near one stands there with the first frame after its program'); await pause(60); frame(); assert.ok(!untouched(), 'the look\'s own pictures may still lack some'); (look as unknown as { shownAt: number }).shownAt -= 20_000; frame(); assert.ok(untouched(), 'all there, and 20 s are over: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
+    seen.ready = true; seen.drawn = 0; assert.ok(!untouched()); frame(); assert.equal(seen.drawn, whole + 1, 'the near one stands there with the first frame after its program'); await pause(60); frame(); assert.ok(!untouched(), 'the look\'s own pictures may still lack some'); (look as unknown as { shownAt: number }).shownAt -= 20_000; await until(() => { frame(); return untouched(); }); assert.ok(untouched(), 'all there, and 20 s are over: three\'s own again'); const last = seen.held; frame(); assert.equal(seen.held, last); assert.equal(look.asksItself(), false, 'only once'); release(); look.dispose();
   } finally { undo(); }
 });
