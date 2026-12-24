@@ -206,6 +206,33 @@ fn a_change_begins_and_ends_where_the_walk_is() {
     }
 }
 
+/// One that hurries goes as it turns: right after the change began it is on its way, and it is there no later than a
+/// turn and then the way would take.
+#[test]
+fn one_that_hurries_goes_as_it_turns() {
+    for n in 0..200 {
+        let roam = made_up(n);
+        let t = some(n, 40, 0, 1_000_000 * S);
+        let c = made_way(n, &roam, t);
+        let run = &c.runs[0];
+        let from = c.stands();
+        let way = Way::new(from, run.to, run.speed, [0, 0]);
+        if way.len < 100_000 {
+            continue;
+        }
+        let begins = t + c.gliding();
+        let soon = c.read(begins + 400_000).expect("it is on its way").at;
+        assert!(Way::new(from, soon, 1, [0, 0]).len > 20_000, "case {n}");
+        let there = begins + way.dur().max(2 * HASTE);
+        assert_eq!(c.read(there).expect("it stays").at, run.to, "case {n}");
+        // Where it still goes, in order: the ends of its runs, the first left out once it is over.
+        let ends: Vec<Vec3> = c.runs.iter().map(|r| r.to).collect();
+        assert_eq!(c.ahead(begins), ends, "case {n}");
+        assert_eq!(c.ahead(there + run.stay + 1).first(), Some(&ends[1]));
+        assert_eq!(c.ahead(c.until()), Vec::new());
+    }
+}
+
 #[test]
 fn it_rests_where_its_rests_say_and_never_shorter() {
     for n in 0..200 {

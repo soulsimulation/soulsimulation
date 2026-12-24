@@ -8922,7 +8922,9 @@ impl Clock {
             .roaming
             .tick(tree, b, &entries, loads, &self.effects, now);
         if !out.is_empty() {
-            self.write_own(out, "the things the world moves");
+            let mut roaming = std::mem::take(&mut self.roaming);
+            roaming.write(out, |effects| self.try_own(effects));
+            self.roaming = roaming;
         }
     }
 

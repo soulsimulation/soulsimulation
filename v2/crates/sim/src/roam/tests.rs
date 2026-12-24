@@ -1,11 +1,13 @@
 //! Things that wander among walls and walkers (#10179), on a made-up yard: never in a wall, never a jump, nothing written
 //! while nobody is near, and how often somebody who walks is met all the same, counted.
 
+use std::cell::Cell;
+
 use replica::pose::Vec3;
 use replica::roam::{Doing, Moved, Walk, between, mix};
 use replica::time::Micros;
 
-use super::choose::{Choice, in_the_way};
+use super::choose::{Check, Choice, in_the_way};
 use super::keep::{Look, Mover, look, next_look, onto, stands};
 use super::*;
 
@@ -218,6 +220,94 @@ fn no_way_goes_through_a_wall() {
     }
     println!("places: {places} for 120 things, {few} have fewer than three");
     assert!(few <= 6, "{few}");
+}
+
+/// A walk holds on the ground it was chosen on, and no longer once a wall stands across one of its ways or on one of its
+/// places.
+#[test]
+fn a_walk_is_found_out_when_a_wall_is_put_in_its_ways() {
+    let holds = |walk: &Walk, yard: &Yard| {
+        let mut check = Check::default();
+        loop {
+            if let Some(holds) = check.step(walk, yard) {
+                return holds;
+            }
+        }
+    };
+    let mut across = 0;
+    for n in 0..60 {
+        let mut yard = Yard::new();
+        let thing = Thing::new(&yard, n, if n % 2 == 0 { SMALL } else { LARGE }, 0);
+        let walk = thing.moved.roam.walk();
+        assert!(holds(walk, &yard), "case {n}");
+        let [a, .., b] = &walk.places[..] else {
+            continue;
+        };
+        let at = match n % 3 {
+            0 => flat(*b),
+            _ => [(a.x + b.x) / 2, (a.z + b.z) / 2],
+        };
+        let half = 100_000;
+        yard.0
+            .push([at[0] - half, at[1] - half, at[0] + half, at[1] + half]);
+        assert!(!holds(walk, &yard), "case {n}");
+        across += 1;
+    }
+    assert!(across >= 50, "{across}");
+}
+
+/// Work in one step of a choice or of a check is bounded: one place, and one short piece of a way or one straight way from
+/// where the thing is.
+#[test]
+fn one_step_asks_for_little_ground() {
+    /// What was asked: how many places and ways, and the longest way, µm.
+    struct Counts(Yard, Cell<(usize, i64)>);
+    impl Counts {
+        fn asked(&self, long: i64) {
+            let (n, most) = self.1.get();
+            self.1.set((n + 1, most.max(long)));
+        }
+    }
+    impl Ground for Counts {
+        fn rest(&self, p: [i64; 2]) -> Option<Vec3> {
+            self.asked(0);
+            self.0.rest(p)
+        }
+        fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3> {
+            self.asked(dist(flat(from), to));
+            self.0.way(from, to)
+        }
+    }
+    let wide = Wants {
+        within: 15 * M,
+        ..SMALL
+    };
+    let ground = Counts(Yard(Vec::new()), Cell::default());
+    let home = Vec3::new(0, 0, 0);
+    let mut choice = Choice::new(7, [0, 0], home, wide, Vec::new(), Vec::new());
+    let mut steps = 0;
+    let walk = loop {
+        ground.1.set((0, 0));
+        let walk = choice.step(&ground);
+        let (asked, long) = ground.1.get();
+        assert!(asked <= 2 && long <= 4 * M, "{asked} asked, {long} um");
+        steps += 1;
+        if let Some(walk) = walk {
+            break walk;
+        }
+    };
+    assert!(walk.places.len() > 4 && steps > 100, "{steps} steps");
+    let mut check = Check::default();
+    loop {
+        ground.1.set((0, 0));
+        let holds = check.step(&walk, &ground);
+        let (asked, long) = ground.1.get();
+        assert!(asked <= 2 && long <= 4 * M, "{asked} asked, {long} um");
+        if let Some(holds) = holds {
+            assert!(holds);
+            break;
+        }
+    }
 }
 
 #[test]
