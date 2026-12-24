@@ -3852,9 +3852,7 @@ impl Engine {
                     Err(r) => {
                         let first = match &waiting {
                             None => true,
-                            Some((_, gives)) => {
-                                *gives && !yields && r.refusal.name != CREW_MISSING
-                            }
+                            Some((_, gives)) => *gives && !yields && r.refusal.name != CREW_MISSING,
                         };
                         if first {
                             waiting = Some((r, yields));

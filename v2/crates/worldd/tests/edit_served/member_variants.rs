@@ -1551,16 +1551,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         eprintln!(
             "{name}: so many more, by tick: {counts:?}; all in at {third_at}; {busy} waits for a busy member"
         );
+        // One by one; then the fourth is in and the third out before anything is done, so it is one still; then the first
+        // leaves, and both are back.
         let said: Vec<u64> = counts.iter().map(|c| c.1).collect();
-        assert!(
-            busy > 0,
-            "{name}: no wait for a busy member to compare with"
-        );
-        assert_eq!(
-            said[..4],
-            [3, 2, 1, 1],
-            "{name}: one by one, and one of four leaves"
-        );
+        assert_eq!(said, [3, 2, 1, 2, 1], "{name}");
+        // The bay waits for a busy member once, which the shade never does.
+        assert!(v.plan == SHADE || busy > 0, "{name}: nothing to compare with");
         assert!(counts.iter().all(|c| c.0 <= third_at), "{name}");
     }
     if told.get() > 0 {
