@@ -655,9 +655,7 @@ fn eden_s_next_start_counts_the_places_its_things_get() {
             *counts.entry(format!("{name}: more places")).or_default() += 1;
         }
         let sizes = replica::tree::Sizes::of(entry);
-        let less = |n: &u64| {
-            sim::forms::amounts::no_point(&sizes, now.as_ref(), *n).is_some()
-        };
+        let less = |n: &u64| sim::forms::amounts::no_point(&sizes, now.as_ref(), *n).is_some();
         if sizes.pointed.iter().any(less) {
             *counts
                 .entry(format!("{name}: fewer than its entry has"))

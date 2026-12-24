@@ -290,9 +290,10 @@ impl Site {
 
     /// Where Soul `who` is, by the log.
     fn whereabouts(&self, who: usize) -> Vec3 {
+        let body = body_of(&self.w, self.w.souls[who]);
         let copy = served_copy(&self.w).0;
         let tree = copy.tree();
-        let node = tree.node(tree.handle(self.w.souls[who]).unwrap()).unwrap();
+        let node = tree.node(tree.handle(body).unwrap()).unwrap();
         node.place().unwrap().position
     }
 }
