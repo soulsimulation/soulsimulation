@@ -56,6 +56,11 @@ void test('nine reads near by and four farther off, always the same ones, withou
   assert.equal(count('sunMany'), 9); assert.equal(count('sunFour'), 4); const own = text.slice(text.indexOf('#define LOOK_SUN_SHADE'), text.indexOf('float lookSunShade()')); assert.ok(!/getShadow|interleaved|gl_FragCoord/.test(own));
 });
 
+void test('nine reads of the still things reach across a whole hall, so that a texel drawn out by a grazing sun shows no tooth', () => {
+  const from = (text: string) => Number(/float sunFar\(\) \{ return smoothstep\( ([\d.]+), /.exec(text)![1]); assert.ok(from(patched(new THREE.MeshStandardMaterial())) >= 70);
+  assert.equal(from(patched(new THREE.MeshStandardMaterial(), false)), 12, 'the sixteen stay near by: they are dearer');
+});
+
 void test('near by as the page reads it, far off by four reads that are always the same, each in a place of its own seen from either side', () => {
   assert.notEqual(sunShadePatch.variant!(record(true)), sunShadePatch.variant!(record(false)), 'light.placedReads off: a program of its own');
   const text = patched(new THREE.MeshStandardMaterial(), false); assert.match(text, /#define LOOK_SUN_SHADE lookSunShade\(\)/); assert.match(text, /#define sunMany\([^\n]*getShadow\( map,/); assert.match(text, /if \( far < 1\.0 \)[^;]*sunMany\( map,/);

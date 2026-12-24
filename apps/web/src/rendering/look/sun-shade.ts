@@ -3,7 +3,7 @@
  *  is the mean of many texels, and one read gives four of them, weighed by where it falls. So the reads are placed and
  *  weighed by the texels themselves: nine cover 6 x 6, with a weight that ends at nothing, and the edge is as even as with the
  *  page's own sixteen (../WorldLook.ts, stableShadowPCF), whose places know nothing of the texels, and without their grain.
- *  Farther off, where a pixel is nearly as wide as a texel, four over 4 x 4 are enough; between the two one fades into the
+ *  Far off, where even a texel drawn out by a grazing sun is small, four over 4 x 4 are enough; between the two one fades into the
  *  other, so that no line shows. With `light.placedReads` off it is the page's sixteen near by and four at the corners of
  *  a turned square farther off.
  *  What moves lies in a map of its own, with texels small enough that four do at any distance: nine there would blur a body
@@ -15,9 +15,10 @@ import * as THREE from 'three';
 import { insertShaderText } from './material-hooks.ts';
 import type { LookPatch } from './registry.ts';
 
-/** Metres from the eye: only the many reads up to the first, only the four from the second on. Nine are cheap enough to last
- *  until a texel is hardly wider than a pixel, and two ways at once are asked only in a narrow ring. */
-const NINE = [24, 30] as const, SIXTEEN = [12, 30] as const;
+/** Metres from the eye: only the many reads up to the first, only the four from the second on. Nine last that long because a
+ *  texel is drawn out where the sun grazes: on a curved rib 50 m off one was still a dozen pixels long, and with four reads
+ *  each showed as a tooth. Two ways at once are asked only in a narrow ring. */
+const NINE = [90, 110] as const, SIXTEEN = [12, 30] as const;
 /** The square's shadows fade over its last metres; `uSunRim`: how much of the square, side by side, that is. */
 const RIM = 5;
 export const sunShadeUniforms = { uSunRim: { value: 0 } };
