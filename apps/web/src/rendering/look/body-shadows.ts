@@ -96,10 +96,12 @@ export const stillShade: LookPatch = {
   patch: (shader) => askStillMap(shader),
 };
 const LIGHTS = '#include <lights_fragment_begin>';
-/** Both maps where a surface receives shadows, else the still one alone. False where the page has no such map. */
+/** Both maps where a surface receives shadows, else the still one alone. False where the page has no such map. With the map of
+ *  a whole space (sun-shade.ts) the same choice stands there a second time, under names of its own. */
 export function askStillMap(shader: LookShader, lights: string = THREE.ShaderChunk.lights_fragment_begin): boolean {
-  const both = /\? min\( (getShadow\( directionalShadowMap\[ i \][^;]*\)), (getShadow\( directionalShadowMap\[ 1 \][^;]*\)) \) : 1\.0;/;
-  if (!shader.fragmentShader.includes(LIGHTS) || !both.test(lights)) return false;
-  shader.fragmentShader = shader.fragmentShader.replace(LIGHTS, () => lights.replace(both, (_, own: string, still: string) => `? min( ${own}, ${still} ) : ${still};`));
+  const both = /\? min\( (getShadow\( directionalShadowMap\[ i \][^;]*\)), (getShadow\( directionalShadowMap\[ 1 \][^;]*\)) \) : 1\.0;/, whole = '? LOOK_SUN_SHADE : 1.0;';
+  if (!shader.fragmentShader.includes(LIGHTS) || !both.test(lights) || (lights.includes('LOOK_SUN_SHADE') && !lights.includes(whole))) return false;
+  const text = lights.replace(whole, '? LOOK_SUN_SHADE : LOOK_SUN_STILL;').replace(both, (_, own: string, still: string) => `? min( ${own}, ${still} ) : ${still};`);
+  shader.fragmentShader = shader.fragmentShader.replace(LIGHTS, () => text);
   return true;
 }

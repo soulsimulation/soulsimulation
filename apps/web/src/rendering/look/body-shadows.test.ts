@@ -57,6 +57,11 @@ test('a named body asks the still map for shade, with no texture more', () => {
   assert.match(line, /receiveShadow \) \? min\( .* \) : getShadow\( directionalShadowMap\[ 1 \][^;]* vDirectionalShadowCoord\[ 1 \] \);$/, 'not received: the still map alone, never the one with the bodies in it');
   assert.equal((line.match(/\(/g) ?? []).length, (line.match(/\)/g) ?? []).length); assert.equal(of(shader.fragmentShader).match(/uniform [^;]*sampler/g)!.length, before);
   assert.equal(askStillMap({ ...shader, fragmentShader: THREE.ShaderLib.physical.fragmentShader } as never, THREE.ShaderChunk.lights_fragment_begin), false, 'a page without the still map: left alone');
+  // the map of a whole space (#10248) puts a branch of its own before the page's: there, too, a body must ask
+  const fresh = () => ({ ...shader, fragmentShader: THREE.ShaderLib.physical.fragmentShader }), wide = fresh(), odd = fresh(), branch = 'directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;';
+  if (!lights.includes('LOOK_SUN_SHADE')) assert.equal(askStillMap(wide as never, `#ifdef LOOK_SUN_SHADE\n${branch}\n#else\n${lights}\n#endif`), true); else assert.equal(askStillMap(wide as never, lights), true);
+  assert.match(wide.fragmentShader, /receiveShadow \) \? LOOK_SUN_SHADE : LOOK_SUN_STILL;/); assert.match(wide.fragmentShader, /: getShadow\( directionalShadowMap\[ 1 \]/); assert.doesNotMatch(wide.fragmentShader, /LOOK_SUN_SHADE : 1\.0/);
+  assert.equal(askStillMap(odd as never, `${lights}\nfloat x = LOOK_SUN_SHADE * 2.0;`), false, 'a branch it does not know: left alone, with a warning');
 });
 
 test('only named bodies, and none on phones', () => {
