@@ -381,7 +381,7 @@ fn an_end_between_the_files_and_their_bundle_leaves_no_name_without_its_file() {
             left: &left,
             took: &took,
         };
-        let mut all = || {
+        let all = || {
             let mut a = Archiver::open(to, PREFIX, &w.header, w.root, w.place())?;
             for (n, p) in parts.iter().enumerate() {
                 a.push(n as u64, p.clone())?;
@@ -405,12 +405,14 @@ fn an_end_between_the_files_and_their_bundle_leaves_no_name_without_its_file() {
     let whole = Memory::default();
     let (end, took) = run(&whole, usize::MAX);
     end.expect("archives");
+    // Among the files, now and then, and wherever the archiver goes from them to something else or back.
     let file = |n: usize| took[n].contains("/f/");
     let turns: Vec<usize> = (1..took.len())
         .filter(|n| file(*n) || file(*n - 1))
         .filter(|n| file(*n) != file(*n - 1) || n % 20 == 0)
         .collect();
-    assert!(turns.len() >= 6, "{turns:?} of {took:?}");
+    let bundle_next = |n: &&usize| file(**n - 1) && took[**n].contains("/bundles/");
+    assert_eq!(turns.iter().filter(bundle_next).count(), 2, "{turns:?}");
     for left in turns {
         let store = Memory::default();
         let end = run(&store, left).0.expect_err("ended");
@@ -423,10 +425,10 @@ fn an_end_between_the_files_and_their_bundle_leaves_no_name_without_its_file() {
     }
 }
 
-/// A fork's bundle holds the public state twice, the one its log begins with and the one at its start: both name the
-/// ground by its files, and an edit in the fork is in the second alone.
+/// A fork's bundle holds the ground more than once. Each names it by its files, as it stood: before an edit in the fork,
+/// in the edit's minute both as it was and as it is then, and after it.
 #[test]
-fn a_forks_bundles_name_a_large_ground_twice() {
+fn a_forks_bundles_name_a_large_ground_wherever_they_hold_it() {
     use replica::ids::Version;
     let dir = std::env::temp_dir().join(format!("large-ground-fork-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -532,8 +534,13 @@ fn a_forks_bundles_name_a_large_ground_twice() {
         seen.entry(key).or_default().push(now == hill);
     }
     let seen: Vec<Vec<bool>> = seen.into_values().collect();
-    assert!(seen.iter().all(|s| s.len() >= 2 && !s[0]), "{seen:?}");
-    assert!(seen.last().expect("bundles")[1], "{seen:?}");
+    assert!(seen.iter().all(|s| s.len() >= 2), "{seen:?}");
+    let [before, during, after] = seen.as_slice() else {
+        panic!("three minutes: {seen:?}")
+    };
+    assert!(!before.contains(&true), "{seen:?}");
+    assert!(during.contains(&false) && during.contains(&true));
+    assert!(!after.contains(&false), "{seen:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
