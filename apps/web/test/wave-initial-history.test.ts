@@ -11,6 +11,7 @@ import { Spatial } from '../../../mars/viewer/engine/spatial/service.ts';
 import { emptyWorld, human } from '../../../mars/viewer/engine/world/factory.ts';
 import { TakeRecorder } from '../../../mars/viewer/engine/take/recorder.ts';
 import { openGround } from '../../../mars/viewer/engine/test/frame-fixtures.ts';
+import { chunkOf } from '../src/v2-engine/takes.ts';
 import { poseV1 } from '../../../mars/viewer/engine/social/pose.ts';
 const DT = .05, ID = 'cold_join_wave';
 async function glb(file: string) { const s = readFileSync(new URL('../../../mars/viewer/public/modular/environment/' + file, import.meta.url)), n = s.readUInt32LE(12), j = JSON.parse(s.subarray(20, 20 + n).toString()), bin = s.subarray(20 + n); j.materials = j.materials?.map(() => ({ pbrMetallicRoughness: { baseColorFactor: [.5, .5, .5, 1] } })); delete j.textures; delete j.images; delete j.samplers; let b = Buffer.from(JSON.stringify(j)); b = Buffer.concat([b, Buffer.alloc((4 - b.length % 4) % 4, 32)]); const h = Buffer.from(s.subarray(0, 20)); h.writeUInt32LE(20 + b.length + bin.length, 8); h.writeUInt32LE(b.length, 12); const out = Buffer.concat([h, b, bin]); return new GLTFLoader().parseAsync(out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength), ''); }
@@ -100,6 +101,24 @@ test('a world the new engine runs never waits for its past, and nobody jumps for
     const r = recording(), h = new WorldMotionHistory(null, new AbortController().signal);
     void h.start(r.chunks.slice(4, 10), 200, 30, 'same', () => 'same');
     assert.equal(h.enabled, true);
+});
+test('a page that started with less than the window hands on no more than the window once its stream holds more (#10441)', () => {
+    // twenty Souls, each holding a thing, in the new engine's parts of half a second; the stream holds 24 of them, the window reaches over 10
+    const Q = 2 ** 30, held = [{ observedAt: 0, entries: [{ id: 'cup', kind: 'fixture:cup@1', parent: 'native', slot: 7, pos: [0, 0, 0] as const, rot: [Q, 0, 0, 0] as const }] }];
+    const bodies = Array.from({ length: 20 }, (_, i) => ({ entity: `person${i}`, soul: `soul${i}`, name: 'Person', heading: 0, samples: [{ at: 0, p: [i, 0, 0] as [number, number, number] }], held: [], heldEntries: held, look: { family: 'humanoid', nativeBody: 'native', nativeKindHash: 'ab'.repeat(32), nativeResources: [['souls:hand-left', 2, 7], ['souls:hand-right', 2, 4]] } }));
+    const live = Array.from({ length: 24 }, (_, i) => chunkOf(bodies as never, 200 + i * 10, { rulesVersion: 'held-crowd', datetime: null }, 10) as unknown as Parameters<WorldMotionHistory['history']>[1]);
+    const h = new WorldMotionHistory(null, new AbortController().signal);
+    void h.start(live.slice(0, 3), 230, 30, 'same', () => 'same');
+    assert.equal(h.enabled, false); assert.equal(h.loading, false);
+    const own = live[21], tick = 415, given = h.history(live, own, tick);
+    assert.deepEqual(given.map(c => c.fromTick), [330, 340, 350, 360, 370, 380, 390, 400, 410, 420]);
+    const asked = (chunks: readonly { take: unknown }[]) => {
+        const people = new TakePeople(own.take), inner = people as unknown as { heldSample(...a: unknown[]): unknown }, was = inner.heldSample.bind(people);
+        let n = 0; inner.heldSample = (...a) => { n++; return was(...a); };
+        try { people.setWaterHistory(chunks.map(c => c.take) as never); people.show((tick - own.fromTick) * DT, tick * DT); return n; } finally { people.dispose(); }
+    };
+    console.log(JSON.stringify({ chunksHeld: live.length, chunksGiven: given.length, pastPosesWithAll: asked(live), pastPosesWithTheWindow: asked(given) }));
+    assert.ok(asked(given) < asked(live) / 2, 'fewer than half the past poses');
 });
 test('initial history settles owner/error/short/foreign/gap/conflict fallbacks without refetching', async () => {
     const r = recording(), live = r.chunks.filter(c => c.toTick <= 200 && c.toTick > 160), selected = r.chunks.find(c => c.fromTick === 160)!, ctl = new AbortController();
