@@ -48,6 +48,24 @@ fn surface(pieces: Vec<Piece>) -> Surface {
     Surface::new(Id::new(Scope([7; 16]), 2).unwrap(), pieces)
 }
 
+/// A triangle of no area along the ground's end is no ground: the end beside it is told as without it.
+#[test]
+fn a_triangle_of_no_area_hides_no_end_of_the_ground() {
+    let plain = piece(&square(1_000, 1_000, 2_000), 0);
+    let slant = piece(&[[1_000, 1_000], [3_000, 1_500], [2_000, 3_000]], 0);
+    for (whole, middle) in [(plain, [3_000, 0, 2_000]), (slant, [2_000, 0, 1_250])] {
+        // On its first or second side, seen from the other way.
+        let k = u32::from(middle[0] == 3_000);
+        let mut flat = whole.clone();
+        flat.vertices.push(middle);
+        let last = flat.vertices.len() as u32 - 1;
+        flat.triangles.push([k + 1, k, last]);
+        let ends = surface(vec![whole]).edges((0, 0));
+        assert!(ends.len() >= 3);
+        assert_eq!(surface(vec![flat]).edges((0, 0)), ends);
+    }
+}
+
 /// Inside, off its rim, in a wide and in a small hole, exactly on the lines of the cells and beside them, where two
 /// pieces lie above one another, and after pieces of it were cut again: the point and its piece are the ones that every
 /// triangle read gives, and so are they among the points a rule keeps.
