@@ -59,7 +59,9 @@ fn kept() -> Kept {
     }
 }
 
+/// It times its steps and prints them; nothing is decided by the clock.
 #[test]
+#[allow(clippy::disallowed_methods)]
 fn i10182_with_nobody_near_a_step_asks_nothing_of_the_world() {
     let mut u = kept().under.unwrap();
     let asked = std::cell::Cell::new(0);
