@@ -5361,11 +5361,16 @@ impl Clock {
     /// (`edit.map-unchecked` when no maps were prepared).
     ///
     /// One whose spot another thing came to rest on since its check is planned again on the world as it is now, before it
-    /// is written ([`crate::setdown::came`]); one whose maps went stale is refused before that. Of those that chose one
-    /// spot in one tick the first is written, so each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is
-    /// refused by name, the thing still in the hand, and never written into another.
+    /// is written ([`crate::setdown::came`], which also counts what the forms put there and is written after this);
+    /// one whose maps went stale is refused before that. Of those that chose one spot in one tick the first is written, so
+    /// each round there is one fewer; past [`SET_DOWN_AGAIN`] rounds it is refused by name, the thing still in the hand,
+    /// and never written into another.
     fn set_downs(&mut self, now: Micros) {
         let mut kept = Vec::new();
+        let lands = match self.set_down.is_empty() {
+            true => Vec::new(),
+            false => self.landing(),
+        };
         for (id, checked) in std::mem::take(&mut self.set_down) {
             let mut checked = checked;
             let asked = self.set_down_out.remove(&id);
@@ -5426,7 +5431,7 @@ impl Clock {
             // for a set-down being committed: a tick counted from past its start says so to the recorder.
             let clock = self.opened(now);
             if let (Ok((c, _)), Some((mut a, again)), Some(e)) = (&checked, asked, &self.engine)
-                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c)
+                && crate::setdown::came(self.replica.tree(), e.hand_rules(), c, &lands)
             {
                 keep(&mut checked);
                 if again < self.set_down_again {
@@ -8534,6 +8539,16 @@ impl Clock {
             }),
             None => Ok(()),
         }
+    }
+
+    /// What the forms bring to rest that is worked out and not written yet: this tick's, written after the edits and the
+    /// set-downs ([`Clock::write_forms`]), and what waits for its walkers' maps ([`Clock::hold_solids`]).
+    fn landing(&self) -> Vec<crate::setdown::Landing> {
+        let forms = &self.forms.forms;
+        let solid = forms.map_effects.iter().flat_map(|(_, group)| group);
+        let held = self.held.values().flat_map(|h| &h.first);
+        let all = forms.out.iter().chain(solid).chain(held);
+        crate::setdown::landing(self.replica.tree(), all)
     }
 
     /// The creator's weather a batch asks for (#3695), checked against world time `now`: none when it sets no weather
