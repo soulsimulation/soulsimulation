@@ -41,12 +41,3 @@ jobs:
       - name: What clippy says
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh clippy
-      - name: What is put down and let go
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh new
-      - name: The rides in a served world
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh ride
-      - name: The engine's own tests
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh lib

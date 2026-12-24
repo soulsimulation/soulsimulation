@@ -351,7 +351,15 @@ pub fn follow(
         subtree(tree, node, &mut all);
     }
     let mut boxes = crate::places::Boxes::default();
-    read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes)
+    let done = read_where_they_rest(slots, town, c, tree, entries, all, &mut boxes);
+    slots.followed(|thing| !on_its_way(tree, thing));
+    done
+}
+
+/// Whether `thing` is on its way as `tree` has it (#4932): one that is put down is, until that is written.
+fn on_its_way(tree: &Tree, thing: Id) -> bool {
+    let n = tree.handle(thing).and_then(|h| tree.node(h));
+    n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
 }
 
 /// Each of `things` that has places and rests under a floor has them registered again where it rests ([`follow`]).
@@ -368,7 +376,8 @@ fn read_where_they_rest(
     let ground = Some(town.ground);
     let mut done = BTreeSet::new();
     for thing in things {
-        if slots.place(thing).is_none() {
+        // One that is put down is read where it stands then, once that is written.
+        if slots.place(thing).is_none() || slots.is_put_down(thing) && on_its_way(tree, thing) {
             continue;
         }
         let rests = rests(tree, town.ground, thing);
