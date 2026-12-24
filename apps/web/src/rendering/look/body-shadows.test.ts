@@ -56,8 +56,9 @@ test('a body asks both of the sun\'s maps and takes the darker, with no texture 
   // the map of a whole space (#10248) puts a branch of its own before the page's: there, too, a body must ask
   const whole = 'directLight.color *= ( directLight.visible && receiveShadow ) ? LOOK_SUN_SHADE : 1.0;', lights = page.includes('LOOK_SUN_SHADE') ? page : `#ifdef LOOK_SUN_SHADE\n${whole}\n#else\n${page}\n#endif`;
   const shader = fresh(); assert.equal(askMaps(shader as never, lights), true);
-  const lines = shader.fragmentShader.split('\n').filter((l) => l.includes('directLight.color *=') && l.includes('BODY_SUN')); assert.equal(lines.length, 2);
-  for (const line of lines) assert.match(line, /\? [^:]* : min\( BODY_SUN\( 1, 0\.0 \), BODY_SUN\( 0, uBodyDeep \) \);$/, 'the darker of the two, never one times the other');
+  const lines = shader.fragmentShader.split('\n').filter((l) => l.includes('directLight.color *=') && l.includes('bodyLit')); assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /\? [^:]* : bodyLit\( max\( dot\( geometryNormal, directLight\.direction \), .*\) \);$/);
+  assert.match(shader.fragmentShader, /min\( lit, BODY_SUN\( 0, uBodyDeep, \d+ \) \)/, 'the darker of the two, never one times the other');
   assert.equal(count(of(shader.fragmentShader), samplers), before);
   const plain = fresh(); assert.equal(askMaps(plain as never, THREE.ShaderChunk.lights_fragment_begin), false, 'a page without the second map: left alone'); assert.equal(plain.fragmentShader, fresh().fragmentShader);
   assert.equal(askMaps(fresh() as never, lights.replace(whole, whole.replace('LOOK', '2.0 * LOOK'))), false, 'a branch it does not know: left alone, with a warning');

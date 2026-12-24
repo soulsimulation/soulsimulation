@@ -116,7 +116,7 @@ const GLSL = /* glsl */`
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS == 2
 uniform float uBodyDeep;
 #ifdef SHADOWMAP_TYPE_PCF
-float bodySun( sampler2DShadow map, DirectionalLightShadow s, vec3 at, float nearer ) {
+float bodySun( sampler2DShadow map, DirectionalLightShadow s, vec3 at, float nearer, int reads ) {
 	#ifdef USE_REVERSED_DEPTH_BUFFER
 		at.z -= s.shadowBias - nearer;
 	#else
@@ -124,15 +124,21 @@ float bodySun( sampler2DShadow map, DirectionalLightShadow s, vec3 at, float nea
 	#endif
 	if ( any( lessThan( at.xy, vec2( 0.0 ) ) ) || any( greaterThan( at.xy, vec2( 1.0 ) ) ) || at.z > 1.0 ) return 1.0;
 	float lit = 0.0; vec2 wide = s.shadowRadius / s.shadowMapSize;
-	for ( int k = 0; k < 16; k ++ ) lit += texture( map, vec3( at.xy + vogelDiskSample( k, 16, 0.0 ) * wide, at.z ) );
-	return mix( 1.0, lit * 0.0625, s.shadowIntensity );
+	for ( int k = 0; k < reads; k ++ ) lit += texture( map, vec3( at.xy + vogelDiskSample( k, reads, 0.0 ) * wide, at.z ) );
+	return mix( 1.0, lit / float( reads ), s.shadowIntensity );
 }
-#define BODY_SUN( i, nearer ) bodySun( directionalShadowMap[ i ], directionalLightShadows[ i ], vDirectionalShadowCoord[ i ].xyz, nearer )
+#define BODY_SUN( i, nearer, reads ) bodySun( directionalShadowMap[ i ], directionalLightShadows[ i ], vDirectionalShadowCoord[ i ].xyz, nearer, reads )
 #else
-#define BODY_SUN( i, nearer ) getShadow( directionalShadowMap[ i ], directionalLightShadows[ i ].shadowMapSize, directionalLightShadows[ i ].shadowIntensity, directionalLightShadows[ i ].shadowBias - nearer, directionalLightShadows[ i ].shadowRadius, vDirectionalShadowCoord[ i ] )
+#define BODY_SUN( i, nearer, reads ) getShadow( directionalShadowMap[ i ], directionalLightShadows[ i ].shadowMapSize, directionalLightShadows[ i ].shadowIntensity, directionalLightShadows[ i ].shadowBias - nearer, directionalLightShadows[ i ].shadowRadius, vDirectionalShadowCoord[ i ] )
 #endif
+// how much sun is left. The side away from the sun gets none, and full shade gets no darker: nothing to ask there
+float bodyLit( float facing ) {
+	if ( facing <= 0.0 ) return 1.0;
+	float lit = BODY_SUN( 1, 0.0, 16 );
+	return lit > 0.0 ? min( lit, BODY_SUN( 0, uBodyDeep, 8 ) ) : lit;
+}
 #endif`;
-const BOTH = 'min( BODY_SUN( 1, 0.0 ), BODY_SUN( 0, uBodyDeep ) );';
+const BOTH = 'bodyLit( max( dot( geometryNormal, directLight.direction ), dot( geometryClearcoatNormal, directLight.direction ) ) );';
 /** Where a surface receives no shadows, both maps too, the first from beyond the body. False where the page has no second
  *  map. With the map of a whole space (sun-shade.ts) the same choice stands there a second time, under a name of its own. */
 export function askMaps(shader: LookShader, lights: string = THREE.ShaderChunk.lights_fragment_begin): boolean {
