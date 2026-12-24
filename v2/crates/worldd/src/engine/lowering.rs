@@ -1229,7 +1229,7 @@ mod tests {
         use replica::pose::Quat;
         let under = Some(Vec3::new(0, 0, zs[0] + BESIDE));
         let (mut e, mut tree, mut c, acts) =
-            crews_fixture(under, 400_000, 0, zs, true, false, None, None);
+            crews_fixture(under, 400_000, 0, zs, false, false, None, None);
         let town = town(&e, &tree, &acts[0]);
         let mut crews = Vec::new();
         for (act, z) in acts.iter().zip(zs) {
@@ -1248,7 +1248,8 @@ mod tests {
             assert!(!e.member(a, who), "SETUP: of no crew");
             let mut carry = e.carries.remove(&a).unwrap();
             let ground = carry.ground;
-            // As thick as its box says, as in `a_lowering_that_waits_for_somebody_under_it_says_who`.
+            // As thick as in `a_lowering_that_waits_for_somebody_under_it_says_who`; without that one's longer box, which
+            // leaves no room to either side between the two who hold it.
             carry.load.middle.y = 20_000;
             carry.load.half.y = 20_000;
             carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
