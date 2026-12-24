@@ -59,6 +59,22 @@ void test('the colour follows its panes: hidden with what they are part of, fade
   look.dispose();
 });
 
+void test('panes throw no shadow while the look is on, also those nobody has looked at yet; nothing else changes, and off gives it back', () => {
+  for (const tier of ['full', 'phone'] as const) {
+    const seen = pane('pane-1', true), unseen = new THREE.Mesh(seen.geometry, seen.material), film = pane('pane-2', false), rib = pane('rib', false), later = new THREE.Group(), clone = new THREE.Mesh(seen.geometry, (seen.material as THREE.Material).clone());
+    later.add(clone); const all = [seen, unseen, film, rib, clone]; for (const m of all) m.castShadow = true;
+    const { look, scene } = view(tier, seen, unseen, film, rib), casts = () => all.map((m) => m.castShadow), baked = { userData: {} as { stillChanged?: number } };
+    const frame = () => look.frame({ night: 0, light: { setLookScale() {}, baked } } as unknown as LookFrameContext), values = (thickness: number) => { look.values({ glass: { thickness } }); frame(); };
+    look.set(false); look.set(true); frame(); baked.userData = {}; // the page's lights have the cached one from the first frame on
+    assert.deepEqual(casts(), [false, false, true, true, true]); frame(); assert.equal(baked.userData.stillChanged, undefined, 'the shadow of still things is drawn anew only when one came or went');
+    scene.add(later); values(0.1); assert.deepEqual(casts(), [false, false, true, true, false]); assert.equal(baked.userData.stillChanged, 1);
+    unseen.removeFromParent(); frame(); assert.deepEqual(casts(), [false, true, true, true, false]); assert.equal(baked.userData.stillChanged, 2);
+    values(0); assert.deepEqual(casts(), [true, true, true, true, true]); values(0.1); assert.deepEqual(casts(), [false, true, true, true, false]);
+    look.set(false); assert.deepEqual(casts(), [true, true, true, true, true]); assert.equal(baked.userData.stillChanged, 5);
+    look.dispose();
+  }
+});
+
 /** What the shader does for one corner: above 0, its face is turned outwards. */
 function outwards(m: THREE.Mesh, corner: number) {
   const boxes = compile(m).uniforms.uPaneBody.value as THREE.Vector3[], at = new THREE.Vector3().fromBufferAttribute(m.geometry.attributes.position, corner).applyMatrix4(m.matrixWorld), n = new THREE.Vector3().fromBufferAttribute(m.geometry.attributes.normal, corner);

@@ -15,8 +15,10 @@
 // Which side of a pane is outside is told from the middle of the body it belongs to, see `paneBodies`.
 // One thing is shared by all materials of panes in a world: `uPaneWhole`, the opacity their files give them. Two files with
 // unlike opacities would need one each.
+// Panes throw no shadow: the sun comes in between the ribs' shadows.
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light in the glass's hue.
 import * as THREE from 'three';
+import type { Daylight } from '../../daylight.ts';
 import { filmMirror, isFilm, wearFilm } from './glass-film.ts';
 import { insertShaderText } from './material-hooks.ts';
 import type { LookRecord } from './record.ts';
@@ -262,6 +264,32 @@ export function paneBodies(meshes: Iterable<THREE.Mesh>): THREE.Box3[] {
   }
   return bodies.map((b) => b.box).sort((a, b) => long(a) - long(b));
 }
+/** The panes that threw a shadow before. While the look is on they throw none, on every tier: the page's shadow maps know
+ *  no colour, and a pane that keeps out all of the sun is not glass. */
+const shades = new Set<THREE.Mesh>();
+/** How often the scene is walked for panes nobody has looked at yet, for their shadow falls into view before they do. */
+const LOOK_AGAIN_MS = 500;
+let lookedAt = -Infinity;
+/** Returns true when a shadow came or went. */
+function noShadows(scene: THREE.Scene, record: LookRecord, again: boolean): boolean {
+  const glass = record.glass.thickness > 0, now = performance.now(); let differs = false;
+  for (const mesh of shades) {
+    const { root } = top(mesh);
+    if (root !== scene && (root as THREE.Scene).isScene) continue; // another view's
+    if (glass && root === scene) { if (mesh.castShadow) { mesh.castShadow = false; differs = true; } continue; }
+    mesh.castShadow = true; shades.delete(mesh); differs = true;
+  }
+  if (!glass || (!again && now - lookedAt < LOOK_AGAIN_MS)) return differs;
+  lookedAt = now;
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh, { material } = mesh;
+    if (!mesh.isMesh || !mesh.castShadow || !mesh.geometry.attributes._pane || Array.isArray(material) || !isPane(material, mesh, record)) return;
+    mesh.castShadow = false; shades.add(mesh); differs = true;
+  });
+  return differs;
+}
+/** The page keeps the shadow of still things until one of them comes, goes or moves (SunShadowCache.ts). */
+function shadowsAnew(light: Daylight | undefined) { const still = light?.baked; if (still) still.userData.stillChanged = ((still.userData.stillChanged as number | undefined) ?? 0) + 1; }
 const NOWHERE = { min: new THREE.Vector3().setScalar(1e9), max: new THREE.Vector3().setScalar(-1e9) };
 /** Where the panes stood when their bodies were last worked out. */
 let stood = new Map<THREE.Mesh, { at: THREE.Matrix4; geometry: THREE.BufferGeometry }>();
@@ -273,13 +301,18 @@ function placeBodies(meshes: readonly THREE.Mesh[]) {
 }
 registerLookFrame({
   id: 'panes', order: 60,
-  start: ({ scene }) => () => {
+  start: ({ scene, light }) => () => {
     for (const m of [...tints.keys()]) if (top(m).root === scene || tints.get(m)!.far.parent === scene) drop(m);
     // a mesh holds its whole world by its parents: none is kept, also of what was taken out of the scene before
     for (const m of found) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) found.delete(m); }
+    let differs = false;
+    for (const m of shades) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) { m.castShadow = true; shades.delete(m); differs = true; } }
+    if (differs) shadowsAnew(light);
     stood.clear();
   },
-  frame({ renderer, scene, record: { glass: v, tone }, tier, changed, night }) {
+  frame({ renderer, scene, light, record, tier, changed, night }) {
+    const { glass: v, tone } = record;
+    if (noShadows(scene, record, changed)) shadowsAnew(light);
     if (changed) {
       const c = new THREE.Color(v.dustColour);
       uniforms.uPane.value.set(Math.max(v.thickness, 1e-3), v.edge, Math.max(v.edgeWidth, 1e-3), v.roughness);
