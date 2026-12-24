@@ -51,6 +51,12 @@ test('edits faster than the work takes are shown all the same, and the last one 
   assert.ok(layer.groundChanges.count > 3, `${layer.groundChanges.count} shown while they came`); await settle(); await settle(); assert.equal(self.groundShown, last); assert.equal(drawn('0,0'), 4); layer.dispose();
 });
 
+test('a square drawn for the first time while the ground is made is of the new ground too', async () => {
+  const { layer, self, heights, drawn, settle } = await layerOf(300), more = self as unknown as { dropSector(key: string): void; placeSector(key: string, mesh: THREE.Mesh): void; sectorMesh(x: number, z: number, tiles: number[], fine: boolean): THREE.Mesh; tileRange(): number[] };
+  groundTime.now = raised(heights, 1, '0,0'); await settle(); more.dropSector('-1,0'); groundTime.now = raised(heights, 7, '0,0', '-1,0'); layer.followGround(); assert.ok(self.groundMaker!.busy);
+  more.placeSector('-1,0', more.sectorMesh(-1, 0, more.tileRange(), true)); assert.equal(drawn('-1,0'), 0); await settle(); assert.deepEqual([drawn('0,0'), drawn('-1,0')], [7, 7]); layer.dispose();
+});
+
 test('200 edits leave nothing behind', async () => {
   const { layer, self, heights, settle } = await layerOf(300), children = () => { let n = 0; layer.group.traverse(() => n++); return n; }, n = children(), squares = self.sectors.size; let made = 0, gone = 0;
   const watch = () => { for (const m of self.sectors.values()) if (!m.userData.watched) { m.userData.watched = true; made++; m.geometry.addEventListener('dispose', () => gone++); } }; watch();
