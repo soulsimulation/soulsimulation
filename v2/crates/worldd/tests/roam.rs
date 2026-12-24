@@ -277,6 +277,23 @@ impl W {
         );
         town.install(r.expect("the ground is cut again"), &done.part)
             .expect("installed");
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let doors = sim::links::Doors::new(self.live.header().clone(), im.rules.clone(), im.tree.to_state().next);
+        let fresh = Town::new(self.live.tree().frozen(), self.ground, doors).expect("fresh");
+        let on = |t: &Town, p: [i64; 2]| t.surfaces[&self.ground].place(self.ground, Frame { node: self.ground, slot: None }, Vec3::new(p[0], 0, p[1]), Quat::IDENTITY).is_ok();
+        let (mut more, mut less, mut both) = (Vec::new(), Vec::new(), 0);
+        for x in (-95 * 4)..(115 * 4) {
+            for z in (-45 * 4)..(105 * 4) {
+                let p = [x * 250_000, z * 250_000];
+                match (on(&self.bodies.town, p), on(&fresh, p)) {
+                    (true, false) => more.push(p),
+                    (false, true) => less.push(p),
+                    (true, true) => both += 1,
+                    _ => {}
+                }
+            }
+        }
+        println!("DBG build at {}: ground both {both}, only cut again {} {:?}, only fresh {} {:?}", self.now / 1000, more.len(), &more[..more.len().min(6)], less.len(), &less[..less.len().min(6)]);
         (done.names, done.part.effects.clone())
     }
 
@@ -687,6 +704,15 @@ fn ground_changes(starts: bool) {
         while w.moves() < ids.len() {
             w.tick(&[]);
             let gone = (w.now - begun) / M;
+            if gone >= 200 {
+                for id in &ids {
+                    let m = w.walk(*id).filter(|m| m.roam.walk().places.len() > 1);
+                    if m.is_none() {
+                        let at = w.at(*id);
+                        println!("DBG stuck {} at {at:?} stands {:?} home {:?} stands {:?} 112 {:?} 113 {:?} boxes {:?}", replica::world_model::show(*id), w.stands(flat(at)), w.home(*id), w.stands(flat(w.home(*id))), w.field(*id, F_ROAM), w.field(*id, F_ROAM_NOW), boxes.iter().filter(|b| inside(at, b) > -1_000_000).collect::<Vec<_>>());
+                    }
+                }
+            }
             assert!(gone < 200, "{} go on {gone} s after", w.moves());
         }
     }
@@ -1256,6 +1282,9 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
             let Some(m) = w.walk(*id) else { continue };
             let reads = m.at(w.now);
             let at = reads.at;
+            if w.stands(flat(at)).is_none() {
+                println!("DBG off {} at {at:?} t {} home {:?} 112 {:?} 113 {:?}", replica::world_model::show(*id), w.now / 1000, w.home(*id), w.field(*id, F_ROAM), w.field(*id, F_ROAM_NOW));
+            }
             assert!(w.stands(flat(at)).is_some(), "{id:?} at {at:?}");
             if let Some(was) = last.insert(*id, at) {
                 let gone = dist(flat(was), flat(at));
