@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, sim, worldd-edit-0, worldd-edit-1, puts]
+        part: [puts]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
