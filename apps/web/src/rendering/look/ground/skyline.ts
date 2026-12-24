@@ -21,10 +21,11 @@ const TEXELS = 36, WIDEST = 4096, TALLEST_ROWS = 512;
 /** The first, rough picture of a range has this share of them. */
 const ROUGH = 0.3;
 
+const FOOT = 1400;
 export const farUniforms = {
-  /** x: 1 over the metres of air that leave a third, on the plain; y: 1 with a sky of the look's own; z: 1 over the height by which
-   *  a third of the dust is left. */
-  uFarAir: { value: new THREE.Vector4(0, 0, 1 / 11000, 0) },
+  /** x: 1 over the metres of air that leave a third, on the plain; y: 1 with a sky of the look's own; z: 1 over the metres up
+   *  to which the ground's dust lies before a range's foot. */
+  uFarAir: { value: new THREE.Vector4(0, 0, 1 / FOOT, 0) },
   uHorizon: { value: new THREE.Color() }, uZenith: { value: new THREE.Color() }, uSun: { value: new THREE.Vector4(0, 1, 0, 0) }, uDusk: { value: new THREE.Vector4() },
   uAirAround: domeUniforms.uAirAround, uAirNear: domeUniforms.uAirNear, uAirSun: domeUniforms.uAirSun, uAirDust: domeUniforms.uAirDust,
 };
@@ -32,7 +33,7 @@ type Sky = { uZenith: { value: THREE.Color }; uHorizon: { value: THREE.Color }; 
 /** The sky as it is drawn just now, for the air before the far land. */
 export function readFarSky(scene: THREE.Scene, metres: number, kind: Parameters<typeof airOf>[0], drawn: boolean) {
   const sky = (scene.userData.skyNow as (() => Sky | null) | undefined)?.() ?? null, u = farUniforms;
-  u.uFarAir.value.set(sky && metres > 0 ? 1 / metres : 0, drawn && airOf(kind) ? 1 : 0, 1 / 11000, 0); if (!sky) return;
+  u.uFarAir.value.set(sky && metres > 0 ? 1 / metres : 0, drawn && airOf(kind) ? 1 : 0, 1 / FOOT, 0); if (!sky) return;
   u.uHorizon.value.copy(sky.uHorizon.value); u.uZenith.value.copy(sky.uZenith.value); u.uSun.value.copy(sky.uSun.value); u.uDusk.value.copy(sky.uDusk.value);
 }
 
@@ -46,20 +47,27 @@ const PLACE = /* glsl */`
 /** Ranges stand round the eye, as in the page's picture. */
 const ROUND = 'transformed.xz += cameraPosition.xz;';
 const FALL = `{ vec2 farOff = transformed.xz - cameraPosition.xz; transformed.y -= dot( farOff, farOff ) * ${FALLS.toExponential(4)}; }`;
-function farVertex(shader: LookShader, first = ''): boolean {
+function farVertex(shader: LookShader, first = '', cap = NEAR_CAP): boolean {
   return insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', `${first}\n${FALL}`) && insertShaderText(shader, 'vertexShader', '#include <project_vertex>', PLACE)
-    && insertShaderText(shader, 'vertexShader', '#include <fog_vertex>', `#ifdef USE_FOG\nvFogDepth = min( vFogDepth, ${NEAR_CAP.toFixed(1)} );\n#endif`); // the scene's fog as at the end of the view: beyond, the air below counts
+    && insertShaderText(shader, 'vertexShader', '#include <fog_vertex>', `#ifdef USE_FOG\nvFogDepth = min( vFogDepth, ${cap.toFixed(1)} );\n#endif`); // the scene's fog as at the end of the view: beyond, the air below counts
 }
 /** The air before what is far away: the sky just behind it takes over with distance, so that the last rise fades and does not end. */
-export function farAir(shader: LookShader): boolean {
+/** Metres at which the scene's own fog stops counting before a range, for the plain it is the end of the view: rock stands out of the
+ *  dust that lies on the ground. */
+const ROCK_CAP = 900;
+export function farAir(shader: LookShader, rock = false): boolean {
   if (!insertShaderText(shader, 'fragmentShader', '#include <fog_fragment>', /* glsl */`#ifdef USE_FOG
 if ( uFarAir.x > 0.0 && ! isOrthographic ) {
   vec3 farTo = vEdenAtmosW - cameraPosition; float farAway = length( farTo ), farUp = max( farTo.y, 0.0 ) * uFarAir.z;
-  float farGone = 1.0 - exp( - max( farAway - ${NEAR_CAP.toFixed(1)}, 0.0 ) * uFarAir.x * ( farUp < 1e-3 ? 1.0 : ( 1.0 - exp( - farUp ) ) / farUp ) );
-  vec3 farDir = farTo / farAway, farSky = mix( uHorizon, uZenith, pow( max( farDir.y, 0.0 ), 0.55 ) );
+  
+${rock ? /* glsl */`float farLeft = min( 1.0, 1.45 * exp( - farAway * uFarAir.x * 0.4 ) );
+  farLeft = mix( min( farLeft, 0.72 * exp( - min( farAway, 20000.0 ) * uFarAir.x ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );` // more of a flank comes through than of the ground at its foot
+    : `float farLeft = exp( - max( farAway - ${NEAR_CAP.toFixed(1)}, 0.0 ) * uFarAir.x );`}
+  vec3 farDir = farTo / farAway; farDir = normalize( vec3( farDir.x, max( farDir.y, 0.0 ) * 0.35, farDir.z ) ); // the air is that of low down
+  vec3 farSky = mix( uHorizon, uZenith, pow( max( farDir.y, 0.0 ), 0.55 ) );
   if ( uFarAir.y > 0.5 ) { float off = length( farDir - uSun.xyz ); farSky = airGlow( airEven( farSky, farDir, off ), farDir, off ); }
   else farSky += uDusk.rgb * uDusk.w * exp( - max( farDir.y + 0.02, 0.0 ) * 6.0 ) * ( 0.2 + 0.8 * pow( max( dot( normalize( farDir.xz ), normalize( uSun.xz + 1e-5 ) ), 0.0 ), 2.0 ) );
-  gl_FragColor.rgb = mix( linearToOutputTexel( vec4( farSky, 1.0 ) ).rgb, gl_FragColor.rgb, 1.0 - farGone );
+  gl_FragColor.rgb = mix( linearToOutputTexel( vec4( farSky, 1.0 ) ).rgb, gl_FragColor.rgb, farLeft );
 }
 #endif`, 'before')) return false;
   shader.fragmentShader = `${AIR_UNIFORMS}\nuniform vec4 uFarAir, uSun, uDusk; uniform vec3 uHorizon, uZenith;\n${AIR_BEHIND}${shader.fragmentShader}`; return true;
@@ -133,10 +141,10 @@ float rockLit = 1.0, rockOpen = 1.0;
   vec3 rockN = normalize( vec3( across * - vRockWay.y - towards * vRockWay.x, up, across * vRockWay.x - towards * vRockWay.y ) );
   normal = normalize( ( viewMatrix * vec4( rockN, 0.0 ) ).xyz );
   rockLit = more.r; rockOpen = side.b; float rubble = side.a, bed = more.g;
-  // beds differ in tone; what lies flat gathers dust, what stands steep is bare; rubble is stone and dust mixed
-  vec3 stone = mix( uRockStone * vec3( 0.86, 0.78, 0.72 ), uRockSand * 1.15, 0.15 + 0.70 * bed );
-  vec3 rock = mix( stone, uRockDust * 1.02, smoothstep( 0.62, 0.93, up ) * 0.80 );
-  diffuseColor.rgb = mix( rock, mix( uRockDust, uRockSand, 0.26 ), rubble * 0.85 );
+  // hard beds are dark basalt, soft ones rust; dust of the plain lies on what is flat, and the rubble is as much dust as stone
+  vec3 stone = mix( uRockDust * vec3( 0.66, 0.50, 0.42 ), uRockSand * vec3( 1.08, 0.92, 0.84 ), smoothstep( 0.10, 0.80, bed ) * 0.9 );
+  vec3 plain = mix( uRockDust, uRockSand, 0.22 ), rock = mix( stone, plain, smoothstep( 0.60, 0.92, up ) * 0.85 );
+  diffuseColor.rgb = mix( rock, mix( plain, stone, 0.30 * vRock.y / ( vRock.y + 0.10 ) ), rubble * 0.90 );
   roughnessFactor = 1.0;
 }`;
 // no shine: a flank seen at a flat angle would mirror the sky as a white line
@@ -174,8 +182,8 @@ export class Skyline {
       for (let i = 0; i < p.count; i++) box.expandByPoint(at(i)); box.getCenter(v); cx = v.x; cz = v.z;
       let least = Infinity, most = 0; for (let i = 0; i < p.count; i++) { at(i); const away = Math.hypot(v.x - cx, v.z - cz); least = Math.min(least, away); most = Math.max(most, away); } inner = Math.min(least * 1.45, most * 0.8);
     }
-    // at a range's foot what has come down from it lies as a long slope
-    const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, 0.02 * crestAt(r, b / DEG) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
+    // at a range's foot what has come down from it lies as a long slope, here more and there less
+    const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, crestAt(r, b / DEG) * (0.012 + 0.05 * Math.pow(noise(b / DEG * 0.9, r.layer, 81), 2) + 0.012 * noise(b / DEG * 2.6, r.layer, 82)) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
     this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot), this.plain), 1e6 - 2).name = 'look far plain'; yield;
     for (const scale of atOnce ? [1] : [ROUGH, 1]) {
       for (const range of ranges) { yield* this.side(range, scale); yield* this.shade(this.sun, this.shown.get(range)!); }
@@ -200,7 +208,7 @@ export class Skyline {
       const own = { uRockSide: { value: picture }, uRockLit: { value: light } }; material.userData.rock = own;
       material.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, own); shader.vertexShader = `attribute vec4 rock; varying vec4 vRock; varying vec2 vRockWay;\n${shader.vertexShader}`;
-        if (!farVertex(shader, `${ROUND} vRock = rock; vRockWay = normal.xz;`)) throw Error('far land: the shader text it edits is not there');
+        if (!farVertex(shader, `${ROUND} vRock = rock; vRockWay = normal.xz;`, ROCK_CAP)) throw Error('far land: the shader text it edits is not there');
       }; material.customProgramCacheKey = () => 'look far rock';
       mesh = this.put(new THREE.Mesh(geometry, material), 1e6 - 1); mesh.name = 'look far rock';
     } else {

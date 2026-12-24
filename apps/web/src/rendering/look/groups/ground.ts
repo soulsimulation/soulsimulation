@@ -72,7 +72,8 @@ registerLookPatch({
 
 const farLand = new WeakSet<THREE.Material>();
 registerLookPatch({ id: 'far-rock', order: 60, uniforms: rockUniforms, applies: (material) => material.name === 'look far rock', patch: rockPatch });
-registerLookPatch({ id: 'far-air', order: 965, uniforms: farUniforms, applies: (material) => farLand.has(material) || material.name === 'look far rock', patch: farAir }); // after 'air-distance'
+registerLookPatch({ id: 'far-air', order: 965, uniforms: farUniforms, applies: (material) => farLand.has(material), patch: (shader) => farAir(shader) });
+registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, applies: (material) => material.name === 'look far rock', patch: (shader) => farAir(shader, true) }); // after 'air-distance'
 
 /** Between two looks at what stands there; and how long a frame works on sand and stones. */
 const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2;

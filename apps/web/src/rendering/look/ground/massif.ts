@@ -113,7 +113,7 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
   const loose = new Float32Array(W * D), leans = new Float32Array(W);
   // beds: hard ones stand as cliffs right round the buttresses, soft ones lie back under them
   for (let x = 0; x < W; x++) {
-    const crest = Math.max(heights[x], 0.5), X = x * step * unit, here = 0.8 + 0.25 * noise(X * 1.7, 5.5, seed + 21), lean = leans[x] = 0.02 * tall * (noise(X * 0.6, 2.5, seed + 22) - 0.5);
+    const crest = Math.max(heights[x], 0.5), X = x * step * unit, here = 0.8 + 0.25 * noise(X * 1.7, 5.5, seed + 21), lean = leans[x] = tall * (0.085 * (noise(X * 0.45, 2.5, seed + 22) - 0.5) + 0.022 * (noise(X * 2.1, 3.5, seed + 24) - 0.5)); // beds dip and sag
     for (let z = 0; z < D; z++) {
       const i = z * W + x, m = field[i], wear = ease(0.16, 0.42, m / crest) * here * (1 - ease(0.94, 0.995, m / crest)); if (wear <= 0) { field[i] = clamp(m, 0, crest); continue; }
       const tilt = lean + 0.010 * tall * (noise(X * 5, z * stepIn * unit * 5, seed + 23) - 0.5);
@@ -164,8 +164,8 @@ export function* massif({ heights, step, rows, seed }: Crest): Generator<void, S
       out.deep[o] = (z - 1 + t) * stepIn;
       out.open[o] = z ? open[i - W] * (1 - t) + open[i] * t : open[i];
       const steep = Math.hypot(out.along[o], out.into[o]); // no loose stone stays on what is steeper than it lies
-      out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.10, y / tall));
-      out.bed[o] = 0.7 * read(beds.hard, y + leans[x]) + 0.3 * read(thin.hard, y + leans[x]);
+      out.rubble[o] = Math.max(ease(0.008 * tall, 0.03 * tall, loose[i]) * (1 - ease(0.68, 1.0, steep)), 1 - ease(0.02, 0.08 + 0.16 * noise(x * step * unit * 2.4, 6.5, seed + 34), y / tall));
+      out.bed[o] = (0.62 * read(beds.hard, y + leans[x]) + 0.38 * read(thin.hard, y + leans[x])) * (0.62 + 0.55 * noise(x * step * unit * 1.5, y * unit * 5, seed + 25));
     }
     if (x % 64 === 63) yield;
   }
