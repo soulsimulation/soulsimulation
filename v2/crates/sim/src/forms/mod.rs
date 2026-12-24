@@ -3903,6 +3903,9 @@ impl Forms {
         );
         let (lands, body, node) = (fr.runner.take_effect(), fr.body, fr.node);
         let sets = sets_of(&fr.effects);
+        let theirs = lands
+            .then(|| anothers(w.tree, &fr.effects, node, body))
+            .flatten();
         let effect = match lands {
             // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
@@ -3912,7 +3915,7 @@ impl Forms {
             true => match self
                 .lost_sight(w, run)
                 .or_else(|| swing_refusal(w, body, node, &sets))
-                .or_else(|| anothers(w.tree, &fr.effects, node, body))
+                .or(theirs)
                 .map(Told::from)
                 .or_else(|| self.still_needed(w, run))
             {
