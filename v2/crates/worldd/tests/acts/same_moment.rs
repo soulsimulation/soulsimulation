@@ -91,15 +91,13 @@ fn with_mugs() -> Json {
     Json::Obj(all)
 }
 
-/// What a Soul does with its mug, and at which tick.
+/// What a Soul does with its mug at tick 1.
 #[derive(Clone, Copy)]
 enum Does {
     /// Sets it down on the table.
-    On(i64),
+    On,
     /// Sets it down where the Soul stands.
-    Here(i64),
-    /// Puts it into the place in the middle of the table's top.
-    Lay(i64),
+    Here,
 }
 
 /// How the acts ended.
@@ -112,23 +110,20 @@ struct Ended {
     at: Vec<Vec3>,
 }
 
-impl Ended {
-    /// Whether mugs `a` and `b` stand clear of each other on the plan.
-    fn clear(&self, a: usize, b: usize) -> bool {
-        let (a, b) = (self.at[a], self.at[b]);
-        (a.x - b.x).abs() >= MUG || (a.z - b.z).abs() >= MUG
-    }
+/// Whether two mugs, each where [`Ended::at`] says, stand clear of each other on the plan.
+fn clear(a: Vec3, b: Vec3) -> bool {
+    (a.x - b.x).abs() >= MUG || (a.z - b.z).abs() >= MUG
 }
 
-/// Each Soul does as `does` says at a table of top `top`, in a world set up by `with`.
-fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended {
-    let souls = does.len();
-    let made = at_a_table(top, souls);
+/// A world of [`at_a_table`]'s bodies and rules.
+fn set_up(souls: usize) -> Config {
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
         let (town, g) = town();
-        let frame = Frame { node: g, slot: None };
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
         let third = town.surfaces[&g].place(walkers()[2], frame, stand(2), Quat::IDENTITY)?;
         let mut b = bodies_on(town, g, [(g, stand(0)), (g, stand(1))])?;
         if souls > 2 {
@@ -139,6 +134,28 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
     let mut rules = tree_rules();
     rules.souls.extend(walkers().into_iter().take(souls));
     cfg.engine = Some((rules, Vec::new()));
+    cfg
+}
+
+/// Whose hand each of the first `souls` mugs is in, if any, and where it is in the root's frame, mm.
+fn mugs_in(now: &Replica, souls: usize) -> (Vec<Option<Id>>, Vec<Vec3>) {
+    let t = now.tree();
+    mugs()[..souls]
+        .iter()
+        .map(|mug| {
+            let x = sim::ground::scene::xform_to(t, t.handle(*mug).unwrap(), t.root());
+            let p = x.map(|x| x.pos).unwrap_or(Vec3::ZERO);
+            let holder = parent(now, *mug).0.filter(|p| walkers().contains(p));
+            (holder, Vec3::new(p.x / 1000, p.y / 1000, p.z / 1000))
+        })
+        .unzip()
+}
+
+/// Each Soul does as `does` says at a table of top `top`, in a world set up by `with`.
+fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended {
+    let made = at_a_table(top, does.len());
+    let mut cfg = set_up(does.len());
+    cfg.lockstep = true;
     with(&mut cfg);
     let kinds = Rules {
         kinds: with_mugs().into(),
@@ -157,20 +174,17 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
         .zip(mugs())
         .zip(does)
         .map(|((soul, mug), does)| {
-            let (tick, verb, on, args) = match *does {
-                Does::On(tick) => {
-                    let on = BTreeMap::from([word("place:on"), (2, table().to_value())]);
-                    (tick, "hands:set-down", mug, on)
-                }
-                Does::Here(tick) => {
-                    let here = BTreeMap::from([word("place:here")]);
-                    (tick, "hands:set-down", mug, here)
-                }
-                Does::Lay(tick) => (tick, "test:lay", table(), BTreeMap::new()),
+            let args = match *does {
+                Does::On => BTreeMap::from([word("place:on"), (2, table().to_value())]),
+                Does::Here => BTreeMap::from([word("place:here")]),
             };
             let (reply, rx) = std::sync::mpsc::channel();
-            let bytes = intent_bytes(soul, 1, verb, Some(on), args);
-            let sent = answers::Event::ArrivalAt { tick, bytes, reply };
+            let bytes = intent_bytes(soul, 1, "hands:set-down", Some(mug), args);
+            let sent = answers::Event::ArrivalAt {
+                tick: 1,
+                bytes,
+                reply,
+            };
             run.world.events.send(sent).unwrap();
             rx
         })
@@ -192,17 +206,7 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
             got
         })
         .collect();
-    let now = run.replay_on(made.frozen());
-    let t = now.tree();
-    let (held, at) = mugs()[..souls]
-        .iter()
-        .map(|mug| {
-            let x = sim::ground::scene::xform_to(t, t.handle(*mug).unwrap(), t.root());
-            let p = x.map(|x| x.pos).unwrap_or(Vec3::ZERO);
-            let holder = parent(&now, *mug).0.filter(|p| walkers().contains(p));
-            (holder, Vec3::new(p.x / 1000, p.y / 1000, p.z / 1000))
-        })
-        .unzip();
+    let (held, at) = mugs_in(&run.replay_on(made.frozen()), does.len());
     run.world.stop();
     println!("[ended] {top:?}: {got:?}, {held:?}, {at:?}");
     Ended {
@@ -216,17 +220,18 @@ fn acted(top: [u64; 2], does: &[Does], with: impl FnOnce(&mut Config)) -> Ended 
 /// stood in one spot.
 #[test]
 fn i10296_two_mugs_set_on_one_table_in_one_moment_stand_beside_each_other() {
-    let ended = acted([1200, 700], &[Does::On(1); 2], |_| {});
+    let ended = acted([1200, 700], &[Does::On; 2], |_| {});
     assert_eq!(ended.answers, vec![Ok(()), Ok(())]);
     assert_eq!(ended.held, vec![None, None]);
-    assert!(ended.clear(0, 1), "one in the other: {:?}", ended.at);
+    let at = ended.at;
+    assert!(clear(at[0], at[1]), "one in the other: {at:?}");
 }
 
 /// On a top with room for one alone, the first stands there and the second is refused for want of room, and stays in the
 /// hand.
 #[test]
 fn i10296_where_one_has_room_the_second_of_one_moment_stays_in_the_hand() {
-    let ended = acted([100, 100], &[Does::On(1); 2], |_| {});
+    let ended = acted([100, 100], &[Does::On; 2], |_| {});
     let no_room = Err("setdown.no-room".to_owned());
     assert_eq!(ended.answers, vec![Ok(()), no_room]);
     assert_eq!(ended.held, vec![None, Some(w2())]);
@@ -236,51 +241,78 @@ fn i10296_where_one_has_room_the_second_of_one_moment_stays_in_the_hand() {
 /// was written where it had been planned last, into the second.
 #[test]
 fn i10296_past_the_last_plan_a_mug_stays_in_the_hand_and_is_never_put_into_another() {
-    let ended = acted([1200, 700], &[Does::On(1); 3], |cfg| {
+    let ended = acted([1200, 700], &[Does::On; 3], |cfg| {
         cfg.test_set_down_again(1);
     });
-    let again = Err("edit.stale".to_owned());
+    let again = Err("edit.body-stale".to_owned());
     assert_eq!(ended.answers, vec![Ok(()), Ok(()), again]);
     assert_eq!(ended.held, vec![None, None, Some(walkers()[2])]);
-    assert!(ended.clear(0, 1), "one in the other: {:?}", ended.at);
+    let at = ended.at;
+    assert!(clear(at[0], at[1]), "one in the other: {at:?}");
 }
 
 /// With room and plans enough all three stand, each clear of the others.
 #[test]
 fn i10296_three_mugs_of_one_moment_stand_clear_of_each_other() {
-    let ended = acted([1200, 700], &[Does::On(1); 3], |_| {});
+    let ended = acted([1200, 700], &[Does::On; 3], |_| {});
     assert_eq!(ended.answers, vec![Ok(()), Ok(()), Ok(())]);
+    let at = ended.at;
     for (a, b) in [(0, 1), (0, 2), (1, 2)] {
-        assert!(ended.clear(a, b), "{a} in {b}: {:?}", ended.at);
+        assert!(clear(at[a], at[b]), "{a} in {b}: {at:?}");
     }
 }
 
-/// A mug put into the place in the middle of the top counts as one set down there does, in the same tick and after.
+/// A mug put into the place in the middle of the top while another's spot there is being worked out counts as one set
+/// down there does: the other goes beside it. On a running clock, the put written while the plan waits for it.
 #[test]
-fn i10296_a_mug_set_down_goes_beside_one_put_into_a_place_of_the_top_in_one_moment() {
-    for at in [1, 2] {
-        let ended = acted([1200, 700], &[Does::Lay(1), Does::On(at)], |_| {});
-        assert_eq!(ended.answers, vec![Ok(()), Ok(())], "at {at}");
-        assert_eq!(ended.held, vec![None, None], "at {at}");
-        assert!(ended.clear(0, 1), "one in the other: {:?}", ended.at);
-    }
+fn i10296_a_mug_set_down_goes_beside_one_put_into_a_place_of_the_top_meanwhile() {
+    let made = at_a_table([1200, 700], 2);
+    let mut cfg = set_up(2);
+    let (planned, plans) = std::sync::mpsc::channel();
+    let (laid, wait) = std::sync::mpsc::channel::<()>();
+    cfg.test_set_down_planned(move || {
+        let _ = planned.send(());
+        // Only the first plan waits: the sender is gone by the next.
+        let _ = wait.recv();
+    });
+    let store = Mem::with(Vec::new());
+    let (run, mut first, mut second) = serve_world("mugs", made.frozen(), with_mugs(), cfg, store);
+    let set = std::thread::spawn(move || {
+        let word = Value::Text(name("place:on"));
+        let on = p(&[(1, word), (2, table().to_value())]);
+        second.act("hands:set-down", Some(mugs()[1]), on)
+    });
+    let wait = Duration::from_secs(20);
+    plans.recv_timeout(wait).expect("the set-down is planned");
+    let put = first.act("test:lay", Some(table()), BTreeMap::new());
+    drop(laid);
+    let set = set.join().expect("the second Soul's answer");
+    let again = plans.try_iter().count();
+    let (held, at) = mugs_in(&run.replay_on(made.frozen()), 2);
+    run.stop();
+    println!("[ended] {put:?} {set:?} {again} again, {held:?}, {at:?}");
+    assert!(put.is_ok() && set.is_ok());
+    assert_eq!(held, vec![None, None]);
+    assert!(clear(at[0], at[1]), "one in the other: {at:?}");
+    assert_eq!(again, 1, "planned again once");
 }
 
 /// Two mugs set down a metre apart in one moment are both written as planned: here nothing may be planned again.
 #[test]
 fn i10296_mugs_that_do_not_meet_are_not_planned_again() {
-    let ended = acted([1200, 700], &[Does::Here(1); 2], |cfg| {
+    let ended = acted([1200, 700], &[Does::Here; 2], |cfg| {
         cfg.test_set_down_again(0);
     });
     assert_eq!(ended.answers, vec![Ok(()), Ok(())]);
-    assert!(ended.clear(0, 1), "one in the other: {:?}", ended.at);
+    let at = ended.at;
+    assert!(clear(at[0], at[1]), "one in the other: {at:?}");
 }
 
 /// A plan that fails is answered by name, its mug still in the hand, and the next one is planned as ever.
 #[test]
 fn i10296_a_failed_plan_is_answered_and_the_next_goes_on() {
     let failed = std::sync::atomic::AtomicBool::new(false);
-    let ended = acted([1200, 700], &[Does::On(1); 2], |cfg| {
+    let ended = acted([1200, 700], &[Does::On; 2], |cfg| {
         cfg.test_set_down_planned(move || {
             let first = !failed.swap(true, std::sync::atomic::Ordering::Relaxed);
             assert!(!first, "the first plan fails, as the test asks");
