@@ -7,6 +7,7 @@
 // The view ends at about 2.4 km. What lies beyond is drawn at its true place on the screen but with a depth of its own, in a
 // thin slice before the sky, nearer things before farther ones.
 import * as THREE from 'three';
+import { BEFORE_SKY, SKY_DEPTH } from '../../../atmosphere/sky-depth.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import type { LookShader } from '../registry.ts';
 import { airOf } from '../sky/air.ts';
@@ -41,17 +42,20 @@ export function readFarSky(scene: THREE.Scene, metres: number, kind: Parameters<
 }
 
 /** A place beyond the view: where the earth's curve puts it, at a depth in the slice. That ends just before the page's sky
- *  (0.99999), and 20 steps of the depth buffer lie in it for each doubling of the distance, up to 262 km. */
+ *  (atmosphere/sky-depth.ts), and 20 steps of the depth buffer lie in it for each doubling of the distance, up to 262 km. In a long
+ *  view the sky stands farther back and the slice is a third as thick: so it fits behind a land that ends as far as 5.6 km away. */
+export const SLICE = 2.4e-6, SLICE_LONG = 8e-7, DOUBLINGS = 7;
 const PLACE = /* glsl */`
   if ( projectionMatrix[ 2 ][ 3 ] == 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); // a map shows no horizon
   else {
     float farAway = max( length( transformed.xz - cameraPosition.xz ), 1.0 );
-    gl_Position.z = ( 0.9999885 - 2.4e-6 * clamp( log2( 262144.0 / farAway ), 0.0, 7.0 ) ) * gl_Position.w;
+    gl_Position.z = ( uSkyDepth - ${BEFORE_SKY.toExponential()} - ( uSkyDepth > 0.999995 ? ${SLICE_LONG.toExponential()} : ${SLICE.toExponential()} ) * clamp( log2( 262144.0 / farAway ), 0.0, ${DOUBLINGS.toFixed(1)} ) ) * gl_Position.w;
   }`;
 /** Ranges stand round the eye, as in the page's picture. */
 const ROUND = 'transformed.xz += cameraPosition.xz;';
 const FALL = `{ vec2 farOff = transformed.xz - cameraPosition.xz; transformed.y -= dot( farOff, farOff ) * ${FALLS.toExponential(4)}; }`;
 function farVertex(shader: LookShader, first = '', cap = NEAR_CAP): boolean {
+  shader.uniforms.uSkyDepth = SKY_DEPTH; shader.vertexShader = `uniform float uSkyDepth;\n${shader.vertexShader}`;
   return insertShaderText(shader, 'vertexShader', '#include <begin_vertex>', `${first}\n${FALL}`) && insertShaderText(shader, 'vertexShader', '#include <project_vertex>', PLACE)
     && insertShaderText(shader, 'vertexShader', '#include <fog_vertex>', `#ifdef USE_FOG\nvFogDepth = min( vFogDepth, ${cap.toFixed(1)} );\n#endif`); // the scene's fog as at the end of the view: beyond, the air below counts
 }
