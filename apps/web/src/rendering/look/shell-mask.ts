@@ -10,7 +10,7 @@ import type { VolumeBox, VolumeGrid } from './light-volume.ts';
 
 /** Some triangles: `corner(i, out)` writes the world position of corner i (three to a triangle). */
 export type ShellPart = { triangles: number; corner: (i: number, out: Float64Array) => void };
-const OUTSIDE = 0, WALL = 1, INSIDE = 2;
+const OUTSIDE = 0, WALL = 1, INSIDE = 2, FITS = 3;
 
 export class ShellMask {
   /** Is there a place the ball would fit and cannot reach? If not (the shell is still loading, or too open), the box alone
@@ -35,15 +35,17 @@ export class ShellMask {
     return false;
   }
   /** 1 in the open inside, 0 outside and in the shell itself: a wall's cell is read from both of its sides. */
-  at(x: number, y: number, z: number): number { return this.cells[this.index(x, y, z)] === INSIDE ? 1 : 0; }
+  at(x: number, y: number, z: number): number { return this.cells[this.index(x, y, z)] >= INSIDE ? 1 : 0; }
+  /** Inside, and room for the ball: a hall for certain. Creases on the shell's outer side are too tight for it and count as inside, too. */
+  fits(x: number, y: number, z: number): boolean { return this.cells[this.index(x, y, z)] === FITS; }
   /** The same, but a wall's cell takes part by how much of what is around it is inside: 1 for a rib that stands inside,
    *  about a half where inside and outside meet. Kept dark, those cells would show as a stencil of squares on the wall. */
   share(x: number, y: number, z: number): number {
     const at = this.index(x, y, z), [nx, ny] = this.size, here = this.cells[at];
-    if (here !== WALL) return here === INSIDE ? 1 : 0;
+    if (here !== WALL) return here >= INSIDE ? 1 : 0;
     let inside = 0, outside = 0;
     for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-      const near = this.cells[at + (k * ny + j) * nx + i]; if (near === INSIDE) inside++; else if (near === OUTSIDE) outside++;
+      const near = this.cells[at + (k * ny + j) * nx + i]; if (near >= INSIDE) inside++; else if (near === OUTSIDE) outside++;
     }
     return inside && inside / (inside + outside);
   }
@@ -69,7 +71,7 @@ export class ShellMask {
     yield;
     const near = new Float32Array(cells.length), r2 = radius * radius;
     for (let i = 0; i < near.length; i++) near[i] = cells[i] === WALL ? 0 : Infinity;
-    yield* this.spread(near, radius);
+    yield* spread(near, this.size, this.grid, radius);
     // where the ball's middle can be, from every side but below
     const [nx, ny, nz] = this.size, row = nx * ny, reached = new Float32Array(cells.length).fill(Infinity), todo: number[] = [];
     const go = (i: number) => { if (reached[i] && near[i] > r2) { reached[i] = 0; todo.push(i); } };
@@ -82,27 +84,27 @@ export class ShellMask {
       if (i > 0) go(at - 1); if (i < nx - 1) go(at + 1); if (j > 0) go(at - nx); if (j < ny - 1) go(at + nx); if (k > 0) go(at - row); if (k < nz - 1) go(at + row);
       if (++n % 4096 === 0) yield;
     }
-    for (let i = 0; i < near.length && !this.closed; i++) this.closed = near[i] > r2 && reached[i] > 0;
+    for (let i = 0; i < near.length; i++) if (near[i] > r2 && reached[i] > 0) { this.closed = true; cells[i] = FITS; }
     yield;
-    yield* this.spread(reached, radius);
-    for (let i = 0; i < cells.length; i++) if (cells[i] !== WALL && reached[i] > r2) cells[i] = INSIDE;
+    yield* spread(reached, this.size, this.grid, radius);
+    for (let i = 0; i < cells.length; i++) if (cells[i] !== WALL) { if (reached[i] <= r2) cells[i] = OUTSIDE; else if (cells[i] !== FITS) cells[i] = INSIDE; }
   }
-  /** Every cell's squared distance (m²) to the nearest 0 of `d`, exact up to `radius` and larger than its square beyond. */
-  private *spread(d: Float32Array, radius: number): Generator<void, void> {
-    const [nx, ny, nz] = this.size, { dx, dy, dz } = this.grid;
-    let lines = 0;
-    for (const [step, n, h] of [[1, nx, dx], [nx, ny, dy], [nx * ny, nz, dz]] as const) {
-      const line = new Float32Array(n), most = Math.floor(radius / h);
-      for (let from = 0; from < d.length; from++) {
-        if (Math.floor(from / step) % n) { from += step * (n - 1) - 1; continue; } // on to the next line's first cell
-        for (let i = 0; i < n; i++) line[i] = d[from + i * step];
-        for (let i = 0; i < n; i++) {
-          let m = line[i];
-          for (let k = 1; k <= most; k++) { const s = (k * h) ** 2; if (s >= m) break; if (i >= k && line[i - k] + s < m) m = line[i - k] + s; if (i + k < n && line[i + k] + s < m) m = line[i + k] + s; }
-          d[from + i * step] = m;
-        }
-        if (++lines % 128 === 0) yield;
+}
+
+/** Every cell's squared distance (m²) to the nearest 0 of `d`, exact up to `radius` and larger than its square beyond. */
+export function* spread(d: Float32Array, [nx, ny, nz]: readonly [number, number, number], { dx, dy, dz }: Pick<VolumeGrid, 'dx' | 'dy' | 'dz'>, radius: number): Generator<void, void> {
+  let lines = 0;
+  for (const [step, n, h] of [[1, nx, dx], [nx, ny, dy], [nx * ny, nz, dz]] as const) {
+    const line = new Float32Array(n), most = Math.floor(radius / h);
+    for (let from = 0; from < d.length; from++) {
+      if (Math.floor(from / step) % n) { from += step * (n - 1) - 1; continue; } // on to the next line's first cell
+      for (let i = 0; i < n; i++) line[i] = d[from + i * step];
+      for (let i = 0; i < n; i++) {
+        let m = line[i];
+        for (let k = 1; k <= most; k++) { const s = (k * h) ** 2; if (s >= m) break; if (i >= k && line[i - k] + s < m) m = line[i - k] + s; if (i + k < n && line[i + k] + s < m) m = line[i + k] + s; }
+        d[from + i * step] = m;
       }
+      if (++lines % 128 === 0) yield;
     }
   }
 }
