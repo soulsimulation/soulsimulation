@@ -19,7 +19,7 @@
 // The snapshot reaches the layer through scene-offer.ts.
 import { coreLibrary, defSchema, type Entity, type StoredDef } from '@souls/world-compiler';
 import { GROUND_PALETTES as PALETTES, TILE_M, TILE_N, tileKey, type Ground } from '@souls/ground';
-import { placedOf } from '../world-state.ts';
+import { inHand, placedOf } from '../world-state.ts';
 import { kindDef } from '../creator-kinds.ts';
 import type { PlanPlaces } from '../plan-entry.ts';
 import type { NodeRec } from './source.ts';
@@ -30,7 +30,8 @@ import type { CoverFact, CoverThing } from '../../gen-mesh/ground-cover-recipe.t
 type Lib = { get(key: string): StoredDef | undefined; all(): readonly StoredDef[] };
 /** The snapshot the entity layer draws (WorldEntityLayer's EntitySnapshot), and the terrain's heights by tile. */
 export type StreamSnapshot = { contract: 'world/1'; worldId: string; seq: number; counter: number; seed: string; constants: { extent: number; ground: 'land'; base: number };
-  state: Record<string, unknown>; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; heights: Map<string, Float32Array>; plain: string[] };
+  state: Record<string, unknown>; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; heights: Map<string, Float32Array>; plain: string[];
+  /** #10185: the things in a hand, with no place of their own: the page knows them (world-state.ts), and draws none here. */ held: Entity[] };
 
 const plainKind = (k: string) => k.split('@')[0];
 /** Nodes the page draws as part of a thing, or as no thing at all: the world, the ground, a building's parts, places. */
@@ -165,7 +166,7 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     : [-500, -500, 500, 500];
   const hundreds = covered.map(toward0);
   const ext = (hundreds[2] > hundreds[0] && hundreds[3] > hundreds[1] ? hundreds : covered) as [number, number, number, number];
-  const defs = new Map<string, StoredDef>(), entities: Entity[] = [], waters: Ground['waters'] = [], plain = new Set<string>();
+  const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], waters: Ground['waters'] = [], plain = new Set<string>();
   const own = worldDefs(nodes);
   for (const n of nodes) {
     const o = n.origin;
@@ -186,12 +187,11 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // #8371: what its kind says it is as ground cover, as the world publishes it with the kind (ground-cover-recipe.ts)
     const fact = covers[plainKind(n.kind)];
     if (fact) (e as CoverThing).cover = fact;
-    const shape = shapeOf(def, n);
+    const shape = shapeOf(def, n), at = shape ? null : placedOf(byId, n.id);
     if (shape) e.shape = shape;
     else {
-      const at = placedOf(byId, n.id);
-      if (!at) continue; // in a hand: the bodies' adapter draws it
-      e.p = at.p; e.r = at.yaw;
+      if (at) { e.p = at.p; e.r = at.yaw; }
+      else if (!inHand(byId, n.id)) continue;
       if (n.scale && n.scale !== 1_000_000) e.s = n.scale / 1e6;
     }
     // its recorded params (W3) by the def it was imported from; else, from an older import, a building's size from its floors
@@ -203,13 +203,13 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     // a scatter's species named by def (a Mars camp's rock-fields: grass tufts, rocks, cacti) are drawn by those defs,
     // which the layer has only when the snapshot carries them: without, it draws each as an oak
     for (const ref of speciesDefs(e.params)) { const d = own.get(ref) ?? lib.get(ref); if (d) defs.set(d.ref, d); }
-    entities.push(e);
+    (shape || at ? entities : held).push(e); // in a hand: the bodies' adapter draws it until it is set down
   }
   if (entities.length && !nodes.some((n) => n.params)) plain.add("params this world's import does not carry (before W3: colours, roofs, a door's size): the def's defaults");
   return {
     contract: 'world/1', worldId, seq: 0, counter: 0, seed: `v2:${worldId}`, constants: { extent: Math.max(ext[2] - ext[0], ext[3] - ext[1]), ground: 'land', base: 0 },
     state: stateOf(nodes.find((n) => n.parent === null), ground), ground: { schema: 'ground/1', base: 0, extent: ext, landforms: [], waters } as Ground,
-    defs: [...defs.values()], entities, tiles: {}, heights, plain: [...plain],
+    defs: [...defs.values()], entities, tiles: {}, heights, plain: [...plain], held,
   };
 }
 
@@ -232,7 +232,9 @@ export class SceneFromStream {
   private readonly nodes = new Map<string, NodeRec>();
   private done = false;
   private readonly worldId: string;
-  constructor(worldId: string) { this.worldId = worldId; }
+  private readonly onHeld: (held: readonly Entity[]) => void;
+  /** `onHeld`: hears of the things in a hand in that snapshot (WorldState.knows). */
+  constructor(worldId: string, onHeld: (held: readonly Entity[]) => void = () => {}) { this.worldId = worldId; this.onHeld = onHeld; }
   receive(msg: { t: string; s?: { nodes: NodeRec[]; removed: string[] }; p?: { nodes: NodeRec[]; removed: string[] } }): void {
     const c = msg.t === 'snapshot' ? msg.s : msg.t === 'part' ? msg.p : undefined;
     if (!c || this.done) return;
@@ -243,6 +245,7 @@ export class SceneFromStream {
     this.done = true;
     const s = streamSnapshot([...this.nodes.values()], this.worldId);
     (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene = { entities: s.entities.length, defs: s.defs.length, tiles: s.heights.size, waters: s.ground.waters.length, plain: s.plain };
+    this.onHeld(s.held);
     offerScene(s);
   }
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
