@@ -22,10 +22,13 @@
 //!    off-machine gauge. The directory record's mark (`Directory::ship`, one more write) is moved only when a landed
 //!    record holds an act that cannot be undone, whenever the checkpoint pointer moves (O3b, #3458), and once
 //!    [`MARK_BYTES`] have landed past it ([`MARK_BYTES_LOW`] on a low disk; #10460), as the log on the disk is given
-//!    back only up to it. It always moves to the last record landed; a move the store refuses stays owed, and the next
-//!    piece tries again. [`Mark::recorded`] is what such an act waits for (T11 rule 2). A piece past the record's mark
-//!    is still history for a restore of the claim in force; a takeover's `from` cuts it. A takeover that landed nothing
-//!    at its own `from` cuts nothing ([`piece_at`]): a restore that died before its first upload loses no records.
+//!    back only up to it. Those are a piece's worth (#10474), so what a claim landed past the mark goes again whole in
+//!    the first piece of the claim after it, which begins there: a reader leaves the older claim's pieces once that one
+//!    has landed ([`piece_at`]). A stop moves it too, once nothing waits any more. It always moves to the last record
+//!    landed; a move the store refuses stays owed, and the next piece tries again. [`Mark::recorded`] is what such an
+//!    act waits for (T11 rule 2). A piece past the record's mark is still history for a restore of the claim in force;
+//!    a takeover's `from` cuts it. A takeover that landed nothing at its own `from` cuts nothing ([`piece_at`]): a
+//!    restore that died before its first upload loses no records.
 //! 5. **Checkpoints** (K5's files, one file each, so one object each) are shipped from the world's checkpoint folder:
 //!    the newest whose records are all landed, at most one each [`CHECKPOINT_GAP_US`], at
 //!    `ckpt/<lineage>/<zone>/<epoch>/<token>/<record>`, then a pointer `ckpt/<lineage>/<zone>/newest`, `{1: format,
@@ -84,8 +87,9 @@ pub const MEASURED: usize = 16;
 /// A checkpoint is shipped at most this often (µs): ten minutes.
 pub const CHECKPOINT_GAP_US: u64 = 600_000_000;
 /// The directory's mark moves once this many bytes of records have landed past it (#10460), so the log it holds on the
-/// disk is bounded by weight, not only by the time between two checkpoints.
-pub const MARK_BYTES: u64 = 64 << 20;
+/// disk is bounded by weight, not only by the time between two checkpoints. No more than a piece holds (#10474): the
+/// next claim's first piece then has every record landed past the mark.
+pub const MARK_BYTES: u64 = SEAL_BYTES as u64;
 /// [`MARK_BYTES`] while the disk is low.
 pub const MARK_BYTES_LOW: u64 = 1 << 20;
 /// How often the shipper's thread looks at its records and the checkpoint folder.
@@ -274,7 +278,8 @@ pub fn fenced<'a>(p: &Pointer, takeovers: &'a [Takeover]) -> Option<&'a Takeover
 
 // --- The marks and the gauges ------------------------------------------------------------------------------------
 
-/// The two gauges: how long the oldest record not yet off the machine has waited, and how many acts wait.
+/// The two gauges, of the records the shipper has taken: how long the oldest not yet off the machine has waited since,
+/// and how many acts wait. What still waits where it takes them from is not in them; [`Waits`] counts every record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gauges {
     pub unshipped_us: u64,
@@ -613,7 +618,11 @@ impl<S: Store, C: Clock> Shipper<S, C> {
             }
             None => false,
         };
-        let out = if due { self.ship_piece() } else { Ok(()) };
+        let mut out = if due { self.ship_piece() } else { Ok(()) };
+        // A stop: with nothing left to ship the mark names all that landed, before a checkpoint may take its time.
+        if asked && self.pending.is_empty() {
+            out = out.and_then(|_| self.mark_landed());
+        }
         let out = out.and_then(|_| self.ship_checkpoint());
         let now = self.clock.now_us();
         let mut m = self.mark.lock();
@@ -628,11 +637,13 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         out
     }
 
-    /// Seals and uploads whatever is waiting, and ships the newest checkpoint if one is due (at a graceful stop).
+    /// Seals and uploads whatever is waiting, moves the mark to it, and ships the newest checkpoint if one is due (at a
+    /// graceful stop).
     pub fn flush(&mut self) -> R<()> {
         while !self.pending.is_empty() {
             self.ship_piece()?;
         }
+        self.mark_landed()?;
         self.ship_checkpoint()
     }
 
@@ -704,6 +715,14 @@ impl<S: Store, C: Clock> Shipper<S, C> {
         m.recorded = self.first;
         m.uploads.marks += 1;
         Ok(())
+    }
+
+    /// Moves the directory's mark when anything has landed past it (at a stop).
+    fn mark_landed(&mut self) -> R<()> {
+        if self.past == 0 {
+            return Ok(());
+        }
+        self.move_mark()
     }
 
     /// The newest checkpoint file in the folder: `ckpt-<record>`, its record as 20 digits (K5 rule 3).
@@ -958,7 +977,7 @@ pub fn piece_at<S: Store>(
 /// A restart's claim (O3b, #3458, as the ops tool's restart, `ops world --restart`): a new epoch from the
 /// directory's mark plus one, which is where its shipping resumes, the records before it being off the machine under
 /// the mark. Refused `restart-gap` when the records this machine holds (`held`) do not reach it, and then no claim is
-/// taken (#10475): a folder older than the store never puts the world that is running out of force.
+/// taken (#10475): such a folder never puts the world that is running out of force.
 pub fn take_over<S: Store>(
     dir: &mut Directory<S>,
     lineage: &[u8; 16],

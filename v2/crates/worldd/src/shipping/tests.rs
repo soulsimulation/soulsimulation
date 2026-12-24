@@ -301,12 +301,15 @@ fn mark_in(store: &Memory) -> Option<u64> {
 #[test]
 fn i10460_the_mark_moves_by_weight_too() {
     let store = Memory::default();
-    let mut s = shipper(&store, Fake::default());
+    let clock = Fake::default();
+    let mut s = shipper(&store, clock.clone());
     s.low = || false;
     let mark = s.mark();
-    let pieces = MARK_BYTES / SEAL_BYTES as u64;
+    let pieces = 4;
     for n in 1..=pieces + 1 {
-        s.push(heavy(n - 1, SEAL_BYTES)).expect("pushes");
+        s.push(heavy(n - 1, (MARK_BYTES / pieces) as usize))
+            .expect("pushes");
+        clock.advance(LOSS_BAR_US);
         s.poll().expect("polls");
         let moved = if n < pieces { 0 } else { pieces };
         assert_eq!((mark.landed(), mark.recorded()), (n, moved));
@@ -550,16 +553,98 @@ fn i10474_a_running_shipper_takes_no_more_than_its_next_piece_needs() {
         taken: Arc::clone(&taken),
         end: 20,
     });
-    // Several looks, each refused.
+    let need = SEAL_BYTES as u64 >> 20;
+    for _ in 0..600 {
+        if taken.load(Ordering::SeqCst) >= need {
+            break;
+        }
+        std::thread::sleep(POLL);
+    }
+    // It has what its piece needs. Several looks more, each refused.
     std::thread::sleep(6 * POLL);
-    assert_eq!(
-        (taken.load(Ordering::SeqCst), mark.landed()),
-        (SEAL_BYTES as u64 >> 20, 0)
-    );
+    assert_eq!((taken.load(Ordering::SeqCst), mark.landed()), (need, 0));
     store.refuses("");
     let up = running.join().expect("no panic").expect("every one lands");
     assert_eq!((mark.landed(), up.pieces), (20, 3));
     assert_eq!(from_zero(&store.store).len(), 20);
+}
+
+/// #10474: a machine lost while the claim after a restart still catches up, its first piece landed and no more: a
+/// restore reads every record that had landed before the restart, those past the mark too, however many pieces they went
+/// in and whatever a record weighs.
+#[test]
+fn i10474_a_machine_lost_while_a_restart_catches_up_keeps_what_had_landed() {
+    for mib in [1, 3] {
+        let bytes = mib << 20;
+        let end = 32 / mib as u64;
+        for pieces in 1..=3 {
+            let store = Memory::default();
+            let mut a = shipper(&store, Fake::default());
+            a.low = || false;
+            for n in 0..end {
+                a.push(heavy(n, bytes)).expect("pushes");
+            }
+            for _ in 0..pieces {
+                a.poll().expect("polls");
+            }
+            let landed = a.mark().landed();
+            assert_eq!(landed, pieces * (SEAL_BYTES / bytes) as u64);
+            drop(a);
+            let mut dir = Directory::new(&store, Name::new("machine-a").expect("a name"));
+            let claim = take_over(&mut dir, &LINEAGE, zone(), 0..end).expect("no gap");
+            let from = claim.takeover.from;
+            let clock = Fake::default();
+            let mut b =
+                Shipper::open(dir, claim, LINEAGE, zone(), b"header", from, clock).expect("opens");
+            for n in from..end {
+                b.push(heavy(n, bytes)).expect("pushes");
+            }
+            b.poll().expect("polls");
+            assert_eq!(b.mark().uploads().pieces, 1);
+            let all = from_zero(&store);
+            assert!(
+                all.len() as u64 >= landed,
+                "{mib} MiB, {pieces} pieces: {landed} had landed, {} are read",
+                all.len()
+            );
+            for (n, (at, r)) in all.iter().enumerate() {
+                assert_eq!((*at, r.len(), r[0]), (n as u64, bytes, n as u8));
+            }
+        }
+    }
+}
+
+/// #10474: at a stop the directory's mark moves once nothing waits any more, however little has landed past it, and
+/// not again; one the store refuses is tried again at the next look. So it does when the world itself ends.
+#[test]
+fn i10474_a_stop_moves_the_mark_to_all_that_landed() {
+    let store = Refusing::default();
+    let clock = Fake::default();
+    let mut s = shipper(store.clone(), clock.clone());
+    s.low = || false;
+    let mark = s.mark();
+    let at = || (mark.landed(), mark.recorded(), mark.uploads().marks);
+    s.push(item(0, false)).expect("pushes");
+    clock.advance(LOSS_BAR_US);
+    s.poll().expect("polls");
+    assert_eq!(at(), (1, 0, 0), "so little moves no mark");
+    s.push(item(1, false)).expect("pushes");
+    mark.ask();
+    store.refuses("world/");
+    assert_eq!(s.poll().expect_err("refused").name, "store-unreachable");
+    assert_eq!(at(), (2, 0, 0));
+    store.refuses("");
+    for _ in 0..3 {
+        s.poll().expect("polls");
+        assert_eq!(at(), (2, 2, 1));
+    }
+    assert_eq!(mark_in(&store.store), Some(1));
+
+    let store = Memory::default();
+    let mut s = shipper(&store, Fake::default());
+    s.push(item(0, false)).expect("pushes");
+    s.flush().expect("flushes");
+    assert_eq!((s.mark().recorded(), mark_in(&store)), (1, Some(0)));
 }
 
 /// #10475: a start whose folder does not reach the mark, or begins past it, is refused and takes no claim: the record

@@ -4571,7 +4571,8 @@ impl Place {
 /// #9732: a stop (SIGTERM, SIGINT) ships what waits of the log, up to ten seconds of it otherwise. The shipper is asked
 /// first, before the stream's drain, and ships at each of its polls from then on. After the drain, and before the wait for
 /// the archiver, the stop waits for the records the log had then, in what time the stop has left and never more than
-/// [`LAST_RECORDS_WITHIN`]. The line counts what is not away by then: it is in the world's folder alone until the world
+/// [`LAST_RECORDS_WITHIN`]: until they have landed and the directory's mark names them (#10474), so the next start sends
+/// none of them again. The line counts what is not away by then: it is in the world's folder alone until the world
 /// starts again. The log is written as ever meanwhile, so what the world writes after that wait began may stay behind too.
 fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBool>) {
     {
@@ -4585,7 +4586,7 @@ fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBo
         std::thread::sleep(std::time::Duration::from_millis(20));
         let to = mark.handed();
         let holds = || claimed.load(std::sync::atomic::Ordering::SeqCst);
-        while holds() && mark.landed() < to && std::time::Instant::now() < until {
+        while holds() && mark.recorded() < to && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let landed = mark.landed();
