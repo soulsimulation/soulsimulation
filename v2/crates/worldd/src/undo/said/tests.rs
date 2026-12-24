@@ -28,6 +28,7 @@ fn left(live: &Replica, hidden: Hidden<'_>, stays: Vec<Stays>) -> Said {
         weather_stays: false,
         stays,
         beside: Default::default(),
+        stopped: Vec::new(),
         unshown: BTreeSet::new(),
     };
     said(live.tree(), &parse(ENTRIES).unwrap(), hidden, &r, false).expect("it left something")
@@ -139,6 +140,7 @@ fn i10401_what_is_gone_is_told_of_as_it_was() {
             stays(on[0], Fact::There, Why::With(gone)),
         ],
         beside: Default::default(),
+        stopped: Vec::new(),
         unshown: BTreeSet::new(),
     };
     let open = |_: &Tree, _: Id| false;
@@ -231,6 +233,7 @@ fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() 
         reverses: 0,
         weather_stays: false,
         stays: Vec::new(),
+        stopped: Vec::new(),
         beside: [a, b].map(|id| (id, Aside { from, at, by })).into(),
         unshown: BTreeSet::new(),
     };
@@ -252,4 +255,49 @@ fn i10415_what_stands_beside_its_place_is_named_unless_it_is_not_for_everyone() 
     let none = says(&|_, _| true);
     let all = "2 that are not for everyone stand beside their places";
     assert_eq!((none.words.as_str(), none.stays.len()), (all, 0));
+}
+
+/// #10422: what has no undo is said apart from what was changed since, and what was in motion is back at rest.
+#[test]
+fn i10422_what_has_no_undo_and_what_was_in_motion_are_said_too() {
+    let (live, on) = world();
+    let [a, b] = [on[0], on[1]];
+    let open = |_: &Tree, _: Id| false;
+    let both = vec![
+        stays(a, Fact::Field(199), Why::Never),
+        stays(a, Fact::Field(31), Why::Changed(None)),
+    ];
+    let all = left(&live, &open, both);
+    println!("{}", all.words);
+    let a_is = format!("the place {}", show(a));
+    let says = format!(
+        "nothing is taken back; what was changed since stays: {a_is}'s wind up; what has no undo stays: {a_is}'s \
+         field 199; next: change by hand what should be otherwise"
+    );
+    assert_eq!(all.words, says);
+    assert_eq!(all.left, [name(CHANGED), name(NO_UNDO)]);
+    let whys: Vec<_> = all.stays.iter().map(|s| s.why.as_str()).collect();
+    assert_eq!(whys, ["no-undo", "changed"]);
+
+    let r = Reversed {
+        part: crate::undo::part_on(&live, Vec::new()).unwrap().into(),
+        reverses: 0,
+        weather_stays: false,
+        stays: Vec::new(),
+        beside: Default::default(),
+        stopped: vec![b],
+        unshown: BTreeSet::new(),
+    };
+    let entries = parse(ENTRIES).unwrap();
+    let all = said(live.tree(), &entries, &open, &r, false).expect("it says so");
+    println!("{}", all.words);
+    assert!(all.words.contains(&show(b)));
+    assert!(
+        all.words
+            .ends_with(" was in motion and is back at rest, where it was")
+    );
+    assert_eq!(all.left, [name(AT_REST)]);
+    let fact = &all.stays[0];
+    let fact = (fact.thing, fact.fact.as_str(), fact.why.as_str());
+    assert_eq!(fact, (b, "place", "stopped"));
 }

@@ -254,6 +254,61 @@ fn i10401_removed_while_it_spins() {
     drop(y.served);
 }
 
+/// A door that stands in a doorway is taken away, and the passage with it. Undone, the door is back, and the two rooms are
+/// joined as they were; the edit before it is undone too, and both are done again.
+#[test]
+fn i10422_a_door_in_its_doorway_comes_back_with_the_passage() {
+    use sim::ground::scene::{DOORWAY, F_DOORWAYS, F_OPEN_DOOR_LINK};
+    let y = Yard::new("i10422-door");
+    let other = y.place("eden:candle", OTHER);
+    let (copy, _) = served_copy(&y.w);
+    let tree = copy.tree();
+    let mut all = vec![tree.root()];
+    let mut leaf = None;
+    while let Some(h) = all.pop() {
+        all.extend(tree.children(h).unwrap_or(&[]));
+        let n = tree.node(h).expect("a node");
+        let link = n.fields().get(&F_OPEN_DOOR_LINK);
+        let link = link.and_then(|v| replica::effects::read_id(v).ok());
+        let joins = link.and_then(|link| Some((link, tree.link(link)?)));
+        if let Some((link, (ty, ends, ..))) = joins
+            && ty.as_str() == DOORWAY
+        {
+            leaf = leaf.max(Some((n.id(), link, ends)));
+        }
+    }
+    let (door, link, ends) = leaf.expect("a door in a doorway");
+    let now = || {
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        let of = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
+        let rows = ends.map(|id| of(id).expect("a room").fields().get(&F_DOORWAYS).cloned());
+        let joined = tree.link(link).map(|(_, ends, ..)| ends);
+        (of(door).map(|n| n.fields().clone()), joined, rows)
+    };
+    let was = now();
+    y.edit(Op::Remove {
+        node: Ref::Node(door),
+    });
+    let gone = now();
+    assert_eq!((&gone.0, gone.1), (&None, None), "both are gone");
+    let asks = |what: &str, asked: Asked| {
+        let got = member_bay::asks_from(&y.w, &y.socket, y.author, y.seq(), &asked);
+        println!("DOOR {what}: {} {} {}", got.kind, got.reason, got.detail);
+        assert_eq!((got.kind, got.left.len()), (1, 0), "{what}: {got:?}");
+    };
+    asks("undone", Asked::Undo);
+    assert_eq!(now(), was);
+    asks("the one before, undone", Asked::Undo);
+    assert!(!y.stands(other));
+    asks("done again", Asked::Redo);
+    asks("and the door taken away again", Asked::Redo);
+    assert_eq!(now(), gone);
+    asks("and undone", Asked::Undo);
+    assert_eq!(now(), was);
+    drop(y.served);
+}
+
 const PLACE: (&str, Option<u64>, &str) = ("place", None, "changed");
 
 #[test]

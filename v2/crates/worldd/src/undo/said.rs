@@ -33,6 +33,11 @@ pub const BESIDE: &str = "souls:put-beside";
 /// What went behind another on its line, and does no more: that has gone on.
 pub const GONE_ON: &str = "souls:gone-on";
 
+/// And what the world has no way back from.
+pub const NO_UNDO: &str = "souls:no-undo";
+/// And what was in motion when it was taken away, and is back at rest.
+pub const AT_REST: &str = "souls:at-rest";
+
 /// How many of the facts left the words name; the rest are counted.
 const NAMED_MOST: usize = 3;
 
@@ -41,6 +46,15 @@ pub struct Said {
     pub left: Vec<Name>,
     pub words: String,
     pub stays: Vec<Stayed>,
+}
+
+impl Said {
+    /// `more` after the words so far, as much of it as an answer holds.
+    fn adds(&mut self, more: &str) {
+        let sep = if self.words.is_empty() { "" } else { "; " };
+        let all = format!("{}{sep}{more}", self.words);
+        self.words = answer_detail(&all).unwrap_or(all);
+    }
 }
 
 fn name(n: &str) -> Name {
@@ -74,11 +88,8 @@ pub fn said(
         out.left.push(name(BESIDE));
         let shown = r.beside.iter().filter(|(thing, _)| !hidden(tree, **thing));
         let shown: Vec<(&Id, &Aside)> = shown.collect();
-        let sep = if out.words.is_empty() { "" } else { "; " };
         let more = r.beside.len() - shown.len().min(1);
-        let all = beside(tree, hidden, shown.first().copied(), more);
-        let all = format!("{}{sep}{all}", out.words);
-        out.words = answer_detail(&all).unwrap_or(all);
+        out.adds(&beside(tree, hidden, shown.first().copied(), more));
         let facts = shown.into_iter().take(STAYED_MOST);
         let facts = facts.map(|(thing, a)| Stayed {
             thing: *thing,
@@ -89,13 +100,40 @@ pub fn said(
         });
         out.stays = facts.collect();
     }
+    if !r.stopped.is_empty() {
+        out.left.push(name(AT_REST));
+        let shown = r.stopped.iter().filter(|thing| !hidden(tree, **thing));
+        let shown: Vec<&Id> = shown.collect();
+        let first = shown.first().map(|thing| the(tree, **thing, None));
+        let first = first.unwrap_or_else(|| "one that is not for everyone".to_owned());
+        let more = match r.stopped.len() - 1 {
+            0 => String::new(),
+            n => format!(" (and {n} more)"),
+        };
+        out.adds(&format!(
+            "{first} was in motion and is back at rest, where it was{more}"
+        ));
+        let facts = shown.into_iter().take(STAYED_MOST - out.stays.len());
+        let facts = facts.map(|thing| Stayed {
+            thing: *thing,
+            fact: name("place"),
+            field: None,
+            why: name("stopped"),
+            other: None,
+        });
+        out.stays.extend(facts);
+    }
     if r.stays.is_empty() {
         return (!out.left.is_empty()).then_some(out);
     }
     let (kept, shown): (Vec<&Stays>, Vec<&Stays>) =
         r.stays.iter().partition(|s| hidden(tree, s.thing));
-    let went = |s: &&Stays| matches!(s.why, Why::GoneOn(_));
-    let (went, changed): (Vec<&Stays>, Vec<&Stays>) = shown.iter().copied().partition(went);
+    let of = |which: &dyn Fn(Why) -> bool| -> Vec<_> {
+        shown.iter().copied().filter(|s| which(s.why)).collect()
+    };
+    let went = of(&|why| matches!(why, Why::GoneOn(_)));
+    let never = of(&|why| why == Why::Never);
+    let changed = of(&|why| !matches!(why, Why::GoneOn(_) | Why::Never));
     let rest = match (r.part.effects.is_empty(), redo) {
         (true, false) => "nothing is taken back",
         (false, false) => "the rest is taken back",
@@ -103,7 +141,7 @@ pub fn said(
         (false, true) => "the rest is done again",
     };
     // What is only back by itself is taken back like the rest.
-    let mut says: Vec<String> = Vec::from_iter((!out.words.is_empty()).then(|| out.words.clone()));
+    let mut says: Vec<String> = Vec::new();
     if r.stays.iter().any(|s| !back_alone(s)) {
         says.push(rest.to_owned());
     }
@@ -114,33 +152,43 @@ pub fn said(
         says.extend(first.map(|s| gone_on(tree, hidden, s)));
         says.extend((went.len() > NAMED_MOST).then(|| format!("{} so in all", went.len())));
     }
-    if !(changed.is_empty() && kept.is_empty()) {
-        out.left.push(name(CHANGED));
-        let first = changed.iter().take(NAMED_MOST);
+    for (what, named, all, kept) in [
+        (
+            CHANGED,
+            "what was changed since stays",
+            &changed,
+            kept.len(),
+        ),
+        (NO_UNDO, "what has no undo stays", &never, 0),
+    ] {
+        if all.is_empty() && kept == 0 {
+            continue;
+        }
+        out.left.push(name(what));
+        let first = all.iter().take(NAMED_MOST);
         let mut first: Vec<String> = first.map(|s| words(tree, entries, hidden, s)).collect();
-        first.extend(match kept.len() {
+        first.extend(match kept {
             0 => None,
             1 => Some("one that is not for everyone".to_owned()),
             n => Some(format!("{n} that are not for everyone")),
         });
-        let many = match changed.len() + kept.len() {
+        // The count comes before the names.
+        let many = match all.len() + kept {
             n if n > NAMED_MOST => format!(" ({n})"),
             _ => String::new(),
         };
-        let first = first.join("; ");
-        says.push(format!("what was changed since stays{many}: {first}"));
+        says.push(format!("{named}{many}: {}", first.join("; ")));
     }
     let by_hand = |s: &&Stays| !matches!(s.why, Why::Gone | Why::Nowhere);
     let first_is_gone =
         |s: &&Stays| matches!(s.why, Why::GoneOn(first) if tree.handle(first).is_none());
-    let next = match (went.is_empty(), changed.iter().any(by_hand)) {
+    let next = match (went.is_empty(), changed.iter().chain(&never).any(by_hand)) {
         (false, _) if went.iter().all(first_is_gone) => "; next: put it behind another at a stop",
         (false, _) => "; next: put it behind the other at a stop",
         (true, true) => "; next: change by hand what should be otherwise",
         (true, false) => "",
     };
-    let all = format!("{}{next}", says.join("; "));
-    out.words = answer_detail(&all).unwrap_or(all);
+    out.adds(&format!("{}{next}", says.join("; ")));
     let facts = shown.iter().take(STAYED_MOST - out.stays.len());
     out.stays.extend(facts.map(|s| fact(tree, hidden, s)));
     Some(out)
@@ -229,6 +277,7 @@ fn fact(tree: &Tree, hidden: Hidden<'_>, s: &Stays) -> Stayed {
         Why::With(what) => ("with", Some(what).filter(|what| !hidden(tree, *what))),
         Why::GoneOn(first) => ("gone-on", Some(first).filter(|id| !hidden(tree, *id))),
         Why::Behind(first) => ("behind", Some(first).filter(|id| !hidden(tree, *id))),
+        Why::Never => ("no-undo", None),
     };
     Stayed {
         thing: s.thing,
@@ -269,7 +318,7 @@ fn words(tree: &Tree, entries: &Json, hidden: Hidden<'_>, s: &Stays) -> String {
             _ => "by someone".to_owned(),
         },
         Why::Changed(Some(_)) => "by the world".to_owned(),
-        Why::Changed(None) => return what,
+        Why::Changed(None) | Why::Never => return what,
         Why::Holds(other) if hidden(tree, other) => "somebody put something in it".to_owned(),
         Why::Holds(other) => format!("it holds {}", the(tree, other, None)),
         Why::InUse => "things are still of it".to_owned(),
