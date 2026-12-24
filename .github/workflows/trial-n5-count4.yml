@@ -1,7 +1,7 @@
-name: trial-n5-count3
+name: trial-n5-count4
 on:
   push:
-    branches: [trial/n5-count3]
+    branches: [trial/n5-count4]
 permissions:
   contents: read
 defaults:
@@ -11,9 +11,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
   trial:
-    strategy: { fail-fast: false, matrix: { arm: [50, 100] } }
+    strategy: { fail-fast: false, matrix: { arm: [50a, 100a] } }
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 1 }
@@ -38,5 +38,4 @@ jobs:
       - name: Counts
         working-directory: v2
         run: |
-          CLIENTS=${{ matrix.arm }} EDEN=/tmp/eden.facts.json cargo test --release --locked -p sim --test n5_count -- --nocapture > /tmp/out.txt 2>&1 || true
-          grep -E '^error|panicked' -A12 /tmp/out.txt | head -60; grep -E '^N5|test result' /tmp/out.txt; grep '^n5-in' /tmp/out.txt | awk 'NR%40==1' | cut -c1-300 | head -40
+          A=${{ matrix.arm }}; CLIENTS=${A%a} EDEN=/tmp/eden.facts.json cargo test --release --locked -p sim --test n5_count -- --nocapture 2>&1 | grep --line-buffered -E '^N5|test result|^error|panicked|^ +-->'

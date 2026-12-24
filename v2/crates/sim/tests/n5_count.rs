@@ -102,7 +102,8 @@ fn one(clients: usize, seed: u64, arm: u8) {
     }
     let (mut arrived, mut times, mut ends, mut refused) = (0, Vec::new(), BTreeMap::<String, u32>::new(), 0);
     let (mut order, mut late, mut busy) = (100_000, 0, BTreeSet::new());
-    let ticks: i64 = 6000;
+    let ticks: i64 = 1200;
+    let whole = std::time::Instant::now();
     for now in 0..ticks {
         for &w in &walkers {
             if r.running(w) {
@@ -145,6 +146,7 @@ fn one(clients: usize, seed: u64, arm: u8) {
         *rungs.entry(name).or_default() += 1;
     }
     let c: Vec<i64> = N5.iter().map(|v| v.load(Relaxed)).collect();
+    println!("N5 took {} s", whole.elapsed().as_secs());
     println!(
         "N5 {clients} bodies, seed {seed}, {}: searches {} (with a way {}), legs asked {} (with ground {}); arrived {arrived}, s p50 {} p95 {} most {}; ends {ends:?}; no plan {refused}; ladder {rungs:?}; {} looks, body-seconds in a body {}, in a load {}, off the ground {}, standing 10 s with an order {}; late steps {late} of {ticks}; ms in the asked rule {}; beside (ways, legs, ms, same as the walk, only here) {:?}",
         ["the walk", "main", "the proof mended", "all three asked, the walk's taken"][usize::from(arm)],
@@ -156,8 +158,8 @@ fn one(clients: usize, seed: u64, arm: u8) {
 #[test]
 fn n5_counts() {
     let clients: usize = std::env::var("CLIENTS").unwrap().parse().unwrap();
-    for seed in [1, 2] {
-        for arm in [0, 1, 2, 3] {
+    for (seed, arm) in [(1, 3), (2, 3), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)] {
+        {
             one(clients, seed, arm);
         }
     }
