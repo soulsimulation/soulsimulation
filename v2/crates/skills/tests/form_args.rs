@@ -248,7 +248,7 @@ fn i9728_a_leave_leaves_out_the_steps_at_a_thing_that_is_gone() {
     assert!(!r.take_effect(), "once");
 }
 
-/// #10197: a step at a thing asks where it stands, never for the whole of it: a thing may hold very much.
+/// #10197: a step at a thing asks where it stands, never for the whole of it.
 #[test]
 fn a_step_at_a_thing_asks_where_it_stands_and_not_for_the_whole_of_it() {
     struct Places(Fake, Option<Id>);
