@@ -108,7 +108,7 @@ ${GROUND_TINT}
 /** The dust here is that of the ground here: red on what lies in red soil, tan out in the open. */
 vec3 stoneDust() {
   vec2 at = ( vStoneAt - uGroundRegion.xy ) * uGroundRegion.z + 0.5; vec4 own = texture2D( uGroundColour, at ); float tended = texture2D( uGroundField, at ).a;
-  if ( uGroundRegion.w < 0.5 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust;
+  if ( uGroundRegion.w <= 0.0 || max( abs( at.x - 0.5 ), abs( at.y - 0.5 ) ) > 0.5 || own.a < -20000.0 ) return uStoneDust;
   return groundTint( uStoneDust, own.rgb, mix( uGroundOwn.x, uGroundOwn.y, tended ) );
 }
 // noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
