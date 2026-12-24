@@ -680,7 +680,15 @@ fn i4932_whoever_is_in_a_place_its_entry_gives_no_more_goes_with_the_thing() {
         // They leave it: read once more, and it is offered no longer.
         assert_eq!(w.slots.release_body(body), Some((it, None)));
         assert_eq!(w.slots.to_read_again(&w.c), [it]);
-        assert!(w.follow_all(&BTreeSet::new()).contains(&it));
+        let again = if slots.is_empty() {
+            // Asked while it cannot be read, as one in a hand cannot: not each tick from then on, but where it is put.
+            assert_eq!(w.slots.read_again(&w.c), [it]);
+            assert!(w.slots.to_read_again(&w.c).is_empty(), "asked once");
+            w.put("it", [0, 0])
+        } else {
+            w.follow_all(&BTreeSet::new())
+        };
+        assert!(again.contains(&it));
         assert_eq!(w.slots.places_of(it).count(), left, "what its entry gives");
         assert!(w.slots.to_read_again(&w.c).is_empty(), "read once");
     }

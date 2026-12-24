@@ -1208,12 +1208,12 @@ impl Engine {
     ) -> R<()> {
         let tops = self.road.ground.as_ref().and_then(|g| g.3.as_deref());
         let mut on = boxes.into_iter().filter(|b| in_the_way(b, tops));
-        // What stands on one that a line hauls stands on that line's own ground.
+        // All that a line hauls has its ground booked with its first one's: what stands on any of them stands on that.
         let own = |line: Id| {
             its.contains(&line) || its.iter().any(|&thing| self.lines.hauls(line, thing))
         };
         let needed = on.any(|b| {
-            let mut others = booked.by.iter().filter(|(k, _)| !its.contains(k));
+            let mut others = booked.by.iter().filter(|(k, _)| !own(*k));
             others.any(|(_, s)| s.needs(&b.ring)) || self.line_needs(&b.ring, own, now)
         });
         if needed { Err(in_use()) } else { Ok(()) }
