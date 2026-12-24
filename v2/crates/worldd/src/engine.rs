@@ -16856,6 +16856,7 @@ mod feet_tests {
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         run.load().expect("the run loads");
         let header = Header::read(&imported.log.0).expect("the import's header");
@@ -17549,6 +17550,7 @@ mod one_floor_tests {
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         let header = Header::read(&im.log.0).expect("the import's header");
         let set = Effect {

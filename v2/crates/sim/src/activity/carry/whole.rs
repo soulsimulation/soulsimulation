@@ -326,7 +326,7 @@ fn again(tree: &Tree, gh: Handle, was: Option<Kept>) -> Result<Kept, String> {
         was => Kept {
             fields,
             terrain: Terrain::of(tree, ground.id())?,
-            doorways: Vec::new(),
+            doorgoing: Default::default(),
             children: was.map_or_else(BTreeMap::new, |k| k.children),
             fixed: Fixed::new(Vec::new()),
         },
