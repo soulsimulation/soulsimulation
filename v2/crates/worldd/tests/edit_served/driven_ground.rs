@@ -7,7 +7,7 @@ use super::*;
 use replica::effects::{Body, Change};
 use replica::schedule::course::{Course, Table};
 use replica::schedule::{F_COURSE, F_STEER};
-use sim::courses::driven::{Make, Swept, pose_of};
+use sim::courses::driven::{self as way, Make, Swept, pose_of};
 use sim::ground::scene::Solid;
 
 /// Where the bicycle stands, where it is steered to and where somebody stands beside its way, and where the box lies that
@@ -16,6 +16,8 @@ const START: [i64; 2] = [20_000, 22_000];
 const TO: [i64; 2] = [20_000, -60_000];
 const BESIDE: [i64; 2] = [26_000, -20_000];
 const ASIDE: [i64; 2] = [45_000, -90_000];
+/// Where another bicycle stands, farther on along the same line.
+const SECOND: [i64; 2] = [20_000, -78_000];
 /// Where two things stand that nobody moves: a ground with no terrain ends where its things do, so with nothing left out
 /// there it would end short of [`TO`], and of [`START`] once the bicycle is gone, when it is cut again.
 const ENDS: [[i64; 2]; 2] = [[60_000, -95_000], [60_000, 45_000]];
@@ -34,6 +36,7 @@ struct Yard {
     socket: PathBuf,
     author: (Id, Actor),
     bicycle: Id,
+    second: Id,
     box_: Id,
     load: Option<Id>,
     /// What lies there to lie on: the carpet and the mat.
@@ -124,6 +127,13 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
             "[0,0,300,300,0,0,1000,0,0]",
             0x4932_0002,
         ),
+        more(
+            "second",
+            "bicycle",
+            SECOND,
+            "[0,0,100,850,0,0,1000,0,0]",
+            0x4932_0001,
+        ),
     ];
     for (id, at) in ["one-end", "other-end"].into_iter().zip(ENDS) {
         rows.push(more(
@@ -152,10 +162,10 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
             _ => continue,
         };
         if let json::Value::Arr(a) = value {
-            // The boxes are of one kind.
-            let some = rows.iter().enumerate();
-            let some = some.filter(|(n, _)| k == 1 || ![2, 3].contains(n));
-            a.extend(some.map(|(_, r)| r[k].clone()));
+            // Two of one kind need it once.
+            let mut kinds = std::collections::BTreeSet::new();
+            let some = rows.iter().map(|r| r[k].clone());
+            a.extend(some.filter(|r| k == 1 || kinds.insert(r.to_json())));
         }
     }
     let text = f.to_json();
@@ -168,6 +178,7 @@ fn seeded_for(tag: &str, souls: u64, with: With) -> Yard {
         w,
         author,
         bicycle: nodes["bicycle"],
+        second: nodes["second"],
         box_: nodes["box"],
         load: nodes.get("load").copied(),
         low: (nodes.get("carpet").copied())
@@ -323,7 +334,7 @@ fn steps_in(y: &Yard, soul: &mut Hand) {
     let course = y.field(F_COURSE).as_ref().and_then(Course::read);
     let course = course.expect("under way");
     let table = course.load().expect("it loads");
-    let places = (0..=course.within / 50_000).map(|k| pose_of(&table, 0, k * 50_000).at);
+    let places = (0..=course.within / 50_000).map(|k| way::pose_of(&table, 0, k * 50_000).at);
     let at = places.min_by_key(|p| (p[1] / 1_000 - BESIDE[1]).abs());
     goes(y, soul, at.expect("a place").map(|v| v / 1_000));
 }
@@ -380,6 +391,40 @@ fn i4932_nothing_is_put_where_a_driven_thing_stands_or_is_about_to_go() {
     assert!(!maps.is_empty(), "it is on no map where it stands");
 }
 
+/// Nobody takes it away while somebody rides it. Taken away once it stands, and that taken back, it is where it stood.
+#[test]
+fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
+    let y = seeded("driven-undo");
+    let server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    let away = |seq: u64| {
+        let node = Ref::Node(y.bicycle);
+        let ops = [Op::Remove { node }];
+        member_bay::try_edit_from(&y.w, &y.socket, y.author, seq, &ops, true)
+    };
+    let got = away(1);
+    assert_eq!((got.kind, got.reason.as_str()), (2, "edit.in-use"));
+    let got = ada.act("carrier:stop", y.bicycle, BTreeMap::new());
+    assert_eq!(got.kind, 1, "it stops: {got:?}");
+    // Stopped short of where it was steered it says so, and it is put down there: no course is left on it.
+    y.until(&server, Some(3));
+    let none = Some(Value::Map(BTreeMap::new()));
+    assert_eq!(y.field(F_COURSE), none);
+    let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
+    assert_eq!(got.kind, 1, "off it: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    let stood = where_is(&y.w, y.bicycle);
+    let got = away(30);
+    assert_eq!(got.kind, 1, "taken away: {got:?}");
+    pass(&y.w, Duration::from_secs(5));
+    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
+    assert_eq!(got.kind, 1, "taken back: {got:?}");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
+}
+
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
 /// everybody reads, says that it waits and not for whom.
 #[test]
@@ -406,6 +451,268 @@ fn i4932_who_is_private_is_waited_for_and_not_named() {
     assert!(
         !named.is_empty() && named.iter().all(Option::is_none),
         "{named:?}"
+    );
+}
+
+/// What the log says of `thing` after tick time `after`, record by record.
+fn told(w: &Seeded, thing: Id, after: i64) -> Vec<String> {
+    let of = |e: &replica::effects::Effect| match &e.body {
+        Body::Changes(cs) => format!("{cs:?}"),
+        Body::Transfer(replica::effects::TransferRec::Leave { pose, .. }) => format!("{pose:?}"),
+        _ => String::new(),
+    };
+    let parts = logged_all(w);
+    let effects = parts.iter().flat_map(|p| &p.effects);
+    effects
+        .filter(|e| e.envelope.node == thing && e.envelope.at > after)
+        .map(|e| format!("{} {}", e.envelope.at, of(e)))
+        .collect()
+}
+
+/// A world started again from its own files while the bicycle brakes, waits or looks for a way round writes from there
+/// on what the one that went on writes.
+#[test]
+fn i4932_started_again_in_a_brake_a_wait_or_a_search_it_goes_on_as_it_would_have() {
+    let y = seeded("driven-again");
+    let server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut bea, BESIDE);
+    rides(&y, &mut ada);
+    steps_in(&y, &mut bea);
+    let mut copies = Vec::new();
+    let mut copy = |what: &'static str| {
+        let dir = scratch(&format!("driven-again-{what}")).join("world");
+        let mut stack = vec![(y.w.dir.clone(), dir.clone())];
+        while let Some((from, to)) = stack.pop() {
+            std::fs::create_dir_all(&to).unwrap();
+            for e in std::fs::read_dir(&from).unwrap().map(Result::unwrap) {
+                let to = to.join(e.file_name());
+                match e.file_type().unwrap() {
+                    t if t.is_dir() => stack.push((e.path(), to)),
+                    t if t.is_file() => drop(std::fs::copy(e.path(), to).unwrap()),
+                    _ => {}
+                }
+            }
+        }
+        copies.push((what, dir, world_tick(&y.w)));
+    };
+    let note = || match y.field(F_STEER) {
+        Some(Value::Map(m)) => m,
+        n => panic!("{n:?}"),
+    };
+    y.until(&server, Some(1));
+    let course = y.field(F_COURSE).as_ref().and_then(Course::read);
+    let clock = course.expect("under way").going.clock.expect("it brakes");
+    assert!(
+        world_tick(&y.w) * TICK_US < clock.since + clock.over,
+        "{clock:?}"
+    );
+    copy("brake");
+    pass(&y.w, Duration::from_micros(clock.over as u64 + 2_000_000));
+    copy("wait");
+    for _ in 0..80 {
+        if note().contains_key(&11) {
+            break;
+        }
+        pass(&y.w, Duration::from_micros(TICK_US as u64));
+    }
+    assert_eq!(
+        (note().get(&6), note().get(&10)),
+        (Some(&Value::Uint(1)), Some(&Value::Uint(1)))
+    );
+    copy("search");
+    y.until(&server, None);
+    let end = world_tick(&y.w);
+    for (what, dir, tick) in copies {
+        let socket = dir.parent().unwrap().join("s");
+        let w = Seeded {
+            dir,
+            souls: y.w.souls.clone(),
+            wall: y.w.wall.clone(),
+            ..y.w
+        };
+        let s = serve_clocked_env(&w, &socket, &[]);
+        s.line("listening ", 120);
+        while world_tick(&w) < end {
+            pass(&w, Duration::from_micros(TICK_US as u64));
+        }
+        let after = tick * TICK_US;
+        let (is, was) = (told(&w, y.bicycle, after), told(&y.w, y.bicycle, after));
+        println!(
+            "#4932 {what}: {} records after tick {tick}, to tick {end}",
+            was.len()
+        );
+        assert!(was.len() >= 3, "{was:#?}");
+        assert_eq!(is, was, "{what}");
+    }
+}
+
+/// Where `thing` was at each step of the world, by its records: its place, and its course while it is on one.
+fn track(w: &Seeded, thing: Id, start: [i64; 2], to: i64) -> Vec<way::Pose> {
+    let mut on: Vec<(i64, Option<Table>)> = Vec::new();
+    for e in logged_all(w).iter().flat_map(|p| &p.effects) {
+        let Body::Changes(cs) = &e.body else { continue };
+        for c in cs {
+            if let Change::Set {
+                node, field, to, ..
+            } = &c.change
+                && (*node, *field) == (thing, F_COURSE)
+            {
+                let table = Course::read(to).map(|c| c.load().expect("it loads"));
+                on.push((e.envelope.at, table));
+            }
+        }
+    }
+    let mut is = way::Pose {
+        at: start.map(|v| v * 1_000),
+        yaw: 0,
+    };
+    let mut out = Vec::new();
+    for t in (0..=to).map(|k| k * TICK_US) {
+        if let Some((_, Some(table))) = on.iter().rev().find(|(at, _)| *at <= t) {
+            is = way::pose_of(table, is.yaw, table.phase(t).expect("a time").0);
+        }
+        out.push(is);
+    }
+    out
+}
+
+/// Two that come toward each other on one line: neither ever touches the other, and both come to where they were steered.
+#[test]
+fn i4932_two_that_come_toward_each_other_never_touch() {
+    let y = seeded("driven-two");
+    let _server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    goes(&y, &mut bea, [SECOND[0] - 2_000, SECOND[1]]);
+    let got = bea.act("eden:ride", y.second, BTreeMap::new());
+    assert_eq!(got.kind, 1, "on it: {got:?}");
+    let to = [START[0], START[1] - 6_000];
+    let at = Value::Array(to.map(|v| int(v * 1_000)).to_vec());
+    bea.send("carrier:steer", y.second, BTreeMap::from([(1, at)]));
+    rides(&y, &mut ada);
+    assert_eq!(socket_end(&mut bea.s).kind, 1, "off it goes");
+    let from = world_tick(&y.w);
+    let stands = |thing: Id| {
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let n = t.node(t.handle(thing).unwrap()).unwrap();
+        !sim::ground::scene::under_way(n.fields())
+    };
+    while !(stands(y.bicycle) && stands(y.second)) {
+        assert!(world_since(&y.w, from) < Duration::from_secs(120));
+        pass(&y.w, Duration::from_secs(1));
+    }
+    let end = world_tick(&y.w);
+    let [a, b] = [(y.bicycle, START), (y.second, SECOND)].map(|(t, s)| track(&y.w, t, s, end));
+    // Its outline every 50 mm, as points; how far a point is from the other's outline, mm.
+    let half = [275.0, 900.0];
+    let turned = |p: &way::Pose| (p.yaw as f64 / 180_000.0 * std::f64::consts::PI).sin_cos();
+    let outline = |p: &way::Pose| {
+        let (s, c) = turned(p);
+        let side = |k: i32| [(k * 50) as f64 - half[1], half[1]];
+        let round = (0..=36).flat_map(move |k| {
+            let [z, _] = side(k);
+            let x = (z / half[1]) * half[0];
+            [[half[0], z], [-half[0], z], [x, half[1]], [x, -half[1]]]
+        });
+        let at = p.at.map(|v| v as f64 / 1e3);
+        round
+            .map(move |[x, z]| [at[0] + c * x + s * z, at[1] - s * x + c * z])
+            .collect::<Vec<_>>()
+    };
+    let off = |p: &way::Pose, q: [f64; 2]| {
+        let (s, c) = turned(p);
+        let d = [0, 1].map(|k| q[k] - p.at[k] as f64 / 1e3);
+        let own = [c * d[0] - s * d[1], s * d[0] + c * d[1]];
+        let far = [0, 1].map(|k| (own[k].abs() - half[k]).max(0.0));
+        far[0].hypot(far[1])
+    };
+    let near = a.iter().zip(&b).map(|(a, b)| {
+        let of = outline(a).into_iter().map(|q| off(b, q));
+        of.fold(f64::MAX, f64::min)
+    });
+    let near = near.fold(f64::MAX, f64::min);
+    println!(
+        "#4932 two: {near:.0} mm at the nearest, both stand after {:?}",
+        world_since(&y.w, from)
+    );
+    assert!(near > 0.0, "one goes into the other");
+    assert!(near < 5_000.0, "they never met: {near}");
+    for (track, to) in [(&a, TO), (&b, to)] {
+        let is = track.last().unwrap().at.map(|v| v / 1_000);
+        let far = ((is[0] - to[0]) as f64).hypot((is[1] - to[1]) as f64);
+        assert!(far < 300.0, "{is:?} for {to:?}");
+    }
+}
+
+/// Its driver leaves the world in mid-ride: it brakes and is put down there, and somebody else can ride it on.
+#[test]
+fn i4932_one_whose_driver_leaves_the_world_stands_and_is_free() {
+    let y = seeded("driven-left");
+    let server = y.serve();
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(4));
+    let there = y.now();
+    ada.send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut ada.s).kind, 1, "gone");
+    let from = world_tick(&y.w);
+    while y.field(F_COURSE).as_ref().and_then(Course::read).is_some() {
+        assert!(
+            world_since(&y.w, from) < Duration::from_secs(10),
+            "it goes on"
+        );
+        pass(&y.w, Duration::from_millis(200));
+    }
+    let stands = track(&y.w, y.bicycle, START, world_tick(&y.w))
+        .pop()
+        .unwrap();
+    let far = there[1] - stands.at[1] / 1_000;
+    println!("#4932 left: it stands {far} mm on");
+    // From its full pace, 5 m/s, it brakes at 1.5 m/s² within 8.33 m; and two steps of the world for the word of it.
+    assert!((0..=8_334 + 500).contains(&far), "{there:?}, {stands:?}");
+    goes(
+        &y,
+        &mut bea,
+        [stands.at[0] / 1_000 - 1_500, stands.at[1] / 1_000],
+    );
+    rides(&y, &mut bea);
+    y.until(&server, None);
+}
+
+/// A box put down farther on in mid-ride: it comes to a stand before it and goes round. One taken away again before it
+/// is there costs it nothing.
+#[test]
+fn i4932_what_a_creator_puts_down_farther_on_is_gone_round() {
+    let y = seeded("driven-edit");
+    let server = y.serve();
+    let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
+    rides(&y, &mut ada);
+    pass(&y.w, Duration::from_secs(2));
+    let ahead = |by: i64| [y.now()[0], y.now()[1] - by];
+    assert_eq!(y.put(1, "26 m before it", ahead(26_000)).kind, 1);
+    assert_eq!(y.put(30, "and away again", ASIDE).kind, 1);
+    pass(&y.w, Duration::from_secs(1));
+    assert!(
+        y.waited_for().is_empty(),
+        "it waits for nothing that is there"
+    );
+    let at = ahead(24_000);
+    assert_eq!(y.put(60, "24 m before it", at).kind, 1);
+    y.until(&server, Some(1));
+    y.until(&server, None);
+    let track = track(&y.w, y.bicycle, START, world_tick(&y.w));
+    let far = |p: &way::Pose| {
+        let d = [0, 1].map(|k| (p.at[k] / 1_000 - at[k]).abs() - 300);
+        (d[0].max(0) as f64).hypot(d[1].max(0) as f64)
+    };
+    let near = track.iter().map(far).fold(f64::MAX, f64::min);
+    println!("#4932 round the box: its middle {near:.0} mm off at the nearest");
+    assert!(near >= 275.0, "through it");
+    let is = track.last().unwrap().at.map(|v| v / 1_000);
+    assert!(
+        ((is[0] - TO[0]) as f64).hypot((is[1] - TO[1]) as f64) < 300.0,
+        "{is:?}"
     );
 }
 

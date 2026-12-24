@@ -18,7 +18,8 @@
 //!   is the sequence of the reversed batch's first effect ([`replica::edit::reverses`]).
 //! - **Same ids.** Undoing a removal brings back the same things with their ids (TRUNK, "Settled at reconciliation";
 //!   `v2/docs/ids.md` rule 4), so a redo of an undone place gives back the id the place minted, and later batches still
-//!   point at what they named.
+//!   point at what they named. A thing that was on its way comes back where it was put down last, not where its course has
+//!   come to since.
 //! - **Checked like any batch.** An undo or redo passes G1's gate (the world's one creator, at most
 //!   [`replica::edit::NODES_MOST`] changed nodes) and the caller's rule: G2's guard and judge (#2761) where wired. It is
 //!   refused `undo.conflict` when a node it touches changed since the batch it reverses: the node's content hash differs
@@ -63,6 +64,7 @@ use replica::encode::{Name, Value, encode};
 use replica::hash::node_hash_without;
 use replica::ids::{Hash, Id};
 use replica::pose::{Frame, Pose};
+use replica::schedule::{F_COURSE, F_STEER, calls::F_CALLS};
 use replica::sky;
 use replica::time::Micros;
 use replica::tree::Tree;
@@ -643,7 +645,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 kind: w.kind.clone(),
                 pose,
                 audience: w.audience,
-                fields: (*w.fields).clone(),
+                fields: brought_back(&w.fields),
             },
         });
         stack.extend(kids.get(&id).into_iter().flatten().rev());
@@ -760,6 +762,18 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
         }
     }
     Ok(out)
+}
+
+/// What a removed thing with these `fields` comes back with: all of them, but for one that was driven or went from stop to
+/// stop, what had it on its way (#4932, #10182). Its course went on while it was gone, so with it the thing would be
+/// wherever that has come to by now, where nobody asked who stands there. It comes back where it was put down last, as the
+/// guard asks about it, and sets off anew.
+fn brought_back(fields: &BTreeMap<u64, Value>) -> BTreeMap<u64, Value> {
+    let mut out = fields.clone();
+    if fields.contains_key(&F_CALLS) || crate::ground::scene::under_way(fields) {
+        out.retain(|k, _| ![F_COURSE, F_STEER, F_CALLS].contains(k));
+    }
+    out
 }
 
 /// `writes` as effects from sequence `first`: a run of writes with the same writer and audience shares one effect,

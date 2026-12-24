@@ -45,8 +45,10 @@ use sim::ground::scene::{F_SOLIDS, Xform, xform_to};
 use sim::host::Carried;
 use sim::mover::{Body, Surface};
 use sim::roam::choose::{Check, Choice, in_the_way};
-use sim::roam::keep::{Look, Mover, OFTEN, change_holds, goes_on, look, next_look, onto, stands};
-use sim::roam::{Ground, Still, Wants, off_line};
+use sim::roam::keep::{
+    Look, Mover, OFTEN, change_holds, goes_on, heeds, look, next_look, onto, stands,
+};
+use sim::roam::{Ground, Still, Wants, off_line, within};
 use sim::walk::town::Town;
 
 use crate::bodies::Bodies;
@@ -66,6 +68,8 @@ const LEVEL: i64 = 250_000;
 /// Steps of the ground asked in one tick, over all things, before what is left of it waits for the next. The last thing
 /// asked may go over it by one look, whose own ways are bounded ([`look`]).
 const STEPS: usize = 800;
+/// How many places compared with somebody's take as long as one of those steps.
+const COMPARED: usize = 100;
 /// How far ahead a thing whose walk is being checked must have open ground, µs: its glide to a stand, and two ticks.
 const OPEN: Micros = GLIDE + 100_000;
 /// Somebody who has not moved for this long stands, µs.
@@ -154,6 +158,10 @@ impl Yard<'_> {
 }
 
 impl Ground for Yard<'_> {
+    fn compared(&self, n: usize) {
+        self.steps.set(self.steps.get() + n / COMPARED);
+    }
+
     fn rest(&self, p: [i64; 2]) -> Option<Vec3> {
         self.steps.set(self.steps.get() + 1);
         self.seen(&self.on(self.there(p))?)
@@ -716,11 +724,9 @@ impl Roaming {
             }
             let at = flat(m.pose.position);
             let speed = dist([0, 0], flat(m.linear));
-            let ahead = match b.town.next_corner_toward(m.id) {
+            let ahead = match b.town.corners_left(m.id) {
                 _ if speed == 0 => Vec::new(),
-                Some((node, corner, end)) if node == ground => {
-                    std::iter::once(corner).chain(end).collect()
-                }
+                Some((node, corners)) if node == ground => corners,
                 _ => vec![onward(at, m.linear)],
             };
             let since = match self.seen.get(&m.id) {
@@ -947,7 +953,7 @@ impl Thing {
     fn stills(&self, all: &[Still]) -> Vec<Still> {
         let home = self.home();
         all.iter()
-            .filter(|s| dist(s.at, home) <= self.wants.within + ROUND_IT)
+            .filter(|s| within(s.at, home, self.wants.within + ROUND_IT))
             .map(|s| Still {
                 at: self.here(s.at),
                 room: s.room,
@@ -955,15 +961,24 @@ impl Thing {
             .collect()
     }
 
-    /// Everybody near `at` (its parent's frame), in that frame.
-    fn movers(&self, all: &[Mover], at: Vec3) -> Vec<Mover> {
-        let on = [at.x + self.placed.off.x, at.z + self.placed.off.z];
-        all.iter()
-            .filter(|m| dist(m.at, on) <= NEAR)
+    /// `at` of its parent's frame, on the ground's plan.
+    fn there(&self, at: Vec3) -> [i64; 2] {
+        [at.x + self.placed.off.x, at.z + self.placed.off.z]
+    }
+
+    /// Everybody near `at` (its parent's frame), as they are on the ground.
+    fn near<'a>(&self, all: &'a [Mover], at: Vec3) -> Vec<&'a Mover> {
+        let on = self.there(at);
+        all.iter().filter(|m| within(m.at, on, NEAR)).collect()
+    }
+
+    /// Everybody of `near` in its parent's frame.
+    fn here_of(&self, near: &[&Mover]) -> Vec<Mover> {
+        near.iter()
             .map(|m| Mover {
                 at: self.here(m.at),
                 ahead: m.ahead.iter().map(|p| self.here(*p)).collect(),
-                ..*m
+                ..**m
             })
             .collect()
     }
@@ -1078,7 +1093,7 @@ impl Thing {
                 self.not_before = now + CROWD_LEFT;
             }
             let reads = self.reads(now);
-            let near = self.movers(movers, reads.at);
+            let near = self.here_of(&self.near(movers, reads.at));
             let begun = walk.load().map(|roam| {
                 let change = onto(&reads, now, first, &roam, &self.wants, &near, yard)?;
                 Some(Moved {
@@ -1114,9 +1129,11 @@ impl Thing {
     /// Looks for somebody in its way.
     fn looks(&mut self, id: Id, yard: &Yard, about: &About, now: Micros, out: &mut Out) {
         let reads = self.reads(now);
-        let near = self.movers(&about.movers, reads.at);
-        let next = next_look(flat(reads.at), &near, &self.wants, FASTEST);
+        let near = self.near(&about.movers, reads.at);
+        let on = self.there(reads.at);
+        let next = next_look(on, near.iter().copied(), &self.wants, FASTEST);
         self.look = looks_at(id, now, next);
+        let heeds = heeds(on, reads.speed, &self.wants, near.iter().copied());
         let Some(moved) = &self.moved else { return };
         let stood = self.stills(&about.stills);
         let walk = moved.roam.walk();
@@ -1127,7 +1144,11 @@ impl Thing {
         if !self.must && (left || in_the_way(walk, &stood, self.wants.half)) {
             (self.must, self.not_before) = (true, self.chosen + again);
         }
-        match look(moved, now, &self.wants, &near, yard) {
+        let looked = match heeds {
+            true => look(moved, now, &self.wants, &self.here_of(&near), yard),
+            false => Look::On,
+        };
+        match looked {
             Look::On => {}
             Look::Change(c) => {
                 out.set(id, F_ROAM_NOW, c.to_value());

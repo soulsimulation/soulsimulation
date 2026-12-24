@@ -1034,9 +1034,13 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
+/// What a rise is told while its body is still on its way into its place, on foot or on its way down.
+pub const ON_ITS_WAY: &str =
+    "you are still on your way into your place; next: wait until you are in it, then rise";
+
 /// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
 /// what to do next.
-fn not_seated(on_way: Option<&'static str>) -> Refusal {
+pub fn not_seated(on_way: Option<&'static str>) -> Refusal {
     Refusal {
         name: "not-seated",
         detail: on_way
@@ -1133,7 +1137,7 @@ pub fn placed_off(
     if let Ok(b) = floor.place_built(id, frame, at, facing, build) {
         return Ok(b);
     }
-    let Some((_, to)) = crate::ground::exits::nearest(floor.pieces(), at) else {
+    let Some((_, to)) = floor.nearest(at) else {
         return refuse("off-surface", format!("({}, {}) µm: no ground", at.x, at.z));
     };
     let mut b = floor.place_built(id, frame, to, facing, build)?;
@@ -2264,8 +2268,7 @@ impl Slots {
         if let Some(l) = begun.or_else(|| cl.nearest()) {
             return Resumed::Climbs(l);
         }
-        if let Some((_, to)) =
-            crate::ground::exits::nearest_where(floor.pieces(), at, &|p| !sealed(p))
+        if let Some((_, to)) = floor.nearest_where(at, &|p| !sealed(p))
             && let Ok(b) = floor.place_built(id, frame, to, facing, build)
             && cl.way_out(b.pose.position)
         {
@@ -3679,12 +3682,14 @@ impl Slots {
             let (dx, dz) = (i128::from(p.x - base.x), i128::from(p.z - base.z));
             dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
         };
-        let out = crate::ground::exits::nearest_where(floor.pieces(), base, &|p| {
-            within(p)
-                && !floors.sealed(at.floor, p, build)
-                && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
-        })
-        .and_then(|(_, p)| placed(p));
+        let out = floor
+            .nearest_within(base, CLIMB_BOUND, &|p| {
+                within(p)
+                    && !floors.sealed(at.floor, p, build)
+                    && placed(p)
+                        .is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
+            })
+            .and_then(|(_, p)| placed(p));
         let held = |why: String| {
             Ok(LetOut::Held(Refusal {
                 name: NO_WAY_OUT,
@@ -3779,9 +3784,7 @@ impl Slots {
         let driver = match hold.state {
             State::Seated(driver) => driver,
             State::Lowering { .. } => {
-                return Err(not_seated(Some(
-                    "you are still on your way into your place; next: wait until you are in it, then rise",
-                )));
+                return Err(not_seated(Some(ON_ITS_WAY)));
             }
             State::Rising(_) => {
                 return Err(not_seated(Some(

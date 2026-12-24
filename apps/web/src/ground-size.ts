@@ -13,6 +13,8 @@ export function blocksOf([x0, z0, x1, z1]: Extent, tileM = 64): Blocks {
   const per = BLOCK_M / tileM, at = (v: number) => Math.floor(Math.floor(v / tileM) / per), to = (v: number) => Math.floor((Math.ceil(v / tileM) - 1) / per);
   const x = at(x0), z = at(z0); return { x, z, nx: to(x1) - x + 1, nz: to(z1) - z + 1 };
 }
+/** How long a finished square waits for the worker that finishes its colours, ms. */
+export const COLOURS_LATE_MS = 4000;
 /** How far past a large ground's farthest corner the land beyond it is drawn (far-land/1), m. */
 export const LAND_BEYOND_M = 300;
 export const largeGround = (extent: Extent): boolean => { const b = blocksOf(extent); return b.nx * b.nz > WHOLE_GROUND_BLOCKS; };
