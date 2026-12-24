@@ -64,6 +64,8 @@ export class MovedBodies {
   /** Adds the rows a word of the world brought, those from the same moments said again in place of what was there. */
   keep(more: MovedRows | undefined, of: (id: string) => { look: MovedLook; frame: Frame } | null): void {
     for (const [id, { from, rows }] of Object.entries(more ?? {})) {
+      // A live world's that ceased to be such a thing stands where the world has it, at once; the past is read back and forth.
+      if (this.most < Infinity && Number.isNaN(rows[rows.length - ROW])) { this.held.delete(id); continue; }
       const is = of(id);
       if (!is) continue;
       const mine = rows.slice(), { p, q } = is.frame;
@@ -98,16 +100,22 @@ export class MovedBodies {
     const out: MovedBody[] = [], us = t * 1000;
     for (const [id, h] of this.held) {
       if (us >= h.gone + 60_000_000 && this.most < Infinity) { this.held.delete(id); continue; }
-      if (us >= h.gone || us < h.from - STEP_US) continue;
+      if (us >= h.gone || us < h.from - STEP_US || Number.isNaN(h.rows[rowAt(h, us) * ROW])) continue;
       out.push({ id, seed: h.seed, ...h.look, at: (when) => read(this.held.get(id) ?? h, when * 1000) });
     }
     return out;
   }
 }
 
+/** The row that holds at `us`: the last one said before it. */
+const rowAt = (h: Held, us: number) => Math.min(h.rows.length / ROW - 1, Math.max(0, Math.floor((us - h.from) / STEP_US)));
+
 function read(h: Held, us: number): MovedState {
-  const last = h.rows.length / ROW - 1, at = Math.min(last, Math.max(0, (us - h.from) / STEP_US)), i = Math.min(last, Math.floor(at)), f = at - i;
-  const a = i * ROW, b = Math.min(last, i + 1) * ROW, r = h.rows, mix = (k: number) => r[a + k] + (r[b + k] - r[a + k]) * f;
+  const r = h.rows, last = r.length / ROW - 1, now = rowAt(h, us);
+  let i = now;
+  while (i > 0 && Number.isNaN(r[i * ROW])) i--; // asked for a time after it ceased: as it last was
+  const a = i * ROW, b = i < last && !Number.isNaN(r[a + ROW]) ? a + ROW : a;
+  const f = i < now ? 0 : Math.min(1, Math.max(0, (us - h.from) / STEP_US - i)), mix = (k: number) => r[a + k] + (r[b + k] - r[a + k]) * f;
   const doing = DOING[r[a + 7]] ?? 'stands', sees = r[a + 8] || r[a + 9];
   return {
     t: us / 1000,

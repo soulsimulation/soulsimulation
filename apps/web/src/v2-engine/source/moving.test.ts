@@ -50,13 +50,15 @@ test('a change is said again from when it holds, not from before', () => {
   assert.ok(again.rows[1] > 0);
 });
 
-test('one hidden, gone or no longer moved has no rows; one shown again has the newest', () => {
+test('one hidden has no rows; one gone or no longer moved is said to end, once; one shown again has the newest', () => {
   const m = new Moving();
   m.know([node('a', walk(1)), node('b', walk(2))], [], 0);
   assert.deepEqual(Object.keys(m.rows(roamAt, { has: (id) => id === 'b' }, 1_000_000)!), ['b']);
   assert.ok(m.rows(roamAt, all, 2_000_000)!.a);
-  m.know([node('b', new Map())], ['a']);
+  m.know([node('b', new Map())], ['a', 'c'], 2_050_000);
   assert.equal(m.size, 0);
+  const ends = m.rows(roamAt, all, 3_000_000)!;
+  assert.deepEqual(Object.entries(ends).map(([id, e]) => [id, e.from, e.rows.length / ROW, e.rows.every(Number.isNaN)]), [['a', 2_100_000, 1, true], ['b', 2_100_000, 1, true]]);
   assert.equal(m.rows(roamAt, all, 3_000_000), undefined);
 });
 
