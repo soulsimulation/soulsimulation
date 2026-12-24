@@ -14,6 +14,8 @@ export const light = {
   /** Every still thing in `subjects.box` throws its shadow, however far from the camera (../still-sun.ts); false: the page's
    *  own shadows, in a square that follows the camera. Computers only. */
   wholeShadows: false,
+  /** With them: a soft edge from nine reads placed by the map's texels (../sun-shade.ts); false: from the page's sixteen. */
+  placedReads: true,
 };
 registerLookFrame(stillSun());
 registerLookPatch(sunShadePatch);

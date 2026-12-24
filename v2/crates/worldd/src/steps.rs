@@ -1391,7 +1391,8 @@ impl Choices {
     }
 }
 
-/// #9142: a part laid for a place reaches out from it on the side it is raised from, and what lies behind that is on the other.
+/// #9142: a part laid for a place reaches out from it on the side it is raised from, and what lies behind that is on the
+/// other.
 #[test]
 fn i9142_a_place_is_behind_one_whose_part_is_raised_from_the_other_side() {
     let far = 6_100_000;
