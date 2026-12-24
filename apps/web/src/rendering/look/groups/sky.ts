@@ -33,6 +33,8 @@ export const sky = {
   /** Where this sky is darker than the page's, as at dusk, the light it gives is raised, so that the ground and what stands on
    *  it stay as bright: 1 makes up for just what the sky lost, 0 for nothing. A lighter one, as at night, gives no more. */
   hold: tiered(2.4, 1.2),
+  /** That light is there while the sun is up: from this height, degrees, it fades until the sun touches the horizon. 0: it stays. */
+  holdFrom: 0,
 };
 
 type Dome = SkyDome['uniforms'];
@@ -76,7 +78,7 @@ registerLookFrame({
     const was = luma(dome.uZenith.value) + luma(dome.uHorizon.value);
     dome.uZenith.value.lerp(air.zenith, clear); dome.uHorizon.value.lerp(air.horizon, clear); fog?.lerp(air.horizon, clear);
     const share = (luma(dome.uZenith.value) + luma(dome.uHorizon.value)) / Math.max(1e-5, was);
-    lift = Math.min(2, 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low);
+    lift = Math.min(2, 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low * (k.holdFrom > 0 ? smooth(0, k.holdFrom, w.sun) : 1));
     drawn.uAirFar.value = 1 + (Math.min(1, share) * 0.7 - 1) * low; // and behind the dust of a low sun, darker than the sky
     // no heaped clouds in fair weather; those of real weather take some of the air's colour
     const heaped = Math.max(smooth(0.4, 0.7, w.cloud), 1 - clear);

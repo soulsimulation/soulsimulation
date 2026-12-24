@@ -30,7 +30,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, nightColour: '#6f9cff', ground: '#b79a6f', bounce: 0.4, nightSky: 3, anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
-    tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
+    tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96, late: 6 },
 
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
@@ -94,7 +94,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // motion, #9946
 
     // sky, #9997: Mars, with less brown in it than there
-    sky: { kind: 'mars-held' },
+    sky: { kind: 'mars-held', holdFrom: 6 },
 
     // levels of detail, #9606
     detail: {},

@@ -15,6 +15,9 @@ export const tone = {
   exposure: 1,
   /** The same at night. The page's own rise at night stays underneath. */
   nightExposure: 1,
+  /** An eye opens only when it is nearly dark, or dusk would look as bright as the day it follows: how late, as a power of the
+   *  dark (1 minus the daylight). 0: as early as the page's own exposure. */
+  late: 0,
   /** Takes off up to this much of the light every colour channel shares (linear, 0 to about 0.1): dark parts get deeper
    *  and colours fuller. Neutral has 0.04 of it built in. */
   veil: 0,
@@ -34,7 +37,7 @@ registerLookFrame({
     return () => { readPage(renderer, h); renderer.toneMappingExposure = h.page; held.delete(renderer); };
   },
   frame: ({ renderer, daylight, changed, record: { tone: k } }) => {
-    const h = held.get(renderer)!, day = lookExposure(daylight, 0);
+    const h = held.get(renderer)!, day = k.late > 0 ? 1 - (1 - Math.max(0, Math.min(1, daylight ?? 1))) ** k.late : lookExposure(daylight, 0);
     if (changed) veil.value = k.veil;
     readPage(renderer, h);
     renderer.toneMappingExposure = h.written = h.page * (k.nightExposure + (k.exposure - k.nightExposure) * day);
