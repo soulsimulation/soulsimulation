@@ -182,8 +182,8 @@ export class WorldEntityLayer {
    * remain owners even when their last instance unloads. A replacement is retained before the previous owner leaves. */
   private readonly geoRefs = new Map<THREE.BufferGeometry, number>();
   private readonly geometryOwners = new Map<THREE.Object3D, { geometries: Set<THREE.BufferGeometry>; nodes: Set<THREE.Object3D>; added: () => void }>();
-  private retainGeometry(o: THREE.Object3D) {
-    if (!this.ring) return;
+  private retainGeometry(o: THREE.Object3D, laid = false) {
+    if (!this.ring && !laid && !this.geometryOwners.has(o)) return;
     const owner = this.geometryOwners.get(o) ?? { geometries: new Set<THREE.BufferGeometry>(), nodes: new Set<THREE.Object3D>(), added: () => this.retainGeometry(o) };
     this.geometryOwners.set(o, owner);
     o.traverse(c => {
@@ -1981,7 +1981,7 @@ export class WorldEntityLayer {
     const opening=existing&&def.tags.includes('hand-operated')?beginOpeningMotion(built,existing.obj,this.now):undefined;
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
-    this.retainGeometry(built);
+    this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
     if (existing) { if (existing.inst) this.instancer.remove(existing.inst, e.id); else { if (existing.frozen) this.thaw(existing); this.motionInstancer.untrack(existing.obj); this.thingsGroup.remove(existing.obj); disposeObject(existing.obj); this.releaseGeometry(existing.obj); } this.drawn.delete(e.id); }
     // a rainbow thing is weather: hidden until the atmosphere shows it after rain (its own meshes, never instanced)
     const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
