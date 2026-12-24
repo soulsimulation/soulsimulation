@@ -2980,19 +2980,20 @@ enum Private {
     Hidden(Id),
 }
 
-/// The refusal's words of a crew's step at `thing`, whose marks say `words`: what is private and what to do instead, for
-/// a crew that holds a load now also where to leave it.
-fn crew_words(thing: Id, words: &str, holds: bool) -> String {
+/// The refusal's words of a crew's step at a thing whose mark `marked` carries (the thing itself, or what it is in) and
+/// says `words`: what is private and what to do instead, for one that is a Soul's (`souls`) and for a crew that `holds` a
+/// load now.
+fn crew_words(marked: Id, words: &str, souls: bool, holds: bool) -> String {
     let down = holds.then_some("set your part down here (`carry:set-down`)");
-    let ask = words.contains("Soul").then_some("ask its owner to open it");
-    let next: Vec<&str> = [ask, down].into_iter().flatten().collect();
+    let joins = souls.then_some("its owner joins this crew");
+    let next: Vec<&str> = [joins, down].into_iter().flatten().collect();
     let next = match next[..] {
         [] => String::new(),
         _ => format!("; next: {}", next.join(", or ")),
     };
     format!(
         "who may: {}: {words}{next}",
-        replica::world_model::show(thing)
+        replica::world_model::show(marked)
     )
 }
 
@@ -7188,8 +7189,12 @@ impl Clock {
                 continue;
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {
-                let words = match (holds, whose(&souls[0])) {
-                    (Some(holds), Some(words)) => crew_words(n, &words, holds),
+                let marks = replica::who_may::ownership(tree, n);
+                let words = match (holds, whose(&souls[0]), marks) {
+                    (Some(holds), Some(words), Some((owner, _, marked))) => {
+                        let of_a_soul = matches!(owner, Some(replica::who_may::Owner::Soul(_)));
+                        crew_words(marked, &words, of_a_soul, holds)
+                    }
                     _ => String::new(),
                 };
                 return Some(Private::Seen(words));
@@ -7199,38 +7204,57 @@ impl Clock {
         hidden.map(Private::Hidden)
     }
 
-    /// What crew step `a` uses, for whose a thing is: what its parameters name, then the crew (the load of a lift or a
-    /// take; a put's place and the parts it joins; the part raised; a goal's site and load), by the one list
-    /// [`engine::Act::named`] keeps for the hiding rule. What a crew itself holds is never asked of its members, nor is
-    /// the crew when they let it down (a set-down, a lower, an unseat): they always may, whoever's the place. With it
-    /// the Souls who are in the crew now, when the asker is, and whether the crew holds a load. `None` for any other
-    /// act, a leave among them ([`engine::Engine::leave_join`]).
+    /// What engine act `a` uses, for whose a thing is: what its parameters name, then the crew (the load of a lift or a
+    /// take; a put's place and the parts it joins; the part raised and the bay it is raised into; a goal's site and
+    /// load), by the one list [`engine::Act::named`] keeps for the hiding rule. What a crew itself holds is not asked of
+    /// its members, but to put it in for good: one whose owner has left the crew is set down, not built in. One that
+    /// only lets go ([`engine::Verb::lets_go`]) of what its asker has a part in names nothing: that is always allowed,
+    /// whoever's the place. With it the Souls who are in the crew now, when the asker is, and for a crew's step whether
+    /// the crew holds a load. `None` for any other act, a leave among them ([`engine::Engine::leave_join`]).
     fn crew_step(
         &self,
         tree: &replica::tree::Tree,
         a: &engine::Act,
     ) -> Option<(Vec<Id>, Vec<Id>, Option<bool>)> {
         use engine::Verb;
-        let lets_down = matches!(a.verb, Verb::SetDown | Verb::Lower | Verb::Unseat);
         let uses = matches!(
             a.verb,
             Verb::Lift | Verb::Take | Verb::Put | Verb::Raise | Verb::Goal
         );
-        if !(lets_down || uses) {
+        if !(uses || a.verb.lets_go()) {
             return None;
         }
         let e = self.engine.as_ref()?;
         let held = a
             .target
             .and_then(|crew| e.held_by_crew_of(tree, crew, a.body));
-        let (mut names, aimed) = a.named(held.as_deref(), held.is_some());
-        names.extend(aimed);
         let crew = a.target.filter(|_| held.is_some());
-        let souls = crew.map_or(Vec::new(), |crew| e.souls_in(crew));
-        let loaded = crew.is_some_and(|crew| {
-            crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT).is_some()
+        let load = crew.and_then(|crew| {
+            crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT)
         });
-        Some((names, souls, Some(loaded)))
+        let (mut names, aimed) = a.named(held.as_deref(), self.has_part(tree, a));
+        names.extend(load.filter(|_| a.verb == Verb::Put));
+        names.extend(aimed);
+        let souls = crew.map_or(Vec::new(), |crew| e.souls_in(crew));
+        let alone = matches!(a.verb, Verb::Decline | Verb::Land | Verb::Stop);
+        Some((names, souls, (!alone).then_some(load.is_some())))
+    }
+
+    /// Whether the asker of engine act `a` has a part in what it is aimed at ([`engine::Engine::has_part_in`]), or is
+    /// aboard the carrier it steers, lands or stops.
+    fn has_part(&self, tree: &replica::tree::Tree, a: &engine::Act) -> bool {
+        let part = self.engine.as_ref().is_none_or(|e| e.has_part_in(tree, a));
+        let steers = matches!(
+            a.verb,
+            engine::Verb::Steer | engine::Verb::Land | engine::Verb::Stop
+        );
+        part || steers
+            && self.bodies.as_ref().is_some_and(|b| {
+                b.slots
+                    .seated()
+                    .iter()
+                    .any(|&(body, thing, _)| body == a.body && Some(thing) == a.target)
+            })
     }
 
     /// #8901: the first thing `taken` names that is not in the world its body's Soul sees: one a closed container
@@ -7276,17 +7300,7 @@ impl Clock {
                 .as_ref()
                 .and_then(|e| e.held_by_crew_of(tree, crew, a.body))
         });
-        let part = self.engine.as_ref().is_none_or(|e| e.has_part_in(tree, a));
-        let aboard = matches!(
-            a.verb,
-            engine::Verb::Steer | engine::Verb::Land | engine::Verb::Stop
-        ) && self.bodies.as_ref().is_some_and(|b| {
-            b.slots
-                .seated()
-                .iter()
-                .any(|&(body, thing, _)| body == a.body && Some(thing) == a.target)
-        });
-        let (given, aimed) = a.named(held.as_deref(), !intake || part || aboard);
+        let (given, aimed) = a.named(held.as_deref(), !intake || self.has_part(tree, a));
         // The engine's own answer comes first for an activity or an offer it knows that has no node: an open offer
         // without one, or one ended with its withdrawn kind (`kind-withdrawn`, a fact its Soul needs). One with a node
         // is asked the hiding rule first, and an id nothing knows is a thing not in the world.
