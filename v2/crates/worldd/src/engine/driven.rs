@@ -46,9 +46,9 @@ use replica::sky::{as_int, int};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
+use sim::activity::carry::Carry;
 use sim::controller::{Controller, Stance};
 use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Seek, Swept};
-use sim::activity::carry::Carry;
 use sim::courses::punts::STEER_RANGE;
 use sim::ground::scene::{Solid, Terrain, Xz, solids_there, solids_under};
 use sim::mover::{self, Surface};
@@ -351,7 +351,11 @@ fn away(town: &Town, thing: Id) -> bool {
 }
 
 /// The bodies on `ground` about a way.
-fn near_way<'a>(c: &'a Controller, ground: Id, way: &Swept) -> impl Iterator<Item = &'a mover::Body> {
+fn near_way<'a>(
+    c: &'a Controller,
+    ground: Id,
+    way: &Swept,
+) -> impl Iterator<Item = &'a mover::Body> {
     let [lo, hi] = way.bounds;
     let middle = [0, 1].map(|k| lo[k] + (hi[k] - lo[k]) / 2);
     let far = (hi[0] - lo[0]).max(hi[1] - lo[1]) + 2_000_000;
@@ -1243,9 +1247,7 @@ impl Engine {
         let nodes = |id: Id| live.handle(id);
         let mut boxes = (nodes(carry.board).zip(nodes(on)).zip(nodes(ground)))
             .filter(|&((_, on), ground)| sim::ground::scene::fixed(live, ground, on))
-            .and_then(|((load, on), ground)| {
-                solids_there(live, load, (on, at, turn), ground).ok()
-            })
+            .and_then(|((load, on), ground)| solids_there(live, load, (on, at, turn), ground).ok())
             .unwrap_or_default();
         if carry.ground == ground {
             let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;

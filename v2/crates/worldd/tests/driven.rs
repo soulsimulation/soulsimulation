@@ -182,7 +182,7 @@ const BOXES: [(&str, [i64; 2], [i64; 2]); 8] = [
 /// Boxes far out, so that the ground of a world with one car alone has room for a kilometre.
 const FAR_OUT: [(&str, [i64; 2], [i64; 2]); 2] = [
     ("far-south", [340_000, -340_000], [100, 100]),
-    ("far-north", [340_000, 60_000], [100, 100]),
+    ("far-north", [340_000, 215_000], [100, 100]),
 ];
 
 /// Where the first driven thing stands at the start, mm.
@@ -948,7 +948,7 @@ fn a_car_drives_a_kilometre_and_each_of_its_three_riders_gets_out_where_they_lik
             jumps(off).0
         );
     };
-    let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 50_000]];
+    let to = [[20_000, -330_000], [330_000, -330_000], [330_000, 200_000]];
     // The passenger is no driver, whatever they ask.
     let not = b.act("carrier:steer", Some(place.thing), there(to[0]));
     assert!(not.is_err_and(|e| e.starts_with("not-its-driver")));

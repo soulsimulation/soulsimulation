@@ -8,13 +8,13 @@
     "right_front": {"role": "stand", "at_mm": [-1200, 0, 150], "yaw_mdeg": 90000},
     "left_back": {"role": "stand", "at_mm": [1200, 0, -750], "yaw_mdeg": -90000},
     "right_back": {"role": "stand", "at_mm": [-1200, 0, -750], "yaw_mdeg": 90000},
-    "wheel": {"role": "grip", "at_mm": [400, 1000, 600]}
+    "wheel": {"role": "grip", "at_mm": [400, 1140, 600]}
   },
   "slots": {
-    "driver": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 720, 150], "stand": "left_front"},
-    "front": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 720, 150], "stand": "right_front"},
-    "back_left": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 720, -750], "stand": "left_back"},
-    "back_right": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 720, -750], "stand": "right_back"}
+    "driver": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 860, 150], "stand": "left_front"},
+    "front": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 860, 150], "stand": "right_front"},
+    "back_left": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [400, 860, -750], "stand": "left_back"},
+    "back_right": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [-400, 860, -750], "stand": "right_back"}
   },
   "geometry": {"bounds_mm": [1700, 1400, 3700]},
   "forms": {
@@ -30,11 +30,11 @@
     "shape": {
       "shapes": [
         {"kind": "box", "at": [0, 300, 0], "size": [1700, 160, 3700], "round": 0, "tint": "dark"},
-        {"kind": "box", "at": [790, 520, -190], "size": [80, 400, 2160], "round": 0, "tint": "paint"},
-        {"kind": "box", "at": [-790, 520, -190], "size": [80, 400, 2160], "round": 0, "tint": "paint"},
-        {"kind": "box", "at": [0, 560, 1350], "size": [1500, 480, 900], "round": 60, "tint": "paint"},
-        {"kind": "box", "at": [0, 560, -1540], "size": [1500, 480, 580], "round": 60, "tint": "paint"},
-        {"kind": "box", "at": [0, 1020, 880], "size": [1400, 460, 30], "round": 0, "tint": "glass", "pitch": -22000},
+        {"kind": "box", "at": [790, 580, -190], "size": [80, 520, 2160], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [-790, 580, -190], "size": [80, 520, 2160], "round": 0, "tint": "paint"},
+        {"kind": "box", "at": [0, 620, 1350], "size": [1500, 600, 900], "round": 60, "tint": "paint"},
+        {"kind": "box", "at": [0, 620, -1540], "size": [1500, 600, 580], "round": 60, "tint": "paint"},
+        {"kind": "box", "at": [0, 1130, 880], "size": [1400, 460, 30], "round": 0, "tint": "glass", "pitch": -22000},
         {"kind": "cyl", "at": [760, 310, 1200], "r": 310, "h": 180, "segments": 14, "tint": "tyre", "roll": 90000, "role": "wheel", "pivot": [760, 310, 1200]},
         {"kind": "box", "at": [760, 310, 1200], "size": [190, 400, 70], "round": 0, "tint": "metal", "role": "wheel", "pivot": [760, 310, 1200]},
         {"kind": "box", "at": [760, 310, 1200], "size": [190, 70, 400], "round": 0, "tint": "metal", "role": "wheel", "pivot": [760, 310, 1200]},
@@ -47,17 +47,17 @@
         {"kind": "cyl", "at": [-760, 310, -1200], "r": 310, "h": 180, "segments": 14, "tint": "tyre", "roll": 90000, "role": "wheel", "pivot": [-760, 310, -1200]},
         {"kind": "box", "at": [-760, 310, -1200], "size": [190, 400, 70], "round": 0, "tint": "metal", "role": "wheel", "pivot": [-760, 310, -1200]},
         {"kind": "box", "at": [-760, 310, -1200], "size": [190, 70, 400], "round": 0, "tint": "metal", "role": "wheel", "pivot": [-760, 310, -1200]},
-        {"kind": "box", "at": [400, 600, 150], "size": [480, 240, 480], "round": 0, "tint": "seat"},
-        {"kind": "box", "at": [400, 960, -100], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
-        {"kind": "box", "at": [-400, 600, 150], "size": [480, 240, 480], "round": 0, "tint": "seat"},
-        {"kind": "box", "at": [-400, 960, -100], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
-        {"kind": "box", "at": [400, 600, -750], "size": [480, 240, 480], "round": 0, "tint": "seat"},
-        {"kind": "box", "at": [400, 960, -1000], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
-        {"kind": "box", "at": [-400, 600, -750], "size": [480, 240, 480], "round": 0, "tint": "seat"},
-        {"kind": "box", "at": [-400, 960, -1000], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
-        {"kind": "torus", "at": [400, 1000, 600], "r": 170, "r2": 18, "segments": 14, "tint": "dark", "pitch": 25000},
-        {"kind": "sphere", "at": [560, 600, 1790], "r": 80, "segments": 8, "tint": "lamp"},
-        {"kind": "sphere", "at": [-560, 600, 1790], "r": 80, "segments": 8, "tint": "lamp"}
+        {"kind": "box", "at": [400, 620, 150], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [400, 1100, -100], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "box", "at": [-400, 620, 150], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [-400, 1100, -100], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "box", "at": [400, 620, -750], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [400, 1100, -1000], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "box", "at": [-400, 620, -750], "size": [480, 480, 480], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [-400, 1100, -1000], "size": [480, 500, 100], "round": 0, "tint": "seat", "pitch": -8000},
+        {"kind": "torus", "at": [400, 1140, 600], "r": 170, "r2": 18, "segments": 14, "tint": "dark", "pitch": 25000},
+        {"kind": "sphere", "at": [560, 700, 1790], "r": 80, "segments": 8, "tint": "lamp"},
+        {"kind": "sphere", "at": [-560, 700, 1790], "r": 80, "segments": 8, "tint": "lamp"}
       ],
       "round": 20,
       "palette": {"paint": "#b5533c", "dark": "#2b2b2b", "tyre": "#262626", "metal": "#b9b9b4", "seat": "#d9c7a3", "glass": "#8fa6ad", "lamp": "#f3ead2"},

@@ -887,7 +887,8 @@ impl Lines {
         }
         let phase = u.going.span(at)[0];
         let ways = u.over([phase, phase + STANDS + STANDS]);
-        let poses = (ways.iter()).flat_map(|(from, way)| way.poses().map(move |(t, p)| (from + t, p)));
+        let poses =
+            (ways.iter()).flat_map(|(from, way)| way.poses().map(move |(t, p)| (from + t, p)));
         let near = while_near(&u.going.make, poses, q, room);
         Some(near.map_or(at, |t| at + t - phase))
     }
