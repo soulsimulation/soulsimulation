@@ -1281,36 +1281,66 @@ struct Over {
 }
 
 /// The things `effects` of an act at `node` move, take away, or move an amount out of or into, and those they put one
-/// in: whichever way the act names a thing, as its own or as an argument.
-fn used(effects: &[form_runner::Effect], node: Id) -> impl Iterator<Item = Id> {
+/// in, whichever way the act names a thing, as its own or as an argument; each with whether the thing is only moved.
+fn used(effects: &[form_runner::Effect], node: Id) -> impl Iterator<Item = (Id, bool)> {
     use form_runner::{Effect, Of};
     let id = move |of: &Of| match of {
         Of::This => node,
         Of::Node(id) => *id,
     };
     let each = effects.iter().flat_map(move |e| match e {
-        Effect::Transfer { from, into, .. } => [Some(id(from)), Some(id(into))],
-        Effect::Remove { what } | Effect::Take { what } => [Some(id(what)), None],
-        Effect::Put { what, on, .. } => [Some(id(what)), Some(on.unwrap_or(node))],
+        Effect::Transfer { from, into, .. } => [Some((id(from), false)), Some((id(into), false))],
+        Effect::Remove { what } => [Some((id(what), false)), None],
+        Effect::Take { what } => [Some((id(what), true)), None],
+        Effect::Put { what, on, .. } => {
+            [Some((id(what), true)), Some((on.unwrap_or(node), false))]
+        }
         _ => [None, None],
     });
     each.flatten()
 }
 
-/// The first thing `effects` use ([`used`]) that is private to somebody else than the asker, as the refusal of an act of
-/// `body` at `node` ([`may`] asks it of the act's own thing before any other rule). Asked as the act starts and as its
-/// effects land. What the body holds is its own ([`replica::who_may::kept_from`]).
-fn anothers(tree: &Tree, effects: &[form_runner::Effect], node: Id, body: Id) -> Option<Refusal> {
+/// The first thing `effects` use ([`used`]) that is private to somebody else than the asker, and the words of whose it
+/// is, for an act of `body` at `node` ([`may`] asks it of the act's own thing before any other rule). Asked as the act
+/// starts and as its effects land. What the body holds is its own ([`replica::who_may::kept_from`]); a thing in its hand
+/// marked as another's it may put down or pass on, not use up.
+fn anothers(
+    tree: &Tree,
+    effects: &[form_runner::Effect],
+    node: Id,
+    body: Id,
+) -> Option<(Id, String)> {
+    use replica::who_may::{in_hand, kept_from};
     let asker = soul_of(tree, body);
     used(effects, node)
-        .find_map(|id| Some((id, replica::who_may::kept_from(tree, id, (asker, body))?)))
-        .map(|(id, words)| Refusal {
-            name: "object.private",
-            detail: format!(
-                "who may: {}: {words}; next: ask its owner, or choose another",
-                show(id)
-            ),
-        })
+        .filter(|(id, moved)| !(*moved && in_hand(tree, *id, body)))
+        .find_map(|(id, _)| Some((id, kept_from(tree, id, (asker, body))?)))
+}
+
+/// The refusal of an act that uses `thing`, whose marks say `words` ([`anothers`]). To an asker that may not see it by
+/// then (`unseen`) nothing is said of it but that it is not there.
+fn anothers_refusal((thing, words): (Id, String), unseen: bool) -> Refusal {
+    if unseen {
+        return Refusal {
+            name: "thing-missing",
+            detail: "the thing meant is no longer there; next: ask again".to_owned(),
+        };
+    }
+    Refusal {
+        name: "object.private",
+        detail: format!(
+            "who may: {}: {words}; next: ask its owner, or choose another",
+            show(thing)
+        ),
+    }
+}
+
+/// Whether all that form `f` does is move things: a thing held for another is let go of by such a one.
+fn only_moves(f: &replica::rules::json::Value) -> bool {
+    use replica::rules::json::Value as J;
+    let effects = f.get("effects").and_then(J::arr).unwrap_or(&[]);
+    !effects.is_empty()
+        && (effects.iter()).all(|e| e.get("change").and_then(J::str) == Some("reparent"))
 }
 
 /// The Soul whose body `body` is, or the body itself with none.
@@ -2281,8 +2311,9 @@ impl Forms {
                 _ => refuse("intent-key-reused"),
             };
         }
-        if let Some(r) = anothers(w.tree, &effects, node, body) {
-            return Err(r);
+        // (a leave is always taken: what it gives back or lets go of is never asked)
+        if let Some(theirs) = anothers(w.tree, &effects, node, body).filter(|_| !noted.leave) {
+            return Err(self.theirs(w, body, theirs));
         }
         self.open(
             w, body, node, intent, steps, effects, None, limits, now, None, noted,
@@ -3356,6 +3387,18 @@ impl Forms {
         self.lost_to(w, fr.body, &fr.noted, fr.long.is_some())
     }
 
+    /// The refusal of an act of `body` that uses `theirs` ([`anothers`]), as the asker may see that thing now.
+    fn theirs<G: Geometry, R: Reach>(
+        &self,
+        w: &World<'_, G, R>,
+        body: Id,
+        theirs: (Id, String),
+    ) -> Refusal {
+        let it = BTreeSet::from([theirs.0]);
+        let unseen = w.reach.out_of_sight(&self.out, body, &it).is_some();
+        anothers_refusal(theirs, unseen)
+    }
+
     /// [`Forms::lost_sight`] of an act of `body` by what is `noted` of it, begun or not; `long`: a long form's.
     fn lost_to<G: Geometry, R: Reach>(
         &self,
@@ -3901,7 +3944,7 @@ impl Forms {
         );
         let (lands, body, node) = (fr.runner.take_effect(), fr.body, fr.node);
         let sets = sets_of(&fr.effects);
-        let theirs = lands
+        let theirs = (lands && !fr.noted.leave)
             .then(|| anothers(w.tree, &fr.effects, node, body))
             .flatten();
         let effect = match lands {
@@ -3913,7 +3956,7 @@ impl Forms {
             true => match self
                 .lost_sight(w, run)
                 .or_else(|| swing_refusal(w, body, node, &sets))
-                .or(theirs)
+                .or_else(|| Some(self.theirs(w, body, theirs?)))
                 .map(Told::from)
                 .or_else(|| self.still_needed(w, run))
             {
@@ -5601,8 +5644,12 @@ pub fn may(
         .map(|e| e.other);
     let asker = soul.unwrap_or(body);
     // #3700: a private thing (its own mark, or its nearest marked ancestor's) is its owner's alone, whatever its form.
-    // The asker's own body and what it holds are the asker's, whoever's the place is.
-    if let Some(words) = replica::who_may::kept_from(tree, node, (asker, body)) {
+    // The asker's own body and what it holds are the asker's, whoever's the place is; and a thing in its hand that is
+    // another's it may let go of.
+    let lets_go = replica::who_may::in_hand(tree, node, body) && only_moves(f);
+    if let Some(words) =
+        replica::who_may::kept_from(tree, node, (asker, body)).filter(|_| !lets_go)
+    {
         return refuse("object.private", format!("who may: {words}"));
     }
     let thing = tree.handle(node).and_then(|h| tree.node(h));

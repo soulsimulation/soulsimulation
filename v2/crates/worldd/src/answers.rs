@@ -7146,7 +7146,10 @@ impl Clock {
         let by_soul = matches!(actor, Actor::Soul(_));
         let mut hidden = None;
         for n in [target, thing].into_iter().flatten() {
-            if replica::who_may::kept_from(tree, n, (soul, body)).is_none() {
+            // (a thing in the hand may be let go of, whoever's it is; what else a form does with it the forms ask)
+            if replica::who_may::in_hand(tree, n, body)
+                || replica::who_may::kept_from(tree, n, (soul, body)).is_none()
+            {
                 continue;
             }
             if !(by_soul && self.forms.hides_from(tree, n, body)) {

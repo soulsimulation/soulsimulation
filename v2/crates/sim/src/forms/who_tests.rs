@@ -955,7 +955,7 @@ fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
                 .collect();
             let bound = bind_effects_args(entry, form, &args)
                 .unwrap_or_else(|r| panic!("{kind} {form}: {r:?}"));
-            let used: BTreeSet<Id> = used(&bound, id(0)).collect();
+            let used: BTreeSet<Id> = used(&bound, id(0)).map(|(id, _)| id).collect();
             for (n, key) in given {
                 assert!(used.contains(&id(n)), "{kind} {form}: {key}");
                 asked += 1;
@@ -964,4 +964,92 @@ fn each_thing_given_to_a_shipped_form_is_asked_whose_it_is() {
     }
     println!("whose: {asked} things given to shipped forms are asked");
     assert!(asked >= 100, "the shipped kinds were read: {asked}");
+}
+
+/// What a Soul holds on another's private floor: a thing nobody marked is its own in every way; one marked as the other's
+/// it may put down or pass on, and not remove, pour from or change. The floor's things stay the other's.
+#[test]
+fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
+    use replica::who_may::{F_ACCESS, F_OWNER};
+    let kinds = parse_kinds(KINDS).expect("kinds");
+    let id = |n: u64| Id::new(FIXTURE_SCOPE_A, n).expect("an id");
+    let [root, floor, stand, body, mine, theirs, lying] = [1, 2, 3, 4, 5, 6, 7].map(id);
+    let [me, other] = [1, 2].map(|n| Id::new(FIXTURE_SCOPE_SOULS, n).expect("an id"));
+    let marks = BTreeMap::from([
+        (F_OWNER, other.to_value()),
+        (F_ACCESS, replica::encode::Value::Uint(2)),
+    ]);
+    let node = |id, kind: &str, parent, slot, fields| Node {
+        id,
+        kind: kinds.keys().find(|k| plain(k) == kind).expect(kind).clone(),
+        parent,
+        slot,
+        audience: Audience::Everyone,
+        fields,
+    };
+    let none = BTreeMap::new;
+    let draft = Draft {
+        kinds: kinds.clone(),
+        souls: BTreeSet::from([me, other]),
+        nodes: vec![
+            node(root, "souls:place", None, None, none()),
+            node(floor, "souls:room", Some(root), None, marks.clone()),
+            node(stand, "souls:crate", Some(root), None, none()),
+            node(body, "souls:body", Some(floor), None, none()),
+            node(mine, "souls:crate", Some(body), Some(1), none()),
+            node(theirs, "souls:crate", Some(body), Some(2), marks),
+            node(lying, "souls:crate", Some(floor), None, none()),
+        ],
+        links: vec![Link {
+            id: id(8),
+            ty: "souls:body-of".into(),
+            ends: [body, me],
+            owner: End::First,
+            audience: Audience::Everyone,
+        }],
+        ..Draft::default()
+    };
+    let tree = Tree::load(&draft).expect("loads").0;
+    let entry = parse(
+        r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+          "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9 } },
+          "slots": { "top": { "admits": "thing", "most": 1 } },
+          "forms": {
+            "rest": { "who": "anyone", "takes": { "thing": { "type": "thing" } },
+              "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "top" }] },
+            "take": { "who": "anyone", "takes": { "thing": { "type": "thing" } },
+              "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand" }] },
+            "burn": { "who": "anyone", "takes": { "thing": { "type": "thing" } },
+              "effects": [{ "change": "remove", "what": { "arg": "thing" } }] },
+            "draw": { "who": "anyone", "takes": { "thing": { "type": "thing" } },
+              "effects": [{ "change": "transfer", "field": "water", "from": { "arg": "thing" }, "into": "this",
+                "amount": 1 }] },
+            "drop": { "who": "anyone", "effects": [{ "change": "reparent", "what": "this", "into": "here" }] },
+            "sip": { "who": "anyone", "effects": [{ "change": "set", "field": "water", "to": 1 }] } } }"#,
+    )
+    .expect("JSON");
+    let refused = |form: &str, thing: Id| {
+        let args = Args::from([("thing".to_owned(), Arg::Node(thing))]);
+        let effects = bind_effects_args(&entry, form, &args).expect(form);
+        super::anothers(&tree, &effects, stand, body).map(|(id, _)| id)
+    };
+    for form in ["rest", "burn", "draw"] {
+        assert_eq!(refused(form, mine), None, "{form}: one's own");
+    }
+    assert_eq!(refused("rest", theirs), None, "let go of");
+    for (form, thing) in [("burn", theirs), ("draw", theirs), ("take", lying)] {
+        assert_eq!(refused(form, thing), Some(thing), "{form}: the other's");
+    }
+    let may_do = |form: &str, node: Id| {
+        may(&tree, &BTreeMap::new(), &|_| None, body, node, &entry, form).map_err(|r| r.name)
+    };
+    let private = Err("object.private");
+    assert_eq!(may_do("sip", body), Ok(()), "its own body");
+    assert_eq!(may_do("sip", mine), Ok(()));
+    assert_eq!((may_do("drop", theirs), may_do("sip", theirs)), (Ok(()), private));
+    assert_eq!(may_do("drop", lying), private);
+    // To one who may not see it by then, nothing is told of it.
+    let told = super::anothers_refusal((theirs, "it is private".to_owned()), true);
+    assert_eq!(told.name, "thing-missing");
+    assert!(!told.detail.contains(&show(theirs)), "{}", told.detail);
 }
