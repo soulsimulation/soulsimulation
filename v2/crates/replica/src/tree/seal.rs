@@ -641,7 +641,7 @@ impl Tree {
     /// blocks ([`Tree::keeps_in_blocks`]); none for any other. The value alone decides it, never when the tree was last
     /// sealed: the blocks no change touched since are taken as they were cut, the others are cut here, and nothing of
     /// that is kept.
-    pub fn blocks_hash(&self, h: Handle, n: u64) -> Option<Hash> {
+    pub fn blocks_hash(&self, h: super::Handle, n: u64) -> Option<Hash> {
         let rec = self.rec(h).filter(|_| self.cut)?;
         let v = rec.fields.get(&n)?;
         let kept = self.cuts.get(&h.slot).and_then(|c| c.get(&n));

@@ -1,5 +1,5 @@
 diff --git a/v2/crates/replica/src/edit/mod.rs b/v2/crates/replica/src/edit/mod.rs
-index 0740997172..7cff5c34ab 100644
+index 0740997172..b798195487 100644
 --- a/v2/crates/replica/src/edit/mod.rs
 +++ b/v2/crates/replica/src/edit/mod.rs
 @@ -275,6 +275,38 @@ pub fn changed_to(now: &Value, to: &Value) -> Option<(Vec<Value>, Option<u64>)>
@@ -15,7 +15,7 @@ index 0740997172..7cff5c34ab 100644
 +    let (Value::Array(a), Value::Array(b)) = (now, was) else {
 +        return None;
 +    };
-+    let at = |x, z| Some((number(x)?, number(z)?));
++    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
 +    let of = |r: &Value| match r {
 +        Value::Array(r) => at(r.first()?, r.get(1)?),
 +        r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
@@ -148,7 +148,7 @@ index 6c612738c3..3e8b785ecd 100644
  pub use check::{F_BORROWS, F_SCALE, Rules, Sizes, lent_by, lent_takes};
  pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 diff --git a/v2/crates/replica/src/tree/seal.rs b/v2/crates/replica/src/tree/seal.rs
-index b02a9ac9de..80ef6014bf 100644
+index b02a9ac9de..59522317b5 100644
 --- a/v2/crates/replica/src/tree/seal.rs
 +++ b/v2/crates/replica/src/tree/seal.rs
 @@ -637,6 +637,22 @@ impl Tree {
@@ -159,7 +159,7 @@ index b02a9ac9de..80ef6014bf 100644
 +    /// blocks ([`Tree::keeps_in_blocks`]); none for any other. The value alone decides it, never when the tree was last
 +    /// sealed: the blocks no change touched since are taken as they were cut, the others are cut here, and nothing of
 +    /// that is kept.
-+    pub fn blocks_hash(&self, h: Handle, n: u64) -> Option<Hash> {
++    pub fn blocks_hash(&self, h: super::Handle, n: u64) -> Option<Hash> {
 +        let rec = self.rec(h).filter(|_| self.cut)?;
 +        let v = rec.fields.get(&n)?;
 +        let kept = self.cuts.get(&h.slot).and_then(|c| c.get(&n));

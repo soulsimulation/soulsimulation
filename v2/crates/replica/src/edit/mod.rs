@@ -284,7 +284,7 @@ pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Val
     let (Value::Array(a), Value::Array(b)) = (now, was) else {
         return None;
     };
-    let at = |x, z| Some((number(x)?, number(z)?));
+    let at = |x: &Value, z: &Value| Some((number(x)?, number(z)?));
     let of = |r: &Value| match r {
         Value::Array(r) => at(r.first()?, r.get(1)?),
         r => cells::key(r).ok().and_then(|[x, z]| at(x, z)),
