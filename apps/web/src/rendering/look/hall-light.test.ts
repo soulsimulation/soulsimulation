@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { floorSeen, HALL_GLSL, hallPlan, onDome, SEEN, SUM_SHELL_GLSL, thickPanes } from './hall-light.ts';
+import { floorSeen, HALL_GLSL, hallPlan, onDome, onWalls, SEEN, SUM_SHELL_GLSL, thickPanes } from './hall-light.ts';
 
 const colour = (r: number, g = r, b = r) => new THREE.Color(r, g, b);
 /** A function of numbers out of a shader's text, to be run here. */
@@ -44,6 +44,11 @@ void test('a pale frame passes the floor\'s light on, paler than a dark one, and
   const nothing = hall({ frame: colour(0), share: 0, pane: colour(1) }, sees, { sky: colour(0.7) }); assert.ok(Math.abs(nothing.g - 0.7) < 0.07, 'no shell to speak of: the open sky');
 });
 
+void test('white panes over half a shell of half-grey clay: the clay is a quarter to a bit over a third as bright as they are', () => {
+  const sky = Math.PI, one = lit(0.25, 0.5, 0.5 * sky, 0, 0, 1) * 0.5 / Math.PI, all = lit(0.25, 0.5, 0.5 * sky, 0, 0, 0) * 0.5 / Math.PI;
+  assert.ok(Math.abs(one - 0.25) < 0.001, `once ${one}`); assert.ok(all > 1 / 3 && all < 0.36, `to and fro ${all}`); // the glass throws a little back, too
+});
+
 void test('thick panes let in what their glass leaves, and glow in the sun by the colour that is in them', () => {
   const pane = (r: number, g: number, b: number, metres = 0.1) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial()); m.geometry.setAttribute('color', new THREE.Float32BufferAttribute([r, g, b], 3)); m.geometry.setAttribute('_pane', new THREE.Float32BufferAttribute([metres, 1, 1], 3)); return m; };
   assert.equal(thickPanes([pane(0.1, 0.3, 0.3)], {}), null, 'a look without thick glass'); assert.equal(thickPanes([new THREE.Mesh()], { thickness: 0.2 }), null, 'panes without numbers');
@@ -52,4 +57,5 @@ void test('thick panes let in what their glass leaves, and glow in the sun by th
   const sees = floorSeen({ floor: Math.PI * 1600, high: 30 }), light = (sun: number) => hall({ frame: colour(0.4), share: 0.5, pane: teal.through, glow: teal.glow }, sees, { sky: colour(0.7), sun });
   assert.ok(light(0).r < light(0).g && light(1).g > light(0).g); assert.ok(light(1).g < 0.5 * 0.7 + 0.2, 'no more than came');
   assert.equal(onDome(1), 0.5); assert.equal(onDome(-1), 0);
+  assert.equal(onWalls(1), 0); assert.equal(onWalls(0), 0.25); assert.ok(onWalls(0.2) > onWalls(0.9));
 });

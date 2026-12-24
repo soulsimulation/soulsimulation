@@ -2,9 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { HALL_DEEP, hallPlan } from './hall-light.ts';
-import { volumeGrid, type VolumeBox } from './light-volume.ts';
+import { VolumeFill, volumeGrid, type VolumeBox } from './light-volume.ts';
 import { ShellMask, type ShellPart } from './shell-mask.ts';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, AHEAD, WALLS_UP, groundMiddle, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, leftAt, lostAt, wideAt } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -104,6 +104,10 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
   sun.intensity = 2; assert.ok(fills(80) >= 240, 'all of it again'); rests();
   // a sun that goes down slowly: no frame differs from the one before by much, but all of them from what was worked out last
   let slow = 0; assert.ok(fills(20, () => { sun.intensity *= 0.999; slow++; }) <= 4, 'two in a hundred is nothing yet'); assert.ok(fills(100, () => { sun.intensity *= 0.999; slow++; }) >= 240, `awake after ${slow} frames`);
+  // a still picture whose hour is set anew: the hall's light is worked out for the new one, too
+  now.shot = true; const inside = light as unknown as { follow(n: unknown, settling: boolean): void }, own2 = inside.follow; let followed = 0; inside.follow = function (n, settling) { if (settling) followed++; own2.call(light, n, settling); };
+  const many = () => { followed = 0; for (let i = 0; i < 120; i++) light.frame(now); return followed; }; many(); many(); assert.equal(many(), 0, 'settled');
+  sun.position.set(-9, 2, -4); assert.ok(many() >= 30, 'the sun stands elsewhere'); assert.equal(many(), 0); scene.environmentIntensity = 0.3; assert.ok(many() >= 30, 'another sky'); scene.environmentIntensity = 0.7; many(); now.shot = false; inside.follow = own2;
   sun.intensity = 3;
   light.dispose(); assert.equal(groundLight.uGroundLightOn.value, 0);
 });
@@ -189,4 +193,16 @@ void test('another hall: the light of the last one stays until the new one is lo
   shares.length = 0; light.follow(now(b), false); assert.ok(shares[0] > 0 && shares[0] < 0.1, `${shares[0]} in one frame`);
   light.enter(now(null)); assert.equal(light.hall, next); assert.ok(light.going); const was = light.walled; light.follow(now(null), false); assert.ok(was - light.walled > 0 && was - light.walled < 0.02);
   light.leave(); assert.equal(light.hall, null); assert.equal(light.walled, 0);
+});
+
+void test('what the lamps give a hall beyond the reach of their grid: with it, a rib high up has what lamps without an end would give it', () => {
+  // lamps every 9 m over a floor 171 m wide, and a side that looks down on its middle
+  const reach = 28, lamps = Array.from({ length: 19 * 19 }, (_, i) => ({ x: ((i % 19) - 9) * 9, y: 0, z: (Math.floor(i / 19) - 9) * 9, weight: 1, from: 'subject' as const })), fill = new VolumeFill([-4, 0, -4, 4, 48, 4], lamps, { cell: 1, reach, soft: 0, limit: 1e6 }), floor = (19 * 9) ** 2;
+  assert.ok(fill.step()); const { nx, ny, dy } = fill.grid, all = 0.75 * 2 * Math.PI * lamps.length / floor;
+  for (const up of [8, 14, 20, 26, 34, 44]) {
+    const j = Math.floor(up / dy), y = (j + 0.5) * dy, at = ((4 * ny + j) * nx + 4) * 4, shown = Math.max(0, 0.25 * fill.cells[at + 3] - 0.5 * fill.cells[at + 1]), whole = lamps.reduce((s, l) => { const d2 = l.x * l.x + y * y + l.z * l.z; return s + 0.75 * y / d2 ** 1.5; }, 0);
+    const both = shown + all * wideAt({ floor }, y) * lostAt(y, reach); assert.ok(both > 0.75 * whole && both < 1.3 * whole, `${up} m up: ${shown.toFixed(4)} shown, ${both.toFixed(4)} with the rest, ${whole.toFixed(4)} in truth`);
+  }
+  assert.deepEqual([0, 20, 40, -3].map((up) => +leftAt(up, 20).toFixed(3)), [1, 0.5, 0.333, 1]);
+  assert.equal(lostAt(0, reach), 0); assert.ok(Math.abs(lostAt(reach, reach) - 1) < 1e-9 && Math.abs(lostAt(99, reach) - 1) < 1e-9);
 });

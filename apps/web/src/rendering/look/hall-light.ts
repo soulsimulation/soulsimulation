@@ -154,3 +154,6 @@ float hallLit( float frame, float share, float behind, float ground, float lamps
 export const floorSeen = ({ floor, high }: Pick<HallPlan, 'floor' | 'high'>) => 1 / (1 + (high * high * Math.PI) / floor);
 /** The mean over the panes of a dome of the sun's light on them; `up`: the sine of its height. */
 export const onDome = (up: number) => Math.max(0, 1 + up) / 4;
+/** And of what comes straight through them, the mean on the inside of the walls: what the floor doesn't get. All of it from a
+ *  sun on the horizon, nothing from one overhead. */
+export const onWalls = (up: number) => Math.max(0, 1 - Math.max(0, up)) / 4;
