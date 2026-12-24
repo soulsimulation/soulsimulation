@@ -63,8 +63,8 @@ test('edits faster than the work takes are shown all the same, and the last one 
 
 test('a square drawn for the first time while the ground is made is of the new ground too', async () => {
   const { layer, self, heights, drawn, settle } = await layerOf(300), more = self as unknown as { dropSector(key: string): void; placeSector(key: string, mesh: THREE.Mesh): void; sectorMesh(x: number, z: number, tiles: number[], fine: boolean): THREE.Mesh; tileRange(): number[] };
-  groundTime.now = raised(heights, 1, '0,0'); await settle(); more.dropSector('-1,0'); groundTime.now = raised(heights, 7, '0,0', '-1,0'); layer.followGround(); assert.ok(self.groundMaker!.busy);
-  more.placeSector('-1,0', more.sectorMesh(-1, 0, more.tileRange(), true)); assert.equal(drawn('-1,0'), 0); await settle(); assert.deepEqual([drawn('0,0'), drawn('-1,0')], [7, 7]); layer.dispose();
+  groundTime.now = raised(heights, 1, '0,0'); await settle(null); more.dropSector('-1,0'); groundTime.now = raised(heights, 7, '0,0', '-1,0'); layer.followGround(null); assert.ok(self.groundMaker!.busy);
+  more.placeSector('-1,0', more.sectorMesh(-1, 0, more.tileRange(), true)); assert.equal(drawn('-1,0'), 0); await settle(null); assert.deepEqual([drawn('0,0'), drawn('-1,0')], [7, 7]); layer.dispose();
 });
 
 test('200 edits leave nothing behind', async () => {
