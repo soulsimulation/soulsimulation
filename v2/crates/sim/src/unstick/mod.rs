@@ -1165,7 +1165,8 @@ impl Ladder {
         let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
         by.retain(|&(id, _, _)| {
             on.body(id).is_some_and(|b| {
-                town.walks_within(body, b.pose.position, radius(who) + radius(id) - 1)
+                let at = crate::host::near_point(on, b);
+                town.walks_within(body, at, radius(who) + radius(id) - 1)
             })
         });
         Some(by)
