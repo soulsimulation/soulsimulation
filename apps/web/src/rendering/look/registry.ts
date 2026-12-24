@@ -40,6 +40,9 @@ export type LookFrameContext = {
   dt: number; seconds: number;
   /** What the camera looks at. */
   target: THREE.Vector3;
+  /** Links the programs of something new beside the page, with the look's patches, before it is shown: resolves when they are ready.
+   *  Not `compileObject` itself: that would link them bare, and the first draw once more. */
+  link(root: THREE.Object3D): Promise<void>;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */

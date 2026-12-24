@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { sceneFinish } from '../WorldLook.ts';
 import { lookNextWanted } from './first-load.ts';
 import { lookFrames, lookPatches, lookRegistryVersion, type LookFrame, type LookFrameContext, type LookPatch } from './registry.ts';
@@ -36,6 +37,8 @@ export class LookNext {
   private recordChanged = false;
   private readonly passes = new ScenePasses();
   private halfFloat: boolean | null = null;
+  private list: { list: DrawList; undo: () => void } | null = null;
+  private gathered = false;
 
   constructor(options: LookNextOptions) {
     this.options = options;
@@ -49,7 +52,7 @@ export class LookNext {
     on = on && this.options.available;
     if (on === this.on) return;
     this.on = on;
-    if (!on) this.stopFeatures();
+    if (!on) { this.stopFeatures(); this.list?.undo(); this.list = null; }
     this.reevaluate();
     if (on) this.scan(this.options.scene);
   }
@@ -72,17 +75,29 @@ export class LookNext {
     const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
   }
-  /** After a draw: the renderer's own list of what it just drew names every material in use, whether it was loaded,
-   *  cloned, instanced or merged into a batch. New ones are patched for the next frame. */
-  collect() {
+  private readonly link = (root: THREE.Object3D) => { this.scan(root); return compileObject(root); };
+  /** The renderer's own list of what it draws names every material in use, whether it was loaded, cloned, instanced or merged into
+   *  a batch. three closes that list when it knows what is in view and before it draws any of it: there new ones are patched, so
+   *  that a program is linked once, with the look's patches, and not first without them. The list is the scene's as long as the
+   *  renderer keeps it. */
+  private gatherFirst() {
+    const list = this.options.renderer.renderLists.get(this.options.scene, 0) as DrawList;
+    if (this.on && this.list?.list === list) return;
+    this.list?.undo(); this.list = null; if (!this.on || !list.finish) return;
+    const finish = list.finish, mine = () => { finish(); this.gathered = true; try { this.gather(list); } catch (e) { lookWarn('list', e); } };
+    list.finish = mine; this.list = { list, undo: () => { if (list.finish === mine) list.finish = finish; } };
+  }
+  /** After a draw: what was not looked at before it (a draw without `frame`) is patched for the next one. */
+  collect() { if (!this.gathered) this.gather(this.options.renderer.renderLists.get(this.options.scene, 0)); this.gathered = false; }
+  private gather(list: DrawList) {
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
-    const list = this.options.renderer.renderLists.get(this.options.scene, 0);
     let last: THREE.Material | null = null;
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.visit(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'link'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, link: this.link };
+    this.gatherFirst();
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
     for (const feature of this.features) {
@@ -135,5 +150,6 @@ export class LookNext {
     setMaterialPatches(material, mine.filter((p) => p.patch || p.uniforms), { record, tier });
   }
 }
+type DrawList = ReturnType<THREE.WebGLRenderer['renderLists']['get']>;
 const DROPPED: LookFrame = { id: 'dropped' };
 function undoAll(all: readonly ((() => void) | void)[]) { for (const undo of all) if (undo) try { undo(); } catch (e) { console.warn('look: undo', e); } }

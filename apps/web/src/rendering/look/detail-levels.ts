@@ -29,7 +29,6 @@ import { transformPoints } from '../../gen-mesh/fast-geometry.ts';
 import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import { drawnInstead, levelSource, placedModels, placedVersion, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 import { trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
-import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
@@ -229,7 +228,7 @@ export function detailLevels(): LookFrame {
       if (!arrivalGate.pending()) frames++;
       if (feeding && feeder?.step(ctx)) {
         const { level } = feeding, mine = life; feeding = null;
-        void compileObject(level.object!).then(() => { if (mine !== life) { level.state = 'waiting'; level.object = null; return; } level.state = 'ready'; busy = null; });
+        void ctx.link(level.object!).then(() => { if (mine !== life) { level.state = 'waiting'; level.object = null; return; } level.state = 'ready'; busy = null; });
       }
       if (!subjects.size) return;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan(camera.fov * Math.PI / 360)) * (camera.zoom || 1);
