@@ -6,8 +6,10 @@ use super::*;
 use replica::effects::read_id;
 use replica::rules::json::Value as J;
 use replica::world_model::show;
+use worldd::assembly::in_slot;
 
 const PLAN: &str = "construction/deck_row_2_storey_2.json";
+const FRAME: &str = "construction/rack_upright_6m.json";
 /// Where the three frames lie, their feet's end first, mm from the site, and the turn each lies at. The four Souls start
 /// 9 m west of the site, so the first is the nearest to them.
 const FRAMES: [(i64, i64, i64); 3] = [
@@ -16,20 +18,29 @@ const FRAMES: [(i64, i64, i64); 3] = [
     (0, 6_500, 90_000),
 ];
 
+/// A frame is not begun without the beams that will brace it: twelve to the east.
+const EAST: [i64; 12] = [
+    6_000, 6_500, 7_000, 7_500, 8_000, 8_500, 9_000, 9_500, 10_000, 10_500, 11_000, 11_500,
+];
+
 struct Row {
     w: Seeded,
     _server: Served,
+    site: Id,
     build: Id,
-    /// The frames, as [`FRAMES`] has them.
-    frames: [Id; 3],
+    /// The loose frames, the plan's own order, lying as [`FRAMES`] has them.
+    frames: Vec<Id>,
+    /// The loose beams, in that order too.
+    beams: Vec<Id>,
     /// The world's tick once the last of the four had joined.
     from: i64,
     _hands: Vec<Hand>,
 }
 
-/// The site, its three frames and its other loose parts, and what else a creator puts there (kind, x and z), then four
-/// Souls who join its build once each.
-fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
+/// The site with its first `filled` places filled by a creator, a loose frame and beam for each other place that takes
+/// one, and what else a creator puts there (kind, x and z), then four Souls who join its build once each. The beams lie
+/// along the row, each as far east of its middle as `beams` says, mm.
+fn row(tag: &str, filled: usize, beams: &[i64], more: &[(&str, i64, i64)]) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -46,14 +57,27 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
     ] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    // The library's plan opens no joined build yet: this world's copy does.
-    let text = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
-    let plan = json::parse(&text).unwrap();
-    if plan.get("children").is_none() {
-        let build = r#"{"children": {"build": {"kind": "mars:carry_activity", "most": 1}},"#;
-        let text = text.replacen('{', build, 1);
-        std::fs::write(entries.join("deck_row_2_storey_2.json"), text).unwrap();
+    // The library's plan opens no joined build yet, and its last frame is laid with its head in the row, where no crew
+    // gets it up. This world's copy does open one, and lays that frame the other way, as a frame that is the same
+    // either way round may be.
+    let text = |file: &str| std::fs::read_to_string(kinds.join(file)).unwrap();
+    let mut edited = Vec::new();
+    for (file, from, to) in [
+        (PLAN, "{", r#"{"children": {"build": {"kind": "mars:carry_activity", "most": 1}},"#),
+        (PLAN, "\"at_mm\": [0, 0, 2896]", "\"at_mm\": [0, 0, 2896], \"approach_mdeg\": 180000"),
+        (FRAME, "\"default\": \"none\"", "\"default\": \"front_back\""),
+    ] {
+        let name = file.rsplit('/').next().unwrap();
+        let was = if edited.contains(&name) {
+            std::fs::read_to_string(entries.join(name)).unwrap()
+        } else {
+            text(file)
+        };
+        assert!(was.contains(from), "{file}: {from}");
+        std::fs::write(entries.join(name), was.replacen(from, to, 1)).unwrap();
+        edited.push(name);
     }
+    let plan = json::parse(&text(PLAN)).unwrap();
     let slots = plan.get("slots").and_then(J::obj).unwrap();
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -82,17 +106,18 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         ops.len() as u64
     };
     let site = add(field(&plan, "kind"), (0, 0, 0));
-    let mut frames = Vec::new();
-    // A frame is not begun without the beams that will brace it: they lie to the east.
-    let mut beams = 0;
-    for (_, slot) in slots {
+    let loose = slots[filled..]
+        .iter()
+        .filter(|(_, s)| slot_kind(s) == "mars:rack_upright_6m")
+        .count();
+    let (mut frames, mut part) = (Vec::new(), Vec::new());
+    for (_, slot) in &slots[filled..] {
         match slot_kind(slot) {
             kind if kind == "mars:rack_upright_6m" => {
-                frames.push(add(kind, FRAMES[frames.len()]));
+                frames.push(add(kind, FRAMES[3 - loose + frames.len()]));
             }
             kind if kind == "mars:deck_beam" => {
-                add(kind, (6_000 + 900 * beams, 1_500, 0));
-                beams += 1;
+                part.push(add(kind, (beams[part.len()], 1_448, 0)));
             }
             _ => {}
         }
@@ -101,15 +126,31 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         add(kind, (*dx, *dz, 0));
     }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
-    for (dx, dz) in [
-        (-12_500, -13_000),
-        (0, -13_000),
-        (-12_500, 11_000),
-        (0, 11_000),
-    ] {
+    for (dx, dz) in [(-12_500, -13_000), (0, -13_000), (-12_500, 11_000), (0, 11_000)] {
         add("eden:stool", (dx, dz, 0));
     }
     let ids = place(&w, &socket, author, &ops);
+    if filled > 0 {
+        let ops: Vec<Op> = (1..)
+            .zip(&slots[..filled])
+            .map(|(k, (_, slot))| {
+                let mut op = on_ground(&w, &rules, slot_kind(slot), (x * 1000, z * 1000));
+                let Op::Place { name, parent, at, .. } = &mut op else {
+                    unreachable!()
+                };
+                *name = k;
+                *parent = Ref::Node(ids[&site]);
+                *at = Spot {
+                    slot: Some(k),
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Slot,
+                };
+                op
+            })
+            .collect();
+        super::member_wait::edit_more(&w, &socket, author, &ops);
+    }
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let pin = pinned_activity(&w, "mars:carry_activity");
     let got = hands[0].act("activity:propose", ids[&site], BTreeMap::from([(1, pin)]));
@@ -120,8 +161,10 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
     Row {
+        site: ids[&site],
         build,
-        frames: [0, 1, 2].map(|k: usize| ids[&frames[k]]),
+        frames: frames.iter().map(|k| ids[k]).collect(),
+        beams: part.iter().map(|k| ids[k]).collect(),
         from: world_tick(&w),
         w,
         _server: server,
@@ -130,38 +173,55 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
 }
 
 impl Row {
+    /// What fills place `slot` of the row within `most` of the last join.
+    fn fills(&self, slot: u64, most: Duration) -> Id {
+        loop {
+            let (copy, _) = served_copy(&self.w);
+            let since = world_since(&self.w, self.from);
+            if let Some(id) = in_slot(copy.tree(), self.site, slot) {
+                println!("place {slot} filled after {since:?}");
+                return id;
+            }
+            assert!(since < most, "place {slot} is open; said {:?}", self.said());
+            pass(&self.w, Duration::from_secs(1));
+        }
+    }
+
+    /// Each reason the build gave, none where it took one back.
+    fn said(&self) -> Vec<String> {
+        let mut said = Vec::new();
+        for ev in logged(&self.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == "souls:member-waiting")
+            .filter(|ev| ev.fields.get(&1) == Some(&self.build.to_value()))
+        {
+            let text = |k: u64| match ev.fields.get(&k) {
+                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+                Some(Value::Text(t)) => t.as_str().to_owned(),
+                _ => String::new(),
+            };
+            said.push(format!("{} {}", text(2), text(3)).trim().to_owned());
+        }
+        said
+    }
+
     /// The first part a crew of the build lifted within `most` of the last join, and how long it took; and each reason
-    /// the build gave until then, none where it took one back.
+    /// the build gave until then.
     fn first_lift(&self, most: Duration) -> (Option<(Id, Duration)>, Vec<String>) {
         loop {
-            let mut said = Vec::new();
-            let mut lifted = None;
-            for ev in logged(&self.w)
+            let lifted = logged(&self.w)
                 .iter()
                 .flat_map(|p| p.effects.iter())
                 .flat_map(|e| e.events.iter().flatten())
-            {
-                let text = |k: u64| match ev.fields.get(&k) {
-                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
-                    Some(Value::Text(t)) => t.as_str().to_owned(),
-                    _ => String::new(),
-                };
-                match ev.name.as_str() {
-                    "souls:member-waiting" if ev.fields.get(&1) == Some(&self.build.to_value()) => {
-                        said.push(format!("{} {}", text(2), text(3)).trim().to_owned());
-                    }
-                    "souls:carry-track" if text(3) == "souls:lifted" => {
-                        lifted = lifted.or(read_id(&ev.fields[&2]).ok());
-                    }
-                    _ => {}
-                }
-            }
+                .filter(|ev| ev.name.as_str() == "souls:carry-track")
+                .filter(|ev| matches!(ev.fields.get(&3), Some(Value::Text(t)) if t.as_str() == "souls:lifted"))
+                .find_map(|ev| read_id(&ev.fields[&2]).ok());
             let since = world_since(&self.w, self.from);
             if lifted.is_some() || since > most {
-                println!(
-                    "lifted {:?} after {since:?}; said {said:?}",
-                    lifted.map(show)
-                );
+                let said = self.said();
+                println!("lifted {:?} after {since:?}; said {said:?}", lifted.map(show));
                 return (lifted.map(|id| (id, since)), said);
             }
             pass(&self.w, Duration::from_millis(500));
@@ -173,13 +233,10 @@ impl Row {
 /// one, comes to stand nearer to the foot of the other on the way, and all four turned to that.
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
-    let row = row("choice-kept", &[]);
+    let row = row("choice-kept", 0, &EAST, &[]);
     let (lifted, said) = row.first_lift(Duration::from_secs(60));
     let (part, _) = lifted.expect("a frame is lifted");
-    assert_eq!(
-        part, row.frames[0],
-        "the one nearest to them as they set out"
-    );
+    assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
     let gathering = |s: &String| s.starts_with("member.crew-gathering");
     assert!(!said.iter().any(gathering), "{said:?}");
 }
@@ -190,6 +247,8 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
 fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
     let row = row(
         "choice-given-up",
+        0,
+        &EAST,
         &[
             ("mars:pallet_crates", -2_900, -6_800),
             ("mars:pallet_crates", -2_900, 700),
@@ -199,4 +258,16 @@ fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
     let (part, _) = lifted.expect("a frame is lifted");
     assert_ne!(part, row.frames[0], "the one between the pallets");
     assert!(row.frames.contains(&part));
+}
+
+/// The second bay's high beam on the west side, its other three beams in, and the loose beam nearest to the crew lies to
+/// the east, with the row between: there is no way with it. Another like it lies to the west: that one goes in. Before,
+/// the place was passed over with the first and tried again with the next one from the east.
+#[test]
+fn i9142_a_part_like_the_one_without_a_way_goes_in_from_the_other_side() {
+    // frame_2, frame_1 and the four beams between them stand: frame_3 and the second bay's beams are left
+    let beams = [4_900, 5_400, -9_600, 9_500, 10_000, 10_500, 11_000, 11_500];
+    let row = row("like", 6, &beams, &[]);
+    let got = row.fills(10, Duration::from_secs(240));
+    assert_eq!(got, row.beams[2], "the one that lies to the west");
 }
