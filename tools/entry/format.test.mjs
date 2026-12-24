@@ -319,8 +319,10 @@ test('grip hand offsets refuse malformed, noninteger, uncentered and overflowing
     entry.points.grip.hand_offsets_mm = pair;
     refused(entry, 'points.grip.hand_offsets_mm', 'two centered');
   }
-  entry.points.grip.role = 'contact';
   entry.points.grip.hand_offsets_mm = [[-100, 0, 0], [100, 0, 0]];
+  entry.points.over = {...entry.points.grip, role: 'hand_over'};
+  assert.deepEqual(F.validateEntry(entry), []);
+  entry.points.grip.role = 'contact';
   refused(entry, 'points.grip.hand_offsets_mm', 'grip or hand_over only');
 });
 

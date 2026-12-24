@@ -109,7 +109,6 @@ impl Deck {
             .collect();
         let ids = place(&w, &socket, author, &ops);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-        let bodies = w.souls.iter().map(|s| body_of(&w, *s)).collect();
         let mut k = Deck {
             row: ids[&1],
             loose: (0..loose.len() as u64).map(|n| (n, ids[&(n + 2)])).collect(),
@@ -119,7 +118,7 @@ impl Deck {
             socket,
             author,
             hands,
-            bodies,
+            bodies: Vec::new(),
             slots,
         };
         let below: Vec<String> = k.slots[..BELOW as usize]
@@ -127,6 +126,12 @@ impl Deck {
             .map(|s| s.0.clone())
             .collect();
         k.fill(&below.iter().map(String::as_str).collect::<Vec<_>>());
+        // Each stands west of the row first: a Soul's first walk gives the log its body.
+        let west: Vec<_> = (0..6)
+            .map(|s| (s, (-4_500, -2_500 + 1_000 * s as i64)))
+            .collect();
+        k.walk(&west, "west of the row");
+        k.bodies = k.w.souls.iter().map(|s| body_of(&k.w, *s)).collect();
         let (copy, _) = served_copy(&k.w);
         let t = copy.tree();
         k.floors = DECKS.map(|(name, _)| {
