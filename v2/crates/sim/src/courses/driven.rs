@@ -422,7 +422,7 @@ impl Moving {
 }
 
 /// The ground a thing goes over, or stands on: its outline at each of its poses on the way.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Swept {
     make: Make,
     /// Each pose with the course's own time of it and the thing's axes there.
@@ -448,6 +448,23 @@ impl Swept {
     /// The ground a thing that stands at `p` is on.
     pub fn standing(make: &Make, p: Pose) -> Swept {
         Swept::new(make, &[(0, p)])
+    }
+
+    /// The ground a thing goes over that is drawn straight from `from` to `to` and turned the shorter way on it: all but
+    /// where it stands before, no two poses farther apart than [`POSES`].
+    pub fn drawn(make: &Make, from: Pose, to: Pose) -> Swept {
+        let by = turn(from.yaw, to.yaw);
+        let on = [0, 1].map(|k| to.at[k] - from.at[k]);
+        let goes = len(on)
+            + (i128::from(make.reach()) * i128::from(by.abs()) * 17_454 / 1_000_000_000) as i64;
+        let n = goes / POSES + 1;
+        let part = |d: i64, k: i64| (i128::from(d) * i128::from(k) / i128::from(n)) as i64;
+        let poses = (1..=n).map(|k| {
+            let at = [0, 1].map(|i| from.at[i] + part(on[i], k));
+            let yaw = from.yaw + part(by, k);
+            (k, Pose { at, yaw })
+        });
+        Swept::new(make, &poses.collect::<Vec<_>>())
     }
 
     /// Each pose, with the course's own time of it.

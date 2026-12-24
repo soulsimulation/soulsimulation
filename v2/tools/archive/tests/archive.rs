@@ -2404,6 +2404,78 @@ fn i10267_an_older_copy_that_stays_goes_later_or_with_the_next_start() {
     assert_eq!(bundles, rows.into_iter().map(|(_, k)| k).collect());
 }
 
+/// #10197: a ground that is not large stands in its history as it did before any ground was named by files, in a world
+/// that keeps tiles in blocks and in one from before: these sums are the ones of the archive as it was then.
+#[test]
+fn i10197_a_small_grounds_history_is_the_bytes_it_was() {
+    use replica::effects::{Body, Change, ChangeRec};
+    const SIZE: u64 = 24;
+    const TILES: u64 = 25;
+    let tile = |x: i64, z: i64, up: i32| {
+        let heights = (0..25).flat_map(|p| (p * 10 * (x as i32 + 1) + up).to_le_bytes());
+        Value::Array(vec![
+            Value::Uint(x as u64),
+            Value::Uint(z as u64),
+            Value::Bytes(heights.collect()),
+            Value::Bytes(vec![(z % 2) as u8; 16]),
+        ])
+    };
+    // 49 squares of 4 by 4 tiles, a tile in each: as many as a ground told whole has.
+    let rows = (0..7).flat_map(|z| (0..7).map(move |x| (x * 4, z * 4)));
+    let rows: Vec<Value> = rows.map(|(x, z)| tile(x, z, 0)).collect();
+    let sums = [false, true].map(|blocks| {
+        let mut w = script::World::new();
+        if blocks {
+            w.header = w.header.beginning(1).expect("a header");
+        }
+        let (header, zone) = (w.header.clone(), w.header.zone);
+        let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
+        let store = Memory::default();
+        let mut a = opened(&store, &header, zone, &kind);
+        let set = |field, to| Change::Set {
+            node: zone,
+            field,
+            to,
+            by: None,
+        };
+        let put = |rows| Change::Rows {
+            node: zone,
+            field: TILES,
+            rows,
+            len: None,
+        };
+        let entries = [
+            vec![
+                set(SIZE, Value::Uint(64_000)),
+                set(TILES, Value::Array(rows.clone())),
+            ],
+            vec![put(vec![tile(4, 8, 500)])],
+            vec![put(vec![tile(4, 8, 0), tile(24, 24, 9)])],
+            vec![set(SIZE, Value::Uint(32_000)), put(vec![tile(0, 0, 3)])],
+            vec![set(77, Value::Uint(1))],
+        ];
+        for (n, changes) in entries.into_iter().enumerate() {
+            let rec = |change| ChangeRec {
+                change,
+                rest: Default::default(),
+            };
+            let body = Body::Changes(changes.into_iter().map(rec).collect());
+            let part = w3c_change(&header, &mut w.tree, n as i64 * 60_000_000, body);
+            a.push(n as u64, part).expect("archives");
+            a.publish_open().expect("publishes");
+        }
+        a.flush().expect("flushes");
+        assert!(!store.keys().iter().any(|k| k.contains("/f/")));
+        m20_store_sum(&store)
+    });
+    println!("a small ground's history: {sums:?}");
+    let was = [
+        "b7258babdbaf6944500a0590c256148aeda7e88a6f834b44cdbf83260fa934de",
+        "77957202107da60389d7fe48d9160b2aa9a66eb30d4cedc07dfadd665732b5d2",
+    ];
+    assert_eq!(sums, was);
+}
+
 /// Every object the archive wrote, its keys and bytes, as one SHA-256: what M20 (#5554) pins, so the based bundler
 /// writes the same bytes after it stopped copying the whole world per record and per effect.
 fn m20_store_sum(store: &Memory) -> String {
