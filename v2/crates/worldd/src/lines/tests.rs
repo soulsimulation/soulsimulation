@@ -168,3 +168,93 @@ fn i10182_two_lines_whose_ways_cross_keep_the_world_awake() {
     lines.kept.insert(one(3), kept_at(100 * M));
     assert!(lines.meet(), "one crosses both");
 }
+
+/// Three things coupled one behind the other on a straight way that rises 3 in 100, with a stop `at` cm along it.
+fn coupled(at: i64) -> Under {
+    let made = |[x, z]: [i64; 2]| {
+        let solid = Solid {
+            ring: [[-x, -z], [x, -z], [x, z], [-x, z]],
+            y0: 0,
+            y1: 2 * M,
+            loose: false,
+            lying: false,
+        };
+        Make::new(&[solid], Vec::new(), None, 6 * M).unwrap()
+    };
+    let section = Section {
+        along: vec!["a".into()],
+        calls_at: vec!["b".into()],
+        hauls: vec!["c".into()],
+        stands: 20 * M,
+        waits: 60 * M,
+        returns: true,
+        speed: 6 * M,
+        turn: None,
+    };
+    let way = Drawn {
+        line: vec![[0, 0], [0, 300 * M]],
+        width: 3 * M,
+    };
+    let stops = [[3 * M, at * 10_000], [3 * M, 260 * M]];
+    // The middles of the three, and the halves of each.
+    let cars: Vec<Car> = [(40_000_000, 4_025_000), (33_655_000, 2_020_000), (29_315_000, 2_020_000)]
+        .map(|(z, half)| Car {
+            make: made([1_120_000, half]),
+            at: Pose {
+                at: [0, z],
+                yaw: 0,
+            },
+            doors: vec![[1_300_000, 0]],
+        })
+        .into();
+    let height = |p: Xz| p[1] * 3 / 100;
+    let laid = lines::lay(&section, &cars, &way, &stops, height).unwrap();
+    let course = lines::begun(&laid, &cars[0].make, cars[0].at, lines::MEET, 0).unwrap();
+    let own = laid.follow(&course).into_iter().zip(&laid.behind);
+    let behind = own.map(|(own, b)| {
+        let of = Thing {
+            id: Id::new(replica::ids::Scope([7; 16]), 100 + b.car as u64).unwrap(),
+            make: cars[b.car].make.clone(),
+            top: 2 * M,
+            doors: Vec::new(),
+        };
+        Behind::new(&of, 6 * M, own, b.stations.clone(), Vec3::ZERO).unwrap()
+    });
+    let behind: Vec<Behind> = behind.collect();
+    assert_eq!(behind.len(), 2, "both are coupled");
+    let make = cars[0].make.clone();
+    let mut u = Under::new(course, Line::new(laid.calls), make, 2 * M, behind).unwrap();
+    u.read = [0, u.table().period];
+    u
+}
+
+/// Each of several things behind one another has a stand of its own at a stop, by some µs another than the first one's.
+/// Held there for whoever is before the first, every one of them still stands at it, so their riders can get off.
+#[test]
+fn i10182_all_of_them_stand_at_a_stop_they_are_held_at() {
+    let who = Id::new(replica::ids::Scope([7; 16]), 9).unwrap();
+    let mut sooner = 0;
+    for at in (6_000..9_000).step_by(37) {
+        let mut u = coupled(at);
+        let first = u.table().next(0, None, 1)[0];
+        let ends = |g: &Moving| g.table.next(first.arrives - M, None, 1)[0].leaves;
+        let end = u.behind.iter().map(|b| ends(&b.going)).min().unwrap();
+        sooner += i32::from(end < first.leaves);
+        let (stop, _) = u.table().at(first.arrives).unwrap();
+        let before = [stop.x, stop.z + 4_025_000 + 2 * M];
+        let met = |way: &Swept| -> Met { Some((way.meets(before, 300_000)?, Some(who))) };
+        let from = first.arrives + 100_000;
+        let to = first.leaves + 30 * M;
+        for t in (from..to).step_by(STEP as usize) {
+            u.step(t, &met).unwrap();
+        }
+        let phase = u.table().phase(to).unwrap().0;
+        assert!(u.stand(phase).is_some(), "{at}: held at the stop");
+        for (k, (g, _)) in u.goings().enumerate() {
+            let stands = g.table.stopped(to).unwrap().is_some();
+            assert!(stands, "{at}: {k} is past its stand");
+        }
+    }
+    println!("#10182 one of those behind was to leave sooner {sooner} times");
+    assert!(sooner > 5, "or this shows nothing");
+}
