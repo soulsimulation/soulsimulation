@@ -43,10 +43,11 @@ void test('sky, bodies and glow are no ground, light comes through glass, and th
   const scene = new THREE.Scene(), box = new THREE.BoxGeometry(), add = (name: string, m: THREE.Material, mesh = new THREE.Mesh(box, m)) => { mesh.name = name; scene.add(mesh); return mesh; };
   const floor = add('floor', new THREE.MeshStandardMaterial()), pane = add('pane', new THREE.MeshStandardMaterial({ transparent: true })), halo = add('halo', new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending }));
   const body = add('body', new THREE.MeshStandardMaterial(), new THREE.SkinnedMesh(box, new THREE.MeshStandardMaterial())), hidden = add('hidden', new THREE.MeshStandardMaterial()); hidden.visible = false;
+  const grown = add('published plant, drawn by another', new THREE.MeshStandardMaterial()), stones = add('stones round the viewer', new THREE.MeshStandardMaterial()); grown.userData.undrawn = true; stones.userData.lookGround = true;
   const sky = new THREE.Group(), dome = new THREE.Mesh(box, new THREE.MeshBasicMaterial()); sky.name = 'atmosphere (test)'; sky.add(dome); scene.add(sky);
   const hemi = new THREE.HemisphereLight(); scene.add(hemi); floor.onBeforeRender = () => {};
   const was = sortScene(scene);
-  assert.deepEqual(new Set(was.left), new Set([halo, body, dome])); assert.deepEqual(was.clear, [pane]); assert.deepEqual(was.hooked, [floor]); assert.deepEqual(was.lights, [hemi]);
+  assert.deepEqual(new Set(was.left), new Set([halo, body, grown, stones, dome])); assert.deepEqual(was.clear, [pane]); assert.deepEqual(was.hooked, [floor]); assert.deepEqual(was.lights, [hemi]);
   assert.equal(sortScene(scene).key, was.key);
   add('bench', new THREE.MeshStandardMaterial()); assert.notEqual(sortScene(scene).key, was.key);
 });
@@ -76,7 +77,7 @@ void test('a new map is drawn over a dozen frames, in one even light, and the pa
     readRenderTargetPixelsAsync: async (_t: unknown, _x: number, _y: number, _w: number, _h: number, data: Float32Array) => { for (let i = 0; i < data.length; i += 4) { data[i] = -2; data[i + 1] = 1; } },
     render: (s: THREE.Scene) => { if (s !== scene) return; assert.equal(body.layers.mask, 0); assert.equal(renderer.shadowMap.autoUpdate, false); assert.notEqual(floor.onBeforeRender, hook);
       if (s.overrideMaterial) { assert.equal(depth, 0); drawn.push('height'); } else { assert.equal(depth, 1); assert.equal(sun.intensity, 0); assert.equal(hemi.intensity, Math.PI); assert.equal(s.environmentIntensity, 0); drawn.push('colour'); } } };
-  const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(20, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null } as unknown as GroundLightNow;
+  const light = new GroundLight(), now = { renderer, scene, eye: new THREE.Vector3(), target: new THREE.Vector3(20, 0, 0), light: { sun, baked: null, hemi }, dt: 0.1, seconds: 0, shot: false, tuning: { strength: 1, lamps: 1, across: 128, cut: 2.4, roof: 6, high: 60 }, lamps: null } as unknown as GroundLightNow;
   const same = () => { assert.deepEqual([body.layers.mask, floor.onBeforeRender === hook, sun.intensity, hemi.intensity, hemi.color.getHex(), hemi.groundColor.getHex(), scene.environmentIntensity, (scene.fog as THREE.FogExp2).density, scene.overrideMaterial, scene.matrixWorldAutoUpdate, renderer.toneMappingExposure, renderer.shadowMap.autoUpdate, clear, depth, target],
     [1, true, 3, 0.7, 0x8899ff, 0x554433, 0.7, 0.01, null, true, 1.3, true, 0x777777, 1, null]); };
   for (let i = 0; i < 14; i++) { const before = drawn.length; light.frame(now); same(); assert.ok(drawn.length - before <= 1, 'one draw of the scene a frame'); await Promise.resolve(); await Promise.resolve(); now.seconds += 0.1; }

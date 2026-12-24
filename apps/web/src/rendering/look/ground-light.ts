@@ -14,7 +14,7 @@ import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
 
-export type GroundLightTuning = { strength: number; across: number; cut: number; roof: number; high: number };
+export type GroundLightTuning = { strength: number; lamps: number; across: number; cut: number; roof: number; high: number };
 /** Pixels along a side: drawn from above; lit; cells of the grid, and its layers. */
 const DRAWN = 512, LIT = 256, CELLS = 96;
 export const LAYERS = 12;
@@ -47,8 +47,8 @@ export function commonLevel(heights: ArrayLike<number>): number | null {
 }
 
 type Drawn = THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
-/** What is not ground: the sky, bodies, glow, and for `roofs` whatever light comes through. `key` changes when a thing
- *  comes or goes. */
+/** What is not ground: the sky, bodies, glow, what another drawing stands in for, the ground's own small stones (they come
+ *  and go with the viewer), and for `roofs` whatever light comes through. `key` changes when a thing comes or goes. */
 export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clear: THREE.Object3D[]; hooked: THREE.Object3D[]; lights: THREE.Light[]; key: number } {
   const out = { left: [] as THREE.Object3D[], clear: [] as THREE.Object3D[], hooked: [] as THREE.Object3D[], lights: [] as THREE.Light[], key: 0 };
   const visit = (o: THREE.Object3D, sky: boolean) => {
@@ -58,7 +58,7 @@ export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clea
     const d = o as Drawn;
     if (d.isMesh || d.isPoints || d.isLine || d.isSprite) {
       const m = Array.isArray(d.material) ? d.material[0] : d.material;
-      if (sky || !d.isMesh || d.isSkinnedMesh || !m || o.userData.shadowProxy || m.blending !== THREE.NormalBlending || !m.colorWrite) out.left.push(o);
+      if (sky || !d.isMesh || d.isSkinnedMesh || !m || o.userData.shadowProxy || o.userData.undrawn || o.userData.lookGround || m.blending !== THREE.NormalBlending || !m.colorWrite) out.left.push(o);
       else {
         if (m.transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0) out.clear.push(o);
         if (o.onBeforeRender !== PLAIN && !(d as unknown as THREE.BatchedMesh).isBatchedMesh) out.hooked.push(o);   // a batch chooses there what this camera sees
@@ -155,6 +155,7 @@ export class GroundLight {
   private readonly roof = map(LIT, false);
   private readonly flat = map(LIT / 2, false);
   private readonly wide = map(LIT / 2, false);
+  private readonly house = map(LIT, false);
   private readonly probe = new THREE.WebGLRenderTarget(24, 24, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   private seen: Seen; private next: Seen;
   private grid: Grid; private other: Grid;
@@ -321,24 +322,33 @@ export class GroundLight {
       }
       gl_FragColor = vec4( covered > 41.0 && ( smoothly > 34.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
     }`);
-  /** r height of the ground, g 1 under a roof and two or three steps round it (five where something covers it), b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
+  /** r height of the ground, g 1 under a roof and three steps round it (six where something covers it), b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
   private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
     uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel;
     void main() {
       vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0, low = uTop + 100.0; vec2 over = texture2D( uRoof, at ).rg;
-      float reach = uReach * ( over.g > 0.5 ? 2.0 : 1.0 ); // a cluttered ceiling beside a clear one is of the same house
-      for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) {
-        vec3 w = texture2D( uWide, at + vec2( i, j ) * reach / 4.0 ).rgb;
-        if ( w.r > 0.5 ) { roof = 1.0; if ( w.g > 0.99 ) low = min( low, w.b ); }
-      }
+      if ( over.g > 0.5 ) for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) // a cluttered ceiling beside a clear one is of the same house
+        if ( texture2D( uWide, at + vec2( i, j ) * uReach / 2.0 ).r > 0.5 ) roof = 1.0;
       gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? over.r : low, over.g );
+    }`);
+  /** The strip along the outside of a house's walls belongs to it, whichever part of its ceiling was found first. */
+  private readonly strip = screen({ uHouse: { value: null }, uReach: { value: 0 } }, /* glsl */`
+    uniform sampler2D uHouse; uniform float uReach;
+    void main() {
+      vec4 c = texture2D( uHouse, vAt );
+      if ( c.a < 0.5 ) for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) {
+        vec4 w = texture2D( uHouse, vAt + vec2( i, j ) * uReach / 4.0 );
+        if ( w.a > 0.99 && w.g > 0.99 ) { c.g = 1.0; c.b = min( c.b, w.b ); }
+      }
+      gl_FragColor = c;
     }`);
   private understand(renderer: THREE.WebGLRenderer, { across, cut }: GroundLightTuning) {
     const { level } = this.next.place;
     this.smooth.uniforms.uRoof.value = this.roof.texture; this.smooth.uniforms.uStep.value = 1 / across; this.fill(renderer, this.smooth, this.flat);
     this.closed.uniforms.uFlat.value = this.flat.texture; this.closed.uniforms.uReach.value = 1.5 / across; this.fill(renderer, this.closed, this.wide);
     const u = this.together.uniforms; u.uDepth.value = this.next.colour.depthTexture; u.uWide.value = this.wide.texture; u.uRoof.value = this.roof.texture;
-    u.uReach.value = 2.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.next.ground);
+    u.uReach.value = 2.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.house);
+    this.strip.uniforms.uHouse.value = this.house.texture; this.strip.uniforms.uReach.value = 2.5 / across; this.fill(renderer, this.strip, this.next.ground);
   }
 
   /** A new place: what the grid knew stays where it was in the world. */
@@ -407,7 +417,7 @@ export class GroundLight {
     const map = scene.environment as (THREE.CubeTexture & { isPMREMTexture?: boolean }) | null, sky = map?.isPMREMTexture ? map : null;
     u.uSky.value = sky; u.uSkyLod.value = sky ? sky.mipmaps.length - 1 : 0; u.uSkyPower.value = sky ? Math.PI * scene.environmentIntensity : 0;
     (u.uPlainSky.value as THREE.Color).copy(hemi.color).multiplyScalar(hemi.intensity);
-    if (lamps?.uVolume.value) { u.uVolume.value = lamps.uVolume.value; u.uVolumeMin.value = lamps.uVolumeMin.value; u.uVolumeSize.value = lamps.uVolumeSize.value; u.uVolumeLight.value.copy(lamps.uVolumeLight.value); } else u.uVolumeLight.value.setRGB(0, 0, 0);
+    if (lamps?.uVolume.value) { u.uVolume.value = lamps.uVolume.value; u.uVolumeMin.value = lamps.uVolumeMin.value; u.uVolumeSize.value = lamps.uVolumeSize.value; u.uVolumeLight.value.copy(lamps.uVolumeLight.value).multiplyScalar(tuning.lamps); } else u.uVolumeLight.value.setRGB(0, 0, 0);
     this.fill(renderer, this.shine, this.lit);
   }
 
@@ -453,8 +463,8 @@ export class GroundLight {
   dispose() {
     if (this.over) return; this.over = true; this.forget(); groundLight.uGroundLight.value = null;
     for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
-    for (const t of [this.lit, this.roof, this.flat, this.wide, this.probe, this.grid.target, this.other.target]) t.dispose();
-    for (const m of [this.fromAbove, this.fromUnder, this.smooth, this.closed, this.together, this.carry, this.shine, this.rays]) m.dispose();
+    for (const t of [this.lit, this.roof, this.flat, this.wide, this.house, this.probe, this.grid.target, this.other.target]) t.dispose();
+    for (const m of [this.fromAbove, this.fromUnder, this.smooth, this.closed, this.together, this.strip, this.carry, this.shine, this.rays]) m.dispose();
     this.quad.geometry.dispose();
   }
 }
