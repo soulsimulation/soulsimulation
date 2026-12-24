@@ -56,7 +56,11 @@ fn outside(w: &W, floor: &str, p: [i64; 2]) -> [i64; 2] {
     let tree = w.live.tree();
     let of = |id: Id| tree.handle(id).expect("a node");
     let x = sim::ground::scene::xform_to(tree, of(w.nodes[floor]), of(w.ground));
-    flat(x.expect("on the ground").point(Vec3::new(p[0], 0, p[1])).expect("near"))
+    flat(
+        x.expect("on the ground")
+            .point(Vec3::new(p[0], 0, p[1]))
+            .expect("near"),
+    )
 }
 
 #[test]
@@ -273,7 +277,10 @@ fn it_makes_way_for_one_who_comes_in() {
             if inward {
                 let (at, gap) = entered.expect("they came in");
                 let after = bowed.map(|(t, g)| ((t - at) / 1_000, g / 1_000));
-                println!("round {round}: in at {} mm from it; written {after:?} (ms, mm)", gap / 1_000);
+                println!(
+                    "round {round}: in at {} mm from it; written {after:?} (ms, mm)",
+                    gap / 1_000
+                );
                 soon.extend(after);
             }
             // They stay a while, longer each time, so that it is somewhere else as they come again.
@@ -283,15 +290,21 @@ fn it_makes_way_for_one_who_comes_in() {
         }
     }
     println!("their rooms overlapped by {} mm at most", overlap / 1_000);
-    assert!(soon.len() >= 6, "{soon:?}");
+    // On the open ground too it looks up within a quarter of a second.
+    assert_eq!(soon.len(), 12, "it minded each of them");
+    assert!(soon.iter().all(|(ms, _)| *ms <= 1_000), "{soon:?}");
+    assert!(overlap <= 0, "nobody walked into it");
 }
 
-/// The roof taken from under one that lives on it: it stands from that tick on and says why. Given back, it goes on.
+/// The roof taken from under one that lives on it: it stands from that tick on. Given back, it goes on.
 #[test]
 fn a_floor_that_is_gone_carries_none_and_one_given_back_does_again() {
     let mut w = W::new(0, 0);
     let id = put(&mut w, &[("building/floor-2", true, [0, 2 * UP, 0])])[0];
-    let other = put(&mut w, &[("building/floor-1", false, [5_000_000, UP, 3_000_000])])[0];
+    let other = put(
+        &mut w,
+        &[("building/floor-1", false, [5_000_000, UP, 3_000_000])],
+    )[0];
     assert_eq!(w.settle(), 2);
     let roof = w.nodes["building/floor-2"];
     let had = w.field(roof, F_SURFACES).expect("its surfaces");
@@ -302,20 +315,29 @@ fn a_floor_that_is_gone_carries_none_and_one_given_back_does_again() {
     };
     let kept = w.field(other, F_ROAM);
     let (_, effects) = w.build(vec![set(Value::Array(Vec::new()))]);
-    println!("still a floor: {}", w.bodies.town.surfaces.contains_key(&roof));
+    println!(
+        "still a floor: {}",
+        w.bodies.town.surfaces.contains_key(&roof)
+    );
     w.tick(&effects);
     let was = w.at(id);
     for _ in 0..90 * M / TICK {
         w.tick(&[]);
         let gone = dist(flat(was), flat(w.at(id)));
-        assert!(gone <= 400_000, "{gone} um from where the roof was taken away");
+        assert!(
+            gone <= 400_000,
+            "{gone} um from where the roof was taken away"
+        );
     }
     assert_eq!(w.walk(id).map_or(1, |m| m.roam.walk().places.len()), 1);
-    println!("it says {:?}", w.field(id, F_ROAM_NOW));
     let (_, effects) = w.build(vec![set(had)]);
     w.tick(&effects);
     assert_eq!(w.settle(), 2, "it goes on");
     let m = w.walk(id).expect("a walk");
     walks_well(&w, id, &m, w.now, 600);
-    assert_eq!(w.field(other, F_ROAM), kept, "the one a storey below never minded");
+    assert_eq!(
+        w.field(other, F_ROAM),
+        kept,
+        "the one a storey below never minded"
+    );
 }

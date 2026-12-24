@@ -782,7 +782,15 @@ impl Roaming {
             let lies = plans.entry(floor).or_insert_with(|| lies(floor)).as_ref();
             all.extend(lies.and_then(|x| plan(x, at)).map(|at| {
                 let ahead = Vec::new();
-                (floor, Mover { at, ahead, speed, room: ROOM })
+                (
+                    floor,
+                    Mover {
+                        at,
+                        ahead,
+                        speed,
+                        room: ROOM,
+                    },
+                )
             }));
             let Some(on) = on.get_mut(&floor) else {
                 continue;
@@ -974,12 +982,7 @@ impl Thing {
     }
 
     /// `f` with it on its floor of `town`.
-    fn on(
-        &mut self,
-        town: &Town,
-        steps: &Cell<usize>,
-        f: impl FnOnce(&mut Thing, &Yard),
-    ) {
+    fn on(&mut self, town: &Town, steps: &Cell<usize>, f: impl FnOnce(&mut Thing, &Yard)) {
         let spots = std::mem::take(&mut self.spots);
         let yard = Yard {
             town,
