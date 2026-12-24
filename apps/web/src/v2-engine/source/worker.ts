@@ -9,7 +9,7 @@
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
 import { decode } from 'cborg';
-import { encode } from './profile.ts';
+import { decode as record, encode } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
@@ -29,6 +29,7 @@ import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
+import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -68,7 +69,7 @@ const LEFT_MS = 10_000, LATE_MS = 250;
 const SLOW = 3, SLOW_PARTS = 1.35, SLOW_MS = [4000, 8000, 16_000, 30_000] as const;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
 const scope = self as unknown as Worker & { location?: { origin?: string } };
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
@@ -77,6 +78,8 @@ const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, tra
 let hidden = false;
 /** The live poll, once the first install holds: run at once when the page is shown again. */
 let wake: (() => void) | null = null;
+/** #10197: a large world's ground, whose squares the page asks for (`want`). */
+let land: FarGround | null = null;
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -99,6 +102,9 @@ const BASELINE_MS = 90_000;
  *  wait before the second (then twice it before the third). All of it takes no longer than READ_MS. */
 const WORDS_TRIES = 3;
 const WORDS_RETRY_MS = 250;
+/** #10197: how long a file of a large world's ground may take (some 100 KB), and how long a page's first picture waits for
+ *  the ground from afar: what is not here by then comes after it. */
+const GROUND_MS = 20_000, GROUND_FIRST_MS = 1000;
 /** #7986: a world that has written no part for this long is still: it writes one each half second while anything moves. */
 const STILL_MS = 1000;
 
@@ -210,7 +216,10 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
   if (f.has(23)) rec.scale = num(f.get(23));
   if (f.has(24)) rec.tileSize = num(f.get(24));
-  if (f.has(25)) rec.tiles = (f.get(25) as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+  const tiles = f.get(25);
+  if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...]}`: a large ground's sheets by name (replica `stream::far`)
+  else if (tiles instanceof Map && tiles.get(1) === 1) rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
   if (f.has(NAME)) rec.name = refOf(f.get(NAME));
   if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION));
   if (f.has(COURSE)) rec.course = encode(f.get(COURSE)); // #3603: re-encoded canonically, as the record holds it
@@ -399,6 +408,28 @@ async function run(stream: URL) {
       });
     }
   };
+  // #10197: a large ground's files lie beside the parts of every generation that names them (worldd view_out `f/`), so each is
+  // read from the one being played. A file never changes, so the browser may keep it. A read that fails is this file's own
+  // affair: it is asked for again (far-ground.ts), and the stream's reads go on at their pace.
+  const bytesOf = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+  const ground = land = new FarGround({
+    file: async (hash) => {
+      const res = await fetch(new URL(`g/${active}/f/${hash}`, stream), { signal: AbortSignal.timeout(GROUND_MS) });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`refused (${res.status})`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    sheet: (name, file) => {
+      const s = replica.groundSheet(name.x, name.z, bytesOf(name.hash), file);
+      try {
+        return { ...name, heights: s.heights(), slopeX: s.slopeX(), slopeZ: s.slopeZ(), steepest: s.steepest(), lowest: s.lowest(), highest: s.highest(), classes: s.classes(),
+          squares: (JSON.parse(s.squares()) as [number, number, string, number, number][]).map(([x, z, h, bytes, miss]) => ({ x, z, hash: h, bytes, miss })) };
+      } finally { s.free(); }
+    },
+    square: (id, name, file) => record(replica.groundSquare(encode(idOf(id)), name.x, name.z, bytesOf(name.hash), file)) as Tile[],
+    post: (g, transfer) => post({ t: 'ground', g }, transfer),
+    idle: () => hidden,
+  });
   const query = (q: Map<number, unknown>) => decode(player.query(encode(q)), { useMaps: true });
   // #4684: the changed nodes in one query (7), read at the part's size; null once a replica refuses it (an older one).
   let manyOk = true;
@@ -451,13 +482,14 @@ async function run(stream: URL) {
     // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
     // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
     // copy holds everything; a ground that is not drawn comes back below, with its frame.)
-    if (rest) nodes = nodes.filter(n => !(n.tiles && same(known.get(n.id), n)));
+    if (rest) nodes = nodes.filter(n => !((n.tiles || n.far) && same(known.get(n.id), n)));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
       unhang(known.get(node.id));
       known.set(node.id, node);
       if (node.parent !== null) { let s = under.get(node.parent); if (!s) under.set(node.parent, s = new Set()); s.add(node.id); }
       if (node.course || node.seats) coursed.add(node.id); else coursed.delete(node.id);
+      if (node.far) void ground.named(node.id, node.far);
     }
     // Only a changed or removed node, or one under it, can become drawable or stop being: every other one stays as it was.
     const touched = new Set<string>([...removed, ...nodes.map(n => n.id)]);
@@ -566,6 +598,9 @@ async function run(stream: URL) {
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
     if (shownTo >= 0) return;
+    // #10197: the ground from afar is there in the first picture, but does not hold it up for longer than a moment
+    const open = nodes.find((n) => n.far);
+    if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
     showAll(nodes);
   };
@@ -949,12 +984,13 @@ async function run(stream: URL) {
     }
   };
   // a back-off left from before a pause does not hold the read on return: the pointer is read at once
-  wake = () => { wait = 0; dueRead = -Infinity; pointerRead = -Infinity; void poll(); };
+  wake = () => { wait = 0; dueRead = -Infinity; pointerRead = -Infinity; ground.go(); void poll(); };
   await poll();
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] }>) => {
+  if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };
