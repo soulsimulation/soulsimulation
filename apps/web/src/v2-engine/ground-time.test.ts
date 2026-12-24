@@ -50,3 +50,9 @@ test('what is kept is bounded: windows, tiles, and a stretch with an edit in eve
   t.window(100 * S, 220 * S, [{ at: 100 * S, span: t.told(news)! }]); assert.ok(t.tilesKept() <= MOST_TILES, `${t.tilesKept()} tiles`);
   assert.equal(+t.at(220 * S)!.get('15,0')![0].toFixed(3), 1.299, 'its last ground is the last'); assert.equal(seen(t.at(100 * S))![0], 0.1);
 });
+
+test('the history\'s ground is read from tiles; a large world, whose ground is files of its own, tells none', async () => {
+  const { groundIn } = await import('./ground-versions.ts'), bytes = new Uint8Array(4), node = (kind: string, f25: unknown) => new Map<number, unknown>([[2, kind], [6, new Map<number, unknown>([[24, 64_000n], ...(f25 === undefined ? [] : [[25, f25] as [number, unknown]])])]]);
+  assert.deepEqual(groundIn([node('souls:place@1', undefined), node('eden:ground@1', [[1, -2n, bytes, bytes]])], 7), [{ at: 7, ground: { tileSize: 64_000, tiles: [[1, -2, bytes, bytes]] } }]);
+  assert.deepEqual(groundIn([node('eden:ground@1', new Map<number, unknown>([[1, 1], [2, []]]))], 7), []);
+});

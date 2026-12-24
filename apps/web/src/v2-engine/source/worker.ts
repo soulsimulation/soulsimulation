@@ -19,7 +19,7 @@ import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
 import { fieldsOf } from './kinds-state.ts';
-import { courseLeaves, coursePlaces, type CoursePlaces } from '../course-samples.ts';
+import { courseLeaves, courseOf, coursePlaces, type CoursePlaces } from '../course-samples.ts';
 import { GO_ON_US, stands } from '../still-time.ts';
 import { unreadFormat } from '../stream-format.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
@@ -225,7 +225,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   }
   if (f.has(NAME)) rec.name = refOf(f.get(NAME));
   if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION));
-  if (f.has(COURSE)) rec.course = encode(f.get(COURSE)); // #3603: re-encoded canonically, as the record holds it
+  if (f.has(COURSE)) Object.assign(rec, courseOf(f.get(COURSE), encode)); // #3603: re-encoded canonically, as the record holds it
   const seats = f.get(SEATS);
   if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)]));
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
@@ -482,6 +482,7 @@ async function run(stream: URL) {
   };
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
+    const ending: NodeRec[] = [];
     // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
     // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
     // copy holds everything; a ground that is not drawn comes back below, with its frame.)
@@ -490,7 +491,9 @@ async function run(stream: URL) {
     const reshaped = new Map(nodes.flatMap(n => { const was = rest && n.tiles && drawn.has(n.id) ? known.get(n.id)?.tiles : undefined; if (!was) return []; const had = new Map(was.map(t => [`${t[0]},${t[1]}`, t[2]])); return [[n.id, n.tiles!.flatMap(t => same(had.get(`${t[0]},${t[1]}`), t[2]) ? [] : [`${t[0]},${t[1]}`])] as const]; }));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
-      unhang(known.get(node.id));
+      const was = known.get(node.id);
+      if (was?.course && !node.course) ending.push(was); // #4932: it was on its way for the first of this part
+      unhang(was);
       known.set(node.id, node);
       if (node.parent !== null) { let s = under.get(node.parent); if (!s) under.set(node.parent, s = new Set()); s.add(node.id); }
       if (node.course || node.seats) coursed.add(node.id); else coursed.delete(node.id);
@@ -521,7 +524,7 @@ async function run(stream: URL) {
     // #9657: places posted ahead of a still world are the part's to say again, as far as they went: the picture may be past
     // the end of a part that comes late, and a ride would step back to where the part leaves it
     if (rest) coursedTo = Math.max(rest.to, Math.min(coursedTo, rest.to + GO_ON_US));
-    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), coursedTo) : {};
+    const courses = kept ? coursePlaces(replica.courseAt, [...ending, ...onCourse()], Math.max(rest.from, keepFrom), coursedTo) : {};
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};

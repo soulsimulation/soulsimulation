@@ -1024,8 +1024,12 @@ impl Engine {
             false => {
                 let goes_on = self.elsewhere.get(&a).is_some_and(|e| e.judging);
                 self.looked_elsewhere[usize::from(goes_on)] = Some(now);
-                let fixed = (Fixed::of(tree, ground).ok(), false);
-                match self.place_beside(c, tree, plan, Some(here), why, world, fixed) {
+                let still: &Tree = tree;
+                let beside = Fixed::at_one_time(still, || {
+                    let fixed = (Fixed::of(still, ground).ok(), false);
+                    self.place_beside(c, still, plan, Some(here), why, world, fixed)
+                });
+                match beside {
                     Beside::Goes(plan) => Some(plan),
                     Beside::Judging(_) => {
                         judging = true;

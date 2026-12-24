@@ -40,6 +40,11 @@ export function changed(a: Heights, tiles: GroundChange): Heights {
 }
 const after = (a: Heights, steps: readonly GroundStep[]): Heights => changed(a, steps.flatMap((s) => s.tiles));
 
+/** The open ground among a bundle's nodes at a time in it (fields 24, 25); not a large world's, which names files of its own. */
+export function groundIn(nodes: Map<number, unknown>[], at: number): { at: number; ground: GroundField }[] {
+  const f = nodes.map((n) => (/:ground$/.test(String(n.get(2)).split('@')[0]) ? (n.get(6) as Map<number, unknown> | undefined) : undefined)).find((f) => Array.isArray(f?.get(25)));
+  return f ? [{ at, ground: { tileSize: Number(f.get(24)), tiles: (f.get(25) as unknown[][]).map((t) => [Number(t[0]), Number(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]) } }] : [];
+}
 /** The history worker's half: what a bundle's ground differs in from the last one it sent. The world names its ground again
  *  whenever something is put on it, and every bundle holds it whole, so most of the time there is nothing to send. */
 export class GroundSender {

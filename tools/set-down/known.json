@@ -1,18 +1,10 @@
 {
  "off": {
-  "core-altar@1": 70,
   "core-bookshelf@1": 215,
   "core-chest@1": 237,
-  "core-counter@1": 70,
-  "core-desk@1": 45,
   "core-lockers@1": 30,
   "core-mars-exterior-serving-shelf@2": 47,
-  "core-office-desk@2": 70,
-  "core-parasol-table@1": 345,
   "core-podium@1": 129,
-  "core-pool-table@1": 30,
-  "core-round-table@1": 30,
-  "core-shop-counter@1": 75,
   "core-wardrobe@1": 95,
   "core-washbasin@1": 85,
   "eden:barrel": 125,
@@ -20,13 +12,11 @@
   "eden:bookcase": 235,
   "eden:bookshelf": 270,
   "eden:chest": 126,
-  "eden:counter": 24,
   "eden:display_case": 270,
   "eden:drawer_chest": 30,
   "eden:hollow_stump": 128,
   "eden:kindling_block": 240,
   "eden:open_leather_pouch": 150,
-  "eden:picnic_table": 307,
   "eden:podium": 1046,
   "eden:provision_rack": 150,
   "eden:reed_basket_frame": 360,
@@ -36,8 +26,7 @@
   "eden:toolbox": 325,
   "eden:wardrobe": 275,
   "eden:washbasin": 955,
-  "eden:wind_chime": 269,
-  "eden:workbench": 580
+  "eden:wind_chime": 269
  },
  "notMeasured": {
   "core-flag@1": "builder failed in Node: ReferenceError: document is not defined",

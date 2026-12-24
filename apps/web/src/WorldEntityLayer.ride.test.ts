@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { rideMotionDef } from './gen-mesh/kits/ride-balloon.ts';
 import { arrivalMark } from './arrival-marks.ts';
+import { isDriven } from './v2-engine/driven-things.ts';
 
 arrivalMark('card-done');  // motion runs (it is held under the arrival card)
 
@@ -60,4 +61,17 @@ test('ride balloon: one with no name (a new-engine world records it under its id
   assert.deepEqual(obj.position.toArray().map((v) => +v.toFixed(3)), aloft);
   layer.poseOverride('e1', null); frame(); frame();
   assert.deepEqual(obj.position.toArray(), [-20, 0, -9], 'home when the twin is gone');
+});
+
+test('#4932: a thing driven over the ground, whatever its kind and its name, is drawn where the take has it, turned as it goes', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('bicycle');
+  const m = (layer as unknown as { model: { resolvedDef: () => unknown } }).model;
+  m.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  assert.deepEqual(layer.rideNames(), [], 'one that only stands there is drawn where it stands');
+  isDriven('e1'); isDriven('gone');
+  assert.deepEqual(layer.rideNames(), ['e1'], 'by its id: two things may have one name');
+  for (const [x, yaw] of [[-18, 0.2], [-10, 1.4]]) {
+    for (let f = 0; f < 3; f++) { layer.poseOverride('e1', [x, 0, -9], yaw); frame(); }
+    assert.deepEqual([+obj.position.x.toFixed(3), +obj.rotation.y.toFixed(3)], [x, -yaw]);
+  }
 });

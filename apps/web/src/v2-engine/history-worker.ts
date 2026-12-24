@@ -7,13 +7,12 @@ import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
 import { lateWords, nodesOf } from './history-nodes.ts';
-import { coursePlaces, type CoursePlaces } from './course-samples.ts';
+import { coursesOver, type CoursePlaces } from './course-samples.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, headerKey, walk, type DayIndex } from './history-keys.ts';
-import { dayKeeper, once } from './history-keep.ts';
-import { GroundSender, buffersOf, type GroundNews } from './ground-versions.ts';
-import type { GroundField } from './ground-time.ts';
+import { dayKeeper, named, once } from './history-keep.ts';
+import { GroundSender, buffersOf, groundIn, type GroundNews } from './ground-versions.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -118,11 +117,14 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const head = header(base);
   // V4's walk (history-keys.ts): back over days with no index (a still world's) to the newest that has one, asking for
   // no day after the world's own today (`now`, the page's world time) nor before its first (`floor`)
-  const today = Math.floor(now / DAY_US), found = await walk(at, now, floor, (day) => dayIndex(base, day, today));
-  if (!found) throw new Error(`no history in the year before ${at} µs`);
-  if (under?.key === found.key) Object.assign(under, { stopped: false, wanted: true });
-  // a read ahead stopped before the seek knew it wanted that bundle: read it again
-  const stored = await bundle(base, found.key).catch(() => bundle(base, found.key));
+  const today = Math.floor(now / DAY_US);
+  // read again when a read ahead stopped before the seek knew it wanted that bundle, or the copy it names has gone
+  const got = await named(() => walk(at, now, floor, (day) => dayIndex(base, day, today)), (key) => {
+    if (under?.key === key) Object.assign(under, { stopped: false, wanted: true });
+    return bundle(base, key);
+  }, days.forget);
+  if (!got) throw new Error(`no history in the year before ${at} µs`);
+  const { found, read: stored } = got;
   await ready();
   const inflated=await inflate(stored);
   // Read the extent only to request the validated API. No node/effect is exposed before it validates the entire batch.
@@ -135,16 +137,11 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
   const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
-  const courses=replica.courseAt?coursePlaces(replica.courseAt,nodes,start,start+length):{};
+  const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
   const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
   post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),...(Object.keys(courses).length?{courses}:{})}},buffersOf(ground));
 }
 const sender = new GroundSender();
-/** The open ground among a bundle's nodes at a time in it (fields 24, 25). */
-function groundIn(nodes: Map<number, unknown>[], at: number): { at: number; ground: GroundField }[] {
-  const f = nodes.map((n) => (/:ground$/.test(String(n.get(2)).split('@')[0]) ? (n.get(6) as Map<number, unknown> | undefined) : undefined)).find((f) => f?.has(25));
-  return f ? [{ at, ground: { tileSize: num(f.get(24)), tiles: (f.get(25) as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]) } }] : [];
-}
 
 self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true }>) => {
   const { base, seq, at, now, floor, ahead } = e.data;
