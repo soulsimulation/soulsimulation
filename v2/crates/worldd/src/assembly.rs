@@ -2308,7 +2308,8 @@ struct Tried {
     deferred: std::cell::Cell<bool>,
     more: std::cell::Cell<usize>,
     /// A clear load path where a freestanding obstacle stops the final carrier walk. Used
-    /// only when no feed works, so the ordinary put can name what must move (#8717).
+    /// only when no feed works, so the ordinary put can name what must move (#8717). Of a part handed up, a place it is
+    /// held from only when the crew ends its walk right there: used only when none leaves room for a walk's end (#9142).
     blocked_walk: std::cell::Cell<Option<Vec3>>,
 }
 
@@ -5476,18 +5477,51 @@ impl Assembly {
                                 .is_some_and(|s| s.tried.deferred.get() && s.sought == sought());
                         let place = std::cell::OnceCell::new();
                         let mut whence = || {
+                            let reads = || Some((feed.reads)(tree));
                             if !brought {
+                                let fed =
+                                    || *place.get_or_init(|| fed_from(&*tree, end, from.0, feed));
+                                if feed.apart.is_empty() {
+                                    return Some(fed());
+                                }
                                 // #9142: with members apart to take it over, a place it is held from the whole way.
-                                return Some(*place.get_or_init(|| {
-                                    let fed = || fed_from(&*tree, end, from.0, feed);
-                                    match feed.apart {
-                                        [] => fed(),
-                                        _ => over::held_from(
-                                            &*tree, &judged, from, end, feed, &under,
-                                        )
-                                        .or_else(fed),
+                                let spots = |s: &Sought| over::places(s.from.0, s.end, feed);
+                                let try_at = |[x, z]: [i64; 2], _: bool, tried: &Tried| {
+                                    let p = Vec3::new(x, from.0.y, z);
+                                    let first = tried.blocked_walk.get().is_none();
+                                    let mut swept = 0;
+                                    let ask = (from, p, end);
+                                    let room = over::judged_from(
+                                        &*tree, &judged, ask, feed, &under, first, &mut swept,
+                                    );
+                                    tried.more.set(swept * (FEED_JUDGED + 1));
+                                    if room == Some(false) && first {
+                                        tried.blocked_walk.set(Some(p));
                                     }
-                                }));
+                                    (room == Some(true)).then_some(p)
+                                };
+                                let tries = Tries {
+                                    pair_waiting: false,
+                                    first_cost: 1,
+                                    current: current(),
+                                    spots: &spots,
+                                    rounds: &|| false,
+                                    leave: 0,
+                                };
+                                let (turns, searched) = &mut *turns.borrow_mut();
+                                **searched = Some(activity);
+                                let asks = (&tries, &try_at as &TryAt);
+                                let found = Self::look(
+                                    feeds,
+                                    turns,
+                                    (activity, now),
+                                    sought(),
+                                    &reads,
+                                    asks,
+                                )?;
+                                return Some(
+                                    found.map(|p| (p, front_toward(p, end))).or_else(fed),
+                                );
                             }
                             let along: Vec<_> = spots_along(from.0, end, feed).collect();
                             let arrived = along.first().is_some_and(|&[x, z]| {
@@ -5551,7 +5585,6 @@ impl Assembly {
                                 };
                                 will.then_some(p)
                             };
-                            let reads = || Some((feed.reads)(tree));
                             let tries = Tries {
                                 pair_waiting: false,
                                 first_cost: if arrived { FEED_JUDGED + 1 } else { 1 },
