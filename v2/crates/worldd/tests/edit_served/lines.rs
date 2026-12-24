@@ -860,6 +860,7 @@ fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_t
         while left() > M {
             pass(&l.w, Duration::from_millis(100));
         }
+        let had = left();
         let seat = l.seat(a);
         ada.send_to("eden:rise", None, BTreeMap::new());
         pass(&l.w, Duration::from_millis(150));
@@ -870,6 +871,11 @@ fn i10182_somebody_before_it_at_its_stop_keeps_it_there_and_no_restart_changes_t
             pass(&l.w, Duration::from_millis(50));
         }
         let said = l.says();
+        if said.waits.is_none() {
+            let (at, left) = (l.seat(a), left());
+            let got = socket_end(&mut ada.s);
+            panic!("with {had} us left at {name}, and {left} us now: {got:?}; she is {at:?}; {said:?}");
+        }
         assert_eq!((said.at, said.waits), (Some(k), Some((Some(a), None))));
         assert_eq!(l.seat(a) != seat, down, "how far she is at {name}");
         drop(server.take());
@@ -986,7 +992,7 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
 /// there as an ordinary thing, and its rider gets off.
 #[test]
 fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
-    let l = seeded("line-lost", &ALL);
+    let l = seeded("line-no-entry", &ALL);
     let (server, _) = l.serve(&[]);
     let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
     let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);

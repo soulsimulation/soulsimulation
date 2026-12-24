@@ -524,7 +524,9 @@ it turns on. The stand points of its seats are all on one side: its stops stand 
 the line from what stands there, the drawn way under the thing and the stops beside it, and again after a creator's edit;
 where it cannot, the thing stands and says why by name. Its times are read from its course, so every stop's next times are
 known ahead; a wait makes them later and never earlier, and it never leaves a stop before its time or while somebody is
-getting on or off.
+getting on or off. Nobody new gets on past the longest wait, and while anything is in its way it stays inside its stop, or
+stands between two. An empty one that stands up to 3 m off its way, or turned from it, is drawn onto it only over ground
+where nothing stands and nobody is; until then, and with somebody in it, it stands and says so.
  Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
 (SA-X33, [#2923](https://github.com/soulsimulation/soulsimulation/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
 
