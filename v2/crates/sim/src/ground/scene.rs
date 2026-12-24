@@ -526,15 +526,22 @@ impl Terrain {
         tri: &[[i128; 2]; 3],
         y: i64,
     ) -> bool {
-        self.level_chord(from, to, tri, y).unwrap_or(false)
+        // A cut by the prolonged line of a far top can also leave a middle that is shorter to write: where the tops near
+        // the chord alone give no answer, all of them are asked.
+        self.level_chord(from, to, tri, y, false)
+            .or_else(|()| self.level_chord(from, to, tri, y, true))
+            .unwrap_or(false)
     }
 
+    /// As [`Terrain::check_level_chord`]; an error where its exact arithmetic does not fit. Asks the tops near the
+    /// chord, or `all` of them: the answer is the same, only the fractions differ.
     fn level_chord(
         &self,
         from: [i128; 2],
         to: [i128; 2],
         tri: &[[i128; 2]; 3],
         y: i64,
+        all: bool,
     ) -> Result<bool, ()> {
         use std::cmp::Ordering::{Greater, Less};
         let mut span = [ChordAt(0, 1), ChordAt(1, 1)];
@@ -616,7 +623,7 @@ impl Terrain {
             let near: Vec<_> = (self.tops.list.iter())
                 .filter(|(_, _, b)| {
                     let b = b.map(i128::from);
-                    b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
+                    all || b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
                 })
                 .collect();
             for j in rows {
@@ -3748,9 +3755,8 @@ mod legs {
 
     /// `land` with only the tops whose bounds meet the box round the leg.
     fn with_tops_near(land: &Terrain, from: [i64; 2], to: [i64; 2]) -> Terrain {
-        let meets = |k: usize, b: &[i64; 4]| {
-            b[k] <= from[k].max(to[k]) && b[k + 2] >= from[k].min(to[k])
-        };
+        let meets =
+            |k: usize, b: &[i64; 4]| b[k] <= from[k].max(to[k]) && b[k + 2] >= from[k].min(to[k]);
         let near: Vec<_> = (land.tops.list.iter())
             .filter(|(_, _, b)| meets(0, b) && meets(1, b))
             .map(|(ring, y, _)| cover(*y, ring))
