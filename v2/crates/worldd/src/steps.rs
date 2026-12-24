@@ -2464,7 +2464,7 @@ impl Engine {
                         (Ok((Some(job), places)), Some((lies, _))) => {
                             let who = free.iter().take(places.len()).map(|m| m.body).collect();
                             let planned = hand_up::Planned::new(*job, lies, who, places.clone());
-                            look("plan", format!("{now} part {} place {} at {:?}", show(job.0), job.1, places.iter().zip(&free).map(|((n, p, _), m)| (show(m.body), show(*n), p.x / 1000, p.y / 1000, p.z / 1000)).collect::<Vec<_>>()));
+                            look("plan", format!("part {} place {} at {:?}", show(job.0), job.1, places.iter().zip(&free).map(|((n, p, _), m)| (show(m.body), show(*n), p.x / 1000, p.y / 1000, p.z / 1000, b.runner.granted.get(&m.body).map(|g| (g.x / 1000, g.z / 1000)))).collect::<Vec<_>>()));
                             self.hand_ups.insert(activity, planned);
                         }
                         _ => {
