@@ -83,7 +83,8 @@ let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: Gr
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
 /** For the probe: script time of the last frame, and why the last picture from above was begun. */
 let took = 0, why = '';
-let worn: Worn[] = [], copies = new Map<THREE.Material, THREE.Material>(), lookedAt = -Infinity, standing: MapThing[] = [];
+const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
+let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
 const forward = new THREE.Vector3(), sun = new THREE.Vector3();
 
 /** What of the scene is ground, and what stands on it and keeps still: no glass, nothing soft, no body that walks. */
@@ -121,17 +122,18 @@ function paintSkyline(scene: THREE.Scene, on: boolean, shot: boolean) {
   skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null, shot); skyline.group.visible = false; scene.add(skyline.group);
 }
 
-/** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. */
-function dress(meshes: readonly THREE.Mesh[]) {
+/** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
+ *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
+function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
   worn = worn.filter((w) => w.mesh.parent && w.mesh.material === w.now);
   for (const mesh of meshes) {
     if (Array.isArray(mesh.material) || grounds.has(mesh.material)) continue;
-    const was = mesh.material; let now = copies.get(was);
-    if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } grounds.add(now); copies.set(was, now); }
+    const was = mesh.material, over = lookMatches(tended, was, mesh), made = over ? above : copies; let now = made.get(was);
+    if (!now) { now = was.clone(); now.name = 'look ground'; const own = compileUnderLook(was), key = keyUnderLook(was); if (own !== THREE.Material.prototype.onBeforeCompile) { now.onBeforeCompile = own; now.customProgramCacheKey = key; } if (over) { now.polygonOffset = true; now.polygonOffsetFactor = -1; now.polygonOffsetUnits = -4; } grounds.add(now); made.set(was, now); }
     mesh.material = now; worn.push({ mesh, was, now });
   }
 }
-function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const m of copies.values()) m.dispose(); worn = []; copies = new Map(); }
+function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
   skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
@@ -159,7 +161,7 @@ registerLookFrame({
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
-        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground); paintSkyline(scene, v.skyline > 0, shot);
+        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0, shot);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }

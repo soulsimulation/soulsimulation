@@ -164,10 +164,10 @@ void test('a range seen from the front: beds, gullies and rubble under the outli
   const lit = (sun: [number, number, number]) => { const out = new Uint8Array(300 * 90); whole(sunlit(side, () => sun, out)); return out.reduce((s, v) => s + v, 0) / out.length / 255; };
   assert.ok(lit([0, 0.9, -0.43]) > 0.85, 'a high sun before it reaches nearly all'); const low = lit([0.95, 0.3, -0.05]); assert.ok(low > 0.15 && low < 0.8, `a low one from the side throws shadows: ${low}`); assert.equal(lit([0, -0.1, -1]), 0);
 });
-void test('the plain is flat where feet and the ring of land are, and rises beyond by what a ruled horizon lacks', () => {
+void test('the plain is flat where feet are, and rises beyond by what a ruled horizon lacks', () => {
   const g = plainGeometry(500, 0, 0, 1800, () => 0, 90), p = g.attributes.position; let most = 0;
-  for (let i = 0; i < p.count; i++) { const away = Math.hypot(p.getX(i) - 500, p.getZ(i)); if (away < 2340) assert.ok(Math.abs(p.getY(i)) < 0.5); else most = Math.max(most, p.getY(i)); }
-  assert.ok(most > 40 && most < 400, `${most}`); const seen = new Set<number>(); for (let b = 0; b < 360; b += 3) { let up = -1; for (let r = 2400; r < 40000; r *= 1.05) { const x = r * Math.sin(b / 57.3), z = -r * Math.cos(b / 57.3); up = Math.max(up, (risesAt(x, z, r) - 3) / r - r * 6.8e-8); } seen.add(Math.round(up / 0.0007)); }
+  for (let i = 0; i < p.count; i++) { const away = Math.hypot(p.getX(i) - 500, p.getZ(i)); if (away < 1240) assert.ok(Math.abs(p.getY(i)) < 0.5); else most = Math.max(most, p.getY(i)); }
+  assert.ok(most > 40 && most < 400, `${most}`); const seen = new Set<number>(); for (let b = 0; b < 360; b += 3) { let up = -1; for (let r = 1300; r < 40000; r *= 1.05) { const x = r * Math.sin(b / 57.3), z = -r * Math.cos(b / 57.3); up = Math.max(up, (risesAt(x, z, r) - 3) / r - r * 6.8e-8); } seen.add(Math.round(up / 0.0007)); }
   assert.ok(seen.size >= 4, `the horizon keeps to ${seen.size} pixel rows`);
 });
 void test('the land itself takes the place of the page\'s picture only once all of it is there, and gives it back', () => {

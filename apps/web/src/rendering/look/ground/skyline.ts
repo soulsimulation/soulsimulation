@@ -21,7 +21,7 @@ const TEXELS = 36, WIDEST = 4096, TALLEST_ROWS = 512;
 /** The first, rough picture of a range has this share of them. */
 const ROUGH = 0.3;
 
-const FOOT = 1400;
+const FOOT = 2000;
 export const farUniforms = {
   /** x: 1 over the metres of air that leave a third, on the plain; y: 1 with a sky of the look's own; z: 1 over the metres up
    *  to which the ground's dust lies before a range's foot. */
@@ -37,12 +37,13 @@ export function readFarSky(scene: THREE.Scene, metres: number, kind: Parameters<
   u.uHorizon.value.copy(sky.uHorizon.value); u.uZenith.value.copy(sky.uZenith.value); u.uSun.value.copy(sky.uSun.value); u.uDusk.value.copy(sky.uDusk.value);
 }
 
-/** A place beyond the view: where the earth's curve puts it, at a depth in the slice. */
+/** A place beyond the view: where the earth's curve puts it, at a depth in the slice. That ends just before the page's sky
+ *  (0.99999), and 20 steps of the depth buffer lie in it for each doubling of the distance, up to 262 km. */
 const PLACE = /* glsl */`
   if ( projectionMatrix[ 2 ][ 3 ] == 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 ); // a map shows no horizon
   else {
-    float farAway = max( length( transformed.xz - cameraPosition.xz ), 1.0 ), farP = projectionMatrix[ 3 ][ 2 ] / ( projectionMatrix[ 2 ][ 2 ] + 1.0 ) * 0.88;
-    gl_Position.z = ( ( projectionMatrix[ 2 ][ 2 ] * - farP + projectionMatrix[ 3 ][ 2 ] ) / farP - 2.4e-6 * clamp( log2( 65000.0 / farAway ), 0.0, 6.0 ) ) * gl_Position.w;
+    float farAway = max( length( transformed.xz - cameraPosition.xz ), 1.0 );
+    gl_Position.z = ( 0.9999885 - 2.4e-6 * clamp( log2( 262144.0 / farAway ), 0.0, 7.0 ) ) * gl_Position.w;
   }`;
 /** Ranges stand round the eye, as in the page's picture. */
 const ROUND = 'transformed.xz += cameraPosition.xz;';
@@ -61,7 +62,7 @@ if ( uFarAir.x > 0.0 && ! isOrthographic ) {
   vec3 farTo = vEdenAtmosW - cameraPosition; float farAway = length( farTo ), farUp = max( farTo.y, 0.0 ) * uFarAir.z;
   
 ${rock ? /* glsl */`float farLeft = min( 1.0, 1.45 * exp( - farAway * uFarAir.x * 0.4 ) );
-  farLeft = mix( min( farLeft, 0.72 * exp( - min( farAway, 20000.0 ) * uFarAir.x ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );` // more of a flank comes through than of the ground at its foot
+  farLeft = mix( min( farLeft, 0.72 * exp( - min( farAway, 28000.0 ) * uFarAir.x ) ), farLeft, smoothstep( 0.0, 1.0, farUp ) );` // more of a flank comes through than of the ground at its foot
     : `float farLeft = exp( - max( farAway - ${NEAR_CAP.toFixed(1)}, 0.0 ) * uFarAir.x );`}
   vec3 farDir = farTo / farAway; farDir = normalize( vec3( farDir.x, max( farDir.y, 0.0 ) * 0.35, farDir.z ) ); // the air is that of low down
   vec3 farSky = mix( uHorizon, uZenith, pow( max( farDir.y, 0.0 ), 0.55 ) );
@@ -73,23 +74,25 @@ ${rock ? /* glsl */`float farLeft = min( 1.0, 1.45 * exp( - farAway * uFarAir.x 
   shader.fragmentShader = `${AIR_UNIFORMS}\nuniform vec4 uFarAir, uSun, uDusk; uniform vec3 uHorizon, uZenith;\n${AIR_BEHIND}${shader.fragmentShader}`; return true;
 }
 
-/** Height of the plain over its level, metres: nothing where the walkable land and the ring about it lie, then low rises,
- *  broader and higher the farther off. */
+/** Metres from the middle at which the plain may rise: just outside what feet reach, and where it is flat ground no more. */
+const LOW = 1250, RISES = 2300;
+/** Height of the plain over its level, metres: nothing where one walks, then low rises and dunes, broader and higher the farther
+ *  off. The first of them stand where the ring of land about the world still is: without them that would end in a ruled line. */
 export function risesAt(x: number, z: number, away: number): number {
-  const near = ease(2350, 5200, away), far = ease(8000, 24000, away); if (near <= 0) return 0;
-  const broad = noise(x / 3300 + 7, z / 3300, 71), some = noise(x / 1350, z / 1350, 72), small = noise(x / 610, z / 610, 73);
-  return near * (30 * ease(0.42, 0.95, broad) + 13 * some * some + 4 * small) + far * (85 * ease(0.45, 0.95, noise(x / 9500, z / 9500, 74)) + 30 * noise(x / 4100, z / 4100, 75));
+  const near = ease(LOW, RISES, away), far = ease(8000, 24000, away); if (near <= 0) return 0;
+  const broad = noise(x / 3300 + 7, z / 3300, 71), some = noise(x / 1150, z / 1150, 72), small = noise(x / 430, z / 430, 73), dune = 1 - Math.abs(2 * noise(x / 760 + z / 2100, z / 900, 76) - 1);
+  return near * (30 * ease(0.42, 0.95, broad) * ease(1800, 5000, away) + 12 * ease(0.30, 0.85, some) + 3.5 * small + 6 * dune * dune) + far * (85 * ease(0.45, 0.95, noise(x / 9500, z / 9500, 74)) + 30 * noise(x / 4100, z / 4100, 75));
 }
 /** The plain as a wheel about the world's middle. `foot`: metres it climbs towards a range that stands there (bearing, distance). */
 export function plainGeometry(cx: number, cz: number, level: number, inner: number, foot: (bearing: number, away: number) => number, sectors = 900): THREE.BufferGeometry {
-  const radii: number[] = []; for (let r = inner; r < 2350; r = Math.min(r * 1.16, r + 260)) radii.push(r);
-  for (let r = 2350; r < 62000; r *= 1.06) radii.push(r); radii.push(66000);
+  const radii: number[] = []; for (let r = inner; r < LOW; r *= 1.16) radii.push(r);
+  for (let r = LOW; r < 62000; r *= r < 9000 ? 1.03 : 1.05) radii.push(r); radii.push(66000);
   const n = radii.length, position = new Float32Array(sectors * n * 3), normal = new Float32Array(sectors * n * 3), index = new Uint32Array(sectors * (n - 1) * 6);
-  const high = (x: number, z: number, r: number, b: number) => risesAt(x, z, r) + foot(b, r) - 0.4 * ease(1000, 1500, r) * (1 - ease(2300, 2350, r)) - 160 * ease(52000, 66000, r);
+  const high = (x: number, z: number, r: number, b: number) => risesAt(x, z, r) + foot(b, r) - 0.4 * (1 - ease(LOW, LOW + 200, r)) - 160 * ease(52000, 66000, r);
   for (let s = 0; s < sectors; s++) {
     const b = s / sectors * Math.PI * 2, dx = Math.sin(b), dz = -Math.cos(b);
     for (let k = 0; k < n; k++) {
-      const r = radii[k], x = dx * r, z = dz * r, o = (s * n + k) * 3, e = Math.max(40, r * 0.03), y = high(x, z, r, b);
+      const r = radii[k], x = dx * r, z = dz * r, o = (s * n + k) * 3, e = Math.max(30, r * 0.02), y = high(x, z, r, b);
       position[o] = cx + x; position[o + 1] = level + y; position[o + 2] = cz + z;
       const out = (high(x + dx * e, z + dz * e, r + e, b) - y) / e, turn = e / r, side = (high(Math.sin(b + turn) * r, -Math.cos(b + turn) * r, r, b + turn) - y) / e, l = Math.hypot(out, side, 1);
       normal[o] = (-out * dx + side * dz) / l; normal[o + 1] = 1 / l; normal[o + 2] = (-out * dz - side * dx) / l;
@@ -183,7 +186,7 @@ export class Skyline {
       let least = Infinity, most = 0; for (let i = 0; i < p.count; i++) { at(i); const away = Math.hypot(v.x - cx, v.z - cz); least = Math.min(least, away); most = Math.max(most, away); } inner = Math.min(least * 1.45, most * 0.8);
     }
     // at a range's foot what has come down from it lies as a long slope, here more and there less
-    const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, crestAt(r, b / DEG) * (0.012 + 0.05 * Math.pow(noise(b / DEG * 0.9, r.layer, 81), 2) + 0.012 * noise(b / DEG * 2.6, r.layer, 82)) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
+    const foot = (b: number, away: number) => { let y = 0; for (const r of ranges) if (away > r.away * 0.6) y = Math.max(y, crestAt(r, b / DEG) * (0.012 + 0.022 * noise(b / DEG * 0.6, r.layer, 81) + 0.006 * noise(b / DEG * 2.6, r.layer, 82)) * Math.pow(ease(r.away * 0.6, r.away, away), 2)); return y; };
     this.put(new THREE.Mesh(plainGeometry(cx, cz, this.level, inner, foot), this.plain), 1e6 - 2).name = 'look far plain'; yield;
     for (const scale of atOnce ? [1] : [ROUGH, 1]) {
       for (const range of ranges) { yield* this.side(range, scale); yield* this.shade(this.sun, this.shown.get(range)!); }
@@ -193,7 +196,8 @@ export class Skyline {
   /** Works one range out and puts it up, or in the place of its rougher picture. */
   private *side(range: Range, scale: number): Generator<void, void, void> {
     const span = range.to - range.from, texels = scale * TEXELS * Math.min(1, Math.max(0.4, Math.sqrt(Math.exp(-range.away / this.air) / 0.33))), width = Math.min(WIDEST, Math.round(span * texels)), heights = new Float32Array(width), step = span * DEG * range.away / width; let top = 0;
-    for (let x = 0; x < width; x++) { heights[x] = crestAt(range, range.from + (x + 0.5) / width * span); top = Math.max(top, heights[x]); }
+    for (let x = 0; x < width; x++) { const b = range.from + (x + 0.5) / width * span, l = range.layer; heights[x] = crestAt(range, b) * (1 - 0.06 * Math.pow(noise(b * 1.7, l, 91), 2) - 0.02 * noise(b * 5.3, l, 92) - 0.009 * noise(b * 14, l, 93)); // no edge of rock is that even
+      top = Math.max(top, heights[x]); }
     const rows = Math.max(12, Math.min(TALLEST_ROWS, Math.ceil(top / range.away / DEG * texels))), side = yield* massif({ heights, step, rows, seed: 17 + range.layer * 101 });
     const n = width * rows, a = new Uint8Array(n * 4), b = new Uint8Array(n * 4);
     for (let i = 0; i < n; i++) {
