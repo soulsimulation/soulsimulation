@@ -137,7 +137,8 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the world asks to sleep) at the end itself: an address no earlier generation has, so a cache that kept the old
   stream holds nothing under it. Viewers start again from its baseline. A stream refused again before any start
   recovered it is not set aside a second time within a day (`worldd: the public stream is not set aside:
-  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. A build from before
+  stream-anew-again`): the world stays degraded as above, and both chains are there to look at. One begun by a start
+  that kept other things from view than this start does is (`hides` in the record). A build from before
   this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
   the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
   ordinary chain.
@@ -232,11 +233,12 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the minute that object ends in. The journal says `worldd: the archiver ended, the world goes on: <fault>; …, it
   begins anew in <ms> ms`, then `the archive caught up`; `health.json` says `behind` meanwhile. Every other refusal
   says that the history does not fit together (`archive-gap`, `archive-missing`, `archive-hash`, `archive-crc`, a
-  record this build does not read, …) or that another process holds the claim (`claim-taken`). It ends the archiver
-  for good with `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer
-  cut. A restart meets the same bytes, and a world that is no fork may end at its start on them: look at the named
-  object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the
-  archiver up since the world's start, and stay once it is `current`.
+  record this build does not read, `archive-source-mismatch`: the log's record of that number is not the one that is
+  archived, …) or that another process holds the claim (`claim-taken`). It ends the archiver for good with
+  `"state":"stopped"` and its fault, nothing is written past it, and the log on the disk is no longer cut. A restart
+  meets the same bytes, and a world that is no fork may end at its start on them: look at the named object first
+  ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in `"archive"` count what held the archiver up
+  since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.

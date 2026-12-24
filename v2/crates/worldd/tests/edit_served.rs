@@ -230,6 +230,12 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
     let mut all = envs.to_vec();
     all.push(("WORLDD_TEST_CLOCK", "1"));
     let s = serve_env(w, socket, None, &all);
+    on_test_clock(w, socket);
+    s
+}
+
+/// The world of `w`, served on `socket` with the test clock, is run by the test from here.
+fn on_test_clock(w: &Seeded, socket: &Path) {
     CLOCKED.lock().unwrap().insert(socket.to_owned());
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
@@ -241,7 +247,6 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
             answered: Default::default(),
         })),
     );
-    s
 }
 
 /// `d` of world time: on the test clock the world runs that many ticks on; on the wall clock, a sleep.
@@ -4366,6 +4371,8 @@ mod edit_order;
 mod entries_back;
 #[path = "edit_served/field_audience.rs"]
 mod field_audience;
+#[path = "edit_served/kinds_shown.rs"]
+mod kinds_shown;
 #[path = "edit_served/lines.rs"]
 mod lines;
 #[path = "edit_served/live_cut_off.rs"]
