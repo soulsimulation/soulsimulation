@@ -51,3 +51,15 @@ jobs:
       - name: No word it may not say
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh compile
+      - name: What clippy says
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh clippy
+      - name: The rides, served
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh ride
+      - name: The lines, served
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh lines
+      - name: The acts and Eden
+        if: ${{ !cancelled() }}
+        run: bash .github/trial/run.sh acts
