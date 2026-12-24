@@ -251,7 +251,8 @@ type Lines = Vec<(u64, Vec<Vec3>, Vec<Vec3>)>;
 /// The places `thing` (of `kind`, with `fields`) declares by `entry`, each where it is now on the floor above the
 /// thing in `tree` (its point, its facing and that floor), with the thing's own boxes on that floor (E11d) and each
 /// place's line of holds and grips. A place under no floor is left out. The one reading of a thing's pose into its
-/// places: a creator's edit ([`Projection::prepare`]) and an ordinary move ([`follow`]) both ask it.
+/// places: a creator's edit ([`Projection::prepare`]), their undo ([`Projection::of_undo`]) and an ordinary move
+/// ([`follow`]) all ask it.
 fn declared(
     tree: &Tree,
     ground: Option<Id>,
@@ -1939,6 +1940,95 @@ mod tests {
             1,
             "the trip ends at the far stop"
         );
+    }
+
+    /// #10360: an undo that brings a ride back files its places and their runs, as a creator's placing of it does, and one
+    /// that takes it away leaves none.
+    #[test]
+    fn i10360_a_ride_an_undo_brings_back_runs_again() {
+        use replica::effects::{Actor, Cause, ChangeRec, Effect, Envelope, Rest};
+        use replica::encode::Name;
+        use replica::ids::Scope;
+        use replica::pose::{Frame, Pose, Support};
+        use replica::rules::json;
+        use replica::world_model::Audience;
+        // The cable car's own entry (content, read as data).
+        let entry = json::parse(include_str!(
+            "../../../../content/kinds/rides/cable_car.json"
+        ));
+        let entries = Json::Obj(vec![("eden:cable_car".into(), entry.unwrap())]);
+        let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let Json::Obj(top) = &mut f else {
+            panic!("facts")
+        };
+        let row = format!(
+            r#"{{"ref":"core-cable-car@1","hash":"{}","name":"core:cable_car","form":"point"}}"#,
+            "14".repeat(32)
+        );
+        let kinds = top.iter_mut().find(|(k, _)| k == "kinds");
+        let Some((_, Json::Arr(kinds))) = kinds else {
+            panic!("kinds")
+        };
+        kinds.push(json::parse(&row).unwrap());
+        let im = import_eden::load(&f.to_json()).expect("the world loads");
+        let ground = im.nodes["ground"];
+        let kind = im.rules.kinds.keys().find(|k| plain(k) == "eden:cable_car");
+        let kind = Name::new(kind.expect("its kind")).unwrap();
+        let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let mut copy = Replica::restored(header, im.tree.frozen(), next);
+        let id = |n| Id::new(Scope([0x10; 16]), n).unwrap();
+        let lift = id(1);
+        let place = || Change::Create {
+            node: lift,
+            kind: kind.clone(),
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let mut slots = Slots::new();
+        // One undo that writes `change`, and how many places the ride has after it, each of which runs.
+        let mut undo = |change: Change| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: 0,
+                    at: 0,
+                    cause: Cause::Intent(id(3)),
+                    actor: Actor::Creator(id(4)),
+                    audience: Audience::Everyone,
+                    node: ground,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let part = crate::undo::part_on(&copy, vec![effect]).unwrap();
+            let read = Projection::of_undo(&copy, &part, &entries).unwrap();
+            copy.apply(&part).unwrap();
+            assert_eq!(read.things(&BTreeMap::new()), BTreeSet::from([lift]));
+            read.install(&mut slots, &BTreeMap::new(), None).unwrap();
+            assert_eq!(slots.runs_changed(), BTreeSet::from([lift]));
+            let own: Vec<u64> = slots.places_of(lift).map(|p| p.place.slot).collect();
+            assert!(own.iter().all(|&slot| slots.runs(lift, slot)));
+            own.len()
+        };
+        assert_eq!(undo(place()), 2, "its two cabins");
+        assert_eq!(undo(Change::Remove { node: lift }), 0);
+        assert_eq!(undo(place()), 2, "both again");
     }
 
     /// #8544: a crate a god places on a free place's stand point (the rehearsal's notice on a game table's second

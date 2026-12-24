@@ -6354,7 +6354,8 @@ impl Clock {
                     maps,
                     places,
                 } = k;
-                let (guard, classes, maps) = held.insert((guard, classes, maps));
+                let (guard, classes, maps, places) =
+                    held.insert((guard, classes, maps, Some(places)));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -6366,7 +6367,7 @@ impl Clock {
                 outside_lowering(self.engine.as_ref(), &self.replica, &effects, None, now)
                     .map_err(edit_lowering)?;
                 // Nobody's place is taken from under them, as an edit's rule is (#10360).
-                if let Some(b) = &self.bodies {
+                if let (Some(b), Some(places)) = (&self.bodies, &places) {
                     places.check(&b.slots, &b.runner.controller)?;
                 }
                 let sizes = self
@@ -6455,7 +6456,7 @@ impl Clock {
                     }),
                     (None, _) => write().map(|c| (c, None)),
                 };
-                done.map(|(c, mine)| (c, mine, places))
+                done.map(|(c, mine)| (c, mine, places.take()))
             });
             if let Some(over) = held {
                 spent.push(Box::new(over));
@@ -6463,8 +6464,9 @@ impl Clock {
             match done {
                 Ok((c, mine, places)) => {
                     // The places of what it brought back, took away or moved, filed as an edit's are (#10360).
-                    let replaced = places.things(&c.names);
-                    if let Some(b) = &mut self.bodies {
+                    let replaced = places.as_ref().map(|p| p.things(&c.names));
+                    let replaced = replaced.unwrap_or_default();
+                    if let (Some(b), Some(places)) = (&mut self.bodies, places) {
                         if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             self.faults += 1;
                             eprintln!("worldd: undo places {}", e.name);
