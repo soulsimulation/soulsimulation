@@ -7,12 +7,18 @@
 //!   way or comes to it. Everybody reads where it is from these and the world's time; nothing is written as it goes.
 //! - **What is chosen** is [`sim::roam`]'s: here is its ground (the walkers' own, less what is near a passage or a place
 //!   somebody stands at to use a thing) and who is near (the walkers, and the loads being carried).
+//! - **When its ground changes** its walk is checked on it, and until all of it is, the thing goes on only where the next
+//!   moment of its way is open. What no longer is, it does not walk: it stops there in that tick, until it has a new walk.
 //! - **What it costs.** A world where no kind roams only looks, each tick, whether one was defined. A thing nobody is near
-//!   looks once in ten seconds and writes nothing. It is no due time of the world's: a world falls asleep over it, and as
-//!   its walk is read from the time, it has gone on when the world wakes.
+//!   looks once in eight seconds and writes nothing. The ground asked in one tick, over all things, is bounded ([`STEPS`]):
+//!   checks, choices and looks go on in the next. It is no due time of the world's: a world falls asleep over it, and as its
+//!   walk is read from the time, it has gone on when the world wakes.
 //! - **Whose word it is.** A library kind's entry, or a creator's own definition, each revision by itself: the engine's
 //!   entries hold only those of a creator's kinds that carry or join something (`engine/physical.rs`).
-//! - **A start** reads the walks as the nodes hold them.
+//! - **A start** reads the walks as the nodes hold them and checks each on the ground as it is. When a thing looks and what
+//!   it chooses follow from its id and the world's time, not from this run's memory. What a start does not know is since
+//!   when somebody stood, who stood about as a walk was chosen, and a choice under way ("Replay" in
+//!   `docs/architecture/engine-contract.md`; the test named `i10179_known_limit_`).
 //!
 //! Its home is where the tree has it, which never changes as it walks: a creator who moves the thing moves its home.
 
@@ -21,12 +27,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::effects::{Actor, Body as Rec, Cause, Change, Effect, TransferRec};
-use replica::encode::Value;
+use replica::encode::{Name, Value};
 use replica::ids::Id;
 use replica::kinds::defined;
 use replica::kinds::roams::Roams;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Vec3};
-use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, ONE, Reading, between, mix, unit};
+use replica::roam::{
+    self, Doing, F_ROAM, F_ROAM_NOW, GLIDE, Moved, NO_GROUND, ONE, Reading, WHY, between, mix, unit,
+};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
@@ -36,8 +44,10 @@ use sim::ground::Versions;
 use sim::ground::scene::{F_SOLIDS, Xform, xform_to};
 use sim::host::Carried;
 use sim::mover::{Body, Surface};
-use sim::roam::choose::{Choice, holds, in_the_way};
-use sim::roam::keep::{Look, Mover, look, next_look, onto, stands};
+use sim::roam::choose::{Check, Choice, in_the_way};
+use sim::roam::keep::{
+    Look, Mover, OFTEN, change_holds, glides_to, goes_on, look, next_look, onto, stands,
+};
 use sim::roam::{Ground, Still, Wants};
 use sim::walk::town::Town;
 
@@ -55,8 +65,11 @@ const ASKED: i64 = 250_000;
 const THERE: i64 = 3_000;
 /// How far from the ground there it may have been placed, µm: one on a roof or a table stays.
 const LEVEL: i64 = 250_000;
-/// Steps of the ground asked in one tick, over all things, before a choice waits for the next: a choice is spread.
+/// Steps of the ground asked in one tick, over all things, before what is left of it waits for the next. The last thing
+/// asked may go over it by one look, whose own ways are bounded ([`look`]).
 const STEPS: usize = 800;
+/// How far ahead a thing whose walk is being checked must have open ground, µs: its glide to a stand, and two ticks.
+const OPEN: Micros = GLIDE + 100_000;
 /// Somebody who has not moved for this long stands, µs.
 const STANDS: Micros = 4_000_000;
 /// The least time between two choices of one thing, µs; and before one that lacks places, or a crowded one, is chosen
@@ -85,8 +98,6 @@ const EIGHT: [[i64; 2]; 8] = [
     [-1000, 0],
     [-707, 707],
 ];
-/// Things first looked at in the same tick look round within this time of it, µs: a start with many of them is no long tick.
-const SPREAD: Micros = 1_000_000;
 /// What the seeds of a thing's walks, and when it looks, are drawn for.
 const TAG_SEED: u64 = 31;
 const TAG_LOOK: u64 = 32;
@@ -201,12 +212,16 @@ struct Thing {
     moved: Option<Moved>,
     /// When it looks round again.
     look: Micros,
+    /// Its node says why it has no walk.
+    said: bool,
     /// Its walk is to be chosen, from `not_before` on.
     must: bool,
     not_before: Micros,
     choosing: Option<Choosing>,
-    /// The seed of its next choice.
-    seed: u64,
+    /// Its walk is being checked on the ground as it now is.
+    check: Option<Check>,
+    /// Where somebody stands to use a thing, as near as matters to it, on the ground's plan.
+    spots: Vec<[i64; 2]>,
     chosen: Micros,
     /// Who stood about as its walk was chosen.
     around: Vec<Still>,
@@ -220,25 +235,65 @@ struct About {
     stills: Vec<Still>,
 }
 
+/// What a kind's entry says that matters here.
+#[derive(Clone, PartialEq, Eq)]
+struct Known {
+    /// What it is to do, for one that roams.
+    wants: Option<Wants>,
+    /// Where somebody stands to use such a thing, µm in its frame.
+    points: Vec<Vec3>,
+}
+
+/// What a tick writes: one record a thing, each field as it was last set.
+#[derive(Default)]
+struct Out(BTreeMap<Id, BTreeMap<u64, Value>>);
+
+impl Out {
+    fn set(&mut self, id: Id, field: u64, to: Value) {
+        self.0.entry(id).or_default().insert(field, to);
+    }
+
+    /// It has no walk: it is where the tree has it. `why` it has none, when it should.
+    fn none(&mut self, id: Id, why: Option<&str>) {
+        let why = why.and_then(Name::new).map(|w| (WHY, Value::Text(w)));
+        self.set(id, F_ROAM, Value::Map(BTreeMap::new()));
+        self.set(id, F_ROAM_NOW, Value::Map(why.into_iter().collect()));
+    }
+
+    fn records(self, tree: &Tree, now: Micros) -> Vec<Effect> {
+        let of = |(id, set): (Id, BTreeMap<u64, Value>)| {
+            let set = set.into_iter();
+            let set = set.map(|(f, v)| crate::carrier::set(id, f, v)).collect();
+            match crate::carrier::entry(tree, id, set, now, Cause::World, Actor::World) {
+                Ok(e) => Some(e),
+                Err(r) => {
+                    eprintln!("worldd: where {} roams was not written: {r}", show(id));
+                    None
+                }
+            }
+        };
+        self.0.into_iter().filter_map(of).collect()
+    }
+}
+
 /// The things of a world that roam.
 #[derive(Default)]
 pub struct Roaming {
     entries: Option<Arc<Json>>,
-    /// The kinds a creator defined in this world, by full name: each revision is read by itself.
+    /// By [`Roaming::name_of`], the kinds that roam or that somebody stands somewhere to use.
+    kinds: BTreeMap<String, Known>,
+    /// The kinds a creator defined in this world, by full name: each revision is read by itself, once.
     defined: BTreeSet<String>,
-    /// By [`Roaming::name_of`], what a kind that roams is to do.
-    wants: BTreeMap<String, Wants>,
-    /// By the same name, where somebody stands to use such a thing, µm in its frame.
-    points: BTreeMap<String, Vec<Vec3>>,
-    /// Every such place on the open ground's plan, and whether the ground or the entries have changed since.
-    spots: Vec<[i64; 2]>,
-    stale: bool,
+    /// Whether any kind roams.
+    any: bool,
+    /// Every place on the open ground's plan where somebody stands to use a thing, by that thing.
+    spots: BTreeMap<Id, Vec<[i64; 2]>>,
     things: BTreeMap<Id, Thing>,
     /// Each body near, where it was last seen to come to and when.
     seen: BTreeMap<Id, ([i64; 2], Micros)>,
     versions: Versions,
-    /// Things whose ground is to be checked again.
-    recheck: BTreeSet<Id>,
+    /// Things whose last record was refused: each is taken up again from the tree.
+    again: BTreeSet<Id>,
 }
 
 impl Roaming {
@@ -249,6 +304,25 @@ impl Roaming {
 
     pub fn is_empty(&self) -> bool {
         self.things.is_empty()
+    }
+
+    /// Writes `out`, what a tick gave, with `own`, in one part. That refused, each thing's record by itself: one refused
+    /// does not lose the others'. What a refused one says is not so: its thing is taken up again as the tree has it.
+    pub fn write<E: std::fmt::Display>(
+        &mut self,
+        out: Vec<Effect>,
+        mut own: impl FnMut(Vec<Effect>) -> Result<(), E>,
+    ) {
+        if own(out.clone()).is_ok() {
+            return;
+        }
+        for e in out {
+            let id = e.envelope.node;
+            if let Err(r) = own(vec![e]) {
+                eprintln!("worldd: where {} roams was not written: {r}", show(id));
+                self.again.insert(id);
+            }
+        }
     }
 
     /// One tick at world time `now`, after its acts: `effects` are the tick's so far, `loads` what crews carry. Gives what
@@ -262,71 +336,61 @@ impl Roaming {
         effects: &[Effect],
         now: Micros,
     ) -> Vec<Effect> {
-        let mut out = Vec::new();
+        let mut out = Out::default();
         self.follow(tree, b, entries, effects, &mut out, now);
-        if self.things.is_empty() {
-            return out;
+        if !self.things.is_empty() {
+            self.ground_changed(b, now);
+            self.go_on(b, loads, now, &mut out);
         }
-        self.ground_changed(b);
-        let chooses = |t: &Thing| t.choosing.is_some() || t.begins(now);
-        let asks = !self.recheck.is_empty() || self.things.values().any(chooses);
-        if !asks && !self.things.values().any(|t| t.look <= now) {
-            return out;
+        out.records(tree, now)
+    }
+
+    /// The things whose moment it is look round, are checked, and choose.
+    fn go_on(
+        &mut self,
+        b: &Bodies,
+        loads: impl FnOnce(&Bodies) -> Vec<Carried>,
+        now: Micros,
+        out: &mut Out,
+    ) {
+        if !self.things.values().any(|t| t.due(now)) {
+            return;
         }
         let about = self.about(b, &loads(b), now);
-        let ground = b.town.ground;
-        let Some(surface) = b.town.surfaces.get(&ground) else {
-            return out;
+        let Some(surface) = b.town.surfaces.get(&b.town.ground) else {
+            return;
         };
-        // Read over the whole world, so only when a walk is chosen or checked.
-        if asks && std::mem::take(&mut self.stale) {
-            self.spots = self.spots(tree, ground);
-        }
-        let spots = std::mem::take(&mut self.spots);
         let steps = Cell::new(0);
-        // Whose turn it is goes round, so none waits for the others' choices.
+        // Whose turn it is goes round, so none waits for the others.
         let ids: Vec<Id> = self.things.keys().copied().collect();
         let turn = usize::try_from(now / 50_000).unwrap_or(0) % ids.len();
-        for id in ids[turn..].iter().chain(&ids[..turn]) {
-            let spent = steps.get() >= STEPS;
-            let recheck = !spent && self.recheck.remove(id);
-            let begins = recheck || self.things.get(id).is_some_and(|t| t.begins(now));
-            let taken = if begins { self.taken(*id) } else { Vec::new() };
-            let Some(thing) = self.things.get_mut(id) else {
-                continue;
-            };
-            if !begins && thing.choosing.is_none() && thing.look > now {
-                continue;
+        let ids = || ids[turn..].iter().chain(&ids[..turn]);
+        // Whoever is near comes before a check or a choice.
+        for id in ids() {
+            if steps.get() >= STEPS / 2 {
+                break;
             }
-            let home = thing.home();
-            let near = |s: &&[i64; 2]| dist(**s, home) <= thing.wants.within + ROUND_IT;
-            let stands: Vec<_> = spots.iter().filter(near).copied().collect();
-            let yard = Yard {
-                town: &b.town,
-                surface,
-                off: thing.placed.off,
-                stands: &stands,
-                steps: &steps,
-            };
-            if recheck
-                && !thing
-                    .moved
-                    .as_ref()
-                    .is_some_and(|m| holds(m.roam.walk(), &yard))
-            {
-                (thing.must, thing.not_before) = (true, now);
-                thing.choosing = None;
+            if let Some(thing) = self.things.get_mut(id).filter(|t| t.look <= now) {
+                thing.on(&b.town, surface, &steps, |thing, yard| {
+                    thing.looks(*id, yard, &about, now, out)
+                });
             }
-            if thing.look <= now {
-                thing.looks(*id, &yard, &about, now, tree, &mut out);
-            }
-            if begins && thing.begins(now) {
-                thing.begin(&yard, &about.stills, taken, now);
-            }
-            thing.choose(*id, &yard, &about.movers, now, tree, &mut out);
         }
-        self.spots = spots;
-        out
+        for id in ids() {
+            let begins = |t: &Thing| t.begins(now) && steps.get() < STEPS;
+            let begins = self.things.get(id).is_some_and(begins);
+            let taken = begins.then(|| self.taken(*id));
+            if let Some(thing) = self.things.get_mut(id).filter(|t| t.due(now)) {
+                thing.on(&b.town, surface, &steps, |thing, yard| {
+                    // In every tick: none goes on where its ground is gone.
+                    thing.checks(*id, yard, now, out);
+                    if let Some(taken) = taken {
+                        thing.begin(*id, yard, &about.stills, taken, now, out);
+                    }
+                    thing.choose(*id, yard, &about.movers, now, out);
+                });
+            }
+        }
     }
 
     /// The resting places of the other things near, on the ground's plan.
@@ -343,86 +407,152 @@ impl Roaming {
             .collect()
     }
 
-    /// Where somebody stands to use a thing, everywhere on the open ground's plan.
-    fn spots(&self, tree: &Tree, ground: Id) -> Vec<[i64; 2]> {
-        let mut out = Vec::new();
-        if let Some(g) = tree.handle(ground) {
-            each(tree, |h, n| {
-                if let Some(points) = self.points.get(self.name_of(n))
-                    && let Ok(x) = xform_to(tree, h, g)
-                {
-                    out.extend(points.iter().filter_map(|p| x.point(*p).ok()).map(flat));
-                }
-            });
-        }
-        out
-    }
-
-    /// Takes up the things that began or ceased to roam: all of them at a start and after a change of the entries, else
-    /// those `effects` touched.
+    /// Takes up the things that began or ceased to roam and what somebody stands at to use: all of it at a start, when the
+    /// first kind that roams is defined and when the entries say something else of a kind, else what `effects` touched.
     fn follow(
         &mut self,
         tree: &Tree,
         b: &Bodies,
         entries: &Arc<Json>,
         effects: &[Effect],
-        out: &mut Vec<Effect>,
+        out: &mut Out,
         now: Micros,
     ) {
-        let mut touched = BTreeSet::new();
         let same = |e: &Arc<Json>| Arc::ptr_eq(e, entries);
+        let mut all = false;
         if !self.entries.as_ref().is_some_and(same) || defines(effects) {
-            let first = self.entries.replace(Arc::clone(entries)).is_none();
-            self.read(tree, entries);
-            if self.wants.is_empty() && self.things.is_empty() && !first {
-                return;
-            }
-            self.stale = true;
-            each(tree, |_, n| {
-                let held = |f| !empty(n.fields().get(f));
-                if self.wants.contains_key(self.name_of(n)) || held(&F_ROAM) {
+            all = self.entries.replace(Arc::clone(entries)).is_none();
+            all |= self.read(tree, entries);
+        }
+        if !self.any && self.things.is_empty() && !all {
+            return;
+        }
+        let mut touched = std::mem::take(&mut self.again);
+        for id in &touched {
+            self.things.remove(id);
+        }
+        let refused = touched.clone();
+        // The places somebody stands at that were or are now where something changed.
+        let mut changed = Vec::new();
+        let mut look_at = |s: &mut Roaming, h| {
+            each(tree, h, |h, n| {
+                if s.finds(n) {
                     touched.insert(n.id());
                 }
+                if s.any {
+                    changed.append(&mut s.spots_now(tree, b.town.ground, h, n));
+                }
             });
+        };
+        if all {
+            self.spots.clear();
+            look_at(self, tree.root());
             touched.extend(self.things.keys().copied());
-        } else if !self.wants.is_empty() {
-            touched = placed_by(effects);
+        } else {
+            // A body that walked is no thing: only it moved.
+            let walked = |id: &Id| b.runner.controller.body(*id).is_some();
+            let (placed, gone) = placed_by(effects);
+            for id in placed.iter().filter(|id| !walked(id)) {
+                if let Some(h) = tree.handle(*id) {
+                    look_at(self, h);
+                }
+            }
+            if gone {
+                let there = |id: &Id| tree.handle(*id).is_some();
+                touched.extend(self.things.keys().filter(|id| !there(id)));
+                self.spots.retain(|id, at| {
+                    let stays = there(id);
+                    if !stays {
+                        changed.append(at);
+                    }
+                    stays
+                });
+            }
         }
         for id in touched {
-            self.take_up(tree, b, id, out, now);
+            // One whose record was refused waits before it asks again.
+            let from = now
+                + if refused.contains(&id) {
+                    CHOOSE_AGAIN
+                } else {
+                    0
+                };
+            self.take_up(tree, b, id, out, now, from);
+        }
+        let spots = &self.spots;
+        for t in self.things.values_mut() {
+            if all || changed.iter().any(|p| t.minds(p)) {
+                t.spots = near_spots(spots, t);
+                t.ground_is_new(now);
+            }
         }
     }
 
-    /// What the world's `entries` and the kinds a creator defined in `tree` say of things that roam and, when any does,
-    /// of where somebody stands to use a thing.
-    fn read(&mut self, tree: &Tree, entries: &Arc<Json>) {
-        let own: Vec<_> = defined::nodes(tree)
-            .into_iter()
-            .filter_map(|(_, full, bytes)| {
-                let d = defined::stored(&full, &bytes)?;
-                Some((full, d))
-            })
-            .collect();
-        self.defined = own.iter().map(|(full, _)| full.clone()).collect();
-        let all = || {
-            let theirs = own.iter().map(|(full, d)| (full, &d.entry));
-            let boot = entries.obj().unwrap_or(&[]).iter();
-            boot.map(|(name, e)| (name, e)).chain(theirs)
+    /// Whether `n` roams, did, or its node says so.
+    fn finds(&self, n: &NodeRef<'_>) -> bool {
+        let known = self.kinds.get(self.name_of(n));
+        known.is_some_and(|k| k.wants.is_some())
+            || self.things.contains_key(&n.id())
+            || !empty(n.fields().get(&F_ROAM))
+    }
+
+    /// Keeps where somebody stands to use the thing `n`, at `h`: what it was and what it is, when that is another.
+    fn spots_now(
+        &mut self,
+        tree: &Tree,
+        ground: Id,
+        h: replica::tree::Handle,
+        n: &NodeRef<'_>,
+    ) -> Vec<[i64; 2]> {
+        let known = self.kinds.get(self.name_of(n));
+        let is = known.map_or(Vec::new(), |k| spots_of(tree, h, ground, &k.points));
+        let was = if is.is_empty() {
+            self.spots.remove(&n.id())
+        } else {
+            self.spots.insert(n.id(), is.clone())
         };
-        self.wants = all()
-            .filter_map(|(name, e)| Some((name.clone(), wants_of(e)?)))
-            .collect();
-        self.points.clear();
-        if self.wants.is_empty() {
-            return;
+        let was = was.unwrap_or_default();
+        if was == is {
+            return Vec::new();
         }
-        for (name, e) in all() {
+        was.into_iter().chain(is).collect()
+    }
+
+    /// What the world's `entries` and the kinds a creator defined in `tree` say of things that roam and of where somebody
+    /// stands to use a thing. Whether the whole world must be looked through for it: a kind a creator defines now is of no
+    /// thing that was there before.
+    fn read(&mut self, tree: &Tree, entries: &Arc<Json>) -> bool {
+        let known = |e: &Json| {
             let points = sim::slots::hand_places::work_points(e);
-            if !points.is_empty() {
-                let at = points.into_iter().map(|(_, p)| p).collect();
-                self.points.insert(name.clone(), at);
-            }
+            let known = Known {
+                wants: wants_of(e),
+                points: points.into_iter().map(|(_, p)| p).collect(),
+            };
+            (known.wants.is_some() || !known.points.is_empty()).then_some(known)
+        };
+        let boot = entries.obj().unwrap_or(&[]).iter();
+        let mut kinds: BTreeMap<String, Known> = boot
+            .filter_map(|(name, e)| Some((name.clone(), known(e)?)))
+            .collect();
+        let mut defined = BTreeSet::new();
+        for (_, full, bytes) in defined::nodes(tree) {
+            let had = self.defined.contains(&full);
+            let is = if had {
+                self.kinds.get(&full).cloned()
+            } else {
+                defined::stored(&full, &bytes).and_then(|d| known(&d.entry))
+            };
+            kinds.extend(is.map(|k| (full.clone(), k)));
+            defined.insert(full);
         }
+        let (had, was) = (
+            std::mem::replace(&mut self.any, kinds.values().any(|k| k.wants.is_some())),
+            std::mem::replace(&mut self.kinds, kinds),
+        );
+        self.defined = defined;
+        let other = was.iter().any(|(name, k)| self.kinds.get(name) != Some(k));
+        let new = |name: &String| !was.contains_key(name) && !self.defined.contains(name);
+        self.any != had || (self.any && (other || self.kinds.keys().any(new)))
     }
 
     /// The name `n`'s kind is kept by: the entry it borrows, else its own full name when a creator defined it, else its
@@ -435,20 +565,27 @@ impl Roaming {
         import_eden::entry_name(kind, n.fields())
     }
 
-    fn take_up(&mut self, tree: &Tree, b: &Bodies, id: Id, out: &mut Vec<Effect>, now: Micros) {
+    /// Takes up `id` as the tree has it, or lets it go. It chooses a walk, when it needs one, from `from` on.
+    fn take_up(
+        &mut self,
+        tree: &Tree,
+        b: &Bodies,
+        id: Id,
+        out: &mut Out,
+        now: Micros,
+        from: Micros,
+    ) {
         let was = self.things.remove(&id);
         let Some(node) = tree.handle(id).and_then(|h| tree.node(h)) else {
             return;
         };
+        let walks = [F_ROAM, F_ROAM_NOW]
+            .iter()
+            .any(|f| !empty(node.fields().get(f)));
         let Some((wants, placed)) = self.fits(tree, b, id) else {
             // One that no longer roams (its kind changed, somebody took it) is where the tree has it again.
-            let none: Vec<Change> = [F_ROAM, F_ROAM_NOW]
-                .into_iter()
-                .filter(|f| !empty(node.fields().get(f)))
-                .map(|f| crate::carrier::set(id, f, Value::Map(BTreeMap::new())))
-                .collect();
-            if !none.is_empty() {
-                write(tree, id, none, now, out);
+            if walks {
+                out.none(id, None);
             }
             return;
         };
@@ -458,7 +595,7 @@ impl Roaming {
                 return;
             }
             // A creator put it elsewhere: it begins there.
-            Some(t) if t.placed != placed => None,
+            Some(t) if t.placed.at != placed.at => None,
             Some(t) => t.moved,
             None => Moved::of(node.fields()),
         };
@@ -475,33 +612,42 @@ impl Roaming {
             };
             w.speed == wants.speed && w.rest == wants.rest && !self.things.values().any(same)
         });
-        let seed = match &was {
-            Some(m) if fits => mix(m.roam.walk().seed, 0, 0, TAG_SEED),
-            _ => first_seed(id),
+        let now_says = node.fields().get(&F_ROAM_NOW);
+        let said = empty(node.fields().get(&F_ROAM))
+            && matches!(now_says, Some(Value::Map(m)) if m.contains_key(&WHY));
+        // Whatever its node still says of a walk round another place is not so from this tick on.
+        if was.is_none() && walks && !said {
+            out.none(id, None);
+        }
+        // One that stopped and was to choose anew has one place, as one that has nowhere to go.
+        let stood = was
+            .as_ref()
+            .is_some_and(|m| m.roam.walk().places.len() == 1);
+        let mut thing = Thing {
+            wants,
+            placed,
+            // The ground may be another than when it was written.
+            check: was.is_some().then(Check::default),
+            moved: was,
+            look: looks_at(id, now, OFTEN),
+            said,
+            must: !fits || stood,
+            not_before: from,
+            choosing: None,
+            spots: Vec::new(),
+            chosen: now,
+            around: Vec::new(),
+            stamp: None,
         };
-        self.things.insert(
-            id,
-            Thing {
-                wants,
-                placed,
-                moved: was,
-                look: now + spread(id, now, SPREAD),
-                must: !fits,
-                not_before: now,
-                choosing: None,
-                seed,
-                chosen: now,
-                around: Vec::new(),
-                stamp: None,
-            },
-        );
+        thing.spots = near_spots(&self.spots, &thing);
+        self.things.insert(id, thing);
     }
 
     /// What thing `id` is to do, and where: its kind roams, and it stands on the open ground, in no slot, on no floor of a
     /// building and with no box of its own in the ground.
     fn fits(&self, tree: &Tree, b: &Bodies, id: Id) -> Option<(Wants, Placed)> {
         let n = tree.node(tree.handle(id)?)?;
-        let wants = *self.wants.get(self.name_of(&n))?;
+        let wants = self.kinds.get(self.name_of(&n))?.wants?;
         if n.slot().is_some() || !empty(n.fields().get(&F_SOLIDS)) {
             return None;
         }
@@ -535,22 +681,21 @@ impl Roaming {
     }
 
     /// Which things' ground was cut again since the last tick.
-    fn ground_changed(&mut self, b: &mut Bodies) {
+    fn ground_changed(&mut self, b: &mut Bodies, now: Micros) {
         let changed = self.versions != b.town.versions;
         if !changed && self.things.values().all(|t| t.stamp.is_some()) {
             return;
         }
         if changed {
             self.versions = b.town.versions.clone();
-            self.stale = true;
         }
         let ground = b.town.ground;
         let view = b.town.view();
-        for (id, t) in &mut self.things {
+        for t in self.things.values_mut() {
             let [x, z] = t.home();
             let stamp = view.map_stamp(ground, Vec3::new(x, 0, z), t.wants.within + ROUND_IT);
             if t.stamp.replace(stamp).is_some_and(|was| was != stamp) {
-                self.recheck.insert(*id);
+                t.ground_is_new(now);
             }
         }
     }
@@ -619,9 +764,13 @@ fn empty(v: Option<&Value>) -> bool {
     }
 }
 
-/// `f` for every node of `tree`, its root first.
-fn each(tree: &Tree, mut f: impl FnMut(replica::tree::Handle, &NodeRef<'_>)) {
-    let mut next = vec![tree.root()];
+/// `f` for the node `from` of `tree` and every node under it, itself first.
+fn each(
+    tree: &Tree,
+    from: replica::tree::Handle,
+    mut f: impl FnMut(replica::tree::Handle, &NodeRef<'_>),
+) {
+    let mut next = vec![from];
     while let Some(h) = next.pop() {
         next.extend(tree.children(h).unwrap_or(&[]).iter().copied());
         if let Some(n) = tree.node(h) {
@@ -630,9 +779,40 @@ fn each(tree: &Tree, mut f: impl FnMut(replica::tree::Handle, &NodeRef<'_>)) {
     }
 }
 
-/// Some of `most` µs, another for each thing and moment: those that look round at one time do not go on doing so together.
-fn spread(id: Id, now: Micros, most: Micros) -> Micros {
-    between(mix(first_seed(id), now, 0, TAG_LOOK), 0, most)
+/// The places `points` of the thing at `h`, on the plan of the open ground `ground`.
+fn spots_of(tree: &Tree, h: replica::tree::Handle, ground: Id, points: &[Vec3]) -> Vec<[i64; 2]> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let on = tree.handle(ground).and_then(|g| xform_to(tree, h, g).ok());
+    let at = |p: &Vec3| on.as_ref()?.point(*p).ok().map(flat);
+    points.iter().filter_map(at).collect()
+}
+
+fn near_spots(all: &BTreeMap<Id, Vec<[i64; 2]>>, t: &Thing) -> Vec<[i64; 2]> {
+    all.values()
+        .flatten()
+        .filter(|p| t.minds(p))
+        .copied()
+        .collect()
+}
+
+/// The last moment, from `now` to `next` on, that is thing `id`'s to look round: its moments, every [`OFTEN`] while
+/// somebody is near and farther apart the longer it may wait, are its id's and the world's time's alone, so a start looks
+/// when the run before it would have, and many things do not look in one tick.
+fn looks_at(id: Id, now: Micros, next: Micros) -> Micros {
+    let mut every = OFTEN;
+    while every * 2 <= next {
+        every *= 2;
+    }
+    let mine = between(mix(first_seed(id), 0, 0, TAG_LOOK), 0, every - 1);
+    let last = now + next.max(OFTEN);
+    last - (last - mine).rem_euclid(every)
+}
+
+/// The seed of what thing `id` chooses at world time `now`; `what` tells choices of one moment apart.
+fn seed_at(id: Id, now: Micros, what: i64) -> u64 {
+    roam::seed(mix(first_seed(id), now, what, TAG_SEED))
 }
 
 /// Whether `effects` define a kind.
@@ -644,41 +824,35 @@ fn defines(effects: &[Effect]) -> bool {
     })
 }
 
-/// The nodes `effects` made, moved or took away.
-fn placed_by(effects: &[Effect]) -> BTreeSet<Id> {
+/// The nodes `effects` made or moved, and whether they took any away.
+fn placed_by(effects: &[Effect]) -> (BTreeSet<Id>, bool) {
     let mut out = BTreeSet::new();
-    let change = |c: &Change, out: &mut BTreeSet<Id>| match c {
-        Change::Create { node, .. } | Change::Remove { node } | Change::Reparent { node, .. } => {
+    let mut gone = false;
+    let mut change = |c: &Change, out: &mut BTreeSet<Id>| match c {
+        Change::Create { node, .. } | Change::Reparent { node, .. } => {
             out.insert(*node);
         }
+        Change::Remove { .. } => gone = true,
         Change::Motion(m) => {
             out.insert(m.node);
         }
         Change::Set { .. } | Change::Rows { .. } | Change::Link { .. } | Change::Unlink { .. } => {}
     };
+    let mut left = false;
     for e in effects {
         match &e.body {
             Rec::Changes(cs) => cs.iter().for_each(|c| change(&c.change, &mut out)),
-            Rec::Transfer(TransferRec::Leave { node, .. }) => {
-                out.insert(*node);
-            }
+            Rec::Transfer(TransferRec::Leave { .. }) => left = true,
             Rec::Transfer(TransferRec::Arrive { carried, .. }) => {
                 carried.iter().for_each(|c| change(&c.change, &mut out))
             }
             _ => {}
         }
     }
-    out
+    (out, gone || left)
 }
 
-fn write(tree: &Tree, id: Id, set: Vec<Change>, now: Micros, out: &mut Vec<Effect>) {
-    match crate::carrier::entry(tree, id, set, now, Cause::World, Actor::World) {
-        Ok(e) => out.push(e),
-        Err(r) => eprintln!("worldd: where {} roams was not written: {r}", show(id)),
-    }
-}
-
-/// A thing's first seed, from its id.
+/// A thing's own number, from its id.
 fn first_seed(id: Id) -> u64 {
     let bytes = replica::encode::encode(&id.to_value()).unwrap_or_default();
     let h = bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| {
@@ -694,6 +868,49 @@ impl Thing {
             self.placed.at.x + self.placed.off.x,
             self.placed.at.z + self.placed.off.z,
         ]
+    }
+
+    /// `f` with it on its ground of `town`.
+    fn on(
+        &mut self,
+        town: &Town,
+        surface: &Surface,
+        steps: &Cell<usize>,
+        f: impl FnOnce(&mut Thing, &Yard),
+    ) {
+        let spots = std::mem::take(&mut self.spots);
+        let yard = Yard {
+            town,
+            surface,
+            off: self.placed.off,
+            stands: &spots,
+            steps,
+        };
+        f(self, &yard);
+        self.spots = spots;
+    }
+
+    /// Whether a place somebody stands at matters to its ways.
+    fn minds(&self, spot: &[i64; 2]) -> bool {
+        let (home, far) = (self.home(), self.wants.within + ROUND_IT);
+        // Most of a large world's are far off: told by the plain numbers.
+        [0, 1].iter().all(|k| (spot[*k] - home[*k]).abs() <= far) && dist(*spot, home) <= far
+    }
+
+    /// Whether there is anything for it to do.
+    fn due(&self, now: Micros) -> bool {
+        self.check.is_some() || self.choosing.is_some() || self.look <= now || self.begins(now)
+    }
+
+    /// The ground round it, or who stands where on it, is another: its walk is to be checked, and what it was choosing
+    /// begins anew; one that had nowhere to go looks again.
+    fn ground_is_new(&mut self, now: Micros) {
+        self.choosing = None;
+        self.check = self.moved.is_some().then(Check::default);
+        let goes = |m: &Moved| m.roam.walk().places.len() > 1;
+        if !self.moved.as_ref().is_some_and(goes) {
+            (self.must, self.not_before) = (true, now);
+        }
     }
 
     fn begins(&self, now: Micros) -> bool {
@@ -745,8 +962,62 @@ impl Thing {
             .collect()
     }
 
+    /// Its walk, looked at a little further on ground that was cut again. Until all of it is known to hold, the thing goes on
+    /// only where the next moment of its way is open.
+    fn checks(&mut self, id: Id, yard: &Yard, now: Micros, out: &mut Out) {
+        let (Some(check), Some(moved)) = (&mut self.check, &self.moved) else {
+            return;
+        };
+        let mut holds = None;
+        while holds.is_none() && yard.steps.get() < STEPS {
+            holds = check.step(moved.roam.walk(), yard);
+        }
+        let open = match holds {
+            Some(all) => all && change_holds(moved, now, yard),
+            None => goes_on(moved, now, OPEN, yard),
+        };
+        if !open {
+            self.stops(id, yard, now, out);
+            (self.must, self.not_before, self.choosing) = (true, now, None);
+        }
+        if holds.is_some() || !open {
+            self.check = None;
+        }
+    }
+
+    /// It stops where it is until it has a new walk; whether that was written: one that stands there for good already does
+    /// not say so again.
+    fn stops(&mut self, id: Id, yard: &Yard, now: Micros, out: &mut Out) -> bool {
+        let mut reads = self.reads(now);
+        let goes = self.moved.as_ref().is_some_and(|m| {
+            let here = |p: &Vec3| flat(*p) == flat(reads.at);
+            let ahead = m.change.as_ref().map(|c| c.ahead(now));
+            m.roam.walk().places.len() > 1 || !ahead.unwrap_or_default().iter().all(here)
+        });
+        if !goes && reads.speed == 0 {
+            return false;
+        }
+        // Where it would glide to is ground no longer: it stands at once.
+        if reads.speed > 0 && yard.way(reads.at, flat(glides_to(&reads))).is_none() {
+            reads.speed = 0;
+        }
+        let Some(m) = stands(&reads, now, &self.wants, seed_at(id, now, 1)) else {
+            return false;
+        };
+        self.goes(id, m, out);
+        true
+    }
+
     /// Begins a choice of its places from where it is.
-    fn begin(&mut self, yard: &Yard, stills: &[Still], taken: Vec<[i64; 2]>, now: Micros) {
+    fn begin(
+        &mut self,
+        id: Id,
+        yard: &Yard,
+        stills: &[Still],
+        taken: Vec<[i64; 2]>,
+        now: Micros,
+        out: &mut Out,
+    ) {
         let here = self.reads(now).at;
         let level = |p: &Vec3| (p.y - here.y).abs() <= LEVEL;
         let beside = || {
@@ -763,6 +1034,9 @@ impl Thing {
         let Some(from) = on.or(first) else {
             // Nowhere to go from here: until its ground changes, or a while from now.
             self.not_before = now + CROWD_LEFT;
+            if self.moved.is_none() && !std::mem::replace(&mut self.said, true) {
+                out.none(id, Some(NO_GROUND));
+            }
             return;
         };
         self.around = self.stills(stills);
@@ -770,22 +1044,13 @@ impl Thing {
         let home = flat(self.placed.at);
         let around = self.around.clone();
         self.choosing = Some(Choosing {
-            choice: Choice::new(self.seed, home, from, self.wants, around, taken),
+            choice: Choice::new(seed_at(id, now, 0), home, from, self.wants, around, taken),
             first,
         });
-        self.seed = mix(self.seed, 0, 0, TAG_SEED);
     }
 
     /// Looks at the next candidates of a choice under way, and writes the walk when it is chosen.
-    fn choose(
-        &mut self,
-        id: Id,
-        yard: &Yard,
-        movers: &[Mover],
-        now: Micros,
-        tree: &Tree,
-        out: &mut Vec<Effect>,
-    ) {
+    fn choose(&mut self, id: Id, yard: &Yard, movers: &[Mover], now: Micros, out: &mut Out) {
         while yard.steps.get() < STEPS {
             let Some(c) = self.choosing.as_mut() else {
                 return;
@@ -797,11 +1062,12 @@ impl Thing {
             self.choosing = None;
             (self.chosen, self.not_before) = (now, now + CHOOSE_AGAIN);
             // It rests where it is already, and there is still no other place.
-            let as_it_is = |m: &Moved| {
-                let p = &m.roam.walk().places;
-                p.len() == 1 && walk.places.len() == 1
+            let as_it_is = |m: &Moved| match (&m.roam.walk().places[..], &walk.places[..]) {
+                ([was], [is]) => dist(flat(*was), flat(*is)) <= THERE,
+                _ => false,
             };
             if self.moved.as_ref().is_some_and(as_it_is) {
+                self.not_before = now + CROWD_LEFT;
                 return;
             }
             let reads = self.reads(now);
@@ -816,7 +1082,7 @@ impl Thing {
             match begun {
                 Ok(Some(moved)) => {
                     self.must = false;
-                    self.goes(id, moved, now, tree, out);
+                    self.goes(id, moved, out);
                 }
                 Ok(None) => {}
                 Err(r) => eprintln!("worldd: {} does not roam: {r}", show(id)),
@@ -825,37 +1091,25 @@ impl Thing {
         }
     }
 
-    /// Takes and writes a new walk with the way onto it.
-    fn goes(&mut self, id: Id, moved: Moved, now: Micros, tree: &Tree, out: &mut Vec<Effect>) {
-        let mut set = vec![crate::carrier::set(
+    /// Takes and writes a new walk, all of it on the ground as it is, with the way onto it.
+    fn goes(&mut self, id: Id, moved: Moved, out: &mut Out) {
+        out.set(id, F_ROAM, moved.roam.walk().to_value());
+        let change = moved.change.as_ref().map(|c| c.to_value());
+        out.set(
             id,
-            F_ROAM,
-            moved.roam.walk().to_value(),
-        )];
-        set.extend(
-            moved
-                .change
-                .iter()
-                .map(|c| crate::carrier::set(id, F_ROAM_NOW, c.to_value())),
+            F_ROAM_NOW,
+            change.unwrap_or(Value::Map(BTreeMap::new())),
         );
-        write(tree, id, set, now, out);
         self.moved = Some(moved);
+        self.check = None;
     }
 
     /// Looks for somebody in its way.
-    fn looks(
-        &mut self,
-        id: Id,
-        yard: &Yard,
-        about: &About,
-        now: Micros,
-        tree: &Tree,
-        out: &mut Vec<Effect>,
-    ) {
+    fn looks(&mut self, id: Id, yard: &Yard, about: &About, now: Micros, out: &mut Out) {
         let reads = self.reads(now);
         let near = self.movers(&about.movers, reads.at);
         let next = next_look(flat(reads.at), &near, &self.wants, FASTEST);
-        self.look = now + next - spread(id, now, next / 4);
+        self.look = looks_at(id, now, next);
         let Some(moved) = &self.moved else { return };
         let stood = self.stills(&about.stills);
         let walk = moved.roam.walk();
@@ -869,20 +1123,15 @@ impl Thing {
         match look(moved, now, &self.wants, &near, yard) {
             Look::On => {}
             Look::Change(c) => {
-                let set = vec![crate::carrier::set(id, F_ROAM_NOW, c.to_value())];
-                write(tree, id, set, now, out);
+                out.set(id, F_ROAM_NOW, c.to_value());
                 if let Some(m) = &mut self.moved {
                     m.change = Some(c);
                 }
             }
             Look::Lost => {
                 // It stops here until its walk is chosen again from here.
-                if (few > 1 || reads.speed > 0)
-                    && let Some(m) = stands(&reads, now, &self.wants, self.seed)
-                {
-                    self.goes(id, m, now, tree, out);
-                    self.choosing = None;
-                    self.not_before = now;
+                if self.stops(id, yard, now, out) {
+                    (self.choosing, self.not_before) = (None, now);
                 }
                 self.must = true;
             }

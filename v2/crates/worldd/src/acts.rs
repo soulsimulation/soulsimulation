@@ -4735,7 +4735,7 @@ impl Here {
                 .is_some()
             };
             let steps = n.fields().contains_key(&replica::schedule::F_COURSE)
-                || n.fields().contains_key(&replica::roam::F_ROAM)
+                || replica::roam::has_walk(n.fields())
                 || matches!((n.parent(), n.slot()), (Some(p), Some(s)) if runs(p, s));
             let step = match still {
                 Some(at) if steps => node_where(tree, kinds, n.id(), now)
@@ -4841,7 +4841,7 @@ fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
 /// it has one; else, or with no time, where it was placed. #10179: one the world moves by itself where its walk has it.
 fn placed_at(n: &replica::tree::NodeRef<'_>, placed: Vec3, now: Option<Micros>) -> Vec3 {
     match now {
-        Some(t) if n.fields().contains_key(&replica::roam::F_ROAM) => {
+        Some(t) if replica::roam::has_walk(n.fields()) => {
             replica::roam::place_at(n.fields(), placed, t)
         }
         Some(t) => replica::schedule::course::place_at(n.fields(), placed, t).0,

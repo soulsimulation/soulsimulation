@@ -8,12 +8,14 @@
 //! - **Beside water**, some to wade and some to swim in, they keep to the shore.
 //! - **Among walkers**: how often somebody who walks meets one, and what is written, counted and printed. Nobody's walk
 //!   ends other than it would.
+//! - **On ground that changes**: a wall across its way, a house over it, a load set down on it: it stops before it, on the
+//!   tick, and has another walk soon; so does one a start finds a walk of on ground that changed while the world was away.
 //! - **The world's own**: nobody else writes a walk; a thing taken away or put elsewhere is followed; nothing of it keeps a
 //!   world awake.
 //!
 //! `ROAM_MINUTES` sets how long the walkers walk (default 20 minutes of world time).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::apply::Replica;
@@ -24,11 +26,14 @@ use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope};
 use replica::kinds::defined;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
-use replica::roam::{Doing, F_ROAM, F_ROAM_NOW, Moved, WORLD_ONLY, between, mix};
+use replica::roam::{
+    Doing, F_ROAM, F_ROAM_NOW, Moved, NO_GROUND, WHY, WORLD_ONLY, between, has_walk, mix, place_at,
+};
 use replica::rules::json::Value as Json;
 use replica::world_model::{Audience, plain};
-use sim::edit::{commit, plan};
+use sim::edit::{Committed, commit, plan};
 use sim::ground::scene::F_SOLIDS;
+use sim::host::Carried;
 use sim::walk::town::Town;
 use skills::wind_down;
 use worldd::bodies::{Ask, Asked, Bodies};
@@ -99,6 +104,14 @@ struct W {
     things: BTreeMap<Id, i64>,
     /// Nothing of the world's own moves in it.
     still: bool,
+    /// What crews carry in it.
+    loads: Vec<Carried>,
+    /// Things whose records the world refuses.
+    refuses: BTreeSet<Id>,
+    /// It is started again once in this time, µs.
+    starts: Option<i64>,
+    /// The kind of a thing with boxes of its own.
+    solid: Name,
     cost: Cost,
 }
 
@@ -125,6 +138,17 @@ impl W {
         let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
         let h = import_eden::header(root, &im.rules).expect("a header");
         let next = im.tree.to_state().next;
+        let solid = {
+            let on = im
+                .tree
+                .children(im.tree.handle(ground).expect("the ground"));
+            let of = |h: &replica::tree::Handle| im.tree.node(*h);
+            let boxes = |n: &replica::tree::NodeRef<'_>| n.fields().contains_key(&F_SOLIDS);
+            let n = on.unwrap_or(&[]).iter().filter_map(of).find(boxes);
+            n.map_or(Name::new("eden:none").expect("a name"), |n| {
+                n.kind().clone()
+            })
+        };
         let doors = sim::links::Doors::new(h.clone(), im.rules.clone(), next);
         let town = Town::new(im.tree.frozen(), ground, doors).expect("the world's walking");
         let mut w = W {
@@ -144,6 +168,10 @@ impl W {
             now: 1_000 * M,
             things: BTreeMap::new(),
             still: false,
+            loads: Vec::new(),
+            refuses: BTreeSet::new(),
+            starts: None,
+            solid,
             cost: Cost::default(),
         };
         w.bodies.begin(w.now);
@@ -216,6 +244,10 @@ impl W {
 
     /// The creator's edit, checked, planned and committed as the world's: the ids its names were given.
     fn edit(&mut self, ops: Vec<Op>) -> Result<BTreeMap<u64, Id>, &'static str> {
+        self.commits(ops).map(|done| done.names)
+    }
+
+    fn commits(&mut self, ops: Vec<Op>) -> Result<Committed, &'static str> {
         let e = Edit {
             claim: None,
             intent: self.intents.mint().expect("an id"),
@@ -226,9 +258,44 @@ impl W {
         let copy = self.live.frozen();
         let checked = check(e, &copy, &self.world).map_err(|r| r.name)?;
         let planned = plan(checked, &copy, None).map_err(|r| r.name)?;
-        let done = commit(&mut self.live, &mut self.minter, &planned, &[], self.now)
-            .map_err(|r| r.name)?;
-        Ok(done.names)
+        commit(&mut self.live, &mut self.minter, &planned, &[], self.now).map_err(|r| r.name)
+    }
+
+    /// The creator's edit, and the ground cut again after it as the world cuts it: the new things' ids, and the effects its
+    /// tick has of it.
+    fn build(&mut self, ops: Vec<Op>) -> (BTreeMap<u64, Id>, Vec<Effect>) {
+        let base = self.live.tree().frozen();
+        let done = self.commits(ops).expect("built");
+        let town = &mut self.bodies.town;
+        let r = Town::rebuild(
+            base,
+            self.live.header(),
+            town.ground,
+            &town.versions,
+            &town.basis(),
+            &done.part,
+        );
+        town.install(r.expect("the ground is cut again"), &done.part)
+            .expect("installed");
+        (done.names, done.part.effects.clone())
+    }
+
+    /// A thing with one box, `half` µm to each side along x and z and `high` µm high, standing `up` µm above the ground at
+    /// `at`.
+    fn boxed(&self, name: u64, at: Vec3, half: [i64; 2], [up, high]: [i64; 2]) -> Op {
+        let int = |v: i64| match u64::try_from(v) {
+            Ok(u) => Value::Uint(u),
+            Err(_) => Value::Nint(u64::try_from(-1 - v).expect("a whole number")),
+        };
+        let mut op = self.place(name, self.solid.as_str(), at);
+        if let Op::Place { fields, .. } = &mut op {
+            // In mm, as every thing's boxes are kept.
+            let mm = |v: i64| v / 1_000;
+            let [wide, deep, low, top] = [half[0], half[1], up, up + high].map(mm);
+            let row = [0, 0, wide, deep, 0, low, top, 5, 0].map(int);
+            fields.insert(F_SOLIDS, Value::Array(vec![Value::Array(row.to_vec())]));
+        }
+        op
     }
 
     /// The `n`th person, somewhere on the open ground.
@@ -262,13 +329,17 @@ impl W {
         if self.still {
             return (0, ended);
         }
+        if self.starts.is_some_and(|every| self.now % every == 0) {
+            self.roaming = Roaming::default();
+        }
         let entries = Arc::clone(&self.entries);
+        let loads = self.loads.clone();
         let began = std::time::Instant::now();
         let out = self.roaming.tick(
             self.live.tree(),
             &mut self.bodies,
             &entries,
-            |_| Vec::new(),
+            |_| loads,
             effects,
             self.now,
         );
@@ -282,13 +353,20 @@ impl W {
         for e in &out {
             c.bytes += encode(&e.to_value()).map_or(0, |b| b.len() as u64);
         }
-        self.write(out);
+        if n > 0 {
+            let mut roaming = std::mem::take(&mut self.roaming);
+            roaming.write(out, |effects| self.write(effects));
+            self.roaming = roaming;
+        }
         (n, ended)
     }
 
-    fn write(&mut self, effects: Vec<Effect>) {
-        if effects.is_empty() {
-            return;
+    fn write(&mut self, effects: Vec<Effect>) -> Result<(), &'static str> {
+        if effects
+            .iter()
+            .any(|e| self.refuses.contains(&e.envelope.node))
+        {
+            return Err("refused by the test");
         }
         let first = self.live.version();
         let rows = effects.into_iter().zip(first..).map(|(mut e, sequence)| {
@@ -301,6 +379,27 @@ impl W {
         ]));
         let part = Part::read(&encode(&v).expect("bytes")).expect("a part");
         self.live.apply(&part).expect("the world takes it");
+        Ok(())
+    }
+
+    /// Where `id` is now, as whoever reads its node has it.
+    fn at(&self, id: Id) -> Vec3 {
+        let tree = self.live.tree();
+        let node = tree.node(tree.handle(id).expect("a thing"));
+        place_at(node.expect("a thing").fields(), self.home(id), self.now)
+    }
+
+    fn field(&self, id: Id, field: u64) -> Option<Value> {
+        let tree = self.live.tree();
+        tree.node(tree.handle(id)?)?.fields().get(&field).cloned()
+    }
+
+    /// Whether a thing at `p` is as far from every doorway as it keeps.
+    fn off_ways(&self, p: Vec3) -> bool {
+        let (town, node) = (&self.bodies.town, self.ground);
+        let frame = Frame { node, slot: None };
+        let body = town.surfaces[&node].place(node, frame, p, Quat::IDENTITY);
+        body.is_ok_and(|b| !town.in_passage_by(&b, node, b.pose.position, 300_000))
     }
 
     /// How many of the things have somewhere to go.
@@ -343,6 +442,7 @@ fn walks_well(w: &W, id: Id, m: &Moved, from: i64, for_s: i64) {
             y.is_some_and(|y| (y - r.at.y).abs() <= 260_000),
             "{id:?}: {r:?} on {y:?}"
         );
+        assert!(w.off_ways(r.at), "{id:?} in a doorway: {r:?}");
         let far = dist(flat(r.at), flat(home));
         assert!(far <= within + 700_000, "{id:?} is {far} um from home");
         if let Some(was) = last {
@@ -395,7 +495,6 @@ fn alone_they_wander_on_the_open_ground_and_nothing_is_written() {
     assert_eq!(was, is);
 }
 
-/// A kind of the world's own entries roams by its entry, as a creator's does by its definition.
 /// Two waters on flat ground, one to wade and one to swim in, each 6 m square in the middle of its 16 m of shore.
 const WATERS: [[i64; 2]; 2] = [[5, 5], [21, 5]];
 const WIDE: i64 = 6;
@@ -463,6 +562,407 @@ fn beside_water_they_keep_to_the_shore() {
         "{walking} of 12 walk beside water, {round} times past a corner of it, {nearest} um from it at the nearest"
     );
     assert!(walking >= 8 && round > 0, "{walking}, {round}");
+}
+
+/// Boxes put where the things walk, one for each: across the way it is on, over the place it is at, or low and right on it,
+/// `turn` saying which. Their ops, and each box, µm on the plan: least x and z, most x and z.
+fn put_in_the_way(w: &W, turn: usize) -> (Vec<Op>, Vec<[i64; 4]>) {
+    let (mut ops, mut boxes) = (Vec::new(), Vec::new());
+    for (k, id) in w.things.keys().enumerate() {
+        let Some(m) = w.walk(*id) else { continue };
+        let here = m.at(w.now);
+        let on = |t: i64| m.at(w.now + t).at;
+        // The first place at least 0.7 m on, within a minute: the wall stands right before it, across its way.
+        let next = (1..600)
+            .map(|t| on(t * M / 10))
+            .find(|p| dist(flat(*p), flat(here.at)) > 700_000);
+        let (at, half, tall) = match ((k + turn) % 3, next) {
+            (0, Some(p)) => {
+                let along = (p.x - here.at.x).abs() > (p.z - here.at.z).abs();
+                let half = if along {
+                    [60_000, 2 * M]
+                } else {
+                    [2 * M, 60_000]
+                };
+                (p, half, [0, 2 * M])
+            }
+            (1, _) => (here.at, [M, M], [0, 3 * M]),
+            _ => (here.at, [300_000, 200_000], [0, 400_000]),
+        };
+        ops.push(w.boxed(k as u64 + 1, at, half, tall));
+        boxes.push([
+            at.x - half[0],
+            at.z - half[1],
+            at.x + half[0],
+            at.z + half[1],
+        ]);
+    }
+    (ops, boxes)
+}
+
+/// How far `p` is inside `b`, µm; zero or less outside.
+fn inside(p: Vec3, b: &[i64; 4]) -> i64 {
+    [p.x - b[0], p.z - b[1], b[2] - p.x, b[3] - p.z]
+        .into_iter()
+        .min()
+        .expect("four sides")
+}
+
+/// Walls, houses and loads put in every thing's way, and taken away after three minutes, three times over; with `starts`, the
+/// world starts again on the ground they changed. No thing goes into any: one that was under it gets out by its first step,
+/// or stays where it is until it is taken away.
+fn ground_changes(starts: bool) {
+    let mut w = W::new(12, 3);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let mut soon = Vec::new();
+    for turn in 0..3 {
+        for _ in 0..7 * M / TICK {
+            w.tick(&[]);
+        }
+        let (ops, boxes) = put_in_the_way(&w, turn);
+        let (put, effects) = w.build(ops);
+        if starts {
+            w.roaming = Roaming::default();
+        }
+        let mut last: BTreeMap<Id, Vec3> = ids.iter().map(|id| (*id, w.at(*id))).collect();
+        // The boxes each is under, and how far it went under them.
+        let mut under: BTreeMap<Id, i64> = BTreeMap::new();
+        let begun = w.now;
+        let mut stands: BTreeMap<Id, i64> = BTreeMap::new();
+        for k in 0..180 * M / TICK {
+            w.tick(if k == 0 && !starts { &effects } else { &[] });
+            for id in &ids {
+                let (was, at) = (last[id], w.at(*id));
+                let gone = dist(flat(was), flat(at));
+                assert!(gone <= 2 * TICK + 10, "{id:?} jumped {gone} um");
+                for b in &boxes {
+                    let (i, o) = (inside(at, b), inside(was, b));
+                    assert!(
+                        i <= 0 || o > 0,
+                        "{id:?} went into {b:?} at {at:?}, {} ms after it was put there",
+                        (w.now - begun) / 1_000
+                    );
+                }
+                if boxes.iter().any(|b| inside(at, b) > 0) {
+                    *under.entry(*id).or_default() += gone;
+                }
+                let goes = |m: Moved| m.roam.walk().places.len() > 1;
+                if w.walk(*id).is_some_and(goes) {
+                    let off = stands.remove(id);
+                    soon.extend(off.map(|t| w.now - t));
+                } else {
+                    stands.entry(*id).or_insert(w.now);
+                }
+                last.insert(*id, at);
+            }
+        }
+        for (id, far) in &under {
+            assert!(
+                *far <= 900_000,
+                "{id:?} went {far} um under what was put on it"
+            );
+        }
+        println!(
+            "starts {starts}, round {turn}: {} boxes, {} things under one at first, {} have somewhere to go",
+            boxes.len(),
+            under.len(),
+            w.moves()
+        );
+        // What it does then it does on the ground as it now is.
+        for id in &ids {
+            let m = w.walk(*id).filter(|m| m.roam.walk().places.len() > 1);
+            if let Some(m) = m {
+                walks_well(&w, *id, &m, w.now, 900);
+            }
+        }
+        assert!(w.moves() >= 8, "{} have somewhere to go", w.moves());
+        let away = |id: &Id| Op::Remove {
+            node: Ref::Node(*id),
+        };
+        let (_, effects) = w.build(put.values().map(away).collect());
+        w.tick(&effects);
+        for _ in 0..60 * M / TICK {
+            w.tick(&[]);
+        }
+        assert_eq!(w.moves(), ids.len(), "all go on once it is taken away");
+    }
+    soon.sort_unstable();
+    println!(
+        "a new walk after {:?} ms",
+        soon.iter().map(|t| t / 1_000).collect::<Vec<_>>()
+    );
+    let written: usize = (0..600 * M / TICK).map(|_| w.tick(&[]).0).sum();
+    assert_eq!(written, 0, "and nothing more is written");
+}
+
+#[test]
+fn what_is_put_in_its_way_stops_it_until_it_has_another() {
+    ground_changes(false);
+}
+
+#[test]
+fn a_start_checks_each_walk_on_the_ground_as_it_is() {
+    ground_changes(true);
+}
+
+/// One thing, and a wall put in its way: the run that goes on and a start right then write the same, as what it chooses
+/// follows from its id and the world's time.
+#[test]
+fn a_start_with_nobody_near_chooses_as_the_run_before_it_would_have() {
+    let run = |starts: bool| {
+        let mut w = W::new(1, 0);
+        w.settle();
+        let id = *w.things.keys().next().expect("one");
+        let mut walks = Vec::new();
+        for turn in [0, 2, 0] {
+            let (ops, _) = put_in_the_way(&w, turn);
+            let (_, effects) = w.build(ops);
+            if starts {
+                w.roaming = Roaming::default();
+            }
+            w.tick(&effects);
+            for _ in 0..90 * M / TICK {
+                w.tick(&[]);
+            }
+            walks.push((w.field(id, F_ROAM), w.field(id, F_ROAM_NOW)));
+        }
+        assert!(walks[0] != walks[1] && walks[1] != walks[2]);
+        walks
+    };
+    assert_eq!(run(false), run(true));
+}
+
+/// The limit "Replay" of `docs/architecture/engine-contract.md` names: since when somebody has stood is in no checkpoint, so
+/// starts among people, here one every ten seconds, go on otherwise than the run without them. Both are walks on open
+/// ground, and both make way ([`stroll`] looks at every tick).
+#[test]
+fn i10179_known_limit_starts_among_people_choose_otherwise_than_a_run_without_them() {
+    let run = |starts: bool| {
+        let mut w = W::new(10, 2);
+        let people: Vec<Id> = (0..8).map(|n| w.person(n)).collect();
+        w.settle();
+        w.starts = starts.then_some(10 * M);
+        stroll(&mut w, &people, 20);
+        let ids = w.things.keys();
+        let said = ids.map(|id| (w.field(*id, F_ROAM), w.field(*id, F_ROAM_NOW)));
+        (w.cost.records, said.collect::<Vec<_>>())
+    };
+    let on = run(false);
+    assert_eq!(on, run(false), "the same run twice");
+    assert!(on != run(true), "starts chose the same after all");
+}
+
+/// One record refused: the others of its tick are written all the same, and what the refused one said is not so: the thing
+/// is taken up again as its node has it, and goes on.
+#[test]
+fn a_refused_record_loses_nobody_elses() {
+    let mut w = W::new(6, 0);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let was: Vec<_> = ids.iter().map(|id| w.field(*id, F_ROAM)).collect();
+    // Every one of them stops in one tick, and one's record is refused.
+    let mut ops = Vec::new();
+    for (k, id) in ids.iter().enumerate() {
+        ops.push(w.boxed(k as u64 + 1, w.at(*id), [250_000, 250_000], [0, M]));
+    }
+    let (_, effects) = w.build(ops);
+    w.refuses = BTreeSet::from([ids[0]]);
+    let mut effects = &effects[..];
+    for _ in 0..20 {
+        w.tick(effects);
+        effects = &[];
+    }
+    let is: Vec<_> = ids.iter().map(|id| w.field(*id, F_ROAM)).collect();
+    assert_eq!(is[0], was[0], "refused");
+    let others = (1..6).filter(|k| is[*k] != was[*k]).count();
+    assert!(others >= 4, "{others} of 5 others are written");
+    w.refuses.clear();
+    for _ in 0..60 * M / TICK {
+        w.tick(&[]);
+    }
+    assert_ne!(w.field(ids[0], F_ROAM), was[0], "it goes on");
+    // What its node says now is on the ground as it is.
+    let m = w.walk(ids[0]).expect("a walk");
+    walks_well(&w, ids[0], &m, w.now, 900);
+}
+
+fn bench() -> Vec<u8> {
+    let text = r#"{"format":"souls-entry/1","kind":"yard:bench","owner":"thing",
+        "geometry":{"bounds_mm":[1200,500,450]},"motion":{"how":"fixed"},"loose":{"ever":true},
+        "points":{"front":{"role":"stand","at_mm":[0,0,600]}},
+        "slots":{"rest":{"admits":"body","posture":"sit","at_mm":[0,450,0],"stand":"front"}}}"#;
+    defined::read(text.as_bytes(), &|_| false)
+        .expect("a creator's record")
+        .bytes
+}
+
+fn to_place(node: Id, position: Vec3) -> Op {
+    Op::Move {
+        node: Ref::Node(node),
+        at: Spot {
+            slot: None,
+            position,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+    }
+}
+
+/// Benches put where they walk: they keep a metre from where somebody stands to use one, also after it was moved.
+#[test]
+fn they_keep_off_where_somebody_stands_to_use_a_thing() {
+    let mut w = W::new(8, 2);
+    let (op, kind) = w.define(1, &bench());
+    let (_, effects) = w.build(vec![op]);
+    w.tick(&effects);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    // Before each, 1.4 m from where it is, on ground somebody may stand on.
+    let before = |w: &W, id: Id, k: i64| {
+        let here = w.at(id);
+        (0..64)
+            .map(|j| {
+                [
+                    some(j, 40 + k, -2 * M, 2 * M),
+                    some(j, 41 + k, -2 * M, 2 * M),
+                ]
+            })
+            .filter(|d| dist([0, 0], *d) >= 1_400_000)
+            .map(|d| [here.x + d[0], here.z + d[1]])
+            .find_map(|p| w.stands(p).map(|y| Vec3::new(p[0], y, p[1] - 600_000)))
+    };
+    let places: Vec<Vec3> = ids.iter().filter_map(|id| before(&w, *id, 0)).collect();
+    let ops: Vec<Op> = (1..)
+        .zip(&places)
+        .map(|(k, p)| w.place(k, &kind, *p))
+        .collect();
+    let (names, effects) = w.build(ops);
+    let benches: Vec<Id> = names.values().copied().collect();
+    assert!(benches.len() >= 8, "{} benches", benches.len());
+    let keeps_off = |w: &mut W, effects: &[Effect]| {
+        w.tick(effects);
+        for _ in 0..90 * M / TICK {
+            w.tick(&[]);
+        }
+        let mut nearest = i64::MAX;
+        for id in &ids {
+            let Some(m) = w.walk(*id) else { continue };
+            for r in m.window(w.now, 200_000, 9_000) {
+                for b in &benches {
+                    let front = w.home(*b).z + 600_000;
+                    let far = dist([w.home(*b).x, front], flat(r.at));
+                    assert!(
+                        far >= 960_000,
+                        "{id:?} is {far} um from where somebody stands"
+                    );
+                    nearest = nearest.min(far);
+                }
+            }
+        }
+        println!(
+            "{nearest} um from a standing place at the nearest, {} walk",
+            w.moves()
+        );
+        assert!(w.moves() >= 7);
+    };
+    keeps_off(&mut w, &effects);
+    let ops: Vec<Op> = (benches.iter().zip(&ids))
+        .filter_map(|(b, id)| Some(to_place(*b, before(&w, *id, 7)?)))
+        .collect();
+    let (_, effects) = w.build(ops);
+    keeps_off(&mut w, &effects);
+}
+
+/// Placed on a roof, or right where somebody stands to use a thing, it has no walk: from that tick on everybody reads it where
+/// it was put, and its node says why. Put on open ground again it walks.
+#[test]
+fn one_put_where_it_cannot_walk_is_there_and_says_why() {
+    let mut w = W::new(4, 0);
+    let (op, kind) = w.define(1, &bench());
+    let (_, effects) = w.build(vec![op]);
+    w.tick(&effects);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let (first, second) = (w.home(ids[0]), w.home(ids[1]));
+    // A bench whose standing place is the third's home.
+    let home = w.home(ids[2]);
+    let ops = vec![w.place(1, &kind, Vec3::new(home.x, home.y, home.z - 600_000))];
+    let (_, effects) = w.build(ops);
+    w.tick(&effects);
+    let roof = Vec3::new(first.x, first.y + 3 * M, first.z);
+    for (id, to) in [(ids[0], roof), (ids[1], home)] {
+        let done = w.commits(vec![to_place(id, to)]).expect("moved");
+        assert!(w.walk(id).is_some());
+        w.tick(&done.part.effects);
+        assert!(!has_walk(&BTreeMap::from([(
+            F_ROAM,
+            w.field(id, F_ROAM).expect("said")
+        )])));
+        assert_eq!((w.walk(id), w.at(id)), (None, to), "from that tick on");
+        let mut written = 0;
+        for _ in 0..300 * M / TICK {
+            written += w.tick(&[]).0;
+            assert_eq!(w.at(id), to);
+        }
+        let said = Value::Map(BTreeMap::from([(
+            WHY,
+            Value::Text(Name::new(NO_GROUND).expect("a name")),
+        )]));
+        assert_eq!(w.field(id, F_ROAM_NOW), Some(said));
+        assert!(written <= 2, "{written} records in five minutes");
+    }
+    // A start leaves them as they are.
+    w.roaming = Roaming::default();
+    let written: usize = (0..150 * M / TICK).map(|_| w.tick(&[]).0).sum();
+    assert_eq!(written, 0);
+    let done = w.commits(vec![to_place(ids[0], second)]).expect("moved");
+    w.tick(&done.part.effects);
+    for _ in 0..60 * M / TICK {
+        w.tick(&[]);
+    }
+    let m = w.walk(ids[0]).expect("it walks again");
+    assert!(m.roam.walk().places.len() > 1);
+}
+
+/// A load carried straight over where each of them would be then: it makes way for it as for somebody who walks.
+#[test]
+fn they_make_way_for_a_load_that_is_carried() {
+    let mut w = W::new(12, 0);
+    w.settle();
+    let ids: Vec<Id> = w.things.keys().copied().collect();
+    let (mut saw, mut met, mut deepest) = (0, 0, 0);
+    for (n, id) in ids.iter().enumerate() {
+        let there = w.walk(*id).map_or(w.at(*id), |m| m.at(w.now + 10 * M).at);
+        let (from, speed) = ([there.x - 9 * M, there.z], 900_000);
+        let changes = w.field(*id, F_ROAM_NOW);
+        let mut deep = i64::MIN;
+        for k in 0..20 * M / TICK {
+            let x = from[0] + speed * k * TICK / M;
+            let load = Carried::new(
+                Id::new(Scope([0x10; 16]), n as u64 + 1).expect("an id"),
+                w.ground,
+                ([x + M, from[1]], [x - M, from[1]]),
+                300_000,
+                there.y,
+                Vec3::new(speed, 0, 0),
+                Vec::new(),
+            );
+            let at = w.at(*id);
+            let gap = |p: &Vec3| dist(flat(*p), flat(at)) - ROOM - SMALL;
+            deep = deep.max(-load.points.iter().map(gap).min().expect("points"));
+            w.loads = vec![load];
+            w.tick(&[]);
+        }
+        w.loads.clear();
+        saw += usize::from(w.field(*id, F_ROAM_NOW) != changes);
+        met += usize::from(deep > 0);
+        deepest = deepest.max(deep);
+    }
+    println!(
+        "12 loads carried to where a thing would be: {saw} made way, {met} came too near, by {deepest} um at most"
+    );
+    assert!(saw >= 10 && met <= 2, "{saw}, {met} of 12");
 }
 
 #[test]
@@ -886,6 +1386,16 @@ fn among_walkers_they_make_way() {
     let last = (w.now - s.taken) / M;
     assert!(last < 120, "nobody walked for the last {last} s");
     assert!(s.trips > for_min, "{} walks", s.trips);
+    // They overlap now and then, for a moment: this much and no more.
+    let met = i64::try_from(s.met.len()).unwrap();
+    assert!(
+        met * 25 <= s.trips && s.standing == 0,
+        "{met} overlaps in {} walks, {} of them standing",
+        s.trips,
+        s.standing
+    );
+    let longest = s.met.iter().map(|m| m.lasted).max().unwrap_or(0);
+    assert!(longest <= 1_500_000, "one overlap for {longest} us");
     let others = i64::try_from(s.others).unwrap();
     assert!(
         others * 50 <= s.trips,
