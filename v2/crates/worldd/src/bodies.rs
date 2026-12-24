@@ -4423,7 +4423,9 @@ impl Bodies {
     /// lost (that is [`Bodies::start`]'s, with its answers). Its place is one of `activity`'s: the spot tables keep no
     /// room between two places of one activity, as its def spaced them (#5605: holding hands, 0.5 m apart).
     fn walk_own(&mut self, body: Id, node: Id, to: Vec3, id: Id, activity: Id) -> R<()> {
-        let goal = self.goal(None, body, node, Some(Vec3::new(to.x, 0, to.z)));
+        // On a floor of a thing the place is as high as that floor lies in it (#9142); the open ground's is its map's.
+        let y = if node == self.town.ground { 0 } else { to.y };
+        let goal = self.goal(None, body, node, Some(Vec3::new(to.x, y, to.z)));
         self.replace(body);
         let mut walk = Box::new(Route::sent(WALK, self.runner.tick));
         // #7475: it ends on its place, not up to a spot's reach short of it.
@@ -4537,6 +4539,9 @@ impl Bodies {
     /// in each other's way ([`Bodies::ways_meet`]) one walks again and the other stands, the other one next time:
     /// together they would only meet again. With nobody brought onto its place they walk again no longer than a crew's
     /// walk with its part may last (`crate::engine::steps::LED_GIVEN_UP`): the build then says who is in the way.
+    ///
+    /// #9142: such a member's place may be on another floor than the one it stands on (up a ladder onto a deck of what
+    /// is being built, and down again): it walks there as any walk to that floor goes.
     pub(crate) fn take_places_facing(
         &mut self,
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
@@ -4553,17 +4558,20 @@ impl Bodies {
         // the displaced ask before the activity retries under that same join (#8308).
         let mut released = BTreeSet::new();
         let (mut out, mut walked) = (Taken::default(), Vec::new());
-        for &(activity, body, _, node, to, facing) in todo {
+        for (k, &(activity, body, _, node, to, facing)) in todo.iter().enumerate() {
             let key = (activity, body);
             let Some(m) = self.runner.controller.body(body) else {
                 out.placed.push(key);
                 continue;
             };
-            if m.pose.frame.slot.is_some() || sim::index::place_of(m).0 != node {
+            let there = sim::index::place_of(m).0 == node;
+            if m.pose.frame.slot.is_some() || !(there || k >= builds) {
                 out.placed.push(key);
                 continue;
             }
-            let gap = place_gap(m.pose.position, to);
+            // From another floor its place is as far as can be: the two are not in one frame.
+            let off = |p: Vec3| if there { place_gap(p, to) } else { i128::MAX };
+            let gap = off(m.pose.position);
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
@@ -4578,7 +4586,10 @@ impl Bodies {
                 if live || self.waiting.iter().any(|w| w.id == id) {
                     // Granted a spot off its place and no nearer it than the member stands: the walk ends here. One
                     // granted a nearer spot (its place kept by a wider body's room) walks to it, and ends off its place.
-                    let stands = place_gap(m.pose.position, goal);
+                    let stands = match there {
+                        true => place_gap(m.pose.position, goal),
+                        false => i128::MAX,
+                    };
                     // When the arrangement changes, keep a grant that still fits or
                     // brings the member nearer the new place (#8383). End an obsolete
                     // walk only once no farther from the old place than it began.
@@ -4739,7 +4750,9 @@ impl Bodies {
     ) {
         let (activity, body) = key;
         let started = by.or_else(|| self.mint.mint().ok()).and_then(|id| {
-            let began = place_gap(self.runner.controller.body(body)?.pose.position, to);
+            let m = self.runner.controller.body(body)?;
+            let there = sim::index::place_of(m).0 == node;
+            let began = if there { place_gap(m.pose.position, to) } else { i128::MAX };
             self.walk_own(body, node, to, id, activity).ok()?;
             Some((id, began))
         });
