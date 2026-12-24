@@ -725,6 +725,51 @@ fn a_start_checks_each_walk_on_the_ground_as_it_is() {
     ground_changes(true);
 }
 
+/// A hundred and twenty people walk among twelve of them, and what each walks toward is walled up: each has another walk soon,
+/// however many there are to look at.
+#[test]
+fn in_a_dense_crowd_those_that_were_stopped_have_another_walk_soon() {
+    const SOON: i64 = 10 * M;
+    let text = testworld::generate(1, 0).expect("the test world").text;
+    let mut w = W::of(&text, [[-22, 22], [-22, 22]], 12, 0);
+    let people: Vec<Id> = (0..120).map(|n| w.person(n)).collect();
+    w.settle();
+    stroll(&mut w, &people, 1);
+    let mut stopped = Vec::new();
+    let mut ops = Vec::new();
+    for id in w.things.keys().copied().collect::<Vec<_>>() {
+        let Some(m) = w.walk(id) else { continue };
+        let on = m.at(w.now + 4 * M).at;
+        let free = people.iter().all(|p| {
+            let body = w.bodies.runner.controller.body(*p).expect("a body");
+            dist(flat(body.pose.position), flat(on)) >= 700_000
+        });
+        if free && dist(flat(on), flat(w.at(id))) >= 700_000 {
+            ops.push(w.boxed(ops.len() as u64 + 1, on, [200_000; 2], [0, 2 * M]));
+            stopped.push((id, w.field(id, F_ROAM), None));
+        }
+    }
+    assert!(stopped.len() >= 3, "{} on their way", stopped.len());
+    let (_, effects) = w.build(ops);
+    let begun = w.now;
+    for k in 0..60 * M / TICK {
+        w.tick(if k == 0 { &effects } else { &[] });
+        for (id, was, soon) in &mut stopped {
+            let another = w.field(*id, F_ROAM) != *was
+                && w.walk(*id).is_some_and(|m| m.roam.walk().places.len() > 1);
+            if soon.is_none() && another {
+                *soon = Some(w.now - begun);
+            }
+        }
+    }
+    let soon: Vec<Option<i64>> = stopped.iter().map(|s| s.2.map(|t| t / 1_000)).collect();
+    println!("a new walk after {soon:?} ms");
+    assert!(
+        soon.iter().all(|t| t.is_some_and(|t| t * 1_000 <= SOON)),
+        "{soon:?} ms"
+    );
+}
+
 /// One thing, and a wall put in its way: the run that goes on and a start right then write the same, as what it chooses
 /// follows from its id and the world's time.
 #[test]
@@ -1297,6 +1342,8 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
     let mut sum = Tally::default();
     let mut meets: BTreeMap<(usize, Id), usize> = BTreeMap::new();
     let mut last: BTreeMap<Id, Vec3> = BTreeMap::new();
+    let trace = std::env::var("ROAM_TRACE").is_ok() && !w.still;
+    let mut trails: BTreeMap<(usize, Id), std::collections::VecDeque<String>> = BTreeMap::new();
     for _ in 0..minutes * 60 * M / TICK {
         for (k, body) in people.iter().enumerate() {
             let (next, walk, _) = plans[k];
@@ -1370,8 +1417,46 @@ fn stroll(w: &mut W, people: &[Id], minutes: i64) -> Tally {
                 let Some(p) = bodies.get(body) else { continue };
                 let gap = dist(*p, flat(at)) - ROOM - half;
                 sum.near += i64::from(gap < 2 * M);
+                if trace && w.now % 250_000 == 0 {
+                    let trail = trails.entry((k, *id)).or_default();
+                    if gap > 9 * M {
+                        trail.clear();
+                    } else {
+                        let mm = |p: [i64; 2]| [(p[0] - at.x) / 1_000, (p[1] - at.z) / 1_000];
+                        let body = w.bodies.runner.controller.body(*body).expect("a body");
+                        let left = w.bodies.town.corners_left(body.id).map(|c| c.1);
+                        let left: Vec<_> = left.unwrap_or_default().into_iter().map(mm).collect();
+                        let runs = m.change.as_ref().map(|c| {
+                            let r = c.runs.iter();
+                            let r = r.map(|r| (mm(flat(r.to)), r.stay / 1_000, r.hurries));
+                            ((w.now - c.since) / 1_000, r.collect::<Vec<_>>())
+                        });
+                        trail.push_back(format!(
+                            "    {} thing {:?} {:?} v{}; body {:?} v{} {left:?}; change {runs:?}; walk of {}",
+                            w.now / 1_000,
+                            [at.x / 1_000, at.z / 1_000],
+                            reads.doing,
+                            reads.speed / 1_000,
+                            mm(*p),
+                            dist([0, 0], flat(body.linear)) / 1_000,
+                            m.roam.walk().places.len()
+                        ));
+                        while trail.len() > 44 {
+                            trail.pop_front();
+                        }
+                    }
+                }
                 if gap >= 0 {
-                    meets.remove(&(k, *id));
+                    let was = meets.remove(&(k, *id)).map(|i| &sum.met[i]);
+                    if let Some(was) = was.filter(|_| trace) {
+                        let late = was.set_out.is_none_or(|t| t >= 4 * M);
+                        if late || was.deep > 380_000 {
+                            println!("TRACE {id:?} half {half} person {k}: {:?} ms, {} mm deep", was.set_out, was.deep / 1_000);
+                            for l in trails.get(&(k, *id)).into_iter().flatten() {
+                                println!("{l}");
+                            }
+                        }
+                    }
                     continue;
                 }
                 sum.touching += 1;
@@ -1516,6 +1601,7 @@ fn among_walkers_they_make_way() {
     let same: Vec<Id> = (0..8).map(|n| other.person(n)).collect();
     other.settle();
     let o = stroll(&mut other, &same, for_min);
+    let taken = s.trips - i64::try_from(s.refused).unwrap();
     println!(
         "refused: {:?}, the last walk taken after {} s; where they stand still: {:?}, {} s",
         s.why,
@@ -1524,10 +1610,10 @@ fn among_walkers_they_make_way() {
         (o.taken - begun) / M
     );
     println!(
-        "{for_min} min, 12 things, 8 people, {} walks ({} refused, {} ended otherwise): within 2 m for {} s in all; \
-         overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
+        "{for_min} min, 12 things, 8 people, {} walks taken ({} more refused, {} ended otherwise): within 2 m for {} s \
+         in all; overlapped by {} who had set out less than 4 s before, {} others walking, {} standing, for {} ms in all, at \
          most {} mm deep; {} effects written",
-        s.trips,
+        taken,
         s.refused,
         s.failed,
         s.near * 50 / 1_000,
@@ -1578,21 +1664,19 @@ fn among_walkers_they_make_way() {
     let last = (w.now - s.taken) / M;
     assert!(last < 120, "nobody walked for the last {last} s");
     assert!(s.trips > for_min, "{} walks", s.trips);
-    // They overlap now and then, for a moment: this much and no more.
+    // They overlap now and then, for a moment: measured over a day, 1.3 in 100 walks, the longest for 1.0 s.
     let met = i64::try_from(s.met.len()).unwrap();
     assert!(
-        met * 25 <= s.trips && s.standing == 0,
-        "{met} overlaps in {} walks, {} of them standing",
-        s.trips,
+        met * 50 <= taken && s.standing == 0,
+        "{met} overlaps in {taken} walks, {} of them standing",
         s.standing
     );
     let longest = s.met.iter().map(|m| m.lasted).max().unwrap_or(0);
-    assert!(longest <= 3_000_000, "one overlap for {longest} us");
+    assert!(longest <= 1_250_000, "one overlap for {longest} us");
     let others = i64::try_from(s.others).unwrap();
     assert!(
-        others * 50 <= s.trips,
-        "{others} of {} walks met one",
-        s.trips
+        others * 200 <= taken.max(200),
+        "{others} of {taken} walks met one"
     );
 }
 

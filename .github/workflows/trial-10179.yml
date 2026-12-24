@@ -1,0 +1,52 @@
+name: trial-10258-lying
+on:
+  push:
+    branches: [trial/10179-day-1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile 2>&1 | tail -3
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo check -p worldd --tests 2>&1 | grep -v 'Checking\|Compiling' | grep -A14 '^error' | head -90; h=${PIPESTATUS[0]}; test $h = 0 || { echo "EXITS check=$h"; exit 1; }
+          built() { cargo test --release -p worldd --test roam --no-run 2>&1 | tail -1; cp "$(ls -t target/release/deps/roam-* | grep -v '\.d$' | head -1)" "$1"; }
+          built /tmp/roam-new
+          sed -i '/steps.set(steps.get().min(STEPS \/ 2));/d' crates/worldd/src/roam.rs; git diff --stat -- crates/worldd/src/roam.rs
+          built /tmp/roam-old
+          cd crates/worldd
+          day() { n=$1; shift; env ROAM_MINUTES=1440 "$@" /tmp/roam-new among_walkers_they_make_way --exact --nocapture > /tmp/day-$n.txt 2>&1; echo "DAY $n exit $?"; }
+          day none ROAM_TRACE=1 & day a ROAM_A=1 & day b ROAM_B=1 & day ab ROAM_A=1 ROAM_B=1 ROAM_TRACE=1 & 
+          for v in new old; do echo "== crowd, $v"; /tmp/roam-$v in_a_dense_crowd --nocapture 2>&1 | grep -v '^$' | tail -12 | cut -c1-400; done
+          wait
+          for n in none a b ab; do echo "== day $n"; grep -a '1440 min\|refused:\|two people\|panicked\|overlaps in' /tmp/day-$n.txt | cut -c1-420
+            grep -a 'met by one' /tmp/day-$n.txt | sed 's/.*walked \(Some([0-9]*)\|None\) ms.*this: \([A-Za-z]*\); rooms overlapped \([0-9]*\) ms, bodies \(-*[0-9]*\) mm.*/\1 \2 \3 \4/' | tr '\n' ';'; echo; done
+          for n in none ab; do echo "== trace $n"; grep -a -A44 '^TRACE' /tmp/day-$n.txt | cut -c1-330 | head -700; done
+          echo "EXITS done"
