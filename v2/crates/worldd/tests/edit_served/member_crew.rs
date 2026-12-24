@@ -273,13 +273,18 @@ fn i10180_before_a_build_begins_the_number_is_said_once_and_goes_with_its_reason
             let kind = plain(n.kind().as_str());
             n.slot().is_none() && takes.values().any(|k| k.contains(kind))
         })
-        .map(|n| Op::Remove { node: Ref::Node(n.id()) })
+        .map(|n| Op::Remove {
+            node: Ref::Node(n.id()),
+        })
         .collect();
     assert_eq!(ops.len(), takes.len());
     for (slot, kinds) in takes {
         let kind = plain(kinds.iter().next().unwrap().as_str()).to_owned();
         let mut op = on_ground(&w, &rules, &kind, (x, z));
-        let Op::Place { name, parent, at, .. } = &mut op else {
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
             unreachable!()
         };
         *name = *slot;

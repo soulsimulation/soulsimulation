@@ -3548,10 +3548,16 @@ impl Engine {
 
     /// How many of `members` hold up a standing part in a place of `plan` that nothing braces yet.
     fn hold_up(&self, tree: &Tree, plan: Id, members: &[Member]) -> usize {
-        let braced = self.asm.as_ref().and_then(|a| a.structure().braced(tree, plan));
+        let braced = self
+            .asm
+            .as_ref()
+            .and_then(|a| a.structure().braced(tree, plan));
         let braced = braced.unwrap_or_default();
         let holds_up = |m: &&Member| {
-            let holds = self.activities.holder(m.body).and_then(|a| holds_on(tree, a));
+            let holds = self
+                .activities
+                .holder(m.body)
+                .and_then(|a| holds_on(tree, a));
             let holds = holds.filter(|h| h.phase == grips::HELD && h.of(m.body).is_some());
             let part = holds.and_then(|h| tree.node(tree.handle(h.load)?));
             part.is_some_and(|n| {
@@ -3744,7 +3750,11 @@ impl Engine {
             let Some(hands) = free.get(..takes as usize) else {
                 // Those who hold up what nothing braces yet get free by this work alone, once nobody else is at any.
                 let held = self.hold_up(tree, plan, members);
-                let held = if free.len() + held == members.len() { held } else { 0 };
+                let held = if free.len() + held == members.len() {
+                    held
+                } else {
+                    0
+                };
                 // Keep the same wait as when nobody was free. A changing count of
                 // busy workers does not mean the build needs another member.
                 if takes + held as u64 <= members.len() as u64 {
@@ -4015,7 +4025,11 @@ fn placement_selection_rechecks_prerequisites_and_preserves_the_first_refusal() 
     let short = crew_short(Id::new(replica::ids::Scope([7; 16]), 1).unwrap(), 2, (3, 2));
     assert_eq!(short.tested, more(1));
     let words = "together; this build has 3, 2 of them holding what is not braced yet; next: 1 more join this build";
-    assert!(short.refusal.detail.ends_with(words), "{}", short.refusal.detail);
+    assert!(
+        short.refusal.detail.ends_with(words),
+        "{}",
+        short.refusal.detail
+    );
     // Too few to go on from place 1: said while the others wait for hands too, not over what else keeps one waiting.
     let short = |others: &'static str| {
         said(Engine::select_candidate(&ready, |n, yields| {
@@ -4124,12 +4138,12 @@ fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
 const CREW_MISSING: &str = "member.crew-missing";
 
 /// `part` takes `takes` at once. Of the `members`, `held` hold up what the work has to brace first (#10180).
-fn crew_short(
-    part: Id,
-    takes: u64,
-    (members, held): (usize, usize),
-) -> crate::assembly::Stated {
-    too_few(format!("{} takes {takes}", show(part)), takes, (members, held))
+fn crew_short(part: Id, takes: u64, (members, held): (usize, usize)) -> crate::assembly::Stated {
+    too_few(
+        format!("{} takes {takes}", show(part)),
+        takes,
+        (members, held),
+    )
 }
 
 /// #6499: `part` would stand held by some of the members, with too few left to bring what braces it.
