@@ -41,6 +41,9 @@ enum Layout {
     JoistLater,
     /// Its stair stands already, so the loose part is the plan's last.
     LastPart,
+    /// The same as now, in a world whose crews give up so many of a lift's ways aside at their first step (a debug
+    /// build's switch).
+    AsidesUp(&'static str),
 }
 
 /// The act of [`Layout::JoistLater`], and how long it takes, s of world time.
@@ -152,11 +155,12 @@ fn prepare_in(
     let (maker_id, actor) = creator(0xe3);
     static_creator(&w, maker_id);
     let socket = d.join("s");
-    let straight: &[_] = match layout {
-        Layout::SentStraight => &[("WORLDD_TEST_NO_ROUTES", "1")],
-        _ => &[],
+    let switches = match layout {
+        Layout::SentStraight => vec![("WORLDD_TEST_NO_ROUTES", "1")],
+        Layout::AsidesUp(n) => vec![("WORLDD_TEST_ASIDES_UP", n)],
+        _ => Vec::new(),
     };
-    let server = serve_clocked_env(&w, &socket, straight);
+    let server = serve_clocked_env(&w, &socket, &switches);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut ops = Vec::new();
@@ -1108,6 +1112,110 @@ fn i9306_a_stopped_walk_waits_for_support_and_tries_again_when_the_joist_goes() 
     until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
     assert!(phase(&y.w, stock, "souls:set-down"));
     assert!(passed_over(&y.w, "souls:crew-held-up").is_some());
+}
+
+/// #9242: two hold a frame that cannot go on, for somebody stands in the way of each of its ends, and that would tip if
+/// it were put down, for a stud lies under one end of it. `up` of their ways aside are given up at their first step. The
+/// two in the way stay until `done`. The yard, the site, the frame, and what the build said meanwhile, in order.
+fn held_over_a_stud(
+    tag: &str,
+    up: &'static str,
+    done: impl Fn(&Yard, Id, &[String]) -> bool,
+) -> (Yard, Id, Id, Vec<String>) {
+    let layout = Layout::AsidesUp(up);
+    let from = (-3_200, -1_508);
+    let (mut y, site, stock, _) = prepare_in(tag, "upright_a", from, 3, None, false, layout);
+    // The frame lies 3,658 mm along z from its foot, held at both ends, and is carried 3.2 m along x.
+    y.walk(&[(2, (-1_600, -1_250)), (3, (-1_600, -5_400))], "two into the frame's way");
+    let stand = |y: &Yard| [2, 3].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
+    let stood = stand(&y);
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "souls:crew-held-up").is_some());
+    let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
+    let (_, rules) = served_copy(&y.w);
+    let spot = (
+        (a.x + b.x) / 2_000,
+        (a.z + b.z) / 2_000 + if a.z > b.z { 900 } else { -900 },
+    );
+    println!("#9242 {tag}: the crew stands at {a:?} and {b:?}, the stud goes to {spot:?} mm");
+    let at = (spot.0 * 1000, spot.1 * 1000);
+    let stud = on_ground(&y.w, &rules, "mars:two_by_four", at);
+    let socket = y.w.dir.with_file_name("s");
+    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[stud]);
+    let held = world_tick(&y.w);
+    let heard = |y: &Yard| -> Vec<String> {
+        let log = logged(&y.w);
+        let events = (log.iter().flat_map(|p| &p.effects))
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == "souls:member-waiting");
+        events
+            .filter_map(|ev| match (ev.fields.get(&2), ev.fields.get(&3)) {
+                (Some(Value::Bytes(n)), Some(Value::Bytes(w))) => {
+                    let [n, w] = [n, w].map(|v| String::from_utf8_lossy(v).into_owned());
+                    Some(format!("{n}: {w}"))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut said = 0;
+    loop {
+        let words = heard(&y);
+        for line in &words[said..] {
+            println!("#9242 {tag}: {:?}: {line}", world_since(&y.w, held));
+        }
+        said = words.len();
+        if done(&y, stock, &words) {
+            assert_eq!(stand(&y), stood, "{tag}: nobody moves them");
+            return (y, site, stock, words);
+        }
+        assert!(
+            world_since(&y.w, held) < Duration::from_secs(150),
+            "{tag}: {words:#?}"
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+}
+
+/// Where the two of [`held_over_a_stud`] go in the end.
+const CLEAR: [(usize, (i64, i64)); 2] = [(2, (-1_600, 2_000)), (3, (-1_600, -9_000))];
+
+/// How often a build has said that its part is carried aside.
+fn asides(words: &[String]) -> usize {
+    let aside = |w: &&String| w.contains(" mm aside and sets it down there");
+    words.iter().filter(aside).count()
+}
+
+/// #9242: a way aside that is given up is not the last: the crew takes another, puts its frame down there and has its
+/// hands free. Once whoever was in the way has gone, the frame is seated.
+#[test]
+fn i9242_a_way_aside_that_is_given_up_is_followed_by_another() {
+    let down = |y: &Yard, stock: Id, _: &[String]| {
+        phase(&y.w, stock, "souls:released") && where_is(&y.w, stock).0 == Some(y.w.ground)
+    };
+    let (mut y, site, stock, words) = held_over_a_stud("i9242-up-1", "1", down);
+    assert_eq!(asides(&words), 2, "{words:#?}");
+    y.walk(&CLEAR, "the two go");
+    assert!(seated_in(&y, site, y.slots["upright_a"], stock), "seated");
+}
+
+/// #9242: four ways aside are the most of one lift, so nobody is led to and fro for good. The crew then holds, as with
+/// none, and once whoever was in the way has gone it walks on with its frame, never having put it down.
+#[test]
+fn i9242_a_crew_whose_ways_aside_are_used_up_walks_on_once_its_way_is_clear() {
+    let used_up = |_: &Yard, _: Id, words: &[String]| asides(words) == 4;
+    let (mut y, site, stock, words) = held_over_a_stud("i9242-up-4", "9", used_up);
+    let count = |y: &Yard, what: &str| {
+        let words = track_words(&y.w, 0, stock);
+        words.iter().filter(|w| w.0 == what).count()
+    };
+    pass(&y.w, Duration::from_secs(20));
+    let (on, why) = reason(&y.w, "carry.unbalanced").expect("the build says why it holds");
+    println!("#9242 held for good so far: {on:?} {why}; {} words", words.len());
+    assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
+    y.walk(&CLEAR, "the two go");
+    assert!(seated_in(&y, site, y.slots["upright_a"], stock), "seated");
+    assert_eq!(count(&y, "souls:lifted"), 1, "never taken up again");
 }
 
 /// #9278. Only the bystander moves on request. The original crew lifts the same

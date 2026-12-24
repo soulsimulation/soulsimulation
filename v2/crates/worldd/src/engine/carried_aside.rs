@@ -148,8 +148,10 @@ impl Engine {
             self.asides.insert(crew, a);
             return None;
         }
+        let up = a.went.len() <= self.asides_up;
+        let still = |w: &&mut Return| up || w.still_for(now) > STILL;
         let step = match self.lead_there(tree, b, (crew, now), busy, &mut a.way, |_, _| None) {
-            Back::Go(place, ..) => match a.way.as_mut().filter(|w| w.still_for(now) > STILL) {
+            Back::Go(place, ..) => match a.way.as_mut().filter(still) {
                 Some(way) => {
                     way.give_up();
                     Step::Waits(a.said.clone())
@@ -197,6 +199,8 @@ impl Engine {
             since: now,
             looked: None,
         });
+        // A way it was on is over, or this would not be asked: with no other, the crew goes on with its ordinary part.
+        a.way = None;
         if a.went.len() < WALKS && a.looked.is_none_or(|t| now - t >= AGAIN) {
             a.looked = Some(now);
             let below = self.beneath(tree, &b.runner.controller, crew, now);

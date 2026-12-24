@@ -1104,6 +1104,8 @@ pub struct Engine {
     /// Each crew's ways aside in this lift (#9242).
     asides: BTreeMap<Id, steps::Aside>,
     no_asides: bool,
+    /// How many of a lift's ways aside are given up at their first step: none but in a test of a debug build.
+    asides_up: usize,
     leave_waits: BTreeMap<Id, Id>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
@@ -4212,6 +4214,10 @@ impl Engine {
             asides: BTreeMap::new(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
             no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
+            asides_up: (std::env::var("WORLDD_TEST_ASIDES_UP").ok())
+                .filter(|_| cfg!(debug_assertions))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
             leave_waits: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
