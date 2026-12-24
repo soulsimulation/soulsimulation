@@ -161,7 +161,8 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         .chain(more.iter().map(|(k, _)| *k))
         .map(|k| (k.to_owned(), nodes[k]))
         .collect();
-    let w = seed_entries(&d, &text, 2, (56, -96), Some(&entries));
+    let souls = if tag == "line-asleep" { 51 } else { 2 };
+    let w = seed_entries(&d, &text, souls, (56, -96), Some(&entries));
     let author = creator(0xc9);
     static_creator(&w, author.0);
     let bus = ids["bus"];
@@ -1468,4 +1469,51 @@ fn i10182_measures_the_maps_at_its_stops_in_a_large_town() {
         );
         drop(server);
     }
+}
+
+/// TRIAL, never merged: what a look at fifty sleepers takes.
+#[test]
+#[ignore = "a measurement"]
+fn i10182_measures_fifty_asleep() {
+    let names: Vec<String> = (0..50).map(|k| format!("mat_{k}")).collect();
+    let at = |k: i64| [62_000 + 3_000 * (k % 10), -80_000 - 4_000 * (k / 10)];
+    let mats: Vec<(&str, String)> = (names.iter().zip(0..))
+        .map(|(n, k)| (n.as_str(), lying(n, "sleeping-mat", at(k), [410, 1_000, 150])))
+        .collect();
+    let l = seeded_with("line-asleep", &ALL, &mats);
+    let mark = l.w.dir.join("mark");
+    let env = mark.to_string_lossy().into_owned();
+    let (server, _) = l.serve_in(&[], &[("WORLDD_TEST_CLOCK", "1"), ("WORLDD_TRIAL_MARK", &env)]);
+    let say = |name: &str| {
+        let new = mark.with_extension("new");
+        std::fs::write(&new, name).unwrap();
+        std::fs::rename(&new, &mark).unwrap();
+        while mark.exists() {
+            pass(&l.w, Duration::from_millis(50));
+        }
+        pass(&l.w, Duration::from_millis(200));
+        for line in server.lines.try_iter().filter(|l| l.contains("TRIAL cost")) {
+            println!("{line}");
+        }
+    };
+    let mut awake = Hand::new(&l.socket, &l.w, l.w.souls[50]);
+    goes(&l, &mut awake, [EDGES[1] + 6_000, -98_000]);
+    say("the walk there");
+    pass(&l.w, Duration::from_secs(20));
+    say("nobody asleep, one near");
+    let mut hands = Vec::new();
+    for (k, name) in (0..50).zip(&names) {
+        let mut one = Hand::new(&l.socket, &l.w, l.w.souls[k as usize]);
+        let [x, z] = at(k);
+        goes(&l, &mut one, [x + 1_500, z - 1_900]);
+        let got = one.act("eden:lie", l.ids[name.as_str()], BTreeMap::new());
+        assert_eq!(got.kind, 1, "{k} lies down: {got:?}");
+        hands.push(one);
+    }
+    say("while they lay down");
+    pass(&l.w, Duration::from_secs(20));
+    say("fifty asleep, one near");
+    goes(&l, &mut awake, [EDGES[1] + 2_400, -98_750]);
+    pass(&l.w, Duration::from_secs(60));
+    say("fifty asleep, a lap of it");
 }

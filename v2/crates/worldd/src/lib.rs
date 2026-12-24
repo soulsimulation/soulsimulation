@@ -28,6 +28,7 @@ pub mod handover;
 pub mod held_way;
 pub mod kept_ways;
 pub mod lines;
+pub mod trial_cost;
 pub mod loose;
 pub mod measures;
 pub mod moves;
