@@ -1,6 +1,7 @@
 // A bugbot for the page: three levels of one skinned shape, its glaze, and the walk that moves its bones.
 import * as THREE from 'three';
 import type { Creature, Options } from '../looks.ts';
+import { markShadowProxy } from '../../gen-mesh/shadow-proxy.ts';
 import { make as makeHere, type Ask, type Made, type Shape } from './made.ts';
 import { Contact } from './contact.ts';
 import { undo } from './math.ts';
@@ -70,6 +71,13 @@ function glaze(all: Shared, name: string) {
   const ready = made<Picture>({ paint: name, size: PICTURE, colourOnly: !first }).then((p) => { fill(map, p, p.colour); if (first) { fill(all.relief, p, p.relief); fill(all.shine, p, p.shine); } });
   const g: Coat = { material, ready, inside: null }; all.glazes.set(name, g); return g;
 }
+/** The nearest level lets the middle one cast its shadow: no shadow shows the difference. Drawn into the shadow maps only. */
+function caster(shape: THREE.BufferGeometry, skeleton: THREE.Skeleton): THREE.SkinnedMesh {
+  unseen ??= new THREE.MeshBasicMaterial({ name: 'shadow-proxy', colorWrite: false, depthWrite: false });
+  const m = new THREE.SkinnedMesh(shape, unseen); m.name = 'shadow-proxy'; m.bindMode = THREE.DetachedBindMode; m.bind(skeleton, new THREE.Matrix4()); m.boundingSphere = ROUND.clone();
+  m.castShadow = true; markShadowProxy(m); return m;
+}
+let unseen: THREE.MeshBasicMaterial | null = null;
 /** Everything it can reach in any pose, feelers and lifted feet too. */
 const ROUND = new THREE.Sphere(new THREE.Vector3(0, 0.19, 0), 0.34);
 
@@ -93,7 +101,7 @@ export function make(seed: number, options: Options = {}): Creature {
     if (gone) return;
     shapes.forEach((shape, i) => {
       const mesh = new THREE.SkinnedMesh(shape, coat.material); mesh.name = shape.name; mesh.bindMode = THREE.DetachedBindMode; mesh.bind(skeleton, new THREE.Matrix4()); mesh.boundingSphere = ROUND.clone();
-      mesh.castShadow = mesh.receiveShadow = true; meshes.push(mesh); if (contact.meshes[i]) mesh.add(contact.meshes[i]); object.addLevel(mesh, LEVELS[i][1], 0.08);
+      mesh.castShadow = i > 0; mesh.receiveShadow = true; meshes.push(mesh); if (!i) mesh.add(caster(shapes[1], skeleton)); if (contact.meshes[i]) mesh.add(contact.meshes[i]); object.addLevel(mesh, LEVELS[i][1], 0.08);
     });
     made = true; object.visible = stepped; dress();
   });

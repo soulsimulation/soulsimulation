@@ -57,6 +57,8 @@ test('the look is found by its name and makes a body for the page', async () => 
   await Promise.all([a.ready, b.ready]); assert.equal(a.object.visible, false);
   a.step({ ...at(5000)!, fresh: true }, 1 / 60, at); assert.equal(a.object.visible, true);
   const meshes = (a.object as THREE.LOD).levels.map((l) => l.object as THREE.SkinnedMesh); assert.equal(meshes.length, 3);
+  const cast = (m: THREE.Mesh) => { let n = 0; m.traverse((o) => { if (o.castShadow) n += (o as THREE.Mesh).geometry.index!.count / 3; }); return n; }, drawn = (m: THREE.Mesh) => m.geometry.index!.count / 3;
+  assert.deepEqual(meshes.map(cast), [drawn(meshes[1]), drawn(meshes[1]), drawn(meshes[2])], 'the nearest lets the middle one cast');
   a.object.updateMatrixWorld(true); meshes[0].skeleton.update();
   const box = new THREE.Box3(), v = new THREE.Vector3(); for (let i = 0; i < meshes[0].geometry.attributes.position.count; i += 3) { meshes[0].getVertexPosition(i, v); assert.ok(meshes[0].boundingSphere!.containsPoint(v), 'inside its bounds'); box.expandByPoint(v.applyMatrix4(a.object.matrixWorld)); }
   const s = box.getSize(v); assert.ok(s.x < 0.5 && s.z < 0.5 && s.y > 0.25 && s.y < 0.46 && Math.abs(box.min.y) < 0.003, `drawn ${s.toArray()} from ${box.min.y}`);
