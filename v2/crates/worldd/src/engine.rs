@@ -7401,22 +7401,25 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
-        let (mut carry, refused) =
-            match self.place_beside(c, tree, carry, here, why, by, (fixed, straight)) {
-                Beside::Goes(carry) => {
-                    if let Some(d) = carry.aside {
-                        let to = (None, Some(d));
-                        self.say_waiting(tree, (activity, load), (rule, why), to, in_way, by);
-                    }
-                    return Some(carry);
+        let still: &Tree = tree;
+        let beside = Fixed::at_one_time(still, || {
+            self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+        });
+        let (mut carry, refused) = match beside {
+            Beside::Goes(carry) => {
+                if let Some(d) = carry.aside {
+                    let to = (None, Some(d));
+                    self.say_waiting(tree, (activity, load), (rule, why), to, in_way, by);
                 }
-                Beside::Judging(carry) => {
-                    self.carries.insert(activity, carry);
-                    self.kept.insert(activity, (why, here));
-                    return None;
-                }
-                Beside::Nowhere(carry, refused) => (carry, refused),
-            };
+                return Some(carry);
+            }
+            Beside::Judging(carry) => {
+                self.carries.insert(activity, carry);
+                self.kept.insert(activity, (why, here));
+                return None;
+            }
+            Beside::Nowhere(carry, refused) => (carry, refused),
+        };
         let between = self.between.get(&activity).copied();
         // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
         // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
