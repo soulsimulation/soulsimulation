@@ -57,7 +57,7 @@ registerLookFrame({
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass: glass as typeof glass & { thickness?: number; body?: number }, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
+    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, glass, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'],
       shell: volumeShell.now && k.walls > 0 ? { mask: volumeShell.now, is: (mesh) => lookMatches(v.shell, Array.isArray(mesh.material) ? mesh.material[0] : mesh.material, mesh) } : null });
   },
 });
