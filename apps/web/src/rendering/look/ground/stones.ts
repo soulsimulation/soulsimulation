@@ -155,7 +155,7 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   vec3 dust = stoneDust(); float high = stoneLand < -20000.0 ? vStoneHigh.x : cameraPosition.y - ( vec4( vViewPosition, 0.0 ) * viewMatrix ).y - stoneLand; // over the ground that lies here
   // dust: in soft passages on what faces up, thick in the hollows and where the sand is near, none on edges
   float broad = stoneAt( p, vec3( 0.40 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.3 ), 23.0 ).x - 0.5, low = 0.30 - skin;
-  float dusty = smoothstep( 0.18, 0.90, 0.9 * up + 0.85 * broad + 0.80 * less + 0.50 * low + 0.80 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
+  float dusty = smoothstep( 0.18, 0.90, 0.9 * up + 0.60 * broad + ( 0.25 + 0.45 * smoothstep( 0.1, 0.6, up ) ) * less + 0.90 * low + 1.10 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
   float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low ) ); // sand blown against it, thinning upwards, in tongues
   diffuseColor.rgb *= ( 1.0 + 0.45 * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), smoothstep( -0.1, 0.2, less + 0.6 * broad ) ); // no stone has one colour
   diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark`}

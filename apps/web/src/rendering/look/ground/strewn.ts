@@ -3,7 +3,7 @@
 // was: only its shape and its material are others.
 import * as THREE from 'three';
 import { cellsFor, finish, rockWork } from './rock.ts';
-import { AROUND, RockFeet, type Foot, type Placed } from './rock-foot.ts';
+import { AROUND, CUTS, RockFeet, type Foot, type Placed } from './rock-foot.ts';
 import type { GroundMap } from './map.ts';
 import { hash, quiet, stoneMaterial } from './stones.ts';
 
@@ -81,6 +81,23 @@ export function cleft(parts: Part[]): void {
     p.reach = far.map((v, i) => { const t = i / WAYS * Math.PI * 2, c = Math.cos(t), s = Math.sin(t); return (c * e[0] + s * e[1] > 0.999 ? mine : v) - mx * c - mz * s; });
   }
 }
+/** How far a body's own face stands out `AROUND` ways from (x, z), where it is cut level at `y`: its dents too, or the sand would keep
+ *  away from them. Null: there is nothing to lay sand against. */
+export function faceOf(pos: ArrayLike<number>, index: ArrayLike<number>, first: number, x: number, y: number, z: number): number[] | null {
+  const out: number[] = Array(AROUND).fill(0);
+  for (let t = 0; t < index.length; t += 3) {
+    let ax = 0, az = 0, met = 0;
+    for (let k = 0; k < 3; k++) {
+      const a = (first + index[t + k]) * 3, b = (first + index[t + (k + 1) % 3]) * 3, p = pos[a + 1] - y, q = pos[b + 1] - y; if (p < 0 === q < 0) continue;
+      const s = p / (p - q), bx = pos[a] + (pos[b] - pos[a]) * s - x, bz = pos[a + 2] + (pos[b + 2] - pos[a + 2]) * s - z; if (!met++) { ax = bx; az = bz; continue; }
+      const turn = AROUND / (Math.PI * 2), from = Math.atan2(az, ax) * turn; let to = Math.atan2(bz, bx) * turn; if (to - from > AROUND / 2) to -= AROUND; else if (from - to > AROUND / 2) to += AROUND;
+      for (let w = Math.ceil(Math.min(from, to)); w <= Math.max(from, to); w++) { const c = Math.cos(w / turn), e = Math.sin(w / turn), way = (w + 2 * AROUND) % AROUND, all = (bx - ax) * e - (bz - az) * c, far = Math.abs(all) < 1e-9 ? Math.hypot(ax, az) : (az * bx - ax * bz) / all; out[way] = Math.max(out[way], far); }
+    }
+  }
+  if (out.filter((v) => v > 0.05).length < AROUND / 2) return null;
+  for (let k = 0; k < AROUND; k++) if (out[k] <= 0.05) { let a = 1, b = 1; while (out[(k + AROUND - a) % AROUND] <= 0.05) a++; while (out[(k + b) % AROUND] <= 0.05) b++; const p = out[(k + AROUND - a) % AROUND]; out[k] = p + (out[(k + b) % AROUND] - p) * a / (a + b); }
+  return out;
+}
 /** The same a row at a time, for a frame that has little time. */
 function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone: number | undefined, inset: number): Generator<void, THREE.BufferGeometry> {
   // as wide at the ground as anywhere, and deeper than it was, so that it lies in the sand and not on it. The thin plates that lie on
@@ -99,7 +116,7 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, back = g.attributes.hollow, rock = (part.rock === undefined ? k + 50 : 9 + parts.length) + (alone ?? 0) * 5, // one outcrop, one stone
       r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
-    if (alone !== undefined) c.multiplyScalar((0.14 + 0.03 * t) / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); // one that people stand before is never coal: darker than sand, no darker than a bed's soil
+    if (alone !== undefined) c.multiplyScalar((0.17 + 0.03 * t) / Math.max(0.02, 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b)); // one that people stand before is never coal: darker than sand, no darker than a bed's soil
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     // its outline from above laid on the one it had, by what stands out of the sand
     const now = alone === undefined || !part.reach ? null : reachOf(p.count, (i) => (p.getY(i) - from.y) * scale.y < -0.19 * size.y ? [0, 0] : [(p.getX(i) - from.x) * scale.x, (p.getZ(i) - from.z) * scale.z]);
@@ -114,8 +131,8 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
     }
     // where sand lies against it: what stands on the ground and is no plate
     if (Math.max(size.x, size.z) > 0.45 && size.y > 0.3 && !part.lean) {
-      const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, wide = reachOf(p.count, (i) => { const o = (before + i) * 3, h = pos[o + 1] - floor; return h < -0.05 || h > 0.25 ? [0, 0] : [pos[o] - x, pos[o + 2] - z]; });
-      if (wide.every((v) => v > 0.05)) feet.push({ x, z, reach: Array.from({ length: AROUND }, (_, i) => outline(wide, i / AROUND * Math.PI * 2)) });
+      const x = part.middle.x + mid.x * co - mid.z * si, z = part.middle.y + mid.x * si + mid.z * co, rings = CUTS.flatMap((y) => { const reach = faceOf(pos, g.index!.array, before, x, y, z); return reach ? [{ y, reach }] : []; });
+      if (rings.length) feet.push({ x, z, reach: rings.reduce((a, b) => Math.abs(b.y) < Math.abs(a.y) ? b : a).reach, rings });
     }
     g.dispose(); yield;
   }

@@ -4,25 +4,34 @@ import * as THREE from 'three';
 import type { GroundMap } from './map.ts';
 import { noise, quiet, smooth } from './stones.ts';
 
-/** Where a body stands in its shape's own frame, and how far it reaches at the ground, `AROUND` ways from +x towards +z. */
-export type Foot = { x: number; z: number; reach: number[] };
+/** Where a body stands in its shape's own frame, and how far its face stands out at the ground, `AROUND` ways from +x towards +z;
+ *  `rings`: the same at each of `CUTS` that meets it, for no side is upright and the sand has to meet it at its own height. */
+export type Foot = { x: number; z: number; reach: number[]; rings?: { y: number; reach: number[] }[] };
 export const AROUND = 36;
+/** Heights in a rock's own frame, whose ground is about 0: on a slope, and where it is sunk, the sand meets it lower or higher. */
+export const CUTS = [-0.2, -0.1, 0, 0.08, 0.16, 0.25, 0.35];
+/** Its reach `k` ways round at the height `y`, over what it is at the ground. */
+function leans({ reach, rings = [] }: Foot, k: number, y: number): number {
+  const n = rings.findIndex((r) => r.y >= y), b = rings[n < 0 ? rings.length - 1 : n], a = rings[n - 1]; if (!b) return 1;
+  return (n < 1 ? b.reach[k] : a.reach[k] + (b.reach[k] - a.reach[k]) * (y - a.y) / (b.y - a.y)) / reach[k];
+}
 /** Metres: the most sand at a rock's face. It is no wall: a body that walks by goes round it. */
 const MOST = 0.19, RINGS = 6;
 /** Of its rings from inside the rock outwards: how far out, and how much of the shade in the crevice each has. */
-const OUT = [0, 0, 0, 0.18, 0.42, 0.70, 1], TOUCH = [1, 1, 0.8, 0.22, 0, 0, 0], SHADE = 0.55;
+const OUT = [0, 0, 0, 0.10, 0.30, 0.62, 1], TOUCH = [1, 1, 0.8, 0.2, 0, 0, 0], SHADE = 0.55;
 export type Placed = { feet: readonly Foot[]; matrix: THREE.Matrix4 };
 
 /** One mesh for all of them, in the world's own frame; null: nowhere is the ground known. */
 export function rockFeet(placed: readonly Placed[], map: Pick<GroundMap, 'height'>, wind: number): THREE.BufferGeometry | null {
   const pos: number[] = [], index: number[] = [], shade: number[] = [], at = new THREE.Vector3(), mid = new THREE.Vector3(), wx = Math.cos(wind), wz = Math.sin(wind);
-  for (const { feet, matrix } of placed) for (const { x, z, reach } of feet) {
-    mid.set(x, 0, z).applyMatrix4(matrix); if (map.height(mid.x, mid.z) === null) continue;
-    const first = pos.length / 3; let whole = true;
+  for (const { feet, matrix } of placed) for (const foot of feet) {
+    const { x, z, reach } = foot;
+    mid.set(x, 0, z).applyMatrix4(matrix); const base = map.height(mid.x, mid.z); if (base === null) continue;
+    const first = pos.length / 3, tall = Math.hypot(...matrix.elements.slice(4, 7)); let whole = true;
     for (let k = 0; k < AROUND; k++) {
-      const a = k / AROUND * Math.PI * 2; at.set(x + Math.cos(a) * reach[k], 0, z + Math.sin(a) * reach[k]).applyMatrix4(matrix); const dx = at.x - mid.x, dz = at.z - mid.z, far = Math.hypot(dx, dz) || 1, lee = (dx * wx + dz * wz) / far;
-      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = MOST * Math.min(1, far / 0.8) * (0.75 + 0.35 * Math.max(0, -lee) + 0.15 * Math.max(0, lee)) * (0.12 + 0.88 * smooth(0.28, 0.68, uneven)), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), dark = SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16));
-      for (let r = 0; r <= RINGS; r++) { const d = r === 0 ? far * 0.6 : r === 1 ? Math.max(far * 0.7, far - 0.10) : far + (r === 2 ? Math.min(0.03, 0.1 * wide) : wide * OUT[r]), px = mid.x + dx / far * d, pz = mid.z + dz / far * d, y = map.height(px, pz); if (y === null) { whole = false; break; } const u = smooth(0, 1, Math.max(0, (d - far) / wide)); pos.push(px, y + h * (1 - u) ** 1.5 - 0.012 * u, pz); shade.push(dark * TOUCH[r]); }
+      const a = k / AROUND * Math.PI * 2; at.set(x + Math.cos(a) * reach[k], 0, z + Math.sin(a) * reach[k]).applyMatrix4(matrix); const dx = at.x - mid.x, dz = at.z - mid.z, low = Math.hypot(dx, dz) || 1, lee = (dx * wx + dz * wz) / low;
+      const uneven = 0.6 * noise(at.x / 0.9, at.z / 0.9, 14) + 0.4 * noise(at.x / 0.35, at.z / 0.35, 15), h = MOST * Math.min(1, low / 0.8) * (0.75 + 0.35 * Math.max(0, -lee) + 0.15 * Math.max(0, lee)) * (0.12 + 0.88 * smooth(0.28, 0.68, uneven)), far = low * leans(foot, k, ((map.height(at.x, at.z) ?? base) + h - matrix.elements[13]) / tall), wide = 0.14 + h * (2.6 + 2.2 * Math.max(0, lee)) + 0.25 * uneven * Math.min(1, far), dark = SHADE * (0.45 + 0.9 * noise(at.x / 0.28, at.z / 0.28, 16));
+      for (let r = 0; r <= RINGS; r++) { const d = r === 0 ? far * 0.6 : r === 1 ? Math.max(far * 0.7, far - 0.10) : far + (r === 2 ? Math.min(0.03, 0.1 * wide) : wide * OUT[r]), px = mid.x + dx / low * d, pz = mid.z + dz / low * d, y = map.height(px, pz); if (y === null) { whole = false; break; } const u = smooth(0, 1, Math.max(0, (d - far) / wide)); pos.push(px, y + h * (1 - u) ** 1.5 - 0.012 * u, pz); shade.push(dark * TOUCH[r]); }
       if (!whole) break;
     }
     if (!whole) { pos.length = first * 3; shade.length = first; continue; }
