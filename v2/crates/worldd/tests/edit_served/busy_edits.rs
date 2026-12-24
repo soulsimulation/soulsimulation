@@ -147,7 +147,9 @@ fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
             Some(most) => format!("{:?} (median), {most:?} (longest)", took[took.len() / 2]),
             None => "never".into(),
         };
-        all += &format!("\n#10384     {what}: {said:?}; done after {after}; refused on the way {no:?}");
+        all += &format!(
+            "\n#10384     {what}: {said:?}; done after {after}; refused on the way {no:?}"
+        );
     }
     for ((what, said), words) in words {
         all += &format!("\n#10384       {what}, {said}: {words}");

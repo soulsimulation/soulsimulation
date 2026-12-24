@@ -533,7 +533,10 @@ fn i10418_what_is_set_down_where_one_waits_to_be_put_goes_after_it() {
         let does = [Does::LayAt(2), Does::OnAt(tick)];
         // Planned again once for what waits, and once for what is written meanwhile.
         let ended = acted_in(&table, &does, |cfg| cfg.test_set_down_again(3));
-        println!("[set down asked at {tick}] {:?} {:?}", ended.answers, ended.words);
+        println!(
+            "[set down asked at {tick}] {:?} {:?}",
+            ended.answers, ended.words
+        );
         assert_eq!(ended.answers[1], Ok(()), "set down, asked at {tick}");
         assert_eq!(ended.held[1], None, "asked at {tick}");
         if ended.answers[0].is_ok() {

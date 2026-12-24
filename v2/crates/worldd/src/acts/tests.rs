@@ -648,7 +648,9 @@ fn i10418_a_way_lost_to_many_maps_is_waited_for() {
         taken: None,
     };
     let most = WAY_LOST_MOST;
-    let maps: Vec<_> = (0..most + 2).map(|_| Arc::new(town.versions.clone())).collect();
+    let maps: Vec<_> = (0..most + 2)
+        .map(|_| Arc::new(town.versions.clone()))
+        .collect();
     let mut planning = Planning::default();
     let asks = |planning: &mut Planning, map: usize, x: i64| {
         let found = planning.ask(key, body, walk(x), &maps[map]).is_some();
@@ -670,11 +672,7 @@ fn i10418_a_way_lost_to_many_maps_is_waited_for() {
     planning.receive(BTreeMap::from([(key, answer)]));
     assert!(!planning.waits(&way), "found");
     assert_eq!(asks(&mut planning, most, 1), (true, 0));
-    assert_eq!(
-        asks(&mut planning, most + 1, 1),
-        (false, 0),
-        "counted anew"
-    );
+    assert_eq!(asks(&mut planning, most + 1, 1), (false, 0), "counted anew");
 }
 
 /// S8: a form's walk question ("where to stand near this thing", C7's 95 % of the planner at 750 agents) is queued
