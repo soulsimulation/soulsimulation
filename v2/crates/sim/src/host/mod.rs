@@ -1516,11 +1516,9 @@ impl Across<'_> {
             // A thing in a slot stands from the slot's point ([`crate::ground::scene::xform_to`]): a floor set in one
             // is where it was put, not at its parent's foot (#9142).
             let point = match n.slot() {
-                Some(s) => crate::ground::scene::slot_point(
-                    self.tree,
-                    self.tree.handle(parent)?,
-                    s,
-                )?,
+                Some(s) => {
+                    crate::ground::scene::slot_point(self.tree, self.tree.handle(parent)?, s)?
+                }
                 None => Vec3::ZERO,
             };
             origin = point
