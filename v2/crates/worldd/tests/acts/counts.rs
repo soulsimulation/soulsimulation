@@ -1,111 +1,122 @@
 //! A count is changed as an act's effects are written, never from a number read earlier (`sim::forms::recount`), on a
-//! served world (lockstep, 50 ms a tick). The thing is a ticket stand: a roll of tickets, each handed out with the place
-//! beside the stand. A Soul may also hang a cart that walkers go round on the stand, out of the way, for which there is a
-//! ticket more: that act waits for the walkers' maps before it is written.
+//! served world (lockstep, 50 ms a tick). The thing is a ticket stand. A Soul hangs a cart that walkers go round on it,
+//! out of the way, for which there is a ticket more: that act waits for the walkers' maps before it is written. Another
+//! Soul moves a ticket from the stand into a till beside it meanwhile.
 //! `cargo test -p worldd --test acts counts -- --nocapture`.
 use super::*;
 
-/// The stand's tickets.
+/// The tickets of the stand, and of the till.
 const LEFT: u64 = 29;
 
-/// [`with_these`], the hooks being the ticket stand.
+fn stand() -> Id {
+    id(170)
+}
+fn till() -> Id {
+    id(171)
+}
+
+/// [`with_these`], with the stand and the till.
 fn stand_kinds() -> Json {
-    let stand = r#"{ "format": "souls-entry/1", "kind": "test:pegs", "owner": "thing",
-      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
-        "by": { "role": "stand", "at_mm": [1500, 0, 600] } },
-      "slots": { "hook_1": { "admits": "thing", "most": 1, "at_mm": [-300, 1200, 0], "stand": "front" },
-        "hook_2": { "admits": "thing", "most": 1, "at_mm": [300, 1200, 0], "stand": "front" },
-        "nook": { "admits": "body", "most": 1, "at_mm": [1500, 0, 0], "stand": "by" } },
-      "state": {
-        "left": { "n": 29, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9, "audience": { "rule": "everyone" } } },
-      "geometry": { "bounds_mm": [1000, 1400, 100] },
-      "forms": {
-        "take_a_ticket": { "who": "anyone", "starts": "act",
-          "takes": { "place": { "type": "slot",
-            "select": { "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 } } },
-          "needs": [{ "need": "state", "field": "left", "at_least": 1 }, { "need": "slot_free", "slot": { "arg": "place" } }],
-          "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
-          "effects": [{ "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_by" },
-            { "change": "set", "field": "left", "by": -1, "event": "handed_out" },
-            { "change": "create", "kind": "test:tag", "into": "actor_hand", "event": "handed_out" }] },
-        "clear_the_way": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
-          "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:cart", "in": "here",
-            "anchor": "me", "order": "nearest", "rank": 1 } } },
-          "effects": [{ "change": "reparent", "what": { "arg": "item" }, "into": "hook_1", "event": "cleared" },
-            { "change": "set", "field": "left", "by": 1, "event": "given_back" }] } } }"#;
+    let left = |has: i64| {
+        format!(
+            r#""state": {{ "left": {{ "n": 29, "type": "int", "unit": "count", "default": {has}, "min": 0, "max": 9,
+        "audience": {{ "rule": "everyone" }} }} }}"#
+        )
+    };
+    let stand = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:ticket_stand", "owner": "thing",
+      "points": {{ "front": {{ "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 }} }},
+      "slots": {{ "hook_1": {{ "admits": "thing", "most": 1, "at_mm": [-300, 1200, 0], "stand": "front" }} }},
+      {},
+      "geometry": {{ "bounds_mm": [1000, 1400, 100] }},
+      "forms": {{
+        "clear_the_way": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "takes": {{ "item": {{ "type": "thing", "select": {{ "of": "things", "kind": "test:cart", "in": "here",
+            "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+          "effects": [{{ "change": "reparent", "what": {{ "arg": "item" }}, "into": "hook_1", "event": "cleared" }},
+            {{ "change": "set", "field": "left", "by": 1, "event": "given_back" }}] }} }} }}"#,
+        left(5)
+    );
+    let till = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:till", "owner": "thing", {},
+      "geometry": {{ "bounds_mm": [200, 200, 200] }},
+      "forms": {{
+        "take_one_over": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+          "takes": {{ "from": {{ "type": "thing", "select": {{ "of": "things", "kind": "test:ticket_stand", "in": "here",
+            "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+          "effects": [{{ "change": "transfer", "field": "left", "from": {{ "arg": "from" }}, "into": "this",
+            "amount": 1, "event": "taken_over" }}] }} }} }}"#,
+        left(0)
+    );
     let Json::Obj(mut all) = with_these() else {
         unreachable!("the entries")
     };
-    let kind = all.iter_mut().find(|(k, _)| k == PEGS).expect("the hooks");
-    kind.1 = parse(stand).unwrap();
+    all.push(("test:ticket_stand".into(), parse(&stand).unwrap()));
+    all.push(("test:till".into(), parse(&till).unwrap()));
     Json::Obj(all)
 }
 
-/// The world with the stand, and the cart within reach of its first hook and of the first walker.
+/// The world with both, and the cart, each within reach of whoever uses it.
 fn stand_world() -> Replica {
-    let (on, mut cart) = create(id(161), CART, ground(), spot(-1_000_000, 3_600_000));
+    let g = ground();
+    let (on, mut cart) = create(id(161), CART, g, spot(-1_000_000, 3_000_000));
     if let Change::Create { fields, .. } = &mut cart {
         let row = [0, 0, 300, 300, 0, 0, 400].map(Value::Uint).to_vec();
         let solids = Value::Array(vec![Value::Array(row)]);
         fields.insert(sim::ground::scene::F_SOLIDS, solids);
     }
-    laid_out(false, &[], vec![(on, cart)])
+    let at = |thing, entry: &str, p| borrowing(create(thing, "test:borrower", g, p), entry, &[]);
+    let more = vec![
+        (on, cart),
+        at(stand(), "test:ticket_stand", spot(400_000, 3_000_000)),
+        at(till(), "test:till", spot(1_000_000, 2_900_000)),
+    ];
+    laid_out(false, &[], more)
 }
 
-fn served(made: &Replica, store: &Mem) -> Laid {
-    let kinds = stand_kinds();
-    Laid::edited(made.frozen(), store.clone(), town, kinds, None)
-}
-
-/// How many tickets the stand has left, 5 when none was handed out.
-fn left(w: &Laid) -> i64 {
+/// How many tickets `thing` has, `most` where none was moved.
+fn left(w: &Laid, thing: Id, most: i64) -> i64 {
     let r = w.now();
     let t = r.tree();
-    let stand = t.handle(pegs()).and_then(|h| t.node(h)).expect("the stand");
-    let has = stand.fields().get(&LEFT).and_then(replica::sky::as_int);
-    has.unwrap_or(5)
+    let node = t.handle(thing).and_then(|h| t.node(h)).expect("it");
+    let has = node.fields().get(&LEFT).and_then(replica::sky::as_int);
+    has.unwrap_or(most)
 }
 
-/// The tick in which the second walker, who asks for a ticket at tick 1, has it.
-fn handed_out() -> i64 {
-    let w = served(&stand_world(), &Mem::with(Vec::new()));
-    let ask = intent_bytes(w2(), 1, "test:take_a_ticket", Some(pegs()), none());
-    let got = sent_at(&w, 1, ask);
-    let at = (2..600).find(|t| {
-        ran_to(&w, *t);
-        left(&w) == 4
-    });
-    let at = at.expect("a ticket handed out");
-    // (the answer goes out after the tick that wrote it)
-    ran_to(&w, at + 10);
-    assert_eq!(last_word(&got), Ok(()));
-    w.run.stop();
-    at
+fn about(thing: Id) -> BTreeMap<u64, Value> {
+    let named = Value::Array(vec![Value::Bytes(b"from".to_vec()), thing.to_value()]);
+    p(&[(1, Value::Array(vec![named]))])
 }
 
-/// One Soul takes a ticket as another clears a cart out of the way and gives a ticket for it: that act waits for the
-/// walkers' maps, and whichever is written first, both counts stand.
+/// One Soul clears a cart out of the way and gives a ticket for it, as another takes a ticket over into the till: the
+/// first act waits for the walkers' maps, and whichever is written first, both changes of the stand's count stand.
 #[test]
 fn i10484_two_who_change_one_count_at_once_both_count() {
-    let lands = handed_out();
     let mut told = Vec::new();
-    for at in lands - 5..=lands + 1 {
-        let w = served(&stand_world(), &Mem::with(Vec::new()));
-        let ask = intent_bytes(w2(), 1, "test:take_a_ticket", Some(pegs()), none());
-        let taken = sent_at(&w, 1, ask);
-        let ask = intent_bytes(w1(), 1, "test:clear_the_way", Some(pegs()), none());
-        let cleared = sent_at(&w, at, ask);
-        ran_to(&w, lands + 40);
-        let said = [last_word(&taken), last_word(&cleared)];
+    for at in 18..=24 {
+        let store = Mem::with(Vec::new());
+        let w = Laid::edited(stand_world(), store, town, stand_kinds(), None);
+        let ask = intent_bytes(w1(), 1, "test:clear_the_way", Some(stand()), none());
+        let cleared = sent_at(&w, 20, ask);
+        let ask = intent_bytes(
+            w2(),
+            1,
+            "test:take_one_over",
+            Some(till()),
+            about(stand()),
+        );
+        let taken = sent_at(&w, at, ask);
+        ran_to(&w, 80);
+        let said = [last_word(&cleared), last_word(&taken)];
         let there = parent(&w.now(), id(161));
-        let has = left(&w);
+        let has = (left(&w, stand(), 5), left(&w, till(), 0));
         w.run.stop();
-        println!("#10484 cleared at {at}, a ticket at {lands}: {said:?}, {has} left");
+        println!("#10484 cleared at 20, taken over at {at}: {said:?}, {has:?} left");
         told.push((at, said, there, has));
     }
     for (at, said, there, has) in told {
         assert_eq!(said, [Ok(()), Ok(())], "{at}");
-        assert_eq!(there, (Some(pegs()), Some(1)), "{at}: the cart hangs");
-        assert_eq!(has, 5, "{at}: one taken, one given");
+        assert_eq!(there, (Some(stand()), Some(1)), "{at}: the cart hangs");
+        assert_eq!(has, (5, 1), "{at}: one given, one taken over");
     }
 }
