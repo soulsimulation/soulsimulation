@@ -1133,9 +1133,11 @@ impl Installing<'_> {
                     .collect();
                 let (link_at, buildings) = (&*self.link_at, &*self.buildings);
                 let link_of = |id: Id| find_link(link_at, buildings, id).cloned();
+                crate::lap("put: start");
                 self.map
                     .replace_squares(ground, versions.of(ground), cut, &link_of)
                     .expect("the same map and links passed check_install before the paired write");
+                crate::lap("put: replace_squares");
                 let (mut drop, mut add, mut on) = (Vec::new(), Vec::new(), Vec::new());
                 for (sq, pieces, flags, _) in &squares {
                     drop.extend(self.square_pieces.get(sq).into_iter().flatten().copied());
@@ -1148,7 +1150,9 @@ impl Installing<'_> {
                         s.retop(Arc::clone(t));
                     }
                     s.set_headroom(&after.open.headroom);
+                    crate::lap("put: retop and headroom");
                     let mut next = s.replace(&drop, add, on);
+                    crate::lap("put: surface replace");
                     for (sq, pieces, ..) in &squares {
                         let n = pieces.len() as u32;
                         self.square_pieces.insert(*sq, (next..next + n).collect());
@@ -1173,7 +1177,9 @@ impl Installing<'_> {
                 versions,
             ),
         }
+        crate::lap("put: buildings");
         *self.basis = after;
+        crate::lap("put: old basis let go");
         *self.link_at = link_index(self.buildings);
         *self.passages = passages_of(self.buildings, ground);
     }
@@ -2941,6 +2947,7 @@ impl Town {
             &self.doors.rules,
             commit,
         )?;
+        crate::lap("town: after write");
         self.doors.next += p.effects.len() as u64;
         let Rebuilt {
             mut touched,
@@ -2991,6 +2998,7 @@ impl Town {
             };
             Installing::of(g).put(&self.tree, ground, f, b.clone(), &versions);
         }
+        crate::lap("town: put classes");
         Installing {
             map: &mut self.map,
             surfaces: &mut self.surfaces,
@@ -3001,12 +3009,14 @@ impl Town {
             square_pieces: &mut self.square_pieces,
         }
         .put(&self.tree, ground, fresh, after, &versions);
+        crate::lap("town: put standard");
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
             self.water
                 .cut(&self.map, ground, self.basis.open.terrain.as_ref());
         }
+        crate::lap("town: water");
         // How far along its squares a walk first reaches a square cut again (0: where it starts), if it does.
         let reaches = |who: &Id| match &cut {
             None => Some(0),

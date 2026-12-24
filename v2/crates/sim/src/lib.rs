@@ -52,3 +52,13 @@ mod tests {
         assert_eq!(env!("CARGO_PKG_NAME"), "sim");
     }
 }
+
+thread_local! { static LAP: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+/// Throwaway: names what ran since the last call on this thread when it took over 2 ms.
+pub fn lap(what: &str) {
+    let now = std::time::Instant::now();
+    if let Some(t) = LAP.replace(Some(now)) {
+        let us = now.duration_since(t).as_micros();
+        if us > 2000 && !what.is_empty() { eprintln!("LAP {what} {us} us"); }
+    }
+}

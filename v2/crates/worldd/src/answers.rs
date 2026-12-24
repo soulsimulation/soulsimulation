@@ -6348,9 +6348,11 @@ impl Clock {
                     let weather = sets_weather(&c.part);
                     self.keep_part(c.part);
                     // E209: an undo or redo changes what fills an assembly as an edit does.
+                    sim::lap("edit: part kept");
                     if let Some(e) = self.engine.as_mut() {
                         e.edited(self.replica.tree());
                     }
+                    sim::lap("edit: engine edited");
                     // #7309: a definition the edit made, or its undo brought back, makes its activities.
                     self.define_activities(update);
                     if weather {
@@ -6549,6 +6551,7 @@ impl Clock {
                     .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
                 let current_classes = self.bodies.as_ref().map(Bodies::classes);
                 // What the edit overwrites, kept for its undo (G4, #3694): read before it is written.
+                sim::lap("edit: guards");
                 let before = sim::edit::undo::Before::of(
                     self.replica.tree(),
                     c.checked.reads.iter().map(|(_, id)| *id),
@@ -6556,6 +6559,7 @@ impl Clock {
                 .closing(self.replica.tree(), &|t, parent| {
                     self.closed.holds(t, parent)
                 });
+                sim::lap("edit: before of undo");
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
@@ -6582,11 +6586,13 @@ impl Clock {
                     }),
                     (None, _) => commit().map(|c| (c, None)),
                 };
+                sim::lap("edit: end of commit_map");
                 done.map(|(c, mine)| (c, mine, places, before, update, brought))
             });
             let step = self.steps.remove(&id);
             match committed {
                 Ok((c, mine, places, before, update, brought)) => {
+                    sim::lap("edit: let go of prepared");
                     let part = Arc::clone(&c.part);
                     let replaced = places.things(&c.names);
                     if let Some(b) = &mut self.bodies {
@@ -6599,6 +6605,7 @@ impl Clock {
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
+                    sim::lap("edit: places installed");
                     self.places_edited.extend(replaced.iter().copied());
                     let mut touched = replaced;
                     touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
@@ -6608,14 +6615,18 @@ impl Clock {
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
+                    sim::lap("edit: walkers told");
                     self.places_again(touched);
+                    sim::lap("edit: places again");
                     self.receipts.index(&c.part.effects);
                     self.effects.extend(c.part.effects.iter().cloned());
                     self.keep_part(c.part);
                     // E209: the assemblies' facts, written again at the next tick where the edit changed them.
+                    sim::lap("edit: part kept");
                     if let Some(e) = self.engine.as_mut() {
                         e.edited(self.replica.tree());
                     }
+                    sim::lap("edit: engine edited");
                     // #7309: a definition the edit made, or its undo brought back, makes its activities.
                     self.define_activities(update);
                     if let Some(w) = weather {
@@ -11814,6 +11825,7 @@ impl Clock {
         self.step_bodies(now);
         self.write_motion(now);
         at[4] = mark();
+        sim::lap("");
         // 4. Committed acts: the checks back since the last tick, then the moves taken. In the order the acts were
         // taken (their ids), not the order the checker threads finished them in, which no two runs share (#8788).
         let mut back = std::mem::take(&mut self.checked);
@@ -11895,28 +11907,39 @@ impl Clock {
             }
         }
         // 4b. Checked edits (G1b): committed through `sim::edit`, or refused whole.
+        sim::lap("4 acts");
         self.edits(now);
+        sim::lap("4b edits rest");
         self.undos(now);
+        sim::lap("4b undos rest");
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
         self.set_downs(now);
         self.left_put(now);
         self.helds(now);
         self.crews_parts(now);
+        sim::lap("4c before owed maps");
         self.owed_maps(now);
+        sim::lap("4c owed maps");
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
         self.places_follow();
+        sim::lap("4c places follow");
         self.start_forms(now);
+        sim::lap("start forms");
         self.start_moves(now);
+        sim::lap("start moves");
         self.holders_there(now);
         self.follow_orders(now);
+        sim::lap("follow orders");
         self.take_parts(now);
         self.end_entries(now);
         self.write_forms(now);
+        sim::lap("write forms");
         // 4d. Forms' things made where the body stands, asked this tick, to the edit checker's thread (#6520).
         self.makes_out(now);
         // 4. What the tick's acts made loose or kept: its timers, in the same tick (F10b, #3476).
         self.set_loose(now);
+        sim::lap("set loose");
         // E14b: a body that left the seat or standing place its form put it in, by any act but a form of that same
         // thing, leaves that form's links too, in this tick (a listener who rises is no longer in the lecture's
         // audience; a dancer who steps off the floor is no longer a dancer).
@@ -11942,6 +11965,7 @@ impl Clock {
                 eprintln!("worldd: an ended leave's row was not cleared: {r}");
             }
         }
+        sim::lap("offer map and leaves");
         at[5] = mark();
         tilt::advance(&mut self.turns.0, &mut self.turns.1, &self.effects);
         remember_orders(&mut self.order_records, &self.effects);
@@ -12093,13 +12117,16 @@ impl Clock {
             {
                 thread::sleep(pause);
             }
+            sim::lap("before publish");
             self.publisher.publish(parts.clone());
+            sim::lap("publish");
             measures::FROZEN_KEPT.store(
                 self.publisher.counts().kept,
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
         self.sent_at_end();
+        sim::lap("sent at end");
         // 7. The answers thread appends, syncs, hands the synced tick to the view tier, then answers.
         let replies = std::mem::take(&mut self.replies);
         let bytes = inputs.as_ref().map_or(0, Vec::len) + record.as_ref().map_or(0, Vec::len);

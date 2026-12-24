@@ -1036,8 +1036,12 @@ impl Bodies {
             .runner
             .controller
             .commit_rebinds(&rebinds, || {
+                sim::lap("commit_map: checks");
                 town.install_then(maps.live, &maps.part, || {
-                    commit().map_err(|r| {
+                    sim::lap("town tree");
+                    let r = commit();
+                    sim::lap("live write");
+                    r.map_err(|r| {
                         let error = Refusal {
                             name: r.name,
                             detail: r.detail.clone(),
@@ -1054,11 +1058,15 @@ impl Bodies {
                     detail: r.detail,
                 })
             })?;
+        sim::lap("commit_map: rebinds and town's end");
         self.planner
             .install(maps.before, maps.worker, Arc::clone(&done.part));
+        sim::lap("commit_map: planner");
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
+        sim::lap("commit_map: runner");
         self.form_map = maps.after;
+        sim::lap("commit_map: old form map let go");
         self.planned.keep_map(&self.form_map);
         self.reached.clear();
         self.form_answers.clear();
