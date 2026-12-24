@@ -60,8 +60,9 @@ export const AUDIENCE_RULES = Object.freeze(['everyone', 'owner', 'linked', 'cre
 /** `place`: a node whose kind is a place (owner `place`), such as the place a thing stands in; a `state` need reads its
  *  fields through the link, never from the tree (contract T2: a parent means lifetime and frame only). */
 export const LINK_ENDS = Object.freeze(['soul', 'body', 'thing', 'place']);
-/** `joint`: a connector, where a part joins another (Engine v2 B17, #3338): its own `connector` kind and the kind it `mates` with. */
-export const POINT_ROLES = Object.freeze(['stand', 'grip', 'contact', 'outlet', 'joint']);
+/** `joint`: a connector, where a part joins another (Engine v2 B17, #3338): its own `connector` kind and the kind it `mates` with.
+ *  `hand_over`: where one apart from a load's crew takes it over on its way (#9142); its crew never holds it there. */
+export const POINT_ROLES = Object.freeze(['stand', 'grip', 'hand_over', 'contact', 'outlet', 'joint']);
 export const SLOT_ADMITS = Object.freeze(['body', 'thing']);
 /** A row's ends: the first and the last place of a row of slots, found by `place` (SA-D3, #2855). */
 export const ROW_ENDS = Object.freeze(['first', 'last']);
@@ -429,7 +430,7 @@ export function validateEntry(entry) {
     for (const k of ['connector', 'mates']) if ((pt.role === 'joint') !== (typeof pt[k] === 'string' && IDENT.test(pt[k]))) err(`${p}.${k}`, 'a joint point, and only one, names its connector kind and the kind it mates with, lower_snake_case');
     vec(pt.at_mm, `${p}.at_mm`, err);
     if (pt.yaw_mdeg !== undefined && !isInt(pt.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
-    if (pt.hand_offsets_mm !== undefined && (pt.role !== 'grip' || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
+    if (pt.hand_offsets_mm !== undefined && (!['grip', 'hand_over'].includes(pt.role) || !handOffsets(pt.hand_offsets_mm))) err(`${p}.hand_offsets_mm`, 'grip or hand_over only: two centered three-integer vectors in millimetres convertible to signed 64-bit micrometres');
     // E101.1: the brace a join point counts toward, the kind's own name for it (a rack frame's two posts)
     if (pt.brace !== undefined && pt.role !== 'joint') err(`${p}.brace`, 'a brace is named on a joint point only: the brace a join there counts toward');
     else if (pt.brace !== undefined && !(typeof pt.brace === 'string' && IDENT.test(pt.brace))) err(`${p}.brace`, 'the brace\'s name, lower_snake_case');
