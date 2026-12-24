@@ -12,9 +12,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use replica::effects::{
-    Actor, Body, Cause, Change, Effect, Envelope, Rest, TimerRec, TransferRec,
-};
+use replica::effects::{Actor, Body, Cause, Change, Effect, Envelope, Rest, TimerRec, TransferRec};
 use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::rules::json::Value as Json;
@@ -107,9 +105,10 @@ fn of(entry: &Json) -> Vec<Refill> {
         let mut needs = Vec::new();
         for need in list(form, "needs") {
             // (a need that says anything more is no plain "at most")
-            let plain = need.obj()?.iter().all(|(k, _)| {
-                matches!(k.as_str(), "need" | "field" | "at_most" | "says")
-            });
+            let plain = need
+                .obj()?
+                .iter()
+                .all(|(k, _)| matches!(k.as_str(), "need" | "field" | "at_most" | "says"));
             (plain && text(need, "need") == Some("state")).then_some(())?;
             needs.push((count(text(need, "field")?)?, whole(need.get("at_most"))?));
         }
@@ -132,26 +131,28 @@ fn of(entry: &Json) -> Vec<Refill> {
         }
         let takes = |(act, form): &(String, Json)| {
             let lowers = |(field, fill): &(&str, Fill)| {
-                list(form, "effects").iter().any(|e| match text(e, "change") {
-                    Some("set") if text(e, "field") == Some(*field) => {
-                        whole(e.get("by")).is_some_and(|by| by < 0)
-                            || whole(e.get("to")).is_some_and(|to| match fill {
-                                Fill::To(full) => to < *full,
-                                Fill::By(_) => to == 0,
-                            })
-                    }
-                    Some("transfer") => {
-                        text(e, "field") == Some(*field) && text(e, "from") == Some("this")
-                    }
-                    // (a pile's `take` makes one of its kind, and its count goes down by one with it)
-                    Some("create") => (entry.get("stock").and_then(Json::obj).unwrap_or(&[]))
-                        .iter()
-                        .any(|(_, pile)| {
-                            text(pile, "count") == Some(*field)
-                                && text(pile, "take") == Some(act.as_str())
-                        }),
-                    _ => false,
-                })
+                list(form, "effects")
+                    .iter()
+                    .any(|e| match text(e, "change") {
+                        Some("set") if text(e, "field") == Some(*field) => {
+                            whole(e.get("by")).is_some_and(|by| by < 0)
+                                || whole(e.get("to")).is_some_and(|to| match fill {
+                                    Fill::To(full) => to < *full,
+                                    Fill::By(_) => to == 0,
+                                })
+                        }
+                        Some("transfer") => {
+                            text(e, "field") == Some(*field) && text(e, "from") == Some("this")
+                        }
+                        // (a pile's `take` makes one of its kind, and its count goes down by one with it)
+                        Some("create") => (entry.get("stock").and_then(Json::obj).unwrap_or(&[]))
+                            .iter()
+                            .any(|(_, pile)| {
+                                text(pile, "count") == Some(*field)
+                                    && text(pile, "take") == Some(act.as_str())
+                            }),
+                        _ => false,
+                    })
             };
             let after = list(form, "effects")
                 .iter()
@@ -162,7 +163,7 @@ fn of(entry: &Json) -> Vec<Refill> {
         };
         let after = forms.iter().filter_map(takes).min()?;
         Some(Refill {
-            timer: Name::new(&format!("{ns}:{name}")).ok()?,
+            timer: Name::new(&format!("{ns}:{name}"))?,
             after: after.max(SOONEST),
             needs,
             fills,
