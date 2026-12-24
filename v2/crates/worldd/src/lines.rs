@@ -1254,8 +1254,9 @@ impl Lines {
     /// or could come to what stands on its way. `standing`: every body that stands on the ground, and the room about it.
     /// With nobody and nothing on its way a line goes by its course alone, and is found where that has it.
     pub(crate) fn awake(&self, standing: &dyn Fn(Micros) -> Vec<(Xz, i64)>) -> bool {
-        if self.kept.is_empty() {
-            return false;
+        // One that is being let go, first.
+        if self.kept.is_empty() || !self.strays.is_empty() {
+            return !self.strays.is_empty();
         }
         let now = self.now;
         let mut last = self.awake.lock().unwrap_or_else(|e| e.into_inner());
