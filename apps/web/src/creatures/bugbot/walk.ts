@@ -17,10 +17,11 @@ const HOLD = 0.56;                    // the part of a cycle a foot is down
 const TURN_R = 0.150;                 // turning by one radian counts as this much ground
 const DROP = 0.10;                    // seconds a lifted foot takes to come down when the ground stops passing
 const FULL = 0.965;                   // the longest a leg is ever drawn out
+const LOOSE = 0.045;                  // cycles a foot may be late to go up or early to come down
 const LIFT = 0.024, SEE = 1400, EVERY = 50;
 const GROUP = [0, 0.5, 0, 0.5, 0, 0.5]; // left front, right middle, left back go together; then the others
 
-type Foot = { at: V; up: boolean; from: V; to: V; p0: number; p1: number; k: number; clock: number; toe: number; most: number };
+type Foot = { at: V; up: boolean; from: V; to: V; p0: number; p1: number; k: number; clock: number; toe: number; most: number; late: number; early: number; cut: boolean };
 type Glimpse = { x: number; z: number; yaw: number; p: number };
 /** A value that follows its aim like a sprung thing: `w` how fast, `d` how much it swings past (1 not at all). */
 class Spring {
@@ -42,7 +43,7 @@ export class Walk {
   stretch = 0;
   readonly size: number;
   private readonly seed: number; private readonly list: Bone[]; private readonly rest: V[]; private readonly ground: Ground;
-  private p = 0; private last: State | null = null; private speed = 0; private still = 0; private sunk = 0;
+  private p = 0; private last: State | null = null; private speed = 0; private still = 0; private began = 0; private sunk = 0;
   private readonly head = [new Spring(15, 0.82), new Spring(13, 0.85), new Spring(11, 0.75)];
   private readonly body = [new Spring(9, 0.9), new Spring(10, 0.7), new Spring(10, 0.8), new Spring(6, 0.9)]; // height, pitch, roll, yaw
   private readonly slope = [new Spring(7, 1), new Spring(7, 1), new Spring(9, 1)];
@@ -56,8 +57,9 @@ export class Walk {
     for (let k = 0; k < ANTENNA_BONES * 4; k++) { const n = (k >> 1) % ANTENNA_BONES; this.feeler.push(new Spring(19 - n * 3.2, 0.26 + 0.03 * n)); }
   }
 
-  private stand(leg: number, g: { x: number; z: number; yaw: number }): V {
-    const f = LEGS[leg].foot, c = Math.cos(g.yaw), s = Math.sin(g.yaw), k = this.size;
+  /** Where a foot belongs when the body is at `g`. `run` draws the forelegs in, which stand far out in front at rest. */
+  private stand(leg: number, g: { x: number; z: number; yaw: number }, run = 0): V {
+    const at = LEGS[leg].foot, f = [at[0], 0, at[2] - (leg % 3 === 0 ? 0.026 : 0) * run], c = Math.cos(g.yaw), s = Math.sin(g.yaw), k = this.size;
     const x = g.x + (f[0] * c + f[2] * s) * k, z = g.z + (-f[0] * s + f[2] * c) * k;
     return [x, this.ground(x, z, this.place.y), z];
   }
@@ -89,9 +91,9 @@ export class Walk {
     const g = this.place = { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000, yaw: yawOf(s) };
     g.y = this.ground(g.x, g.z, g.y); this.p = HOLD - 0.01 + (chance(this.seed, 5) < 0.5 ? 0 : 0.5); this.speed = s.speed / 1000; this.still = 1;
     this.feet.length = 0;
-    LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1 }); });
+    LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1, late: 0, early: 0, cut: false }); });
     for (const q of [...this.head, ...this.body, ...this.slope, ...this.feeler, this.push]) q.set(0);
-    this.last = s; this.sunk = 0;
+    this.last = s; this.sunk = 0; this.began = this.p;
   }
 
   step(now: State, dt: number, at: Ahead): V[] {
@@ -102,47 +104,50 @@ export class Walk {
     g.x = now.x / 1000; g.z = now.z / 1000; g.yaw += angleTo(yawOf(now), g.yaw); g.y = this.ground(g.x, g.z, now.y / 1000);
     const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 ? (g.yaw - yaw0) / dt : 0; this.speed = v;
     const { list, rest } = this.look(now, at), resting = rest - this.p < 0.012;
-    this.still = resting ? this.still + dt : 0;
+    this.still = resting ? this.still + dt : 0; if (resting) this.began = this.p;
     this.walk(list, rest, resting, dt);
     this.carry(now, list, push, spin, dt);
     return this.pose;
   }
 
   /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */
-  private behind(group: number, list: Glimpse[]) {
+  private behind(group: number, list: Glimpse[], run: number) {
     const here = list[0], next = this.when(list, here.p + 0.12); let most = -1;
     this.feet.forEach((f, i) => {
       if (GROUP[i] !== group) return;
-      const a = this.stand(i, here), b = this.stand(i, next), x = b[0] - a[0], z = b[2] - a[2], l = Math.hypot(x, z); if (l < 1e-5) return;
+      const a = this.stand(i, here, run), b = this.stand(i, next, run), x = b[0] - a[0], z = b[2] - a[2], l = Math.hypot(x, z); if (l < 1e-5) return;
       most = Math.max(most, ((a[0] - f.at[0]) * x + (a[2] - f.at[2]) * z) / (l * l) * 0.12);
     });
     return most;
   }
 
   private walk(list: Glimpse[], rest: number, resting: boolean, dt: number) {
-    const F = this.feet, here = list[0], swings = [0, 0.5].map((g) => F.some((f, i) => GROUP[i] === g && f.up));
+    const F = this.feet, here = list[0], run = smooth(0.06, 0.34, this.speed / this.size) * clamp((rest - this.p) / 0.6), settled = rest - this.p > 1.2 && this.p - this.began > 1.2, swings = [0, 0.5].map((g) => F.some((f, i) => GROUP[i] === g && f.up));
     F.forEach((f, i) => {
       const c = this.p + GROUP[i], k = Math.floor(c);
       // It is due once its hold is over; if the way was too short then, it goes later in the same turn, never while the others are up.
-      if (!f.up && !resting && c - k >= HOLD && f.k !== k && rest - this.p > 0.05 && !swings[GROUP[i] ? 0 : 1]) {
+      if (!f.up && !resting && c - k >= HOLD + (settled ? f.late : 0) && f.k !== k && rest - this.p > 0.05 && !swings[GROUP[i] ? 0 : 1]) {
         f.k = k; f.up = true; f.clock = 0; f.from = f.at; f.p0 = this.p;
         // From a standing start the feet that carry are not ahead of the body as they are in full walk: then this step is a short one.
-        f.most = clamp(REACH - this.behind(GROUP[i] ? 0 : 0.5, list), 0.18, 1 - HOLD);
+        // No two steps alike: this one comes down a little early, the next goes up a little late. Neither ever takes a foot from the ground.
+        f.early = settled ? LOOSE * chance(this.seed, k, 40 + i) : 0; f.late = LOOSE * chance(this.seed, k + 1, 50 + i);
+        f.most = clamp(REACH - this.behind(GROUP[i] ? 0 : 0.5, list, run), 0.18, 1 - HOLD);
       }
       if (!f.up) { f.toe = 0; return; }
       if (f.clock === 0) {
-        f.p1 = Math.min(Math.max(f.k + 1 - GROUP[i], f.p0 + 0.18), f.p0 + f.most, Math.max(rest, f.p0 + 0.03));
-        f.to = this.stand(i, this.when(list, Math.min(f.p1 + HOLD / 2, rest)));
-        if (resting) { f.clock = DROP; f.from = f.at; f.p0 = 0; } // the ground stopped passing: come down by the clock
+        const due = Math.max(f.k + 1 - GROUP[i] - f.early, f.p0 + 0.18), cut = Math.min(f.p0 + f.most, Math.max(rest, f.p0 + 0.03));
+        f.cut = cut < due; f.p1 = Math.min(due, cut);
+        f.to = this.stand(i, this.when(list, Math.min(f.cut ? f.p1 + HOLD / 2 : (f.p1 + f.k + 1 - GROUP[i] + HOLD + f.late) / 2, rest)), run);
+        if (resting) { f.cut = true; f.clock = DROP; f.from = f.at; f.p0 = 0; } // the ground stopped passing: come down by the clock
       }
       if (f.clock > 0) { f.p0 += dt / f.clock; f.to = this.stand(i, here); }
       const u = f.clock > 0 ? clamp(f.p0) : clamp((this.p - f.p0) / Math.max(1e-4, f.p1 - f.p0));
       if (u >= 1) {
         f.at = f.to; f.up = false; f.toe = 0;
-        if (f.clock <= DROP) this.p = Math.max(this.p, f.k + 1 - GROUP[i]); // a step cut short is still a step: the others are next
+        if (f.cut && f.clock <= DROP) this.p = this.began = Math.max(this.p, f.k + 1 - GROUP[i]); // a step cut short is still a step: the others are next
         return;
       }
-      const far = clamp(len(sub(f.to, f.from)) / (0.05 * this.size), 0.35, 1), e = smooth(0.04, 0.96, u), q = mix3(f.from, f.to, e);
+      const far = clamp(len(sub(f.to, f.from)) / (0.05 * this.size), 0.35, 1), e = mix(u, smooth(0, 1, u), 0.72), q = mix3(f.from, f.to, e);
       q[1] = mix(f.from[1], f.to[1], e) + LIFT * this.size * far * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.85)), 0.9);
       f.at = q; f.toe = 0.42 * far * Math.sin(Math.PI * u);
     });
@@ -177,10 +182,10 @@ export class Walk {
     const own = this.feet.map((f) => this.own(f.at)), mean = own.reduce((s, q) => s + q[1], 0) / 6;
     const side = (pick: (i: number) => boolean) => { let s = 0, n = 0; own.forEach((q, i) => { if (!this.feet[i].up && pick(i)) { s += q[1]; n++; } }); return n ? s / n : mean; };
     const fall = Math.atan2(side((i) => i % 3 === 2) - side((i) => i % 3 === 0), 0.27), roll = Math.atan2(side((i) => i < 3) - side((i) => i >= 3), 0.27);
-    const dy = this.slope[2].to(side(() => true), dt) + this.body[0].to(low, dt) + moves * 0.0022 * Math.cos(2 * c) + (1 - moves) * 0.0014 * Math.sin(t * 1.9 + S);
-    const p = this.body[1].to(lean - 0.030 * slow, dt) + this.slope[0].to(fall, dt), r = this.body[2].to(-0.08 * clamp(spin, -3, 3) * this.speed, dt) + this.slope[1].to(roll, dt) + moves * 0.016 * Math.sin(c), w = this.body[3].to(turnBody, dt);
+    const dy = this.slope[2].to(side(() => true), dt) + this.body[0].to(low, dt) + moves * (0.0048 * Math.cos(2 * c) + 0.0012 * Math.sin(c + 0.6)) + (1 - moves) * 0.0016 * Math.sin(t * 1.9 + S);
+    const p = this.body[1].to(lean - 0.030 * slow, dt) + this.slope[0].to(fall, dt) + moves * 0.014 * Math.sin(2 * c + 0.9), r = this.body[2].to(-0.08 * clamp(spin, -3, 3) * this.speed, dt) + this.slope[1].to(roll, dt) + moves * 0.036 * Math.sin(c + 0.35), w = this.body[3].to(turnBody, dt) + moves * 0.022 * Math.cos(c);
     const M = this.pose, E = euler(w, p, r);
-    M[0] = this.list[0].bind; M[1] = [...E.slice(0, 12), BODY[0] + moves * 0.0022 * Math.sin(c), BODY[1] + dy, BODY[2], 1];
+    M[0] = this.list[0].bind; M[1] = [...E.slice(0, 12), BODY[0] + moves * 0.0055 * Math.sin(c), BODY[1] + dy, BODY[2], 1];
     const neck = this.rest[2]; M[2] = times(M[1], times([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, neck[12], neck[13], neck[14], 1], euler(hy - w * 0.6, hp - p * 0.7, hr - r * 0.7)));
 
     // Feelers: each joint is a soft spring, the outer ones softer; they lag behind, swing past and come to rest.

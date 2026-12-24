@@ -10,7 +10,7 @@ export type Glazes = {
   limb: string; bandDark: string; bandWarm: string; tip: string; under: string; underLit: string; eye: string; eyeLit: string; mask: string;
 };
 export const COLOURINGS: Record<string, Glazes> = {
-  amber: { body: '#e06408', deep: '#b63a06', rust: '#6e1c0a', pale: '#efe6cd', spot: '#2ba6d6', spotDeep: '#0d5c9c', spotEdge: '#0a1030', lip: '#ec7a12', limb: '#e9dcc0', bandDark: '#1c0d0b', bandWarm: '#8c2c0c', tip: '#e4701a', under: '#030b0b', underLit: '#2c7f76', eye: '#050609', eyeLit: '#16243c', mask: '#ece4cb' },
+  amber: { body: '#e06408', deep: '#b63a06', rust: '#6e1c0a', pale: '#efe6cd', spot: '#2ba6d6', spotDeep: '#0d4f8c', spotEdge: '#0a1030', lip: '#ec7a12', limb: '#e9dcc0', bandDark: '#1c0d0b', bandWarm: '#8c2c0c', tip: '#e4701a', under: '#030b0b', underLit: '#2c7f76', eye: '#050609', eyeLit: '#16243c', mask: '#ece4cb' },
   violet: { body: '#4f7fc4', deep: '#6a3f9e', rust: '#3a1a58', pale: '#d9d3ea', spot: '#12121c', spotDeep: '#07070d', spotEdge: '#2b1746', lip: '#e2622a', limb: '#ef7a2c', bandDark: '#a3300e', bandWarm: '#d9551a', tip: '#f08a34', under: '#0a0714', underLit: '#45306e', eye: '#0a2f38', eyeLit: '#2fb3b0', mask: '#9a5fae' },
   lemon: { body: '#f0b21c', deep: '#dc860e', rust: '#94560c', pale: '#f6f0dc', spot: '#1c66a8', spotDeep: '#0c3566', spotEdge: '#e9efe9', lip: '#f3efe0', limb: '#d99a3a', bandDark: '#1d120a', bandWarm: '#7a4712', tip: '#2a1a0c', under: '#0b0a08', underLit: '#4a4530', eye: '#060608', eyeLit: '#2a2a36', mask: '#f3ecd4' },
   rose: { body: '#dd4a6c', deep: '#b8244e', rust: '#5f0f2c', pale: '#f3dfd6', spot: '#151018', spotDeep: '#08060a', spotEdge: '#5a1230', lip: '#f0a02c', limb: '#ef9a3e', bandDark: '#8a2a12', bandWarm: '#d8601e', tip: '#d43a78', under: '#04130f', underLit: '#1f7a5e', eye: '#0a1c34', eyeLit: '#3f8fd0', mask: '#efb04a' },
@@ -80,7 +80,7 @@ function brushes(pot: Pots, shell: Form): Record<string, Brush> {
         if (o.dark) u *= 1 - 0.42 * v; // a drop with its point down
         const w = Math.atan2(v, u), e = Math.hypot(u, v) * (1 + 0.05 * Math.sin(2 * w + o.a) + 0.035 * Math.sin(3 * w + o.s * 9)) + 0.05 * f, line = 0.5 + 0.5 * Math.sin(w * 34 + 2.2 * Math.sin(w * 9 + o.a) + 5 * mist(P, 120, o.a));
         const all = 1 - smooth(0.97, 1.05, e); if (all <= 0 && e > 1.4) continue;
-        over(d, pot.rust, 0.35 * (1 - smooth(1.0, 1.30, e)) * (1 - all)); over(d, pot.spotEdge, all);
+        over(d, pot.rust, 0.35 * (1 - smooth(1.0, 1.30, e)) * (1 - all)); over(d, o.dark ? pot.spotDeep : pot.spotEdge, all);
         d.h += 0.00050 * (1 - smooth(0.84, 1.10, e)) * smooth(0.50, 0.92, e);                    // a low wall of glaze round it
         if (!o.dark) {
           const inn = 1 - smooth(0.66, 0.78, e + 0.05 * fine), depth = smooth(0.05, 0.75, e); over(d, pot.spot, inn); over(d, pot.spotDeep, inn * clamp(0.85 * depth * depth + 0.30 * (line - 0.5) * smooth(0.12, 0.5, e)));
