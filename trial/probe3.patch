@@ -1,0 +1,58 @@
+diff --git a/v2/crates/worldd/src/bodies.rs b/v2/crates/worldd/src/bodies.rs
+index 6d144e8642..2a69a2d411 100644
+--- a/v2/crates/worldd/src/bodies.rs
++++ b/v2/crates/worldd/src/bodies.rs
+@@ -4677,6 +4677,10 @@ impl Bodies {
+         (out, walked)
+     }
+ 
++    pub(crate) fn placing_n2(&self, a: Id, b: Id) -> (bool, bool, bool) {
++        (self.place_moves.contains_key(&(a, b)), self.places_off.contains_key(&(a, b)), self.places_again.contains_key(&a))
++    }
++
+     /// Whether two bodies, each with the place it walks to, are in each other's way (#8145): the straight way of each
+     /// comes nearer the other than both have room. Where only one is in the way, its own walk clears it.
+     fn ways_meet(&self, (a, to_a): (Id, Vec3), (b, to_b): (Id, Vec3)) -> bool {
+@@ -4703,7 +4707,9 @@ impl Bodies {
+         let (activity, body) = key;
+         let started = by.or_else(|| self.mint.mint().ok()).and_then(|id| {
+             let began = place_gap(self.runner.controller.body(body)?.pose.position, to);
+-            self.walk_own(body, node, to, id, activity).ok()?;
++            let got = self.walk_own(body, node, to, id, activity);
++            if by.is_some() { eprintln!("N2V walk of {body:?} to {} {} from {began}: {:?}", to.x / 1000, to.z / 1000, got.as_ref().map(|_| ()).map_err(|e| format!("{e:?}"))); }
++            got.ok()?;
+             Some((id, began))
+         });
+         match started {
+diff --git a/v2/crates/worldd/src/engine/required_leave.rs b/v2/crates/worldd/src/engine/required_leave.rs
+index 596d50e0bd..e454c7d7b9 100644
+--- a/v2/crates/worldd/src/engine/required_leave.rs
++++ b/v2/crates/worldd/src/engine/required_leave.rs
+@@ -1153,6 +1153,18 @@ impl Engine {
+         // Why there is none is read anew each pass: it is said only while it is so.
+         self.departures.no_back.remove(&crew);
+         let does = self.walk_back_now(t, b, crew, now, busy);
++        if now.rem_euclid(1_000_000) < 50_000 || matches!(does, Back::Hold) {
++            let c = &b.runner.controller;
++            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
++            let at = self.ends_now(t, c, crew).map(|e| (mm(e.0.1), mm(e.1.1)));
++            let r = self.departures.returning.get(&crew);
++            let hands: Vec<_> = self.activities.members(crew).unwrap_or_default().iter().map(|m| (
++                show(m.body), busy(crew, m.body), b.asking(m.body), b.moving(m.body).is_some(), b.placing_n2(crew, m.body),
++            )).collect();
++            eprintln!("N2V {} ms: {} at {at:?} to {:?} going {:?} seen {:?} leads {:?} hands(busy asking moving placing) {hands:?}", now / 1000,
++                match &does { Back::Hold => "hold".to_string(), Back::Looking => "looking".into(), Back::Turning => "turning".into(), Back::Go(p, _, u) => format!("go {:?} under way {u}", mm(p.4)) },
++                r.map(|r| (mm(r.front), mm(r.back))), r.and_then(|r| r.going).map(|g| mm(g.0)), r.map(|r| (mm(r.seen.0), r.seen.1 / 1000)), r.map(|r| r.leads));
++        }
+         self.departures.back_said(crew, does)
+     }
+ 
+@@ -1228,6 +1240,8 @@ impl Engine {
+                 let beside = self.places_beside(t, b, crew, now).unwrap_or_default();
+                 found.extend(beside);
+                 let next = u.tries % found.len().max(1);
++                eprintln!("N2V {} ms: tries {} places {:?} no back {:?}", now / 1000, u.tries,
++                    found.iter().map(|r| (r.front.x / 1000, r.front.z / 1000, r.back.x / 1000, r.back.z / 1000)).collect::<Vec<_>>(), why.as_ref().map(|w| w.said().name));
+                 found.drain(..next);
+             }
+             let Some(r) = found.into_iter().next() else {
