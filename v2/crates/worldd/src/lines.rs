@@ -471,6 +471,8 @@ pub struct Lines {
     down: BTreeSet<Id>,
     /// Those that say they go on a line that has none of them, and whether a creator put them elsewhere.
     strays: BTreeMap<Id, bool>,
+    /// Those of them that stand where they were let go since: the walkers learn of it as of a stop.
+    left: BTreeSet<Id>,
     /// When it was last asked whether the world has to stay awake for them, and the answer ([`Lines::awake`]).
     awake: std::sync::Mutex<Option<(Micros, bool)>>,
     /// The time of the last tick.
@@ -964,11 +966,12 @@ impl Lines {
 
     /// Each one, and all it hauls, and whether somebody is about where it is: always, for one that runs no line and stands.
     pub(crate) fn comes_and_goes(&self) -> impl Iterator<Item = (Id, bool)> + '_ {
-        self.kept.iter().flat_map(|(&id, k)| {
+        let all = self.kept.iter().flat_map(|(&id, k)| {
             let near = k.under.as_ref().is_none_or(|u| u.near);
             let behind = k.under.iter().flat_map(|u| &u.behind).map(|b| b.thing);
             [id].into_iter().chain(behind).map(move |id| (id, near))
-        })
+        });
+        all.chain(self.left.iter().map(|&id| (id, true)))
     }
 
     /// Where each one under way is at `at`, and how far about there anything has to be for it to matter now, µm; as often as
@@ -1098,10 +1101,16 @@ impl Lines {
     /// elsewhere, and stands there as any thing does.
     fn leave(&mut self, on: &On<'_>, slots: &mut Slots) -> Vec<Effect> {
         let mut out = Vec::new();
+        let hauled = |id: Id| {
+            let mut all = self.kept.values().flat_map(|k| &k.under).flat_map(|u| &u.behind);
+            all.any(|b| b.thing == id)
+        };
+        self.left.retain(|&thing| on.live.handle(thing).is_some() && !hauled(thing));
         for (thing, moved) in std::mem::take(&mut self.strays) {
             if on.live.handle(thing).is_none() {
                 continue;
             }
+            self.left.insert(thing);
             let there = |c: Course| -> R<Change> {
                 let (at, yaw, _) = stands_at(&c.load()?, on.now)?;
                 put_down(on.live, thing, at, yaw)
