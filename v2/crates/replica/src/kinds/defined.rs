@@ -2386,7 +2386,11 @@ mod tests {
         for (bad, at, most) in [
             (sent(past, 0), "state.left.max", NUMBER_MOST),
             (sent(9, past), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
-            (sent(9, i128::MAX), "points.grip.at_mm.0", OWN_LENGTH_MOST_MM),
+            (
+                sent(9, i128::MAX),
+                "points.grip.at_mm.0",
+                OWN_LENGTH_MOST_MM,
+            ),
         ] {
             let (name, detail) = read_new(bad.as_bytes(), &|_| false).unwrap_err();
             assert_eq!(name, "kind.invalid", "{detail}");
@@ -2406,9 +2410,8 @@ mod tests {
                 r#"{{"format": "souls-entry/1", "kind": "yard:urn", "owner": "thing", {own}, "links": {{"guest": {{"n": 1, "from": "body", "most": 4, "audience": {{"rule": "everyone"}}, "within_mm": {LENGTH_MOST_MM}}}}}}}"#
             )
         };
-        let point = |n: i128| {
-            format!(r#""points": {{"grip": {{"role": "grip", "at_mm": [0, 0, {n}]}}}}"#)
-        };
+        let point =
+            |n: i128| format!(r#""points": {{"grip": {{"role": "grip", "at_mm": [0, 0, {n}]}}}}"#);
         let slot = |n: i128| {
             format!(
                 r#""slots": {{"on": {{"admits": "thing", "most": 2, "places_mm": [[0, 0, 0], [{n}, 0, 0]], "fits_mm": [90, 90, 90]}}}}"#
