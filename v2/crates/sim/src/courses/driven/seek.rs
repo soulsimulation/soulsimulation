@@ -22,8 +22,8 @@ const LINES: usize = 3;
 const STUCK: usize = 400;
 /// How many blocks a slice judges at most for each of its poses.
 pub(super) const BLOCKS_A_POSE: usize = 128;
-/// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
-/// rather than about, and a way may be a few hundredths longer than the shortest.
+/// How much what is left of a way counts, in hundredths of what is gone: twice as much, so the search goes on rather
+/// than about, and a way may be a little longer than the shortest.
 const ON: i64 = 200;
 /// For how many poses the ground is asked at most.
 const ASKS_MOST: usize = 100_000;
@@ -80,6 +80,9 @@ enum Stage {
     Way(Line),
 }
 
+/// The lines where the ground ends about some square of it.
+type Ends = Arc<Vec<[Xz; 2]>>;
+
 /// The search for a way, in slices ([`Seek::go`]).
 pub struct Seek {
     pub ground: Ground,
@@ -88,7 +91,7 @@ pub struct Seek {
     to: Xz,
     pub(super) blocks: Blocks,
     /// By square of [`EASY`]: where the ground ends within the thing's reach of it, and whether its middle is ground.
-    easy: BTreeMap<(i64, i64), (Arc<Vec<[Xz; 2]>>, bool)>,
+    easy: BTreeMap<(i64, i64), (Ends, bool)>,
     stage: Stage,
     tried: Vec<Tried>,
     open: BinaryHeap<Reverse<(i64, usize)>>,
@@ -98,12 +101,8 @@ pub struct Seek {
     pub(super) most: usize,
     since: usize,
     lines: usize,
-    pub(super) stuck: usize,
-    pub(super) on: i64,
-    /// How many poses were tried in all, and for how many the ground was asked; and how many of these at most.
-    pub(super) poses: usize,
-    pub(super) asked: usize,
-    pub(super) asks_most: usize,
+    /// For how many poses the ground was asked.
+    asked: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
     /// Set once nothing more can be proven.
@@ -133,11 +132,7 @@ impl Seek {
             most: BLOCKS_MOST,
             since: 0,
             lines: 0,
-            stuck: STUCK,
-            on: ON,
-            poses: 0,
             asked: 0,
-            asks_most: ASKS_MOST,
             short: false,
             cut: false,
             nearest: None,
@@ -334,13 +329,12 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
-        let may = self.tries > 0 && self.asked < self.asks_most && self.since < self.stuck;
+        let may = self.tries > 0 && self.asked < ASKS_MOST && self.since < STUCK;
         let Some(Reverse((_, k))) = self.open.pop().filter(|_| may) else {
             return self.other();
         };
         self.tries -= 1;
         self.since += 1;
-        self.poses += 1;
         let way = if self.there(self.tried[k].pose) {
             self.way(k, Vec::new())
         } else {
@@ -360,7 +354,7 @@ impl Seek {
         let Stage::Way(line) = &self.stage else {
             return None;
         };
-        if self.tries == 0 || self.asked >= self.asks_most || self.lines >= LINES {
+        if self.tries == 0 || self.asked >= ASKS_MOST || self.lines >= LINES {
             return Some(self.none(near));
         }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
@@ -547,7 +541,7 @@ impl Seek {
             next,
         });
         self.open
-            .push(Reverse((come + left / 100 * self.on, self.tried.len() - 1)));
+            .push(Reverse((come + left / 100 * ON, self.tried.len() - 1)));
     }
 
     /// The poses to pose `k`, and `last` on from there.

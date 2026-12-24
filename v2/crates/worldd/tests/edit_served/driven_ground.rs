@@ -592,7 +592,8 @@ fn i4932_one_whose_driver_leaves_the_world_stands_and_is_free() {
         .unwrap();
     let far = there[1] - stands.at[1] / 1_000;
     println!("#4932 left: it stands {far} mm on");
-    assert!((0..8_000).contains(&far), "{there:?}, {stands:?}");
+    // From its full pace, 5 m/s, it brakes at 1.5 m/s² within 8.33 m; and two steps of the world for the word of it.
+    assert!((0..=8_334 + 500).contains(&far), "{there:?}, {stands:?}");
     goes(
         &y,
         &mut bea,
