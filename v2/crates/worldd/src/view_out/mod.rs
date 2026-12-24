@@ -3980,10 +3980,15 @@ impl<S: ObjectStore> PublicWriter<S> {
             None => self.chunk_start,
         }
     }
+    // TRIAL, never merged: with SOULS_TRIAL_FIRST_ROUND the first generation closes after its first part.
+    fn full(&self) -> bool {
+        let first = self.closed.is_empty() && std::env::var_os("SOULS_TRIAL_FIRST_ROUND").is_some();
+        let most = if first { 1 } else { self.generation_parts };
+        self.generation_parts > 0 && self.player.next() >= most
+    }
     /// Whether the current generation is full and nothing is open (#3825).
     fn rollover_due(&self) -> bool {
-        self.generation_parts > 0
-            && self.player.next() >= self.generation_parts
+        self.full()
             && self.chunks.is_empty()
             && !self.force_remainder
     }
@@ -6118,8 +6123,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.last_to = Some(sp.to);
         // The pointer goes with them unless the part starts a generation (its pointer names the new baseline, written
         // after it) or a removal's text is derived (written on its own below, before the pointer).
-        let generation_full =
-            self.generation_parts > 0 && self.player.next() >= self.generation_parts;
+        let generation_full = self.full();
         let with_pointer = !generation_full && with_text;
         if with_pointer {
             let (pointer, at) = self.pointer_bytes(None)?;

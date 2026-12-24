@@ -37,6 +37,7 @@
 # - Pages refuse framing by other sites; API answers are not indexed. Neither replaces a header the answer already has.
 # - When an origin cannot answer, a page a browser asked for gets today's poster ("back in a moment"), as before.
 https://soul.game {
+	encode zstd gzip
 	header {
 		?X-Frame-Options SAMEORIGIN
 		?Content-Security-Policy "frame-ancestors 'self'"
