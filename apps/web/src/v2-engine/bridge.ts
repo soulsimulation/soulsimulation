@@ -857,8 +857,9 @@ export class V2Bridge {
       // #6812: the body is drawn in the drawn frame of the thing it is in (a moored boat's bob and roll)
       if (seat) { seat.in = this.pageKey(thing); seat.of = thing.kind; }
       if (seat) p[1] -= seat.height;
-      // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it)
-      if (seat && !seat.lie && !seat.ride) {
+      // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it). So
+      // does somebody lying (#10253): the feet that way and the head the other, whichever way it walked up
+      if (seat && !seat.ride) {
         const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
       }

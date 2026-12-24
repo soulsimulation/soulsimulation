@@ -1,7 +1,7 @@
 // #9596: glass mirrors the inside of the space it stands in: one picture of it from one point (../inside-mirror.ts), in
 // place of the sky's light those materials read, so no texture lookup is added. `full` only.
 import * as THREE from 'three';
-import { isFilm, setFilmReflection } from '../glass-film.ts';
+import { isFilm, isPane, setFilmReflection } from '../glass-film.ts';
 import { InsideMirror } from '../inside-mirror.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPatch, type LookFrameContext } from '../registry.ts';
@@ -55,7 +55,7 @@ vec3 mirrorMeet( vec3 ray ) {
 const wanted = (group: 'orbs' | 'glass', { reflections: v, subjects }: LookRecord) => v[group] && !!subjects.box;
 registerLookPatch({
   id: 'reflections', order: 210, uniforms: mirrorPlace,
-  applies: (material, object, record, tier) => tier === 'full' && (['orbs', 'glass'] as const).some((g) => wanted(g, record) && isFilm(g, material, object, record)),
+  applies: (material, object, record, tier) => tier === 'full' && (['orbs', 'glass'] as const).some((g) => wanted(g, record) && isFilm(g, material, object, record)) && !isPane(material, object, record), // thick panes have two sides, and look it up themselves (../pane-glass.ts)
   patch: (shader) => {
     const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment, name = '#include <envmap_physical_pars_fragment>';
     // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
