@@ -91,6 +91,10 @@ pub struct Seek {
     pub(super) most: usize,
     since: usize,
     lines: usize,
+    pub(super) stuck: usize,
+    pub(super) on: i64,
+    /// How many poses were tried in all.
+    pub(super) poses: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
     /// Set once nothing more can be proven.
@@ -118,6 +122,9 @@ impl Seek {
             most: BLOCKS_MOST,
             since: 0,
             lines: 0,
+            stuck: STUCK,
+            on: ON,
+            poses: 0,
             short: false,
             cut: false,
             nearest: None,
@@ -286,12 +293,13 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
-        let may = self.tries > 0 && self.since < STUCK;
+        let may = self.tries > 0 && self.since < self.stuck;
         let Some(Reverse((_, k))) = self.open.pop().filter(|_| may) else {
             return self.other();
         };
         self.tries -= 1;
         self.since += 1;
+        self.poses += 1;
         let way = if self.there(self.tried[k].pose) {
             self.way(k, Vec::new())
         } else {
@@ -352,10 +360,13 @@ impl Seek {
         };
         let far = |k: usize| len([line.at[k][0] - p[0], line.at[k][1] - p[1]]) + line.left[k];
         let last = line.at.len() - 1;
-        for k in (next.saturating_sub(1).max(1)..=(next + 4).min(last)).rev() {
-            if self.blocks.sees(&self.ground, p, line.at[k]) {
-                return (far(k) + turning(&self.make, pose, p, line.at[k]), k);
+        let seen = |blocks: &mut Blocks, k: &usize| blocks.sees(&self.ground, p, line.at[*k]);
+        let near = [(next + 1).min(last), next, next.saturating_sub(1).max(1)];
+        if let Some(mut k) = near.into_iter().find(|k| seen(&mut self.blocks, k)) {
+            while k < last && k > next && seen(&mut self.blocks, &(k + 1)) {
+                k += 1;
             }
+            return (far(k) + turning(&self.make, pose, p, line.at[k]), k);
         }
         // Behind a corner: only when there is nothing better.
         (far(next) + 2 * self.make.turn, next)
@@ -487,7 +498,7 @@ impl Seek {
             next,
         });
         self.open
-            .push(Reverse((come + left / 100 * ON, self.tried.len() - 1)));
+            .push(Reverse((come + left / 100 * self.on, self.tried.len() - 1)));
     }
 
     /// The poses to pose `k`, and `last` on from there.

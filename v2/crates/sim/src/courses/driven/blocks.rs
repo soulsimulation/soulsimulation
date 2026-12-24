@@ -6,7 +6,7 @@
 //! between them, and where they do there may be one.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
 use std::sync::Arc;
 
 use super::{COVERS, Ground, Make, len};
@@ -45,8 +45,9 @@ pub(super) struct Blocks {
     wide: i64,
     /// Where the ground ends, by the walkers' own squares.
     squares: BTreeMap<(i64, i64), Arc<Vec<Edge>>>,
-    /// Each block judged, and for one that is split the edges near it.
-    judged: BTreeMap<Block, (Is, Arc<Vec<Edge>>)>,
+    /// Each block judged, and for one that is split the edges near it. Only looked up, never gone through: its order is
+    /// not the same on every machine.
+    judged: HashMap<Block, (Is, Arc<Vec<Edge>>)>,
     /// Places taken out: the thing was tried there and did not come through.
     plugs: Vec<(Xz, i64)>,
     /// How many blocks were judged.
@@ -99,7 +100,7 @@ impl Blocks {
             round,
             wide: make.half[0].min(make.half[1]),
             squares: BTreeMap::new(),
-            judged: BTreeMap::new(),
+            judged: HashMap::new(),
             plugs: Vec::new(),
             read: 0,
         }
@@ -222,13 +223,23 @@ impl Blocks {
 
     /// The block that holds `p`, and whether it is free.
     pub fn find(&mut self, ground: &Ground, p: Xz) -> (Block, bool) {
-        let mut depth = 0;
-        loop {
+        self.find_from(ground, p, 0)
+    }
+
+    /// The same, looked for first at the size `depth` halvings give: that of the block beside it, most often its own.
+    fn find_from(&mut self, ground: &Ground, p: Xz, mut depth: u8) -> (Block, bool) {
+        let of = |depth: u8| {
             let s = SIDE >> depth;
-            let b = (depth, p[0].div_euclid(s), p[1].div_euclid(s));
-            match self.is(ground, b) {
+            (depth, p[0].div_euclid(s), p[1].div_euclid(s))
+        };
+        // A block is judged only where the one it is a quarter of is split.
+        while depth > 0 && !self.judged.contains_key(&of(depth)) {
+            depth -= 1;
+        }
+        loop {
+            match self.is(ground, of(depth)) {
                 Is::Split => depth += 1,
-                is => return (b, is == Is::Free),
+                is => return (of(depth), is == Is::Free),
             }
         }
     }
@@ -269,11 +280,12 @@ impl Blocks {
     pub fn sees(&mut self, ground: &Ground, a: Xz, b: Xz) -> bool {
         let d = [b[0] - a[0], b[1] - a[1]];
         let far = len(d);
-        let mut gone = 0;
+        let (mut gone, mut depth) = (0, 0);
         loop {
             let on = |k: usize| a[k] + (i128::from(d[k]) * i128::from(gone) / i128::from(far.max(1))) as i64;
             let p = if gone >= far { b } else { [on(0), on(1)] };
-            let (block, free) = self.find(ground, p);
+            let (block, free) = self.find_from(ground, p, depth);
+            depth = block.0;
             if !free || gone >= far {
                 return free;
             }
