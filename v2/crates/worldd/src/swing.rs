@@ -295,14 +295,15 @@ impl Turning {
                     Change::Set {
                         node, field, to, ..
                     } => self.set(kinds, tree, (*node, *field, to), now),
-                    // #8380: a rows write sets its field to what the tree now holds, row by row.
+                    // #8380: a rows write sets its field to what the tree now holds, row by row. Looked at where it
+                    // stands: it may be a whole world's ground, and this runs in the tick (#10197).
                     Change::Rows { node, field, .. } => {
                         if let Some(to) = tree
                             .handle(*node)
                             .and_then(|h| tree.node(h))
-                            .and_then(|n| n.fields().get(field).cloned())
+                            .and_then(|n| n.fields().get(field))
                         {
-                            self.set(kinds, tree, (*node, *field, &to), now);
+                            self.set(kinds, tree, (*node, *field, to), now);
                         }
                     }
                     _ => {}

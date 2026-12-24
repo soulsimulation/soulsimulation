@@ -1997,12 +1997,28 @@ impl Tree {
     // --- The fixtures' form --------------------------------------------------------------------------------------
 
     fn node_state(&self, rec: &NodeRec) -> NodeState {
+        self.node_state_with(rec, &BTreeMap::new())
+    }
+
+    /// As [`Tree::node_state`], with `instead` in place of the fields it names, which are not copied.
+    fn node_state_with(&self, rec: &NodeRec, instead: &BTreeMap<(Id, u64), Value>) -> NodeState {
+        let replaced = instead
+            .range((rec.id, 0)..=(rec.id, u64::MAX))
+            .next()
+            .is_some();
         NodeState {
             kind: self.names[rec.kind as usize].clone(),
             parent: (rec.parent != NONE).then(|| self.nodes[rec.parent as usize].id),
             slot: rec.slot,
             audience: rec.audience,
-            fields: (*rec.fields).clone(),
+            fields: if replaced {
+                rec.fields
+                    .iter()
+                    .map(|(n, v)| (*n, instead.get(&(rec.id, *n)).unwrap_or(v).clone()))
+                    .collect()
+            } else {
+                (*rec.fields).clone()
+            },
             place: self.place_of(rec).map(|p| {
                 let frame = Frame {
                     node: rec.id,
@@ -2085,16 +2101,30 @@ impl Tree {
     /// (`effects.md` rule 11). Links are written once; the indexes are derived and appear nowhere.
     /// One live node as [`Tree::to_state`] holds it (#3799): what a reader of one row needs, without the whole state.
     pub fn node_state_of(&self, id: Id) -> Option<NodeState> {
+        self.node_state_of_with(id, &BTreeMap::new())
+    }
+
+    /// As [`Tree::node_state_of`], with `instead` in place of the fields it names, which are not copied.
+    pub fn node_state_of_with(
+        &self,
+        id: Id,
+        instead: &BTreeMap<(Id, u64), Value>,
+    ) -> Option<NodeState> {
         let slot = self.live(id).ok()?;
-        Some(self.node_state(&self.nodes[slot as usize]))
+        Some(self.node_state_with(&self.nodes[slot as usize], instead))
     }
 
     pub fn to_state(&self) -> State {
+        self.to_state_with(&BTreeMap::new())
+    }
+
+    /// The state with `instead` in place of the nodes' fields it names, which are not copied.
+    pub fn to_state_with(&self, instead: &BTreeMap<(Id, u64), Value>) -> State {
         let nodes = self
             .nodes
             .iter()
             .filter(|r| r.life == Life::Live)
-            .map(|r| (r.id, self.node_state(r)))
+            .map(|r| (r.id, self.node_state_with(r, instead)))
             .collect();
         let links = self
             .links

@@ -91,8 +91,6 @@ const ROUND = new THREE.Sphere(new THREE.Vector3(0, 0.19, 0), 0.34);
 export function make(seed: number, options: Options = {}): Creature {
   const size = options.size ?? sizeOf(seed), all = share(), walk = new Walk(RIG, seed, size, options.ground), object = new THREE.LOD(); all.users++;
   object.name = 'bugbot'; object.visible = false; object.scale.setScalar(size);
-  // How much of the sky it keeps from the ground, for whoever draws that shade (rendering/look/body-shadows.ts).
-  object.userData.overGround = { middle: [0, 0.2, 0], radius: 0.1 };
   // The walk gives every bone's place itself, so the bones are bare matrices and hang in no scene.
   const bones = RIG.map((b) => { const o = new THREE.Bone(); o.name = b.name; o.matrixWorld.fromArray(b.bind); return o; });
   const skeleton = new THREE.Skeleton(bones, RIG.map((b) => new THREE.Matrix4().fromArray(undo(b.bind))));
