@@ -3724,6 +3724,18 @@ mod legs {
         ]
     }
 
+    /// `land` with only the tops whose bounds meet the box round the leg.
+    fn with_tops_near(land: &Terrain, from: [i64; 2], to: [i64; 2]) -> Terrain {
+        let meets = |k: usize, b: &[i64; 4]| {
+            b[k] <= from[k].max(to[k]) && b[k + 2] >= from[k].min(to[k])
+        };
+        let near: Vec<_> = (land.tops.list.iter())
+            .filter(|(_, _, b)| meets(0, b) && meets(1, b))
+            .map(|(ring, y, _)| cover(*y, ring))
+            .collect();
+        land.with_tops(&near)
+    }
+
     /// Places on and just beside what the cells, tiles and tops meet in.
     fn marks() -> Vec<i64> {
         let mut out = vec![0, 4_000_000, 3_000_000, -6_000_000, 2_500_000];
@@ -3746,14 +3758,23 @@ mod legs {
             [0, 90_000_000],
         ];
         for (name, land, levels) in grounds() {
-            let mut seen = [0, 0];
+            let mut seen = [0, 0, 0];
             let mut ask = |from: [i64; 2], to: [i64; 2], tri: [[i64; 2]; 3]| {
                 let (a, b) = (from.map(i128::from), to.map(i128::from));
                 let tri = tri.map(|p| p.map(i128::from));
                 for &y in &levels {
                     let now = land.check_level_chord(a, b, &tri, y);
-                    let was = every_cell(&land, a, b, &tri, y).unwrap_or(false);
-                    assert_eq!(now, was, "{name}: {from:?} to {to:?} at {y} in {tri:?}");
+                    let was = every_cell(&land, a, b, &tri, y);
+                    let leg = format!("{name}: {from:?} to {to:?} at {y} in {tri:?}");
+                    // A cover far from the leg cannot change what lies under it, only make the old fractions too long to
+                    // reckon with. Then the old certificate over the covers near the leg alone decides.
+                    if was.is_err() && now {
+                        let near = with_tops_near(&land, from, to);
+                        assert_eq!(every_cell(&near, a, b, &tri, y), Ok(true), "{leg}");
+                        seen[2] += 1;
+                        continue;
+                    }
+                    assert_eq!(now, was.unwrap_or(false), "{leg}");
                     seen[usize::from(now)] += 1;
                 }
             };
@@ -3786,10 +3807,8 @@ mod legs {
                 ask(from, to, huge);
                 ask(from, to, tri);
             }
-            assert!(
-                seen.iter().all(|n| *n > 400),
-                "{name}: refused and certified {seen:?}"
-            );
+            println!("{name}: refused, certified, only too long to reckon with before: {seen:?}");
+            assert!(seen[..2].iter().all(|n| *n > 400), "{name}: {seen:?}");
         }
     }
 }
