@@ -77,14 +77,16 @@ function lotThings(l) {
     return out;
   }
   const back = { trailer: 11.5, house: 11, caravan: 9.5, ruin: 11 }[l.kind] + h(2) * 4, a = { trailer: -4, house: -2, caravan: -3.6, ruin: -2 }[l.kind] - side * (0.4 + h(43) * 0.8);
-  out.push({ what: l.kind, p: on(l, flip * a, back), r: l.y + (h(44) - 0.5) * 0.09, tone: h(3), home: true, awning: h(4) < (flip > 0 ? 0.6 : 0) || (l.kind === 'house' && h(4) < 0.5) });
+  out.push({ what: l.kind, p: on(l, flip * a, back), r: l.y + (h(44) - 0.5) * 0.09 + (l.kind === 'trailer' && flip < 0 ? Math.PI : 0), tone: h(3), home: true });   // a trailer's door looks to the yard
+  // what leans on the wall by the door, or on the back
+  if (l.kind === 'trailer' && h(45) < 0.6) put('lean', flip * (flip * a + 0.5), back - 5.68, 0, h(46)); if (l.kind === 'house' && h(45) < 0.7) put('lean', flip * (flip * a - 3), back - 3.42, 0, h(46));
   const shade = l.kind === 'caravan' && h(5) < 0.5; if (shade) put('shade', 3.6, 8.5);
   if (h(6) < 0.62 && l.kind !== 'ruin') put('hut', h(7) < 0.5 ? 5.2 : -4.6, 25.5 + h(8) * 5, h(7) < 0.5 ? 0.02 : -0.03, h(19));
   if (h(20) < 0.62 && l.kind !== 'ruin' && !shade) put(h(21) < 0.72 ? 'car' : 'pickup', 4.9 + side, l.kind === 'house' ? 3.4 : 4 + h(22) * 3, h(23) < 0.5 ? 0 : Math.PI, h(24));
   if (h(25) < 0.25) put('tree', 5.4 + side, 17.5 + h(26) * 3, h(27) * 6, h(28));
   else if (h(25) < 0.33) put('palm', -7.1, 4, h(27) * 6);
-  if (full) { put('heap', 5 + side, 13, h(29) * 6, h(30)); put('heap', 0.5, 21.5, h(31) * 6, h(32)); put('wreck', 0.8, 31.5, 1.2 + h(33), h(34)); }
-  else if (h(35) < 0.3) put('heap', 0.8, 22 + h(36) * 3, h(37) * 6, h(38));
+  if (full) { put('heap', 5 + side, 13, h(29) * 6, h(30)); put('heap', 0.5, 23.4, h(31) * 6, h(32)); put('wreck', 0.8, 31.5, 1.2 + h(33), h(34)); }
+  else if (h(35) < 0.3) put('heap', 0.8, 23.2 + h(36) * 3, h(37) * 6, h(38));
   if (l.kind === 'ruin') put('debris', 4.6, 9, h(39) * 6);
   else if (h(40) < 0.5) out.push(((what) => ({ what, p: on(l, 0, 0.6), r: l.y, tone: 0 }))(h(41) < 0.22 && !side ? 'boards' : side ? 'fence-wide' : 'fence'));
   return out;

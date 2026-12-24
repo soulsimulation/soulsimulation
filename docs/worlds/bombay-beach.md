@@ -8,9 +8,16 @@ is −z, east is +x, metres, the camp at 0, 0.
 | Tyre ring | 200 m north-west | the oval ring of tyres |
 | Camp Road | from the camp's west end | a dirt road, 1.5 km, to 1st Street |
 | North Road | from the camp's west end | a dirt road, 0.8 km, past the tyre ring to Highway 111 |
-| Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, of old worn asphalt, 108 trailers, houses, shacks, caravans and roofless walls |
+| Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, of old worn asphalt, about 300 homes on lots: trailers, low houses, caravans and a few fallen walls, with sheds, cars, fences and heaps; two small dirt lanes behind the lots, First Lane and Second Lane |
 | The Drive-In | 1.8 km | Avenue E, below 3rd Street: 18 old wrecked cars and caravans in rows before a white wall, a long low house beside them |
-| The Inn | 2.0 km | Avenue A at 1st Street, behind an open lot: a counter with stools, tables, a kitchen; a terrace, an old sign at the road, a mast |
+| The Inn | 2.0 km | Avenue A between 1st and 2nd Street, behind an open lot: a counter with stools, tables, a kitchen; a terrace, an old sign at the road |
+| The Market | 1.8 km | Avenue A at 3rd Street: a low orange-red shop with a wide forecourt |
+| The Welcome Sign | 2.0 km | a painted board under a small roof beside Avenue A, near the highway |
+| The Community Hall and its park | 1.9 km | 3rd Street at Avenue C, round trees down the avenue |
+| The Wall of Old Televisions | 1.7 km | 4th Street between Avenues G and H |
+| The Church | 1.7 km | 4th Street at Avenue H, plain and white |
+| The Fire House, the Mast | 1.9 km | 3rd Street near Avenue B; 2nd Street |
+| The Veterans’ Hall | 1.4 km | north of 1st Street, long, low and white, with a flagpole |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, south of the town |
 | Highway 111, the railway, the power line | 0.9 km north-west | side by side, from south-west to north-east |
@@ -29,12 +36,15 @@ crosses neither the railway nor the wash; the foot track to the camp's halt cros
 
 ## How it is made
 
-- `tools/worlds/bombay-beach/layout.mjs` holds every number.
-- `node tools/worlds/bombay-beach/plan.mjs <out.svg>` draws the plan from it.
+- `tools/worlds/bombay-beach/layout.mjs` holds the numbers of the land and the streets, `town.mjs` those of the town: how many lots of
+  each block side are lived on, what stands on a lot, the lanes, the named places. A rule fills the lots, the same way every time.
+- `kinds.mjs` holds the town's own small kinds. They are lists of plain boxes, so that the page draws all of one colour together:
+  a hundred trailers cost what one does. A new colour or front costs as much as the first; `LOOKS` in `build.mjs` keeps their number small.
+- `node tools/worlds/bombay-beach/plan.mjs <out.svg>` draws the plan from it; with `--town` the town alone, lot by lot.
 - `node tools/worlds/bombay-beach/build.mjs` writes the template. `STAGE` in the layout picks its size: `whole` is 4 km
   square, `first` is 2.45 km square with the camp, the road and the town. `--stage` tries the other one.
 
-Every thing in it is a thing of the core library.
+Every other thing in it is a thing of the core library, but for a few signs of the template's own.
 
 ## Where the measurements come from
 
@@ -43,7 +53,7 @@ Open Database License (ODbL). 24 features of one small extract gave the places o
 and the café, rounded to 5 m. The extract is not in the repository. Taking more from the map, or taking it again, can
 bring the licence's share-alike rule with it: read it first.
 
-Every house is invented, and so is where it stands. The power line's place, the camp road, the north road, the flats, the bus's round
+Every house is invented, and so is where it stands: only how full a block is follows the real pattern. The power line's place, the camp road, the north road, the flats, the bus's round
 and the train's halts with their paths are not from map data. The tyre ring, the middle strand of the wash and the shore are those of `mars-two`.
 
 ## Known

@@ -147,15 +147,21 @@ const COLORS = {
   trailer: [['#e8e6df', '#d9d8d2', '#8d9a98'], ['#e8e6df', '#d9d8d2', '#8d9a98'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#dcd6c8', '#d5d4ce', '#9a7f62'], ['#cdbfa6', '#bfa58a', '#7d5a44'], ['#7fb6b0', '#d9d8d2', '#e8e6df'], ['#d3d8d6', '#c9cbc7', '#6f8894'], ['#c98f6a', '#cfcdc6', '#8a5236']],
   house: [['#e4dccb', '#a9a59b', '#8a7a66'], ['#d8cdb8', '#9d9a92', '#6b5a48'], ['#a9bcc4', '#b5b2a9', '#e8e6df'], ['#e4dccb', '#a9a59b', '#8a7a66'], ['#d88a72', '#b5a99b', '#e4dccb']],
 };
+/** Which colour goes with which front: a set list, so that the looks stay countable. */
+const LOOKS = {
+  trailer: [[0], [0, 'awning'], [0, 'patched'], [2, 'porch'], [2], [3, 'awning'], [3, 'patched'], [3], [2, 'awning'], [5, 'patched'], [5, 'porch'], [6, 'awning'], [6], [0, 'porch'], [8, 'patched'], [8, 'awning']],
+  house: [[0, 'awning'], [1, 'patched'], [2, 'porch'], [0], [4, 'awning'], [1, 'porch'], [0, 'patched'], [2]],
+};
 const pick = (list, v) => list[Math.min(list.length - 1, Math.floor(v * list.length))];
 const CARS = [{ paint: '#b9bcb8' }, { paint: '#e4e2dc' }, { paint: '#8a3f35' }, { paint: '#4f6578' }, { paint: '#a8947a', variant: 'estate' }];
 const WRECKS = [{ paint: '#8f6248' }, { paint: '#a8947a', variant: 'estate' }, { paint: '#6f8a92' }];
 const kitted = (def, params) => ({ def, ...(params ? { params } : {}) });
 const LOT = {
-  trailer: ({ tone, awning }) => { const [wall, roof, trim] = pick(COLORS.trailer, tone); return kitted('desert-trailer@1', { wall, roof, trim, ...(awning ? { side: 'awning' } : {}) }); },
-  house: ({ tone, awning }) => { const [wall, roof, trim] = pick(COLORS.house, tone); return kitted('desert-house@1', { wall, roof, trim, ...(awning ? { side: 'awning' } : {}) }); },
+  trailer: ({ tone }) => { const [k, side] = pick(LOOKS.trailer, tone), [wall, roof, trim] = COLORS.trailer[k]; return kitted('desert-trailer@1', { wall, roof, trim, ...(side ? { side } : {}) }); },
+  house: ({ tone }) => { const [k, side] = pick(LOOKS.house, tone), [wall, roof, trim] = COLORS.house[k]; return kitted('desert-house@1', { wall, roof, trim, ...(side ? { side } : {}) }); },
   caravan: ({ tone }) => kitted('core/caravan@1', { paint: pick(['#efe8d8', '#dfe6e4'], tone), condition: 'worn' }), ruin: () => kitted('fallen-house@1'), hut: ({ tone }) => kitted('yard-hut@1', tone < 0.6 ? undefined : { wall: tone < 0.8 ? '#8f7c63' : '#8fa3a2', roof: '#a98a70' }),
   shade: () => kitted('car-shade@1'), fence: () => kitted('lot-fence@1'), 'fence-wide': () => kitted('lot-fence-wide@1'), boards: () => kitted('lot-fence-boards@1'), debris: () => kitted('core/debris-pile@1'),
+  lean: ({ tone }) => kitted(pick(['wall-lean-boards@1', 'wall-lean-gas@1', 'wall-lean-chairs@1'], tone)),
   heap: ({ tone }) => kitted(pick(['yard-heap-boards@1', 'yard-heap-boards@1', 'yard-heap-tyres@1', 'yard-heap-tyres@1', 'yard-heap-boat@1'], tone)),
   car: ({ tone }) => kitted('core/family-car@1', { condition: 'worn', ...pick(CARS, tone) }), pickup: ({ tone }) => kitted('core/pickup-truck@1', { condition: 'worn', paint: pick(['#e4e2dc', '#7a5140'], tone) }), wreck: ({ tone }) => kitted('core/family-car@1', { condition: 'damaged', ...pick(WRECKS, tone) }),
   tree: ({ tone }) => ({ def: 'core/tree@1', params: OLIVE, s: 0.6 + Math.round(tone * 3) * 0.12 }), palm: () => ({ def: 'core/palm@1', s: 1.3 }),
