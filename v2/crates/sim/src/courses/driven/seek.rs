@@ -1,0 +1,668 @@
+//! The search for a driven thing's way (#4932), in slices off the clock.
+//!
+//! First whether the ground joins the point to where the thing stands at all, over [`Blocks`], from both ends in turns:
+//! the end that is shut in runs out first, and that proves that there is no way. Then a line over the free blocks, drawn
+//! taut and out of the corners by as much as the thing's turning circle takes; and along it the thing's own way, with its
+//! bends and its backing, each pose of it judged whole. A place on the line where it does not come through is taken out
+//! and the next line tried, [`LINES`] in all: after those nothing is proven, and it is said so.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+use super::blocks::{Block, Blocks, Front, Is, LEAST, bounds, middle, nearest_in};
+use super::*;
+
+/// How many blocks are judged, and how many poses a way is tried from, before the search gives up.
+const BLOCKS_MOST: usize = 1_000_000;
+const TRIES_MOST: usize = 6_000;
+/// How many lines are tried.
+const LINES: usize = 3;
+/// How many poses are tried on a line without coming on by half a metre before the next is.
+const STUCK: usize = 300;
+/// How many blocks a slice judges at most for each of its poses.
+pub(super) const BLOCKS_A_POSE: usize = 128;
+/// What is left of a way counts this much more than what is gone, in a hundredth part each: so the search goes on
+/// rather than about, and a way may be a few hundredths longer than the shortest.
+const ON: i64 = 120;
+/// The squares the ground is asked in whether a thing has room all over them, µm a side.
+const EASY: i64 = 4_000_000;
+
+/// A pose a way was tried from: where, how it came there, how far it has come, and the point of the line it goes toward.
+struct Tried {
+    pose: Pose,
+    from: Option<(usize, Vec<Pose>)>,
+    gone: i64,
+    back: bool,
+    next: usize,
+}
+
+/// Whether the ground joins the point to where the thing stands: read from both, a block each in turns.
+struct Joined {
+    here: Front,
+    there: Front,
+    /// The blocks the thing's middle can be in as it sets off, and as it comes to the point.
+    starts: BTreeSet<Block>,
+    ends: BTreeSet<Block>,
+    turn: bool,
+}
+
+/// Which ground nearest to the point is joined to where the thing stands: that about the point is read outward, and each
+/// part of it that is free is asked.
+struct Near {
+    here: Front,
+    starts: BTreeSet<Block>,
+    /// All that the thing can come to has been read.
+    all: bool,
+    out: BinaryHeap<Reverse<(i64, Block)>>,
+    seen: BTreeSet<Block>,
+    /// Blocks that are joined to the point or to one asked before, and not to the thing.
+    shut: BTreeSet<Block>,
+    asked: Option<(Block, Front)>,
+    turn: bool,
+}
+
+/// The line the way is searched along: its points, and how far it is from each to the end.
+struct Line {
+    at: Vec<Xz>,
+    left: Vec<i64>,
+}
+
+enum Stage {
+    Joined(Joined),
+    Near(Near),
+    Way(Line),
+}
+
+/// The search for a way, in slices ([`Seek::go`]).
+pub struct Seek {
+    pub ground: Ground,
+    pub make: Make,
+    from: Pose,
+    to: Xz,
+    pub(super) blocks: Blocks,
+    /// The squares where the thing has room however it stands, and where the ground is level enough all over.
+    easy: BTreeMap<(i64, i64), (bool, bool)>,
+    stage: Stage,
+    tried: Vec<Tried>,
+    open: BinaryHeap<Reverse<(i64, usize)>>,
+    been: BTreeMap<(i64, i64, i64), i64>,
+    /// How many poses may still be tried, how many blocks judged in all, and how many were tried without coming on.
+    pub(super) tries: usize,
+    pub(super) most: usize,
+    since: usize,
+    lines: usize,
+    /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
+    short: bool,
+    /// Set once nothing more can be proven.
+    cut: bool,
+    /// The pose tried with the least way left: how much, where, and the point of the line it goes toward.
+    nearest: Option<(i64, Xz, usize)>,
+}
+
+impl Seek {
+    pub fn new(ground: Ground, make: Make, from: Pose, to: Xz) -> Seek {
+        let mut blocks = Blocks::new(&make);
+        let stage = Stage::Joined(Joined::new(&mut blocks, &ground, &make, from, to));
+        Seek {
+            ground,
+            make,
+            from,
+            to,
+            blocks,
+            easy: BTreeMap::new(),
+            stage,
+            tried: Vec::new(),
+            open: BinaryHeap::new(),
+            been: BTreeMap::new(),
+            tries: TRIES_MOST,
+            most: BLOCKS_MOST,
+            since: 0,
+            lines: 0,
+            short: false,
+            cut: false,
+            nearest: None,
+        }
+    }
+
+    /// Goes on by `slice` poses at most, and by [`BLOCKS_A_POSE`] blocks of the ground for each: what it came to, once
+    /// that is known. Where a slice ends changes nothing of what is found.
+    pub fn go(&mut self, slice: usize) -> Option<Found> {
+        let most = self.blocks.read + slice * BLOCKS_A_POSE;
+        let mut poses = slice;
+        while self.blocks.read < most && poses > 0 {
+            if self.blocks.read >= self.most {
+                self.cut = true;
+                return Some(self.none(self.nearest.map(|n| n.1)));
+            }
+            let found = if let Stage::Way(_) = self.stage {
+                poses -= 1;
+                self.tries_on()
+            } else {
+                self.reads_on()
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    fn none(&self, near: Option<Xz>) -> Found {
+        if self.cut {
+            Found::Unsure(near)
+        } else {
+            Found::None(near)
+        }
+    }
+
+    /// Reads one block on.
+    fn reads_on(&mut self) -> Option<Found> {
+        let (blocks, ground) = (&mut self.blocks, &self.ground);
+        match &mut self.stage {
+            Stage::Way(_) => None,
+            Stage::Joined(j) => {
+                j.turn = !j.turn;
+                let (front, aims) = if j.turn {
+                    (&mut j.there, &j.starts)
+                } else {
+                    (&mut j.here, &j.ends)
+                };
+                match front.on(blocks, ground) {
+                    Some(b) if aims.contains(&b) => {
+                        let mut path = front.back(b);
+                        if !j.turn {
+                            path.reverse();
+                        }
+                        self.along(&path);
+                        None
+                    }
+                    Some(_) => None,
+                    // No other line, the places taken out being shut: that is no proof.
+                    None if blocks.plugged() => {
+                        self.cut = true;
+                        Some(self.none(self.nearest.map(|n| n.1)))
+                    }
+                    None => {
+                        let all = !j.turn;
+                        let here = std::mem::replace(&mut j.here, Front::new([], self.to, self.to));
+                        let (first, _) = blocks.find(ground, self.to);
+                        self.stage = Stage::Near(Near {
+                            here,
+                            starts: std::mem::take(&mut j.starts),
+                            all,
+                            out: BinaryHeap::from([Reverse((0, first))]),
+                            seen: BTreeSet::from([first]),
+                            shut: std::mem::take(&mut j.there.done),
+                            asked: None,
+                            turn: false,
+                        });
+                        None
+                    }
+                }
+            }
+            Stage::Near(n) => {
+                let near = n.on(blocks, ground, self.from.at, self.to)?;
+                let Some(b) = near else {
+                    return Some(self.none(None));
+                };
+                // Its middle, for a small one; else half a metre inside it.
+                let [lo, hi] = bounds(b);
+                let within = ((hi[0] - lo[0]) / 2).min(SQUARE);
+                self.to = [0, 1].map(|k| self.to[k].clamp(lo[k] + within, hi[k] - within));
+                self.short = true;
+                self.tries = self.tries.min(TRIES_MOST / 4);
+                let joined = Joined::new(blocks, ground, &self.make, self.from, self.to);
+                self.stage = Stage::Joined(joined);
+                None
+            }
+        }
+    }
+
+    /// The line along `path`, and the search for a way along it.
+    fn along(&mut self, path: &[Block]) {
+        let (blocks, ground) = (&mut self.blocks, &self.ground);
+        let mut at = vec![self.make.mid(self.from)];
+        for w in path.windows(2) {
+            let ([a, b], [c, d]) = (bounds(w[0]), bounds(w[1]));
+            at.push([0, 1].map(|k| (a[k].max(c[k]) + b[k].min(d[k])) / 2));
+        }
+        at.push(self.to);
+        // Taut, from the one end and then from the other.
+        for _ in 0..2 {
+            let mut taut = vec![at[0]];
+            for k in 1..at.len() - 1 {
+                if !blocks.sees(ground, taut[taut.len() - 1], at[k + 1]) {
+                    taut.push(at[k]);
+                }
+            }
+            taut.push(at[at.len() - 1]);
+            taut.reverse();
+            at = taut;
+        }
+        // Out of each corner, as far as a bend on its turning circle takes and there is room.
+        for k in 1..at.len() - 1 {
+            let way = |a: Xz, b: Xz| {
+                let d = [b[0] - a[0], b[1] - a[1]];
+                let l = len(d).max(1);
+                d.map(|v| (i128::from(v) * 1_000_000 / i128::from(l)) as i64)
+            };
+            let (a, b) = (way(at[k - 1], at[k]), way(at[k], at[k + 1]));
+            let cos = (a[0] * b[0] + a[1] * b[1]) / 1_000_000;
+            let half = ((1_000_000 + cos).max(0) * 500_000).isqrt().max(1);
+            let by = (i128::from(self.make.turn) * i128::from(1_000_000 - half) / i128::from(half))
+                .min(i128::from(self.make.turn)) as i64;
+            let out = [a[0] - b[0], a[1] - b[1]];
+            let l = len(out).max(1);
+            for by in [by, by / 2, by / 4] {
+                let to = [0, 1].map(|i| {
+                    at[k][i] + (i128::from(out[i]) * i128::from(by) / i128::from(l)) as i64
+                });
+                if by > LEAST
+                    && blocks.sees(ground, at[k - 1], to)
+                    && blocks.sees(ground, to, at[k + 1])
+                {
+                    at[k] = to;
+                    break;
+                }
+            }
+        }
+        let mut left = vec![0; at.len()];
+        for k in (0..at.len() - 1).rev() {
+            left[k] = left[k + 1] + len([at[k + 1][0] - at[k][0], at[k + 1][1] - at[k][1]]);
+        }
+        self.stage = Stage::Way(Line { at, left });
+        self.lines += 1;
+        self.since = 0;
+        self.tried = vec![Tried {
+            pose: self.from,
+            from: None,
+            gone: 0,
+            back: false,
+            next: 1,
+        }];
+        self.open = BinaryHeap::from([Reverse((0, 0))]);
+        self.been.clear();
+    }
+
+    /// Tries the way on from one pose.
+    fn tries_on(&mut self) -> Option<Found> {
+        let may = self.tries > 0 && self.since < STUCK;
+        let Some(Reverse((_, k))) = self.open.pop().filter(|_| may) else {
+            return self.other();
+        };
+        self.tries -= 1;
+        self.since += 1;
+        let way = if self.there(self.tried[k].pose) {
+            self.way(k, Vec::new())
+        } else {
+            self.onward(k)?
+        };
+        Some(if self.short {
+            self.none(way.last().map(|p| p.at))
+        } else {
+            Found::Way(way)
+        })
+    }
+
+    /// The thing does not come through along this line: where it came to a stop is taken out, and another is looked for.
+    fn other(&mut self) -> Option<Found> {
+        self.cut = true;
+        let near = self.nearest.map(|n| n.1);
+        let Stage::Way(line) = &self.stage else {
+            return None;
+        };
+        if self.tries == 0 || self.lines >= LINES {
+            return Some(self.none(near));
+        }
+        // The narrowest place of the line within its own length and a bend of the pose that came farthest.
+        let (at, next) = (self.nearest).map_or((self.from.at, 1), |(_, at, next)| (at, next));
+        let far = 2 * self.make.reach() + self.make.turn;
+        let points = ahead(line, at, next, (0..=far / 250_000).map(|k| k * 250_000));
+        let most = 4_000_000;
+        let (blocks, ground) = (&mut self.blocks, &self.ground);
+        let room = points.map(|p| (blocks.room(ground, p, most), p));
+        let narrow = room.collect::<Vec<_>>();
+        let (room, p) = narrow.into_iter().min_by_key(|r| r.0)?;
+        self.blocks
+            .plug(p, (room - self.blocks.round()).max(0) + 2 * LEAST);
+        let joined = Joined::new(
+            &mut self.blocks,
+            &self.ground,
+            &self.make,
+            self.from,
+            self.to,
+        );
+        self.stage = Stage::Joined(joined);
+        None
+    }
+
+    /// Whether the thing standing at `p` has come to the point asked for. The nearest place is only named: it lies
+    /// beside what is in the way, where the middle of a long thing may never come, so its own length from there will do.
+    fn there(&self, p: Pose) -> bool {
+        let near = if self.short { self.make.reach() } else { 0 };
+        len([p.at[0] - self.to[0], p.at[1] - self.to[1]]) <= near + SQUARE / 2
+    }
+
+    /// How far it is from `p` to the end along the line, whose point `next` a way there goes toward: straight to the
+    /// farthest point of it that is seen from there, and that point.
+    fn left(&mut self, p: Xz, next: usize) -> (i64, usize) {
+        let Stage::Way(line) = &self.stage else {
+            return (0, next);
+        };
+        let far = |k: usize| len([line.at[k][0] - p[0], line.at[k][1] - p[1]]) + line.left[k];
+        let last = line.at.len() - 1;
+        for k in (next.saturating_sub(1).max(1)..=(next + 4).min(last)).rev() {
+            if self.blocks.sees(&self.ground, p, line.at[k]) {
+                return (far(k), k);
+            }
+        }
+        // Behind a corner: only when there is nothing better.
+        (far(next) + 2 * self.make.turn, next)
+    }
+
+    /// Tries on from pose `k`: the whole way, when one step from it ends at the point asked for.
+    fn onward(&mut self, k: usize) -> Option<Vec<Pose>> {
+        let (pose, gone, back, next) = {
+            let t = &self.tried[k];
+            (t.pose, t.gone, t.back, t.next)
+        };
+        // Straight to the point, turning toward it first; then to places down the line, the farthest first: one that is
+        // reached makes the nearer ones needless.
+        let mut aims = vec![self.to];
+        if let Stage::Way(line) = &self.stage {
+            let far = [64, 32, 16, 8, 4].map(|m| m * 1_000_000);
+            aims.extend(ahead(line, self.make.mid(pose), next, far.into_iter()));
+        }
+        aims.dedup();
+        for (n, aim) in aims.into_iter().enumerate() {
+            let Some(line) = self.toward(pose, aim) else {
+                continue;
+            };
+            if self.goes(pose, &line) {
+                if n == 0 {
+                    return Some(self.way(k, line));
+                }
+                self.step(k, line, gone, false);
+                break;
+            }
+        }
+        // A bend either way and a short straight, onward and back.
+        for backward in [false, true] {
+            for side in [0, -1, 1] {
+                let line = self.piece(pose, side, backward);
+                if self.goes(pose, &line) {
+                    let turned = if backward == back { 0 } else { 2_000_000 };
+                    self.step(k, line, gone + turned, backward);
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
+    /// line that is walled is so found out with few of them.
+    fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
+        let ends = std::iter::once(&from).chain(line).zip(line);
+        let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
+        [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
+            let mut some = (0..poses.len()).step_by(by);
+            some.all(|k| (by < read && k % read == 0) || self.clear(poses[k]))
+        })
+    }
+
+    /// [`Ground::clear`], asked for whole squares at once where nothing is near and where the ground is level.
+    fn clear(&mut self, p: Pose) -> bool {
+        let at = p.at.map(|v| v.div_euclid(EASY));
+        let (open, level) = match self.easy.get(&(at[0], at[1])) {
+            Some(e) => *e,
+            None => {
+                let e = self.eases(at);
+                self.easy.insert((at[0], at[1]), e);
+                e
+            }
+        };
+        let axes = axes(p.yaw);
+        let (ground, make) = (&self.ground, &self.make);
+        ground.apart(make, p)
+            && (open || ground.room(make, p, axes))
+            && (level || ground.level(make, p, axes))
+    }
+
+    /// Whether a body could stand all over the square `at` of [`EASY`] and as far about it as the thing reaches, and
+    /// whether that is as level as it needs however it is turned.
+    fn eases(&mut self, at: Xz) -> (bool, bool) {
+        let make = &self.make;
+        let far = (make.stands.iter().map(|s| len(*s)))
+            .chain([make.reach()])
+            .max();
+        let far = far.unwrap_or(0) + 1_000;
+        let (lo, hi) = (at.map(|v| v * EASY), at.map(|v| (v + 1) * EASY));
+        let open = self.blocks.edges(&self.ground, lo, hi, far).is_empty()
+            && self.ground.surface.holds(at.map(|v| v * EASY + EASY / 2));
+        let most = (2 * make.half[0].min(make.half[1]) / SLOPE).min(EDGE) - 2;
+        let b = [lo[0] - far, lo[1] - far, hi[0] + far, hi[1] + far];
+        let level = (self.ground.tops.as_ref()).is_none_or(|t| t.level_to(b, most));
+        (open, level)
+    }
+
+    /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before.
+    fn step(&mut self, k: usize, line: Vec<Pose>, gone: i64, back: bool) {
+        let Some(&end) = line.last() else {
+            return;
+        };
+        let mut at = self.tried[k].pose.at;
+        let mut far = 0;
+        for p in &line {
+            far += len([p.at[0] - at[0], p.at[1] - at[1]]);
+            at = p.at;
+        }
+        // Backward costs three times its way: a driver goes back only where it must.
+        let come = gone + if back { 3 * far } else { far };
+        let cell = |v: i64| v.div_euclid(SQUARE / 2);
+        let key = (
+            cell(end.at[0]),
+            cell(end.at[1]),
+            end.yaw.rem_euclid(360_000) / 15_000,
+        );
+        if self.been.get(&key).is_some_and(|g| *g <= come) {
+            return;
+        }
+        self.been.insert(key, come);
+        let (left, next) = self.left(self.make.mid(end), self.tried[k].next);
+        if self.nearest.is_none_or(|(l, ..)| left < l) {
+            if self.nearest.is_none_or(|(l, ..)| left / SQUARE < l / SQUARE) {
+                self.since = 0;
+            }
+            self.nearest = Some((left, end.at, next));
+        }
+        self.tried.push(Tried {
+            pose: end,
+            from: Some((k, line)),
+            gone: come,
+            back,
+            next,
+        });
+        self.open
+            .push(Reverse((come + left / 100 * ON, self.tried.len() - 1)));
+    }
+
+    /// The poses to pose `k`, and `last` on from there.
+    fn way(&self, mut k: usize, last: Vec<Pose>) -> Vec<Pose> {
+        let mut lines = vec![&last];
+        while let Some((from, line)) = &self.tried[k].from {
+            lines.push(line);
+            k = *from;
+        }
+        let mut out = vec![self.from];
+        out.extend(lines.into_iter().rev().flatten().copied());
+        out
+    }
+
+    /// `pose` turned by `by` on its turning circle, going forward (or back).
+    fn turned(&self, pose: Pose, by: i64, backward: bool) -> Pose {
+        let yaw = (pose.yaw + by).rem_euclid(360_000);
+        let ([a, _], [b, _]) = (axes(pose.yaw), axes(yaw));
+        // Forward with the yaw growing it circles a point off its own +x; else one off its -x.
+        let r = if (by > 0) != backward {
+            self.make.turn
+        } else {
+            -self.make.turn
+        };
+        let on = |k: usize| ((i128::from(a[k] - b[k]) * i128::from(r)) >> 20) as i64;
+        Pose {
+            at: [pose.at[0] + on(0), pose.at[1] + on(1)],
+            yaw,
+        }
+    }
+
+    /// One step of the search: a bend to a side (or straight on, `side` 0), forward or back.
+    fn piece(&self, pose: Pose, side: i64, backward: bool) -> Vec<Pose> {
+        if side == 0 {
+            let far = (self.make.turn * 2 / 5).max(SQUARE);
+            let far = if backward { -far } else { far };
+            return vec![Pose {
+                at: put(pose.at, axes(pose.yaw), [0, far]),
+                yaw: pose.yaw,
+            }];
+        }
+        let half = self.turned(pose, side * PIECE, backward);
+        vec![half, self.turned(pose, side * 2 * PIECE, backward)]
+    }
+
+    /// The bend from `pose` that brings its front to face `aim`, and the straight there; `None` for a point inside its
+    /// turning circle.
+    fn toward(&self, pose: Pose, aim: Xz) -> Option<Vec<Pose>> {
+        // Which side the point lies of the front, seen from pose `p`: +, its own +x; 0, straight on.
+        let side = |p: Pose| {
+            let [right, ahead] = axes(p.yaw);
+            let d = [aim[0] - p.at[0], aim[1] - p.at[1]];
+            let dot =
+                |a: Xz| i128::from(a[0]) * i128::from(d[0]) + i128::from(a[1]) * i128::from(d[1]);
+            (dot(right), dot(ahead))
+        };
+        let (off, on) = side(pose);
+        let mut line = Vec::new();
+        let mut end = pose;
+        // Off by less than a thousandth of the way it is straight on.
+        if on <= 0 || off.abs() * 1000 > on {
+            let to = if off >= 0 { 1 } else { -1 };
+            let past = |by: i64| {
+                let (off, on) = side(self.turned(pose, to * by, false));
+                off * i128::from(to) <= 0 && on > 0
+            };
+            let mut hi = (1..=32).map(|k| k * PIECE).find(|by| past(*by))?;
+            let mut lo = hi - PIECE;
+            line.extend(
+                (1..)
+                    .map(|k| k * PIECE)
+                    .take_while(|by| *by <= lo)
+                    .map(|by| self.turned(pose, to * by, false)),
+            );
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if past(mid) { hi = mid } else { lo = mid }
+            }
+            end = self.turned(pose, to * hi, false);
+            line.push(end);
+        }
+        if end.at != aim {
+            line.push(Pose {
+                at: aim,
+                yaw: end.yaw,
+            });
+        }
+        Some(line)
+    }
+}
+
+impl Joined {
+    fn new(blocks: &mut Blocks, ground: &Ground, make: &Make, from: Pose, to: Xz) -> Joined {
+        let here = make.mid(from);
+        let mut free = |at: Xz, by: i64| -> BTreeSet<Block> {
+            let over = blocks.over(ground, at.map(|v| v - by), at.map(|v| v + by));
+            let free = over.into_iter().filter(|(_, free)| *free);
+            free.map(|(b, _)| b).collect()
+        };
+        // From where it stands to the first pose it has to have room at; and wherever its middle may be when it is there.
+        let starts = free(here, POSES);
+        let ends = free(to, len(make.middle) + SQUARE / 2);
+        Joined {
+            here: Front::new(starts.iter().copied(), here, to),
+            there: Front::new(ends.iter().copied(), to, here),
+            starts,
+            ends,
+            turn: false,
+        }
+    }
+}
+
+impl Near {
+    /// Reads one block on: the block nearest to `to` that the thing can come to once it is known, `None` in it where
+    /// there is none.
+    fn on(
+        &mut self,
+        blocks: &mut Blocks,
+        ground: &Ground,
+        from: Xz,
+        to: Xz,
+    ) -> Option<Option<Block>> {
+        if self.all {
+            let all = self.here.done.iter().chain(&self.starts);
+            return Some(all.copied().min_by_key(|b| (nearest_in(*b, to).0, *b)));
+        }
+        if let Some((b, front)) = &mut self.asked {
+            self.turn = !self.turn;
+            if self.turn {
+                match front.on(blocks, ground) {
+                    Some(n) if self.here.done.contains(&n) || self.starts.contains(&n) => {
+                        return Some(Some(*b));
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.shut.append(&mut front.done);
+                        self.asked = None;
+                    }
+                }
+            } else {
+                match self.here.on(blocks, ground) {
+                    Some(n) if n == *b || front.done.contains(&n) => return Some(Some(*b)),
+                    Some(_) => {}
+                    None => self.all = true,
+                }
+            }
+            return None;
+        }
+        let Reverse((_, b)) = self.out.pop()?;
+        for (n, _) in blocks.beside(ground, b) {
+            if self.seen.insert(n) {
+                self.out.push(Reverse((nearest_in(n, to).0, n)));
+            }
+        }
+        if blocks.is(ground, b) == Is::Free && !self.shut.contains(&b) {
+            if self.here.done.contains(&b) || self.starts.contains(&b) {
+                return Some(Some(b));
+            }
+            self.asked = Some((b, Front::new([b], middle(b), from)));
+        }
+        None
+    }
+}
+
+/// The points of `line` that are each so `far` along it from `p`, which goes toward its point `next`; none past its end.
+fn ahead(line: &Line, p: Xz, next: usize, far: impl Iterator<Item = i64>) -> impl Iterator<Item = Xz> {
+    let mut at = vec![p];
+    at.extend(&line.at[next..]);
+    let on = move |mut far: i64| {
+        for w in at.windows(2) {
+            let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+            let l = len(d);
+            if far <= l {
+                let on = |k: usize| (i128::from(d[k]) * i128::from(far) / i128::from(l.max(1))) as i64;
+                return Some([w[0][0] + on(0), w[0][1] + on(1)]);
+            }
+            far -= l;
+        }
+        None
+    };
+    far.filter_map(on)
+}

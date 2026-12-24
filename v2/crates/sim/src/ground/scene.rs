@@ -1058,6 +1058,38 @@ impl Terrain {
         low
     }
 
+    /// Whether the ground in a rectangle (µm) is known to be level to within `most`: read from the samples under it, and
+    /// no where ground cover with a top of its own comes into it.
+    pub fn level_to(&self, b: [i64; 4], most: i64) -> bool {
+        let on = |v: i64| v.div_euclid(TOP_CELL);
+        let topped = (on(b[0])..=on(b[2])).any(|x| {
+            (on(b[1])..=on(b[3])).any(|z| {
+                let ks = self.tops.cells.get(&(x, z));
+                let mut ks = ks.into_iter().flatten();
+                ks.any(|&k| {
+                    let of = self.tops.list.get(k as usize).map(|t| t.2);
+                    of.is_none_or(|t| (0..2).all(|i| t[i] <= b[i + 2] && b[i] <= t[i + 2]))
+                })
+            })
+        });
+        let (mut low, mut high) = (i64::MAX, i64::MIN);
+        let mut rest = vec![b];
+        while let Some(b) = rest.pop().filter(|_| !topped) {
+            match self.split(b) {
+                Some((left, right)) => rest.extend([left, right]),
+                None => {
+                    for h in self.at_corners(b) {
+                        (low, high) = (low.min(h), high.max(h));
+                    }
+                }
+            }
+            if low <= high && high - low > most {
+                return false;
+            }
+        }
+        !topped
+    }
+
     /// Portions of a rectangle (µm) whose terrain can rise above a limit. A
     /// bilinear patch is bounded by its four corners. Split only the cells
     /// straddling the contour, conservatively enclosing it to 32 mm.
