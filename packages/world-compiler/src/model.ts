@@ -3,6 +3,7 @@
 // mirrors it from snapshot + stream.
 import { meshFloors, meshFloorLinks } from './mesh-floors.ts';
 import { Terrain, emptyGround, type Ground, type Landform, type Water } from '@souls/ground';
+import { eachCell, ownReach } from '@souls/ground/cells';
 import { CREATION_LIMITS, GENERATORS, mergeKitSlots, type Baked, type LocalOBB } from '@souls/generators';
 import { cacheKeyOfText, hashOf, stableStringify } from './hash.ts';
 import { stretchBaked, stretchOf } from './vocab/stretch.ts';
@@ -390,12 +391,11 @@ export class WorldModel {
 
   // ---------- spatial index (solid footprints) ----------
 
+  /** Both what is entered and what is asked for go by these cells, so they are not cut to the world (a thing beyond its
+   *  edge is still found), only held to a box's own 1 km (packages/ground cells.ts). */
   private cellKeys(o: OBB): string[] {
-    const r = Math.sqrt(o.half[0] ** 2 + o.half[1] ** 2);
-    const size = CREATION_LIMITS.regionSizeM;
-    const x0 = Math.floor((o.c[0] - r) / size), x1 = Math.floor((o.c[0] + r) / size), z0 = Math.floor((o.c[1] - r) / size), z1 = Math.floor((o.c[1] + r) / size);
-    const out: string[] = [];
-    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) out.push(`${x},${z}`);
+    const r = ownReach(Math.sqrt(o.half[0] ** 2 + o.half[1] ** 2)), out: string[] = [];
+    eachCell([o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r], CREATION_LIMITS.regionSizeM, null, (x, z) => out.push(`${x},${z}`));
     return out;
   }
   index(id: string, boxes: OBB[]) {
