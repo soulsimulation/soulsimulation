@@ -78,6 +78,14 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   assert.deepEqual(train.ride.line.hauls, ['eden:rail_wagon']);
   x = copy(train); delete x.ride.line.hauls; refused(x, 'ride.seats', 'one side');
   x = copy(train); x.points.cab_left.at_mm[0] = 0; refused(x, 'ride.seats', 'one side');
+  // What a line hauls runs none of its own, whichever of the two is written later.
+  const wagon = copy(load('content/kinds/vehicles/rail_wagon.json')), kinds = new Map([train, wagon, e].map(k => [k.kind, k]));
+  for (const k of kinds.values()) assert.deepEqual(F.haulErrors(k, kinds), [], k.kind);
+  x = copy(train); x.ride.line.hauls = [e.kind];
+  assert.deepEqual(F.haulErrors(x, kinds).map(r => [r.path, r.reason.includes(e.kind)]), [['ride.line.hauls', true]]);
+  x.ride.line.hauls = [x.kind]; assert.equal(F.haulErrors(x, kinds).length, 1, 'nor itself');
+  x = copy(wagon); x.ride = copy(e.ride);
+  assert.deepEqual(F.haulErrors(x, kinds).map(r => [r.path, r.reason.includes(train.kind)]), [['ride.line', true]]);
   // A ride with stops of its own keeps its keys: a line's are refused there.
   x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');
 });

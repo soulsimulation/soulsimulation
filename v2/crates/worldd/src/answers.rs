@@ -6366,8 +6366,10 @@ impl Clock {
                     classes,
                     souls,
                     maps,
+                    places,
                 } = k;
-                let (guard, classes, maps) = held.insert((guard, classes, maps));
+                let (guard, classes, maps, places) =
+                    held.insert((guard, classes, maps, Some(places)));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -6378,6 +6380,10 @@ impl Clock {
                 }))?;
                 outside_lowering(self.engine.as_ref(), &self.replica, &effects, None, now)
                     .map_err(edit_lowering)?;
+                // Nobody's place is taken from under them, as an edit's rule is (#10360).
+                if let (Some(b), Some(places)) = (&self.bodies, &places) {
+                    places.check(&b.slots, &b.runner.controller)?;
+                }
                 let sizes = self
                     .bodies
                     .as_ref()
@@ -6450,7 +6456,7 @@ impl Clock {
                         }
                     })
                 };
-                match (&mut self.bodies, maps) {
+                let done = match (&mut self.bodies, maps) {
                     (Some(b), Some(maps)) => {
                         // Taken by a success alone, as the others: a refused one is let go of with them.
                         let done = b.commit_map(maps, write);
@@ -6463,20 +6469,34 @@ impl Clock {
                         detail: "no walkers' map was prepared for the undo".into(),
                     }),
                     (None, _) => write().map(|c| (c, None)),
-                }
+                };
+                done.map(|(c, mine)| (c, mine, places.take()))
             });
             if let Some(over) = held {
                 spent.push(Box::new(over));
             }
             match done {
-                Ok((c, mine)) => {
+                Ok((c, mine, places)) => {
+                    // The places of what it brought back, took away or moved, filed as an edit's are (#10360).
+                    let replaced = places.as_ref().map(|p| p.things(&c.names));
+                    let replaced = replaced.unwrap_or_default();
+                    if let (Some(b), Some(places)) = (&mut self.bodies, places) {
+                        if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
+                            self.faults += 1;
+                            eprintln!("worldd: undo places {}", e.name);
+                        }
+                        b.file_seats(self.replica.tree(), replaced.iter().copied());
+                    }
+                    self.places_edited.extend(replaced.iter().copied());
+                    let mut touched = replaced;
+                    touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
                     self.unsealed = true;
                     // The edit checker's town installs the ground prepared for the undo, as it does an edit's (#8714).
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
-                    self.places_again(c.part.effects.iter().map(|e| e.envelope.node).collect());
+                    self.places_again(touched);
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
                     // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
@@ -10365,7 +10385,11 @@ impl Clock {
         ran: bool,
         now: Micros,
     ) {
-        eprintln!("worldd: a form's entries were not written: {r}");
+        // #4932: what a driven thing does is written again at the next tick, and said once.
+        let known = |e: &mut Engine| e.drives_unwritten(&group, r);
+        if !self.engine.as_mut().is_some_and(known) {
+            eprintln!("worldd: a form's entries were not written: {r}");
+        }
         // A timer's run has no intent to answer (#3991): its refusal is written on its thing, by name.
         let at = group.first().map_or(now, |e| e.envelope.at);
         if let Some(e) = of.and_then(|id| self.forms.timer_unwritten(id, r, at))
@@ -15265,6 +15289,7 @@ fn edit_checker(
                                     effects,
                                     copy: &copy,
                                     kinds: &kinds,
+                                    entries: &entries,
                                     moving: &snapshot.bodies,
                                     sizes: &snapshot.classes,
                                     source: snapshot.map.as_deref(),
