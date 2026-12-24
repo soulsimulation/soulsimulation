@@ -23,22 +23,47 @@ function way() {
   };
 }
 
-for (const size of [1, 0.7]) test(`feet hold the ground, size ${size}`, () => {
-  const at = way(), walk = new Walk(RIG, 7, size), held: (number[] | null)[] = LEGS.map(() => null); let steps = 0;
-  for (let t = 0; t < 13900; t += 1000 / 60) {
-    const pose = walk.step(at(t)!, 1 / 60, at), g = walk.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw);
+for (const size of [1, 0.7]) for (const fps of [60, 30, 24]) test(`feet hold the ground, size ${size}, ${fps} frames a second`, () => {
+  const at = way(), walk = new Walk(RIG, 7, size), held: ({ tip: number[]; k: number } | null)[] = LEGS.map(() => null); let steps = 0;
+  for (let t = 0; t < 13900; t += 1000 / fps) {
+    const pose = walk.step(at(t)!, 1 / fps, at), g = walk.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw);
     assert.ok(pose.every((m) => m.every(Number.isFinite)), `numbers at ${t}`);
-    assert.ok(walk.stretch < 0.99, `a leg drawn out to ${walk.stretch} at ${t}`);
+    assert.ok(walk.stretch < 0.99, `a leg drawn out to ${walk.stretch} at ${t}`); assert.ok(pose[1][13] > 0.15, `the body sinks to ${pose[1][13]} at ${t}`);
     assert.ok(walk.feet.filter((f) => !f.up).length >= 3, `three feet down at ${t}`);
     LEGS.forEach((leg, i) => {
-      const p = put(pose[RIG.findIndex((b) => b.name === `${leg.id}-tarsus`)], [TARSUS * leg.long, 0, 0]), tip = [g.x + (p[0] * c + p[2] * s) * size, (p[1] + SOLE) * size, g.z + (-p[0] * s + p[2] * c) * size];
+      const p = put(pose[RIG.findIndex((b) => b.name === `${leg.id}-tarsus`)], [TARSUS * leg.long, 0, 0]), tip = [g.x + (p[0] * c + p[2] * s) * size, (p[1] + SOLE) * size, g.z + (-p[0] * s + p[2] * c) * size], { up, k } = walk.feet[i];
       assert.ok(tip[1] > -1e-5, `${leg.id} under the ground at ${t}`);
-      if (walk.feet[i].up) { held[i] = null; return; }
-      if (!held[i]) steps++; held[i] ??= tip;
-      assert.ok(Math.hypot(...tip.map((v, k) => v - held[i]![k])) < 1e-5, `${leg.id} slides at ${t}`);
+      if (up) { held[i] = null; return; }
+      if (held[i]?.k !== k) { steps++; held[i] = { tip, k }; }
+      assert.ok(Math.hypot(...tip.map((v, n) => v - held[i]!.tip[n])) < 1e-5, `${leg.id} slides at ${t}`);
     });
   }
   assert.ok(steps > 60, `it walks: ${steps} steps`);
+});
+
+test('a page that hangs, sleeps or sets its clock right leaves no foot behind', () => {
+  for (const [gap, p] of [[200, 1.2], [300, 0], [5000, 0], [-20, 0], [-3000, 0]]) for (let from = 3000; from < 8000; from += 230) {
+    const at = way(), walk = new Walk(RIG, 7, 0.7); let t = from - 1500; for (; t < from; t += 1000 / 60) walk.step({ ...at(t)!, fresh: t === from - 1500 }, 1 / 60, at);
+    const went = () => (walk as unknown as { p: number }).p, before = went(), x = walk.place.x, z = walk.place.z; t += gap; walk.step(at(t)!, 1 / 60, at); assert.ok(went() - before <= p + 0.5, `${gap} ms at ${from}: ${went() - before} cycles at once`);
+    if (gap === -20) assert.deepEqual([walk.place.x, walk.place.z], [x, z]);
+    for (let i = 0; i < 40; i++, t += 1000 / 60) { assert.ok(walk.stretch < 1, `${gap} ms at ${from}: a leg of ${walk.stretch}`); walk.step(at(t)!, 1 / 60, at); }
+  }
+});
+
+test('a heading that passes north turns the short way', () => {
+  const at = (t: number): State => ({ t, x: 0, y: 0, z: 0, heading: ((350 + t * 0.02) % 360) * 1000, speed: 0, went: 0, doing: 'turns', sees: null }), walk = new Walk(RIG, 7, 1); let last = 0;
+  for (let t = 0; t < 1500; t += 1000 / 30) { walk.step({ ...at(t), fresh: t === 0 }, 1 / 30, at); if (t) assert.ok(Math.abs(walk.place.yaw - last - 20 / 30 * deg) < 1e-9, `turned ${walk.place.yaw - last} at ${t}`); last = walk.place.yaw; assert.ok(walk.stretch < 1); }
+});
+
+test('the body goes over the edge of a lawn or a bed without a jump', () => {
+  for (const [high, most] of [[0.02, 0.012], [0.05, 0.016]]) for (const size of [1, 0.7]) for (const up of [0, 1]) {
+    const at = way(), edge = at(6500)!.x / 1000, walk = new Walk(RIG, 7, size, (x) => (x > edge) === (up === 1) ? high : 0); let last: number | null = null, met = false;
+    for (let t = 0; t < 13900; t += 1000 / 60) {
+      const pose = walk.step(at(t)!, 1 / 60, at), y = walk.place.y + pose[1][13] * size; if (last !== null) assert.ok(Math.abs(y - last) < most, `${high} m, size ${size}: ${y - last} m at ${t}`);
+      last = y; met ||= walk.place.y === high; assert.ok(walk.stretch < 1, `${high} m, size ${size}: a leg of ${walk.stretch} at ${t}`);
+    }
+    assert.ok(met);
+  }
 });
 
 test('each level is whole and within its count', () => {

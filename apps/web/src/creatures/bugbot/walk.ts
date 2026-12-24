@@ -19,9 +19,13 @@ const DROP = 0.10;                    // seconds a lifted foot takes to come dow
 const FULL = 0.965;                   // the longest a leg is ever drawn out
 const LOOSE = 0.045;                  // cycles a foot may be late to go up or early to come down
 const LIFT = 0.024, SEE = 1400, EVERY = 50;
+const PART = 0.020;                   // seconds: the longest part of a step made at once
+const BACK = 250, ASLEEP = 250;       // ms the clock may go back, or miss, before the body is put down anew where it is
+const STEP = 0.010;                   // metres: more than this at once is an edge, not a slope
+const FAR = 300;                      // mm it may move in one step before the same
 const GROUP = [0, 0.5, 0, 0.5, 0, 0.5]; // left front, right middle, left back go together; then the others
 
-type Foot = { at: V; up: boolean; from: V; to: V; p0: number; p1: number; k: number; clock: number; toe: number; most: number; late: number; early: number; cut: boolean };
+type Foot = { at: V; up: boolean; from: V; to: V; p0: number; p1: number; k: number; clock: number; toe: number; most: number; late: number; early: number; cut: boolean; /** How much of its step is done. */ u: number };
 type Glimpse = { x: number; z: number; yaw: number; p: number };
 /** A value that follows its aim like a sprung thing: `w` how fast, `d` how much it swings past (1 not at all). */
 class Spring {
@@ -91,23 +95,33 @@ export class Walk {
     const g = this.place = { x: s.x / 1000, y: s.y / 1000, z: s.z / 1000, yaw: yawOf(s) };
     g.y = this.ground(g.x, g.z, g.y); this.p = HOLD - 0.01 + (chance(this.seed, 5) < 0.5 ? 0 : 0.5); this.speed = s.speed / 1000; this.still = 1;
     this.feet.length = 0;
-    LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1, late: 0, early: 0, cut: false }); });
+    LEGS.forEach((_, i) => { const at = this.stand(i, g); this.feet.push({ at, up: false, from: at, to: at, p0: 0, p1: 0, k: Math.floor(this.p + GROUP[i]) - 1, clock: 0, toe: 0, most: 1, late: 0, early: 0, cut: false, u: 0 }); });
     for (const q of [...this.head, ...this.body, ...this.slope, ...this.feeler, this.push]) q.set(0);
     this.last = s; this.sunk = 0; this.began = this.p;
   }
 
   step(now: State, dt: number, at: Ahead): V[] {
-    if (now.fresh || !this.last || Math.hypot(now.x - this.last.x, now.z - this.last.z) > 1500) this.settle(now);
-    dt = clamp(dt, 0, 0.1);
-    const was = this.last!, g = this.place, yaw0 = g.yaw;
+    const was = this.last, gap = was ? now.t - was.t : 0;
+    // The clock was set right by a little: hold still until it has caught up.
+    if (was && !now.fresh && gap < 0 && gap >= -BACK) return this.pose;
+    if (!was || now.fresh || gap < 0 || gap > ASLEEP || Math.hypot(now.x - was.x, now.z - was.z) > FAR) { this.settle(now); this.part(now, clamp(dt, 0, PART), at); return this.pose; }
+    // A foot lands, and the next ones go up, within a frame of a slow page as well: the step is made in short parts.
+    const n = Math.max(1, Math.ceil(Math.max(dt, gap / 1000) / PART - 1e-6)); let left = dt;
+    for (let i = 1; i < n; i++) { const mid = at(was.t + gap * i / n); if (mid) { this.part(mid, dt / n, at); left -= dt / n; } }
+    this.part(now, left, at);
+    return this.pose;
+  }
+  private part(now: State, dt: number, at: Ahead) {
+    const was = this.last!, g = this.place, yaw0 = g.yaw, y0 = g.y;
     this.p += this.cover(was, now); this.last = now;
     g.x = now.x / 1000; g.z = now.z / 1000; g.yaw += angleTo(yawOf(now), g.yaw); g.y = this.ground(g.x, g.z, now.y / 1000);
+    // At the edge of something laid down the ground under the body steps: the body does not, its feet lift it.
+    if (Math.abs(g.y - y0) > STEP) this.slope[2].x -= (g.y - y0) / this.size;
     const v = now.speed / 1000, push = dt > 0 ? (v - this.speed) / dt : 0, spin = dt > 0 ? (g.yaw - yaw0) / dt : 0; this.speed = v;
     const { list, rest } = this.look(now, at), resting = rest - this.p < 0.012;
     this.still = resting ? this.still + dt : 0; if (resting) this.began = this.p;
     this.walk(list, rest, resting, dt);
     this.carry(now, list, push, spin, dt);
-    return this.pose;
   }
 
   /** How far (in cycles) a group's feet stand behind their places, seen along the way the body goes; below 0 ahead of them. */
@@ -142,6 +156,7 @@ export class Walk {
       }
       if (f.clock > 0) { f.p0 += dt / f.clock; f.to = this.stand(i, here); }
       const u = f.clock > 0 ? clamp(f.p0) : clamp((this.p - f.p0) / Math.max(1e-4, f.p1 - f.p0));
+      f.u = u;
       if (u >= 1) {
         f.at = f.to; f.up = false; f.toe = 0;
         if (f.cut && f.clock <= DROP) this.p = this.began = Math.max(this.p, f.k + 1 - GROUP[i]); // a step cut short is still a step: the others are next
@@ -204,23 +219,29 @@ export class Walk {
     // Legs last: from the hips the body carries to the feet the ground holds.
     let carried = times(M[1], undo(this.list[1].bind)); this.stretch = 0;
     // A leg is never pulled longer than it is: before that the body sinks, and rises again without haste.
-    let need = 0;
+    let need = 0, must = 0;
+    const lack = (leg: (typeof LEGS)[number], foot: V, toe: number, most = FULL) => {
+      const hip = put(carried, leg.hip), q = reach(leg, hip, foot, toe), full = most * (FEMUR + TIBIA) * leg.long, away = Math.hypot(q.ankle[0] - hip[0], q.ankle[2] - hip[2]);
+      return hip[1] - q.ankle[1] - Math.sqrt(Math.max(0, full * full - away * away));
+    };
     LEGS.forEach((leg, i) => {
-      const hip = put(carried, leg.hip), q = reach(leg, hip, own[i], this.feet[i].toe), full = FULL * (FEMUR + TIBIA) * leg.long, away = Math.hypot(q.ankle[0] - hip[0], q.ankle[2] - hip[2]);
-      need = Math.max(need, hip[1] - q.ankle[1] - Math.sqrt(Math.max(0, full * full - away * away)));
+      const f = this.feet[i]; need = Math.max(need, lack(leg, own[i], f.toe)); must = Math.max(must, lack(leg, own[i], f.toe, 0.995));
+      // A foot on its way down from something: the body goes down with it, not once it is there.
+      if (f.up && f.from[1] - f.to[1] > STEP) need = Math.max(need, lack(leg, [own[i][0], (f.to[1] - g.y) / k, own[i][2]], 0) * smooth(0, 0.75, f.u));
     });
-    this.sunk = Math.max(Math.min(need, 0.06), this.sunk * Math.exp(-dt * 7));
+    const deep = Math.max(Math.min(need, 0.06), this.sunk * Math.exp(-dt * 7));
+    this.sunk = Math.max(Math.min(deep, this.sunk + dt * 0.30), Math.min(must, 0.06));
     if (this.sunk > 1e-5) { M[1][13] -= this.sunk; for (let b = 2; b < bone; b++) M[b][13] -= this.sunk; carried = times(M[1], undo(this.list[1].bind)); }
     LEGS.forEach((leg, i) => {
       const q = reach(leg, put(carried, leg.hip), own[i], this.feet[i].toe);
       this.stretch = Math.max(this.stretch, q.stretch); M[bone++] = q.femur; M[bone++] = q.tibia; M[bone++] = q.tarsus;
     });
   }
-  /** A world point in the body's own space at size 1. */
   /** The feet as the body sees them, in its own metres, and which of them are lifted. */
   soles(): { at: V[]; up: boolean[]; ax: number; az: number } {
     const g = this.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw), d = 0.15 * this.size, x = this.ground(g.x + c * d, g.z - s * d, g.y) - this.ground(g.x - c * d, g.z + s * d, g.y), z = this.ground(g.x + s * d, g.z + c * d, g.y) - this.ground(g.x - s * d, g.z - c * d, g.y);
     return { at: this.feet.map((f) => this.own(f.at)), up: this.feet.map((f) => f.up), ax: x / (2 * d), az: z / (2 * d) };
   }
+  /** A world point in the body's own space at size 1. */
   private own(p: V): V { const g = this.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw), x = p[0] - g.x, z = p[2] - g.z; return [(x * c - z * s) / this.size, (p[1] - g.y) / this.size, (x * s + z * c) / this.size]; }
 }

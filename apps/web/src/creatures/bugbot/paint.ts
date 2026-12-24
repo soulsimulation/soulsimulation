@@ -34,7 +34,7 @@ type Dab = { c: V; h: number; r: number; o: number; g: number; m: number };
 const over = (d: Dab, c: V, k: number) => { if (k <= 0) return; if (k >= 1) { d.c[0] = c[0]; d.c[1] = c[1]; d.c[2] = c[2]; return; } for (let i = 0; i < 3; i++) d.c[i] = Math.pow(Math.max(d.c[i], 0.0015), 1 - k) * Math.pow(Math.max(c[i], 0.0015), k); };
 
 /** The shell's spots: angle round (0 front, 90 its left), how far out (0 crown, 1 rim), half width and height in metres,
- *  turned by, drawn in or only dark. Placed by eye after the artwork on its left, freely on its right. */
+ *  turned by, drawn in or only dark. Placed by eye, no two alike. */
 export const SPOTS: { a: number; s: number; w: number; h: number; t: number; dark?: boolean; at?: V; x?: V; y?: V }[] = [
   { a: 52, s: 0.48, w: 0.0225, h: 0.0145, t: -0.35 }, { a: 58, s: 0.74, w: 0.0150, h: 0.0215, t: 0.45, dark: true },
   { a: 118, s: 0.42, w: 0.0165, h: 0.0110, t: 0.8 }, { a: 128, s: 0.80, w: 0.0135, h: 0.0190, t: 0.15 },

@@ -19,28 +19,35 @@ export const GLAZE = 'bugbot-glaze';
 
 /** 0.7 to 1 times the largest (400 mm across the feet). */
 export const sizeOf = (seed: number) => 0.7 + 0.3 * chance(seed, 101);
-/** Every third is amber, as in the artwork; the others share the rest. */
+/** Every third is amber; the others share the rest. */
 export const colouringOf = (seed: number) => { const names = Object.keys(COLOURINGS), u = chance(seed, 102); return u < 1 / 3 ? names[0] : names[1 + Math.floor((u - 1 / 3) * 1.5 * (names.length - 1))]; };
 
 // ---- made once for all, by a worker that ends when nothing is asked of it
 let worker: Worker | null = null, asked = 0;
 const waiting = new Map<number, { ask: Ask; done(m: Made): void; failed(e: unknown): void }>();
-function here() { // no worker, or it broke: made on this thread
-  worker?.terminate(); worker = null;
-  for (const [id, w] of [...waiting]) { waiting.delete(id); try { w.done(makeHere(w.ask)); } catch (e) { w.failed(e); } }
+let busy = false;
+/** No worker, or it broke: made on this thread, one thing at a time with a pause for the page between, and painted smaller. */
+async function here() {
+  worker?.terminate(); worker = null; if (busy) return; busy = true;
+  for (let next; (next = waiting.entries().next().value);) {
+    const [id, { ask, done, failed }] = next; waiting.delete(id);
+    try { done(makeHere('paint' in ask ? { ...ask, size: PICTURE / 4 } : ask)); } catch (e) { failed(e); }
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  busy = false;
 }
 function made<T extends Made>(ask: Ask): Promise<T> {
   return new Promise<Made>((done, failed) => {
     const id = ++asked; waiting.set(id, { ask, done, failed });
-    if (typeof Worker === 'undefined') { here(); return; }
+    if (typeof Worker === 'undefined' || busy) { void here(); return; }
     try {
       if (!worker) {
         worker = new Worker(new URL('./made.worker.ts', import.meta.url), { type: 'module' });
         worker.onmessage = ({ data }: MessageEvent<{ id: number; made: Made }>) => { const w = waiting.get(data.id); waiting.delete(data.id); w?.done(data.made); if (!waiting.size) { worker?.terminate(); worker = null; } };
-        worker.onerror = here;
+        worker.onerror = () => void here();
       }
       worker.postMessage({ id, ask });
-    } catch { here(); }
+    } catch { void here(); }
   }) as Promise<T>;
 }
 

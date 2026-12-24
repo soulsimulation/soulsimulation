@@ -10,7 +10,9 @@ export type Creature = {
   size: number;
   /** Fulfilled once it can be seen: its shape and glaze are made in a worker, a few seconds after the first one is asked for. */
   ready: Promise<void>;
-  /** `dt` in seconds of world time; `at(t)` answers where the body will be at world time `t` (ms), or null where that is not known. */
+  /** Give a new state each time: the last one is kept, and one number missing in it spoils the body until a state says `fresh`. A pause of more than a
+   *  quarter of a second, or a clock set back by as much, puts it down anew.
+   *  `dt` in seconds of world time; `at(t)` answers where the body will be at world time `t` (ms), or null where that is not known. */
   step(state: State, dt: number, at: Ahead): void;
   dispose(): void;
 };
