@@ -433,7 +433,10 @@ pub(super) fn row(tree: &Tree, id: Id) -> Option<Row> {
     let mut row: Row = all.filter_map(|n| Some((n.id(), n.place()?))).collect();
     let far = |p: &Place| {
         let d = |a: i64, b: i64| i128::from(a) - i128::from(b);
-        let d = [d(p.position.x, stands.position.x), d(p.position.z, stands.position.z)];
+        let d = [
+            d(p.position.x, stands.position.x),
+            d(p.position.z, stands.position.z),
+        ];
         d[0] * d[0] + d[1] * d[1]
     };
     row.sort_by_key(|(id, p)| (far(p), *id));
@@ -780,7 +783,8 @@ fn elsewhere(tree: &Tree, node: Id, within: &BTreeSet<Id>) -> Vec<Id> {
 
 /// The write that puts a thing with a line where `left` has it, which stands at `pose` by itself by now.
 fn put_there(w: &Write, left: &Left) -> Option<Write> {
-    let (Change::Reparent { node, pose, .. }, Reads::Place(Some(at))) = (&w.change, &left.reads) else {
+    let (Change::Reparent { node, pose, .. }, Reads::Place(Some(at))) = (&w.change, &left.reads)
+    else {
         return None;
     };
     let (from, place) = (pose.frame, at.place?);
@@ -989,7 +993,10 @@ pub(super) fn admit(
         }
         // Those that went behind what is put back here, and stand elsewhere.
         let first = node_of(&w.change).filter(|id| rows.contains_key(id));
-        for (other, _) in alone.iter().filter(|(id, of)| Some(**of) == first && alive(**id)) {
+        for (other, _) in alone
+            .iter()
+            .filter(|(id, of)| Some(**of) == first && alive(**id))
+        {
             stay(i, *other, Fact::Place, Why::GoneOn(alone[other]));
         }
         out.push(w.clone());
