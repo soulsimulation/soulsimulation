@@ -2233,6 +2233,10 @@ struct Clock {
     /// #9369: the loads let go without the walkers' map, and their maps back since the last tick.
     owed: owed_map::Owing,
     owed_back: Vec<owed_map::Back>,
+    /// The walkers' map as the last tick left it, and the tick it came in; and whether this tick writes none
+    /// ([`Clock::ways_first`], #10418).
+    last_map: Option<(Arc<sim::ground::Versions>, i64)>,
+    maps_wait: bool,
     /// #9493: Souls' accepted leaves of the world that wait for the load each holds alone to come down.
     leaves_waiting: Vec<LeaveWaiting>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
@@ -5571,9 +5575,34 @@ impl Clock {
         })
     }
 
+    /// Whether tick `n` writes no new map of the walkers' (#10418), though one may be back: a form's Soul waits for its
+    /// way. A way is asked for on the map as it is, found off the clock, and good for that map alone: from the asking to
+    /// the answer is two ticks. In a world where every second tick brought a new map no way was ever found: ten Souls
+    /// beside their stools were not told a word for 90 s, while 900 edits went through. So after each new map there are
+    /// two ticks without one, while anybody waits so.
+    fn ways_first(&self, n: i64) -> bool {
+        const TICKS: i64 = 2;
+        let last = self.last_map.as_ref().map(|(_, at)| *at);
+        last.is_some_and(|at| n <= at + TICKS) && self.forms.asks_ways()
+    }
+
+    /// Whether a new map of the walkers' is back and not yet written or refused.
+    fn map_is_back(&self) -> bool {
+        let part = |r: &crate::assembly::Ready| r.step != crate::assembly::Step::Probe;
+        !(self.edited.is_empty()
+            && self.undone.is_empty()
+            && self.set_down.is_empty()
+            && self.held_back.is_empty()
+            && self.owed_back.is_empty())
+            || self.seated.iter().any(|(r, ..)| part(r))
+    }
+
     /// The next job that makes the walkers a new map, once the last one's is written or refused (#10418): the line's and
     /// an owed map take turns. One whose asker was answered meanwhile (its time was up) is passed over.
     fn map_turn(&mut self) -> Option<CheckJob> {
+        if self.maps_wait && self.map_is_back() {
+            return None;
+        }
         loop {
             let q = self.edits.as_ref()?;
             let mut turns = q.turns.borrow_mut();
@@ -12275,7 +12304,7 @@ impl Clock {
             .edits
             .as_ref()
             .map(|q| std::mem::take(&mut q.turns.borrow_mut().line));
-        for job in line.into_iter().flatten() {
+        for (job, _) in line.into_iter().flatten() {
             self.map_unasked(job);
         }
     }
@@ -12666,15 +12695,27 @@ impl Clock {
             }
         }
         // 4b. Checked edits (G1b): committed through `sim::edit`, or refused whole.
-        self.edits(now);
-        self.undos(now);
+        self.maps_wait = self.ways_first(n);
+        if !self.maps_wait {
+            self.edits(now);
+            self.undos(now);
+        }
         self.wears(now);
         // 4c. Checked set-downs (#3604): committed with lookups only, or refused by name.
-        self.set_downs(now);
+        if !self.maps_wait {
+            self.set_downs(now);
+        }
         self.left_put(now);
-        self.helds(now);
-        self.crews_parts(now);
-        self.owed_maps(now);
+        if !self.maps_wait {
+            self.helds(now);
+            self.crews_parts(now);
+            self.owed_maps(now);
+        }
+        if let Some(b) = &self.bodies
+            && !matches!(&self.last_map, Some((map, _)) if Arc::ptr_eq(map, &b.form_map))
+        {
+            self.last_map = Some((Arc::clone(&b.form_map), n));
+        }
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
         self.places_follow();
         self.start_forms(now);
@@ -14733,6 +14774,8 @@ pub fn start<S: Storage + 'static>(
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
+        last_map: None,
+        maps_wait: false,
         owed: owed_map::Owing::default(),
         owed_back: Vec::new(),
         leaves_waiting: Vec::new(),

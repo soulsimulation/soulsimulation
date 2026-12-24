@@ -1070,6 +1070,11 @@ impl Planning {
         }
     }
 
+    /// Whether a way was asked for and is not found yet.
+    fn waits(&self) -> bool {
+        self.current.keys().any(|k| !self.answers.contains_key(k))
+    }
+
     fn answer(&self, key: &FormKey, map: &Arc<Versions>) -> Option<&FormResult> {
         let (q, current_map) = self.current.get(key)?;
         let a = self.answers.get(key)?;
@@ -7313,6 +7318,11 @@ impl Acts {
             }
         }
         self.no_reach = Arc::new(next);
+    }
+
+    /// Whether a Soul's form waits for its way, asked for and not found yet (#10418).
+    pub(crate) fn asks_ways(&self) -> bool {
+        self.planning.borrow().waits()
     }
 
     /// #9046: the place classes of `touched` are sent to be judged again, off the clock.
