@@ -554,8 +554,8 @@ pub fn private_to(
 }
 
 /// What to tell `soul`, who put `node` down in something private to another: a thing with no mark of its own takes the
-/// marks of what it is in, so its Soul cannot take it back. `None` when the asker may use it still, as one with an owner
-/// of its own.
+/// marks of what it is in, so its Soul cannot take it back. `None` when the asker may use it still, and for one with
+/// marks of its own, whoever's they are: it counts as it did before.
 pub fn counts_as(
     tree: &crate::tree::Tree,
     node: crate::ids::Id,

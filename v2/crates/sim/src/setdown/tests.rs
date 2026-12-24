@@ -26,7 +26,8 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
 use super::{
-    Ask, Chosen, Reach, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of,
+    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_told, rest_on,
+    root_of,
 };
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
@@ -98,6 +99,8 @@ struct Eden {
     reach: bool,
     /// Set-downs are planned as a running world plans them: no kind gives an outline.
     live: bool,
+    /// How far the clock has got past the tick set-downs are planned at, as when the world owes ticks.
+    owed: Micros,
     /// What its asker cannot see ([`World::unseen`]).
     unseen: BTreeSet<Id>,
     spare: Vec<Id>,
@@ -200,6 +203,7 @@ fn eden_of(text: &str) -> Eden {
         cleared_as_standard: false,
         reach: false,
         live: false,
+        owed: 0,
         unseen: BTreeSet::new(),
         spare,
         start,
@@ -472,7 +476,7 @@ impl Eden {
         let outline = |k: &Name| (!live).then(|| outline(kinds, by_plain, k)).flatten();
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
-        let at_now = self.at;
+        let (at_now, clock) = (self.at, self.at + self.owed);
         let sd = self.town.with_ground(|tree, g| {
             let mut w = World {
                 tree,
@@ -484,7 +488,7 @@ impl Eden {
                 header: &hd,
                 mint,
             };
-            plan(&mut w, &ask, at_now)
+            plan_told(&mut w, &ask, at_now, clock).map_err(NoPlan::said)
         })?;
         let p = part(
             &hd,

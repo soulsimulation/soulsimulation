@@ -807,5 +807,17 @@ async fn a_set_down_on_a_private_thing_is_refused_and_a_full_hand_can_always_be_
     r.done(0, "eden:take", "mine", &[]);
     let got = put(&mut r, 0, "mine", "here", None);
     assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{got:?}");
+    // The same by the body's own form, at its own body, which has no mark either.
     r.done(0, "eden:take", "mine", &[]);
+    let pair = |key: &str, to: Value| Value::Array(vec![Value::Bytes(key.into()), to]);
+    let args = vec![
+        pair("thing", r.made["mine"].to_value()),
+        pair("at", Value::Bytes(b"here".to_vec())),
+    ];
+    let args = BTreeMap::from([(1, Value::Array(args))]);
+    let body = r.on(0, "me");
+    let got = r.hands[0].act("eden:put", body, args);
+    println!("private-put: 0 puts mine by its body's form: {got:?}");
+    assert_eq!((got.kind, got.detail.as_str()), (1, ""), "{got:?}");
+    assert_eq!(r.places()["mine"].0, Some(ground), "on the ground");
 }
