@@ -410,14 +410,19 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let is_state = state_after(&dir, &kept.join("checkpoints"), past.len());
     assert_eq!(is_state, was_state);
     println!("{} moments looked back at", moments.len());
-    let told = |was: &replica::effects::State| {
-        let mut now = was.clone();
-        now.nodes.remove(&inside);
-        now
+    let as_it_was_but_the_box = |when: &str| {
+        for (t, was) in moments.iter().zip(&was_shown) {
+            let (mut was, now) = (was.clone(), shows(*t));
+            // `next` counts what was told: what went into the box is not.
+            if was.nodes.remove(&inside).is_some() {
+                assert!(now.next < was.next, "the world at {t} µs, {when}");
+                was.next = now.next;
+            }
+            assert_eq!(was, now, "the world at {t} µs, {when}");
+        }
     };
-    for (t, was) in moments.iter().zip(&was_shown) {
-        assert_eq!(told(was), shows(*t), "the world at {t} µs");
-    }
+    as_it_was_but_the_box("after the mend");
+    assert!(was_shown.last().unwrap().nodes.contains_key(&inside));
     assert_eq!(shows(cup_came).nodes[&cup], cup_was);
     // One history, on through the mend.
     let now = shows(crate_came);
@@ -485,7 +490,18 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let list = dir.join("entries.made");
     std::fs::rename(&list, d.join("list")).unwrap();
     worldd::boot::fork_fits(&dir).expect("what the world was made with");
-    stops(starts(&w, "s4"));
+    let last = *moments.last().unwrap();
+    // The world is served until its kept history was made again: what is in the box is told there, or is not.
+    let told_again = |s: Served, tells: bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        let told = || looked_back(&bucket, &dir, last).map(|s| s.nodes.contains_key(&inside));
+        while told() != Ok(tells) {
+            assert!(Instant::now() < end, "not told again: {:?}", told());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        stops(s);
+    };
+    told_again(starts(&w, "s4"), true);
     assert_eq!(fork_node(&dir, crate_id).0, crate_pin.as_str());
     for (t, was) in moments.iter().zip(&was_shown) {
         assert_eq!(*was, shows(*t), "the world at {t} µs, by its first entries");
@@ -499,12 +515,10 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     assert!(said.contains("3 changed and 0 added staged"), "{said}");
     assert!(!said.contains("entries.state-"), "{said}");
     supervisor::deploy::swap_entries(&dir, true).unwrap();
-    stops(starts(&w, "s5"));
+    told_again(starts(&w, "s5"), false);
     assert_eq!(files(&dir.join("entries")), mended);
     assert_eq!(fork_node(&dir, turned), had);
-    for (t, was) in moments.iter().zip(&was_shown) {
-        assert_eq!(told(was), shows(*t), "the world at {t} µs, in the end");
-    }
+    as_it_was_but_the_box("in the end");
     let _ = std::fs::remove_dir_all(&d);
 }
 

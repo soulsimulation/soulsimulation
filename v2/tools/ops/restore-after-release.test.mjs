@@ -906,10 +906,18 @@ test('a world whose entries a release mended comes back whole, or with the ones 
     await serving(older, m.dir, m, async () => {});
     assert.deepEqual(entries(support(m.dir)), entries(first), 'and it served them');
 
-    // The release again: the same entries, and the world's own list of what a release put there still says so.
+    // The release again: the same entries, and the world's own list of what a release put there still says so. What the
+    // rollback took out is kept beside it, and comes back from the backup as the rest does.
     moved(m, here, kinds);
     await serving(here, m.dir, m, async () => {});
-    assert.deepEqual(entries(support(m.dir)), entries(own), 'the release\'s once more');
+    const again = support(m.dir);
+    assert.deepEqual(entries(again), entries(own), 'the release\'s once more');
+    assert.equal(again[`entries.made/left/${at}`], own[`entries/${at}`]);
+    const last = back('last', m.env);
+    assert.equal(last.r.status, 0, `${last.r.stdout}${last.r.stderr}`);
+    assert.deepEqual(support(last.to), again, 'its support, byte for byte');
+    const up3 = await starts(last.to, m.env);
+    assert.ok(up3.ok, `it starts; it said:\n${up3.said}`);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
