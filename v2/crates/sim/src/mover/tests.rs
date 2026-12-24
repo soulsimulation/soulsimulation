@@ -86,8 +86,7 @@ fn the_nearest_point_from_the_cells_about_is_the_nearest_of_all() {
             surface.replace(&again, add, Vec::new());
         }
         // A point anywhere; within a few µm of a line of cells; and on or beside a piece's corner or edge.
-        let mut line =
-            |s: &mut u64| drawn(s, 14) * SQUARE * 1000 + drawn(s, 1) * drawn(s, 3);
+        let line = |s: &mut u64| drawn(s, 14) * SQUARE * 1000 + drawn(s, 1) * drawn(s, 3);
         let (x, z) = match case % 4 {
             0 => (drawn(seed, 260_000_000), drawn(seed, 260_000_000)),
             1 => (line(seed), drawn(seed, 210_000_000)),
@@ -99,10 +98,7 @@ fn the_nearest_point_from_the_cells_about_is_the_nearest_of_all() {
                     continue;
                 };
                 let [bx, _, bz] = v[drawn(seed, 100).unsigned_abs() as usize % v.len()];
-                let (t, by) = (
-                    drawn(seed, 10).abs(),
-                    drawn(seed, 1) * drawn(seed, 400_000),
-                );
+                let (t, by) = (drawn(seed, 10).abs(), drawn(seed, 1) * drawn(seed, 400_000));
                 let along = |a: i32, b: i32| i64::from(a) * 1000 + i64::from(b - a) * t * 100;
                 (along(ax, bx) + by, along(az, bz) + drawn(seed, 1) * by)
             }

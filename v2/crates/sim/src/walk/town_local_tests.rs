@@ -4614,11 +4614,7 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
     let (on, off): (Vec<Vec3>, Vec<Vec3>) = spots.partition(|p| ground.holds([p.x, p.z]));
     let body = on
         .iter()
-        .find_map(|&at| {
-            ground
-                .place(new_id(&t, 1), frame, at, Quat::IDENTITY)
-                .ok()
-        })
+        .find_map(|&at| ground.place(new_id(&t, 1), frame, at, Quat::IDENTITY).ok())
         .expect("a body on the ground");
     let whole = &crate::ground::exits::WHOLE_READS;
     whole.set(0);

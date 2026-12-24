@@ -3514,12 +3514,14 @@ impl Slots {
             let (dx, dz) = (i128::from(p.x - base.x), i128::from(p.z - base.z));
             dx * dx + dz * dz <= i128::from(CLIMB_BOUND) * i128::from(CLIMB_BOUND)
         };
-        let out = floor.nearest_where(base, &|p| {
-            within(p)
-                && !floors.sealed(at.floor, p, build)
-                && placed(p).is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
-        })
-        .and_then(|(_, p)| placed(p));
+        let out = floor
+            .nearest_where(base, &|p| {
+                within(p)
+                    && !floors.sealed(at.floor, p, build)
+                    && placed(p)
+                        .is_some_and(|m| !taken(m.pose.position) && cl.way_out(m.pose.position))
+            })
+            .and_then(|(_, p)| placed(p));
         let held = |why: String| {
             Ok(LetOut::Held(Refusal {
                 name: NO_WAY_OUT,
