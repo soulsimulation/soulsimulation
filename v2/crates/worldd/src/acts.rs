@@ -3307,7 +3307,11 @@ impl Reach for Sight<'_> {
         let mut up = self.tree.node(self.tree.handle(thing)?)?.parent();
         while let Some(p) = up {
             let n = self.tree.node(self.tree.handle(p)?)?;
-            if entry_in(self.kinds, self.tree, &n).is_some_and(|e| Closed::closes(&e)) {
+            let closes = match entry_in(self.kinds, self.tree, &n) {
+                Some(e) => Closed::closes(&e),
+                None => crate::closed::kept::closes(n.kind().as_str()),
+            };
+            if closes {
                 return None;
             }
             up = n.parent();
@@ -4712,13 +4716,15 @@ impl Here {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
         let mut out = BTreeSet::new();
         let mut kept: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-        // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
-        let closes: BTreeSet<&str> = kinds
+        // The kinds whose entry, or the rule kept for one with none, closes what they hold, read once: a look-up in the
+        // entries is a scan of them.
+        let closes: BTreeSet<String> = kinds
             .obj()
             .unwrap_or(&[])
             .iter()
             .filter(|(_, e)| e.get("closed").is_some())
-            .map(|(k, _)| k.as_str())
+            .map(|(k, _)| k.clone())
+            .chain(crate::closed::kept::closed(|k| kinds.get(k).is_some()))
             .collect();
         let mut stack = vec![(tree.root(), Vec3::ZERO, (false, false))];
         while let Some((h, above, (shut, private))) = stack.pop() {
@@ -5434,8 +5440,12 @@ impl<'a> Pickable<'a> {
             let Some(pn) = self.tree.handle(p).and_then(|h| self.tree.node(h)) else {
                 return false;
             };
-            let entry = self.kinds.get(plain(pn.kind()));
-            if p != self.node && entry.and_then(|e| e.get("closed")).is_some() {
+            let kind = plain(pn.kind());
+            let closed = match self.kinds.get(kind) {
+                Some(e) => e.get("closed").is_some(),
+                None => crate::closed::kept::closes(kind),
+            };
+            if p != self.node && closed {
                 return true;
             }
             let shown = pn.audience() == replica::world_model::Audience::Everyone || {
