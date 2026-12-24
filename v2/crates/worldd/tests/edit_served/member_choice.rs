@@ -6,6 +6,7 @@ use super::*;
 use replica::effects::read_id;
 use replica::rules::json::Value as J;
 use replica::world_model::show;
+use worldd::assembly::in_slot;
 
 const PLAN: &str = "construction/deck_row_2_storey_2.json";
 /// Where the three frames lie, their feet's end first, mm from the site, and the turn each lies at. The four Souls start
@@ -19,17 +20,18 @@ const FRAMES: [(i64, i64, i64); 3] = [
 struct Row {
     w: Seeded,
     _server: Served,
+    site: Id,
     build: Id,
-    /// The frames, as [`FRAMES`] has them.
-    frames: [Id; 3],
+    /// The loose frames, the plan's own order, lying as [`FRAMES`] has them.
+    frames: Vec<Id>,
     /// The world's tick once the last of the four had joined.
     from: i64,
     _hands: Vec<Hand>,
 }
 
-/// The site, its three frames and its other loose parts, and what else a creator puts there (kind, x and z), then four
-/// Souls who join its build once each.
-fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
+/// The site with its first `filled` places filled by a creator, a loose frame and beam for each other place that takes
+/// one, and what else a creator puts there (kind, x and z), then four Souls who join its build once each.
+fn row(tag: &str, filled: usize, more: &[(&str, i64, i64)]) -> Row {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
@@ -43,14 +45,7 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
     for (from, to) in [("body/humanoid.json", "humanoid.json"), ("seating/stool.json", "stool.json")] {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
-    // The library's plan opens no joined build yet: this world's copy does.
-    let text = std::fs::read_to_string(kinds.join(PLAN)).unwrap();
-    let plan = json::parse(&text).unwrap();
-    if plan.get("children").is_none() {
-        let build = r#"{"children": {"build": {"kind": "mars:carry_activity", "most": 1}},"#;
-        let text = text.replacen('{', build, 1);
-        std::fs::write(entries.join("deck_row_2_storey_2.json"), text).unwrap();
-    }
+    let plan = json::parse(&std::fs::read_to_string(kinds.join(PLAN)).unwrap()).unwrap();
     let slots = plan.get("slots").and_then(J::obj).unwrap();
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -79,13 +74,17 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         ops.len() as u64
     };
     let site = add(field(&plan, "kind"), (0, 0, 0));
+    let loose = slots[filled..]
+        .iter()
+        .filter(|(_, s)| slot_kind(s) == "mars:rack_upright_6m")
+        .count();
     let mut frames = Vec::new();
     // A frame is not begun without the beams that will brace it: they lie to the east.
     let mut beams = 0;
-    for (_, slot) in slots {
+    for (_, slot) in &slots[filled..] {
         match slot_kind(slot) {
             kind if kind == "mars:rack_upright_6m" => {
-                frames.push(add(kind, FRAMES[frames.len()]));
+                frames.push(add(kind, FRAMES[3 - loose + frames.len()]));
             }
             kind if kind == "mars:deck_beam" => {
                 add(kind, (6_000 + 900 * beams, 1_500, 0));
@@ -102,6 +101,27 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         add("eden:stool", (dx, dz, 0));
     }
     let ids = place(&w, &socket, author, &ops);
+    if filled > 0 {
+        let ops: Vec<Op> = (1..)
+            .zip(&slots[..filled])
+            .map(|(k, (_, slot))| {
+                let mut op = on_ground(&w, &rules, slot_kind(slot), (x * 1000, z * 1000));
+                let Op::Place { name, parent, at, .. } = &mut op else {
+                    unreachable!()
+                };
+                *name = k;
+                *parent = Ref::Node(ids[&site]);
+                *at = Spot {
+                    slot: Some(k),
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Slot,
+                };
+                op
+            })
+            .collect();
+        super::member_wait::edit_more(&w, &socket, author, &ops);
+    }
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let pin = pinned_activity(&w, "mars:carry_activity");
     let got = hands[0].act("activity:propose", ids[&site], BTreeMap::from([(1, pin)]));
@@ -112,8 +132,9 @@ fn row(tag: &str, more: &[(&str, i64, i64)]) -> Row {
         assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
     }
     Row {
+        site: ids[&site],
         build,
-        frames: [0, 1, 2].map(|k: usize| ids[&frames[k]]),
+        frames: frames.iter().map(|k| ids[k]).collect(),
         from: world_tick(&w),
         w,
         _server: server,
@@ -162,7 +183,7 @@ impl Row {
 /// one, comes to stand nearer to the foot of the other on the way, and all four turned to that.
 #[test]
 fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
-    let row = row("choice-kept", &[]);
+    let row = row("choice-kept", 0, &[]);
     let (lifted, said) = row.first_lift(Duration::from_secs(60));
     let (part, _) = lifted.expect("a frame is lifted");
     assert_eq!(part, row.frames[0], "the one nearest to them as they set out");
@@ -173,9 +194,28 @@ fn i9142_a_crew_lifts_the_long_part_it_first_walks_to() {
 /// A pallet stands where one of the crew has to stand to lift the nearest frame. It is given up, and another is lifted.
 #[test]
 fn i9142_a_part_nobody_can_get_to_is_given_up_for_another() {
-    let row = row("choice-given-up", &[("mars:pallet_crates", -2_900, 1_150)]);
+    let row = row("choice-given-up", 0, &[("mars:pallet_crates", -2_900, 1_150)]);
     let (lifted, _) = row.first_lift(Duration::from_secs(120));
     let (part, _) = lifted.expect("a frame is lifted");
     assert_ne!(part, row.frames[0], "the one with a pallet at its foot");
     assert!(row.frames.contains(&part));
+}
+
+/// A tall frame is longer than two bays. The last frame of the row lies with its head away from it, and its crew raises
+/// it from outside while the bay beside it already stands. Before, its lay had its head in that bay: it was never raised.
+#[test]
+fn i9142_the_last_frame_of_a_row_is_raised_from_outside_it() {
+    // frame_2, frame_1 and the four beams between them stand; the seventh place is frame_3
+    let row = row("outside", 6, &[]);
+    loop {
+        let (copy, _) = served_copy(&row.w);
+        let since = world_since(&row.w, row.from);
+        if let Some(id) = in_slot(copy.tree(), row.site, 7) {
+            assert_eq!(id, row.frames[0]);
+            println!("frame_3 stands after {since:?}");
+            break;
+        }
+        assert!(since < Duration::from_secs(150), "frame_3 is not raised");
+        pass(&row.w, Duration::from_secs(1));
+    }
 }
