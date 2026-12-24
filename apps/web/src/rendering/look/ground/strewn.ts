@@ -141,8 +141,9 @@ function* restoneWork(geometry: THREE.BufferGeometry, palette: readonly THREE.Co
   out.userData.feet = feet; out.computeBoundingBox(); out.computeBoundingSphere(); return out;
 }
 
-/** A number for a rock that is a thing of its own in the world, from where it stands; none for a field of them. */
-const single = (mesh: THREE.Mesh) => (mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter ? undefined : 1 + Math.floor(997 * hash(Math.round(mesh.matrixWorld.elements[12] * 4), Math.round(mesh.matrixWorld.elements[14] * 4), 77));
+/** A number for a rock that is a thing of its own in the world, from where it stands; none for a field of them. Its place is worked out
+ *  here: a mesh that has not been drawn yet does not have it, and would be another shape on another visit. */
+const single = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.userData.scatter) return undefined; mesh.updateWorldMatrix(true, false); const { elements: e } = mesh.matrixWorld; return 1 + Math.floor(997 * hash(Math.round(e[12] * 4), Math.round(e[14] * 4), 77)); };
 const one = new THREE.Matrix4(), where = new THREE.Vector3();
 type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[] };
 /** Copies nearer than this are drawn in a finer shape; triangles for one. */

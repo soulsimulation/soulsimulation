@@ -161,6 +161,10 @@ void test('sand meets a leaning side at the height it lies there, and leaves no 
   assert.equal(faceOf(cone.attributes.position.array, cone.index!.array, 0, 0, 3, 0), null); const feet = [{ x: 0, z: 0, reach: at(0), rings: CUTS.map((y) => ({ y, reach: at(y) })) }];
   for (const sunk of [0, 0.15]) { const p = rockFeet([{ feet, matrix: new THREE.Matrix4().makeTranslation(3, -sunk, 2) }], { height: () => 0 }, 0.4)!.attributes.position; for (let i = 2; i < p.count; i += 7) { const off = Math.hypot(p.getX(i) - 3, p.getZ(i) - 2) - (1 - (p.getY(i) + sunk) / 2); assert.ok(off > 0 && off < 0.05, `${off}`); } }
 });
+void test('a rock is the same on every visit, whether it was drawn before it got its shape or not', () => {
+  const shape = (drawn: boolean) => { const g = new THREE.IcosahedronGeometry(1, 1).translate(0, 0.7, 0), mesh = new THREE.Mesh(g), at = new THREE.Group(), strewn = new Strewn(); at.position.set(31, 0, -7); at.add(mesh); if (drawn) at.updateMatrixWorld(true); strewn.dress([mesh], [], ['#6b5c55']); const p = Array.from(mesh.geometry.attributes.position.array); assert.notEqual(mesh.geometry, g); strewn.undress(); return p; };
+  assert.deepEqual(shape(false), shape(true));
+});
 void test('a rock in the open is tipped to one side; one that people stand before is not', () => {
   const box = new THREE.Vector3(1.6, 1.2, 1.4), over = (hard: boolean) => { let most = 0; for (let seed = 1; seed < 9; seed++) { const g = finish(rockWork(seed, box, 40, false, 0.3, undefined, hard)), p = g.attributes.position, out = (low: number, high: number) => { const far = Array(12).fill(0); for (let i = 0; i < p.count; i++) if (p.getY(i) > low && p.getY(i) < high) { const k = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2) + 1) * 12) % 12; far[k] = Math.max(far[k], Math.hypot(p.getX(i), p.getZ(i))); } return far; }, foot = out(-0.1, 0), up = out(0.2, 0.3); most += Math.max(...up.map((r, k) => r - foot[k])); } return most / 8; };
   assert.ok(over(true) > over(false) + 0.02, `${over(true)} ${over(false)}`);
