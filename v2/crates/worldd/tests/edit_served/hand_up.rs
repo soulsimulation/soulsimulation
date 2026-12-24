@@ -111,7 +111,9 @@ impl Deck {
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut k = Deck {
             row: ids[&1],
-            loose: (0..loose.len() as u64).map(|n| (n, ids[&(n + 2)])).collect(),
+            loose: (0..loose.len() as u64)
+                .map(|n| (n, ids[&(n + 2)]))
+                .collect(),
             floors: [ids[&1]; 2],
             w,
             _server: server,
@@ -248,13 +250,13 @@ impl Deck {
             if !joined {
                 for k in 2..2 + above.len() {
                     let role = Value::Text(Name::new("mars:stay").unwrap());
-                    let got =
-                        self.hands[k].act("activity:join", crew, BTreeMap::from([(1, role)]));
+                    let got = self.hands[k].act("activity:join", crew, BTreeMap::from([(1, role)]));
                     assert_eq!(got.kind, 1, "{name}: Soul {k} joins apart: {got:?}");
                 }
                 joined = true;
             }
             start = logged_all(&self.w).len();
+            println!("STOOD {name} from {p:?}: {}", self.stood(crew));
             let to = BTreeMap::from([
                 (1, self.row.to_value()),
                 (2, Value::Uint(self.number(name))),
@@ -285,8 +287,34 @@ impl Deck {
             in_slot(copy.tree(), self.row, self.number(name)),
             Some(part)
         );
-        assert_eq!(joints_at(&self.w, part), joins, "{name}: joined to all under it");
+        assert_eq!(
+            joints_at(&self.w, part),
+            joins,
+            "{name}: joined to all under it"
+        );
         refused
+    }
+
+    /// Where crew `crew`'s node and each body are, mm from the row's middle.
+    fn stood(&self, crew: Id) -> String {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let ground = t.handle(self.w.ground).unwrap();
+        let mm = |p: Vec3| {
+            let (x, z) = (testworld::SITE_X * 1000, testworld::YARD_Z * 1000);
+            format!("({}, {}, {})", p.x - x, p.y, p.z - z)
+        };
+        let node = xform_to(t, t.handle(crew).unwrap(), ground).map(|x| mm(x.pos));
+        let bodies: Vec<String> = self
+            .bodies
+            .iter()
+            .map(|b| {
+                let (node, p) = super::deck::body_on(&self.w, *b);
+                let on = xform_to(t, t.handle(node).unwrap(), ground).unwrap();
+                mm(on.point(p).unwrap())
+            })
+            .collect();
+        format!("node {node:?} µm, bodies {}", bodies.join(" "))
     }
 
     /// The log's parts from `start` on: at every tick the part `name` is held and clear of everybody it goes past.
@@ -354,7 +382,11 @@ impl Deck {
                     .zip(&fixed.heights)
                     .any(|(q, h)| (h[1] - pose.pos.y).abs() <= 1_000 && overlap(&ring, q));
                 if held.is_empty() || !bears {
-                    bad.push(format!("{} hold it in the air at {:?}", held.len(), mm(pose.pos)));
+                    bad.push(format!(
+                        "{} hold it in the air at {:?}",
+                        held.len(),
+                        mm(pose.pos)
+                    ));
                 }
             }
             for h in held {
@@ -468,7 +500,10 @@ impl Deck {
                 }
             }
         });
-        println!("RESULT bodies: the longest step of a tick {} mm", most / 1000);
+        println!(
+            "RESULT bodies: the longest step of a tick {} mm",
+            most / 1000
+        );
         assert!(most <= TICK_FAR, "a body went {most} µm in a tick");
     }
 }
@@ -481,8 +516,13 @@ fn ends(d: i64) -> [(i64, i64); 2] {
 #[test]
 fn i9142_a_beam_is_handed_up_to_the_second_storey() {
     let mut k = Deck::serve("9142-up-beam", &[("mars:deck_beam", 2_600, -1_448)]);
-    k.walk(&[(2, (0, -4_400)), (3, (0, -5_400))], "outside the end frame");
-    let out = entry_crew("construction/deck_beam.json").put_off_mm.unwrap();
+    k.walk(
+        &[(2, (0, -4_400)), (3, (0, -5_400))],
+        "outside the end frame",
+    );
+    let out = entry_crew("construction/deck_beam.json")
+        .put_off_mm
+        .unwrap();
     k.hand_up(
         0,
         "beam_1_upper_r",
@@ -495,7 +535,9 @@ fn i9142_a_beam_is_handed_up_to_the_second_storey() {
 
 #[test]
 fn i9142_a_joist_is_handed_up_to_the_second_storey() {
-    let mut k = Deck::serve("9142-up-joist", &[("mars:two_by_four", 4_200, -1_450)]);
+    let lies = [(4_200, -1_450), (4_200, -600)];
+    let loose = lies.map(|(x, z)| ("mars:two_by_four", x, z));
+    let mut k = Deck::serve("9142-up-joist", &loose);
     k.fill(&["beam_1_upper_l", "beam_1_upper_r"]);
     k.walk(
         &[(2, (0, -4_400)), (3, (0, -5_400)), (4, (0, -6_400))],
@@ -504,9 +546,18 @@ fn i9142_a_joist_is_handed_up_to_the_second_storey() {
     k.hand_up(
         0,
         "joist_1_3_upper",
-        ((4_200, -1_450), ends(1_082)),
+        (lies[0], ends(1_082)),
         &[2_369, 2_064, 2_040].map(|x| (x, -1_450)),
         &[(572, -1_450 - 290), (572, -1_450 + 290), (-300, -1_650)],
+    );
+    // The last of the bay lies 0.27 m from the middle frame, where only one could stand beside its line: it is raised
+    // 0.45 m off that line and slid across to it.
+    k.hand_up(
+        1,
+        "joist_1_5_upper",
+        (lies[1], ends(1_082)),
+        &[(2_064, -270), (2_064, -720)],
+        &[(572, -720 - 290), (572, -720 + 290), (-300, -500)],
     );
     k.nobody_jumped();
 }
@@ -520,7 +571,9 @@ fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
         &[(2, (0, -4_400)), (3, (0, -5_400)), (4, (0, -6_400))],
         "outside the end frame",
     );
-    let [_, front] = entry_crew("construction/plywood_sheet.json").carry_mm.unwrap();
+    let [_, front] = entry_crew("construction/plywood_sheet.json")
+        .carry_mm
+        .unwrap();
     k.hand_up(
         0,
         "sheet_1_1_upper",
@@ -529,4 +582,31 @@ fn i9142_a_sheet_is_handed_up_to_the_second_storey() {
         &[(572, -2_060 - 290), (572, -2_060 + 290), (-300, -2_060)],
     );
     k.nobody_jumped();
+}
+
+/// Where a body can stand on the first deck: a walk there from outside the row, mm from its middle.
+#[test]
+#[ignore = "a scan of where one stands"]
+fn i9142_scan_of_the_deck() {
+    let mut k = Deck::serve("9142-scan", &[]);
+    k.walk(&[(2, (0, -4_400))], "outside the end frame");
+    for x in [572, 540, 500, 300, 0, -300] {
+        let mut line = String::new();
+        for z in (-2_640..=-240).step_by(80) {
+            let n = usize::from(z > -1450);
+            let to = Value::Array(vec![
+                int(x * 1000),
+                int(19_000),
+                int((z - DECKS[n].1) * 1000),
+            ]);
+            let got = k.hands[2].act("eden:walk", k.floors[n], BTreeMap::from([(1, to)]));
+            let on = super::deck::body_on(&k.w, k.bodies[2]).0;
+            line += &format!(
+                " {z}:{}{}",
+                got.kind,
+                if on == k.floors[n] { "" } else { "off" }
+            );
+        }
+        println!("SCAN x {x}:{line}");
+    }
 }

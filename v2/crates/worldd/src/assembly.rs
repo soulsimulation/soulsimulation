@@ -5635,6 +5635,12 @@ impl Assembly {
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
         let feet = feet_of(carriers, ends);
+        // #9142: a fed part is held at every tick by somebody who reaches it there, its last one included
+        // ([`crate::held_way`]): one handed up to those on the level above may end higher than its carriers reach.
+        let reach = match feeding {
+            Some(_) => reach.max(at.y - feet),
+            None => reach,
+        };
         self.seating
             .check_by(
                 tree,
