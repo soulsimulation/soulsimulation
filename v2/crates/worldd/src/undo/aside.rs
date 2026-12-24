@@ -27,7 +27,7 @@ use replica::pose::{Pose, Vec3};
 use replica::rules::json::Value as Json;
 use replica::tree::Tree;
 use sim::edit::safety::{self, OVERLAPS, Stood};
-use sim::edit::undo::{Aside, Asides, BY_HAND};
+use sim::edit::undo::{Aside, Asides};
 use sim::ground::scene::{
     F_SLOTS, same_spot, slot_has_places, slot_holders, slot_most, slot_spots,
 };
@@ -45,6 +45,8 @@ pub const REACH: i64 = 3_000_000;
 const MOST: usize = 16;
 
 const NOWHERE: &str = "and it fits nowhere else";
+/// What a refusal says to do next.
+const BY_HAND: &str = "bring it back by hand at another place";
 
 /// The world an undo is judged on.
 pub struct World<'a> {

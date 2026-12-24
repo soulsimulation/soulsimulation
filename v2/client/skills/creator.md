@@ -292,7 +292,7 @@ texture inside the GLB), textures at most 2,048 px; a picture at most 2 MB. A re
 | `edit.would-bury`, `edit.would-cut-off`, `edit.in-use` | a Soul is there, would be shut in, or is using it: an edit or an undo is refused, never forced |
 | `undo.nothing`, `undo.nothing-to-redo` | nothing left to undo, or nothing undone to redo |
 | `solid-into-slot` | a Soul's form would put a thing of your kind that has solids into a slot with a fixed point, where it would stand unjudged: such a thing is made into a hand and set down, which is judged |
-| `undo.conflict` | something the undo would change has changed since: put it back by hand |
+| `undo.conflict` | the world does not take that edit back as it was, and says why: change by hand what should be otherwise; a thing that cannot go back to its place goes to another |
 | `edit.arrival-unknown`, `arrival.unknown-place` | that is not a place of the world (an area or a line on the open ground): pick one `describe` lists, or `--clear` |
 | `edit.arrival-cut-off`, `edit.arrival-no-ground` | Souls born there could not walk away: its middle is walled in from the entry, or there is no ground to stand on within 16 m of it. Open a way in, or name another place |
 
