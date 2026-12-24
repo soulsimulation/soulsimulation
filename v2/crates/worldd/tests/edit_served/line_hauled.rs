@@ -34,7 +34,7 @@ fn seeded_long(tag: &str, cars: &[&str], small: usize) -> Line {
     };
     let solid = |[x, z]: [i64; 2], y: i64| format!("[0,0,{},{},0,0,{y},0,0]", x / 1000, z / 1000);
     // A hand's breadth from where it stands at the near stop, with the doors of them all abreast of it.
-    let mut x = -41_000;
+    let mut x = if cars.len() > 2 { -35_000 } else { -41_000 };
     add(
         "engine",
         "locomotive",
