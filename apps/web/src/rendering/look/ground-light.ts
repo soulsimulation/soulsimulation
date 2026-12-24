@@ -145,19 +145,30 @@ vec3 inGroundLight( vec3 world, vec3 least, vec3 size ) {
   float up = log2( 1.0 + max( world.y - least.y, 0.0 ) / ${NEAR.toFixed(2)} ) / log2( 1.0 + size.y / ${NEAR.toFixed(2)} );
   return vec3( ( world.xz - least.xz ) / size.xz, ( min( up, 1.0 ) * ${(LAYERS - 1).toFixed(1)} + 0.5 ) / ${(LAYERS + 1).toFixed(1)} );
 }`;
+/** Metres in front of a side that must still be in the hall for that side to have the hall's light. The grid is coarse: a trace
+ *  of the hall reaches up to a cell (across / 96) past its wall, and there the foot of the wall's OUTER side was lit as the
+ *  inside is, in dark arcs, one for every cell that the wall crosses. */
+export const FACED = 5;
+/** How much a side is in a hall: `there` and `ahead` are the grid's a where it looks at and FACED metres in front of it, `high`
+ *  how high it stands over the grid's foot. */
+export const IN_THE_HALL = /* glsl */`
+float inTheHall( float there, float ahead, float high ) {
+  return smoothstep( - 1.5, 0.5, there - high ) * step( 0.01, there ) * smoothstep( 0.0, 1.0, ahead );
+}`;
 /** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
 export const GROUND_LIGHT_GLSL = /* glsl */`
 uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
-${IN_GRID}
+${IN_GRID}${IN_THE_HALL}
 vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   float high = max( world.y - uGroundLightMin.y - ${UNDER.toFixed(1)}, 0.0 );
   // an upright side looks at the ground in front of it; a wall, past the strip that counts as under its roof
-  vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * min( 1.5 + 0.5 * high, 12.0 ), uGroundLightMin, uGroundLightSize );
+  float front = min( 1.5 + 0.5 * high, 12.0 ); vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * front, uGroundLightMin, uGroundLightSize );
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return vec3( 0.0 );
   vec4 c = textureLod( uGroundLight, at, 0.0 );
   // under the roof of a hall and not on it: a little way out along the side's own direction
-  float hall = smoothstep( - 1.5, 0.5, c.a - ( world.y + 2.5 * n.y - uGroundLightMin.y ) ) * step( 0.01, c.a );
+  float ahead = c.a > 0.0 && front < ${FACED.toFixed(1)} ? textureLod( uGroundLight, inGroundLight( world + vec3( n.x, 0.0, n.z ) * ${FACED.toFixed(1)}, uGroundLightMin, uGroundLightSize ), 0.0 ).a : c.a;
+  float hall = inTheHall( c.a, ahead, world.y + 2.5 * n.y - uGroundLightMin.y );
   vec3 granted = hasSkyMap ? vec3( 0.0 ) : texelFetch( uGroundLight, ivec3( 0, 0, ${LAYERS} ), 0 ).rgb, walls = hall > 0.0 ? texelFetch( uGroundLight, ivec3( 1, 0, ${LAYERS} ), 0 ).rgb : vec3( 0.0 );
   return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;

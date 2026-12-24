@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
+import { commonLevel, FADED, GroundLight, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged } from './ground-light.ts';
 import './index.ts';
 import { lookPatches, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -73,7 +73,7 @@ void test('one lookup in every lit material on full, none on phones, and off by 
   for (const name of ['standard', 'lambert', 'phong', 'toon'] as const) {
     const shader = { fragmentShader: THREE.ShaderLib[name].fragmentShader, vertexShader: THREE.ShaderLib[name].vertexShader, uniforms: {} } as Parameters<NonNullable<typeof patch.patch>>[0];
     assert.equal(patch.patch!(shader, { material: lit, record: resolveLook('full', world), tier: 'full' }), true, name);
-    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 2);
+    assert.equal(shader.fragmentShader.split('textureLod( uGroundLight').length, 3); assert.match(shader.fragmentShader, /c\.a > 0\.0 && front < 5\.0 \? textureLod/, 'the second only low down in a hall or beside one');
   }
   assert.equal(groundLight.uGroundLightOn.value, 0);
 });
@@ -129,4 +129,18 @@ void test('a shell without a hall is walked once, not every frame, and once more
   performance.now = () => (clock += 3);
   try { mask.at = wide.at; mask.grid = wide.grid; light.forget(); enter(); assert.ok(asked > 0 && asked < 40); assert.equal(plain.hall, null); for (let i = 0; i < 200 && !plain.hall; i++) enter(); assert.ok(plain.hall); assert.equal(asked, 160, 'each cell once'); } finally { performance.now = now; }
   light.dispose();
+});
+
+void test('the outer side of a hall\'s wall is outside down to its foot, wherever the grid\'s cells fall, and its inner side inside', () => {
+  const [, args, body] = IN_THE_HALL.match(/float inTheHall\(([^)]*)\) \{([\s\S]*?)\n\}/)!, smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const share = new Function('smoothstep', 'step', ...args.split(',').map((a) => a.trim().split(' ')[1]), body) as (s: typeof smooth, e: (a: number, x: number) => number, there: number, ahead: number, high: number) => number;
+  // a hall 9 m high on one side of a wall that crosses the grid at any slant, its cells 256 m / 96 wide
+  const cell = 256 / 96, high = 9;
+  for (const slant of [0, 0.3, 0.52, 0.785]) for (let phase = 0; phase < 4; phase += 0.2) for (let along = 0; along < 22; along += 0.7) for (const y of [0.1, 0.5, 1.3, 3, 6]) {
+    const nx = Math.cos(slant), nz = Math.sin(slant), cellAt = (i: number, j: number) => ((i + 0.5) * nx + (j + 0.5) * nz) * cell < phase ? high : 0;
+    const a = (off: number) => { const u = (off * nx - along * nz) / cell - 0.5, v = (off * nz + along * nx) / cell - 0.5, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j; return (cellAt(i, j) * (1 - f) + cellAt(i + 1, j) * f) * (1 - g) + (cellAt(i, j + 1) * (1 - f) + cellAt(i + 1, j + 1) * f) * g; };
+    const side = (off: number, way: number) => { const front = 1.5 + 0.5 * y; return share(smooth, (e, x) => +(x >= e), a(off + way * front), a(off + way * Math.max(front, FACED)), y + 0.5); };
+    assert.equal(side(phase - 0.4, 1), 0, `outer side, ${slant} ${phase} ${along} ${y}`);
+    if (y < 5) assert.ok(side(phase - 1.5, -1) > 0.9, `inner side, ${slant} ${phase} ${along} ${y}`);
+  }
 });
