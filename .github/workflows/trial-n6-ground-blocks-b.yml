@@ -19,6 +19,5 @@ jobs:
         run: rustup component add rustfmt && cargo fmt --all --check
       - name: The tests this commit adds
         run: |
+          cargo test -p worldd --locked --test loose -- --nocapture 2>&1 | tail -n 40
           cargo test -p worldd --locked --test edit -- i10197 a_batch_writing --nocapture 2>&1 | tail -n 40
-          cargo test -p worldd --locked --test edit_served -- an_oversize_rows_edit --nocapture 2>&1 | tail -n 40
-          cargo test -p worldd --locked --test serve -- i10197 k16 --nocapture 2>&1 | tail -n 60
