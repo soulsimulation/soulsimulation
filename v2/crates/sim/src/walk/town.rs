@@ -1450,6 +1450,15 @@ impl Town {
         self.basis.index.solids_near(bb, skip).cloned().collect()
     }
 
+    /// [`Town::ground_solids_near`], each with the thing on the ground whose it is (#10182).
+    pub fn boxes_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = (Id, &crate::ground::scene::Solid)> {
+        self.basis.index.boxes_near(bb, skip)
+    }
+
     pub fn surfaces_for(&self, size: Size) -> Option<&BTreeMap<Id, Surface>> {
         if size == Size::Standard {
             Some(&self.surfaces)
@@ -1819,6 +1828,19 @@ impl Town {
         let l = &self.lines[i].1;
         let to = (l.to.x != i64::MIN).then_some([l.to.x, l.to.z]);
         Some((l.node, *l.points.get(l.next)?, to))
+    }
+
+    /// Every corner `body`'s line still goes by, in order, and its leg's end last, x and z µm in that node's frame (read
+    /// only).
+    pub fn corners_left(&self, body: Id) -> Option<(Id, Vec<[i64; 2]>)> {
+        let i = self.lines.binary_search_by_key(&body, |e| e.0).ok()?;
+        let l = &self.lines[i].1;
+        let mut left = l.points.get(l.next..)?.to_vec();
+        let (last, to) = (left.last()?, [l.to.x, l.to.z]);
+        if l.to.x != i64::MIN && *last != to {
+            left.push(to);
+        }
+        Some((l.node, left))
     }
 
     /// Off the clock thread: the ground as `part` leaves the tree `base` (a copy of this town's, as it stands when
@@ -2907,7 +2929,7 @@ impl Town {
     /// changed ground are listed in [`Town::stale`], and the lines of corners on it are dropped. A refused part
     /// installs nothing.
     pub fn install(&mut self, r: Rebuilt, part: &Part) -> Result<(), Refusal> {
-        self.install_then(r, part, || Ok(()))
+        self.install_then(&mut Some(r), part, || Ok(()))
     }
 
     /// The ground the installs cut again since the last call (#8794).
@@ -2922,15 +2944,19 @@ impl Town {
 
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
+    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
     pub fn install_then<T>(
         &mut self,
-        r: Rebuilt,
+        ground: &mut Option<Rebuilt>,
         part: &Part,
         commit: impl FnOnce() -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
+        let Some(r) = ground.as_ref() else {
+            return Err(refusal("edit.stale", "the prepared ground is taken"));
+        };
         // What the threads' route searches found joins the map before it changes (N17b): no scratch outlives its map.
         self.keep_scratches();
-        self.check_install(&r)?;
+        self.check_install(r)?;
         let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
@@ -2997,14 +3023,17 @@ impl Town {
             commit,
         )?;
         self.doors.next += p.effects.len() as u64;
-        let Rebuilt {
+        let Some(Rebuilt {
             mut touched,
             versions,
             fresh,
             classes,
             after,
             ..
-        } = r;
+        }) = ground.take()
+        else {
+            unreachable!("read above")
+        };
         for scratch in &mut self.scratches {
             scratch.other.clear();
         }
@@ -3338,7 +3367,7 @@ impl Town {
             Some((node, p))
         } else {
             self.surfaces.get(&ground).and_then(|s| {
-                crate::ground::exits::nearest_where(s.pieces(), at, &|p| dry(ground, p))
+                s.nearest_where(at, &|p| dry(ground, p))
                     .map(|(_, p)| (ground, p))
             })
         };
@@ -6566,10 +6595,9 @@ impl Town {
         if s.land(body, at).is_ok() {
             return Some(at);
         }
-        let (_, q) = exits::nearest(s.pieces(), at)?;
-        (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)
-            && s.land(body, q).is_ok())
-        .then_some(q)
+        let most = LAND.min(size.radius_mm() * 1000);
+        let (_, q) = s.nearest_within(at, most, &|_| true)?;
+        (flat2(q, at) <= i128::from(most).pow(2) && s.land(body, q).is_ok()).then_some(q)
     }
 }
 

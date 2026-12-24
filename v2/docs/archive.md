@@ -74,8 +74,10 @@ A file system cannot hold a day's event index at `events/<day>` and its split ho
 day has a split hour, its index sits in the day's directory as `events/<day>/day`; an index placed earlier as a file
 moves there. The viewers' origin serves it at the day's URL, so readers fetch the same keys. A copy the mirror cannot
 place is skipped: the store holds it, `health.json` counts it (`history_export`: `faults`, `last`), and each key is
-logged once. Bytes that fail their check (header, index, bundle, event or count) are still refused, so a corrupt
-archive stops the start.
+logged once. A file of a large ground is written once and never again, so one that was skipped is copied again as a
+day's index is written, sixteen at most each time (#10197). Bytes that fail their check (header, index, bundle, event
+or count) are still refused, so a corrupt archive stops the start; a ground's file that does is skipped with one line,
+and a page that looks for that square of the past finds none.
 
 A served world places its copies on a thread of its own (#8031), so the archiver's next store write never waits for
 the last one's copy: a key written again before its copy is placed waits once, with its newest bytes, and stays in

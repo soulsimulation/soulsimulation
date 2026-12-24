@@ -168,7 +168,7 @@ export class GroundStones {
   update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
     if (!map.ready) return;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1); if (k < 0) return;
+      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);

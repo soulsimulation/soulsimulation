@@ -38,6 +38,7 @@ use replica::effects::{Actor, Body, Cause, ChangeRec, Effect, Envelope, Header, 
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::schedule::calls::{Calls, F_CALLS};
 use replica::schedule::course::{Course, place_at};
 use replica::schedule::{F_COURSE, F_STEER};
 use replica::sky::as_int;
@@ -225,6 +226,17 @@ pub fn act(
         return Err(refusal(
             "not-aboard",
             format!("{} is not seated in {}", show(body), show(punt)),
+        ));
+    }
+    // #10182: one that goes from stop to stop is nobody's to steer: it stands at its next stop, and every one gets off there.
+    if fields.get(&F_CALLS).and_then(Calls::read).is_some() {
+        let when = slots.leavable(punt, now).err().map_or_else(
+            || format!("{} stands at a stop: rise to get off", show(punt)),
+            |r| r.detail,
+        );
+        return Err(refusal(
+            "on-its-course",
+            format!("it goes from stop to stop by itself; {when}"),
         ));
     }
     let steering = fields.get(&F_STEER).and_then(Steer::read);
@@ -488,6 +500,13 @@ pub fn restore(live: &Tree, slots: &mut Slots) -> R<BTreeSet<Id>> {
         let Some(course) = n.fields().get(&F_COURSE).and_then(Course::read) else {
             continue;
         };
+        // One that goes from stop to stop stands where it was last put down; its stops are said by `crate::lines`.
+        if let Some(c) = n.fields().get(&F_CALLS).and_then(Calls::read) {
+            let stops = crate::lines::stops_of(live, &c);
+            let home = n.place().map_or(Vec3::ZERO, |p| p.position);
+            slots.calls(n.id(), &course, home, stops, 0)?;
+            continue;
+        }
         // One somebody drives over the ground is the engine's to go on with ([`crate::engine::driven`]).
         if crate::engine::driven::order_of(n.fields()).is_some() {
             slots.drives(n.id(), &course)?;
