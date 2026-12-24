@@ -6,7 +6,7 @@
 import { decode } from 'cborg';
 import type {CarriedParts} from './take-parts.ts';
 import type {thingsHeld} from './history-feed.ts';
-import { V2Bridge } from './bridge.ts';
+import { BEHIND_US, V2Bridge } from './bridge.ts';
 import type { CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
@@ -119,17 +119,20 @@ export class V2History {
     if (this.catalogue) bridge.looks(this.catalogue);
     const parts=this.parts?.fork(),bodies=new Map<string,string>();
     const now = (nowTick ?? to) * TICK_US;
-    let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null;
+    let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null;
+    const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed
     const take = () => { for(const [node,entity]of bridge.nativeBodies)bodies.set(node,entity);for (const c of bridge.view.takes.chunks) if (c.fromTick >= from && c.toTick <= to) got.set(c.fromTick, c); };
     // a chunk is made once the world is the bridge's lag past it, so the bundle after the window is read too
     while (at < endUs + STEP_US && got.size < limit) {
       if (signal?.aborted) throw new Error('aborted');
       // K3: a window that begins before the world's first moment (a link to its first minute) is read from that moment
-      const s = await this.seek(at, now).catch(async (e) => { const f = first ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now); });
+      const s: Seeked = read ?? await this.seek(at, now).catch(async (e) => { const f = first ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now); });
+      // #10161: a bundle the window goes on into is read before this one is played: who walks at this one's end takes the next step in it
+      read = s.next !== null && s.next > at && s.next < last && !signal?.aborted ? await this.seek(s.next, now) : null;
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
-      feedBundle(s, bridge, parts, take, first, STEP_US);
+      feedBundle(s, bridge, parts, take, first, STEP_US, read);
       first = false;
       for (let t = (s.timeline?.transitions.at(-1)?.at ?? s.start) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
         bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: Math.min(t, until) } });
