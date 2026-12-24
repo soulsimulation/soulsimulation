@@ -135,6 +135,7 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+mod check_jobs;
 mod check_times;
 mod owed_map;
 mod support_facts;
@@ -1231,6 +1232,9 @@ pub struct Config {
     /// Called as a debug build plans a set-down ([`Config::test_set_down_planned`]).
     #[cfg(any(test, debug_assertions))]
     set_down_planned: Option<SetDownPlannedHook>,
+    /// Called as a debug build's checker begins a job ([`Config::test_check_begins`]).
+    #[cfg(any(test, debug_assertions))]
+    check_begins: Option<check_jobs::BeginsHook>,
     /// How often a set-down is planned again ([`SET_DOWN_AGAIN`]).
     set_down_again: u32,
     pub lineage: Scope,
@@ -1625,6 +1629,14 @@ impl Config {
         self.set_down_planned = Some(Box::new(hook));
     }
 
+    /// A debug build's test of a check that fails (#10427): `hook` is called on the edit checker's thread with each
+    /// job's name as it begins ("make", "held", "wear", "part Probe"). Release builds have neither this setter nor the
+    /// call.
+    #[cfg(any(test, debug_assertions))]
+    pub fn test_check_begins(&mut self, hook: impl Fn(&str) + Send + 'static) {
+        self.check_begins = Some(Box::new(hook));
+    }
+
     /// A debug build's test of a crowded spot: a set-down is planned again at most `times` times.
     #[cfg(any(test, debug_assertions))]
     pub fn test_set_down_again(&mut self, times: u32) {
@@ -1645,6 +1657,8 @@ impl Config {
             places_judged: None,
             #[cfg(any(test, debug_assertions))]
             set_down_planned: None,
+            #[cfg(any(test, debug_assertions))]
+            check_begins: None,
             set_down_again: SET_DOWN_AGAIN,
             lineage,
             epoch,
@@ -2243,6 +2257,8 @@ struct Clock {
     together: BTreeMap<Id, Vec<crate::assembly::Ready>>,
     /// The crews whose lift is prepared alone next: its part written together with others was refused.
     alone: BTreeSet<Id>,
+    /// The crews' steps whose last check failed (#10427): each is checked again ever less often.
+    failed_steps: check_jobs::Failed,
     /// Where lifts' way searches go, off the clock (0.135 R2): the way thread, with the engine.
     ways: Option<Sender<engine::Search>>,
     /// Ways back since the last tick, in the order they were asked: their lifts run again at the next (0.135 R2).
@@ -5632,7 +5648,7 @@ impl Clock {
                 together.push(r);
                 continue;
             }
-            self.part_job(r);
+            self.part_job(r, now);
         }
         if together.len() > 1 {
             let r = crate::assembly::Ready {
@@ -5647,15 +5663,20 @@ impl Clock {
             // By that lift's act, not its crew: one ended meanwhile may be asked again before this is back (#9477).
             let key = r.answer_intent().unwrap_or(r.activity);
             self.together.insert(key, together);
-            self.part_job(r);
+            self.part_job(r, now);
         } else if let Some(r) = together.pop() {
-            self.part_job(r);
+            self.part_job(r, now);
         }
     }
 
     /// A crew's part to the edit checker's thread, to have the walkers' maps prepared from it; refused by name, with
-    /// nothing written, when there is no checker.
-    fn part_job(&mut self, r: crate::assembly::Ready) {
+    /// nothing written, when there is no checker, or when its check has failed twice and is not made again yet (#10427).
+    fn part_job(&mut self, r: crate::assembly::Ready, now: Micros) {
+        if self.failed_steps.waits(&r, now) {
+            let refused = check_jobs::failed(check_jobs::of_step(r.step));
+            self.seated.push((r, Err(refused.into()), None));
+            return;
+        }
         let job = CheckJob::Part(Box::new((
             r,
             self.replica.version(),
@@ -5772,6 +5793,10 @@ impl Clock {
                 .engine
                 .as_ref()
                 .map_or((None, None), |e| e.check_is_for(&r));
+            // #10427: a check that failed is made once more at once; failed again, or refused without one meanwhile, it
+            // is the crew's answer.
+            let failed = checked.as_ref().is_err_and(|e| e.name == EDIT_FAILED);
+            let once = times.is_some() && self.failed_steps.checked(&r, failed, now) == 1;
             // A cancelled fit's callback belongs to that request alone. Even retry and
             // part_written would act on a replacement fit by the same crew.
             if r.step == crate::assembly::Step::ExplicitPut
@@ -5825,6 +5850,8 @@ impl Clock {
                     }
                     Ok(None) => Some(Ok(())),
                     Err(e) if !e.unsafe_bodies.is_empty() => Some(Err(e.unsafe_bodies.clone())),
+                    // It could not be worked out: its crew keeps holding it and is told so.
+                    Err(_) if failed && !once => Some(Err(Vec::new())),
                     // With no checker, nothing is judged off the clock: its own guard judges it as it lands.
                     Err(_) if self.edits.is_none() => Some(Ok(())),
                     // Not judged (its maps late, or the ground not yet read after a start): asked again.
@@ -5839,6 +5866,7 @@ impl Clock {
                     times.as_ref(),
                     match &answer {
                         Some(Ok(())) => "clear",
+                        Some(Err(_)) if failed => EDIT_FAILED,
                         Some(Err(_)) => "body-in-the-way",
                         None => "unjudged",
                     },
@@ -5847,6 +5875,16 @@ impl Clock {
                 if let Some(e) = self.engine.as_mut() {
                     e.probe_answered(&r, answer, proof, now);
                 }
+                continue;
+            }
+            // A load going back down to where it was lifted from is prepared again on every tick, and never set down on
+            // the clock: while its check is not made again it only waits.
+            if failed
+                && times.is_none()
+                && let Some(e) = self.engine.as_mut()
+                && e.lands_back(&r)
+            {
+                e.resume_landing(&r);
                 continue;
             }
             // #9351: a successful check or a retry can name a rest which
@@ -14092,6 +14130,10 @@ pub fn start<S: Storage + 'static>(
                 cfg.places_judged.take(),
                 #[cfg(any(test, debug_assertions))]
                 cfg.set_down_planned.take(),
+                check_jobs::Jobs {
+                    #[cfg(any(test, debug_assertions))]
+                    begins: cfg.check_begins.take(),
+                },
             )
             .map(|tx| EditQueue {
                 tx,
@@ -14290,6 +14332,7 @@ pub fn start<S: Storage + 'static>(
         begins: BTreeSet::new(),
         together: BTreeMap::new(),
         alone: BTreeSet::new(),
+        failed_steps: check_jobs::Failed::default(),
         ways,
         ways_back: Vec::new(),
         drives_back: Vec::new(),
@@ -15067,6 +15110,7 @@ fn edit_checker(
     #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
     #[cfg(any(test, debug_assertions))] places_judged: Option<PlacesJudgedHook>,
     #[cfg(any(test, debug_assertions))] set_down_planned: Option<SetDownPlannedHook>,
+    jobs: check_jobs::Jobs,
 ) -> R<Sender<(u64, CheckJob)>> {
     let (tx, rx) = channel::<(u64, CheckJob)>();
     // The Souls' kinds: the edit world's, else the engine's rules' (a world checking set-downs alone, #3604).
@@ -15167,14 +15211,21 @@ fn edit_checker(
                     // B12b: only placing, on the surfaces kept with the edit; no check, plan, rebuild or map.
                     Ok(CheckJob::Reprepare(job)) => {
                         let (id, mut checked, bases) = *job;
-                        let placed = match checked.4.as_mut() {
+                        let placed = jobs.caught("reprepare", || match checked.4.as_mut() {
                             Some(maps) => maps.reprepare(&bases),
                             None => Err(Refused {
                                 op: None,
                                 name: "edit.body-stale",
                                 detail: sim::controller::BODY_MOVED.into(),
                             }),
-                        };
+                        });
+                        let placed = placed.unwrap_or_else(|| {
+                            Err(Refused {
+                                op: None,
+                                name: EDIT_FAILED,
+                                detail: check_jobs::PLACED.into(),
+                            })
+                        });
                         let result = placed.map(|()| checked);
                         if events.send(Event::Edited(Box::new((id, result)))).is_err() {
                             break;
@@ -15183,7 +15234,9 @@ fn edit_checker(
                     }
                     Ok(CheckJob::PlaceOwed(job)) => {
                         let (back, bases) = *job;
-                        let back = back.place_again(&bases);
+                        let failed = back.failed();
+                        let back = jobs.caught("place-owed", || back.place_again(&bases));
+                        let back = back.unwrap_or(failed);
                         if events.send(Event::Owed(Box::new(back))).is_err() {
                             break;
                         }
@@ -15206,13 +15259,16 @@ fn edit_checker(
                             break;
                         }
                         let copy = publisher.wait_for(edited, Duration::from_secs(1));
-                        let own = town.on(&copy, buildsafe::open_ground(&copy), true);
+                        let ground = buildsafe::open_ground(&copy);
+                        // Nobody asked for it: one that fails is said in the log.
+                        let _: R<()> = jobs.on_town(&mut town, ("idle", ""), |town| {
+                            town.on(&copy, ground, true);
+                            Ok(())
+                        });
                         #[cfg(debug_assertions)]
-                        if let Some(own) = own {
+                        if let Some(own) = town.on(&copy, ground, true) {
                             owed_map::compare_own(&copy, edited, own);
                         }
-                        #[cfg(not(debug_assertions))]
-                        let _ = own;
                         // #9127: once no edit waits, never in an edit's own time. It only tells: a panic ends the
                         // telling, not the thread.
                         if let Some(list) = kept_ways.as_mut()
@@ -15320,8 +15376,8 @@ fn edit_checker(
                             .max(a.planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
-                        // A plan that fails answers its own set-down by name, and the thread goes on.
-                        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let said = ("set-down", check_jobs::SET_DOWN);
+                        let checked = jobs.on_town(&mut town, said, |town| {
                             #[cfg(any(test, debug_assertions))]
                             if let Some(hook) = &set_down_planned {
                                 hook();
@@ -15377,15 +15433,6 @@ fn edit_checker(
                                 };
                                 Ok((c, maps))
                             })
-                        }))
-                        .unwrap_or_else(|_| {
-                            // Built whole again for the next, its classes prepared (#6285).
-                            town.reset();
-                            Err(Told::from(Refusal {
-                                name: EDIT_FAILED,
-                                detail: "its place could not be worked out; next: ask for another place"
-                                    .into(),
-                            }))
                         });
                         if events
                             .send(Event::SetDown(Box::new((a.id, checked))))
@@ -15411,7 +15458,7 @@ fn edit_checker(
                             .map_or(edited, |m| edited.max(m.version))
                             .max(planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
-                        let checked = if late || copy.version() < needed {
+                        let checked = jobs.caught("held", || if late || copy.version() < needed {
                             Err(Refusal {
                                 name: "edit.stale",
                                 detail: if late {
@@ -15440,7 +15487,9 @@ fn edit_checker(
                                     })
                                 }),
                             }
-                        };
+                        });
+                        let checked =
+                            checked.unwrap_or_else(|| Err(check_jobs::failed(check_jobs::HELD)));
                         if events.send(Event::Held(Box::new((id, checked)))).is_err() {
                             break;
                         }
@@ -15459,6 +15508,8 @@ fn edit_checker(
                             .max(a.planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
+                        let said = ("make", check_jobs::MAKE);
+                        let checked = jobs.on_town(&mut town, said, |town| {
                         // Each kind as the world's header pins it, read as the one loaded here of its plain name.
                         for k in &a.kinds {
                             if made_kinds.get(k.as_str()).is_none()
@@ -15470,7 +15521,7 @@ fn edit_checker(
                                 made_kinds.also_named(k.as_str(), &n);
                             }
                         }
-                        let checked = match &mut set_downs {
+                        match &mut set_downs {
                             _ if late || copy.version() < needed => Err(Refusal {
                                 name: "edit.stale",
                                 detail: if late {
@@ -15500,7 +15551,8 @@ fn edit_checker(
                                 name: "setdown-off",
                                 detail: String::new(),
                             }),
-                        };
+                        }
+                        });
                         if events.send(Event::Made(Box::new((key, checked)))).is_err() {
                             break;
                         }
@@ -15521,7 +15573,9 @@ fn edit_checker(
                             .max(planned);
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let mut unsafe_bodies = Vec::new();
-                        let checked = match &snapshot.map {
+                        let name = format!("part {:?}", r.step);
+                        let said = (name.as_str(), check_jobs::of_step(r.step));
+                        let checked = jobs.on_town(&mut town, said, |town| match &snapshot.map {
                             _ if late || copy.version() < needed => Err(Refusal {
                                 name: "edit.stale",
                                 detail: if late {
@@ -15641,8 +15695,8 @@ fn edit_checker(
                                 name: "edit.map-unchecked",
                                 detail: "no walkers' map was prepared for the seating".into(),
                             }),
-                        };
-                        let checked = checked.map_err(|reason| crate::setdown::PartRefusal {
+                        });
+                        let checked = checked.map_err(|reason: Refusal| crate::setdown::PartRefusal {
                             reason,
                             unsafe_bodies,
                         });
@@ -15672,7 +15726,9 @@ fn edit_checker(
                                 "the world at the last edit is not published yet",
                             ))
                         } else {
-                            match town.on(&copy, ground, false) {
+                            jobs.on_town(&mut town, ("owed", check_jobs::PLACED), |town| match town
+                                .on(&copy, ground, false)
+                            {
                                 Some(t) if owed_map::unseen(t, &ask) => {
                                     walkers.seed_again();
                                     Err(owed_map::NoMap::stale(
@@ -15681,7 +15737,7 @@ fn edit_checker(
                                 }
                                 Some(t) => Ok(t.duplicate()),
                                 None => Err(owed_map::NoMap::stale("no ground to add the load to")),
-                            }
+                            })
                         };
                         let souls = buildsafe::souls(&copy, &kinds);
                         if !owed_map::ask(*ask, own, souls, snapshot, &events) {
@@ -15699,7 +15755,9 @@ fn edit_checker(
                     CheckJob::Wear(request) => {
                         let request = *request;
                         let copy = publisher.wait_for(request.version, Duration::from_secs(1));
-                        let result = request.check(&copy);
+                        let result = jobs.caught("wear", || request.check(&copy));
+                        let result =
+                            result.unwrap_or_else(|| Err(check_jobs::failed(check_jobs::WEAR)));
                         if events
                             .send(Event::Worn(Box::new((request, result))))
                             .is_err()
@@ -15919,8 +15977,9 @@ struct Held {
 
 /// #8271: a check-only edit that carries words (an event's): refused, since a check keeps none in the text store.
 const CHECK_WORDS: &str = "edit.check-has-words";
-/// An edit, an undo or a redo whose check panicked (#3958): answered by this name, the checker kept.
-const EDIT_FAILED: &str = "edit.failed";
+/// A job of the edit checker that could not be worked out (#3958 an edit, an undo or a redo, #10427 any other):
+/// answered by this name.
+pub(crate) const EDIT_FAILED: &str = "edit.failed";
 /// An edit sent when the checker's thread is gone (#3958): answered by this name, never left open.
 const EDIT_NO_CHECKER: &str = "edit.no-checker";
 

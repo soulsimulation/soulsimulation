@@ -717,6 +717,11 @@ impl Engine {
             Judged::Refused(_) => {
                 return Err(egress());
             }
+            Judged::Failed => {
+                return Err(wait(
+                    "the landing could not be worked out, and is tried again. Clear the way back",
+                ));
+            }
             Judged::Clear => {}
         }
         // Stage the handoff and release together. A failed effect must not

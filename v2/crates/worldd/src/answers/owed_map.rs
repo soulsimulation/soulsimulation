@@ -171,6 +171,15 @@ pub struct Back {
     placed: u32,
 }
 
+impl From<Refusal> for NoMap {
+    fn from(reason: Refusal) -> NoMap {
+        NoMap {
+            reason,
+            waits: None,
+        }
+    }
+}
+
 /// What came of a map at the clock: installed, or its bodies walked on and are placed again from where they are.
 enum Done {
     Installed,
@@ -178,6 +187,14 @@ enum Done {
 }
 
 impl Back {
+    /// The same answer with no map, as placing its bodies again failed (#10427).
+    pub(super) fn failed(&self) -> Back {
+        Back {
+            map: Err(check_jobs::failed(check_jobs::PLACED).into()),
+            ..*self
+        }
+    }
+
     /// Off the clock: the bodies of a map that only walked on, placed on it again ([`PLACED_MOST`]).
     pub(super) fn place_again(mut self, bases: &[sim::controller::BuildBasis]) -> Back {
         self.placed += 1;
@@ -402,7 +419,7 @@ pub(super) fn ask(
                     Some(source) => prepare(&town, &ask, souls, source, &snapshot),
                     None => Err(NoMap::stale("no walkers' map to add the load to")),
                 }));
-            let failed = |_| Err(NoMap::stale("preparing the map panicked"));
+            let failed = |_| Err(check_jobs::failed(check_jobs::PLACED).into());
             // A served test's large world: the map takes this long to cut.
             #[cfg(debug_assertions)]
             if let Some(ms) = std::env::var("WORLDD_TEST_OWED_SLOW_MS")
@@ -636,7 +653,8 @@ impl Clock {
             } else {
                 (&mut o.wait, AGAIN_MOST)
             };
-            o.at = now + *wait;
+            // #10427: what could not be worked out is not asked again at once.
+            o.at = now + (*wait).max(if no.reason.name == EDIT_FAILED { check_jobs::WAIT } else { 0 });
             *wait = (*wait * 2).min(most);
             let say = o.says && !stale || now - o.since >= STALE_SAID;
             let name = no.reason.name;

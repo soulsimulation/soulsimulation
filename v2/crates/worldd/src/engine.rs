@@ -40,6 +40,7 @@
 //!
 //! Not here: the view tier addressing an offer to the bodies asked (#3368's follow-up).
 
+use crate::answers::EDIT_FAILED;
 use crate::stalled::Tried;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -1671,6 +1672,8 @@ enum Beside {
     Goes(Carry),
     /// One place is being judged off the clock.
     Judging(Carry),
+    /// Whether it may go down at one place could not be worked out (#10427): no other is looked at meanwhile.
+    Failed(Carry),
     /// None is clear, and whom each refused one would have harmed.
     Nowhere(Carry, Vec<replica::edit::Unsafe>),
 }
@@ -1721,6 +1724,7 @@ struct Probe {
     proof: Option<LandingProof>,
     board: Id,
     rest: (Id, Vec3, replica::pose::Quat),
+    // Refused for nobody: it could not be worked out (#10427).
     answer: Option<(Micros, Result<(), Vec<replica::edit::Unsafe>>)>,
 }
 
@@ -1755,10 +1759,12 @@ fn release_hands(effects: &[Effect], activity: Id) -> Option<Holds> {
         })
 }
 
-/// A landing's verdict for a load about to go down (#7353): clear, still out, or refused for the Souls it names.
+/// A landing's verdict for a load about to go down (#7353): clear, still out, refused for the Souls it names, or not to
+/// be worked out though asked twice (#10427): its crew keeps holding it.
 enum Judged {
     Clear,
     Pending,
+    Failed,
     Refused(Vec<replica::edit::Unsafe>),
 }
 
@@ -7157,6 +7163,17 @@ impl Engine {
                             self.hold(activity, a);
                             return Ok(());
                         }
+                        Ok(Judged::Failed) => {
+                            return Err(refusal(
+                                EDIT_FAILED,
+                                format!(
+                                    "{}: where its load would rest could not be worked out, so the crew keeps holding \
+                                     it; next: carry it elsewhere, then carry:set-down {} again",
+                                    show(activity),
+                                    show(activity)
+                                ),
+                            ));
+                        }
                         Ok(Judged::Refused(found)) => {
                             let who: BTreeSet<Id> = found.iter().map(|u| u.soul).collect();
                             let rule = found.first().map_or(replica::edit::BURIES, |u| u.name);
@@ -7436,6 +7453,7 @@ impl Engine {
                     }
                 }
                 Ok(Judged::Pending) => {}
+                Ok(Judged::Failed) => self.say_failed(tree, (activity, load), why, by),
                 Ok(Judged::Refused(v)) => self.say_refused(tree, (activity, load), why, &v, by),
             }
             self.carries.insert(activity, carry);
@@ -7497,6 +7515,18 @@ impl Engine {
             in_way,
             by,
         );
+    }
+
+    /// Says the same of a landing that could not be worked out (#10427), by [`EDIT_FAILED`], naming nobody.
+    fn say_failed(
+        &mut self,
+        tree: &mut Tree,
+        load: (Id, Id),
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+    ) {
+        let rule = (EDIT_FAILED, why);
+        self.say_waiting(tree, load, rule, (None, None), BTreeSet::new(), by);
     }
 
     /// A carry broken off as a carrier is gone from the world (`why`, #7270): nobody holds that end, so it is never
@@ -7622,6 +7652,12 @@ impl Engine {
             Beside::Judging(carry) => {
                 self.carries.insert(activity, carry);
                 self.kept.insert(activity, (why, here));
+                return None;
+            }
+            Beside::Failed(carry) => {
+                self.carries.insert(activity, carry);
+                self.kept.insert(activity, (why, here));
+                self.say_failed(tree, (activity, load), why, by);
                 return None;
             }
             Beside::Nowhere(carry, refused) => (carry, refused),
@@ -7852,6 +7888,11 @@ impl Engine {
                     carry.aside = None;
                     carry.bend = None;
                     return Beside::Judging(carry);
+                }
+                Ok(Judged::Failed) => {
+                    carry.aside = None;
+                    carry.bend = None;
+                    return Beside::Failed(carry);
                 }
                 Ok(Judged::Refused(v)) => {
                     // The guard reads more of the world than is looked at here.
@@ -13569,6 +13610,7 @@ impl Engine {
             return Ok(match &p.answer {
                 None => Judged::Pending,
                 Some((_, Ok(()))) => Judged::Clear,
+                Some((_, Err(v))) if v.is_empty() => Judged::Failed,
                 Some((_, Err(v))) => Judged::Refused(v.clone()),
             });
         }
@@ -13683,7 +13725,8 @@ impl Engine {
             .is_some_and(|p| p.iter().any(|x| x.answer.is_none()))
     }
 
-    /// The guard's verdict on crew `r.activity`'s judge-only landing (#7353): `Ok`, refused naming the Souls, or
+    /// The guard's verdict on crew `r.activity`'s judge-only landing (#7353): `Ok`, refused naming the Souls (none: it
+    /// could not be worked out, #10427), or
     /// `None` when it could not be judged in time (its maps stale: asked again). The acts held meanwhile run again.
     pub(crate) fn probe_answered(
         &mut self,
@@ -13764,15 +13807,24 @@ impl Engine {
     /// no checker): set down on the clock from then, as before this cut, so a load never hangs at its track's end.
     pub fn landing_unmapped(&mut self, activity: Id) {
         self.probes.remove(&activity);
-        if self
-            .carry_landings
-            .get(&activity)
-            .and_then(|p| p.0.hoist)
-            .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
-        {
+        if self.goes_back(activity) {
             return;
         }
         self.landings_unmapped.insert(activity);
+    }
+
+    /// Whether crew `activity`'s prepared landing is a load going back down to where it was lifted from, which is never
+    /// set down on the clock.
+    fn goes_back(&self, activity: Id) -> bool {
+        self.carry_landings
+            .get(&activity)
+            .and_then(|p| p.0.hoist)
+            .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
+    }
+
+    /// Whether `r` is such a landing ([`Engine::goes_back`]).
+    pub(crate) fn lands_back(&self, r: &crate::assembly::Ready) -> bool {
+        r.step == crate::assembly::Step::GenericLanding && self.goes_back(r.activity)
     }
 
     /// The bodies a landing waits for (#7128), said by the world as `souls:landing-waiting` on the crew: field 1 the
