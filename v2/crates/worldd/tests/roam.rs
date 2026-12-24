@@ -1750,7 +1750,12 @@ fn what_they_cost_in_a_crowd_at_rest() {
         let text = testworld::generate(1, 0).expect("the test world").text;
         let mut w = W::of(&text, [[-5, 5]; 2], n, 0);
         // Their mats 0.75 m by 1.9 m, in ten rows of twenty.
-        let mats = (0..crowd).map(|k| [(k % 20) * 750_000 - 7_125_000, (k / 20) * 1_900_000 - 8_550_000]);
+        let mats = (0..crowd).map(|k| {
+            [
+                (k % 20) * 750_000 - 7_125_000,
+                (k / 20) * 1_900_000 - 8_550_000,
+            ]
+        });
         let mut down = 0;
         for (k, at) in (0..).zip(mats) {
             if lie {
