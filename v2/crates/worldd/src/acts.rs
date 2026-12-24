@@ -1056,7 +1056,7 @@ struct Planning {
 }
 
 /// How many maps in a row may go by before a way is found, at most, before the next one waits for it (#10418).
-const WAY_LOST_MOST: usize = 2;
+const WAY_LOST_MOST: usize = 10;
 
 impl Planning {
     fn keep(&mut self, context: &BTreeMap<Id, (Id, usize, usize)>) {

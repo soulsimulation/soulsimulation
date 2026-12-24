@@ -5632,10 +5632,10 @@ impl Clock {
     /// the answer is two ticks. In a world where every second tick brought a new map no way was ever found: ten Souls
     /// beside their stools were not told a word for 90 s, while 900 edits went through.
     ///
-    /// So whoever lost the answer to two maps in a row ([`acts::Acts::ways_asked`]) and still asks in the tick after the
-    /// second is answered before the next one is written, [`WAYS_FIRST`] ticks at most. Nobody loses three that are found
-    /// in that time, and new askers hold up nothing: were each map to wait for each way, a world where somebody always
-    /// asks for one would get half as many done.
+    /// So whoever lost the answer to ten maps in a row ([`acts::Acts::ways_asked`]) and still asks in the tick after the
+    /// tenth is answered before the next one is written, [`WAYS_FIRST`] ticks at most. Nobody loses more whose way is
+    /// found in that time, and new askers hold up nothing. Counted with thirty Souls about a creator's edits: waiting
+    /// after two or five maps made everybody slower, and with no waiting one way was lost to 66 maps.
     fn ways_first(&mut self, n: i64) -> bool {
         let Some((map, at)) = &self.last_map else {
             return false;

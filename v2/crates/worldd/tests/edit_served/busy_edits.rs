@@ -88,6 +88,8 @@ struct Deed {
     /// The words of a refusal.
     words: String,
     took: Duration,
+    /// What it was refused with before, where it was asked for again.
+    no: Vec<String>,
 }
 
 impl Deed {
@@ -102,18 +104,36 @@ impl Deed {
             },
             words: got.detail.clone(),
             took,
+            no: Vec::new(),
+        }
+    }
+
+    /// `ask`ed until it is done, a minute at most; not again where asking helps nothing: there is nothing in the hand to
+    /// set down, or somebody stands where it would lie. It took from the first asking to the last answer.
+    fn until_done(what: &'static str, mut ask: impl FnMut() -> Got) -> Deed {
+        let (at, mut no) = (Instant::now(), Vec::new());
+        loop {
+            let got = ask();
+            let ends = got.kind == 1 || ["not-held", "edit.would-bury"].contains(&&*got.reason);
+            if ends || at.elapsed() > Duration::from_secs(60) {
+                let deed = Deed::new(what, at, at.elapsed(), &got);
+                return Deed { no, ..deed };
+            }
+            no.push(got.reason);
         }
     }
 }
 
 /// Of the `deeds` from `from` on and before `to`: by what it was, how often each answer came, and how long those that
-/// were done took; and the words of the first of each refusal.
+/// were done took, with what they were refused with on the way; and the words of the first of each refusal.
 fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
-    let mut by: BTreeMap<&str, (BTreeMap<&str, usize>, Vec<Duration>)> = BTreeMap::new();
+    type Count<'a> = BTreeMap<&'a str, usize>;
+    let mut by: BTreeMap<&str, (Count, Count, Vec<Duration>)> = BTreeMap::new();
     let mut words: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     for a in deeds.iter().filter(|a| (from..to).contains(&a.at)) {
-        let (said, took) = by.entry(a.what).or_default();
+        let (said, no, took) = by.entry(a.what).or_default();
         *said.entry(&a.said).or_default() += 1;
+        a.no.iter().for_each(|n| *no.entry(n).or_default() += 1);
         if a.said == "done" {
             took.push(a.took);
         } else {
@@ -121,13 +141,13 @@ fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
         }
     }
     let mut all = String::new();
-    for (what, (said, mut took)) in by {
+    for (what, (said, no, mut took)) in by {
         took.sort();
         let after = match took.last() {
             Some(most) => format!("{:?} (median), {most:?} (longest)", took[took.len() / 2]),
             None => "never".into(),
         };
-        all += &format!("\n#10384     {what}: {said:?}; done after {after}");
+        all += &format!("\n#10384     {what}: {said:?}; done after {after}; refused on the way {no:?}");
     }
     for ((what, said), words) in words {
         all += &format!("\n#10384       {what}, {said}: {words}");
@@ -135,7 +155,7 @@ fn told(deeds: &[Deed], (from, to): (Instant, Instant)) -> String {
     all
 }
 
-/// What the creator is told, and how long the first try of each took.
+/// What the creator is told, how long the first try of each took, and how long all of its tries.
 #[derive(Default)]
 struct Told {
     first: BTreeMap<String, usize>,
@@ -143,11 +163,13 @@ struct Told {
     tries: Vec<usize>,
     given_up: usize,
     took: Vec<Duration>,
+    whole: Vec<Duration>,
 }
 
 impl Told {
     /// `ask`ed with the version to plan on until it is done, [`TRIES`] times at most: whether it is.
     fn until_done(&mut self, version: &mut u64, mut ask: impl FnMut(u64) -> Got) -> bool {
+        let began = Instant::now();
         for n in 1..=TRIES {
             let sent = Instant::now();
             let got = ask(*version);
@@ -167,6 +189,7 @@ impl Told {
             *said.entry(name).or_default() += 1;
             if got.kind == 1 {
                 self.tries.push(n);
+                self.whole.push(began.elapsed());
                 return true;
             }
         }
@@ -177,18 +200,21 @@ impl Told {
 
 impl std::fmt::Display for Told {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut took = self.took.clone();
+        let [mut took, mut whole] = [self.took.clone(), self.whole.clone()];
         took.sort();
+        whole.sort();
         write!(
             f,
             "first try {:?}; again {:?}; tries until done {:?}, given up {}; the first answer after {:?} (median), {:?} \
-             (longest)",
+             (longest); done after {:?} (median), {:?} (longest)",
             self.first,
             self.again,
             self.tries,
             self.given_up,
             took.get(took.len() / 2),
-            took.last()
+            took.last(),
+            whole.get(whole.len() / 2),
+            whole.last()
         )
     }
 }
@@ -244,6 +270,42 @@ fn carries(
     let at = Instant::now();
     let got = soul.act("hands:set-down", stool, BTreeMap::from([(1, here)]));
     [up, ("a stool set down", at, at.elapsed(), got)]
+}
+
+/// As [`carries`], each asked for until `soul` has the stool, or it lies where it should; and the round of both, with the
+/// walk between them.
+fn carries_until_done(
+    soul: &mut Hand,
+    w: &Seeded,
+    stool: Id,
+    [x, z]: [i64; 2],
+    on: bool,
+) -> Vec<Deed> {
+    let named = Value::Array(vec![Value::Bytes(b"thing".to_vec()), stool.to_value()]);
+    let named = BTreeMap::from([(1, Value::Array(vec![named]))]);
+    let me = body_of(w, soul.soul);
+    let up = Deed::until_done("a stool picked up", || {
+        soul.act("eden:pick_up", me, named.clone())
+    });
+    if up.said != "done" {
+        return vec![up];
+    }
+    let at = Instant::now();
+    let got = goes(soul, w, [x + i64::from(on), z + 2 * z.signum()]);
+    let walk = Deed::new("a walk between", at, at.elapsed(), &got);
+    let here = BTreeMap::from([(1, Value::Text(Name::new("place:here").unwrap()))]);
+    let down = Deed::until_done("a stool set down", || {
+        soul.act("hands:set-down", stool, here.clone())
+    });
+    let round = Deed {
+        what: "a whole round",
+        at: up.at,
+        said: down.said.clone(),
+        words: down.words.clone(),
+        took: up.at.elapsed(),
+        no: Vec::new(),
+    };
+    vec![up, walk, down, round]
 }
 
 /// The yard served, with `souls` Souls in it and its creator.
@@ -435,8 +497,9 @@ impl Drop for Stops<'_> {
 }
 
 /// Fifty times each: one chair, and 200 close together, put down in one edit and taken away by its undo, while fifty
-/// Souls are at work round them; first with about five seconds of rest between two things each does, then with none. And
-/// what the Souls are told, and how long one that sets down what walkers go round waits: the checker has one thread.
+/// Souls are at work round them; then a chair or its undo each second, for a minute; first with about five seconds of
+/// rest between two things each does, then with none. And how long the Souls wait until they have what they pick up, or it
+/// lies where they set it down, asked for again until then: the checker has one thread.
 #[test]
 #[ignore = "a count, in a release build"]
 fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
@@ -480,9 +543,8 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                     let at = Instant::now();
                     if k < CARRY {
                         let stool = nodes[format!("stool{k}").as_str()];
-                        for (what, at, took, got) in carries(&mut soul, w, stool, [x, z], there) {
-                            says(what, at, took, &got);
-                        }
+                        let round = carries_until_done(&mut soul, w, stool, [x, z], there);
+                        deeds.lock().unwrap().extend(round);
                     } else if k < CARRY + GATES {
                         let gate = nodes[format!("gate{}", k - CARRY).as_str()];
                         let verb = if there { "eden:open" } else { "eden:close" };
@@ -558,6 +620,29 @@ fn i10384_how_often_an_edit_is_refused_in_a_busy_world() {
                 println!("#10384 {pace}, meanwhile, in {:?}:{said}", to - from);
                 println!("#10384 {pace}, {many}: {}", ticks(w));
             }
+            let some = &chairs[..1];
+            let (mut placed, mut undone) = (Told::default(), Told::default());
+            let (from, mut there) = (Instant::now(), false);
+            for k in 0..80 {
+                if k >= 60 && !there {
+                    break;
+                }
+                let due = from + Duration::from_secs(k);
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                there = if there {
+                    !undone.until_done(&mut version, |on| asks(&|n| undo(n, on)))
+                } else {
+                    placed.until_done(&mut version, |on| {
+                        asks(&|n| edit_batch_intent(w, author, n, on, some.to_vec()))
+                    })
+                };
+            }
+            let to = Instant::now();
+            println!("#10384 {pace}, one a second put down: {placed}");
+            println!("#10384 {pace}, one a second taken away: {undone}");
+            let said = told(&deeds.lock().unwrap(), (from, to));
+            println!("#10384 {pace}, meanwhile, in {:?}:{said}", to - from);
+            println!("#10384 {pace}, one a second: {}", ticks(w));
         }
     });
 }
