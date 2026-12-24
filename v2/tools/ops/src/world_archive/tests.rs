@@ -601,7 +601,13 @@ impl Store for Slow {
         went(-1);
         let bytes = self.objects.get(key).cloned();
         // The first read of this one gets no answer.
-        let times = self.asked.lock().unwrap().iter().filter(|k| *k == key).count();
+        let times = self
+            .asked
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|k| *k == key)
+            .count();
         if key == "part/00100" && times == 1 {
             return refuse("store-unreachable", "staged");
         }
