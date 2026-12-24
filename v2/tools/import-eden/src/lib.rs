@@ -1679,6 +1679,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 speed: int(c, "speed")?,
                 t0: int(c, "t0")?,
                 within: int(c, "within")?,
+                going: Default::default(),
             };
             course.load().map_err(|e| format!("a course: {e:?}"))?;
             fields.insert(replica::schedule::F_COURSE, course.to_value());

@@ -217,6 +217,8 @@ pub enum Purpose {
     Model,
     /// A move's meaning: its revision, by which a record and a header name it (rule 16; F13, #3383).
     Move,
+    /// A sheet of a large ground: the file a page draws it from afar by (`stream::far`, #10197).
+    Sheet,
 }
 
 impl Purpose {
@@ -235,6 +237,7 @@ impl Purpose {
             Purpose::Upload => "souls/upload/1",
             Purpose::Model => "souls/model/1",
             Purpose::Move => "souls/move/1",
+            Purpose::Sheet => "souls/sheet/1",
         }
     }
 }

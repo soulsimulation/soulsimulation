@@ -1,0 +1,494 @@
+//! Things that wander among walls and walkers (#10179), on a made-up yard: never in a wall, never a jump, nothing written
+//! while nobody is near, and how often somebody who walks is met all the same, counted.
+
+use std::cell::Cell;
+
+use replica::pose::Vec3;
+use replica::roam::{Doing, Moved, Walk, between, mix};
+use replica::time::Micros;
+
+use super::choose::{Check, Choice, in_the_way};
+use super::keep::{Look, Mover, look, next_look, onto, stands};
+use super::*;
+
+const S: Micros = 1_000_000;
+const M: i64 = 1_000_000;
+/// A walker's room, µm.
+const ROOM: i64 = 340_000;
+const WALKS: i64 = 1_400_000;
+
+/// Small and slow, as an entry might say.
+const SMALL: Wants = Wants {
+    within: 4 * M,
+    speed: 250_000,
+    hurry: 600_000,
+    rest: [3 * S, 9 * S],
+    half: 200_000,
+};
+
+/// Larger and faster.
+const LARGE: Wants = Wants {
+    within: 6 * M,
+    speed: 700_000,
+    hurry: 1_500_000,
+    rest: [3 * S, 20 * S],
+    half: 450_000,
+};
+
+/// A yard 30 m a side with walls in it, each `[x0, z0, x1, z1]`, walkers' room round it included.
+struct Yard(Vec<[i64; 4]>);
+
+impl Yard {
+    fn new() -> Yard {
+        Yard(vec![
+            [-9 * M, -M, -5 * M, M],
+            [2 * M, 2 * M, 3 * M, 8 * M],
+            [4 * M, -9 * M, 11 * M, -4 * M],
+            [-3 * M, -12 * M, -2 * M, -6 * M],
+        ])
+    }
+
+    fn open(&self, p: [i64; 2]) -> bool {
+        p.iter().all(|k| k.abs() <= 15 * M)
+            && !self
+                .0
+                .iter()
+                .any(|w| p[0] > w[0] && p[0] < w[2] && p[1] > w[1] && p[1] < w[3])
+    }
+}
+
+impl Ground for Yard {
+    fn rest(&self, p: [i64; 2]) -> Option<Vec3> {
+        self.open(p).then_some(Vec3::new(p[0], 0, p[1]))
+    }
+
+    fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3> {
+        let a = flat(from);
+        let n = dist(a, to) / 20_000 + 1;
+        (0..=n)
+            .all(|k| self.open([0, 1].map(|i| a[i] + (to[i] - a[i]) * k / n)))
+            .then_some(Vec3::new(to[0], 0, to[1]))
+    }
+}
+
+fn some(n: i64, k: i64, lo: i64, hi: i64) -> i64 {
+    between(mix(10_179, n, k, 7), lo, hi)
+}
+
+fn open_spot(yard: &Yard, n: i64, k: i64, wide: i64) -> [i64; 2] {
+    (0..)
+        .map(|j| [0, 1].map(|i| some(n, 1_000 * k + 2 * j + i, -wide, wide)))
+        .find(|p| yard.open(*p))
+        .unwrap()
+}
+
+fn chosen(yard: &Yard, seed: u64, home: Vec3, now: Vec3, wants: Wants, stills: Vec<Still>) -> Walk {
+    let mut choice = Choice::new(seed, flat(home), now, wants, stills, Vec::new());
+    loop {
+        if let Some(w) = choice.step(yard) {
+            return w;
+        }
+    }
+}
+
+/// A thing of the yard: where it is, when it looks again, how often it was written.
+struct Thing {
+    wants: Wants,
+    home: Vec3,
+    moved: Moved,
+    look: Micros,
+    chosen: Micros,
+    seed: u64,
+    walks: usize,
+    changes: usize,
+}
+
+impl Thing {
+    fn new(yard: &Yard, n: i64, wants: Wants, t: Micros) -> Thing {
+        let [x, z] = open_spot(yard, n, 1, 12 * M);
+        let home = Vec3::new(x, 0, z);
+        let seed = mix(5, n, 0, 0);
+        let walk = chosen(yard, seed, home, home, wants, Vec::new());
+        let mut thing = Thing {
+            wants,
+            home,
+            moved: Moved {
+                roam: walk.clone().load().unwrap(),
+                change: None,
+            },
+            look: t,
+            chosen: t,
+            seed,
+            walks: 0,
+            changes: 0,
+        };
+        let begins = replica::roam::Reading {
+            at: home,
+            facing: [0, replica::roam::ONE],
+            heads: [0, replica::roam::ONE],
+            speed: 0,
+            went: 0,
+            doing: Doing::Stands,
+            sees: None,
+        };
+        thing.moved.change = onto(&begins, t, None, &thing.moved.roam, &wants, &[], yard);
+        assert!(thing.moved.change.is_some());
+        thing
+    }
+
+    fn step(&mut self, yard: &Yard, t: Micros, movers: &[Mover], stills: &[Still]) {
+        if t < self.look {
+            return;
+        }
+        let now = self.moved.at(t);
+        self.look = t + next_look(flat(now.at), movers, &self.wants, WALKS);
+        let near: Vec<Still> = stills
+            .iter()
+            .filter(|s| dist(s.at, flat(self.home)) < self.wants.within + 2 * M)
+            .copied()
+            .collect();
+        let lost = in_the_way(self.moved.roam.walk(), &near, self.wants.half);
+        let found = look(&self.moved, t, &self.wants, movers, yard);
+        if (lost && t >= self.chosen + 20 * S) || found == Look::Lost {
+            self.chosen = t;
+            self.seed = mix(self.seed, 1, 0, 0);
+            let walk = chosen(yard, self.seed, self.home, now.at, self.wants, near);
+            let roam = walk.load().unwrap();
+            let change = onto(&now, t, None, &roam, &self.wants, movers, yard);
+            self.moved = match change {
+                Some(_) => Moved { roam, change },
+                None => {
+                    let stood = stands(&now, t, &self.wants, self.seed, yard);
+                    stood.expect("it can always stand")
+                }
+            };
+            self.walks += 1;
+        } else if let Look::Change(c) = found {
+            self.moved.change = Some(c);
+            self.changes += 1;
+        }
+    }
+}
+
+/// Somebody who walks from place to place, straight through things but never through a wall.
+struct Walker {
+    n: i64,
+    m: Mover,
+    trip: i64,
+    stands_until: Micros,
+    since: Micros,
+}
+
+impl Walker {
+    fn step(&mut self, yard: &Yard, t: Micros, dt: Micros) {
+        if self.m.ahead.is_empty() {
+            if t < self.stands_until {
+                return;
+            }
+            self.trip += 1;
+            let a = Vec3::new(self.m.at[0], 0, self.m.at[1]);
+            let to = open_spot(yard, 100 + self.n, self.trip, 14 * M);
+            if yard.way(a, to).is_some() {
+                self.m.ahead = vec![to];
+                self.m.speed = WALKS;
+                self.since = t;
+            }
+            return;
+        }
+        let at = self.m.after(dt);
+        if at == self.m.ahead[0] {
+            self.m.ahead.clear();
+            self.m.speed = 0;
+            self.stands_until = t + some(self.n, self.trip, 0, 40) * S;
+            self.since = t;
+        }
+        self.m.at = at;
+    }
+}
+
+#[test]
+fn no_way_goes_through_a_wall() {
+    let yard = Yard::new();
+    let (mut few, mut places) = (0, 0);
+    for n in 0..120 {
+        let wants = if n % 2 == 0 { SMALL } else { LARGE };
+        let thing = Thing::new(&yard, n, wants, 0);
+        let count = thing.moved.roam.walk().places.len();
+        places += count;
+        few += usize::from(count < 3);
+        for (k, r) in thing.moved.window(0, S / 5, 5 * 1_800).iter().enumerate() {
+            assert!(yard.open(flat(r.at)), "thing {n} after {k}: {r:?}");
+            let far = dist(flat(r.at), flat(thing.home));
+            assert!(far <= wants.within + choose::BOW, "{far} um from home");
+        }
+    }
+    println!("places: {places} for 120 things, {few} have fewer than three");
+    assert!(few <= 6, "{few}");
+}
+
+/// A walk holds on the ground it was chosen on, and no longer once a wall stands across one of its ways or on one of its
+/// places.
+#[test]
+fn a_walk_is_found_out_when_a_wall_is_put_in_its_ways() {
+    let holds = |walk: &Walk, yard: &Yard| {
+        let mut check = Check::default();
+        loop {
+            if let Some(holds) = check.step(walk, yard) {
+                return holds;
+            }
+        }
+    };
+    let mut across = 0;
+    for n in 0..60 {
+        let mut yard = Yard::new();
+        let thing = Thing::new(&yard, n, if n % 2 == 0 { SMALL } else { LARGE }, 0);
+        let walk = thing.moved.roam.walk();
+        assert!(holds(walk, &yard), "case {n}");
+        let [a, .., b] = &walk.places[..] else {
+            continue;
+        };
+        let at = match n % 3 {
+            0 => flat(*b),
+            _ => [(a.x + b.x) / 2, (a.z + b.z) / 2],
+        };
+        let half = 100_000;
+        yard.0
+            .push([at[0] - half, at[1] - half, at[0] + half, at[1] + half]);
+        assert!(!holds(walk, &yard), "case {n}");
+        across += 1;
+    }
+    assert!(across >= 50, "{across}");
+}
+
+/// Work in one step of a choice or of a check is bounded: one place, and one short piece of a way or one straight way from
+/// where the thing is.
+#[test]
+fn one_step_asks_for_little_ground() {
+    /// What was asked: how many places and ways, and the longest way, µm.
+    struct Counts(Yard, Cell<(usize, i64)>);
+    impl Counts {
+        fn asked(&self, long: i64) {
+            let (n, most) = self.1.get();
+            self.1.set((n + 1, most.max(long)));
+        }
+    }
+    impl Ground for Counts {
+        fn rest(&self, p: [i64; 2]) -> Option<Vec3> {
+            self.asked(0);
+            self.0.rest(p)
+        }
+        fn way(&self, from: Vec3, to: [i64; 2]) -> Option<Vec3> {
+            self.asked(dist(flat(from), to));
+            self.0.way(from, to)
+        }
+    }
+    let wide = Wants {
+        within: 15 * M,
+        ..SMALL
+    };
+    let ground = Counts(Yard(Vec::new()), Cell::default());
+    let home = Vec3::new(0, 0, 0);
+    let mut choice = Choice::new(7, [0, 0], home, wide, Vec::new(), Vec::new());
+    let mut steps = 0;
+    let walk = loop {
+        ground.1.set((0, 0));
+        let walk = choice.step(&ground);
+        let (asked, long) = ground.1.get();
+        assert!(asked <= 2 && long <= 4 * M, "{asked} asked, {long} um");
+        steps += 1;
+        if let Some(walk) = walk {
+            break walk;
+        }
+    };
+    assert!(walk.places.len() > 4 && steps > 100, "{steps} steps");
+    let mut check = Check::default();
+    loop {
+        ground.1.set((0, 0));
+        let holds = check.step(&walk, &ground);
+        let (asked, long) = ground.1.get();
+        assert!(asked <= 2 && long <= 4 * M, "{asked} asked, {long} um");
+        if let Some(holds) = holds {
+            assert!(holds);
+            break;
+        }
+    }
+}
+
+#[test]
+fn the_same_ground_makes_the_same_walk_and_another_seed_another() {
+    let yard = Yard::new();
+    let home = Vec3::new(0, 0, 0);
+    let walk = |seed| chosen(&yard, seed, home, home, SMALL, Vec::new());
+    assert_eq!(walk(3), walk(3));
+    assert_ne!(walk(3).places, walk(4).places);
+}
+
+#[test]
+fn nobody_near_is_nothing_written() {
+    let yard = Yard::new();
+    let mut thing = Thing::new(&yard, 1, SMALL, 0);
+    let mut looks = 0;
+    for t in (0..24 * 3_600).map(|s| s * S) {
+        looks += usize::from(t >= thing.look);
+        thing.step(&yard, t, &[], &[]);
+    }
+    assert_eq!((thing.walks, thing.changes), (0, 0));
+    assert!(looks <= 8_641, "{looks} looks a day");
+}
+
+#[test]
+fn one_who_comes_to_it_finds_it_standing() {
+    let yard = Yard(Vec::new());
+    for n in 0..60 {
+        let mut thing = Thing::new(&yard, n, SMALL, 0);
+        let start = 60 * S + some(n, 3, 0, 60) * S;
+        let here = flat(thing.moved.at(start).at);
+        let from = [here[0] + 6 * M, here[1] + some(n, 4, -3, 3) * M];
+        // To a metre from where it was when they set out.
+        let d = dist(here, from);
+        let to = [0, 1].map(|k| here[k] + (from[k] - here[k]) * 900 / (d / 1_000));
+        let mut m = Mover {
+            at: from,
+            ahead: vec![to],
+            speed: WALKS,
+            room: ROOM,
+        };
+        let mut t = start;
+        while !m.ahead.is_empty() {
+            thing.step(&yard, t, std::slice::from_ref(&m), &[]);
+            m.at = m.after(S / 10);
+            if m.at == to {
+                m.ahead.clear();
+                m.speed = 0;
+            }
+            t += S / 10;
+        }
+        thing.step(&yard, t, std::slice::from_ref(&m), &[]);
+        let now = thing.moved.at(t + 5 * S);
+        assert_eq!(now.doing, Doing::Waits, "case {n}: {now:?}");
+        let far = dist(flat(now.at), to);
+        assert!(far <= 1_500_000, "case {n}: {far} um away");
+        let sees = now.sees.expect("it looks at them");
+        let d = [to[0] - now.at.x, to[1] - now.at.z];
+        assert!(sees[0] * (d[0] / 1_000) + sees[1] * (d[1] / 1_000) > 0);
+        assert!(thing.changes <= 3, "case {n}: {} changes", thing.changes);
+    }
+}
+
+/// Somebody sets out right beside it and stops where it is: it gets away, and keeps away.
+#[test]
+fn one_who_stops_right_on_it_has_room_again() {
+    let yard = Yard(Vec::new());
+    for n in 0..60 {
+        let mut thing = Thing::new(&yard, n, if n % 3 == 0 { LARGE } else { SMALL }, 0);
+        let start = 60 * S + some(n, 3, 0, 60) * S;
+        let here = flat(thing.moved.at(start).at);
+        let aside = |k: i64, far: i64| here[k as usize] + some(n, 5 + k, -far, far);
+        let mut m = Mover {
+            at: [aside(0, M), aside(1, M)],
+            ahead: vec![[aside(0, M / 4), aside(1, M / 4)]],
+            speed: WALKS,
+            room: ROOM,
+        };
+        let mut stood = 0;
+        for k in 0..200 {
+            let t = start + k * S / 10;
+            thing.step(&yard, t, std::slice::from_ref(&m), &[]);
+            if m.ahead.is_empty() {
+                stood += 1;
+                let gap = dist(flat(thing.moved.at(t).at), m.at) - ROOM - thing.wants.half;
+                assert!(stood < 45 || gap >= 0, "case {n}, {stood}: {gap} um");
+            } else {
+                let to = m.ahead[0];
+                m.at = m.after(S / 10);
+                if m.at == to {
+                    m.ahead.clear();
+                    m.speed = 0;
+                }
+            }
+        }
+        assert!(thing.changes <= 6, "case {n}: {} changes", thing.changes);
+    }
+}
+
+/// Twelve things and eight walkers for some hours: what is met, how often and why, and what is written.
+#[test]
+fn walkers_are_hardly_ever_met() {
+    const HOURS: i64 = 4;
+    const DT: Micros = S / 10;
+    let yard = Yard::new();
+    let mut things: Vec<Thing> = (0..12)
+        .map(|n| Thing::new(&yard, 200 + n, if n < 10 { SMALL } else { LARGE }, 0))
+        .collect();
+    let mut walkers: Vec<Walker> = (0..8)
+        .map(|n| Walker {
+            n,
+            m: Mover {
+                at: open_spot(&yard, 300 + n, 1, 14 * M),
+                ahead: vec![],
+                speed: 0,
+                room: ROOM,
+            },
+            trip: 0,
+            stands_until: 0,
+            since: 0,
+        })
+        .collect();
+    let mut last: Vec<_> = things.iter().map(|x| x.moved.at(0)).collect();
+    // Meetings with somebody who walks: those who had set out less than AHEAD before, the others; and with a still one.
+    let (mut began, mut others, mut still, mut time) = (0, 0, 0, 0);
+    let mut meets = [[false; 8]; 12];
+    let mut passes = 0;
+    for t in (0..HOURS * 3_600 * S / DT).map(|k| k * DT) {
+        for w in &mut walkers {
+            w.step(&yard, t, DT);
+        }
+        let movers: Vec<Mover> = walkers.iter().map(|w| w.m.clone()).collect();
+        let stills: Vec<Still> = walkers
+            .iter()
+            .filter(|w| w.m.ahead.is_empty() && t - w.since >= 4 * S)
+            .map(|w| Still {
+                at: w.m.at,
+                room: ROOM,
+            })
+            .collect();
+        for (i, thing) in things.iter_mut().enumerate() {
+            thing.step(&yard, t, &movers, &stills);
+            let now = thing.moved.at(t);
+            let gone = dist(flat(last[i].at), flat(now.at));
+            let fastest = thing.wants.hurry.max(thing.wants.speed) * 13 / 10;
+            assert!(gone <= fastest * DT / S + 10, "thing {i} at {t}: {gone} um");
+            assert!(
+                yard.open(flat(now.at)),
+                "thing {i} at {t} in a wall: {now:?}"
+            );
+            last[i] = now;
+            for (k, w) in walkers.iter().enumerate() {
+                let d = dist(w.m.at, flat(now.at));
+                passes += usize::from(d < 2 * M);
+                let meet = d < ROOM + thing.wants.half;
+                time += usize::from(meet);
+                if meet && !meets[i][k] {
+                    if w.m.ahead.is_empty() {
+                        still += 1;
+                    } else if t - w.since < keep::AHEAD {
+                        began += 1;
+                    } else {
+                        others += 1;
+                    }
+                }
+                meets[i][k] = meet;
+            }
+        }
+    }
+    let written: usize = things.iter().map(|x| x.changes).sum();
+    let walks: usize = things.iter().map(|x| x.walks).sum();
+    let trips: i64 = walkers.iter().map(|w| w.trip).sum();
+    println!(
+        "{HOURS} h, 12 things, 8 walkers, {trips} walks: within 2 m for {} s; met {began} who had just set out, {others} \
+         others, {still} standing, {} s in all; written {written} changes, {walks} walks",
+        passes / 10,
+        time / 10
+    );
+    assert!(others <= 5, "{others} walkers met");
+}

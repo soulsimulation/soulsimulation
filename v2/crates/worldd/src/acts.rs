@@ -4770,6 +4770,7 @@ impl Here {
                 .is_some()
             };
             let steps = n.fields().contains_key(&replica::schedule::F_COURSE)
+                || replica::roam::has_walk(n.fields())
                 || matches!((n.parent(), n.slot()), (Some(p), Some(s)) if runs(p, s));
             let step = match still {
                 Some(at) if steps => node_where(tree, kinds, n.id(), now)
@@ -4872,9 +4873,12 @@ fn world_when(tree: &Tree, node: Id, now: Option<Micros>) -> Option<Vec3> {
 }
 
 /// Where node `n`, placed at `placed` in its parent's frame, is at world time `now` (#9049): where its course has it, if
-/// it has one; else, or with no time, where it was placed.
+/// it has one; else, or with no time, where it was placed. #10179: one the world moves by itself where its walk has it.
 fn placed_at(n: &replica::tree::NodeRef<'_>, placed: Vec3, now: Option<Micros>) -> Vec3 {
     match now {
+        Some(t) if replica::roam::has_walk(n.fields()) => {
+            replica::roam::place_at(n.fields(), placed, t)
+        }
         Some(t) => replica::schedule::course::place_at(n.fields(), placed, t).0,
         None => placed,
     }
@@ -9017,8 +9021,13 @@ impl Acts {
                 // stepped aside once, below, before it ends `walk.blocked`.
                 if !made_way.contains(&(body, step)) {
                     stalled.push((body, step, node, here, aim, to));
+                    continue;
+                }
+                let by = closers(w.controller, body, node, here, aim);
+                // #10315: others in the way of one on its way to its place do not end it: it walks on for its time.
+                if forms.stalled_in_crowd(w, body, !by.is_empty(), now) {
+                    watch.forget(body);
                 } else if forms.stall(w, body, BLOCKED, now) {
-                    let by = closers(w.controller, body, node, here, aim);
                     blocked.push((body, by, blocker(w.tree, node, here)));
                     if approaching {
                         approached.insert(body);
@@ -9058,10 +9067,13 @@ impl Acts {
             }
             let approaching = self.forms.approaching(body);
             let ended = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
-                forms.stall(w, body, BLOCKED, now).then(|| {
-                    let by = closers(w.controller, body, node, here, aim);
-                    (by, blocker(w.tree, node, here))
-                })
+                let by = closers(w.controller, body, node, here, aim);
+                if forms.stalled_in_crowd(w, body, !by.is_empty(), now) {
+                    watch.forget(body);
+                    return None;
+                }
+                let ended = forms.stall(w, body, BLOCKED, now);
+                ended.then(|| (by, blocker(w.tree, node, here)))
             });
             if let Some((by, why)) = ended {
                 // Its walk is over: none of its legs set aside resume.

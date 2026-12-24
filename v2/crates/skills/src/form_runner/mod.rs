@@ -2479,8 +2479,8 @@ pub enum Woke {
     Moved(Name),
     /// The move the runner asked for reached its contact instant (B2: the end of its first phase).
     Contact,
-    /// The crowd ended the walk short of the place the sit in progress takes, out of its reach (#10315): the walk is
-    /// planned again from where the body stands ([`Runner::walked_in`]).
+    /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
+    /// ([`Runner::place_walk`]).
     Crowded,
     /// The Soul leaves the run.
     Leave,
@@ -2799,13 +2799,16 @@ impl Runner {
             && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
     }
 
-    /// Whether the step in progress takes a place right after the walk to it (#10315): the crowd may have ended that
-    /// walk short, and the run may walk on ([`Woke::Crowded`]).
-    pub fn walked_in(&self) -> bool {
-        let before = self.at.checked_sub(1).and_then(|i| self.steps.get(i));
-        !self.leaving
-            && matches!(self.step(), Some(Step::Sit { .. }))
-            && matches!(before, Some(Step::WalkTo { .. }))
+    /// The walk to the place the run takes (#10315): the step in progress, or the one just ended before the step in
+    /// progress, which takes the place. None anywhere else in the run, and once the Soul leaves.
+    pub fn place_walk(&self) -> Option<usize> {
+        let walk = match self.step()? {
+            Step::WalkTo { .. } => self.at,
+            _ => self.at.checked_sub(1)?,
+        };
+        let steps = (self.steps.get(walk), self.steps.get(walk + 1));
+        (!self.leaving && matches!(steps, (Some(Step::WalkTo { .. }), Some(Step::Sit { .. }))))
+            .then_some(walk)
     }
 
     /// The steps still to come, the one in progress first; none once the run has ended.
@@ -2953,8 +2956,9 @@ impl Runner {
                 if arm_reach.is_none() {
                     self.arm = ArmPlan::Wide;
                 }
-                // A thing argument's place is read now, at the step's start (F14).
-                let Some(node) = host.read(on.unwrap_or(self.node)) else {
+                // A thing argument's place is read now, at the step's start (F14): where it stands, not the whole of
+                // it (#10197).
+                let Some((stands_in, place)) = host.placed(on.unwrap_or(self.node)) else {
                     // #9728: a leave has nothing to walk to once its thing is gone: the body stays where it is.
                     if self.leave {
                         self.planning = false;
@@ -2963,9 +2967,9 @@ impl Runner {
                     return self.end(host, name("node-gone"));
                 };
                 let to = Vec3::new(
-                    node.position.x.saturating_add(at.x),
-                    node.position.y.saturating_add(at.y),
-                    node.position.z.saturating_add(at.z),
+                    place.x.saturating_add(at.x),
+                    place.y.saturating_add(at.y),
+                    place.z.saturating_add(at.z),
                 );
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
@@ -2981,7 +2985,7 @@ impl Runner {
                 .saturating_add(host.reach_more().max(0));
                 // An arm reaches from the shoulder: the body's class adds nothing to it (as for a hand's place).
                 let reach = arm_reach.unwrap_or(reach);
-                let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
+                let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
                 if self.timer.is_none() {
@@ -3095,7 +3099,9 @@ impl Runner {
                 Next::Walk(Box::new(walk))
             }
             // #9728: nor has it anything to make a move at; the effect the move would land comes with the steps' end.
-            Step::Move { on, .. } if self.leave && host.read(on.unwrap_or(self.node)).is_none() => {
+            Step::Move { on, .. }
+                if self.leave && host.placed(on.unwrap_or(self.node)).is_none() =>
+            {
                 if self.hand == Some(self.at) {
                     self.hand = None;
                 }
@@ -3196,7 +3202,7 @@ impl Runner {
             // The thing is in the body's hand: its parent in the tree is the body (B4's take).
             Step::UseHeld => {
                 let body = host.body();
-                if host.read(self.node).and_then(|n| n.parent) != Some(body) {
+                if host.placed(self.node).and_then(|(stands_in, _)| stands_in) != Some(body) {
                     return self.end(host, name("not-held"));
                 }
                 if self.hand == Some(self.at) {
@@ -3274,11 +3280,14 @@ impl Runner {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
             // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
-            (Woke::Crowded, _) if self.walked_in() => {
+            (Woke::Crowded, _) => {
+                let Some(walk) = self.place_walk() else {
+                    return Next::Sleep;
+                };
                 if let Some(t) = self.timer.take() {
                     host.clear_timer(t);
                 }
-                self.at -= 1;
+                self.at = walk;
                 (self.again, self.arm, self.planning) = (false, ArmPlan::Here, true);
                 Next::Planning
             }

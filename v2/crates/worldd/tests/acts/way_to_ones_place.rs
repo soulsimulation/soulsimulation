@@ -265,16 +265,13 @@ fn played(
         })
         .collect();
     let mut heard: Vec<Option<(i64, Vec<u8>)>> = vec![None; comers.len()];
-    let (begun, mut slowest) = (std::time::Instant::now(), std::time::Duration::ZERO);
     for tick in (20..=until).step_by(20) {
-        let from = std::time::Instant::now();
         let (done, ran) = std::sync::mpsc::channel();
         world
             .events
             .send(answers::Event::RunTo { tick, done })
             .unwrap();
         ran.recv().unwrap();
-        slowest = slowest.max(from.elapsed());
         for (h, rx) in heard.iter_mut().zip(&asked) {
             let Some(rx) = rx else { continue };
             if let Some(f) = (rx.try_iter()).find(|f| answers::progress_of(f).is_none()) {
@@ -283,11 +280,7 @@ fn played(
             }
         }
         if (heard.iter().zip(&asked)).all(|(h, a)| h.is_some() || a.is_none()) {
-            println!(
-                "  all answered by tick {tick}: {} ms, the slowest 20 ticks {} ms",
-                begun.elapsed().as_millis(),
-                slowest.as_millis()
-            );
+            println!("  all answered by tick {tick}");
             break;
         }
     }
@@ -373,14 +366,15 @@ fn shut_in() -> Vec<Comer> {
 }
 
 /// A place nobody can get to is no wait without an end: the walk goes on for a minute at most, then the join is refused
-/// by the place's own refusal with what to do next.
+/// by what keeps it out, with what to do next.
 #[test]
 fn i10315_a_place_shut_in_by_others_is_refused_within_its_time() {
     let fared = played(&dance(), &shut_in(), &[], 2_400);
     left_out(&shut_in(), &fared);
     let f = &fared[0];
     let (tick, answer) = f.answer.as_ref().expect("answered in the end");
-    assert_eq!(answer, &Err("out-of-reach".to_owned()));
+    let why = answer.as_ref().expect_err("refused");
+    assert!(["out-of-reach", "walk.blocked"].contains(&why.as_str()), "{why}");
     let time = 1_200..1_600;
     assert!(
         time.contains(tick),
@@ -442,6 +436,23 @@ fn drawn(seed: u64) -> Vec<Comer> {
     all
 }
 
+/// Six who come at about the same moment from one side all get to their places. In each of these one or two were left
+/// out: behind the row that stood already, 2 m from a free place of their own.
+#[test]
+fn i10315_all_who_come_together_get_to_their_places() {
+    for (name, what, seeds) in [
+        ("dance", dance(), &[4, 9, 34][..]),
+        ("meal", meal(), &[17]),
+    ] {
+        for &seed in seeds {
+            let fared = played(&what, &drawn(seed), &[], 2_400);
+            assert_eq!(left_out(&drawn(seed), &fared), 0, "{name}, crowd {seed}");
+            let step = fared.iter().map(|f| f.step).max().unwrap();
+            assert!(step <= STEP_MOST, "each on its own feet: {step}");
+        }
+    }
+}
+
 #[test]
 fn sweep_who_gets_in() {
     for (name, what) in [("dance", dance()), ("meal", meal())] {
@@ -468,7 +479,7 @@ fn sweep_fifty_at_once() {
         let mut all: Vec<Comer> = (0..50_i64)
             .map(|k| {
                 let from = [-7_000 - (k / 10) * 900, (k % 10) * 900 - 4_000];
-                (from, Some((1 + (k as usize * 17) % 50, 1)))
+                (from, Some((1 + (k as usize * 17) % 50, 100)))
             })
             .collect();
         if shut {
