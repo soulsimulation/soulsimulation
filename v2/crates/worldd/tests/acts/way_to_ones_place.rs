@@ -13,6 +13,8 @@ const REEL: &str = "test:reel";
 struct Together {
     places: Vec<[i64; 2]>,
     seats: bool,
+    /// Content's petanque piste as it is written, its places being `places`.
+    piste: bool,
 }
 
 /// Two rows of three, 1.6 m apart: slots 1 to 3 in the west row, 4 to 6 in the east one.
@@ -21,6 +23,7 @@ fn dance() -> Together {
     Together {
         places: [row(-800), row(800)].concat(),
         seats: false,
+        piste: false,
     }
 }
 
@@ -30,20 +33,39 @@ fn meal() -> Together {
     Together {
         places: [row(-1_300), row(1_300)].concat(),
         seats: true,
+        piste: false,
     }
 }
 
-/// Fifty places, ten rows of five.
-fn fifty() -> Together {
-    let row = |r: i64| (0..5).map(move |k| [r * 800 - 3_600, k * 600 - 1_200]);
+/// Content's petanque: three a side, 0.6 m apart, the sides 1.6 m apart, 4.8 m off the piste's middle.
+fn petanque() -> Together {
+    let side = |x: i64| [-5_400, -4_800, -4_200].map(|z| [x, z]);
     Together {
-        places: (0..10).flat_map(row).collect(),
+        places: [side(-800), side(800)].concat(),
         seats: false,
+        piste: true,
+    }
+}
+
+/// `rows` rows of `each` places, 0.8 m from row to row.
+fn block(rows: i64, each: i64) -> Together {
+    let row =
+        |r: i64| (0..each).map(move |k| [r * 800 - (rows - 1) * 400, k * 600 - (each - 1) * 300]);
+    Together {
+        places: (0..rows).flat_map(row).collect(),
+        seats: false,
+        piste: false,
     }
 }
 
 impl Together {
     fn entry(&self) -> Json {
+        if self.piste {
+            let written = include_str!("../../../../../content/kinds/play/petanque_piste.json");
+            let kind = "\"kind\": \"eden:petanque_piste\"";
+            assert!(written.contains(kind));
+            return parse(&written.replace(kind, "\"kind\": \"test:reel\"")).unwrap();
+        }
         let of = |f: &dyn Fn(usize, [i64; 2]) -> String| {
             let all: Vec<String> = (self.places.iter().enumerate())
                 .map(|(k, p)| f(k + 1, *p))
@@ -59,16 +81,23 @@ impl Together {
         };
         parse(&format!(
             r#"{{ "format": "souls-entry/1", "kind": "test:reel", "owner": "thing",
+          "state": {{ "over": {{ "n": 28, "type": "bool", "default": false, "audience": {{ "rule": "everyone" }} }} }},
           "links": {{ "one_of": {{ "n": 1, "from": "body", "most": {}, "audience": {{ "rule": "everyone" }} }} }},
           "points": {{ {} }}, "slots": {{ {} }},
           "geometry": {{ "bounds_mm": [2400, 100, 2400] }},
           "forms": {{ "join": {{ "who": "anyone", "starts": "act",
             "takes": {{ "place": {{ "type": "slot",
               "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
-            "needs": [{{ "need": "slot_free", "slot": {{ "arg": "place" }} }}],
+            "needs": [{{ "need": "slot_free", "slot": {{ "arg": "place" }} }},
+              {{ "need": "state", "field": "over", "is": false }}],
             "steps": [{{ "step": "walk_to", "point": {{ "arg": "place" }} }}{sit}],
             "effects": [{{ "change": "link", "link": "one_of", "from": "actor", "event": "joined" }},
-              {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }} }} }}"#,
+              {{ "change": "reparent", "what": "actor", "into": {{ "arg": "place" }}, "event": "took_a_place" }}] }},
+            "finish": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+              "effects": [{{ "change": "set", "field": "over", "to": true, "event": "finished" }},
+                {{ "change": "unlink", "link": "one_of", "from": "all", "event": "all_went" }}] }},
+            "fold": {{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
+              "effects": [{{ "change": "remove", "what": "this", "event": "folded" }}] }} }} }}"#,
             self.places.len(),
             of(&|n, [x, z]| format!(
                 r#""by_{n}": {{ "role": "stand", "at_mm": [{x}, 0, {z}] }}"#
@@ -81,6 +110,18 @@ impl Together {
             }),
         ))
         .unwrap()
+    }
+
+    /// The act that takes place `n`, and the place's name.
+    fn join(&self, n: usize) -> (String, String) {
+        match self.piste {
+            true => {
+                let side = if n <= 3 { "a" } else { "b" };
+                let place = format!("side_{side}_{}", (n - 1) % 3 + 1);
+                (format!("test:join_side_{side}"), place)
+            }
+            false => ("test:join".to_owned(), format!("p{n}")),
+        }
     }
 
     /// Where the body is in the place that is walked to at `p`.
@@ -109,11 +150,14 @@ fn about([x, z]: [i64; 2]) -> Vec3 {
 /// stays.
 type Comer = ([i64; 2], Option<(usize, i64)>);
 
-/// What one of them does later: walks off to a point (mm from the middle), or stops what it was doing.
+/// What one of them does later: walks off to a point (mm from the middle), stops what it was doing, asks for a place,
+/// or asks the thing's own act.
 #[derive(Clone, Copy)]
 enum Then {
     Walks([i64; 2]),
     Stops,
+    Joins(usize),
+    Does(&'static str),
 }
 
 fn dancer(k: usize) -> Id {
@@ -168,11 +212,12 @@ fn standing(what: &Together, comers: &[Comer]) -> Result<Bodies, replica::effect
 }
 
 /// How one who asked fared: answered at which tick (to a second) and how, with a refusal's words; where they are at
-/// the end; the farthest they came in one row on the ground, µm.
+/// the end, and the point if they are on their feet; the farthest they came in one row on the ground, µm.
 struct Fared {
     answer: Option<(i64, Result<Vec<u64>, String>)>,
     words: String,
     place: (Option<Id>, Option<u64>),
+    at: Option<Vec3>,
     step: i64,
 }
 
@@ -208,6 +253,19 @@ fn played(
     then: &[(usize, Then, i64)],
     until: i64,
 ) -> Vec<Fared> {
+    played_on(what, comers, then, until).0
+}
+
+/// A final answer: at which tick (to a second), how, and a refusal's words.
+type Said = (i64, Result<Vec<u64>, String>, String);
+
+/// [`played`], with the answer to each act of `then`.
+fn played_on(
+    what: &Together,
+    comers: &[Comer],
+    then: &[(usize, Then, i64)],
+    until: i64,
+) -> (Vec<Fared>, Vec<Option<Said>>) {
     let g = ground();
     let built = || {
         let mut built = vec![
@@ -247,29 +305,27 @@ fn played(
     let asked: Vec<_> = (comers.iter().enumerate())
         .map(|(k, (_, asks))| {
             let (place, tick) = (*asks)?;
-            let named = p(&[(
-                1,
-                Value::Array(vec![Value::Array(vec![
-                    Value::Bytes(b"place".to_vec()),
-                    Value::Bytes(format!("p{place}").into_bytes()),
-                ])]),
-            )]);
-            let bytes = intent_bytes(dancer(k), 1, "test:join", Some(reel()), named);
-            Some(send(tick, bytes))
+            Some(send(tick, join_bytes(what, k, 1, place)))
         })
         .collect();
-    let _later: Vec<_> = (then.iter())
+    let later: Vec<_> = (then.iter())
         .map(|(k, then, tick)| {
             let bytes = match then {
                 Then::Walks(to) => {
                     intent_bytes(dancer(*k), 2, "test:walk", Some(g), point(about(*to)))
                 }
                 Then::Stops => stop_bytes(dancer(*k), 2, 1),
+                Then::Joins(place) => join_bytes(what, *k, 2, *place),
+                Then::Does(verb) => {
+                    intent_bytes(dancer(*k), 2, verb, Some(reel()), BTreeMap::new())
+                }
             };
             send(*tick, bytes)
         })
         .collect();
     let mut heard: Vec<Option<(i64, Vec<u8>)>> = vec![None; comers.len()];
+    let mut heard_later: Vec<Option<(i64, Vec<u8>)>> = vec![None; then.len()];
+    let mut ended = None;
     for tick in (20..=until).step_by(20) {
         let (done, ran) = std::sync::mpsc::channel();
         world
@@ -284,14 +340,27 @@ fn played(
                 *h = Some((tick, f));
             }
         }
-        if (heard.iter().zip(&asked)).all(|(h, a)| h.is_some() || a.is_none()) {
+        for (h, rx) in heard_later.iter_mut().zip(&later) {
+            if let Some(f) = (rx.try_iter()).find(|f| answers::progress_of(f).is_none()) {
+                *h = Some((tick, f));
+            }
+        }
+        let all = (heard.iter().zip(&asked)).all(|(h, a)| h.is_some() || a.is_none())
+            && heard_later.iter().all(Option::is_some);
+        if all && ended.is_none() {
             println!("  all answered by tick {tick}");
+        }
+        // Two seconds on, whoever was to step aside has.
+        if all && tick >= *ended.get_or_insert(tick) + 40 {
             break;
         }
     }
     // Every body row of the log: the farthest each came from one row to the next while on the ground.
     let log = store.0.lock().unwrap().bytes.clone();
-    let (mut last, mut step) = (BTreeMap::<Id, Vec3>::new(), BTreeMap::<Id, i64>::new());
+    let mut last: BTreeMap<Id, Vec3> = (comers.iter().enumerate())
+        .map(|(k, (from, _))| (dancer(k), about(*from)))
+        .collect();
+    let mut step = BTreeMap::<Id, i64>::new();
     let mut r = built();
     for rec in recover(&log).unwrap().records {
         if sim::recorder::is_input(&rec) {
@@ -318,18 +387,37 @@ fn played(
         }
     }
     world.stop();
-    (heard.into_iter().enumerate())
+    let words = |f: &[u8]| -> String {
+        (String::from_utf8_lossy(f).chars())
+            .filter(|c| !c.is_control())
+            .collect()
+    };
+    let fared = (heard.into_iter().enumerate())
         .map(|(k, h)| Fared {
-            words: h.as_ref().map_or(String::new(), |(_, f)| {
-                (String::from_utf8_lossy(f).chars())
-                    .filter(|c| !c.is_control())
-                    .collect()
-            }),
+            words: h.as_ref().map_or(String::new(), |(_, f)| words(f)),
             answer: h.map(|(tick, f)| (tick, answer_in(&f).1)),
             place: parent(&r, dancer(k)),
+            at: last.get(&dancer(k)).copied(),
             step: step.get(&dancer(k)).copied().unwrap_or(0),
         })
-        .collect()
+        .collect();
+    let said = (heard_later.into_iter())
+        .map(|h| h.map(|(tick, f)| (tick, answer_in(&f).1, words(&f))))
+        .collect();
+    (fared, said)
+}
+
+/// The ask of dancer `k` for place `place`.
+fn join_bytes(what: &Together, k: usize, sequence: u64, place: usize) -> Vec<u8> {
+    let (verb, slot) = what.join(place);
+    let named = p(&[(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"place".to_vec()),
+            Value::Bytes(slot.into_bytes()),
+        ])]),
+    )]);
+    intent_bytes(dancer(k), sequence, &verb, Some(reel()), named)
 }
 
 /// How many of those who asked are not in the place they asked for; each is printed.
@@ -402,6 +490,87 @@ fn i10315_who_leaves_while_kept_from_its_place_leaves_at_once() {
     }
 }
 
+/// A Soul that stands well off everybody and stays, to do the thing's own acts.
+const HOST: Comer = ([3_000, 6_000], None);
+
+/// While the crowd keeps a Soul from its place it keeps that place and nothing else (red before): the thing's own act is
+/// done, and the Soul is told soon why there is nothing to join now. Whoever asks for the very place it is kept hears
+/// for how long, not how far its walk is.
+#[test]
+fn i10315_a_soul_kept_from_its_place_keeps_no_act_waiting() {
+    let mut all = shut_in();
+    all.extend([HOST, ([3_000, 7_500], None)]);
+    let (host, other) = (all.len() - 2, all.len() - 1);
+    let then = [
+        (other, Then::Joins(2), 280),
+        (host, Then::Does("test:finish"), 300),
+    ];
+    let (fared, said) = played_on(&dance(), &all, &then, 2_400);
+    left_out(&all, &fared);
+    println!("#10315 while one is kept: {said:?}");
+    let (_, asked, words) = said[0].as_ref().expect("answered");
+    assert_eq!(asked, &Err("place-taken".to_owned()), "{words}");
+    assert!(
+        words.contains("no new way to it is begun after "),
+        "{words}"
+    );
+    assert!(words.contains("next: "), "{words}");
+    let (_, finish, words) = said[1].as_ref().expect("answered");
+    assert!(finish.is_ok(), "the thing's own act is done: {words}");
+    let f = &fared[0];
+    let (tick, answer) = f.answer.as_ref().expect("answered");
+    assert!(answer.is_err(), "{answer:?}");
+    assert!((300..=700).contains(tick), "told soon: {tick}");
+    assert!(
+        f.words.contains("while you were on your way"),
+        "{}",
+        f.words
+    );
+}
+
+/// The thing is not taken away from under a Soul that is kept from its place there: whoever asks hears for how long,
+/// and it goes once that Soul has its answer.
+#[test]
+fn i10315_a_thing_is_not_taken_away_while_a_place_of_it_is_kept() {
+    let mut all = shut_in();
+    all.extend([HOST, ([3_000, 7_500], None)]);
+    let (host, other) = (all.len() - 2, all.len() - 1);
+    let then = [
+        (host, Then::Does("test:fold"), 300),
+        (other, Then::Does("test:fold"), 1_500),
+    ];
+    let (fared, said) = played_on(&dance(), &all, &then, 2_400);
+    println!(
+        "#10315 folded: {said:?}, {:?} {}",
+        fared[0].answer, fared[0].words
+    );
+    let (_, first, words) = said[0].as_ref().expect("answered");
+    assert_eq!(first, &Err("thing-reserved".to_owned()), "{words}");
+    assert!(
+        words.contains("no new way to it is begun after "),
+        "{words}"
+    );
+    assert!(words.contains("next: "), "{words}");
+    let (tick, answer) = fared[0].answer.as_ref().expect("answered");
+    assert!(answer.is_err() && *tick < 1_500, "{tick}: {answer:?}");
+    let (_, again, words) = said[1].as_ref().expect("answered");
+    assert!(again.is_ok(), "{words}");
+}
+
+/// Two who stand in each other's places, each asking for the other's: neither waits for ever, and none ends inside the
+/// other.
+#[test]
+fn i10315_two_in_each_others_places_are_both_answered() {
+    let all: Vec<Comer> = vec![([-800, 0], Some((5, 1))), ([800, 0], Some((2, 1)))];
+    let fared = played(&dance(), &all, &[], 3_000);
+    let left = left_out(&all, &fared);
+    println!("#10315 swap: {left} left out");
+    for f in &fared {
+        let (_, answer) = f.answer.as_ref().expect("answered in the end");
+        assert!(answer.is_ok() || f.words.contains("next: "), "{}", f.words);
+    }
+}
+
 fn drawn(seed: u64) -> Vec<Comer> {
     let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     let mut next = |n: u64| {
@@ -428,14 +597,68 @@ fn drawn(seed: u64) -> Vec<Comer> {
 /// out: behind the row that stood already, 2 m from a free place of their own.
 #[test]
 fn i10315_all_who_come_together_get_to_their_places() {
-    for (name, what, seeds) in [("dance", dance(), &[4, 9, 34][..]), ("meal", meal(), &[17])] {
+    for (name, what, seeds) in [
+        ("dance", dance(), &[4, 9, 34][..]),
+        ("meal", meal(), &[17]),
+        ("petanque", petanque(), &[4, 9, 34]),
+    ] {
         for &seed in seeds {
-            let fared = played(&what, &drawn(seed), &[], 2_400);
-            assert_eq!(left_out(&drawn(seed), &fared), 0, "{name}, crowd {seed}");
+            let mut all = drawn(seed);
+            if what.piste {
+                all.iter_mut().for_each(|(from, _)| from[1] -= 4_800);
+            }
+            let fared = played(&what, &all, &[], 2_400);
+            assert_eq!(left_out(&all, &fared), 0, "{name}, crowd {seed}");
             let step = fared.iter().map(|f| f.step).max().unwrap();
             assert!(step <= STEP_MOST, "each on its own feet: {step}");
         }
     }
+}
+
+/// `n` at once from one side to a block of `n` places, `shut` in all round by others who stay or not.
+fn at_once(n: usize, shut: bool) -> (Together, Vec<Comer>) {
+    let each = if n > 50 { 10 } else { 5 };
+    let rows = n as i64 / each;
+    let mut all: Vec<Comer> = (0..n as i64)
+        .map(|k| {
+            let from = [
+                -(rows * 400 + 3_000) - (k / (2 * each)) * 900,
+                (k % (2 * each)) * 900 - each * 800,
+            ];
+            (from, Some((1 + (k as usize * 17) % n, 100)))
+        })
+        .collect();
+    if shut {
+        let (w, h) = (rows * 400 + 500, each * 300 + 600);
+        let (along, up) = (2 * w / 562, 2 * h / 600);
+        for k in 0..=along {
+            let x = k * 2 * w / along - w;
+            all.extend([([x, h], None), ([x, -h], None)]);
+        }
+        for k in 1..up {
+            let z = k * 2 * h / up - h;
+            all.extend([([w, z], None), ([-w, z], None)]);
+        }
+    }
+    (block(rows, each), all)
+}
+
+/// The two nearest to each other of whom one asked and is on its feet, µm.
+fn nearest_two(comers: &[Comer], fared: &[Fared]) -> i64 {
+    let on_feet = |k: usize| fared[k].at;
+    let asked = (0..comers.len()).filter(|k| comers[*k].1.is_some());
+    let apart = |a: Vec3, b: Vec3| {
+        (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
+    };
+    asked
+        .flat_map(|a| {
+            (0..comers.len())
+                .filter(move |b| *b != a)
+                .map(move |b| (a, b))
+        })
+        .filter_map(|(a, b)| Some(apart(on_feet(a)?, on_feet(b)?)))
+        .min()
+        .unwrap_or(i64::MAX)
 }
 
 /// Fifty at once, from one side: into an open block of places, and into one shut in all round by others who stay.
@@ -443,31 +666,12 @@ fn i10315_all_who_come_together_get_to_their_places() {
 /// it out, and what to do next.
 #[test]
 fn i10315_fifty_at_once_are_all_answered() {
-    let comers = |shut: bool| {
-        let mut all: Vec<Comer> = (0..50_i64)
-            .map(|k| {
-                let from = [-7_000 - (k / 10) * 900, (k % 10) * 900 - 4_000];
-                (from, Some((1 + (k as usize * 17) % 50, 100)))
-            })
-            .collect();
-        if shut {
-            let (w, h) = (4_500, 2_100);
-            for k in 0..=16 {
-                let x = k * 2 * w / 16 - w;
-                all.extend([([x, h], None), ([x, -h], None)]);
-            }
-            for k in 1..7 {
-                let z = k * 2 * h / 7 - h;
-                all.extend([([w, z], None), ([-w, z], None)]);
-            }
-        }
-        all
-    };
     for shut in [false, true] {
-        println!("FIFTY shut {shut}");
-        let fared = played(&fifty(), &comers(shut), &[], 3_000);
-        let left = left_out(&comers(shut), &fared);
+        let (what, all) = at_once(50, shut);
+        let fared = played(&what, &all, &[], 3_000);
+        let left = left_out(&all, &fared);
         println!("FIFTY shut {shut}: left out {left} of 50");
+        println!("NEAREST shut {shut}: {} um", nearest_two(&all, &fared));
         assert!(shut || left <= 6, "{left} left out");
         for (k, f) in fared.iter().take(50).enumerate() {
             let (tick, answer) = f.answer.as_ref().expect("answered in the end");
