@@ -4185,8 +4185,7 @@ impl Engine {
             departures: steps::Departures::default(),
             asides: BTreeMap::new(),
             // A debug build's switch, so that a test can hold a crew where it finds no place aside.
-            no_asides: cfg!(debug_assertions)
-                && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
+            no_asides: cfg!(debug_assertions) && std::env::var_os("WORLDD_TEST_NO_ASIDE").is_some(),
             leave_waits: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),

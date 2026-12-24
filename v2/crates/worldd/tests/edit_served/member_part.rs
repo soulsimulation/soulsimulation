@@ -1908,7 +1908,11 @@ fn i9242_a_frame_held_leaning_over_somebody_who_stays_is_stood_up_again() {
     wait(&y, "souls:raise-held");
     let under = body_of(&y.w, y.hands[3].soul);
     let stood = body_at(&y.w, under);
-    println!("#9242 held over somebody at {stood:?}, {} mm from its foot: {:?}", super::super::member_unloaded::flat(stood, lies.position) / 1000, said(&y));
+    println!(
+        "#9242 held over somebody at {stood:?}, {} mm from its foot: {:?}",
+        super::super::member_unloaded::flat(stood, lies.position) / 1000,
+        said(&y)
+    );
     y.hands[2].walk_to(ground, off(-3_000));
     let t0 = world_tick(&y.w);
     while where_is(&y.w, stock).0 != Some(site) {
@@ -1919,7 +1923,11 @@ fn i9242_a_frame_held_leaning_over_somebody_who_stays_is_stood_up_again() {
             said(&y)
         );
     }
-    println!("#9242 seated {:?} on: {:?}", world_since(&y.w, t0), said(&y));
+    println!(
+        "#9242 seated {:?} on: {:?}",
+        world_since(&y.w, t0),
+        said(&y)
+    );
     assert_eq!(body_at(&y.w, under), stood, "nobody moved the one under it");
     assert!(!phase(&y.w, stock, "souls:lowered"), "never laid down");
 }

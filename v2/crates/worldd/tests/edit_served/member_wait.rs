@@ -498,7 +498,10 @@ fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
 /// command of its own, and the stock comes down.
 #[test]
 fn i9242_a_member_under_a_lift_that_was_ended_is_walked_off() {
-    waits("member-wait-joins-lift-held", Some((Blocker::Lift, NOWHERE)));
+    waits(
+        "member-wait-joins-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
 }
 
 /// #9219 on a plan that is no rack: the shade's cloth, with no other place to work.

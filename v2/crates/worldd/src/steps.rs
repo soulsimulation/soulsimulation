@@ -2505,9 +2505,11 @@ impl Engine {
         free: &mut [&Member],
     ) -> R<Stations> {
         let there = self.kept_from(crew).unwrap_or_default();
-        let (false, Some(k), Some((plan, _))) =
-            (there.is_empty(), self.carries.get(&crew), goal_of(tree, crew))
-        else {
+        let (false, Some(k), Some((plan, _))) = (
+            there.is_empty(),
+            self.carries.get(&crew),
+            goal_of(tree, crew),
+        ) else {
             return Ok(vec![]);
         };
         let c = &b.runner.controller;

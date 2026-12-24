@@ -276,7 +276,11 @@ impl Engine {
                 format!(
                     "{} was carried aside so that {} could walk on",
                     show(self.lift_of(crew).map_or(crew, |l| l.0)),
-                    if seen { show(who) } else { "somebody".to_owned() }
+                    if seen {
+                        show(who)
+                    } else {
+                        "somebody".to_owned()
+                    }
                 ),
             ),
             tested: seen.then_some(sim::activity::Tested::Body(who)),
@@ -357,7 +361,8 @@ impl Engine {
             let (to, back_to) = (over(front, by), over(back, by));
             let lands = moved(&here, by);
             if went.iter().any(|p| apart(*p, to) < RING)
-                || (bodies.iter()).any(|&(p, r)| stands_in(&lands, p, r) || meets(&here, ends, (p, r), by))
+                || (bodies.iter())
+                    .any(|&(p, r)| stands_in(&lands, p, r) || meets(&here, ends, (p, r), by))
                 || !way_is_ground(c, &b.town, k.ground, f.body, front, to)
                 || !way_is_ground(c, &b.town, k.ground, h.body, back, back_to)
             {
