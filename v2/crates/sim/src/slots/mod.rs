@@ -1455,6 +1455,9 @@ struct Calling {
     shuts: Option<Micros>,
 }
 
+/// How near to a stop one is told to wait there, not to walk there, µm.
+const BY_A_STOP: i64 = 12_000_000;
+
 /// How long before a line leaves its stop a rider may still begin to get off, µs: a few ticks, so that it is never begun
 /// in the tick it leaves in. It then waits for them.
 const LEAVING: Micros = 200_000;
@@ -1973,7 +1976,8 @@ impl Slots {
             return self.boardable(thing, now);
         };
         // The next time it stands there that leaves room for the walk, and to cross.
-        let walk = (i128::from(away(place)) * 1_000_000 / i128::from(speed.max(1))) as i64;
+        let far = away(place);
+        let walk = (i128::from(far) * 1_000_000 / i128::from(speed.max(1))) as i64;
         let same = |k: &usize| line.stops.iter().any(|(j, s, _)| j == k && s == stop);
         let comes = (t.next(at, None, 2 * line.stops.len()).into_iter())
             .filter(|s| same(&s.station) && s.arrives > at)
@@ -1982,20 +1986,37 @@ impl Slots {
             return self.boardable(thing, now);
         };
         let s = secs_until(comes.arrives, at);
-        let far = away(place) / 1_000_000;
-        let words = format!(
-            "{} stands too far off to be reached before it leaves, or is on its way; the stop nearest to you is {}, {far} \
-             m off, and it stands there in {s} s, at {} us",
-            show(thing),
-            show(*stop),
-            comes.arrives
-        );
+        let how = match (&here, t.stopped(at).ok().flatten()) {
+            (None, _) => "leaves its stop before you are there",
+            (_, Some(_)) => "is leaving its stop",
+            _ => "is on its way",
+        };
         let held = if held(t) { HELD } else { "" };
-        let detail = format!("{words}{held}; next: walk there and ask again as it stands");
+        let by = far <= BY_A_STOP;
+        let near = if by {
+            format!("you are at {}", show(*stop))
+        } else {
+            let m = far / 1_000_000;
+            format!("the stop nearest to you is {}, {m} m off", show(*stop))
+        };
+        let words = format!(
+            "{} {how}; {near}, and it stands there in {s} s{held}",
+            show(thing)
+        );
+        // Whoever is at the stop waits there; whoever is not goes there first.
+        if by {
+            return Err(wait_told("boarding-frame-away", words, Some(s.max(1))));
+        }
+        let detail = format!("{words}; next: walk there and ask again as it stands");
         Err(Told::from(Refusal {
             name: "boarding-frame-away",
             detail,
         }))
+    }
+
+    /// Whether `thing` goes from stop to stop ([`Slots::calls`]): one asks for it from a stop ([`Slots::boardable_from`]).
+    pub fn has_stops(&self, thing: Id) -> bool {
+        self.calling.contains_key(&thing)
     }
 
     /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
@@ -5498,7 +5519,7 @@ fn off_its_call(
             let at = c.arrives.max(now);
             let s = secs_until(at, now);
             let words = format!(
-                "{} {how}; it stands at its next stop{} in {s} s, at {at} us{held}",
+                "{} {how}; it stands at its next stop{} in {s} s{held}",
                 show(thing),
                 stop(c.station)
             );

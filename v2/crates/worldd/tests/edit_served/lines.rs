@@ -513,6 +513,31 @@ fn i10182_two_strangers_ride_and_get_off_at_different_stops() {
         (rose.kind, rose.reason.as_str()),
         (2, "boarding-frame-away")
     );
+    // Who asks for a place in it now hears of the stop nearest to them, and in how many seconds it stands there.
+    let (asks, at) = (l.now(), l.seat(b).2);
+    let near = |s: &&(&str, [i64; 2], i64)| {
+        let [x, z] = s.1.map(|mm| mm * 1_000);
+        (at.x - x).pow(2) + (at.z - z).pow(2)
+    };
+    let near = STOPS.iter().min_by_key(near).expect("a stop").0;
+    let away = bea.act("eden:board", l.bus, BTreeMap::new());
+    println!("#10182 one asks for it as it is away: {}", away.detail);
+    assert_eq!(
+        (away.kind, away.reason.as_str()),
+        (2, "boarding-frame-away")
+    );
+    let stop = replica::world_model::show(l.ids[near]);
+    assert!(away.detail.contains(&stop), "{near} is {stop}: {away:?}");
+    for said in [&rose.detail, &away.detail] {
+        assert!(!said.contains(" us"), "seconds, for a Soul: {said}");
+    }
+    let said = away.detail.split_once("stands there in ").expect("a time").1;
+    let s: i64 = said.split(' ').next().unwrap().parse().expect("seconds");
+    let comes = l.table().next(asks, None, 8);
+    let k = l.says().calls.iter().position(|c| c.stop == l.ids[near]);
+    let station = l.says().calls[k.expect("its stop")].station;
+    let there = comes.iter().find(|c| c.station == station).expect("comes");
+    assert!((asks + s * M - there.arrives).abs() <= M, "in {s} s: {there:?}");
 
     // The walkers' ground had it while it stood there, and has the ground it left again.
     let cut = maps(&server);
