@@ -2465,7 +2465,7 @@ impl Geometry for Sight<'_> {
             at,
             reach,
             door,
-            ring: ring.filter(|_| !self.approaches.contains(&body) && !sat),
+            ring: (ring.filter(|_| !self.approaches.contains(&body) && !sat)).map(Box::new),
             aim,
             taken: taken.map(Box::new),
         };
