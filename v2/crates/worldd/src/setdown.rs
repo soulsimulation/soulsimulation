@@ -27,7 +27,9 @@
 //! Not here: walking to the spot (a move's), the form that asks for a make (#6520), a thing's lifetime (F10).
 
 use replica::apply::Replica;
-use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Refusal, Rest, Told};
+use replica::effects::{
+    Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
+};
 use std::collections::BTreeMap;
 
 use replica::encode::{Name, Value};
@@ -36,7 +38,7 @@ use replica::intents::{Intent, Stand, Target};
 use replica::kinds::Kinds;
 use replica::kinds::place::{Facing, Outlines, Word};
 use replica::kinds::sizes::Size;
-use replica::pose::{Frame, Pose, Support, Vec3};
+use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
 use replica::time::Micros;
 use replica::tree::{Place, Rules, Tree};
@@ -1058,17 +1060,85 @@ fn beside<'a>(
         })
 }
 
+/// A thing that a form brings to rest and that is not written yet ([`landing`]): the node it goes to, where in that
+/// node's frame, and whether it is only made then.
+pub struct Landing {
+    thing: Id,
+    on: Id,
+    at: Vec3,
+    turn: Quat,
+    made: bool,
+}
+
+/// The things `effects`, not written yet, move or make: each that goes to a place with a point or to none.
+pub fn landing<'a>(tree: &Tree, effects: impl Iterator<Item = &'a Effect>) -> Vec<Landing> {
+    let mut out = Vec::new();
+    let mut lands = |thing: Id, pose: &Pose, made: bool| {
+        let (on, turn) = (pose.frame.node, pose.orientation);
+        out.extend(point_in(tree, pose).map(|at| Landing {
+            thing,
+            on,
+            at,
+            turn,
+            made,
+        }));
+    };
+    for e in effects {
+        match &e.body {
+            Body::Transfer(TransferRec::Leave { node, pose, .. }) => lands(*node, pose, false),
+            Body::Changes(changes) => {
+                for c in changes {
+                    match &c.change {
+                        Change::Create { node, pose, .. } => lands(*node, pose, true),
+                        Change::Reparent { node, pose, .. } => lands(*node, pose, false),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Where `pose` is in the frame of the node it is on or in; none in a place with no point (a hand).
+fn point_in(tree: &Tree, pose: &Pose) -> Option<Vec3> {
+    let point = match pose.frame.slot {
+        Some(slot) => slot_point(tree, tree.handle(pose.frame.node)?, slot)?,
+        None => Vec3::ZERO,
+    };
+    point.plus(pose.position).ok()
+}
+
+impl Landing {
+    /// Whether it goes to `parent` or `surface`, within [`BESIDE`] of point `at` of `parent`.
+    fn near(&self, tree: &Tree, [parent, surface]: [Id; 2], at: Vec3) -> bool {
+        let close = |a: i64, b: i64| a.abs_diff(b) <= BESIDE;
+        [parent, surface].contains(&self.on)
+            && e4::across(tree, parent, at, self.on)
+                .is_ok_and(|p| close(p.x, self.at.x) && close(p.z, self.at.z))
+    }
+}
+
 /// Whether a thing came to rest where `c` goes since that was chosen: two Souls who put something on one table in one
 /// moment are each planned on a table without the other's, so the second is planned again. One that rests clear of it
-/// changes nothing. What lies there is compared as a choice of
-/// place compares it ([`Pairs`]).
-pub fn came(tree: &Tree, rules: &Rules, c: &Checked) -> bool {
+/// changes nothing. `lands` is what forms put there and is written after it, counted the same way; one only made then is
+/// not there to be measured, and counts wherever it is near. All of it is compared as a choice of place compares what
+/// lies there ([`Pairs`]).
+pub fn came(tree: &Tree, rules: &Rules, c: &Checked, lands: &[Landing]) -> bool {
     let Some(own) = Boxes::outlines(c.outline.clone()) else {
         return false;
     };
     let pairs = Pairs::default();
-    beside(tree, [c.parent, c.surface], c.at, (c.thing, &c.souls)).any(|(id, rests)| {
-        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, (&own, &pairs))
+    let own = (&own, &pairs);
+    let to = [c.parent, c.surface];
+    beside(tree, to, c.at, (c.thing, &c.souls)).any(|(id, rests)| {
+        c.beside.get(&id) != Some(&rests) && e4::meets(rules, tree, id, c.parent, own)
+    }) || lands.iter().any(|l| {
+        let there = (l.thing, l.on, l.at, l.turn);
+        l.thing != c.thing
+            && l.near(tree, to, c.at)
+            && (l.made || e4::will_meet(rules, tree, there, c.parent, own))
     })
 }
 

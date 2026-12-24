@@ -1225,11 +1225,39 @@ pub fn meets(
     tree: &Tree,
     thing: Id,
     parent: Id,
+    own: (&Boxes<Quad>, &Pairs),
+) -> bool {
+    root_of(tree, thing).is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+}
+
+/// [`meets`] for `thing` as it will rest once it is written: at `at` turned `turn` in the frame of node `on`.
+pub fn will_meet(
+    rules: &Rules,
+    tree: &Tree,
+    (thing, on, at, turn): (Id, Id, Vec3, Quat),
+    parent: Id,
+    own: (&Boxes<Quad>, &Pairs),
+) -> bool {
+    let there = || {
+        let x = root_of(tree, on)?;
+        let pos = x.point(at).map_err(err)?;
+        let rot = x.rot.then(turn).map_err(err)?;
+        Ok::<_, Refusal>(Xform { pos, rot })
+    };
+    there().is_ok_and(|x| meets_from(rules, tree, (thing, x), parent, own))
+}
+
+/// [`meets`] with `thing` at `x` in the root's frame.
+fn meets_from(
+    rules: &Rules,
+    tree: &Tree,
+    (thing, x): (Id, Xform),
+    parent: Id,
     (outline, pairs): (&Boxes<Quad>, &Pairs),
 ) -> bool {
     let rings = || {
         let h = tree.handle(thing)?;
-        let x = root_of(tree, thing).ok().filter(counted)?;
+        let x = Some(x).filter(counted)?;
         let clear = match boxes(tree, h).is_empty() {
             false => [0, 0],
             true => Bulk::of(rules, tree, thing).filter(|b| b.bars)?.half,
