@@ -123,6 +123,56 @@ pub fn state_at(bundle: &Bundle, header: &crate::effects::Header, at: i64) -> R<
     walk_legacy(bundle, header, at, |_, _, _, _| Ok(()))
 }
 
+/// How much older than the record before it (µs) a bundle's record may be. The writer stamped some a tick back
+/// (#10251), and a world that holds one holds it for good: it is played at the time of the one before, never left out.
+const LATE: i64 = 1_000_000;
+
+/// The records of a bundle that were older than the one before them: how many, and the sequence of the first.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LateRecords {
+    pub count: usize,
+    pub first: Option<u64>,
+}
+
+/// The times a bundle's records are played at, one after the other, never back.
+pub(crate) struct PlayTimes {
+    start: i64,
+    end: i64,
+    last: Option<i64>,
+    pub(crate) late: LateRecords,
+}
+
+impl PlayTimes {
+    pub(crate) fn new(bundle: &Bundle) -> R<Self> {
+        let end = bundle.start.checked_add(bundle.length);
+        Ok(Self {
+            start: bundle.start,
+            end: end.ok_or_else(|| Refusal {
+                name: "history-bad",
+                detail: "window overflow".into(),
+            })?,
+            last: None,
+            late: LateRecords::default(),
+        })
+    }
+
+    /// When the record `sequence`, stamped `at`, is played: at its own time, or at the last one's when it is up to
+    /// [`LATE`] older; for the first record the last one's is the window's start (#10267: a record written a tick back
+    /// over the border stands in the window that was open). None farther back than that, or from the window's end on.
+    pub(crate) fn play(&mut self, at: i64, sequence: u64) -> Option<i64> {
+        let last = self.last.unwrap_or(self.start);
+        if at < last.saturating_sub(LATE) || at >= self.end {
+            return None;
+        }
+        if at < last {
+            self.late.count += 1;
+            self.late.first.get_or_insert(sequence);
+        }
+        self.last = Some(at.max(last));
+        self.last
+    }
+}
+
 /// Read-only replay hook; application and carried context retain the existing seek semantics.
 pub(crate) fn walk_legacy(
     bundle: &Bundle,
@@ -206,7 +256,7 @@ pub(crate) fn walk_observation(
     header: &crate::effects::Header,
     observation: &Value,
     mut visit: impl FnMut(i64, &Value, Option<&Value>) -> R<()>,
-) -> R<(usize, usize)> {
+) -> R<(usize, usize, LateRecords)> {
     use crate::stream::public::ProjectionReader;
     let Value::Map(m) = observation else {
         return bad("observation is a map");
@@ -237,7 +287,7 @@ pub(crate) fn walk_observation(
         return bad("original archive base digest");
     }
     visit(bundle.start, reader.state(), None)?;
-    let mut previous_at = bundle.start;
+    let mut times = PlayTimes::new(bundle)?;
     for row in rows {
         let Value::Array(row) = row else {
             return bad("observation row");
@@ -267,22 +317,14 @@ pub(crate) fn walk_observation(
             }
             _ => return bad("observation time"),
         };
-        if (*r, *o) <= (record, offset)
-            || time < previous_at
-            || time
-                >= bundle
-                    .start
-                    .checked_add(bundle.length)
-                    .ok_or_else(|| Refusal {
-                        name: "history-bad",
-                        detail: "window overflow".into(),
-                    })?
-            || before.as_slice() != reader.digest()
-        {
+        if (*r, *o) <= (record, offset) || before.as_slice() != reader.digest() {
             return bad("observation order or prior digest");
         }
+        let Some(time) = times.play(time, *sequence) else {
+            return bad("observation order or prior digest");
+        };
         reader.apply(delta, before, after, *sequence)?;
-        (record, offset, previous_at) = (*r, *o, time);
+        (record, offset) = (*r, *o);
         visit(time, reader.state(), Some(delta))?;
     }
     if m.get(&6) != Some(&Value::Bytes(reader.digest().to_vec()))
@@ -294,7 +336,7 @@ pub(crate) fn walk_observation(
     {
         return bad("observation terminal differs");
     }
-    Ok((reader.fast_rows, reader.whole_rows))
+    Ok((reader.fast_rows, reader.whole_rows, times.late))
 }
 
 /// Existing history callers consume the live authorized nodes/links, while the reader retains carry context.

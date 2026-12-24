@@ -2156,6 +2156,8 @@ mod place_on_another;
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+#[path = "acts/same_moment.rs"]
+mod same_moment;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]
@@ -2166,6 +2168,8 @@ mod seated_hearing;
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
 mod sloped_ground;
+#[path = "acts/spoken_as_one_rises.rs"]
+mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
 

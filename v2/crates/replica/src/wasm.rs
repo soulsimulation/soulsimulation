@@ -1558,7 +1558,7 @@ pub fn definition_kind() -> String {
 /// uses; the world does.
 #[wasm_bindgen(js_name = defineName)]
 pub fn define_name(record: &str) -> String {
-    match defined::read(record.as_bytes(), &|_| false) {
+    match defined::read_new(record.as_bytes(), &|_| false) {
         Ok(d) => format!(
             r#"{{"ok":true,"kind":{},"bytes":{}}}"#,
             json_str(&d.full),
@@ -1777,7 +1777,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                                 "the definition is its record, as bytes".into(),
                             ));
                         };
-                        let d = defined::read(sent, &|ns| boot.contains(ns))?;
+                        let d = defined::read_new(sent, &|ns| boot.contains(ns))?;
                         if defines.contains_key(&d.full) {
                             return Err((
                                 "kind.collision",
@@ -2412,7 +2412,9 @@ impl WasmCopy {
 /// Where a moving node is at world time `t` (#3603): `field` is the node's course field ([`crate::schedule::F_COURSE`],
 /// 80) as its record holds it (the value's canonical bytes), `t` world µs. Gives `[x, y, z, vx, vy, vz]` in whole
 /// units (a `BigInt64Array`): its position in its parent's frame, µm, and its velocity, µm a second, read by the same
-/// formula the world reads ([`crate::schedule::course::place_at`]). Throws (`schedule-malformed`, the track's load refusals,
+/// formula the world reads ([`crate::schedule::course::place_at`]). Of a course that says its headings (#4932) a seventh
+/// number is the yaw it is turned to about +y in that frame, millidegrees, in place of the turn its node was placed
+/// with. Throws (`schedule-malformed`, the track's load refusals,
 /// `before-track-start`) when the field is not a course the world would move the node by; the node then stands where
 /// it was placed.
 #[wasm_bindgen(js_name = courseAt)]
@@ -2423,5 +2425,7 @@ pub fn course_at(field: &[u8], t: i64) -> Result<Vec<i64>, JsError> {
         Course::read(&v).ok_or_else(|| JsError::new("schedule-malformed: not a course"))?;
     let table = course.load().map_err(js)?;
     let (p, v) = table.at(t).map_err(js)?;
-    Ok(vec![p.x, p.y, p.z, v.x, v.y, v.z])
+    let mut out = vec![p.x, p.y, p.z, v.x, v.y, v.z];
+    out.extend(table.yaw(t).map_err(js)?);
+    Ok(out)
 }

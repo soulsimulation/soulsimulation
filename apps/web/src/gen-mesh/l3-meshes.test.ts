@@ -188,3 +188,38 @@ test('a short end past another path is drawn where it is all there is, or leads 
   const loop = bare({ street, loop: [[0, 2.5], [0, -10], [9, -10], [9, 2.5], [0.4, 2.5]] }, [-1, 1, 1, 2.5]);
   assert.ok(loop < 0.3, `loop: ${loop.toFixed(2)} of 3.00 m² is drawn by none`);
 });
+
+test('a lane along a wider road of the same material is not drawn on it a second time (#10190)', () => {
+  const plain = { maxGrade: 0, autoBridge: false, kerb: false, shoulder: 0, lines: false };
+  const made = (material: string) => {
+    const w = world();
+    placeP(w, 'core/road@1', 'street', { path: [[-60, 0], [60, 0]] }, { ...plain, width: 9, material: 'gravel' });
+    // it comes from beside the street, runs along in its right half and leaves it again
+    placeP(w, 'core/track@1', 'lane', { path: [[-50, 12], [-30, 2.5], [20, 2.5], [40, 12]] }, { ...plain, width: 3, material });
+    return w;
+  };
+  /** Corners the lane draws where all its width lies on the street. */
+  const onStreet = (w: WorldModel) => { let n = 0; draw(w, 'lane')?.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; const at = m.geometry.attributes.position; for (let i = 0; i < at.count; i++) if (Math.abs(at.getX(i) + 5) < 15) n++; }); return n; };
+  const same = made('gravel');
+  assert.ok(paving(same, ['street', 'lane'], [20, 0, 36, 12]).bare < 1, 'nothing of either is missing');
+  assert.equal(onStreet(same), 0, 'the lane itself draws nothing on the street');
+  assert.ok(paving(same, ['lane'], [34, 7, 39, 12]).bare < 1, 'off the street the lane is drawn whole');
+  assert.ok(onStreet(made('dirt')) > 100, 'another material lies on the street and shows');
+  // the street begins on the lane, which comes round its end: one of the two draws the ground they share
+  const w = world();
+  placeP(w, 'core/road@1', 'street', { path: [[-20, 0], [20, 0]] }, { ...plain, width: 9, material: 'gravel' });
+  placeP(w, 'core/track@1', 'lane', { path: [[-22, -20], [-22, -4], [-16, 3], [30, 3]] }, { ...plain, width: 3, material: 'gravel' });
+  const { bare } = paving(w, ['street', 'lane'], [-25, -6, 0, 6]);
+  assert.ok(bare < 1, `${bare.toFixed(1)} m² of the two are drawn by neither`);
+});
+
+test('where two roads of the same look cross, the rim of the round patch lies on them; between other looks it stays above (#10191)', () => {
+  const rimAt = (material: string) => {
+    const w = world(), plain = { kerb: false, lines: false, shoulder: 0 };
+    placeP(w, 'core/road@1', 'one', { path: [[-30, 0], [30, 0]] }, { ...plain, width: 6, material: 'dirt' }); placeP(w, 'core/road@1', 'two', { path: [[0, -30], [0, 30]] }, { ...plain, width: 6, material });
+    const lifts: number[] = [], r = 6 / 2 + 1.4; // the crossing's radius (junctions)
+    for (const n of ['one', 'two']) draw(w, n)!.traverse((o) => { const pos = (o as THREE.Mesh).geometry?.attributes.position; if (pos) for (let i = 0; i < pos.count; i++) if (Math.abs(Math.hypot(pos.getX(i), pos.getZ(i)) - r) < 1e-4) lifts.push(pos.getY(i) - w.terrain.sample(pos.getX(i), pos.getZ(i))); });
+    assert.ok(lifts.length >= 24, `${lifts.length} corners on the rim`); return Math.max(...lifts);
+  };
+  assert.ok(Math.abs(rimAt('dirt') - 0.052) < 1e-3); assert.ok(Math.abs(rimAt('gravel') - 0.075) < 1e-3);
+});

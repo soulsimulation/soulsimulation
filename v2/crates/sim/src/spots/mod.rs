@@ -143,11 +143,13 @@ pub const SWEEP_EVERY: Micros = 60_000_000;
 const LEVEL: i64 = 1_000_000;
 /// A place's way in (#6040). Within this of the asker, µm, a place is granted only if the asker's way in to it keeps
 /// both radii and [`WAY_SLACK`] from every body at rest ([`way_in_shut`]: straight, or round the one body that alone
-/// shuts the straight way, #7491); farther, only if bodies at rest have not walled it in ([`walled`]) and the asker's
-/// way in to it keeps as clear of the bodies at rest round the target, those among its table's places (#6776: a body
-/// beside a far asker shuts nothing, the line there is not yet the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive, whatever
-/// order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a walk
-/// granted again from outside a crowd is given a place at its edge, never one across it.
+/// shuts the straight way and keeps the target's point or stands beside the asker, #7491, #10188); farther, only if
+/// bodies at rest have not walled it in ([`walled`]) and the asker's way in to it keeps as clear of the bodies at rest
+/// round the target, those among its table's places (#6776: a body beside a far asker shuts nothing, the line there is
+/// not yet the walk). So the places deep in a crowd go to those who can still walk in, in the order they arrive,
+/// whatever order their walks were sent in; a walker asking again from inside a crowd keeps a place beside it; and a
+/// walk granted again from outside a crowd is given a place at its edge, or one farther in where one body alone shuts
+/// the way and may be walked round.
 pub const LANE: i64 = 6_000_000;
 /// How often a walk round a body ([`way_in_shut`]) is looked at along its legs for ground to stand on, µm.
 const ROUND_STEP: i64 = 250_000;
@@ -272,16 +274,17 @@ fn way_shut(rest: &[(Id, Vec3, Size)], who: Id, size: Size, from: Vec3, to: Vec3
     })
 }
 
-/// Whether a body of class `size` at `from` has no way in to `to` (the ground's frame; #6040, #7491). Its straight
-/// way in ([`way_shut`]) is open, or shut by one body at rest alone, the one that keeps the target's `point` (its room
-/// takes the point in), and a walk round that body is open: from `from`
+/// Whether a body of class `size` at `from` has no way in to `to` (the ground's frame; #6040, #7491). Its straight way
+/// in ([`way_shut`]) is open, or shut by one body at rest alone, the one that keeps the target's `point` (its room
+/// takes the point in) or one that stands beside the asker (less than a [`PITCH`] past both bodies' room from `from`,
+/// #10188: near enough to put every place by the target in its shadow), and a walk round that body is open: from `from`
 /// straight to a point of the ring round it, along the ring's sides one way, and from a point of it straight to `to`,
 /// each leg keeping both radii and [`WAY_SLACK`] from every body at rest as [`way_shut`] judges it. The ring has a
 /// point at each of [`WAYS`], far enough out that each side between two keeps the room too. The walk round keeps to
 /// ground: every point of the ring it uses, and a point every [`ROUND_STEP`] along each of its legs, `stands` (the
-/// asker's class may stand there), so a walk round through a wall or furniture is not open. A body beside a place
-/// keeps it from no one who can walk round it, from any side; a place deep in a crowd, whose straight way in crosses
-/// more than one body, still goes only to those whose straight way in is clear.
+/// asker's class may stand there), so a walk round through a wall or furniture is not open. A body beside a place keeps
+/// it from no one who can walk round it, from any side; a place deep in a crowd, whose straight way in crosses more
+/// than one body, still goes only to those whose straight way in is clear.
 fn way_in_shut(
     rest: &[(Id, Vec3, Size)],
     who: Id,
@@ -300,15 +303,14 @@ fn way_in_shut(
     let (Some(&(_, o, s)), None) = (shutting.next(), shutting.next()) else {
         return true;
     };
-    // Only the body that keeps the target's point: one whose room (both radii) takes the point in.
-    let keeps = point.is_some_and(|p| {
-        (p.y - o.y).abs() < LEVEL
-            && flat(p, o) < (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK
-    });
-    if !keeps {
+    let room = (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK;
+    // Only the body that keeps the target's point, one whose room (both radii) takes the point in, or one beside the
+    // asker (#10188).
+    let keeps = point.is_some_and(|p| (p.y - o.y).abs() < LEVEL && flat(p, o) < room);
+    let beside = (from.y - o.y).abs() < LEVEL && flat(from, o) < room + PITCH;
+    if !keeps && !beside {
         return true;
     }
-    let room = (size.radius_mm() + s.radius_mm()) * 1000 + WAY_SLACK;
     // Each side between two of the ring's points comes within R × cos(11.25°) (0.981, over 0.975 for the table's
     // rounding) of its middle: R keeps `room` along every side.
     let r = room * 1000 / 975 + 1_000;
@@ -428,6 +430,12 @@ pub trait Ground {
     /// Where a body may stand at `p` on `node`: the point on its walkable ground there, and that point in the ground's
     /// frame; `None` off it.
     fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)>;
+    /// The point of the floor `node`'s frame that lies at `w` in the ground's frame: where a walk round a body, whose
+    /// points are the ground's, asks a floor with a frame of its own whether one may stand there (#10188). A ground
+    /// that cannot tell says `None`, and a place on such a floor is judged by the straight way alone.
+    fn local(&self, _node: Id, _w: Vec3) -> Option<Vec3> {
+        None
+    }
     /// Whether `p` on `node` lies in a doorway or on a stair.
     fn passage(&self, node: Id, p: Vec3) -> bool;
     /// Whether a body standing at `p` on `node` would be in a doorway or on a stair: within [`CLEAR`] of the passage
@@ -485,6 +493,10 @@ pub trait Ground {
 /// The same geometry questions selected for one admitted footprint. Reservations are never stored here.
 pub trait ClassGround {
     fn stand(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)>;
+    /// [`Ground::local`] for a body of class `size`.
+    fn local(&self, _size: Size, _node: Id, _w: Vec3) -> Option<Vec3> {
+        None
+    }
     fn passage(&self, size: Size, node: Id, p: Vec3) -> bool;
     /// [`Ground::in_passage_itself`] for a body of class `size`.
     fn in_passage_itself(&self, size: Size, node: Id, p: Vec3) -> bool {
@@ -513,6 +525,9 @@ impl Ground for Selected<'_> {
     fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.ground.stand(self.size, node, p)
     }
+    fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        self.ground.local(self.size, node, w)
+    }
     fn passage(&self, node: Id, p: Vec3) -> bool {
         self.ground.passage(self.size, node, p)
     }
@@ -540,6 +555,11 @@ impl ClassGround for Standard<'_> {
     fn stand(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         (size == Size::Standard)
             .then(|| self.0.stand(node, p))
+            .flatten()
+    }
+    fn local(&self, size: Size, node: Id, w: Vec3) -> Option<Vec3> {
+        (size == Size::Standard)
+            .then(|| self.0.local(node, w))
             .flatten()
     }
     fn passage(&self, _size: Size, node: Id, p: Vec3) -> bool {
@@ -1993,10 +2013,15 @@ impl Spots {
                         };
                         // #7491: a walker just let go for its way in held shut is granted again from where it
                         // stands by the straight way alone, as before: it is not sent round a body again.
-                        // The walk round reads ground at points in the ground's frame: only for a place whose own
-                        // frame is the ground's (the #6950 guard); any other is judged straight, as before.
-                        let stands = |x: Vec3| g.stand(t.node, x).is_some();
-                        let round = !shut.contains(&a.who) && p.at == p.world;
+                        // The walk round's points are the ground's: a floor with a frame of its own is asked at the
+                        // same points in its frame (#10188); a place whose floor cannot tell them is judged straight.
+                        let on_floor = |x: Vec3| match p.at == p.world {
+                            true => Some(x),
+                            false => g.local(t.node, x),
+                        };
+                        let stands =
+                            |x: Vec3| on_floor(x).is_some_and(|q| g.stand(t.node, q).is_some());
+                        let round = !shut.contains(&a.who) && on_floor(p.world).is_some();
                         let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match round {
                             false => way_shut(rest, a.who, *size, w, q),
                             true => way_in_shut(rest, a.who, *size, w, q, &stands, point),

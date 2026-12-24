@@ -7,8 +7,8 @@
 // The world's height, as the engine takes it (v2/crates/sim):
 // - put into a place: the place's point (`slot_spots`). Places that hang, or that name the kinds they take, hold a
 //   thing their own way and are left out;
-// - set down on the thing: the top of its highest box a cup fits on (`setdown::on_top`). An entry with no
-//   `geometry.solids_mm` has one box, its `bounds_mm`.
+// - set down on the thing: each top its own entry states (`geometry.tops`, #10175); with none stated, the top of its
+//   highest box a cup fits on (`setdown::on_top`). An entry with no `geometry.solids_mm` has one box, its `bounds_mm`.
 // Compared at the place or the middle of the box, and at the four corners of what may be used, half a cup in. Where
 // nothing at all is drawn under a point it gives no number.
 //
@@ -133,13 +133,15 @@ export function topBox(solids) {
 }
 
 /** Every height of one thing: `{what, y, mm: [middle, four corners], change}`. */
-export function heights(drawn, {solids, places}) {
+export function heights(drawn, {solids, places, tops}) {
   const at = (y, points) => points.map(([x, z]) => offAt(drawn, [x, y, z])), out = [];
   for (const p of places) {
     const [x, y, z] = p.at, area = p.fits && {cx: x, cz: z, hx: p.fits[0] / 2, hz: p.fits[2] / 2, yaw: 0};
     out.push({what: `put into ${p.name}`, y, mm: at(y, [[x, z], ...(area ? corners(area) : [])]), change: `the place ${p.name} ([${p.at}])`});
   }
-  const b = topBox(solids);
+  const square = ({top_mm: y1, size_mm: [w, d], at_mm: [cx, cz] = [0, 0]}) => ({cx, cz, hx: w / 2, hz: d / 2, yaw: 0, y1});
+  (tops ?? []).map(square).forEach((b, i) => out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b)]), change: `its geometry.tops row ${i} (tools/set-down/tops.mjs measures it)`}));
+  const b = tops?.length ? null : topBox(solids);
   if (b) out.push({what: 'set down on it', y: b.y1, mm: at(b.y1, [[b.cx, b.cz], ...corners(b).filter(p => !onTop(boxesOf(solids).filter(o => o.i !== b.i), b, ...p))]), change: `box ${b.i + 1} of ${solids.length} ([${[b.cx, b.cz, b.hx, b.hz, b.yaw, b.y0, b.y1]}])`});
   return out;
 }
@@ -156,6 +158,11 @@ export async function factsOf(name, dir) {
   return JSON.parse(readFileSync(out, 'utf8'));
 }
 
+/** The kind a def is in a world (v2/tools/import-eden): `core-long-table@1` is `eden:long_table`. */
+const nameOf = ref => `eden:${ref.split('@')[0].replace(/^core-/, '').replaceAll('-', '_')}`;
+
+const scaled = (tops, k) => tops?.map(t => ({top_mm: t.top_mm * k, size_mm: t.size_mm.map(v => v * k), at_mm: (t.at_mm ?? [0, 0]).map(v => v * k)}));
+
 /** The things of a template that say they have a top, one of each kind and scale. */
 async function standing(name, dir, all) {
   const facts = await factsOf(name, dir), seen = new Set(), things = [];
@@ -167,7 +174,7 @@ async function standing(name, dir, all) {
     seen.add(key);
     // A thing's own place of an entry's number is where a put stands; one its entry takes no thing in is a creator's.
     const open = new Map(openPlaces(entry).map(o => [o.n, o.s]));
-    things.push({id: t.id, ref: t.ref, entry, scale, solids: t.solids, places: (t.slots ?? []).filter(s => open.has(s.n)).map(s => ({name: s.id, at: s.at, fits: open.get(s.n).fits_mm}))});
+    things.push({id: t.id, ref: t.ref, kind: nameOf(t.ref), own: own.map(s => s.at[1]), ppm: t.scale_ppm, entry, scale, solids: t.solids, tops: scaled(all.get(nameOf(t.ref))?.geometry?.tops, t.scale_ppm / 1e6), places: (t.slots ?? []).filter(s => open.has(s.n)).map(s => ({name: s.id, at: s.at, fits: open.get(s.n).fits_mm}))});
   }
   return {name, things};
 }
@@ -218,7 +225,7 @@ export async function measure() {
       Object.assign(left, no);
       for (const [kind, d] of drawn) {
         const e = all.get(kind), places = openPlaces(e).flatMap(({name, s}) => s.places_mm ? s.places_mm.map((at, i) => ({name: `${name} (${i + 1})`, at})) : [{name, at: s.at_mm, fits: s.fits_mm}]);
-        add(kind, heights(d, {solids: entryBoxes(e), places}));
+        add(kind, heights(d, {solids: entryBoxes(e), places, tops: e.geometry?.tops}));
       }
     })();
     await Promise.all([own, ...templates().map(async name => {
@@ -235,6 +242,26 @@ export async function measure() {
     })]);
     return {rows, left};
   } finally { rmSync(dir, {recursive: true, force: true}); }
+}
+
+/** What is drawn of every kind that says it has a top, at its def's own size, for `tops.mjs`: `{kind, ref, ys, drawn}`, `ys`
+ *  the heights it says its top is at: its surface, its entry's point `top`, its box. */
+export async function drawnTops(dir) {
+  const all = entries(), out = [], near = (...ys) => [...new Set(ys.filter(y => y > 0))], highest = e => topBox(entryBoxes(e))?.y1 ?? null, says = e => e?.points?.top?.role === 'contact' ? e.points.top.at_mm[1] : null;
+  const own = drawnEntries(all, saysTop, dir).then(({drawn}) => { for (const [kind, d] of drawn) out.push({kind, ref: 'its entry', ys: near(says(all.get(kind)), highest(all.get(kind))), drawn: d}); });
+  await Promise.all([own, ...templates().map(async name => {
+    const {things} = await standing(name, dir, all);
+    if (!things.length) return;
+    await bake(`worlds/templates/${name}.json`, join(dir, `bake-${name}`));
+    const b = JSON.parse(readFileSync(join(dir, `bake-${name}`, 'models.json'), 'utf8')), kinds = new Map(b.kinds.map(k => [k.ref, k]));
+    for (const t of things) {
+      const k = kinds.get(t.ref), hash = b.things[t.id], file = join(dir, `bake-${name}`, 'worlds/models', `${hash}.glb`);
+      if (!hash || !existsSync(file) || !all.has(t.kind)) continue;
+      const by = t.scale.map(v => v * 1e6 / t.ppm), drawn = (await faces(file, k.fit, stateOf(t.entry ?? all.get(t.kind)))).map(([up, both, ...p]) => [up, both, ...p.map(q => q.map((v, i) => v * by[i]))]);
+      out.push({kind: t.kind, ref: `${t.ref}${by.every(v => Math.abs(v - 1) < 1e-6) ? '' : ` by ${by}`} in ${name}`, ys: near(...[...t.own].sort((p, q) => q - p), says(all.get(t.kind)), topBox(t.solids)?.y1), drawn});
+    }
+  })]);
+  return out;
 }
 
 /** The stored meshes behind the kinds that say they have a top: the lighter file the page draws where there is one. */
