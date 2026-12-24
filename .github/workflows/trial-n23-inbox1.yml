@@ -1,0 +1,70 @@
+name: trial-n23-inbox1
+on:
+  push:
+    branches: [trial/n23-inbox1]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; echo "FMT-PATCH-BEGIN"; git diff; echo "FMT-PATCH-END"; test -z "$(git diff --name-only)"; f=$?
+          bin() { cargo test --locked -p gatewayd --lib --no-run --message-format=json 2>/tmp/err | jq -r 'select(.executable!=null and .profile.test==true)|.executable' | tail -1; }
+          b=$(bin); [ -n "$b" ] || { tail -60 /tmp/err; exit 1; }; cp "$b" /tmp/after
+          cargo clippy --locked -p gatewayd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          for m in false true; do
+            cp crates/gatewayd/src/inbox_runtime.rs /tmp/keep
+            sed -i "s/^        crate::times::stamp().saturating_sub(at) < RESTS_FOR$/        $m \&\& crate::times::stamp().saturating_sub(at) < RESTS_FOR/" crates/gatewayd/src/inbox_runtime.rs
+            [ $m = true ] && sed -i 's/&& self.gone(gw, grant)$/\&\& (true || self.gone(gw, grant))/' crates/gatewayd/src/inbox_runtime.rs
+            git diff --stat -- crates/gatewayd/src/inbox_runtime.rs | tail -1
+            cp "$(bin)" /tmp/mutant-$m; cp /tmp/keep crates/gatewayd/src/inbox_runtime.rs
+          done
+          git checkout -q origin/main -- crates/gatewayd; cp "$(bin)" /tmp/before
+          cmp /tmp/before /tmp/after && echo SAME
+          echo "nproc $(nproc)"
+          mkdir -p ../.local
+          # One copy: its own scratch folder (the tests name it by the source's), so copies do not share files.
+          one() { sudo unshare -m bash -c "mount -t tmpfs tmpfs $PWD/../.local && chmod 777 $PWD/../.local && cd $PWD/crates/gatewayd && exec setpriv --reuid=$(id -u) --regid=$(id -g) --clear-groups env RUST_BACKTRACE=0 $1 i10063" > "$2" 2>&1; echo $? >> "$2.exit"; }
+          many() { # <name> <binary> <copies> <spinning programs>
+            rm -rf /tmp/out; mkdir /tmp/out; pids=; for i in $(seq 1 $4); do (while :; do :; done) & pids="$pids $!"; done
+            t=$(date +%s); own=; for i in $(seq 1 $3); do one $2 /tmp/out/$i & own="$own $!"; done; wait $own
+            [ -n "$pids" ] && kill $pids 2>/dev/null; wait 2>/dev/null
+            echo "LOAD $1: $3 copies, $4 spinning, $(($(date +%s)-t)) s: $(grep -Lx 0 /tmp/out/*.exit | wc -l) copies red; $(cat /tmp/out/* | grep -c '^test .*i10063.*ok$') tests ok, $(cat /tmp/out/* | grep -c '^test .*i10063.*FAILED$') failed"
+            cat /tmp/out/* | grep -A1 'panicked at' | grep -v '^--' | sed 's/^thread .* panicked at/panicked at/' | paste - - | sort | uniq -c | sort -rn | head -12
+          }
+          many quiet-after /tmp/after 1 0
+          many mutant-never-rests /tmp/mutant-false 1 0
+          many mutant-always-rests /tmp/mutant-true 1 0
+          for r in 1 2 3; do
+            many before /tmp/before 24 32
+            many after /tmp/after 24 32
+          done
+          many before-heavy /tmp/before 60 64
+          many after-heavy /tmp/after 60 64
+          git checkout -q HEAD -- crates/gatewayd
+          cargo test --locked -p gatewayd --lib 2>&1 | grep 'test result\|FAILED\|panicked' | tail; a=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f gatewayd=$a clippy=$c"
+          test "$f$a$c" = 000
