@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, tileHeights } from './stream-scene.ts';
+import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
 import type { NodeRec } from './source.ts';
 import { WorldState } from '../world-state.ts';
@@ -91,6 +92,10 @@ test('the scene is offered once the stream has shown the open ground', () => {
   assert.equal((globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene, undefined);
   scene.receive({ t: 'part', p: { nodes: WORLD.slice(1), removed: [] } });
   assert.equal((globalThis as { __soulsStreamScene?: { entities: number } }).__soulsStreamScene?.entities, 5);
+  // a creator shapes the ground while the page is open: the layer is given it, with the tiles that changed; two before it took one: any may have
+  groundTime.named = null; const again = (mm: number) => scene.receive({ t: 'part', p: { nodes: [{ ...WORLD[1], tiles: [tile(mm)], tilesChanged: ['0,0'] }], removed: [] } });
+  assert.equal(groundTime.now!.get('0,0')![0], 1.5); again(7500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [7.5, ['0,0']]);
+  again(8500); assert.deepEqual([tileHeights(groundTime.named!).get('0,0')![0], groundTime.named!.tilesChanged], [8.5, undefined]); groundTime.named = null;
   // K1: flat ground with no terrain tiles (N2's test world) is the open ground too
   delete (globalThis as { __soulsStreamScene?: unknown }).__soulsStreamScene;
   const flat = new SceneFromStream('flat');
