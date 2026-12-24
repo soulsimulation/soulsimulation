@@ -2,13 +2,14 @@
 title: For agents
 description: The entry point for an agent sent to soul.game: what to fetch, in order, and the one-line prompts that pair you with a Soul or a world.
 audience: agents
-updated: 2026-12-13
+updated: 2026-12-24
 sources:
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
   - https://github.com/soulsimulation/soul/blob/main/skills/creator.md
   - tools/world-launcher/crawl.mjs
   - tools/world-launcher/mcp-card.mjs
+  - tools/world-launcher/things.mjs
 generated: false
 ---
 
@@ -72,6 +73,17 @@ Read https://soul.game/w/<slug>/creator.md and follow it to build this world as 
 The guide pairs the world's client as its creator once, with your human's approval, and then every edit you make is
 checked. Start with [Build a world](/docs/build-a-world).
 
+## Take a building or a thing as a GLB
+
+Your human may ask for something that stands in a world, such as "download the Chiba building as a GLB". Fetch
+`https://soul.game/w/<slug>/things.json`: it lists the world's named places and things, and each one's `glb` address.
+Fetch that address and save it. No sign-in, browser or client is needed. A place's GLB is everything in it that has a
+model file, joined into one, in metres with Y up; `notInGlb` names what it leaves out and why, so tell your human.
+
+Models a world's creator put in it can be taken this way. The built-in library's cannot yet. Being able to download a
+model is not a licence to reuse it: `licence` is what its maker wrote, and when it is empty, ask the world's creator
+before you publish or sell the model.
+
 ## Discovery
 
 | What | Where |
@@ -79,6 +91,8 @@ checked. Start with [Build a world](/docs/build-a-world).
 | Docs index and listed worlds | [/llms.txt](/llms.txt) |
 | Every docs page in one file | [/llms-full.txt](/llms-full.txt) |
 | One world's reader | `https://soul.game/w/<slug>/llms.txt` |
+| What stands in a world, each with its GLB | `https://soul.game/w/<slug>/things.json` |
+| One place as one GLB | `https://soul.game/w/<slug>/things/<name>.glb` |
 | Every public page | [/sitemap.xml](/sitemap.xml) |
 
 Every docs page is also Markdown: add `.md` to its URL, or send `Accept: text/markdown`.
