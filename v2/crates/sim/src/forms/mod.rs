@@ -1502,6 +1502,16 @@ impl Forms {
             .collect()
     }
 
+    /// The first body on its way to a place of `thing` its run holds (#10182): its walk or its sitting down is ahead.
+    pub fn coming(&self, thing: Id) -> Option<Id> {
+        self.slot_runs
+            .range((thing, 0)..=(thing, u64::MAX))
+            .flat_map(|(_, runs)| runs)
+            .filter_map(|r| self.runs.get(r))
+            .find(|fr| on_its_way(fr))
+            .map(|fr| fr.body)
+    }
+
     /// Whether every place of the seat of `thing` in `slot` is held or reserved by someone other than `body`: a body
     /// in it, or another run on its way to it (#4575). A pick of a free seat skips such a seat.
     pub fn seat_taken(&self, slots: &Slots, thing: Id, slot: u64, body: Id) -> bool {
@@ -3924,8 +3934,9 @@ impl Forms {
     }
 
     /// The walk of `body`'s run stalled (C21): one the crowd kept from its place before walks on instead of ending
-    /// (#10315, [`Forms::walks_on`]). Whether it does; if not, [`Forms::stall`] ends it. The first walk to a place that
-    /// stalls ends there and then, as every walk: its act may name another thing to go on to (#8276).
+    /// (#10315, [`Forms::walks_on`]). Its time over, it asks for its place once more from where it stands, and the
+    /// place's own refusal is its answer. Whether it was such a run; if not, [`Forms::stall`] ends it: the first walk to
+    /// a place that stalls ends there and then, as every walk, since its act may name another thing to go on to (#8276).
     pub fn stalled_in_crowd<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -3935,18 +3946,22 @@ impl Forms {
         let Some(&run) = self.by_body.get(&body) else {
             return false;
         };
-        let walks = |fr: &FormRun| fr.walk.is_some() && !fr.rounding;
-        if !self.crowded.contains_key(&run)
-            || !self.runs.get(&run).is_some_and(walks)
-            || !self.walks_on(run, now)
-        {
+        let walks = |fr: &FormRun| fr.walk.is_some() && fr.runner.place_walk().is_some();
+        if !self.crowded.contains_key(&run) || !self.runs.get(&run).is_some_and(walks) {
             return false;
         }
-        if let Some(d) = self.runs.get_mut(&run).and_then(|fr| fr.walk.take()) {
+        let why = match self.walks_on(run, now) {
+            true => Woke::Crowded,
+            false => Woke::Walked(Progress::Done),
+        };
+        if let Some(fr) = self.runs.get_mut(&run)
+            && let Some(d) = fr.walk.take()
+        {
+            fr.walked = true;
             Self::drop_walk(&mut self.walks, &mut self.marks, body);
             let _ = w.controller.release(body, d);
         }
-        self.wake(w, run, Woke::Crowded, now);
+        self.wake(w, run, why, now);
         true
     }
 
