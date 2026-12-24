@@ -1163,6 +1163,11 @@ fn two_cars_that_wait_for_each_other_both_come_to_a_stand() {
         let on = |d: &Does| matches!(d, Does::Waits { on: Some(on), .. } if ids.contains(on));
         ride.said.iter().any(|(_, d)| d.as_ref().is_some_and(on))
     };
+    for (k, ride) in rides.iter().enumerate() {
+        println!("LOOK car {} said {:?}", k, ride.said);
+        let legs: Vec<_> = ride.legs.iter().map(|l| (l.0, l.1, l.3.is_some())).collect();
+        println!("LOOK car {k} legs {legs:?}, ids {ids:?}");
+    }
     assert!(rides.iter().any(waited), "SETUP: one waits for the other");
     for (k, ride) in rides.iter().enumerate() {
         ride.check(&[]);

@@ -7,13 +7,16 @@ import type { BodySlot } from './source/kind-bounds.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
 
+/** #10414: the tops of the two pedals of the thing a body drives, as built, and the thing's own middle, m from the body's
+ *  ground point: how far ahead of it, (how high,) how far to its right. */
+export type Pedals = { at: [[number, number, number], [number, number, number]]; of: [number, number] };
 /** A body's seat while it is in a slot: the slot's height above its thing's base (mm), and whether it lies there. */
 /** `heading` (radians, atan2(dz, dx)): the way a sitter faces, out of the seat (the slot's yaw turning the thing's +z),
  *  and the way the feet of somebody lying point, the head the other way; absent for a ride. */
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, while its thing is driven */ turns?: (t: number) => number | null; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, while its thing is driven */ turns?: (t: number) => number | null; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -33,8 +36,19 @@ function steeredFrom(entry: unknown): { slot: string; holds: number[] } | null {
   return point?.role === 'grip' && Array.isArray(point.at_mm) && point.at_mm.length === 3 && point.at_mm.every(Number.isSafeInteger) ? { slot, holds: point.at_mm } : null;
 }
 
+/** A contact point is on a crank's part when it is this near the part's middle, mm. */
+const ON_CRANK = 60;
+/** #10414: the two pedals of a thing: the contact points its entry has on parts of its shape that are its `crank`. */
+function pedalsOf(entry: unknown): [number[], number[]] | null {
+  const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown; at?: unknown }[] } } };
+  const point = (at: unknown): at is number[] => Array.isArray(at) && at.length === 3 && at.every(Number.isFinite);
+  const cranks = (Array.isArray(e.looks?.shape?.shapes) ? e.looks.shape.shapes : []).flatMap((s) => s?.role === 'crank' && point(s.at) ? [s.at] : []);
+  const on = cranks.length ? Object.values(e.points ?? {}).flatMap((p) => p?.role === 'contact' && point(p.at_mm) && cranks.some((c) => Math.hypot(...c.map((x, i) => x - (p.at_mm as number[])[i])) <= ON_CRANK) ? [p.at_mm] : []) : [];
+  return on.length === 2 && on[0][0] !== on[1][0] ? [on[0], on[1]] : null;
+}
+
 /** #4932: how high over the thing's base (mm) the feet of whoever sits at `at` rest: at the contact point its entry has before
- *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest). What is pedalled has its cranks. */
+ *  that place and lower down, where a sitter's feet come to (a car's floor, a footrest). What is pedalled has its cranks (`pedalsOf`). */
 function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number | undefined {
   const e = entry as { points?: Record<string, { role?: unknown; at_mm?: unknown }>; looks?: { shape?: { shapes?: { role?: unknown }[] } } };
   if (e.looks?.shape?.shapes?.some?.((s) => s?.role === 'crank')) return undefined;
@@ -50,12 +64,12 @@ function feetOf(entry: unknown, at: readonly number[], yawMdeg: number): number 
 export function bodySlotsOf(entry: unknown): BodySlot[] {
   const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
   if (!e || e.owner !== 'thing' || !e.slots || typeof e.slots !== 'object') return [];
-  const steered = steeredFrom(entry);
+  const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null;
   return Object.entries(e.slots).flatMap(([name, s], i) => {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined;
-    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { holds: steered.holds } : {}), ...(feet === undefined ? {} : { feet }) }];
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { holds: steered.holds, ...(pedals ? { pedals } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 
