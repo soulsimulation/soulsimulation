@@ -526,6 +526,7 @@ mod tests {
             radius: &|_| 300,
             apart,
             grips: &loose,
+            over: &|_, _| None,
             reads: &|_| crate::assembly::Reads {
                 fixed: None,
                 ground: 0,
