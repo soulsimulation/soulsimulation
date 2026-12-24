@@ -26,7 +26,7 @@ pub(super) const BLOCKS_A_POSE: usize = 128;
 /// rather than about, and a way may be a few hundredths longer than the shortest.
 const ON: i64 = 200;
 /// For how many poses the ground is asked at most.
-const ASKS_MOST: usize = 1_000_000;
+const ASKS_MOST: usize = 100_000;
 /// How often a block is quartered at most where the nearest place is looked for: to half a metre.
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
