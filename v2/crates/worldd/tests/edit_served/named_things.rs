@@ -73,15 +73,14 @@ const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
 
-/// A made-up perch with a seat, a role, and a place for a thing.
+/// A made-up perch with a seat and a role.
 const PERCH: &str = r#"{ "format": "souls-entry/1", "kind": "test:perch", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
   "links": { "player": { "n": 1, "from": "soul", "most": 1, "audience": { "rule": "everyone" } } },
   "points": { "front": { "role": "stand", "at_mm": [0, 0, 480], "yaw_mdeg": 180000 } },
-  "slots": { "seat": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 470, 0], "stand": "front" },
-    "top": { "admits": "thing", "most": 1, "at_mm": [0, 200, -100], "stand": "front" } },
+  "slots": { "seat": { "admits": "body", "posture": "sit", "most": 1, "at_mm": [0, 470, 0], "stand": "front" } },
   "geometry": { "bounds_mm": [360, 475, 360] },
   "forms": {
     "sit": { "who": "anyone", "starts": "act",
@@ -98,7 +97,7 @@ const PERCH: &str = r#"{ "format": "souls-entry/1", "kind": "test:perch", "owner
       "steps": [], "effects": [{ "change": "unlink", "link": "player", "from": "actor", "event": "left" }] },
     "polish": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
       "effects": [{ "change": "set", "field": "water", "to": 1, "event": "polished" }] } } }"#;
-/// A bell that stands on the perch: its form seats the asker on the perch.
+/// A bell that stands beside a seat: its form seats the asker there.
 const BELL: &str = r#"{ "format": "souls-entry/1", "kind": "test:bell", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "points": { "grip": { "role": "grip", "at_mm": [0, 30, 0] } }, "geometry": { "bounds_mm": [60, 60, 60] },
@@ -838,14 +837,12 @@ async fn a_place_made_private_before_the_body_is_in_it_is_not_taken() {
         &[("perch", PERCH), ("bell", BELL)],
         &[
             ("perch", "test:perch", At::Ground(-30, 27)),
-            ("bell", "test:bell", At::In("perch", 1)),
+            ("bell", "test:bell", At::Ground(-31, 27)),
             ("mat", "eden:sleeping_mat", At::Ground(-33, 27)),
         ],
     )
     .await;
-    let [me, other] = [0, 1].map(|n| r.w.souls[n]);
-    // (its own mark, so that it stays the asker's when the perch is not)
-    r.set("bell", F_OWNER, me.to_value()).await;
+    let other = r.w.souls[1];
     for (form, on, marked) in [
         ("test:sit", "perch", "perch"),
         ("test:sit_by", "bell", "perch"),

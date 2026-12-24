@@ -1065,10 +1065,13 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
     assert_eq!(lands(lying, &[lying]).map(|(id, _)| id), Some(lying));
     assert_eq!((lands(mine, &[mine]), lands(lying, &[])), (None, None));
     // To one who may not see it by then, nothing is told of it.
-    let told = |unseen| {
-        super::anothers_refusal(&tree, (theirs, "it is private".to_owned()), unseen)
-    };
-    assert!(told(false).detail.ends_with("next: ask its owner, or choose another"));
+    let told =
+        |unseen| super::anothers_refusal(&tree, (theirs, "it is private".to_owned()), unseen);
+    assert!(
+        told(false)
+            .detail
+            .ends_with("next: ask its owner, or choose another")
+    );
     let told = told(true);
     assert_eq!(told.name, "thing-missing");
     assert!(!told.detail.contains(&show(theirs)), "{}", told.detail);

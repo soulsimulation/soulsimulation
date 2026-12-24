@@ -5559,9 +5559,7 @@ impl Forms {
             Some(Told::from(self.theirs(w, fr.body, theirs)))
         };
         let refused = match lands {
-            true => lost
-                .or_else(whose)
-                .or_else(|| self.still_needed(w, run)),
+            true => lost.or_else(whose).or_else(|| self.still_needed(w, run)),
             false => lost,
         };
         refused.map(|r| (run, r))
