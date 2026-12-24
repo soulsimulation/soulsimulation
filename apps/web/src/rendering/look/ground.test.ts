@@ -6,10 +6,10 @@ import { GroundMap } from './ground/map.ts';
 import { AT_WALL, driftGeometry, driftTile, UNDERFOOT } from './ground/drift.ts';
 import { patience, Still } from './ground/still.ts';
 import { CLASSES, hash, STEP, stoneGeometry, tailGeometry, thickness } from './ground/stones.ts';
-import { bodiesOf, cleft, farTriangles, restone, Strewn } from './ground/strewn.ts';
+import { bodiesOf, cleft, faceOf, farTriangles, restone, Strewn } from './ground/strewn.ts';
 import { massif, sunlit } from './ground/massif.ts';
-import { FOOT, lumpGeometry, rockGeometry, rockTriangles } from './ground/rock.ts';
-import { AROUND, RockFeet, rockFeet } from './ground/rock-foot.ts';
+import { finish, FOOT, lumpGeometry, rockGeometry, rockTriangles, rockWork } from './ground/rock.ts';
+import { AROUND, CUTS, RockFeet, rockFeet } from './ground/rock-foot.ts';
 import { FarDesk, farBy } from './ground/far-desk.ts';
 import { SEATS, seat } from './worker-seats.ts';
 import { farBuffers, farShape, plainShape, risesAt, shadowOver, walkedOf, type FarAsk, type PlainAsk } from './ground/far-shapes.ts';
@@ -153,6 +153,16 @@ void test('sand lies at the feet of rocks: on the ground wherever that is, never
   for (let i = 0; i < p.count; i++) { const over = p.getY(i) - slope(p.getX(i), p.getZ(i)); most = Math.max(most, over); assert.ok(over > -0.0121 && over < 0.22); if (i % 7 === 6) assert.ok(over < 0); assert.ok(n.getY(i) > 0.3, 'its upper side is the outside'); } assert.ok(most > 0.04);
   assert.equal(rockFeet([{ feet, matrix: new THREE.Matrix4() }], { height: () => null }, 0), null);
   const shade = sand.attributes.shade; let deep = 0; for (let i = 0; i < p.count; i++) { const out = i % 7; deep = Math.max(deep, shade.getW(i)); if (out > 3) assert.equal(shade.getW(i), 0, 'dark only in the crevice'); } assert.ok(deep > 0.3 && deep < 0.8, `${deep}`);
+});
+void test('sand meets a leaning side at the height it lies there, and leaves no trench', () => {
+  const cone = new THREE.CylinderGeometry(0.4, 1.2, 1.6, 48, 8).translate(0, 0.4, 0), at = (y: number) => faceOf(cone.attributes.position.array, cone.index!.array, 0, 0, y, 0)!; // 5 cm nearer for every 10 cm up
+  for (const y of CUTS) for (const r of at(y)) assert.ok(Math.abs(r - (1 - y / 2)) < 0.02, `${y}: ${r}`);
+  assert.equal(faceOf(cone.attributes.position.array, cone.index!.array, 0, 0, 3, 0), null); const feet = [{ x: 0, z: 0, reach: at(0), rings: CUTS.map((y) => ({ y, reach: at(y) })) }];
+  for (const sunk of [0, 0.15]) { const p = rockFeet([{ feet, matrix: new THREE.Matrix4().makeTranslation(3, -sunk, 2) }], { height: () => 0 }, 0.4)!.attributes.position; for (let i = 2; i < p.count; i += 7) { const off = Math.hypot(p.getX(i) - 3, p.getZ(i) - 2) - (1 - (p.getY(i) + sunk) / 2); assert.ok(off > 0 && off < 0.05, `${off}`); } }
+});
+void test('a rock in the open is tipped to one side; one that people stand before is not', () => {
+  const box = new THREE.Vector3(1.6, 1.2, 1.4), over = (hard: boolean) => { let most = 0; for (let seed = 1; seed < 9; seed++) { const g = finish(rockWork(seed, box, 40, false, 0.3, undefined, hard)), p = g.attributes.position, out = (low: number, high: number) => { const far = Array(12).fill(0); for (let i = 0; i < p.count; i++) if (p.getY(i) > low && p.getY(i) < high) { const k = Math.floor((Math.atan2(p.getZ(i), p.getX(i)) / (Math.PI * 2) + 1) * 12) % 12; far[k] = Math.max(far[k], Math.hypot(p.getX(i), p.getZ(i))); } return far; }, foot = out(-0.1, 0), up = out(0.2, 0.3); most += Math.max(...up.map((r, k) => r - foot[k])); } return most / 8; };
+  assert.ok(over(true) > over(false) + 0.02, `${over(true)} ${over(false)}`);
 });
 void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
   const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;
