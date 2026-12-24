@@ -1283,6 +1283,52 @@ mod tests {
         assert!(!e.landings_unmapped.contains(&a));
     }
 
+    /// The nodes of `tree` read by one reading of its ground's fixed things, the ground being as it was, and by `look`.
+    fn nodes_read<T>(tree: &mut Tree, ground: Id, look: impl FnOnce(&mut Tree) -> T) -> [u64; 2] {
+        let read = |t: &Tree| drop(Fixed::of(t, ground).unwrap());
+        read(tree);
+        tree.reset_reads();
+        read(tree);
+        let one = tree.reads().0;
+        tree.reset_reads();
+        look(tree);
+        [one, tree.reads().0]
+    }
+
+    /// #10083: however many places a look tries, it reads the ground's fixed things once ([`Fixed::at_one_time`]).
+    #[test]
+    fn i10083_a_look_for_another_place_reads_the_ground_once() {
+        let (mut e, mut tree, c, _, crews) = on_their_way(&[0]);
+        let (a, who) = crews[0];
+        let ground = e.carries[&a].ground;
+        let [one, all] = nodes_read(&mut tree, ground, |t| {
+            let found = e.look_elsewhere(&c, t, a, NOW, BTreeSet::from([who]));
+            assert!(found, "SETUP: another place is found");
+        });
+        println!("K10083 elsewhere: {all} nodes read, {one} by one reading of the ground");
+        assert!(all < 2 * one, "{all} nodes, {one} by one reading");
+    }
+
+    /// #10083: so does the look for a place beside a load whose carry ends with somebody under it, after the reading
+    /// that says whether it can go straight down.
+    #[test]
+    fn i10083_a_look_for_a_place_beside_reads_the_ground_once() {
+        use super::super::turning::support_tests::crews_fixture;
+        let under = Some(Vec3::new(0, 0, 0));
+        let (mut e, mut tree, c, acts) =
+            crews_fixture(under, 400_000, 0, &[0], false, false, None, None);
+        let a = acts[0].target.unwrap();
+        let carry = e.carries.remove(&a).unwrap();
+        let ground = carry.ground;
+        let by = (NOW, Actor::World, Cause::World);
+        let [one, all] = nodes_read(&mut tree, ground, |t| {
+            let down = e.gone_down(&c, t, carry, None, "souls:partner-left", by, false);
+            assert!(down.is_some_and(|k| k.aside.is_some()), "SETUP: it goes beside");
+        });
+        println!("K10083 beside: {all} nodes read, {one} by one reading of the ground");
+        assert!(all < 3 * one, "{all} nodes, {one} by one reading");
+    }
+
     /// What [`down`] saw: when the last load was down, in ticks since [`NOW`], and each question whether a load may rest
     /// at a place: when, whose, and which of its places that is in the order they were first asked about.
     struct Seen {
