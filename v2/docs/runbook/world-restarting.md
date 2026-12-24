@@ -48,8 +48,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A low disk** (`disk.low`, #2806 follow-up). Before the disk is full: under `WORLDD_DISK_LOW_BYTES` (1 GiB) or
   `WORLDD_DISK_LOW_PCT` (5 %) free, the world says `worldd: disk.low: …` once, with what it sheds, and `health.json`
   has `"disk":{"state":"low",…}`; `disk.low cleared` once it is back past both by a tenth. Nothing is refused. With
-  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader; with none,
-  nothing is shed and the line says so. What to do: [operations](../../../docs/operations.md) (low disk).
+  a store, the compactor gives back the log's bytes the store holds once 1 MiB has passed every reader (the shipper
+  moves its mark as often then, #10460); with none, nothing is shed and the line says so. What to do:
+  [operations](../../../docs/operations.md) (low disk).
 - **A world with no entries** (#9483). A start that finds no `entries/` in the world's folder never refuses. When
   `entries.before` holds exactly the set the world last served (`entries.served` keeps its digest), it puts that back and
   says it once: `worldd: entries.put-back`. Otherwise it moves nothing and runs without those kinds: it says `worldd:
@@ -113,6 +114,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   the claim or of an unforked world's archive open (`restart-gap`, another writer's claim, a record that does not
   decode) ends the process by name, `worldd serve: <refusal>`, as before; the unit restarts it and a deploy's canary
   fails `canary.exited`.
+- **`restart-gap` ends a start:** this folder is older than the store, which holds records the folder lacks. Start the
+  world from its newest folder, or run `ops world-restore` ([restore.md](restore.md)) into a new, empty one. Never
+  `world-aside` for this: it would move the newer history aside.
 - **A degraded public stream** (R12). When the public stream cannot recover from the store (refused or out of reach
   after its patient tries), the world does not exit: it serves its Souls with no viewers (no `views/world.json`) and
   tries again after 1, 2, 4 … s, then every 60 s, until the store answers. The journal says `worldd: the public
@@ -355,6 +359,10 @@ parts are the log's` (a fork's: records), or with 1 and why:
 | `archive-head-missing` | the archive has no head (or, a fork's, not its base), but objects of it or a copy put aside are there. When it names a copy: make the archive again by it, below. Else keep all of it as it is and file an issue |
 | `archive-bad` | the archive's head, or the mark of a remake, cannot be read. Neither command goes on. Keep everything as it is and file an issue |
 | `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
+
+On the machine of the worlds, start this and the remake below under a memory limit of its own, so that a peak ends this
+command (`Killed`) and never a world, as root: `systemd-run --scope -p MemoryMax=1G -p MemorySwapMax=0 ops
+archive-compare <instance> --dir <the world's folder>`. Without the second limit the command goes on in swap instead.
 
 **Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
 that differs is found while it still runs as before.

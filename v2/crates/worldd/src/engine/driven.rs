@@ -720,15 +720,17 @@ impl Engine {
         c.bodies().chain(c.resting()).filter_map(on).collect()
     }
 
-    /// Each load held between bodies on `ground`, once for each of the points that cover it there ([`covers`]): its crew,
-    /// the point and how far about it the load reaches at most, µm.
+    /// Each load held between bodies on `ground`: its crew, its middle on the ground and how far it reaches from there
+    /// whichever way it is turned, µm.
     fn loads_about(&self, ground: Id) -> impl Iterator<Item = (Id, Xz, i64)> + '_ {
         let on = self
             .active_and_pending()
             .filter(move |(_, k)| k.ground == ground);
-        on.flat_map(|(&crew, k)| {
-            let (points, r) = covers(k).unwrap_or_default();
-            points.into_iter().map(move |p| (crew, p, r))
+        on.filter_map(|(&crew, k)| {
+            let at = (k.staged.map(|s| s.sample.0))
+                .or_else(|| k.hoist.map(|h| h.at.0))
+                .or_else(|| k.track.last().map(|t| t.1))?;
+            Some((crew, [at.x, at.z], reach_of(&k.load)))
         })
     }
 
@@ -1943,24 +1945,6 @@ impl Booked {
         };
         self.nears([middle(0), middle(1)], reach + KEEPS)
     }
-}
-
-/// Points on the ground that cover `carry`'s load, and how far about each it reaches at most, µm: its middle, whichever way
-/// it is turned there; and its own outline, as of what stands on the ground, once it only goes straight down to its rest.
-/// So one set down beside a thing is not in that thing's way by a turn it does not make.
-fn covers(carry: &Carry) -> Option<(Vec<Xz>, i64)> {
-    let xz = |p: Vec3| [p.x, p.z];
-    let down = |h: &sim::activity::carry::Hoist| {
-        carry.staged.is_none() && carry.lowering() && (xz(h.at.0), h.at.1) == (xz(h.to.0), h.to.1)
-    };
-    let outline = |h| carry.lowering_outline(h, 0).ok();
-    if let Some((ring, _)) = carry.hoist.filter(down).and_then(|h| outline(h.to)) {
-        return Some(along(&ring));
-    }
-    let at = (carry.staged.map(|s| s.sample.0))
-        .or_else(|| carry.hoist.map(|h| h.at.0))
-        .or_else(|| carry.track.last().map(|t| t.1))?;
-    Some((vec![xz(at)], reach_of(&carry.load)))
 }
 
 /// How far a load reaches from its middle whichever way it is turned, µm.

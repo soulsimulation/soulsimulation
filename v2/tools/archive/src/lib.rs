@@ -17,7 +17,8 @@
 //!    writes nothing** more, and a day after a still day has no index until its first bundle ([`seek`] walks back
 //!    over it).
 //!    A bundle is stored deflated ([`bundle_stored`], #3284); its day index names the SHA-256 of its bytes before.
-//!    A large ground is not in it: it names the ground's files, stored once each ([`Shelf::put_files`], #10197).
+//!    A large ground is not in it: it names the ground's files, stored once each, before it (#10197).
+//!    A world given a limit keeps the first minute of each of its oldest hours ([`Shelf::thin`], #10378).
 //! 4. **No words** (T8): records hold text by reference, and so do objects and bundles; [`words`] scans for them.
 //! 5. **Restore** ([`fetch`], [`restore`]) reads the head, the manifests and the objects, checks each against its
 //!    hash and checksum, and replays the records from the root with K5's [`replay`]: no local file is read.
@@ -38,7 +39,7 @@ use replica::encode::{Name, Value, decode, encode};
 use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, YEAR_DAYS};
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
-use replica::ids::{Id, sha256};
+use replica::ids::{Hash, Id, sha256};
 use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
@@ -51,6 +52,7 @@ use sim::log::crc32c;
 
 pub mod changes;
 pub mod script;
+pub mod thin;
 
 pub type R<T> = Result<T, Refusal>;
 
@@ -1040,9 +1042,12 @@ impl Bundler {
         Ok(grounds.told(list, &self.after)?.or(told))
     }
 
-    /// The files of large grounds named by the bundles since this was last asked, to be stored before them (#10197).
-    pub fn files(&mut self) -> Vec<File> {
-        self.grounds.as_mut().map(Named::take).unwrap_or_default()
+    /// The files of large grounds that came to hand since the last call, and every one that the grounds name now.
+    fn files(&mut self) -> (Vec<File>, BTreeSet<Hash>) {
+        let Some(grounds) = &mut self.grounds else {
+            return Default::default();
+        };
+        (grounds.take(), grounds.named())
     }
 
     /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
@@ -1426,7 +1431,10 @@ pub struct Shelf<S: Store> {
     /// The files of large grounds in the store, by key, once it was asked for them.
     grounds: Option<BTreeSet<String>>,
     /// #10267: the bundles under their hash that a newer one of the same minute took the place of ([`Shelf::let_go`]).
+    /// And what the mark thins (#10378).
     older: BTreeMap<String, Older>,
+    /// #10378: the minutes and the files of large grounds this run has made, and the mark ([`Shelf::thin`]).
+    kept: thin::Kept,
 }
 
 /// Where the files of large grounds lie, each by its hash (#10197): beside the bundles, whose readers may read them. A
@@ -1448,28 +1456,8 @@ impl<S: Store> Shelf<S> {
             stale: BTreeMap::new(),
             grounds: None,
             older: BTreeMap::new(),
+            kept: thin::Kept::new(i64::MIN),
         }
-    }
-
-    /// Stores the files of large grounds that are not there yet, before a bundle that names them. A start names all of
-    /// a ground's again, so the store is asked once which it has.
-    pub fn put_files(&mut self, files: Vec<File>) -> R<()> {
-        if files.is_empty() {
-            return Ok(());
-        }
-        let under = format!("{}{GROUNDS}", self.prefix);
-        let there = match &mut self.grounds {
-            Some(there) => there,
-            none => none.insert(self.store.list(&under)?.into_iter().collect()),
-        };
-        for (hash, file) in files {
-            let key = format!("{under}{}", replica::encode::to_hex(&hash.to_bytes()));
-            if !there.contains(&key) {
-                immutable_store(&self.store, &key, &file)?;
-                there.insert(key);
-            }
-        }
-        Ok(())
     }
 
     /// #8939: every bundle object in the store, by key, with its window's start (`<start>` or `<start>-<hash>`).
@@ -1489,9 +1477,9 @@ impl<S: Store> Shelf<S> {
 
     /// #10267: removes the older copies of open minutes that the stored index has not named for `grace` at `now` (the
     /// caller's clock, counted from the first call after that index), once `may` allows it, at most [`LET_GO_MOST`] of them,
-    /// and none that `named` says another index than the stored one names still; how many. A running world
-    /// publishes its open minute every few seconds, each time whole and under a new hash, and only a start removed what
-    /// it left. Never what the index names, nor a finished minute under its start alone. At the first refusal it ends:
+    /// and none that `named` says another index than the stored one names still, which is due after `grace` once more; how
+    /// many. A running world publishes its open minute every few seconds, each time whole and under a new hash, and only a
+    /// start removed what it left. Never what the index names, nor a finished minute under its start alone. At the first refusal it ends:
     /// that copy and the others due are due again after `grace` once more. What a stop leaves, the next start removes
     /// ([`Shelf::drop_stale`]).
     pub fn let_go(
@@ -1513,7 +1501,13 @@ impl<S: Store> Shelf<S> {
         }
         if !due.is_empty() {
             let named = named(&self.store);
-            due.retain(|key| !named.contains(key));
+            due.retain(|key| {
+                let still = named.contains(key);
+                if still {
+                    self.older.insert(key.clone(), Older::Since(now));
+                }
+                !still
+            });
         }
         if due.is_empty() {
             return Ok(0);
@@ -1543,8 +1537,8 @@ impl<S: Store> Shelf<S> {
 
     /// #8939: each stale bundle whose window ended by `reached`, the latest time the run has fed, and that the run did
     /// not write again is a window the remake no longer has: its row leaves its day's index, which is written again,
-    /// then its object leaves the store. Nothing goes before the run has fed a part. A store that cannot delete keeps
-    /// the object, which no index then names.
+    /// then its object leaves the store, a while later where it is the mark that the run went by (#10378). Nothing goes
+    /// before the run has fed a part. A store that cannot delete keeps the object, which no index then names.
     fn drop_stale(&mut self, reached: Option<i64>) -> R<()> {
         let Some(reached) = reached else {
             return Ok(());
@@ -1555,35 +1549,20 @@ impl<S: Store> Shelf<S> {
             .filter(|(_, found)| found.start.saturating_add(WINDOW) <= reached)
             .map(|(k, found)| (k.clone(), found.start))
             .collect();
-        let mut days: BTreeMap<i64, std::collections::BTreeSet<&str>> = BTreeMap::new();
+        let mut days: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
         for (key, start) in &gone {
             self.stale.remove(key);
-            days.entry(day_of(*start)).or_default().insert(key);
+            days.entry(day_of(*start)).or_default().insert(key.clone());
         }
         for (day, keys) in days {
-            let named = |ix: &mut DayIndex| {
-                let n = ix.bundles.len();
-                ix.bundles.retain(|(_, k, _)| !keys.contains(k.as_str()));
-                ix.bundles.len() != n
-            };
-            if let Some((ix, _)) = self.day.as_mut().filter(|(ix, _)| ix.day == day) {
-                if named(ix) {
-                    self.write_index()?;
-                }
-                continue;
-            }
-            let key = self.index_key(day);
-            let Some(old) = self.store.get(&key)? else {
-                continue;
-            };
-            let mut ix = DayIndex::read(&old.bytes)?;
-            if named(&mut ix) {
-                put(&self.store, &key, &ix.to_bytes()?, Some(&old.etag))?;
-                self.writes.indexes += 1;
-            }
+            self.unname(day, &keys)?;
         }
-        for (key, _) in gone {
+        for (key, start) in gone {
             self.older.remove(&key);
+            if self.thins(start) {
+                self.older.insert(key, Older::Unnamed);
+                continue;
+            }
             match self.store.delete(&key) {
                 Err(e) if e.name != "store-cannot-delete" => return Err(e),
                 _ => {}
@@ -1623,10 +1602,14 @@ impl<S: Store> Shelf<S> {
     }
 
     fn write_index(&mut self) -> R<()> {
-        let Some((ix, etag)) = &self.day else {
+        let Some(day) = self.day.as_ref().map(|(ix, _)| ix.day) else {
             return Ok(());
         };
-        let (key, day) = (self.index_key(ix.day), ix.day);
+        let key = self.index_key(day);
+        let Some((ix, etag)) = &mut self.day else {
+            return Ok(());
+        };
+        ix.thinned = self.kept.thinned(day);
         let e = put(&self.store, &key, &ix.to_bytes()?, etag.as_deref())?;
         self.writes.indexes += 1;
         if let Some((_, etag)) = &mut self.day {
@@ -1654,7 +1637,7 @@ impl<S: Store> Shelf<S> {
             None => {
                 let empty = DayIndex {
                     day,
-                    bundles: Vec::new(),
+                    ..DayIndex::default()
                 };
                 let e = put(&self.store, &key, &empty.to_bytes()?, None)?;
                 self.writes.indexes += 1;
@@ -1674,6 +1657,9 @@ impl<S: Store> Shelf<S> {
         self.put_keyed(b, true)
     }
     fn put_keyed(&mut self, b: &Bundle, hashed: bool) -> R<()> {
+        if !self.admits(b.start)? {
+            return Ok(());
+        }
         let day = day_of(b.start);
         if self.day.as_ref().is_some_and(|(ix, _)| ix.day != day) {
             self.write_index()?;
@@ -1681,6 +1667,7 @@ impl<S: Store> Shelf<S> {
         }
         let key = self.bundle_key(b, hashed);
         let stored = bundle_stored(b);
+        self.kept.weighs(b.start, &stored);
         // #10008: a start makes every window again, and the store's list says which of them it has as they were made.
         if self.stale.remove(&key).is_some_and(|f| f.tag.is(&stored)) {
             self.found += 1;
@@ -1719,6 +1706,7 @@ impl<S: Store> Shelf<S> {
     /// it was made is not sent (#10008).
     fn put_unindexed(&mut self, b: &Bundle) -> R<Shelved> {
         let (key, stored) = (self.bundle_key(b, true), bundle_stored(b));
+        self.kept.weighs(b.start, &stored);
         if self.stale.get(&key).is_some_and(|f| f.tag.is(&stored)) {
             self.found += 1;
         } else {
@@ -1757,7 +1745,7 @@ impl<S: Store> Shelf<S> {
                 None => (
                     DayIndex {
                         day,
-                        bundles: Vec::new(),
+                        ..DayIndex::default()
                     },
                     ahead,
                 ),
@@ -1824,6 +1812,7 @@ impl<S: Store + Clone> Archiver<S> {
             })
             .collect();
         let mut shelf = Shelf::new(store.clone(), prefix);
+        shelf.read_mark()?;
         shelf.stale = shelf.bundle_objects()?;
         Ok(Archiver {
             packer: Packer::open(store, prefix, header.stored(), root, kind.clone())?,
@@ -1921,6 +1910,7 @@ impl<S: Store + Clone> Archiver<S> {
             stale: BTreeMap::new(),
             reached: None,
         };
+        out.shelf.read_mark()?;
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
         out.rederive(redactions, &segments)?;
         Ok(out)
@@ -1976,15 +1966,25 @@ impl<S: Store> Archiver<S> {
         let mut indexer = Indexer::new(redactions, self.closed.clone());
         // #8939: every bundle there now, which a window this remake does not write again leaves.
         self.shelf.stale = self.shelf.bundle_objects()?;
+        self.shelf.made_again();
         let mut reached = None;
         // #7722: each bundle is written as it is made, under its content hash, and only its row is kept; no index names
         // it until every bundle is made. Held whole until the last (each with its decoded snapshot), a live fork's
         // 1,150 minutes of history passed its 2 GB limit before the open finished, at every restart.
         let mut rows = Vec::new();
         let mut unhashed = Vec::new();
-        let mut keep = |shelf: &mut Shelf<S>, files: Vec<File>, made: Vec<Bundle>| -> R<()> {
-            shelf.put_files(files)?;
+        let mut keep = |shelf: &mut Shelf<S>,
+                        from: &mut Bundler,
+                        made: Vec<Bundle>,
+                        to: Option<i64>|
+         -> R<()> {
+            if let Some(first) = made.first() {
+                shelf.take_files(from.files(), first.start, to.unwrap_or(i64::MAX))?;
+            }
             for b in made {
+                if !shelf.admits(b.start)? {
+                    continue;
+                }
                 if b.observation.is_some() {
                     rows.push(shelf.put_unindexed(&b)?);
                 } else {
@@ -2007,13 +2007,13 @@ impl<S: Store> Archiver<S> {
                 let unseen = indexer.unseen(&part.effects, bundler.world());
                 let made = bundler.feed_based(&self.header, first + offset as u64, raw)?;
                 if !made.is_empty() {
-                    keep(&mut self.shelf, bundler.files(), made)?;
+                    keep(&mut self.shelf, &mut bundler, made, reached)?;
                 }
                 views.extend(indexer.feed(&part.effects, &unseen, bundler.world())?);
             }
         }
         let made = bundler.finish()?.into_iter().collect();
-        keep(&mut self.shelf, bundler.files(), made)?;
+        keep(&mut self.shelf, &mut bundler, made, reached)?;
         views.extend(indexer.clone().finish()?);
         // A removed event may leave an old mutable index with no surviving rows. Publish its canonical empty form.
         for key in self
@@ -2113,7 +2113,7 @@ impl<S: Store> Archiver<S> {
     /// Publish the existing open public window/index without inventing effects or forcing a private packing cut.
     pub fn publish_open(&mut self) -> R<()> {
         if let Some(bundle) = self.bundler.open_bundle()? {
-            self.shelf.put_files(self.bundler.files())?;
+            self.take_files(bundle.start)?;
             self.shelf.put_open(&bundle)?;
         }
         for (k, v) in self.indexer.clone().finish()? {
@@ -2122,6 +2122,11 @@ impl<S: Store> Archiver<S> {
         self.blank_unwritten()?;
         self.shelf.flush()?;
         self.shelf.drop_stale(self.reached)
+    }
+    /// The files of large grounds that came to hand with the minute that starts at `from`, before it is put.
+    fn take_files(&mut self, from: i64) -> R<()> {
+        let to = self.reached.unwrap_or(i64::MAX);
+        self.shelf.take_files(self.bundler.files(), from, to)
     }
     /// A view the index wrote: a file the remake has written is not stale.
     fn put_view(&mut self, key: &str, bytes: &[u8]) -> R<()> {
@@ -2165,6 +2170,7 @@ impl<S: Store> Archiver<S> {
             // A fork's remake is its open's and this feed's together: its stale bundles stay listed.
             if self.based.is_none() {
                 self.shelf.stale.clear();
+                self.shelf.kept.all = false;
             }
         }
         let at = part.effects.iter().map(|e| e.envelope.at).max();
@@ -2175,8 +2181,8 @@ impl<S: Store> Archiver<S> {
         } else {
             self.bundler.feed(&self.header, bytes)?
         };
-        if !bundles.is_empty() {
-            self.shelf.put_files(self.bundler.files())?;
+        if let Some(first) = bundles.first() {
+            self.take_files(first.start)?;
         }
         for bundle in bundles {
             self.shelf.put(&bundle)?;
@@ -2219,7 +2225,7 @@ impl<S: Store> Archiver<S> {
     pub fn flush(&mut self) -> R<()> {
         self.packer.flush()?;
         if let Some(b) = self.bundler.finish()? {
-            self.shelf.put_files(self.bundler.files())?;
+            self.take_files(b.start)?;
             self.shelf.put(&b)?;
         }
         let views = if self.based.is_some() {
