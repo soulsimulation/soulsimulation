@@ -255,3 +255,50 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
     assert_eq!(CARS.map(|c| where_is(&l.w, l.ids[c])), stood);
     maps(&server);
 }
+
+/// The rails are moved a metre towards where a Soul stands beside the last one, with nobody in any of them: none is drawn
+/// onto them while she stands there, not even those that have free ground, and all are once she has gone.
+#[test]
+fn i10182_none_of_them_is_drawn_onto_its_way_over_somebody() {
+    let l = seeded("line-draws");
+    let (_server, _) = l.serve(&[]);
+    l.at("near");
+    let stand = || all(&l).map(|id| where_is(&l.w, id));
+    let was = stand();
+    let last = was[2].2.x / 1_000;
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [last, -101_400]);
+    // It stands at the stop with her beside it, or has come back to it.
+    if l.says().at.is_none() {
+        l.at("near");
+    }
+    let row = l.seat(b);
+    let at = Spot {
+        slot: None,
+        position: v3(0, 0, -M),
+        orientation: Quat::IDENTITY,
+        support: Support::Surface {
+            surface: l.w.ground,
+            height: 0,
+        },
+    };
+    let node = Ref::Node(l.ids["way"]);
+    l.edit(1, Op::Move { node, at });
+    let says = |c: &Calls| c.fault.as_ref().is_some_and(|(_, why)| why.contains("in between"));
+    let said = l.until("it says who is in between", says);
+    let (_, why) = said.fault.expect("why it stands");
+    println!("#10182 {why}");
+    let [who, by] = [l.ids[CARS[1]], b].map(replica::world_model::show);
+    assert!(why.starts_with(&who) && why.contains(&by), "{why}");
+    let stood = stand();
+    pass(&l.w, Duration::from_secs(8));
+    assert_eq!(stand(), stood, "none was drawn");
+    assert_eq!(l.seat(b), row, "nobody moved her");
+    goes(&l, &mut bea, [last, -108_000]);
+    l.until("they go on", |c| c.next.is_some());
+    let drawn = stand();
+    for (was, is) in stood.iter().zip(&drawn) {
+        let by = [is.2.x - was.2.x, is.2.z - was.2.z];
+        assert!(by[0].abs() < 200_000 && (by[1] + M).abs() < 100_000, "all at once: {by:?}");
+    }
+}
