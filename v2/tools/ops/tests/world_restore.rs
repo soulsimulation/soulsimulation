@@ -778,6 +778,15 @@ fn i6590_a_placed_world_is_rebuilt_from_the_bucket_alone() {
         !same && said.contains("ops: archive-source-mismatch: "),
         "{said}"
     );
+    // Nor from a folder whose claim is not the one in force.
+    let claim = c.join(worldd::backup_claim::FILE);
+    let kept = std::fs::read(&claim).expect("the world's folder keeps its claim");
+    std::fs::write(&claim, "0".repeat(kept.len())).unwrap();
+    let before = of_archives();
+    let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
+    assert!(!made && said.contains("ops: claim-taken: "), "{said}");
+    assert_eq!(of_archives(), before);
+    std::fs::write(&claim, kept).unwrap();
     let (made, said) = archive(&ops, "archive-remake", &instance, &c, &spec);
     assert!(
         made && said.contains("made again from the shipped log"),

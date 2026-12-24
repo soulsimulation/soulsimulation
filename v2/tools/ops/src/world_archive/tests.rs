@@ -743,3 +743,124 @@ fn a_remake_holds_the_logs_lock() {
     assert_eq!(name(held_log(&dir)), Ok(()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An archive without its head, or a fork's without its base: the plain remake names the copy, and the one by that copy,
+/// cut off after each of its writes, is finished by a plain one once its mark is there, else by the same again. What was
+/// left of the damaged archive is under its own label, and both copies are named.
+#[test]
+fn a_remake_by_a_copy_cut_off_anywhere_is_finished() {
+    for (fork, lost) in [
+        (false, "archive/head"),
+        (true, "archive/head"),
+        (true, "archive/base/"),
+    ] {
+        let (log, other) = (life(fork, 50), life(fork, 80));
+        let all = log.records.len();
+        let whole = Compared::Same(log.numbered().len() as u64);
+        let mut cut = 0;
+        let mut plain = 0;
+        loop {
+            let at = format!("fork {fork}, no {lost}, after {cut} writes");
+            let store = Kept::default();
+            other.archived(&store);
+            again(&store, 1, log.pieces(all)).unwrap();
+            let gone = store.list(&format!("{PREFIX}{lost}")).unwrap();
+            assert_eq!(gone.len(), 1, "{at}");
+            store.delete(&gone[0]).unwrap();
+            let left = store.under(PREFIX);
+            let refused = again(&store, 2, log.pieces(all)).unwrap_err();
+            assert_eq!(refused.name, "archive-head-missing", "{at}");
+            assert!(refused.detail.contains("archive-none-1"), "{at}");
+            assert_eq!(store.under(PREFIX), left, "{at}");
+            let by_copy = |seconds: u64| {
+                let mut run = run(seconds);
+                run.from_copy = Some("archive-none-1".into());
+                remade(&store, PREFIX, &run, || Ok(()), log.pieces(all))
+            };
+            store.left.set(Some(cut));
+            let done = by_copy(3);
+            store.left.set(None);
+            let cut_off = done.is_err();
+            let (said, taken) = match done {
+                Ok(said) => (said, 3),
+                Err(e) => {
+                    assert_eq!(e.name, "killed", "{at}");
+                    if store.under(PREFIX).contains_key(MARK) {
+                        plain += 1;
+                        (again(&store, 4, log.pieces(all)).unwrap(), 3)
+                    } else {
+                        (by_copy(5).unwrap(), 5)
+                    }
+                }
+            };
+            for named in [&format!("aside/archive-none-{taken}/"), "aside/archive-none-1/"] {
+                assert!(said.contains(named), "{at}: {said}");
+            }
+            assert_eq!(log.compared(&store, all).as_ref(), Ok(&whole), "{at}");
+            let kept = store.under(&format!("aside/archive-none-{taken}/{PREFIX}"));
+            assert_eq!(kept, left, "{at}");
+            assert!(!store.under(PREFIX).contains_key(MARK), "{at}");
+            if !cut_off {
+                break;
+            }
+            cut += 1;
+        }
+        assert!(plain > 3, "a plain remake finished {plain} of {cut}");
+    }
+}
+
+/// What is left of an archive without its head may reach past the log's end, and nothing else holds that: the last line
+/// says how far it reaches, and where it is.
+#[test]
+fn what_is_left_past_the_logs_end_is_told_of() {
+    for fork in [false, true] {
+        let log = life(fork, 80);
+        let all = log.records.len();
+        let store = Kept::default();
+        log.archived(&store);
+        let head = store.get(&format!("{PREFIX}archive/head")).unwrap().unwrap();
+        for (key, bytes) in store.under(PREFIX) {
+            let copy = format!("aside/archive-none-1/{PREFIX}{key}");
+            store.put(&copy, &bytes, When::Absent).unwrap();
+        }
+        store.delete(&format!("{PREFIX}archive/head")).unwrap();
+        let mut run = run(2);
+        run.from_copy = Some("archive-none-1".into());
+        let said = remade(&store, PREFIX, &run, || Ok(()), log.pieces(all - 3)).unwrap();
+        let reach = log.numbered().len();
+        let there = format!("aside/archive-none-2/ and reached {reach}: what is past the log's end");
+        assert!(said.contains(&there), "fork {fork}: {said}");
+        let new = store.get(&format!("{PREFIX}archive/head")).unwrap().unwrap();
+        let (old, new) = (Head::read(&head.bytes).unwrap(), Head::read(&new.bytes).unwrap());
+        assert_eq!((old.root, old.kind, old.base), (new.root, new.kind, new.base));
+    }
+}
+
+/// A copy's label is this generation's and a number, and a fork's base has the log's header: else nothing is done.
+#[test]
+fn a_copy_of_something_else_is_refused_before_anything_is_taken_away() {
+    assert!(is_copy("archive-none-17", "archive-none-"));
+    for other in ["archive-none-", "archive-none-1-17", "archive-g-17", "none-17"] {
+        assert!(!is_copy(other, "archive-none-"), "{other}");
+    }
+    let log = life(true, 50);
+    let all = log.records.len();
+    let store = Kept::default();
+    life(true, 80).archived(&store);
+    again(&store, 1, log.pieces(all)).unwrap();
+    store.delete(&format!("{PREFIX}archive/head")).unwrap();
+    let before = store.under("");
+    let mut run = run(2);
+    run.from_copy = Some("archive-none-1".into());
+    let mut pieces = log.pieces(all);
+    let other_header = |at: u64| {
+        let piece = pieces(at)?;
+        Ok(piece.map(|mut p| {
+            p.header.push(0);
+            p
+        }))
+    };
+    let refused = remade(&store, PREFIX, &run, || Ok(()), other_header).unwrap_err();
+    assert_eq!(refused.name, "archive-base-mismatch");
+    assert_eq!(store.under(""), before);
+}

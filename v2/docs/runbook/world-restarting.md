@@ -340,6 +340,7 @@ parts are the log's` (a fork's: records), or with 1 and why:
 | `archive-remake-unfinished` | a remake was cut off: run it again. First make sure that none still runs |
 | `log-ends-early` | a piece of the shipped log is missing: the log ends before its mark, the last record the world's directory record says is stored. Neither command goes on. Keep both as they are and file an issue |
 | `archive-head-missing` | the archive has no head (or, a fork's, not its base), but objects of it or a copy put aside are there. When it names a copy: make the archive again by it, below. Else keep all of it as it is and file an issue |
+| `archive-bad` | the archive's head, or the mark of a remake, cannot be read. Neither command goes on. Keep everything as it is and file an issue |
 | `archive-older-epoch` | the archive also holds records of an older epoch, which this tool does not know. Keep it and file an issue |
 
 **Before a release** whose worlds look at their archive more strictly than the last one's, run it once for each world: one
@@ -364,10 +365,11 @@ sure that the run has ended on the machine. Without the lock a second run takes 
 (`archive-remake-other`). If the archive that is there by then is ahead of the log, the next run takes nothing away
 (`archive-ahead`, above).
 
-**An archive without its head or its base** (`archive-head-missing`), as two runs at once can leave it. With the world stopped and no
-remake running: `ops archive-remake <instance> --dir <the world's folder> --from-copy <label>`, the label one of those it
-named (`archive-<generation>-<seconds>`). It takes only the archive's identity from that copy and the records from the
-shipped log, and first puts what is left of the archive aside too. Then compare.
+**An archive without its head or its base** (`archive-head-missing`), as a remake that was disturbed can leave it. With the
+world stopped and no remake running: `ops archive-remake <instance> --dir <the world's folder> --from-copy <label>`, the
+label one of those it named (`archive-<generation>-<seconds>`). It takes only the archive's identity from that copy and the
+records from the shipped log, and first puts what is left of the archive aside too. Its last line names both copies, and
+says when what was left reaches past the log's end: then nothing else holds that. Then compare.
 
 The world's start then makes its public history from the new archive. The copy under `aside/` stays: it may be the only
 place that holds the records of the other life, and the last line says so when it reached past the log. Delete it only on
