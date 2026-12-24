@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import type { Daylight } from '../../daylight.ts';
 import { installAtmosphereChunks } from '../../atmosphere/chunks.ts';
-import { airLight, readAirLight } from './air-light.ts';
+import { airLight, readAirLight, sideAt } from './air-light.ts';
 import { AirDust } from './air-dust.ts';
 import { dustTime, insideShell, sunHigh } from './groups/air.ts';
 import { LOOK_DEFAULTS, resolveLook } from './record.ts';
@@ -35,6 +35,13 @@ void test('the sun is read through both of the page\'s shadow maps, and not at a
 void test('the sun is low up to 20 degrees and high from 50, wherever its light aims', () => {
   const at = (degrees: number) => { const target = new THREE.Object3D(); target.position.set(40, 3, -7); const a = degrees * Math.PI / 180; return sunHigh({ position: new THREE.Vector3(40 + 90 * Math.cos(a), 3 + 90 * Math.sin(a), -7), target }); };
   assert.equal(at(12), 0); assert.equal(at(19), 0); assert.ok(at(35) > 0.3 && at(35) < 0.7); assert.equal(at(51), 1); assert.equal(at(90), 1);
+});
+
+void test('light from the side comes with the sun\'s height and only where a world asks for it', () => {
+  const at = (deg: number, from = 12) => sideAt(Math.sin(THREE.MathUtils.degToRad(deg)), from), k = LOOK_DEFAULTS.air, sun = shadowed(3);
+  assert.deepEqual([at(-3), at(11.8), at(18.6), at(60), at(2, 0)], [0, 0, 1, 1, 1]); assert.ok(at(15) > 0.3 && at(15) < 0.7);
+  readAirLight(day(sun), k); assert.equal(airLight.uAirSide.value.y, 0, 'none by itself');
+  readAirLight(day(sun), { ...k, side: 3, sideFrom: 12, sideMost: 2 }); assert.deepEqual(airLight.uAirSide.value.toArray(), [3, 1, 4, 0.5]);
 });
 
 void test('an eye goes into a shell without a step, and is outside where there is none', () => {
