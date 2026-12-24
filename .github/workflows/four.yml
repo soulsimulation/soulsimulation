@@ -33,6 +33,8 @@ jobs:
           ' "$RUNNER_TEMP/new"
           echo "SOUL_RELEASE_FROM=$RUNNER_TEMP/new/soul-client-0.6.38.tar" >> "$GITHUB_ENV"
           git log -1 --format='engine %H on %P'; grep '"version"' v2/client/release.json | tr -d ' \n'
+      - name: The pin's check, which also lays the next client's own build where the walks take it from
+        run: node v2/client/pin.mjs check
       - name: Joins, walks, speaks, leaves, one line for each version
         timeout-minutes: 18
         working-directory: v2
