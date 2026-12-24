@@ -119,7 +119,7 @@ fn stands_at(tree: &Tree, entries: &Json, c: &Controller, body: Id, now: Micros)
 /// What kept a member off its working place once the walk to it was given up (#9185), and when it is tried again: as
 /// soon as the body it names has moved, and by [`Until`].
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct KeptOff {
+pub(crate) struct KeptOff {
     /// The body on the place, standing or in a seat there, else the one across the straight way to it. None when the
     /// world sees none, or only one in a closed container, which is never named.
     by: Option<InTheWay>,
@@ -143,6 +143,9 @@ enum Until {
     Ground,
     /// A walk does lead there: tried again at this time at the latest.
     At(Micros),
+    /// The ground leads there, but something hangs too low there for this one's head (#8145): others go there meanwhile,
+    /// and it is tried again once that is gone, at this time at the latest.
+    Low(Micros),
     /// Only nearby ground is usable. Remember an occupant for movement
     /// independently of whether it can be named in a public wait.
     Near(Micros, Option<InTheWay>),
@@ -157,12 +160,12 @@ impl KeptOff {
             _ => self.by,
         }
         .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
-        moved || (self.until == Until::Ground && leads())
+        moved || (matches!(self.until, Until::Ground | Until::Low(_)) && leads())
     }
 
     /// Whether its time is up.
-    fn due(&self, now: Micros) -> bool {
-        matches!(self.until, Until::At(again) | Until::Near(again,_) if now >= again)
+    pub(crate) fn due(&self, now: Micros) -> bool {
+        matches!(self.until, Until::At(again) | Until::Low(again) | Until::Near(again, _) if now >= again)
     }
 
     /// The body it names, as the fact a refusal was tested against.
@@ -181,6 +184,18 @@ pub(super) struct StationOff {
     kept: KeptOff,
     joins: BTreeSet<Id>,
     said: Refusal,
+}
+
+impl StationOff {
+    /// Whether it is off for its body's head alone (#8145).
+    fn low(&self) -> bool {
+        matches!(self.kept.until, Until::Low(_))
+    }
+
+    /// Whether it is off for `who`: what is too low for one's head is no reason for another.
+    fn shuts(&self, who: Option<Id>) -> bool {
+        !self.low() || who.is_none_or(|w| w == self.body)
+    }
 }
 
 /// Whether the ground leads `body` to `at` on `node` for its size, by the map as it is now: two lookups in it. Yes of a
@@ -246,6 +261,7 @@ fn off_given_up(kept: &KeptOff, public: impl Fn(Id) -> bool) -> (Refusal, Option
         (None, Until::Near(..)) => {
             format!("{place}, though there is standing room nearby on the map")
         }
+        (None, Until::Low(_)) => format!("{place}: something hangs too low there for its head"),
         (None, Until::At(_)) => format!("{place}, though the ground leads there"),
     };
     let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
@@ -266,7 +282,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
             let by = show(w.body);
             let or = match until {
                 Until::Ground => "the ground there has changed",
-                Until::At(_) | Until::Near(_, _) => "a minute on",
+                Until::At(_) | Until::Low(_) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
                 true => " Next, both wait.".to_owned(),
@@ -279,6 +295,10 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         ),
         (None, Until::Near(..)) => format!(
             "{place}, though there is standing room nearby on the map. {WAIT} within a minute."
+        ),
+        (None, Until::Low(_)) => format!(
+            "{place}: something hangs too low there for its head. {WAIT} by another member whose head is lower, or a minute on. Next, one of no more than {} mm joins.",
+            sim::ground::BODY_HIGH
         ),
         (None, Until::At(_)) => {
             format!("{place}, though the ground leads there. {WAIT} a minute on.")
@@ -314,9 +334,11 @@ fn by_turn(free: &mut [&Member], crew: usize, stepping: usize, turns: &BTreeMap<
 
 /// The work `choose` gives without the working places in `off` (#9185): one that needs such a place is passed over
 /// for the next, a part and its place at a time (what `choose` is told to avoid). With nothing else to do, a place
-/// whose time is up is tried again; else the first such place's reason is the build's.
+/// whose time is up is tried again; else the first such place's reason is the build's. The work's places are for `who`,
+/// in that order ([`StationOff::shuts`]).
 fn around_stations(
     off: &[StationOff],
+    who: &[Id],
     now: Micros,
     choose: impl Fn(&BTreeSet<(u64, Id)>) -> R<Work>,
     crossing: impl Fn(&Work) -> Option<crate::assembly::Stated>,
@@ -339,7 +361,9 @@ fn around_stations(
             }
             let kept = off.iter().find(|s| {
                 !(late && s.kept.due(now))
-                    && work.1.iter().any(|(n, p, _)| (*n, *p) == (s.node, s.at))
+                    && work.1.iter().enumerate().any(|(k, (n, p, _))| {
+                        (*n, *p) == (s.node, s.at) && s.shuts(who.get(k).copied())
+                    })
             });
             match (kept, work.0) {
                 (Some(s), Some((part, slot))) if avoid.insert((slot, part)) => {
@@ -415,7 +439,7 @@ impl Engine {
     /// within the room the two keep, else, where the ground leads there, the nearest within that room of the straight way.
     /// Where no walk leads to the exact point, check the seat there first. For a station with
     /// nearby usable points, name a standing bystander only if it keeps all of those points.
-    fn kept_off(
+    pub(crate) fn kept_off(
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
@@ -429,6 +453,7 @@ impl Engine {
             .body(body)
             .filter(|_| leads_to(b, body, node, at))
             .map(|m| m.pose.position);
+        let low = c.body(body).is_some_and(|m| b.town.low_at(m, node, at));
         let size = body_class(c, body);
         let members = self.activities.members(build).unwrap_or_default();
         // One in a seat too, which [`Controller::bodies`] leaves out.
@@ -508,6 +533,7 @@ impl Engine {
             }),
             until: match from {
                 Some(_) => Until::At(now + STATION_AGAIN),
+                None if low => Until::Low(now + STATION_AGAIN),
                 None => Until::Ground,
             },
         }
@@ -1900,6 +1926,7 @@ impl Engine {
                     let work = |free: &[&Member]| {
                         around_stations(
                             off.map_or(&[][..], Vec::as_slice),
+                            &free.iter().map(|m| m.body).collect::<Vec<_>>(),
                             now,
                             |avoid| {
                                 self.build_stations(
@@ -1916,6 +1943,18 @@ impl Engine {
                         )
                     };
                     let mut next = work(&free);
+                    // #8145: where all that is left needs a place too low for the head of one whose turn it is, those go
+                    // whose heads are lower.
+                    let tall = |m: &&Member| {
+                        off.is_some_and(|off| off.iter().any(|s| s.low() && s.body == m.body))
+                    };
+                    if next.is_err() && free.iter().any(tall) {
+                        let mut lower = free.clone();
+                        lower.sort_by_key(tall);
+                        if let Ok(work) = work(&lower) {
+                            (next, free) = (Ok(work), lower);
+                        }
+                    }
                     // Whole crews take turns. Nobody waits for one: with no such work for those whose turn it is, or no
                     // ground that leads one of them to its place, the others go.
                     if let Ok((_, places)) = &next {
@@ -1998,8 +2037,11 @@ impl Engine {
                         !kept.changed(leads, stands) && !kept.due(now)
                     }
                     None => self.stations_off.get(&activity).is_some_and(|off| {
-                        off.iter()
-                            .any(|s| (s.node, s.at) == (*node, *at) && !s.kept.due(now))
+                        off.iter().any(|s| {
+                            (s.node, s.at) == (*node, *at)
+                                && s.shuts(Some(*body))
+                                && !s.kept.due(now)
+                        })
                     }),
                 }
                 && free
@@ -3096,7 +3138,7 @@ impl Engine {
                     let members = self.activities.members(build).unwrap_or_default();
                     let joins = members.iter().map(|m| m.intent).collect();
                     let off = self.stations_off.entry(key.0).or_default();
-                    off.retain(|s| (s.node, s.at) != (node, at));
+                    off.retain(|s| (s.node, s.at) != (node, at) || !s.shuts(Some(key.1)));
                     off.push(StationOff {
                         body: key.1,
                         node,
@@ -3756,15 +3798,10 @@ impl Engine {
                             return None;
                         }
                         let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
-                        let high = rooms[0].high.max(rooms[1].high);
-                        let preferred = open_side(
-                            center,
-                            axis,
-                            load.half_length,
-                            across,
-                            ends,
-                            (&solids, high),
-                        );
+                        // The one `along` the part each stands at, and its head.
+                        let heads = [(ends[1], rooms[0].high), (ends[0], rooms[1].high)];
+                        let preferred =
+                            open_side(center, axis, load.half_length, across, heads, &solids);
                         let classes = [bodies[0].1, bodies[1].1];
                         let kept = preferred.map(|s| [[ends[1], s], [ends[0], s]]);
                         if classes.iter().all(|s| s.reach_more_mm() == 0) {
@@ -4148,18 +4185,19 @@ fn station_distance(entry: Option<&Json>, field: &str) -> R<Option<i64>> {
 
 /// Prefer the open side of a low slot when the opposite working strip ends at
 /// solids in both directions and has less than a body's width to step away.
-/// A solid is in the way of one whose head is `high` mm up: what a usual body walks out under closes the strip to a
-/// taller one (#8145). A preference only. The ordinary walks, grip checks and landing guard still decide.
+/// `heads`: how far along the part each carrier stands, and how high its head is, mm. What a usual body walks out under
+/// closes the strip to a taller one (#8145), and a strip closed to either is not theirs; at its own place each is judged
+/// by its own head. A preference only. The ordinary walks, grip checks and landing guard still decide.
 fn open_side(
     center: Vec3,
     axis: [i64; 2],
     half: i64,
     across: i64,
-    ends: [i64; 2],
-    (solids, high): (&[sim::ground::scene::Solid], i64),
+    heads: [(i64, i64); 2],
+    solids: &[sim::ground::scene::Solid],
 ) -> Option<i64> {
     use sim::ground::{BODY_LOW, HUMAN_RADIUS, cut_round};
-    let blocked = |along, side| {
+    let blocked = |along, side, high: i64| {
         let a = Load::stand_at([0, 0], axis, [along, 0]);
         let b = Load::stand_at([0, 0], axis, [0, side]);
         let Ok(point) = center
@@ -4179,14 +4217,17 @@ fn open_side(
     };
     for side in [across, -across] {
         let beyond = side.checked_add(side.signum() * 2 * HUMAN_RADIUS * 1000)?;
-        if blocked(-half, side)
-            && blocked(half, side)
-            && blocked(0, beyond)
-            && !blocked(-half, -side)
-            && !blocked(half, -side)
-            && !blocked(0, -beyond)
-            && ends.into_iter().all(|along| !blocked(along, -side))
-        {
+        // The ways off the strip are both of theirs.
+        let shut = |(_, high)| {
+            blocked(-half, side, high) && blocked(half, side, high) && blocked(0, beyond, high)
+        };
+        let open = |(along, high)| {
+            !blocked(-half, -side, high)
+                && !blocked(half, -side, high)
+                && !blocked(0, -beyond, high)
+                && !blocked(along, -side, high)
+        };
+        if heads.into_iter().any(shut) && heads.into_iter().all(open) {
             return Some(-side);
         }
     }
@@ -4482,6 +4523,12 @@ mod station_tests {
             (there(true), Until::At(0), ": a member is in the way", None),
             (None, Until::Ground, ": no ground leads there for it", None),
             (None, Until::At(0), ", though the ground leads there", None),
+            (
+                None,
+                Until::Low(0),
+                ": something hangs too low there for its head",
+                None,
+            ),
         ] {
             let kept = KeptOff { by, until };
             if by.is_some() {
@@ -4662,6 +4709,12 @@ mod station_tests {
                 kept(None, Until::At(0)),
                 format!("{place}, though the ground leads there. {wait} a minute on."),
             ),
+            (
+                kept(None, Until::Low(0)),
+                format!(
+                    "{place}: something hangs too low there for its head. {wait} by another member whose head is lower, or a minute on. Next, one of no more than 1800 mm joins."
+                ),
+            ),
         ] {
             let r = off_place(id(6), id(1), at, &kept);
             assert_eq!((r.name, r.detail), ("member.place-unreachable", said));
@@ -4751,6 +4804,13 @@ mod station_tests {
         };
         assert!(!stands.changed(|| true, |_| Some(at)));
         assert!(!stands.due(59) && stands.due(60));
+        // #8145: what hangs too low there for its head, once it is gone, and at its time.
+        let low = KeptOff {
+            by: None,
+            until: Until::Low(60),
+        };
+        assert!(!low.changed(|| false, |_| None) && low.changed(|| true, |_| None));
+        assert!(!low.due(59) && low.due(60));
     }
 
     /// #9185: work that needs a kept-off place gives way to the next part, then to the next place; with nothing else to
@@ -4786,8 +4846,9 @@ mod station_tests {
                 })
                 .ok_or_else(|| refusal("member.part-missing", ""))
         };
-        let job =
-            |off: &[StationOff], now| around_stations(off, now, choose, |_| None).map(|w| w.0);
+        let job = |off: &[StationOff], now| {
+            around_stations(off, &[id(3)], now, choose, |_| None).map(|w| w.0)
+        };
         assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
         assert_eq!(job(&[off(11, 60)], 0).unwrap(), Some((id(12), 1)));
         assert_eq!(job(&[off(11, 60)], 60).unwrap(), Some((id(12), 1)));
@@ -4798,6 +4859,19 @@ mod station_tests {
             ("member.place-unreachable", "11")
         );
         assert_eq!(job(&both, 60).unwrap(), Some((id(11), 1)));
+        // #8145: too low for the head of the one who was sent there, the place is still another's to go to.
+        let low = StationOff {
+            kept: KeptOff {
+                by: None,
+                until: Until::Low(60),
+            },
+            ..off(11, 0)
+        };
+        for (who, part) in [(3, 12), (4, 11)] {
+            let low = std::slice::from_ref(&low);
+            let work = around_stations(low, &[id(who)], 0, choose, |_| None);
+            assert_eq!(work.unwrap().0, Some((id(part), 1)), "{who}");
+        }
         // #9363: do not reclaim a crossing station even when its ordinary
         // timer has expired. Another piece or another place can be used now.
         let across = |w: &Work| {
@@ -4806,17 +4880,17 @@ mod station_tests {
             })
         };
         assert_eq!(
-            around_stations(&[], 0, |_| choose(&BTreeSet::new()), across)
+            around_stations(&[], &[], 0, |_| choose(&BTreeSet::new()), across)
                 .unwrap_err()
                 .tested,
             Some(sim::activity::Tested::Body(id(8)))
         );
         assert_eq!(
-            around_stations(&[], 0, choose, across).unwrap().0,
+            around_stations(&[], &[], 0, choose, across).unwrap().0,
             Some((id(12), 1))
         );
         assert_eq!(
-            around_stations(&both, 60, choose, across).unwrap().0,
+            around_stations(&both, &[], 60, choose, across).unwrap().0,
             Some((id(11), 2))
         );
         assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
@@ -5215,8 +5289,8 @@ mod station_tests {
                 [axis, 0],
                 1_500_000,
                 500_000,
-                [-800_000, 800_000],
-                (pieces, sim::ground::BODY_HIGH),
+                [-800_000, 800_000].map(|along| (along, sim::ground::BODY_HIGH)),
+                pieces,
             )
         };
         assert_eq!(side(1_500_000, &pieces), None);
@@ -5251,19 +5325,23 @@ mod station_tests {
                 -1_500_000, 1_500_000, 1_100_000, 1_200_000, 1_800_000, 1_900_000,
             ),
         ];
-        let side = |high| {
-            let ends = [-800_000, 800_000];
+        let side = |highs: [i64; 2]| {
+            let heads = [(-800_000, highs[0]), (800_000, highs[1])];
             open_side(
                 Vec3::ZERO,
                 [1_500_000, 0],
                 1_500_000,
                 500_000,
-                ends,
-                (&pieces, high),
+                heads,
+                &pieces,
             )
         };
-        assert_eq!(side(sim::ground::BODY_HIGH), None);
-        assert_eq!(side(2_000), Some(-500_000));
+        let usual = sim::ground::BODY_HIGH;
+        assert_eq!(side([usual; 2]), None);
+        // Either of them tall: both stand on one side of it.
+        for highs in [[2_000, 2_000], [2_000, usual], [usual, 2_000]] {
+            assert_eq!(side(highs), Some(-500_000), "{highs:?}");
+        }
     }
 
     #[test]

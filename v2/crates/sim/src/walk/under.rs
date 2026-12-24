@@ -16,8 +16,8 @@ use crate::ground::scene::Xz;
 
 /// The most outlines whose corners one way goes by: those nearest the line.
 const MOST: usize = 16;
-/// The most straight walks tried for one way.
-const TRIED: usize = 256;
+/// The most straight walks tried for one way: two bays with their ends shut, across the middle, ask 263 and three 367.
+const TRIED: usize = 512;
 
 fn length(a: Xz, b: Xz) -> i64 {
     let d = |k: usize| i128::from(b[k] - a[k]).pow(2);
@@ -76,13 +76,22 @@ pub(super) fn out_from(
         (0..n).map(move |k| (r[k], r[(k + 1) % n]))
     });
     let mut out: Vec<(i64, Xz)> = edges
-        .filter_map(|(a, b)| {
+        .flat_map(|(a, b)| {
             let on = super::town::nearest_on(p, a, b);
             let l = length(p, on);
-            let past = |k: usize| {
-                on[k] + (i128::from(on[k] - p[k]) * i128::from(PAST) / i128::from(l)) as i64
+            // On the edge itself, whichever side of it is open.
+            let square = [b[1] - a[1], a[0] - b[0]];
+            let ways = match l {
+                0 => [square, square.map(|v| -v)],
+                _ => [[on[0] - p[0], on[1] - p[1]]; 2],
             };
-            (l > 0).then(|| (l + PAST, [past(0), past(1)]))
+            ways.into_iter().filter_map(move |w| {
+                let far = length([0, 0], w);
+                let past = |k: usize| {
+                    on[k] + (i128::from(w[k]) * i128::from(PAST) / i128::from(far)) as i64
+                };
+                (far > 0).then(|| (l + PAST, [past(0), past(1)]))
+            })
         })
         .filter(|(l, _)| *l <= within)
         .collect();
@@ -184,6 +193,8 @@ mod tests {
         let under = [-80_000, 0];
         assert_eq!(out_from(rings, under, 50_000, clear), Some([-102_000, 0]));
         assert_eq!(out_from(rings, under, 20_000, clear), None);
+        let on_it = [-100_000, 0];
+        assert_eq!(out_from(rings, on_it, 50_000, clear), Some([-102_000, 0]));
         // Shut in: every way there is over it.
         assert_eq!(round(a, [0, 0], &by, |a, b| !meets(&r, a, b)), None);
         assert_eq!(

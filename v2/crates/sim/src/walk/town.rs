@@ -1462,6 +1462,17 @@ impl Town {
     /// edge's rounding at either point): false. So is a point with something too low over it for this body's head
     /// (#8145): the map is cut for a usual one.
     pub fn may_walk_to(&self, body: &Body, to: Vec3) -> bool {
+        self.leads_to(body, to) && self.head_fits(body, node_of(body), to)
+    }
+
+    /// Whether the ground leads `body` to `to` of `node`, and only something too low there for its head keeps it off
+    /// (#8145): one whose head is lower may go there.
+    pub fn low_at(&self, body: &Body, node: Id, to: Vec3) -> bool {
+        node == node_of(body) && self.leads_to(body, to) && !self.head_fits(body, node, to)
+    }
+
+    /// [`Town::may_walk_to`] by the map alone.
+    fn leads_to(&self, body: &Body, to: Vec3) -> bool {
         let node = node_of(body);
         let Ok((map, ..)) = self.geometry(self.size_of(body.id)) else {
             return false;
@@ -1472,7 +1483,7 @@ impl Town {
         ) else {
             return false;
         };
-        map.may_reach(a.piece, b.piece) && self.head_fits(body, node, to)
+        map.may_reach(a.piece, b.piece)
     }
 
     /// Whether nothing hangs too low for `body`'s head over the point `to` of `node`'s dry ground (#8145).
@@ -5975,6 +5986,14 @@ impl<'a> View<'a> {
         Ok(l)
     }
 
+    /// Whether something hangs too low for `body`'s head, though not for a usual one's, within `about` µm of it (#8145).
+    pub(crate) fn low_near(&self, body: &Body, about: i64) -> bool {
+        let Vec3 { x, z, .. } = body.pose.position;
+        let bb = [x - about, z - about, x + about, z + about];
+        node_of(body) == self.ground
+            && (self.surface_of(body)).is_some_and(|s| !s.low_over(body, bb).is_empty())
+    }
+
     /// The line `points` of a body whose head is higher than its ground is cut for, led round what hangs too low for it
     /// ([`super::under`], #8145), and whether it goes all the way: to `to`, or to where the line ends. None where nothing
     /// hangs over the line, and where no such way is found: then it goes on as it did, and a step it cannot take is
@@ -6131,7 +6150,7 @@ impl<'a> View<'a> {
 
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
     /// controller's dry run, as [`View::straight`] from its own place.
-    fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+    pub(crate) fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
         let Some(s) = self.surface_of(body) else {
             return false;
         };

@@ -32,7 +32,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         held: None,
         sides: Vec::new(),
         radius: 280 * MM,
-        high: 1_800 * MM,
+        highs: vec![1_800 * MM; 2],
         from,
         to,
         began: None,
@@ -301,10 +301,11 @@ fn what_hangs_too_low_for_a_head_is_gone_round() {
     let fixed = Fixed::with_heights(vec![tie], vec![[1_800 * MM, 1_902 * MM]]);
     let load = load("two_by_four.json");
     let at = |x: i64| ends([x, 1_082], [x, -1_082]);
-    let asked = |high: i64, to: i64| Ask {
-        high: high * MM,
+    let each = |highs: [i64; 2], to: i64| Ask {
+        highs: highs.map(|h| h * MM).to_vec(),
         ..ask(load, (at(1_500), at(to)))
     };
+    let asked = |high: i64, to: i64| each([high; 2], to);
     let usual = asked(1_800, -1_500);
     assert_eq!(
         room_way(&usual, &fixed, BUDGET),
@@ -326,6 +327,12 @@ fn what_hangs_too_low_for_a_head_is_gone_round() {
     }
     let why = room_way(&asked(2_000, 100), &fixed, BUDGET).unwrap_err();
     assert_eq!(why.name, "carry-load-blocked", "{}", why.detail);
+
+    // Each by its own head: a usual one stands under the tie's end, where a tall one is in its way.
+    let post = Fixed::with_heights(vec![rect(-50, 800, 0, 1_400)], vec![[1_800 * MM, 1_902 * MM]]);
+    let blocked = |highs| stopped_by(&each(highs, 100), &post);
+    assert_eq!(blocked([1_800, 2_000]), None, "the tall one is at the free end");
+    assert!(matches!(blocked([2_000, 1_800]), Some(Stop::Carrier(0, _))));
 }
 
 /// A row of `n` bays as the deck's stands: two posts and a web at each end of a bay, and beams at two heights along it.

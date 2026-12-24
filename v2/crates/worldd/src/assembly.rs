@@ -2005,7 +2005,7 @@ pub fn admitted_from_with_way(
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    admitted_clear_from(carriers, ends, from, to, walkable, &|_| true, incoming)
+    admitted_clear_from(carriers, ends, from, to, walkable, &|_, _| true, incoming)
 }
 
 /// The same search when the final part also cuts the ground beneath its own carriers. In one go: a put carries it over
@@ -2016,7 +2016,7 @@ pub(crate) fn admitted_clear_from(
     from: (Vec3, Quat),
     to: (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
-    clear: &dyn Fn(Vec3) -> bool,
+    clear: &dyn Fn(Id, Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
     let refused = std::cell::Cell::new(0);
@@ -2095,7 +2095,7 @@ fn admitted_at(
     from: (Vec3, Quat),
     (to, end_turn): (Vec3, Quat),
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
-    clear: &dyn Fn(Vec3) -> bool,
+    clear: &dyn Fn(Id, Vec3) -> bool,
     (start, way): Coming,
     [x, z]: [i64; 2],
     refused: &std::cell::Cell<usize>,
@@ -2128,7 +2128,7 @@ fn admitted_at(
         let walk = |c: &Carrier| walks.iter().find(|w| w.body == c.body);
         if moved
             .iter()
-            .any(|c| !clear(walk(c).map_or(c.feet, |w| w.to)))
+            .any(|c| !clear(c.body, walk(c).map_or(c.feet, |w| w.to)))
         {
             return false;
         }
@@ -5110,18 +5110,15 @@ impl Assembly {
             .filter(|c| !off.iter().any(|o| o.body == c.body))
             .copied()
             .collect();
-        // As wide as a standard body, and to the tallest carrier's head (#8145).
-        let widest = Room {
-            high: (judged.iter())
-                .map(|c| room_of(around, c.body).high)
-                .max()
-                .unwrap_or(sim::ground::BODY_HIGH),
-            radius: sim::ground::HUMAN_RADIUS,
-        };
-        let clear = |at| {
+        let clear = |body: Id, at: Vec3| {
             if let Some(w) = world {
                 w.record.site_boxes();
             }
+            // As wide as a standard body, and to its own head (#8145).
+            let room = Room {
+                radius: sim::ground::HUMAN_RADIUS,
+                ..room_of(around, body)
+            };
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -5129,7 +5126,7 @@ impl Assembly {
                 Frame { node: to, slot },
                 place,
                 seat_turn,
-                widest,
+                room,
                 at,
             )
             .is_ok_and(|inside| !inside)
@@ -10471,6 +10468,7 @@ mod tests {
             out_of_reach(&carriers, from).expect("retained contacts remain reachable");
             let open = |_, _, _| true;
             admitted_from(&carriers, w.bodies, from, to, &open).expect("open approach");
+            let clear = |_, at| clear(at);
             admitted_clear_from(&carriers, w.bodies, from, to, &open, &clear, &|_| true)
                 .unwrap_or_else(|| {
                     panic!("no approach around the actual seated cut from {from:?}")
@@ -12590,9 +12588,10 @@ mod tests {
         /// The search in one go, with how many places it tries.
         fn whole(&self) -> (Option<Vec3>, usize) {
             let walkable = |b, p, q| self.walkable(b, p, q);
-            let yes = |_| true;
             let (ends, from, to) = (self.ends(), self.from, self.end);
-            let found = admitted_clear_from(&self.carriers, ends, from, to, &walkable, &yes, &yes);
+            let yes = (&|_, _| true, &|_| true);
+            let found =
+                admitted_clear_from(&self.carriers, ends, from, to, &walkable, yes.0, yes.1);
             let spots = admission_spots(&self.carriers, from, to.0);
             let tried = found.map_or(spots.len(), |f| {
                 1 + spots.iter().position(|p| *p == [f.x, f.z]).unwrap()
@@ -12610,7 +12609,7 @@ mod tests {
             tried: &std::cell::Cell<usize>,
         ) -> Option<Option<Vec3>> {
             let walkable = |b, p, q| self.walkable(b, p, q);
-            let yes = |_| true;
+            let yes = |_, _| true;
             let (ends, from, end) = (self.ends(), self.from, self.end);
             if asm.waits_turn(crew, (crew, Some(1)), from.0, &self.carriers, now) {
                 return None;

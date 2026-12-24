@@ -1434,6 +1434,17 @@ struct Went {
 
 /// A body `height` mm tall walks from `from` to `to` (mm) among `things`, with the never-stuck ladder, for at most 60 s.
 fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
+    went_past(things, height, from, to, &[])
+}
+
+/// [`went`] with usual bodies who stand at `standing` (mm) all the while.
+fn went_past(
+    things: &[Placed],
+    height: i64,
+    from: [i64; 2],
+    to: [i64; 2],
+    standing: &[[i64; 2]],
+) -> Went {
     let build = replica::kinds::sizes::Build {
         height_mm: height,
         ..replica::kinds::sizes::Build::STANDARD
@@ -1452,6 +1463,12 @@ fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
     r.controller
         .add_built(common::humanoid(), body, build)
         .unwrap();
+    for (k, p) in (100..).zip(standing) {
+        let still = t.surfaces_for(build.size).unwrap()[&g]
+            .place(id(k), frame, at(*p), Quat::IDENTITY)
+            .unwrap();
+        r.controller.add(common::humanoid(), still).unwrap();
+    }
     t.spent.set(Spent::default());
     let legs = walk(&mut r, &mut t, body, SPEED, g, at(to)).expect("a plan");
     l.add(who, id(10_001), SPEED, g, at(to), legs);
@@ -1614,6 +1631,31 @@ fn headroom_is_gone_round_from_close_by() {
             assert!(far, "{from:?} to {to:?}: under it at {p:?}");
         }
     }
+}
+
+/// #8145: somebody stands at the beam's end, where the shortest way round it goes. The way goes round them too, not in
+/// between, where a usual body would give way under the beam. With both ends shut the walk ends by name, as any other
+/// does that comes no nearer.
+#[test]
+fn headroom_is_gone_round_past_somebody_who_stands_at_its_end() {
+    let beam = "[-850,0,50,1550,0,1900,2000]";
+    let things = [boxes("shade", [1000, 0], [900, 1550], 2000, beam)];
+    let (from, to) = ([1400, 960], [-400, -700]);
+    for height in [1750, 2000] {
+        let w = went_past(&things, height, from, to, &[[1000, 1740]]);
+        assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
+        for p in &w.places {
+            let off = [p.x - 1_000_000, p.z - 1_740_000];
+            let far = off[0].pow(2) + off[1].pow(2) >= 500_000_i64.pow(2);
+            assert!(far, "{height} mm: into who stands there, at {p:?}");
+        }
+    }
+    let wall = "[-850,0,50,1550,0,1900,2000],[-850,1900,50,350,0,0,2400],[-850,-1900,50,350,0,0,2400],\
+                [400,2200,1300,50,0,0,2400],[400,-2200,1300,50,0,0,2400],[1650,0,50,2250,0,0,2400]";
+    let shut = [boxes("shut", [1000, 0], [1700, 2250], 2400, wall)];
+    assert!(went(&shut, 1750, from, to).arrived, "a usual one walks out");
+    let w = went_past(&shut, 2000, from, to, &[[1000, 1740]]);
+    assert!(!w.arrived && w.ended.is_some(), "{:?} {}", w.ended, w.skill);
 }
 
 #[test]
