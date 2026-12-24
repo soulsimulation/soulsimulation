@@ -20,11 +20,11 @@ jobs:
       - name: Format, as a patch
         run: cd v2 && cargo fmt -p sim -p worldd && git diff -- . ; git checkout -- .
       - name: The comparison
-        run: cd v2 && cargo test --locked -p sim --lib legs:: -- --nocapture
+        run: cd v2 && cargo test --locked -p sim --lib legs -- --nocapture
       - name: Found anew for each cell, the count is red
         run: |
           cd v2 && sed -i 's/if crossed.is_none() {/if true {/' crates/sim/src/ground/scene.rs && ! git diff --quiet -- crates/sim/src/ground/scene.rs
-          if cargo test --locked -p sim --lib legs:: > out.txt 2>&1; then cat out.txt; exit 1; fi
+          if cargo test --locked -p sim --lib legs > out.txt 2>&1; then cat out.txt; exit 1; fi
           grep -E "panicked|left|right|test result|^test " out.txt
           git checkout -- crates/sim/src/ground/scene.rs
       - name: Everything of sim
