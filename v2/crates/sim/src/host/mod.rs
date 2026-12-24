@@ -1406,6 +1406,7 @@ fn near(
                     id: c.load,
                     position: *q,
                     velocity: c.velocity,
+                    end: false,
                 });
             }
         }
@@ -1468,6 +1469,7 @@ impl Across<'_> {
                     id: b.id,
                     position,
                     velocity,
+                    end: false,
                 });
             }
         }
@@ -1532,19 +1534,22 @@ impl Across<'_> {
                     continue;
                 };
                 // its point and velocity carried up from its node's frame and down into this one
-                let position = qn
-                    .rotate(near_point(controller, b))
-                    .ok()
-                    .and_then(|r| on.plus(r).ok())
-                    .and_then(|t| t.minus(o).ok())
-                    .and_then(|d| q.unrotate(d).ok());
                 let velocity = qn.rotate(b.linear).ok().and_then(|v| q.unrotate(v).ok());
-                if let (Some(position), Some(velocity)) = (position, velocity) {
-                    out.push(Near {
-                        id,
-                        position,
-                        velocity,
-                    });
+                for (end, p) in near_points(controller, b) {
+                    let position = qn
+                        .rotate(p)
+                        .ok()
+                        .and_then(|r| on.plus(r).ok())
+                        .and_then(|t| t.minus(o).ok())
+                        .and_then(|d| q.unrotate(d).ok());
+                    if let (Some(position), Some(velocity)) = (position, velocity) {
+                        out.push(Near {
+                            id,
+                            position,
+                            velocity,
+                            end,
+                        });
+                    }
                 }
             }
         }
@@ -1560,6 +1565,25 @@ fn near_point(controller: &Controller, b: &Moved) -> Vec3 {
         (replica::pose::Support::Slot, Some((_, at))) => Vec3::new(at[0], b.pose.position.y, at[1]),
         _ => b.pose.position,
     }
+}
+
+/// How far from the middle of somebody lying the points for the head and the feet are at most, µm: with the room the guard
+/// keeps from each (`skills::route`), nobody finds a way over them between two.
+const LYING_ENDS: i64 = 570_000;
+
+/// Where others keep off `b`: its middle ([`near_point`]), and for one that lies a point toward the head and one toward
+/// the feet, a body's radius short of either (#10258): who walks by goes round the legs, not over them. True for those.
+fn near_points(controller: &Controller, b: &Moved) -> impl Iterator<Item = (bool, Vec3)> {
+    let at = near_point(controller, b);
+    let ends = controller.lies_along(b).and_then(|along| {
+        let build = controller.build(b.id)?;
+        let far = (build.height_mm / 2 - build.size.radius_mm()) * 1000;
+        let far = far.clamp(0, LYING_ENDS);
+        let [x, z] = along.map(|k| k * (far / 1000) / 1000);
+        Some([(x, z), (-x, -z)])
+    });
+    let end = move |(x, z)| (true, Vec3::new(at.x + x, at.y, at.z + z));
+    std::iter::once((false, at)).chain(ends.into_iter().flatten().map(end))
 }
 
 /// The other bodies not carried across a link on `node` within `radius` of `p`, in id order.
@@ -1580,11 +1604,12 @@ pub(crate) fn near_bodies(
         if let Some(b) = controller.body(id) {
             // A body held in a slot (seated) is near where the index holds it, its place's point on the floor, not
             // at its slot frame's origin read in the walker's (#6185): [`near_point`], as walkers across a frame see it.
-            out.push(Near {
+            out.extend(near_points(controller, b).map(|(end, position)| Near {
                 id: b.id,
-                position: near_point(controller, b),
+                position,
                 velocity: b.linear,
-            });
+                end,
+            }));
         }
     }
     out

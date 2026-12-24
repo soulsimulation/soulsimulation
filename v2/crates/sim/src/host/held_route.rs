@@ -25,7 +25,7 @@ fn standing(controller: &Controller, town: &View<'_>, me: &Moved) -> Vec<replica
     let at = [me.pose.position.x, me.pose.position.z];
     let mut near: Vec<_> = near_bodies(controller, me.id, node_of(me), at, RANGE)
         .into_iter()
-        .filter(|n| n.velocity == Vec3::ZERO)
+        .filter(|n| !n.end && n.velocity == Vec3::ZERO)
         .filter(|n| {
             // One held in a place is not kept off ([`skills::Geometry::apart`]).
             let other = controller.body(n.id);

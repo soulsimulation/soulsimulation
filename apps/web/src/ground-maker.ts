@@ -1,4 +1,4 @@
-// Draws a world's ground with other heights than it was drawn with: a creator shaped it. Only
+// Draws a world's ground with other heights than it was drawn with: a creator shaped it, or the page looks back in time. Only
 // the squares of 256 m with other tiles are made again, a few ms a frame, beside the old ones; then the picture and the
 // heights that the camera and the things ask for change in one frame. What lies on the ground there follows, one thing a step.
 // WorldEntityLayer loads this with the first such change and calls `step` in each frame.
@@ -32,11 +32,11 @@ export class GroundMaker {
   constructor(host: GroundHost) { this.host = host; }
   get busy(): boolean { return !!this.job; }
 
-  /** Towards the present ground, for a few ms. */
-  step(): void {
+  /** Towards the ground of a moment (µs; null: the present), for a few ms. Where it is not known, the one being made or shown stays. */
+  step(us: number | null): void {
     const { named } = groundTime; if (named) { groundTime.named = null; streamed(named); }
-    const { host } = this, to = groundTime.now ?? host.groundShown!;
-    // another edit meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
+    const { host } = this, to = (us === null ? groundTime.now : groundTime.past?.at(us)) ?? this.job?.to ?? host.groundShown!;
+    // another moment meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
     if (this.job?.to !== to && !this.job?.again) {
       if (!this.job && to === host.groundShown) return;
       const again = !!this.job; this.job?.steps.return(undefined); this.job = { to, steps: this.steps(to), again };

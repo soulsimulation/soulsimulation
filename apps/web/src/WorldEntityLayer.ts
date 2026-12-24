@@ -1835,18 +1835,18 @@ export class WorldEntityLayer {
   private groundNext: Terrain | null = null;
   private groundMaker: GroundMaker | null = null;
   private groundAsked = false;
-  /** `count` goes up when the ground shown has other heights than before, by an edit. */
+  /** `count` goes up when the ground shown has other heights than before, by an edit or by looking back in time. */
   readonly groundChanges = { count: 0 };
   /** The rectangle `[x0, z0, x1, z1]` (m) in which the ground shown has changed since `count` was `since`; all of the ground
    *  when that is not known any more; null only when nothing has changed. */
   groundChangedSince(since: number): [number, number, number, number] | null {
     return since === this.groundChanges.count || !this.model ? null : this.groundMaker?.changedSince(since) ?? [...this.model.ground().extent] as [number, number, number, number];
   }
-  /** Draws the ground as creators shape it while the page is open; called in each frame. */
-  followGround() {
+  /** Draws the ground as it was at a moment of the past (µs), or as it is (null); called in each frame. */
+  followGround(us: number | null) {
     if (!this.groundShown || !this.model || !this.active || this.building) return;
-    if (this.groundMaker) this.groundMaker.step();
-    else if (groundTime.named && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
+    if (this.groundMaker) this.groundMaker.step(us);
+    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   private rebuildWater() {
     this.waterGroup.clear();
