@@ -25,7 +25,7 @@
     "customer": { "role": "stand", "at_mm": [0, 0, 1450], "yaw_mdeg": 180000 },
     "shutter": { "role": "grip", "at_mm": [0, 1150, 900] }
   },
-  "geometry": { "bounds_mm": [2140, 2730, 1980] },
+  "geometry": { "bounds_mm": [2140, 2730, 2120], "tops": [{ "top_mm": 1060, "size_mm": [1790, 150], "at_mm": [0, 980] }] },
   "forms": {
     "open": {
       "who": "anyone",
