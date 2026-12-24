@@ -1416,7 +1416,10 @@ fn hidden_seat_answers(tag: &str, booth_is: Booth) -> (Vec<(String, String)>, Op
     said("stand in line at the stool in the booth", &mut clients[0]);
     let role = (Some("test:polish"), Some("test:polisher"));
     queue_for(&mut clients[0], booth_stool(), role.0, role.1);
-    said("queue for a role at the stool in the booth", &mut clients[0]);
+    said(
+        "queue for a role at the stool in the booth",
+        &mut clients[0],
+    );
     sit_ranked(&mut clients[0], &[Seat::Named(booth_stool())]);
     said("sit on the stool in the booth by its id", &mut clients[0]);
     sit_by(&mut clients[0], STOOL);

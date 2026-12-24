@@ -32,20 +32,21 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          F() { grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-500 | tail -${1:-60}; }
+          F() { grep -E -A4 '^test .*FAILED|panicked at|^error|test result: F|failures:|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-500 | tail -${1:-60}; }
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
           cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -120
           if [ $c != 0 ]; then echo "EXITS clippy=$c, nothing else was run"; exit 1; fi
           T() { cargo test --locked --no-fail-fast "$@" 2>&1 | F; return ${PIPESTATUS[0]}; }
-          T -p worldd --lib a_queue_ends_by; q=$?
+          T -p worldd --lib bodies_thing_tests; q=$?
+          T -p worldd --test acts i3915_; b=$?
           T -p worldd --test sit_by_kind; k=$?
           T -p sim; s=$?
           T -p worldd --lib; w=$?
           T -p worldd --test acts; a=$?
           T -p worldd --test orders; o=$?
-          T -p worldd --test edit_served; e=$?
+          T -p worldd --test moves --test tick --test walk_to_moved_thing; e=$?
           T -p worldd --test closed_held_admission; h=$?
           # Each change taken out by itself: its test fails.
           off() { cargo test --locked --no-fail-fast "$@" > ../off.txt 2>&1; grep -E '^error' ../off.txt | head -5; grep -cE '^test .*FAILED$' ../off.txt; git checkout -q -- crates; }
@@ -55,7 +56,9 @@ jobs:
           o2=$(off -p worldd --test sit_by_kind i3915_a_seat | tail -1)
           sed -i 's/if b.orders.unseen(&w, body).is_some() {/if false {/' crates/worldd/src/orders.rs; git --no-pager diff --stat | tail -1
           o3=$(off -p worldd --lib a_queue_ends_by | tail -1)
+          sed -i '/fn no_rest_on/,/^    }/s/let w = world?;$/let w = world.filter(|_| false)?;/' crates/worldd/src/bodies.rs; git --no-pager diff --stat | tail -1
+          o5=$(off -p worldd --lib a_walk_names_what_its_soul | tail -1)
           git -C .. fetch -q --depth 1 origin 6d598ba0a2da81b9fda5f3f369ec18299070a056; git show FETCH_HEAD:v2/crates/sim/src/forms/mod.rs > crates/sim/src/forms/mod.rs; git --no-pager diff --stat | tail -1
           o4=$(off -p worldd --test acts i3915_an_act_that_changes_nothing | tail -1)
-          echo "EXITS clippy=$c queue=$q kind=$k sim=$s worldd=$w acts=$a orders=$o edit=$e held=$h off=$o1/$o2/$o3/$o4"
-          [ $c$q$k$s$w$a$o$e$h$o1$o2$o3$o4 = 0000000001111 ]
+          echo "EXITS clippy=$c queue=$q kind=$k sim=$s worldd=$w seen=$b acts=$a orders=$o moves=$e held=$h off=$o1/$o2/$o3/$o4/$o5"
+          [ $c$q$k$s$w$b$a$o$e$h$o1$o2$o3$o4$o5 = 000000000011111 ]

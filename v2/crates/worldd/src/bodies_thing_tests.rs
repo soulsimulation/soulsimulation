@@ -410,6 +410,27 @@ fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_ma
             assert_eq!(has, may, "{ask:?} by {}", replica::world_model::show(who));
         }
     }
+    // Sitting and lying there directly follow the same rule.
+    for (thing, who, name) in [
+        (its, holder, "thing-missing"),
+        (never, holder, "thing-missing"),
+        (its, walker, "place-out-of-sight"),
+    ] {
+        for ask in [Ask::Sit { thing }, Ask::Lie { thing }] {
+            let asked = Asked {
+                body: who,
+                actor: Actor::Soul(who),
+                ask,
+                fallbacks: Vec::new(),
+            };
+            let mut started = b.start_with(Some(&world), vec![(never, asked)], true);
+            let r = started.remove(0).1.expect_err("nobody sits there");
+            assert_eq!(r.name, name, "{}", r.detail);
+            if name == "thing-missing" {
+                assert_eq!(r.detail, crate::acts::gone_words(thing));
+            }
+        }
+    }
     for (thing, named) in [(its, false), (table, true)] {
         b.took.insert(never, (0, Some(thing)));
         b.away_of.insert(never, (thing, 700));

@@ -2506,6 +2506,20 @@ impl Bodies {
         }
     }
 
+    /// The refusal of a sit or a lie of `body` on `thing` by where the thing is (#3915): `thing-missing`, as of any other
+    /// act, where its Soul does not see it, else [`crate::acts::out_of_sight`]'s. `None` where no world is asked.
+    fn no_rest_on(&self, world: Option<&World<'_>>, body: Id, thing: Id) -> Option<Refusal> {
+        let w = world?;
+        let there = self.slots.place(thing).is_some() || w.tree.handle(thing).is_some();
+        if !there || w.hides(thing, body) {
+            return Some(Refusal {
+                name: "thing-missing",
+                detail: crate::acts::gone_words(thing),
+            });
+        }
+        crate::acts::out_of_sight(w.tree, w.closed, thing)
+    }
+
     /// The candidate of `a`'s ranked list that is taken, and its rank (C14): a sit's or a lie's through I5's
     /// selector (`sim::commit::bind`, named slots: the first free one binds), a walk's the first with somewhere to go.
     fn bind(&mut self, world: Option<&World<'_>>, a: &Asked) -> R<(usize, Ask)> {
@@ -2523,6 +2537,7 @@ impl Bodies {
                     self.slots
                         .free(&self.runner.controller, a.body, t)
                         .is_some()
+                        && self.no_rest_on(world, a.body, t).is_none()
                 };
                 match bind(&slots, free, 0, true) {
                     Bound::Slot { rank, .. } => Ok((rank, list[rank].clone())),
@@ -2947,6 +2962,12 @@ impl Bodies {
                     continue;
                 }
             };
+            if let Ask::Sit { thing } | Ask::Lie { thing } = &ask
+                && let Some(r) = self.no_rest_on(world, a.body, *thing)
+            {
+                out.push((id, Err(r)));
+                continue;
+            }
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
                 // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
                 // (#8794), not told the place is taken.
