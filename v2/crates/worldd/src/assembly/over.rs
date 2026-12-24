@@ -31,7 +31,7 @@ const LEAST: i64 = 50_000;
 const HELD: usize = 6;
 
 /// The node's pose at `at` on a track from `from` (its pose and when it sets off) along `turns`.
-pub(super) fn along(from: Leg, turns: &[Leg], at: Micros) -> R<Pose> {
+pub(super) fn on_legs(from: Leg, turns: &[Leg], at: Micros) -> R<Pose> {
     let mut last = from;
     for (n, turn) in turns.iter().enumerate() {
         if at <= turn.1 || n + 1 == turns.len() {
@@ -314,7 +314,7 @@ mod tests {
     fn a_track_goes_from_turn_to_turn() {
         let at = |y: i64| (Vec3::new(0, y, 0), Quat::IDENTITY);
         let turns = [(at(10), 100), (at(30), 200)];
-        let y = |t| along((at(0), 0), &turns, t).unwrap().0.y;
+        let y = |t| on_legs((at(0), 0), &turns, t).unwrap().0.y;
         assert_eq!([-5, 0, 50, 100, 150, 200, 900].map(y), [0, 0, 5, 10, 20, 30, 30]);
     }
 }

@@ -116,7 +116,7 @@
 
 pub(crate) mod over;
 pub(crate) mod search;
-use over::along;
+use over::on_legs;
 
 use std::collections::BTreeMap;
 
@@ -2635,7 +2635,7 @@ impl Setting {
     /// Where its node is on its way in at `at`: on the straight track, or on a leg of a fed part's.
     fn on(&self, at: Micros) -> (Vec3, Quat) {
         let turns: Vec<_> = self.turns().collect();
-        along((self.start, self.t0), &turns, at).unwrap_or(self.end)
+        on_legs((self.start, self.t0), &turns, at).unwrap_or(self.end)
     }
 
     /// The carriers of a fed part who have let go by `at` on its way in.
@@ -3216,7 +3216,7 @@ fn fed_by<T>(
     // slide's.
     let up = rise / tick;
     let node = |k: i64| match k <= up {
-        true => along((from, 0), legs, k * tick),
+        true => on_legs((from, 0), legs, k * tick),
         false => at(k - up - 1),
     };
     // A carrier who holds through the first leg and whose reach ends on the slide walks beside the part where it
