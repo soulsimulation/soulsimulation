@@ -217,5 +217,10 @@ export class Walk {
     });
   }
   /** A world point in the body's own space at size 1. */
+  /** The feet as the body sees them, in its own metres, and which of them are lifted. */
+  soles(): { at: V[]; up: boolean[]; ax: number; az: number } {
+    const g = this.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw), d = 0.15 * this.size, x = this.ground(g.x + c * d, g.z - s * d, g.y) - this.ground(g.x - c * d, g.z + s * d, g.y), z = this.ground(g.x + s * d, g.z + c * d, g.y) - this.ground(g.x - s * d, g.z - c * d, g.y);
+    return { at: this.feet.map((f) => this.own(f.at)), up: this.feet.map((f) => f.up), ax: x / (2 * d), az: z / (2 * d) };
+  }
   private own(p: V): V { const g = this.place, c = Math.cos(g.yaw), s = Math.sin(g.yaw), x = p[0] - g.x, z = p[2] - g.z; return [(x * c - z * s) / this.size, (p[1] - g.y) / this.size, (x * s + z * c) / this.size]; }
 }

@@ -1,5 +1,5 @@
 // The bodies the world moves by itself, by the name of their look. A look's code is loaded only when a world has one.
-import type { Object3D } from 'three';
+import type { Object3D, Texture } from 'three';
 import type { Ahead, Ground, State } from './bugbot/walk.ts';
 
 export type { Ahead, Ground, State };
@@ -17,6 +17,8 @@ export type Creature = {
 export type Options = {
   /** The height of the ground the page draws at x, z (metres); `y` is the height the world gives there. Without it `y` holds. */
   ground?: Ground;
+  /** What shiny parts mirror at x, y, z, filtered as three filters an environment; null: the scene's own. Asked now and then, not every frame. */
+  mirror?(x: number, y: number, z: number): { map: Texture; strength: number } | null;
   /** Else both follow from the seed. */
   size?: number; colouring?: string;
 };

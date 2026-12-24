@@ -2,7 +2,7 @@
 // that a spot, a pit or a band lies where the form asks for it. Every colouring shares the drawing and changes only
 // the glazes. Runs in a worker (paint.worker.ts) or in node; no file is loaded.
 import { angleTo, bell, clamp, dot, mix, smooth, unit, type V } from './math.ts';
-import { along, parts, PINCH, read, ringsOf, UNDER, type Form } from './shape.ts';
+import { along, EYES, parts, PINCH, read, ringsOf, UNDER, type Form } from './shape.ts';
 
 /** The glazes of one colouring, as sRGB hex. */
 export type Glazes = {
@@ -29,7 +29,7 @@ function cloud(x: number, y: number, z: number) {
 const mist = (P: V, k: number, o = 0) => 0.62 * cloud(P[0] * k + o, P[1] * k, P[2] * k) + 0.27 * cloud(P[0] * k * 2.3, P[1] * k * 2.3 + o, P[2] * k * 2.3) + 0.11 * cloud(P[0] * k * 5.1, P[1] * k * 5.1, P[2] * k * 5.1 + o);
 
 /** What the glaze is at one point: colour (linear), relief in metres, roughness, how open to the light, how it glows. */
-type Dab = { c: V; h: number; r: number; o: number; g: number };
+type Dab = { c: V; h: number; r: number; o: number; g: number; m: number };
 /** Glazes mix as pigments do, each taking light away: ivory under a thin dark glaze turns brown, never grey. */
 const over = (d: Dab, c: V, k: number) => { if (k <= 0) return; if (k >= 1) { d.c[0] = c[0]; d.c[1] = c[1]; d.c[2] = c[2]; return; } for (let i = 0; i < 3; i++) d.c[i] = Math.pow(Math.max(d.c[i], 0.0015), 1 - k) * Math.pow(Math.max(c[i], 0.0015), k); };
 
@@ -109,6 +109,8 @@ function brushes(pot: Pots, shell: Form, own: number): Record<string, Brush> {
           if (e < 3) { over(d, pot.rust, 0.25 * front * (1 - smooth(1, 2.2, e))); over(d, pot.bandDark, 0.94 * front * (1 - smooth(0.7, 1.12, e))); }
         }
       }
+      // What shows of the head between an eye and its ring belongs to the ring's dark inside.
+      for (const { c, axis: a, size } of EYES) { const x = P[0] - c[0], y = P[1] - c[1], z = P[2] - c[2], up = x * a[0] + y * a[1] + z * a[2], e = Math.sqrt(Math.max(0, x * x + y * y + z * z - up * up)) / size; if (up > -0.02) over(d, pot.bandDark, 1 - smooth(0.0262, 0.0282, e)); }
       for (const k of [1, -1]) { const e = Math.hypot(P[0] - k * 0.0205, P[2]); if (P[1] > 0.02) { over(d, pot.bandWarm, 0.55 * (1 - smooth(0.0100, 0.0165, e + 0.004 * m))); over(d, pot.bandDark, 0.9 * (1 - smooth(0.0085, 0.0105, e + 0.002 * m))); } }
     },
     ring(d, P, _n, p, q) {
@@ -117,7 +119,9 @@ function brushes(pot: Pots, shell: Form, own: number): Record<string, Brush> {
     },
     ball(d, P, _n, p, q) {
       const s = Math.hypot(p, q), a = Math.atan2(p, q), line = 0.5 + 0.5 * Math.sin(a * 58 + 3 * Math.sin(a * 11)); over(d, pot.eye, 1);
-      over(d, pot.eyeLit, 0.75 * smooth(0.30, 0.48, s) * (1 - smooth(0.70, 0.95, s)) * (0.55 + 0.45 * line) * (0.75 + 0.25 * mist(P, 90, 1))); d.r = 0.035;
+      over(d, pot.eyeLit, 0.75 * smooth(0.30, 0.48, s) * (1 - smooth(0.70, 0.95, s)) * (0.55 + 0.45 * line) * (0.75 + 0.25 * mist(P, 90, 1)));
+      // An eye is a dark mirror: as metal its colour is how much it mirrors, some three times what glaze does.
+      for (let c = 0; c < 3; c++) d.c[c] = 0.10 + 0.55 * d.c[c]; d.m = 1; d.r = 0.035;
     },
     feeler(d, P, _n, p, q, form) {
       const t = along(q), side = form.name.endsWith('left') ? 1 : -1, g = PINCH[side], m = mist(P, 70, 6), f = mist(P, 200, 3), last = g[g.length - 1];
@@ -152,7 +156,7 @@ export function paint(size: number, name: string, colourOnly = false): Picture {
   const glazes = COLOURINGS[name], pot = Object.fromEntries(Object.entries(glazes).map(([k, v]) => [k, linear(v)])) as Pots, all = parts(), brush = brushes(pot, all[0], Object.keys(COLOURINGS).indexOf(name));
   const colour = new Uint8Array(size * size * 4), relief = new Uint8Array(colourOnly ? 0 : size * size * 4), shine = new Uint8Array(colourOnly ? 0 : size * size * 4), k = size / 1024;
   for (let i = 0; i < size * size; i++) { colour[i * 4 + 3] = 255; if (!colourOnly) { relief.set([128, 128, 255, 255], i * 4); shine.set([255, 50, 0, 255], i * 4); } }
-  const d: Dab = { c: [0, 0, 0], h: 0, r: 0.2, o: 1, g: 0 };
+  const d: Dab = { c: [0, 0, 0], h: 0, r: 0.2, o: 1, g: 0, m: 0 };
   for (const form of all) {
     const [x, y, w, h] = form.region.map((v) => v * k), edge = 2, x0 = Math.max(0, Math.floor(x) - edge), y0 = Math.max(0, Math.floor(y) - edge), x1 = Math.min(size, Math.ceil(x + w) + edge), y1 = Math.min(size, Math.ceil(y + h) + edge), W = x1 - x0, H = y1 - y0;
     // the surface is smooth: read it on every fourth texel and run between
@@ -166,11 +170,11 @@ export function paint(size: number, name: string, colourOnly = false): Picture {
     for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
       const gx = i / step, gy = j / step, a = Math.floor(gx), b = Math.floor(gy), u = gx - a, v = gy - b, o = (b * gw + a) * 6, e = o + 6, f = o + gw * 6, g = f + 6;
       for (let c = 0; c < 3; c++) { P[c] = (grid[o + c] * (1 - u) + grid[e + c] * u) * (1 - v) + (grid[f + c] * (1 - u) + grid[g + c] * u) * v; n[c] = (grid[o + 3 + c] * (1 - u) + grid[e + 3 + c] * u) * (1 - v) + (grid[f + 3 + c] * (1 - u) + grid[g + 3 + c] * u) * v; }
-      const [p, q] = param(i, j); d.c[0] = d.c[1] = d.c[2] = 0; d.h = 0; d.r = 0.2; d.o = 1; d.g = 0; hand(d, P, n, p, q, form);
+      const [p, q] = param(i, j); d.c[0] = d.c[1] = d.c[2] = 0; d.h = 0; d.r = 0.2; d.o = 1; d.g = 0; d.m = 0; hand(d, P, n, p, q, form);
       const to = ((y0 + j) * size + x0 + i) * 4; colour[to] = shown(d.c[0]); colour[to + 1] = shown(d.c[1]); colour[to + 2] = shown(d.c[2]);
       if (!high || !at) continue;
       high[j * W + i] = d.h; at[(j * W + i) * 3] = P[0]; at[(j * W + i) * 3 + 1] = P[1]; at[(j * W + i) * 3 + 2] = P[2];
-      shine[to] = Math.round(255 * clamp(d.o)); shine[to + 1] = Math.round(255 * clamp(d.r, 0.03, 1)); shine[to + 2] = 0; shine[to + 3] = Math.round(255 * clamp(d.g));
+      shine[to] = Math.round(255 * clamp(d.o)); shine[to + 1] = Math.round(255 * clamp(d.r, 0.03, 1)); shine[to + 2] = Math.round(255 * clamp(d.m)); shine[to + 3] = Math.round(255 * clamp(d.g));
     }
     if (!high || !at) continue;
     for (let j = 1; j < H - 1; j++) for (let i = 1; i < W - 1; i++) {

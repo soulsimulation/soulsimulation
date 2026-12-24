@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Creature, Options } from '../looks.ts';
 import { make as makeHere, type Ask, type Made, type Shape } from './made.ts';
+import { Contact } from './contact.ts';
 import { undo } from './math.ts';
 import { COLOURINGS, type Picture } from './paint.ts';
 import { RIG, type Level } from './shape.ts';
@@ -10,6 +11,8 @@ import { chance, Walk, type Ahead, type State } from './walk.ts';
 /** From how many metres each level is drawn. */
 const LEVELS: [Level, number][] = [['near', 0], ['middle', 3], ['far', 11]];
 const PICTURE = 1024;
+/** Steps between two questions what a body mirrors. */
+const ASK = 30;
 /** Not "eden-ceramic": the look's glaze for buildings is laid out in the world and would slide over a body that walks. */
 export const GLAZE = 'bugbot-glaze';
 
@@ -40,7 +43,8 @@ function made<T extends Made>(ask: Ask): Promise<T> {
   }) as Promise<T>;
 }
 
-type Shared = { shapes: Promise<THREE.BufferGeometry[]>; relief: THREE.DataTexture; shine: THREE.DataTexture; glazes: Map<string, { material: THREE.MeshStandardMaterial; ready: Promise<void> }>; users: number };
+type Coat = { material: THREE.MeshStandardMaterial; ready: Promise<void>; /** The same for bodies that stand in a space with a mirror of its own. */ inside: THREE.MeshStandardMaterial | null };
+type Shared = { shapes: Promise<THREE.BufferGeometry[]>; relief: THREE.DataTexture; shine: THREE.DataTexture; glazes: Map<string, Coat>; users: number };
 let shared: Shared | null = null;
 function picture(data: Uint8Array | null, size: number, colour: boolean) {
   const t = new THREE.DataTexture(data as Uint8Array<ArrayBuffer> | null, size, size, THREE.RGBAFormat);
@@ -62,9 +66,9 @@ function share(): Shared {
 function glaze(all: Shared, name: string) {
   const known = all.glazes.get(name); if (known) return known;
   const first = all.glazes.size === 0, map = picture(null, 1, true);
-  const material = new THREE.MeshStandardMaterial({ name: GLAZE, map, normalMap: all.relief, roughnessMap: all.shine, aoMap: all.shine, roughness: 1, metalness: 0 });
+  const material = new THREE.MeshStandardMaterial({ name: GLAZE, map, normalMap: all.relief, roughnessMap: all.shine, metalnessMap: all.shine, aoMap: all.shine, roughness: 1, metalness: 1 });
   const ready = made<Picture>({ paint: name, size: PICTURE, colourOnly: !first }).then((p) => { fill(map, p, p.colour); if (first) { fill(all.relief, p, p.relief); fill(all.shine, p, p.shine); } });
-  const g = { material, ready }; all.glazes.set(name, g); return g;
+  const g: Coat = { material, ready, inside: null }; all.glazes.set(name, g); return g;
 }
 /** Everything it can reach in any pose, feelers and lifted feet too. */
 const ROUND = new THREE.Sphere(new THREE.Vector3(0, 0.19, 0), 0.34);
@@ -76,14 +80,20 @@ export function make(seed: number, options: Options = {}): Creature {
   const bones = RIG.map((b) => { const o = new THREE.Bone(); o.name = b.name; o.matrixWorld.fromArray(b.bind); return o; });
   const skeleton = new THREE.Skeleton(bones, RIG.map((b) => new THREE.Matrix4().fromArray(undo(b.bind))));
   const coat = glaze(all, options.colouring && options.colouring in COLOURINGS ? options.colouring : colouringOf(seed));
-  let gone = false, stepped = false, made = false;
+  const meshes: THREE.SkinnedMesh[] = [], contact = new Contact(2);
+  let gone = false, stepped = false, made = false, steps = Math.floor(chance(seed, 103) * ASK);
+  const dress = () => {
+    const { x, y, z } = walk.place, m = options.mirror?.(x, y + 0.2 * size, z) ?? null; let wear = coat.material;
+    if (m) { wear = coat.inside ??= coat.material.clone(); wear.name = GLAZE; if (wear.envMap !== m.map) { wear.envMap = m.map; wear.needsUpdate = true; } wear.envMapIntensity = m.strength; }
+    for (const mesh of meshes) mesh.material = wear;
+  };
   const ready = Promise.all([all.shapes, coat.ready, all.glazes.values().next().value!.ready]).then(([shapes]) => {
     if (gone) return;
     shapes.forEach((shape, i) => {
       const mesh = new THREE.SkinnedMesh(shape, coat.material); mesh.name = shape.name; mesh.bindMode = THREE.DetachedBindMode; mesh.bind(skeleton, new THREE.Matrix4()); mesh.boundingSphere = ROUND.clone();
-      mesh.castShadow = mesh.receiveShadow = true; object.addLevel(mesh, LEVELS[i][1], 0.08);
+      mesh.castShadow = mesh.receiveShadow = true; meshes.push(mesh); if (contact.meshes[i]) mesh.add(contact.meshes[i]); object.addLevel(mesh, LEVELS[i][1], 0.08);
     });
-    made = true; object.visible = stepped;
+    made = true; object.visible = stepped; dress();
   });
   return {
     object, size, ready,
@@ -91,12 +101,13 @@ export function make(seed: number, options: Options = {}): Creature {
       const pose = walk.step(state, dt, at), g = walk.place;
       object.position.set(g.x, g.y, g.z); object.rotation.set(0, g.yaw, 0);
       for (let i = 0; i < bones.length; i++) bones[i].matrixWorld.fromArray(pose[i]);
-      stepped = true; object.visible = made;
+      const { at: feet, up, ax, az } = walk.soles(); contact.step(feet, up, ax, az);
+      stepped = true; object.visible = made; if (made && options.mirror && ++steps % ASK === 0) dress();
     },
     dispose() {
-      if (gone) return; gone = true; object.removeFromParent(); skeleton.dispose();
+      if (gone) return; gone = true; object.removeFromParent(); skeleton.dispose(); contact.dispose();
       if (--all.users || shared !== all) return;
-      shared = null; all.relief.dispose(); all.shine.dispose(); for (const g of all.glazes.values()) { g.material.map?.dispose(); g.material.dispose(); }
+      shared = null; all.relief.dispose(); all.shine.dispose(); for (const g of all.glazes.values()) { g.material.map?.dispose(); g.material.dispose(); g.inside?.dispose(); }
       void all.shapes.then((s) => s.forEach((g) => g.dispose()));
     },
   };

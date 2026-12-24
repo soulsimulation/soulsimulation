@@ -83,7 +83,7 @@ const pole = (p: number, q: number, z: V, widest: number) => { // a direction fr
   const x = unit(cross([0, 1, 0], z)), xx = len(cross([0, 1, 0], z)) < 1e-6 ? [1, 0, 0] : x, y = cross(z, xx);
   return add(mul(z, Math.cos(th)), mul(add(mul(xx, Math.sin(a)), mul(y, Math.cos(a))), Math.sin(th)));
 };
-const headAt = (p: number, q: number) => cast(headField, HEAD_FROM, pole(p, q, HEAD_POLE, 152 * deg), 0.12);
+const headAt = (p: number, q: number) => cast(headField, HEAD_FROM, pole(p, q, HEAD_POLE, 174 * deg), 0.12);
 
 const eyeFrame = (e: Eye) => { const z = e.axis, x = unit(cross([0, 1, 0], z)), y = cross(z, x); return { x, y, z }; };
 // the raised ring: from inside the socket, over the crest, down until it lies in the cheek
