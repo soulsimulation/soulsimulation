@@ -1,7 +1,6 @@
 // The page's weather, read back from what it has just set for the drawn sky (WorldAtmosphere.applyWeather): a creator's
 // clouds, rain and fog win over the look's sky, and the page gives the look no weather of its own.
 import * as THREE from 'three';
-import { DUST, SHEEN } from '../../../atmosphere/chunks.ts';
 import type { SkyDome } from '../../../atmosphere/sky.ts';
 
 export type WeatherNow = {
@@ -19,10 +18,13 @@ export const smooth = (a: number, b: number, x: number) => { const t = Math.max(
  *  is as light as the day still is, or it would go dark over a bright ground. */
 export function heightFor(sun: number, day: number): number { return sun + Math.max(0, 14 * day - 4.5 - sun) * smooth(0, 0.1, day) * (1 - smooth(6, 10, sun)); }
 const unit = (x: number) => Math.max(0, Math.min(1, x));
+/** The page hangs its weather on three's own shaders (atmosphere/chunks.ts). Read there: importing that file from here makes the
+ *  bundler cut a 450 KB piece out of the page's common code. */
+const shared = (name: 'uEdenSheen' | 'uEdenDust') => (THREE.ShaderLib.standard.uniforms as Record<string, { value: { x: number; w: number } } | undefined>)[name]?.value;
 
 /** Before the look writes into those numbers. `day`: 0 night .. 1 day. */
 export function readWeather({ uCloud, uSun, uBow, uMoon, uMoonLight }: SkyDome['uniforms'], day: number, out: WeatherNow): WeatherNow {
-  out.rain = SHEEN.value.w; out.dust = unit(DUST.value.x * 2);   // the page's own top is half
+  out.rain = shared('uEdenSheen')?.w ?? 0; out.dust = unit((shared('uEdenDust')?.x ?? 0) * 2);   // the page's own top is half
   out.cloud = uCloud.value.x >= 1 ? 1 : unit((uCloud.value.x - 0.18 - 0.1 * out.rain) / 0.82);
   out.sun = Math.asin(Math.max(-1, Math.min(1, uSun.value.y))) * THREE.MathUtils.RAD2DEG;
   const up = smooth(-1.2, 0.8, out.sun), moon = Math.min(1, uMoon.value.w / (0.3 + 0.7 * (1 - day)));
