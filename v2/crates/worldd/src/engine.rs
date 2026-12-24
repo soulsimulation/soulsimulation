@@ -73,6 +73,7 @@ mod contact;
 pub mod driven;
 mod fit_return;
 mod fit_room;
+mod hand_up;
 mod holder_there;
 mod holding_stance;
 mod let_down;
@@ -1168,6 +1169,10 @@ pub struct Engine {
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
     /// The part each joined build's crew is on its way to lift (#9142).
     choices: steps::Choices,
+    /// The part each joined build's crew is on its way to hand up, and who stands where for it (#9142).
+    hand_ups: BTreeMap<Id, hand_up::Planned>,
+    /// The crews that were led to where they raise a part beside its place (#9142).
+    beside: BTreeSet<Id>,
     /// #9983: the builds in which what a leaving member holds could not be laid down, and what each goes on to bring
     /// instead ([`Engine::decide_bracing`]).
     bracing: BTreeMap<Id, steps::Bracing>,
@@ -4256,6 +4261,8 @@ impl Engine {
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             choices: steps::Choices::default(),
+            hand_ups: BTreeMap::new(),
+            beside: BTreeSet::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
