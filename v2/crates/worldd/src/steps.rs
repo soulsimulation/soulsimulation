@@ -323,8 +323,7 @@ const UNREACHED: [&str; 3] = [
     sim::orders::TARGET_GONE,
 ];
 
-/// Whether follow `order` is the one that `ended` with its carrier short of their place (#8776). Whoever waits for their
-/// place by this is counted by it too, so both ask here.
+/// Whether follow `order` is the one that `ended` with its carrier short of their place (#8776).
 pub(crate) fn short_of_its_place(ended: Option<(Id, &str)>, order: Id) -> bool {
     ended.is_some_and(|(of, why)| of == order && UNREACHED.contains(&why))
 }
@@ -4826,8 +4825,8 @@ mod station_tests {
     use super::*;
     use replica::rules::json::parse;
 
-    /// #8776: a carrier who waits counts as one who has not come to their place, whichever way their follow ended; one whose
-    /// follow was replaced or goes on, or whose earlier one ended so, does not.
+    /// #8776: a carrier who waits counts as one who has not come to their place; one whose follow was replaced or goes on,
+    /// or whose earlier one ended so, does not.
     #[test]
     fn i8776_a_carrier_who_waits_has_not_come_to_their_place() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
