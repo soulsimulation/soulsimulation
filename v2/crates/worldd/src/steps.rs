@@ -4177,8 +4177,8 @@ impl Engine {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             // #9142: one that nobody but its own crew has moved for since is, when no other place is open.
             let shut = !(left && asm.stepped(plan, slot));
-            // #9142: a place another would be shut in by waits for it. The other one's reason is the build's meanwhile.
-            if let Some(n) = self.shuts_in(tree, plan, &ready, slot) {
+            // #9142: the inner places of a row go first. The other one's reason is the build's meanwhile.
+            if let Some(n) = self.inner_first(tree, plan, &ready, slot) {
                 *yields = true;
                 let first = format!("place {slot} waits for {:?}", [n]);
                 return Err(refusal("member.support-missing", first).into());
@@ -7866,11 +7866,10 @@ impl Engine {
         Some(&places.get(usize::try_from(slot.checked_sub(1)?).ok()?)?.1)
     }
 
-    /// #9142: the place of `ready` that a part standing in place `slot` of `plan` would shut in. A place whose entry
-    /// names the side its part is raised from (`approach_mdeg`) stands with its back to others, and one of those that
-    /// names no side is raised over the ground on either side of it, as far as its part is long. It goes first: with a
-    /// part standing on both sides there is no ground left to raise its own from.
-    fn shuts_in(
+    /// #9142: the open place of `ready` that place `slot` of `plan` waits for, if any: the inner places of a row go
+    /// first. A place whose entry names the side its part is raised from (`approach_mdeg`) waits for one behind it that
+    /// names none and is nearer than the part raised there is long.
+    fn inner_first(
         &self,
         tree: &Tree,
         plan: Id,
