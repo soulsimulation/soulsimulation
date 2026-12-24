@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use replica::effects::{Actor, Cause, Refusal};
 use replica::encode::Value;
 use replica::ids::Id;
-use replica::kinds::sizes::Size;
+use replica::kinds::sizes::Build;
 use replica::pose::Vec3;
 use replica::rules::json::Value as Json;
 use replica::schedule::course::{Course, FULL_RATE};
@@ -42,7 +42,7 @@ use replica::sky::{as_int, int};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::controller::Controller;
+use sim::controller::{Controller, Stance};
 use sim::courses::driven::{self as way, Found, Ground, Make, Moving, Pose, Seek, Swept};
 use sim::courses::punts::STEER_RANGE;
 use sim::ground::scene::{Terrain, Xz, solids_under};
@@ -230,6 +230,8 @@ pub(super) struct Road {
     parked: BTreeMap<Id, Swept>,
     /// The open ground as the walkers have it: its node, its version, its surface and its heights.
     ground: Option<(Id, u64, Surface, Option<Arc<Terrain>>)>,
+    /// Who is on a thing there, as [`Engine::on_things`] gives them: read once for each step of the bodies.
+    upon: Vec<(Id, Id, Xz)>,
     asked: Vec<DriveAsk>,
     /// The steers whose ways are searched, each with its thing and what ends its search.
     searched: BTreeMap<Id, (Id, Arc<AtomicBool>)>,
@@ -269,9 +271,12 @@ fn away(town: &Town, thing: Id) -> bool {
     n.is_some_and(|n| sim::ground::scene::under_way(n.fields()))
 }
 
+/// How far `body` reaches from its spot on the ground, µm: its size's radius, or half its height while it lies.
 fn radius(c: &Controller, body: Id) -> i64 {
-    let size = c.build(body).map_or(Size::Standard, |b| b.size);
-    size.radius_mm() * 1000
+    let build = c.build(body).unwrap_or(Build::STANDARD);
+    let lies = c.input(body).is_some_and(|i| i.stance == Stance::Lie);
+    let long = if lies { build.height_mm / 2 } else { 0 };
+    build.size.radius_mm().max(long) * 1000
 }
 
 /// What a thing's entry says of being driven over level ground.
@@ -425,7 +430,15 @@ impl Engine {
 
     /// What stands still on the ground and is on no map, for thing `thing`'s way: the bodies, the loads held between
     /// bodies, and the other driven things.
-    fn standing_about(&self, c: &Controller, thing: Id, ground: Id, now: Micros) -> Vec<(Xz, i64)> {
+    fn standing_about(
+        &self,
+        live: &Tree,
+        c: &Controller,
+        thing: Id,
+        town: &Town,
+        now: Micros,
+    ) -> Vec<(Xz, i64)> {
+        let ground = town.ground;
         let mut out: Vec<(Xz, i64)> = c
             .bodies()
             .filter(|b| b.linear == Vec3::ZERO)
@@ -434,6 +447,10 @@ impl Engine {
                 (node == ground).then(|| (at, radius(c, b.id) + ROOM))
             })
             .collect();
+        let tops = town.open_ground().and_then(|g| g.1);
+        let upon = self.on_things(live, c, (ground, tops.as_deref()), now);
+        let upon = upon.into_iter().filter(|(_, on, _)| *on != thing);
+        out.extend(upon.map(|(b, _, at)| (at, radius(c, b) + ROOM)));
         out.extend(self.loads_about(ground).map(|(_, at, r)| (at, r + ROOM)));
         let others = self.road.on.iter().filter(|(id, _)| **id != thing);
         let others = others.map(|(_, d)| d.going.over(d.going.span(now)));
@@ -443,6 +460,42 @@ impl Engine {
             out.extend(points.into_iter().map(|p| (p, r + ROOM)));
         }
         out
+    }
+
+    /// Whoever sits, lies or stands on a thing on `ground` and not on the ground itself: the body, that thing, and where
+    /// on the ground's plan the body is now. By that and not by its mark among the near, which stays where it sat down
+    /// when what it sits on is moved. Not who is over the heads of those on the ground, or under it; nor who is taken
+    /// along ([`sim::setdown::carried_away`]): what takes them along has its own ground.
+    pub(super) fn on_things(
+        &self,
+        live: &Tree,
+        c: &Controller,
+        (ground, tops): (Id, Option<&Terrain>),
+        now: Micros,
+    ) -> Vec<(Id, Id, Xz)> {
+        let points = self.slot_points();
+        let given = |thing: Id, slot: u64| points(live, thing, slot);
+        let on = |b: &sim::mover::Body| {
+            let frame = b.pose.frame;
+            if frame.node == ground || sim::setdown::carried_away(live, frame, now) {
+                return None;
+            }
+            let mut p = sim::setdown::body_on(live, frame, b.pose.position, &given, now).ok()?;
+            let mut node = frame.node;
+            for _ in 0..64 {
+                let n = live.node(live.handle(node)?)?;
+                let is = n.place()?;
+                p = is.position.plus(is.orientation.rotate(p).ok()?).ok()?;
+                if n.parent()? == ground {
+                    let floor = tops.and_then(|t| t.height_at(p.x, p.z)).unwrap_or(0);
+                    let near = (p.y - floor).abs() < sim::ground::BODY_HIGH * 1000;
+                    return near.then_some((b.id, node, [p.x, p.z]));
+                }
+                node = n.parent()?;
+            }
+            None
+        };
+        c.bodies().chain(c.resting()).filter_map(on).collect()
     }
 
     /// Each load held between bodies on `ground`: its crew, its middle on the ground and how far it reaches from there
@@ -485,7 +538,14 @@ impl Engine {
             .map(|(surface, tops)| (node, version, surface, tops));
     }
 
-    /// What is in the way of a thing that goes over `way`.
+    /// Reads anew who is on the things on the ground, for [`Engine::met`].
+    pub(super) fn look_upon(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let ground = self.road.ground.as_ref();
+        let upon = ground.map(|g| self.on_things(live, c, (g.0, g.3.as_deref()), now));
+        self.road.upon = upon.unwrap_or_default();
+    }
+
+    /// What is in the way of a thing that goes over `way`: those on things as last read ([`Engine::look_upon`]).
     fn met(&self, c: &Controller, thing: Id, way: &Swept, at: Micros) -> Met {
         let ground = self.road.ground.as_ref()?.0;
         let mut met: Met = None;
@@ -498,6 +558,11 @@ impl Engine {
             let (node, q) = sim::index::place_of(b);
             if node == ground {
                 nearest(&mut met, way.meets(q, radius(c, b.id) + ROOM), Some(b.id));
+            }
+        }
+        for &(body, on, q) in &self.road.upon {
+            if on != thing {
+                nearest(&mut met, way.meets(q, radius(c, body) + ROOM), Some(body));
             }
         }
         for (crew, q, r) in self.loads_about(ground) {
@@ -542,6 +607,10 @@ impl Engine {
 
     /// One step of the bodies' clock, before they step to `at`: each thing on its way brakes, waits, or goes on.
     pub(super) fn drive_on(&mut self, live: &Tree, c: &Controller, at: Micros) {
+        if self.road.on.is_empty() {
+            return;
+        }
+        self.look_upon(live, c, at);
         let ids: Vec<Id> = self.road.on.keys().copied().collect();
         for id in ids {
             if let Some(mut d) = self.road.on.remove(&id) {
@@ -800,7 +869,7 @@ impl Engine {
                 let from = d.going.at(now);
                 match self.ground_for(town, id, &d.going.make, from) {
                     Ok(mut ground) if !self.road.off => {
-                        ground.about = self.standing_about(c, id, town.ground, now);
+                        ground.about = self.standing_about(live, c, id, town, now);
                         let seek = Seek::new(ground, d.going.make.clone(), from, to);
                         self.road.ask(id, intent, (from, to), seek);
                         d.looks = Looks::Out(intent);
@@ -969,6 +1038,7 @@ impl Engine {
         self.road.ground = town
             .open_ground()
             .map(|(surface, tops)| (town.ground, version, surface, tops));
+        self.look_upon(live, c, now);
         // Somebody is in the way of its very first steps: it waits before it begins.
         let first = d.going.over(d.going.wants(0));
         if let Some((_, who)) = self.met(c, id, &first, now) {
@@ -1095,7 +1165,7 @@ impl Engine {
                 d.looks = Looks::Ask(to, Some(a.id));
             } else {
                 let mut ground = self.ground_for(town, id, &driven.make, from)?;
-                ground.about = self.standing_about(c, id, town.ground, now);
+                ground.about = self.standing_about(live, c, id, town, now);
                 let seek = Seek::new(ground, driven.make, from, to);
                 self.road.ask(id, Some(a.id), (from, to), seek);
             }
