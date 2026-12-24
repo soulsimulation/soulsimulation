@@ -324,6 +324,140 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
     );
 }
 
+/// #3915: a thing shown to one Soul alone is walked to, sat and lain on by that Soul; to any other it is not there, as
+/// one that never was is not, and in the same words.
+#[test]
+fn a_thing_shown_to_one_soul_is_walked_to_and_sat_on_by_no_other() {
+    use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    use replica::world_model::Audience;
+    let (mut b, mut live, closed) = bench();
+    let names = ["walker", "holder", "ground", "table", "world"].map(|n| live.nodes[n]);
+    let [walker, holder, ground, table, root] = names;
+    let header = import_eden::header(root, &live.rules).unwrap();
+    let kind = {
+        let n = live.tree.node(live.tree.handle(table).unwrap()).unwrap();
+        n.kind().clone()
+    };
+    let (its, never) = (
+        Id::new(walker.scope(), 4_000_000_001).unwrap(),
+        Id::new(walker.scope(), 4_000_000_000).unwrap(),
+    );
+    let audience = Audience::Of(walker);
+    let made = Effect {
+        envelope: Envelope {
+            sequence: live.tree.to_state().next,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            node: ground,
+        },
+        body: replica::effects::Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node: its,
+                kind,
+                pose: replica::pose::Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: replica::pose::Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (2, Value::Array(vec![made.to_value()])),
+    ]));
+    let part = Part::read(&replica::encode::encode(&part).unwrap()).unwrap();
+    live.tree.apply(&header, &part).expect("the thing made");
+    let world = World {
+        tree: &live.tree,
+        closed: &closed,
+    };
+    for (thing, who, there) in [
+        (its, walker, true),
+        (its, holder, false),
+        (never, holder, false),
+        (table, holder, true),
+    ] {
+        let walk = Ask::Walk {
+            node: thing,
+            point: None,
+            gait: None,
+        };
+        for ask in [Ask::Sit { thing }, Ask::Lie { thing }, walk] {
+            let has = b.seen(Some(&world), who, &ask).has;
+            assert_eq!(has, there, "{ask:?} by {}", replica::world_model::show(who));
+        }
+    }
+    let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
+    assert_eq!(kept.name, unknown.name);
+    assert_eq!(kept.detail, replica::world_model::show(its));
+    assert_eq!(unknown.detail, replica::world_model::show(never));
+    assert_eq!(b.thing_spot(Some(&world), holder, its), None);
+    assert_eq!(b.gap_of(Some(&world), its, holder), None);
+    assert!(b.gap_of(Some(&world), its, walker).is_some());
+}
+
+/// #3915: a body that hides in a closed container still knows what it holds itself; to anybody else both are not there.
+#[test]
+fn a_body_in_a_closed_container_walks_to_what_it_holds_and_nobody_else_does() {
+    use replica::effects::{Body, TransferRec};
+    let (_, live, closed) = bench();
+    let n = |name: &str| live.nodes[name];
+    let (walker, holder, mine, boxed) = (n("walker"), n("holder"), n("mine"), n("box"));
+    let transfer = Id::new(Scope([0x88; 16]), 14).unwrap();
+    let now = after(live, |header| {
+        let leave = TransferRec::Leave {
+            transfer,
+            node: walker,
+            lineage: header.lineage,
+            zone: header.zone,
+            pose: Pose {
+                frame: Frame {
+                    node: boxed,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: boxed,
+                    height: 0,
+                },
+            },
+        };
+        let arrive = TransferRec::Arrive {
+            transfer,
+            carried: Vec::new(),
+        };
+        vec![
+            (walker, Body::Transfer(leave)),
+            (boxed, Body::Transfer(arrive)),
+        ]
+    });
+    let world = World {
+        tree: now.tree(),
+        closed: &closed,
+    };
+    for (who, there) in [(walker, true), (holder, false)] {
+        for thing in [walker, mine] {
+            assert_eq!(!world.hides(thing, who), there);
+        }
+    }
+}
+
 /// A thing in a hand is walked to as the body that holds it is, and is as far as that body; in the walker's own
 /// hand it is where the walker stands.
 #[test]
@@ -690,7 +824,8 @@ fn a_place_to_stand_in_a_closed_container_is_told_only_to_a_soul_that_sees_in() 
         about,
         bare: String::new(),
     };
-    let tells = |p: &Place, body: Id| crate::acts::tells_stand(now.tree(), &kinds, p, body);
+    let closed = crate::closed::Closed::of(kinds.obj().unwrap());
+    let tells = |p: &Place, body: Id| crate::acts::tells_stand(now.tree(), &closed, p, body);
     let gone = Id::new(Scope([0x99; 16]), 77).unwrap();
     // (the node to stand on, what the refusal is about, told to the one kept out, told to the owner)
     for (what, on, about, out, owner) in [

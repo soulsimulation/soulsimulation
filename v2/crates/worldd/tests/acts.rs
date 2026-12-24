@@ -134,6 +134,9 @@ fn kinds() -> Vec<(&'static str, String)> {
         BODY,
         // #9728: a thing that borrows a shipped entry.
         "test:borrower",
+        // #3915: a cart with a place on it, and a sign to tie to one.
+        "test:cart",
+        "test:sign",
     ]
     .iter()
     .enumerate()
@@ -404,6 +407,8 @@ fn tree_rules() -> TreeRules {
             // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
             (fullname("test:cup_rail"), only(&[&["test:cup"]])),
             (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
+            (fullname("test:cart"), k("thing", &[], &[1], None)),
+            (fullname("test:sign"), k("thing", &[], &[], None)),
             (
                 fullname(WHEEL),
                 Kind {

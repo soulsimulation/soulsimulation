@@ -2482,7 +2482,8 @@ impl Bodies {
     /// What the world knows of `ask` by `body`, for `replica::move_check::check`, the check a client runs (R8).
     /// #8513: whether its target is there is read from the world (a thing made after the walking map was built is in
     /// it); one out of sight in a closed container is not. Its owner may walk to one (#8812), and no more: a body sat or
-    /// lying on a thing names it to everybody by its own pose.
+    /// lying on a thing names it to everybody by its own pose. Nor does it walk to one that is shown to somebody else
+    /// alone, or sit or lie on it ([`crate::closed::Closed::sight`]).
     fn seen(&self, world: Option<&World<'_>>, body: Id, ask: &Ask) -> Seen {
         let t = ask.target();
         Seen {
@@ -2490,7 +2491,7 @@ impl Bodies {
                 Some(w) => {
                     let hidden = match ask {
                         Ask::Walk { .. } => w.hides(t, body),
-                        _ => w.closed.hides(w.tree, t),
+                        _ => w.closed.hides(w.tree, t) || w.hides(t, body),
                     };
                     !hidden && (self.slots.place(t).is_some() || w.tree.handle(t).is_some())
                 }
@@ -4899,11 +4900,12 @@ struct World<'a> {
 }
 
 impl World<'_> {
-    /// Whether `node` is in a closed container at any depth that `body`'s Soul does not see into by the container's
-    /// own rule ([`crate::closed::Closed::hides_from`], #8812): for a walk, a node the asker's copy does not have. The
-    /// one who put it there is told so too (that is known only to the sync thread).
+    /// Whether `node` is kept from `body`'s Soul, in a closed container at any depth or shown to somebody else alone
+    /// ([`crate::closed::Closed::sight`], #8812, #3915): for a walk, a node the asker's copy does not have. The one who
+    /// put it in a container is told so too (that is known only to the sync thread). What the body itself holds is
+    /// there for it, wherever the body hides.
     fn hides(&self, node: Id, body: Id) -> bool {
-        self.closed.hides_from(self.tree, node, body)
+        self.closed.hidden_from(self.tree, node, body)
     }
 }
 
