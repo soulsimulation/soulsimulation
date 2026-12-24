@@ -10,7 +10,7 @@ import { GroundDetail } from '../ground/detail.ts';
 import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
-import { GroundStones } from '../ground/stones.ts';
+import { GroundStones, landBase } from '../ground/stones.ts';
 import { arrivalOver } from '../../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from '../behind-card.ts';
 import { farBy } from '../ground/far-desk.ts';
@@ -229,7 +229,7 @@ registerLookFrame({
     map.step(shot ? Infinity : now + (map.version ? NOTES_MS : FIRST_MS));
     if (map.version !== shown) {
       shown = map.version; const r = map.region;
-      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); laidAt ||= now; }
+      if (r) { u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundLand.value = map.land.texture; u.uGroundBend.value = map.bend.texture; u.uGroundRegion.value.set(r.x, r.z, 1 / r.size, u.uGroundRegion.value.w); landBase.value = r.base; laidAt ||= now; }
     }
     if (laidAt && u.uGroundRegion.value.w < 1) u.uGroundRegion.value.w = laidOn(now - laidAt, shot);
     if (map.region) { u.uGroundFar.value = map.far.texture; u.uGroundFarAt.value.copy(map.farAt); }
