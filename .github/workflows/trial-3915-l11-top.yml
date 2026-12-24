@@ -28,8 +28,7 @@ jobs:
           restore-keys: v2-cargo-lt-${{ runner.os }}-
       - working-directory: v2
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
-      - name: Clippy
-        id: first
+      - name: Tests
         working-directory: v2
         run: |
           set +e
@@ -39,26 +38,7 @@ jobs:
           node tools/arch/check.mjs 2>&1 | tail -5; h=${PIPESTATUS[0]}
           cargo clippy --keep-going --workspace --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -400
-          echo "FIRST kinds=$k arch=$h clippy=$c"
-          [ $k$h$c = 000 ]
-      - name: Mine first
-        working-directory: v2
-        run: |
-          set +e
-          cargo test -p replica --lib --locked --no-fail-fast 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; a=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast 3915 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; b=${PIPESTATUS[0]}
-          cargo test -p worldd --test edit_served --locked --no-fail-fast -- --nocapture on_closed 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; c=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast 3915 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; d=${PIPESTATUS[0]}
-          echo "MINE replica=$a lib=$b on_closed=$c acts=$d"
-          [ $a$b$c$d = 0000 ]
-      - name: Tests
-        if: ${{ !cancelled() && steps.first.outcome == 'success' }}
-        working-directory: v2
-        run: |
-          set +e
-          cargo test -p worldd --lib --locked --no-fail-fast -- --nocapture on_a_closed closed:: view_out::tests::i3915 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; q=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; w=${PIPESTATUS[0]}
-          cargo test -p replica -p archive --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; s=${PIPESTATUS[0]}
-          cargo test -p worldd --locked --no-fail-fast --test subscription --test sync --test own_entries_view --test closed_held_admission --test walk_to_moved_thing --test setdown --test sit_by_kind 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; u=${PIPESTATUS[0]}
-          echo "EXITS mine=$q worldd=$w replica=$s views=$u"
-          [ $q$w$s$u = 0000 ]
+          if [ $c != 0 ]; then echo "EXITS kinds=$k arch=$h clippy=$c, nothing else was run"; exit 1; fi
+          cargo test -p worldd --test edit_served --locked --no-fail-fast 2>&1 | grep -E -A4 '^test .*FAILED|panicked at|^error|test result|failures:|#3915 put|#9990|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-1500 | tail -80; e=${PIPESTATUS[0]}
+          echo "EXITS kinds=$k arch=$h clippy=$c edits=$e"
+          [ $k$h$c$e = 0000 ]

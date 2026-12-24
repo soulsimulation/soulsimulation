@@ -10,7 +10,7 @@ const WATER: u64 = 28;
 /// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
 /// `fill` pours into a jug near it, `draw` walks to a jug and pours from it, `rest` puts one down in a place that takes
 /// anything, `hook` in one that takes jugs alone, and `smash` leaves nothing of it.
-pub(super) const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
   "motion": { "how": "fixed" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
@@ -63,7 +63,7 @@ pub(super) const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:sta
         "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
       "effects": [{ "change": "remove", "what": { "arg": "jug" }, "event": "smashed" }] } } }"#;
-pub(super) const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
+const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "state": { "water": { "n": 28, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
     "audience": { "rule": "everyone" } } },
@@ -85,10 +85,9 @@ const POT: &str = r#"{ "format": "souls-entry/1", "kind": "garden:pot", "owner":
 pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 
 pub(super) struct Room {
-    pub(super) w: Seeded,
-    pub(super) socket: PathBuf,
+    w: Seeded,
     _s: Served,
-    pub(super) hands: [Hand; 2],
+    hands: [Hand; 2],
     pub(super) made: BTreeMap<&'static str, Id>,
     /// The world's creator: its socket, itself, its last edit's sequence and the version it planned on.
     god: (Ws, Actor, u64, u64),
@@ -112,16 +111,6 @@ pub(super) async fn room_of(
     tag: &str,
     kinds: &[(&str, &str)],
     things: &[(&'static str, &str, At)],
-) -> Room {
-    room_with(tag, kinds, things, &[]).await
-}
-
-/// [`room_of`], its world served with `envs` in its environment.
-pub(super) async fn room_with(
-    tag: &str,
-    kinds: &[(&str, &str)],
-    things: &[(&'static str, &str, At)],
-    envs: &[(&str, &str)],
 ) -> Room {
     let d = scratch(tag);
     let facts = testworld::generate(1, 0).unwrap().text;
@@ -147,7 +136,7 @@ pub(super) async fn room_with(
     let (c, god) = creator(0xc9);
     record(&bucket, &w, c);
     let socket = d.join("s");
-    let s = serve_env(&w, &socket, Some(&bucket), envs);
+    let s = serve(&w, &socket, &bucket);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let pot = replica::kinds::defined::read(POT.as_bytes(), &|_| false).unwrap();
@@ -228,7 +217,6 @@ pub(super) async fn room_with(
     });
     Room {
         w,
-        socket,
         _s: s,
         hands,
         made,

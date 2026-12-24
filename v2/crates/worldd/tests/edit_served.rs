@@ -4276,8 +4276,6 @@ mod held_entries;
 mod held_words;
 #[path = "edit_served/named_things.rs"]
 mod named_things;
-#[path = "edit_served/on_closed.rs"]
-mod on_closed;
 #[path = "edit_served/room_in_a_place.rs"]
 mod room_in_a_place;
 #[path = "edit_served/tied_to_hidden.rs"]

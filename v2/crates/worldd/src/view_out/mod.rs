@@ -528,27 +528,6 @@ pub fn keeps_new() -> bool {
     }
 }
 
-/// The rule a generation of the public stream begins with for what stands on a closed container (`tops`, its seed's
-/// field 19 = 1): with it that is public, as what stands in the open ([`replica::kinds::on_top`]); without it, it is
-/// left out with what is in the container. Off for this release, the first that reads it: 0.197 works the public
-/// state out without it and refuses a stream with another, as [`UNNAMES_NEW`] has it. Turn it on in the release
-/// after, once a switch back leads to a build that reads it. `SOULS_STREAM_TOPS` sets it for one served world.
-const TOPS_NEW: bool = false;
-
-/// [`TOPS_NEW`], or what `SOULS_STREAM_TOPS` says. In this file's own tests it is on unless a test turns it off. The
-/// public's saved history goes by it too, so that a visitor is shown one world, live and later; it needs no reader
-/// first, as each start makes it again by its own rules.
-pub fn tops_new() -> bool {
-    #[cfg(test)]
-    {
-        tests::TOPS_NEW.get()
-    }
-    #[cfg(not(test))]
-    {
-        env_u64("SOULS_STREAM_TOPS").map_or(TOPS_NEW, |v| v != 0)
-    }
-}
-
 fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
@@ -1910,9 +1889,7 @@ pub struct PublicWriter<S> {
     /// A part was played into the published state and its files were not all written (a refused write, #2803
     /// follow-up): the writer's memory is ahead of the disk, so it writes nothing more (`stream-write`).
     broken: bool,
-    /// The world's closed kinds (#3948), by this generation's rule for what stands on one (`tops`), and the containers
-    /// and things it follows them by, for the entries. `all_kinds`: the same by the later rule, as the world has them.
-    all_kinds: Closed,
+    /// The world's closed kinds (#3948) and the containers and things it follows them by, for the entries.
     closed_kinds: Closed,
     inside: Inside,
     /// Whether this generation keeps what closed containers hold out (#3948): its recovery seed's field 17. A stream
@@ -1925,9 +1902,6 @@ pub struct PublicWriter<S> {
     /// field 18, a key of its own so that a build from before, which reads 17 alone, hides what it hid. One begun
     /// before keeps its rule until the next, as for `hides`.
     keeps: bool,
-    /// Whether this generation shows what stands on a closed container: its seed's field 19, a key of its own as `keeps`
-    /// has. One begun before keeps its rule until the next, as for `hides`.
-    tops: bool,
     /// R15: the recovery chain written here first and backed up to the store behind the stream ([`backup`]); none:
     /// written to the store before each part is published, as before.
     spool: Option<backup::Spool>,
@@ -3320,8 +3294,6 @@ impl<S: ObjectStore> PublicWriter<S> {
         if initial.header().stored() != header.stored() {
             return Err(fault("header-mismatch", "stream initial header"));
         }
-        let tops = tops_new();
-        let (all, closed) = (closed.clone(), closed.with_tops(tops));
         let mut inside = Inside::new(&closed);
         inside.seed(initial.tree());
         let baseline = replica::stream::public::baseline_from_projection(
@@ -3404,13 +3376,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             named: Arc::clone(&crate::measures::STREAM_NAMED),
             files: None,
             broken: false,
-            all_kinds: all,
             closed_kinds: closed,
             inside,
             hides: true,
             unnames: unnames_new(),
             keeps: keeps_new(),
-            tops,
             spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
             fresh: false,
             fresh_at: 0,
@@ -3563,7 +3533,6 @@ impl<S: ObjectStore> PublicWriter<S> {
                 w.hides = false;
                 w.unnames = false;
                 w.keeps = false;
-                w.go_by(false);
                 let target = reader.replica().version();
                 let expected = project(header, &reader.replica().tree().to_state())?;
                 if w.canonical.version() > target {
@@ -3662,9 +3631,6 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             if w.keeps {
                 seed.insert(18, Value::Uint(1));
-            }
-            if w.tops {
-                seed.insert(19, Value::Uint(1));
             }
             let seed = wire(Value::Map(seed))?;
             w.baseline_text = obj_bytes(&object_map(&seed)?, 9)?;
@@ -4026,19 +3992,6 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         (out, told)
     }
-    /// The closed kinds by one of the two rules for what stands on a closed container ([`TOPS_NEW`]), and what is
-    /// followed by them, read from the writer's copy of the world.
-    fn followed(&self, tops: bool) -> (Closed, Inside) {
-        let closed = self.all_kinds.with_tops(tops);
-        let mut inside = Inside::new(&closed);
-        inside.seed(self.canonical.tree());
-        (closed, inside)
-    }
-    /// Goes by that rule from here on.
-    fn go_by(&mut self, tops: bool) {
-        self.tops = tops;
-        (self.closed_kinds, self.inside) = self.followed(tops);
-    }
     /// The public projection of `tree` by this generation's rule (#3948).
     fn shown(&self, tree: &replica::tree::Tree) -> R<Value> {
         let closed = self.hides.then_some((&self.closed_kinds, self.unnames));
@@ -4177,28 +4130,19 @@ impl<S: ObjectStore> PublicWriter<S> {
         // last state, it has no hand-off.
         // R15: a fresh generation (after a recovery from the store alone) starts from the source's state too, with the
         // records it took since in its baseline, and no hand-off.
-        // The rule the next generation begins with ([`UNNAMES_NEW`], [`KEEPS_NEW`], [`TOPS_NEW`]): one that goes by
-        // another has no hand-off either.
-        let (unnames, keeps, tops) = (unnames_new(), keeps_new(), tops_new());
-        let turned = self.tops != tops;
-        let switch =
-            !self.hides || self.unnames != unnames || self.keeps != keeps || turned || self.fresh;
-        let was = (self.hides, self.unnames, self.keeps, self.tops);
-        // By the other rule for what stands on a closed container, what this writer follows is read anew from its copy,
-        // as a restart reads it, and taken once the generation is begun.
-        let follows = turned.then(|| self.followed(tops));
+        // The rule the next generation begins with ([`UNNAMES_NEW`], [`KEEPS_NEW`]): one that goes by another has no
+        // hand-off either.
+        let (unnames, keeps) = (unnames_new(), keeps_new());
+        let switch = !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
+        let was = (self.hides, self.unnames, self.keeps);
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574).
         let at = self.text.as_ref().map(|s| s.list_entries());
         let begun;
         let state = if switch {
-            let (closed, inside) = match &follows {
-                Some((closed, inside)) => (closed, inside),
-                None => (&self.closed_kinds, &self.inside),
-            };
             begun = shown(
                 &self.header,
-                Some((closed, unnames)),
-                keeps.then_some(inside),
+                Some((&self.closed_kinds, unnames)),
+                keeps.then_some(&self.inside),
                 self.canonical.tree(),
             )?;
             &begun
@@ -4248,7 +4192,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 None => true,
                 Some(p) => same && p.hash_in(self.baseline_id().1)? == handoff.3,
             };
-        (self.hides, self.unnames, self.keeps, self.tops) = (true, unnames, keeps, tops);
+        (self.hides, self.unnames, self.keeps) = (true, unnames, keeps);
         let seed_hash = {
             let handoff = crosses.then_some(&handoff);
             self.put(self.generation_seed(&baseline, &text, handoff, &record, tree)?)?
@@ -4266,11 +4210,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.live = [seed_hash.clone(), text.clone()].into();
         if let Err(e) = self.commit(&manifest) {
             self.live = live;
-            (self.hides, self.unnames, self.keeps, self.tops) = was;
+            (self.hides, self.unnames, self.keeps) = was;
             return Err(e);
-        }
-        if let Some(follows) = follows {
-            (self.closed_kinds, self.inside) = follows;
         }
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
@@ -4451,9 +4392,6 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         if self.keeps {
             m.insert(18, Value::Uint(1));
-        }
-        if self.tops {
-            m.insert(19, Value::Uint(1));
         }
         if let Some(to) = self.last_to {
             m.insert(15, int(to));
@@ -4838,7 +4776,6 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.hides = matches!(seed.get(&17), Some(Value::Uint(1 | 2)));
         self.unnames = seed.get(&17) == Some(&Value::Uint(2));
         self.keeps = seed.get(&18) == Some(&Value::Uint(1));
-        let tops = seed.get(&19) == Some(&Value::Uint(1));
         self.live.insert(self.baseline_text.clone());
         self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let checkpoint = take_bytes(&mut seed, 2)?;
@@ -4861,7 +4798,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             Replica::restored(self.header.clone(), r.tree, r.root.version.sequence)
         };
-        self.go_by(tops);
+        self.inside = Inside::new(&self.closed_kinds);
+        self.inside.seed(self.canonical.tree());
         self.cursor = record;
         self.chunk_start = record;
         if let Some(Value::Bytes(old_header)) = seed.get(&8)
@@ -5107,10 +5045,6 @@ impl<S: ObjectStore> PublicWriter<S> {
             let part = Part::read(raw)?;
             // The entries that put a thing into a closed container or touch one in it (#3948): never published.
             let (kept, told) = self.kept_out(&part);
-            // One moved about in a closed container came to stand on it, or went into it, with no leave: it and what
-            // it holds are in the public state from here on, or out of it, so the cut is whole, as at a leave's.
-            let turned = self.inside.turned() && self.hides;
-            self.structural |= turned;
             let waiting = if self.incremental {
                 self.note_removed(&part)
             } else {
@@ -5125,7 +5059,6 @@ impl<S: ObjectStore> PublicWriter<S> {
             // and the part is applied to the one tree, all of it or none, with no copy. Any other part is taken entry by
             // entry on the one tree too (below); only an empty part or another header's is checked on a copy.
             let simple = self.incremental
-                && !turned
                 && self.migration_cut.is_none()
                 && !part.effects.is_empty()
                 && part.header == self.header.hash().to_bytes()
@@ -5946,21 +5879,18 @@ impl<S: ObjectStore> PublicWriter<S> {
             None => None,
         };
         // A node whose fields name a thing put into a closed container, or taken out, has another row though no entry
-        // wrote it (#9226): it changed at this cut, as every row that differs is bound to a version. So did what comes to
-        // stand on a closed container, or stands there no more, with what it holds: no entry is at each of them, nor
-        // at any when the container's own boxes changed (`tops`, #3915).
+        // wrote it (#9226): it changed at this cut, as every row that differs is bound to a version.
         let differs = whole_delta.as_ref().or(delta.as_ref());
-        if let Some(Value::Map(d)) = differs.filter(|_| self.unnames || self.tops)
+        if let Some(Value::Map(d)) = differs.filter(|_| self.unnames)
             && let Some(Value::Array(rows)) = d.get(&2)
         {
             for row in rows {
-                let Value::Array(row) = row else { continue };
-                let Some(id) = row.first() else { continue };
-                let id = replica::effects::read_id(id)?;
-                if !self.changes.contains_key(&id)
-                    && (self.tops || row.len() == 2 && self.player.holds(id)?)
-                {
-                    self.changes.insert(id, version);
+                let Value::Array(pair) = row else { continue };
+                if let [id, _] = pair.as_slice() {
+                    let id = replica::effects::read_id(id)?;
+                    if !self.changes.contains_key(&id) && self.player.holds(id)? {
+                        self.changes.insert(id, version);
+                    }
                 }
             }
         }

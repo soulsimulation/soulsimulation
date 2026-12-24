@@ -56,14 +56,14 @@ pub(super) fn has(bytes: &[u8], id: Id) -> bool {
 
 /// What one place told of the world: its entries, and whether the public's copy it gives holds a node at a time.
 /// A part of the public stream: from, to, and whether the public's world holds a thing after it.
-pub(super) type Span = (i64, i64, bool);
+type Span = (i64, i64, bool);
 
 /// What a view was sent: each entry's world time and bytes, as they come.
 pub(super) type Seen = Arc<std::sync::Mutex<Vec<(i64, Vec<u8>)>>>;
 
-pub(super) struct Told {
+struct Told {
     place: &'static str,
-    pub(super) entries: Vec<(i64, Vec<u8>)>,
+    entries: Vec<(i64, Vec<u8>)>,
 }
 
 impl Told {
@@ -195,7 +195,7 @@ pub(super) fn stream_past(w: &Seeded, t: i64) -> (PathBuf, Pointer, Vec<u8>) {
 
 /// The public stream as its reader plays it, once it shows the world to `t`: its entries, whether the public state
 /// holds `id` after each part that ends by each of `times`, and each part's span with whether it holds `id` after it.
-pub(super) fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Span>) {
+fn stream(w: &Seeded, t: i64, id: Id, times: &[i64]) -> (Told, Vec<bool>, Vec<Span>) {
     let (dir, pointer, raw) = stream_past(w, t);
     let Value::Map(fields) = decode(&raw).unwrap().value else {
         panic!("a pointer")

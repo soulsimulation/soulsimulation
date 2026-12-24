@@ -9,7 +9,7 @@
 //! history level a moving body keeps one sample a second, so this is what a world of 1,000 moving bodies writes);
 //! the rest of the hour ten bodies step each ten seconds. One Soul speaks each minute (a named event).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use miniz_oxide::deflate::compress_to_vec;
@@ -128,7 +128,7 @@ pub fn run(hours: i64, closed: Option<String>) -> R<()> {
     let store = Arc::new(Memory::default());
     let mut a = Archiver::open(Shared(store.clone()), PREFIX, &w.header, root, kind)?;
     if let Some(k) = &closed {
-        a = a.keeping(Arc::new([k.clone()].into()));
+        a = a.keeping(Arc::new(BTreeSet::from([k.clone()])));
     }
     let started = std::time::Instant::now();
     let (tx, archiver) = a.spawn();

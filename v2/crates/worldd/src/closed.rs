@@ -9,9 +9,6 @@
 //!   creator always. A thing deeper inside (a ring in a bag in the stump) goes by the same rule. Who put it in is
 //!   asked of the thing itself: a bag somebody put in shows them the ring that was in it then, not one another Soul
 //!   puts in the bag later, and a ring put in a bag that was there shows its Soul the ring, not the bag.
-//! - **What stands on it is not in it.** A container's children are what is in it and what stands on its top, and the
-//!   thing's own place tells the two apart ([`replica::kinds::on_top`]; on any doubt it is in it). One on top is seen,
-//!   named and taken as anything in the open, and so is what it holds, unless a container farther up keeps it.
 //! - **A link to a thing inside** (#9213) is left out of the record of the thing in the open that lists it, for the same
 //!   askers: that thing's own record would name the hidden one. It is listed again once the thing is taken out.
 //! - **A field that names a thing inside** (#9226: an activity's members, a crew's load) is given to the same askers
@@ -40,12 +37,10 @@ mod named;
 use replica::effects::{Actor, Body, Change, Effect, Part, Refusal, TransferRec, read_id};
 use replica::encode::{Value, decode, encode, to_hex};
 use replica::ids::{Hash, Id, Purpose};
-use replica::kinds::on_top::{At, Tops};
-use replica::kinds::solid::F_SOLIDS;
 use replica::rules::json::Value as Json;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, End, plain};
-use sim::forms::amounts::{field_now, gone_now, kind_now, parent_now, place_now};
+use sim::forms::amounts::{gone_now, kind_now, parent_now};
 
 /// The `souls:body-of` link that names a body's Soul.
 const BODY_OF: &str = "souls:body-of";
@@ -73,8 +68,6 @@ trait Facts {
     fn above(&self, id: Id) -> Option<Id>;
     /// The audience rule of `id` when it is a closed container.
     fn rule(&self, id: Id) -> Option<&Rule>;
-    /// Whether `child` stands on `container`, a closed container it is directly under, and so is not in it.
-    fn on_top(&self, child: Id, container: Id) -> bool;
     /// Whether a link of plain type `ty` at `container` has `soul` at its far end, a body there counted as its Soul.
     fn linked(&self, container: Id, ty: &str, soul: Id) -> bool;
     /// A body's Soul by its `souls:body-of` link; any other id (a Soul, which is no node) is its own.
@@ -96,30 +89,18 @@ fn in_audience(f: &impl Facts, container: Id, rule: &Rule, soul: Id) -> bool {
 /// above the last node visited: a closed container farther up is not counted (no world nests so deep).
 const MOST_ABOVE: usize = 4096;
 
-/// Whether one of the first `most` nodes above `thing` is a closed container that `thing` is in and whose rule's
-/// audience leaves out `soul`: every closed container on the way up counts, but for one that what holds `thing` stands
-/// on ([`Facts::on_top`]).
-fn shut_from(f: &impl Facts, thing: Id, soul: Id, most: usize) -> bool {
-    let up = |child: Id| f.above(child).map(|holder| (child, holder));
-    std::iter::successors(up(thing), |(_, holder)| up(*holder))
-        .take(most)
-        .any(|(child, id)| {
-            f.rule(id)
-                .is_some_and(|r| !f.on_top(child, id) && !in_audience(f, id, r, soul))
-        })
-}
-
 /// Whether `thing` is a closed container, or in one at any depth, whose rule's audience leaves out `soul`: every
 /// closed container on the way up counts, up to [`MOST_ABOVE`] nodes from `thing`.
 fn keeps_from(f: &impl Facts, thing: Id, soul: Id) -> bool {
-    f.rule(thing)
-        .is_some_and(|r| !in_audience(f, thing, r, soul))
-        || shut_from(f, thing, soul, MOST_ABOVE - 1)
+    std::iter::successors(Some(thing), |id| f.above(*id))
+        .take(MOST_ABOVE)
+        .any(|id| f.rule(id).is_some_and(|r| !in_audience(f, id, r, soul)))
 }
 
 /// Whether `id` is in a closed container that keeps it from the Soul of body `body` ([`Closed::hides_from`]).
 fn hides_from(f: &impl Facts, id: Id, body: Id) -> bool {
-    shut_from(f, id, f.soul_of(body), MOST_ABOVE)
+    f.above(id)
+        .is_some_and(|up| keeps_from(f, up, f.soul_of(body)))
 }
 
 /// The rule's facts read from the tree, as the entries written since leave it: none, but where an act of a tick is
@@ -140,16 +121,6 @@ impl Facts for Seen<'_> {
             return self.0.kinds.get(plain(kind.as_str()));
         }
         self.0.rule(self.1, id)
-    }
-
-    fn on_top(&self, child: Id, container: Id) -> bool {
-        let Seen(closed, tree, out) = *self;
-        if closed.tops.is_empty() {
-            return false;
-        }
-        let kind = kind_now(tree, out, container);
-        let tops = kind.and_then(|k| closed.tops.get(plain(k.as_str())));
-        tops.is_some_and(|tops| stands_on(tops, (tree, out), child, container))
     }
 
     fn linked(&self, container: Id, ty: &str, soul: Id) -> bool {
@@ -174,25 +145,6 @@ impl Facts for Seen<'_> {
             None => id,
         }
     }
-}
-
-/// Whether `child` stands on `container`, whose kind has `tops`, as the tree and the entries written since leave both.
-pub(crate) fn stands_on(
-    tops: &Tops,
-    (tree, out): (&Tree, &[Effect]),
-    child: Id,
-    container: Id,
-) -> bool {
-    let Some(at) = place_now(tree, out, child) else {
-        return false;
-    };
-    if !out.is_empty() {
-        let boxes = field_now(tree, out, container, F_SOLIDS);
-        return tops.bears(container, boxes.as_ref(), &at);
-    }
-    let node = tree.handle(container).and_then(|h| tree.node(h));
-    let boxes = node.and_then(|n| n.fields().get(&F_SOLIDS));
-    tops.bears(container, boxes, &at)
 }
 
 impl<'a> Seen<'a> {
@@ -269,14 +221,6 @@ pub(crate) fn given((tree, out): (&Tree, &[Effect]), id: Id, soul: Id) -> bool {
     Seen(&Closed::default(), tree, out).given(id, soul)
 }
 
-/// Whether `id` and all it is in are for everyone by their audiences. One not in `tree` is. Lookups up the tree only.
-pub(crate) fn shown_to_all(tree: &Tree, id: Id) -> bool {
-    let node = |id: Id| tree.node(tree.handle(id)?);
-    std::iter::successors(node(id), |n| node(n.parent()?))
-        .take(MOST_ABOVE)
-        .all(|n| n.audience() == Audience::Everyone)
-}
-
 /// What a Soul may see of a thing ([`Closed::sight`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InView {
@@ -305,9 +249,6 @@ impl<'a> Entries<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Closed {
     kinds: BTreeMap<String, Rule>,
-    /// What each of them has on top of it, which is not in it: none in a table that takes all it bears as inside
-    /// ([`Closed::with_tops`]).
-    tops: BTreeMap<String, Tops>,
     /// The fields a kind keeps to some, by plain kind and field number, each with who is told it: a `state` field
     /// whose `audience` is not everyone's, and each field the `closed` section names, by that section's audience.
     kept: Kept,
@@ -452,7 +393,6 @@ impl Closed {
     /// closed list, adds nothing.
     pub fn of(entries: &[(String, Json)]) -> Closed {
         let mut kinds = BTreeMap::new();
-        let mut tops = BTreeMap::new();
         let mut kept = BTreeMap::new();
         for (kind, entry) in entries {
             let fields = kept_fields(kind, entry);
@@ -476,19 +416,8 @@ impl Closed {
                 _ => continue,
             };
             kinds.insert(kind.clone(), rule);
-            tops.insert(kind.clone(), Tops::of(entry));
         }
-        Closed { kinds, tops, kept }
-    }
-
-    /// The same, or without `tops` with all a container bears taken as in it, what stands on its top too: the rule of
-    /// the public's stored forms begun before the two were told apart (`view_out`'s `tops`).
-    pub(crate) fn with_tops(&self, tops: bool) -> Closed {
-        let mut out = self.clone();
-        if !tops {
-            out.tops.clear();
-        }
-        out
+        Closed { kinds, kept }
     }
 
     /// Whether no kind is a closed container. A world with none may still keep fields ([`Closed::keeps_none`]).
@@ -534,14 +463,9 @@ impl Closed {
         std::sync::Arc::new(kept.collect())
     }
 
-    /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801); with `tops`,
-    /// what stands on one told from what is in it.
-    pub fn names(&self, tops: bool) -> replica::history::events::ClosedKinds {
-        let shut: replica::history::events::Shut = self.kinds.keys().cloned().collect();
-        std::sync::Arc::new(match tops {
-            true => shut.with_tops(self.tops.clone()),
-            false => shut,
-        })
+    /// The closed kinds by plain name, for the public event index (`replica::history::events`, #8801).
+    pub fn names(&self) -> replica::history::events::ClosedKinds {
+        std::sync::Arc::new(self.kinds.keys().cloned().collect())
     }
 
     /// Whether `entry`'s kind is a closed container, as [`Closed::of`] reads it: what is in it is kept from the public.
@@ -554,14 +478,12 @@ impl Closed {
         self.kinds.get(plain(n.kind().as_str()))
     }
 
-    /// The closed container `id` is in, and the child of it that holds `id` (`id` itself when directly in it). One that
-    /// child stands on is none of them.
+    /// The closed container `id` is in, and the child of it that holds `id` (`id` itself when directly in it).
     fn container_of(&self, tree: &Tree, id: Id) -> Option<(Id, Id)> {
-        let seen = Seen(self, tree, &[]);
         let mut child = id;
         let mut at = tree.node(tree.handle(id)?)?.parent();
         while let Some(p) = at {
-            if self.rule(tree, p).is_some() && !seen.on_top(child, p) {
+            if self.rule(tree, p).is_some() {
                 return Some((p, child));
             }
             child = p;
@@ -581,12 +503,6 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
-    /// Whether `id` is one that what goes to everyone does not name (#3915): in a closed container, or not shown to all
-    /// ([`shown_to_all`]).
-    pub(crate) fn hidden_from_all(&self, tree: &Tree, id: Id) -> bool {
-        self.hides(tree, id) || !shown_to_all(tree, id)
-    }
-
     /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
     pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
         !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))
@@ -599,10 +515,10 @@ impl Closed {
         !self.kinds.is_empty() && keeps_from(&Seen(self, tree, &[]), thing, soul)
     }
 
-    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812). Every
-    /// closed container above it counts, whichever it is directly in; the one who put it there is left out as in
-    /// [`Closed::keeps_places_from`]. The containers' part of [`Closed::sight`] and [`Closed::tells_of`] alone.
-    fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
+    /// Whether `id` is in a closed container whose rule's audience leaves out the Soul of body `body` (#8812): for that
+    /// body, a thing that is not there. Every closed container above it counts, whichever it is directly in; the one who
+    /// put it there is left out as in [`Closed::keeps_places_from`].
+    pub(crate) fn hides_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         !self.kinds.is_empty() && hides_from(&Seen(self, tree, &[]), id, body)
     }
 
@@ -637,10 +553,9 @@ impl Closed {
         self.sight((tree, &[]), id, soul) == InView::Kept
     }
 
-    /// The same of the Soul of body `body`, or of the body itself where it has none: what a walk, an order and a crew's
-    /// way ask, as an act does.
-    pub(crate) fn hidden_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
-        self.hidden_from_soul(tree, id, soul_of(tree, body))
+    /// The Soul of body `body`, which [`Closed::sight`] is asked for; the body itself where it has none.
+    pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
+        soul_of(tree, body)
     }
 
     /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
@@ -648,7 +563,7 @@ impl Closed {
     /// and no closed container keeps it from them: what the reader's own copy of the world shows by name. Where this is
     /// false the answer says "somebody". A private mark says who may use a thing, not who may see who stands there, so
     /// one reader is told of the others in a private house; a note many read leaves out a body private to anybody, as a
-    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here.
+    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here, as for [`Closed::hides_from`].
     /// Lookups up the tree only.
     pub(crate) fn tells_of(&self, tree: &Tree, id: Id, to: Option<Id>) -> bool {
         use replica::world_model::Audience;
@@ -704,12 +619,8 @@ impl Closed {
                 out.insert(n.id());
             }
             let container = self.kinds.contains_key(plain(n.kind().as_str()));
-            let on_top = |c: Handle| {
-                let child = tree.node(c).map(|c| c.id());
-                child.is_some_and(|c| Seen(self, tree, &[]).on_top(c, n.id()))
-            };
             for &c in tree.children(h).unwrap_or_default() {
-                todo.push((c, under || container && !on_top(c)));
+                todo.push((c, under || container));
             }
         }
         out
@@ -962,7 +873,7 @@ impl Withhold {
             named.applied(tree, part);
         }
         // Each node moved or made, and whose entry did it. (`went`: a node has another holder only by a transfer, as a
-        // `Reparent` keeps it; but one moved about in its container may stand on top of it from then on.)
+        // `Reparent` keeps it.)
         let mut moved: BTreeMap<Id, Actor> = BTreeMap::new();
         let mut went = false;
         for e in &part.effects {
@@ -977,14 +888,9 @@ impl Withhold {
                 Body::Changes(cs) => {
                     for c in cs {
                         match &c.change {
-                            Change::Reparent { node, .. } => {
-                                went = true;
+                            Change::Reparent { node, .. } | Change::Create { node, .. } => {
                                 moved.insert(*node, actor);
                             }
-                            Change::Create { node, .. } => {
-                                moved.insert(*node, actor);
-                            }
-                            Change::Motion(m) => went |= self.put_by.contains_key(&m.node),
                             Change::Remove { .. } => went = true,
                             _ => {}
                         }
@@ -1664,9 +1570,6 @@ pub(crate) fn actor_of_key(key: &Value) -> Option<Actor> {
     }
 }
 
-/// The parent a node in flight left, and its place there when that is kept ([`Inside::places`]).
-type Was = (Option<Id>, Option<At>);
-
 /// What the view tier's hub needs to keep a hiding place's contents to their audience in its streams (#3915): which
 /// nodes are closed containers, and each node's parent, from the world as built and then the log. A node is in a
 /// closed container when one is above it, at any depth (#7471): a thing a hidden Soul holds, a bag's contents put in a
@@ -1677,21 +1580,13 @@ pub struct Inside {
     /// The closed kinds, and the closed containers there are, each with its audience rule.
     kinds: BTreeMap<String, Rule>,
     containers: BTreeMap<Id, Rule>,
-    /// What the closed kinds have on top of them ([`Closed::of`]). For each container of such a kind that and its own
-    /// boxes as they are now, and for each node directly under one where it is: together they say what stands on it.
-    tops: BTreeMap<String, Tops>,
-    lids: BTreeMap<Id, (Tops, Option<Value>)>,
-    places: BTreeMap<Id, At>,
-    /// Whether an entry since [`Inside::turned`] was asked last put a thing on its container or into it from on top, as it
-    /// was moved about there or as the container's boxes changed: with no leave to say so.
-    turned: bool,
     /// Each node's parent, and each parent's children (for a removal's subtree), as the log has them: the frame of a
     /// create's pose, and of a transfer's leave (a reparent keeps its parent).
     parent: BTreeMap<Id, Id>,
     children: BTreeMap<Id, BTreeSet<Id>>,
-    /// Each transfer in flight, the node it moves and where it was: its arrival is kept to the same readers when it
-    /// lands in a closed container, a returned one goes back where it was, and a settled one is gone from here.
-    transfers: BTreeMap<Id, (Id, Was)>,
+    /// Each transfer in flight, the node it moves and the parent it left: its arrival is kept to the same readers when
+    /// it lands in a closed container, a returned one goes back where it was, and a settled one is gone from here.
+    transfers: BTreeMap<Id, (Id, Option<Id>)>,
     /// Each link made with an end in a closed container, in the world as built or by the log, and its ends: nobody
     /// standing by was told of it, so its ending is kept as its making was while an end is still inside (#8938). Once
     /// its ends are in the open the public's state has it, and its ending is told as any link's.
@@ -1721,13 +1616,6 @@ impl Facts for Inside {
         self.containers.get(&id)
     }
 
-    fn on_top(&self, child: Id, container: Id) -> bool {
-        match (self.lids.get(&container), self.places.get(&child)) {
-            (Some((tops, boxes)), Some(at)) => tops.bears(container, boxes.as_ref(), at),
-            _ => false,
-        }
-    }
-
     fn linked(&self, container: Id, ty: &str, soul: Id) -> bool {
         self.far_ends(container, ty)
             .any(|other| self.soul_of(other) == soul)
@@ -1751,7 +1639,6 @@ impl Inside {
     pub fn new(closed: &Closed) -> Inside {
         Inside {
             kinds: closed.kinds.clone(),
-            tops: closed.tops.clone(),
             kept: closed.kept.clone(),
             ..Inside::default()
         }
@@ -1806,7 +1693,10 @@ impl Inside {
     /// [`Closed::hides_from`] has it: the one who put a thing in and the world's creator are the sync thread's to
     /// know, and are not counted here.
     pub fn shows_to(&self, node: Id, soul: Id) -> bool {
-        self.hides(node) && !shut_from(self, node, soul, MOST_ABOVE)
+        self.hides(node)
+            && self
+                .above(node)
+                .is_some_and(|up| !keeps_from(self, up, soul))
     }
 
     /// Whether `node` is in a transfer's flight, or under the node that is: left, and not yet arrived, settled or
@@ -1826,7 +1716,7 @@ impl Inside {
         let mut at = node;
         for n in 1..=MOST_ABOVE {
             let p = *self.parent.get(&at)?;
-            if self.containers.contains_key(&p) && !self.on_top(at, p) {
+            if self.containers.contains_key(&p) {
                 return Some(n);
             }
             at = p;
@@ -1869,47 +1759,6 @@ impl Inside {
         }
     }
 
-    /// Where `node` is in its parent from now on: kept under a container whose top is told from its inside.
-    fn set_place(&mut self, node: Id, at: Option<At>) {
-        let kept = |p: &Id| self.lids.contains_key(p);
-        match at.filter(|_| self.parent.get(&node).is_some_and(kept)) {
-            Some(at) => self.places.insert(node, at),
-            None => self.places.remove(&node),
-        };
-    }
-
-    /// `node` is moved to `at` in the parent it has.
-    fn moved_about(&mut self, node: Id, at: At) {
-        let on = |s: &Inside| s.parent.get(&node).is_some_and(|p| s.on_top(node, *p));
-        let was = on(self);
-        self.set_place(node, Some(at));
-        self.turned |= on(self) != was;
-    }
-
-    /// What stands on `container`, of its children.
-    fn on_it(&self, container: Id) -> BTreeSet<Id> {
-        let children = self.children.get(&container).into_iter().flatten();
-        children
-            .copied()
-            .filter(|c| self.on_top(*c, container))
-            .collect()
-    }
-
-    /// Whether an entry since this was last asked put a thing on its container or into it with no leave.
-    pub(crate) fn turned(&mut self) -> bool {
-        std::mem::take(&mut self.turned)
-    }
-
-    /// Notes `node` when its kind is a closed container's, with its own boxes.
-    fn container(&mut self, node: Id, kind: &str, boxes: Option<&Value>) {
-        if let Some(rule) = self.kinds.get(plain(kind)) {
-            self.containers.insert(node, rule.clone());
-        }
-        if let Some(tops) = self.tops.get(plain(kind)) {
-            self.lids.insert(node, (tops.clone(), boxes.cloned()));
-        }
-    }
-
     /// Lets go of `node` and everything under it: the nodes let go.
     fn forget(&mut self, node: Id) -> BTreeSet<Id> {
         let mut todo = vec![node];
@@ -1926,8 +1775,6 @@ impl Inside {
                 }
             }
             self.containers.remove(&n);
-            self.lids.remove(&n);
-            self.places.remove(&n);
             self.keepers.remove(&n);
             // Its links go with it, as the tree ends a removed node's; a body settled elsewhere is no Soul's here.
             for l in self.links_at.get(&n).cloned().into_iter().flatten() {
@@ -1946,12 +1793,13 @@ impl Inside {
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             let Some(n) = tree.node(h) else { continue };
-            self.container(n.id(), n.kind().as_str(), n.fields().get(&F_SOLIDS));
+            if let Some(rule) = self.kinds.get(plain(n.kind().as_str())) {
+                self.containers.insert(n.id(), rule.clone());
+            }
             self.keeper(n.id(), n.kind().as_str());
             for &c in tree.children(h).unwrap_or_default() {
                 if let Some(child) = tree.node(c) {
                     self.set_parent(child.id(), Some(n.id()));
-                    self.set_place(child.id(), At::of(&child));
                 }
                 todo.push(c);
             }
@@ -2003,13 +1851,9 @@ impl Inside {
             }) => {
                 // Into a closed container: kept to the same readers. Taken out, with what it holds: from here on it is
                 // seen as usual, unless it comes back (a return).
-                let was = (
-                    self.parent.get(node).copied(),
-                    self.places.get(node).copied(),
-                );
+                let from = self.parent.get(node).copied();
                 self.set_parent(*node, Some(pose.frame.node));
-                self.set_place(*node, Some(pose.into()));
-                self.transfers.insert(*transfer, (*node, was));
+                self.transfers.insert(*transfer, (*node, from));
                 hit |= self.under(*node, &mut about);
             }
             Body::Transfer(TransferRec::Arrive { transfer, carried }) => {
@@ -2030,9 +1874,8 @@ impl Inside {
             }
             Body::Transfer(TransferRec::Return { transfer, .. }) => {
                 // The arrive was refused: the subtree is back where it was, in a closed container if it left one.
-                if let Some((node, (from, at))) = self.transfers.remove(transfer) {
+                if let Some((node, from)) = self.transfers.remove(transfer) {
                     self.set_parent(node, from);
-                    self.set_place(node, at);
                     hit |= self.under(node, &mut about);
                 }
             }
@@ -2149,16 +1992,13 @@ impl Inside {
     fn change(&mut self, c: &Change, about: &mut Vec<Id>) -> bool {
         match c {
             Change::Create {
-                node,
-                kind,
-                pose,
-                fields,
-                ..
+                node, kind, pose, ..
             } => {
-                self.container(*node, kind.as_str(), fields.get(&F_SOLIDS));
+                if let Some(rule) = self.kinds.get(plain(kind.as_str())) {
+                    self.containers.insert(*node, rule.clone());
+                }
                 self.keeper(*node, kind.as_str());
                 self.set_parent(*node, Some(pose.frame.node));
-                self.set_place(*node, Some(pose.into()));
                 self.under(*node, about)
             }
             Change::Remove { node } => {
@@ -2170,28 +2010,10 @@ impl Inside {
                 }
                 hit
             }
-            // Moved about in what holds it: on top of a container from now on, or in it, as it is set.
-            Change::Reparent { node, pose, .. } => {
-                self.moved_about(*node, pose.into());
-                self.under(*node, about)
-            }
-            Change::Motion(m) => {
-                self.moved_about(m.node, (&m.pose).into());
-                self.under(m.node, about)
-            }
-            Change::Set {
-                node, field, to, ..
-            } => {
-                if *field == F_SOLIDS && self.lids.contains_key(node) {
-                    let was = self.on_it(*node);
-                    if let Some((_, boxes)) = self.lids.get_mut(node) {
-                        *boxes = Some(to.clone());
-                    }
-                    self.turned |= self.on_it(*node) != was;
-                }
-                self.under(*node, about)
-            }
-            Change::Rows { node, .. } => self.under(*node, about),
+            Change::Reparent { node, .. }
+            | Change::Set { node, .. }
+            | Change::Rows { node, .. } => self.under(*node, about),
+            Change::Motion(m) => self.under(m.node, about),
             // A link with an end inside names that end (#8861).
             Change::Link { link, ty, ends, .. } => {
                 self.link(*link, ty.as_str(), *ends);
@@ -2677,6 +2499,15 @@ mod tests {
         /// A world whose crates show their contents to their `souls:opener` links and whose keys, closed too, to
         /// their owners.
         fn new() -> Both {
+            let h = header();
+            let root = h
+                .kinds
+                .iter()
+                .find(|k| k.as_str().starts_with("souls:place@"));
+            let mut tree = Tree::start(h.zone, root.unwrap().clone());
+            let base = FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1;
+            tree.apply(&h, &Part::read(&fixture_bytes(base).unwrap()).unwrap())
+                .unwrap();
             let rule = |r: &str| {
                 let json = format!(r#"{{"closed": {{"audience": {r}, "fields": []}}}}"#);
                 replica::rules::json::parse(&json).unwrap()
@@ -2688,19 +2519,6 @@ mod tests {
                 ),
                 ("souls:key".to_owned(), rule(r#"{"rule": "owner"}"#)),
             ]);
-            Both::of(closed)
-        }
-
-        fn of(closed: Closed) -> Both {
-            let h = header();
-            let root = h
-                .kinds
-                .iter()
-                .find(|k| k.as_str().starts_with("souls:place@"));
-            let mut tree = Tree::start(h.zone, root.unwrap().clone());
-            let base = FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1;
-            tree.apply(&h, &Part::read(&fixture_bytes(base).unwrap()).unwrap())
-                .unwrap();
             let mut inside = Inside::new(&closed);
             inside.seed(&tree);
             Both {
@@ -2726,11 +2544,7 @@ mod tests {
         fn agree(&self, ids: &[Id], when: &str) {
             let mut seeded = Inside::new(&self.closed);
             seeded.seed(&self.tree);
-            let hidden = self.closed.hidden(&self.tree);
             for &node in ids {
-                let hides = self.closed.hides(&self.tree, node);
-                assert_eq!(hidden.contains(&node), hides, "{when}: {}", show(node));
-                assert_eq!(self.inside.hides(node), hides, "{when}: {}", show(node));
                 for &body in ids {
                     let want = self.closed.hides_from(&self.tree, node, body);
                     let pair = format!("{when}: {} from {}", show(node), show(body));
@@ -2962,196 +2776,6 @@ mod tests {
     }
 
     #[test]
-    /// #3915: what stands on a closed container is not in it, and what is put into it is: both are its children. The
-    /// tree, the tree with a tick's entries, the log's reader, one begun from the tree and the sync copy's side give one
-    /// answer while a thing is set on it, moved about in it without leaving it and taken back; while the container is
-    /// turned over, put into another and looked into; and when its own boxes grow over what stood on it.
-    fn what_stands_on_a_closed_container_is_not_in_it() {
-        let crate_is = r#"{"closed": {"audience": {"rule": "linked", "link": "opener"}, "fields": []},
-            "geometry": {"bounds_mm": [600, 500, 600]},
-            "slots": {"within": {"at_mm": [0, 100, 0]}, "lid": {"at_mm": [200, 500, 0]}}}"#;
-        let crate_is = replica::rules::json::parse(crate_is).unwrap();
-        let mut b = Both::of(Closed::of(&[("souls:crate".to_owned(), crate_is)]));
-        let zone = b.h.zone;
-        let id = |n: u64| Id::new(zone.scope(), 3_915_500 + n).unwrap();
-        let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
-        let (outer, inner, roamer, borne, within, lid) = (id(1), id(2), id(3), id(4), id(5), id(6));
-        let (setter, looker) = (id(7), id(8));
-        let all = [
-            outer,
-            inner,
-            roamer,
-            borne,
-            within,
-            lid,
-            setter,
-            looker,
-            soul(1),
-            soul(2),
-        ];
-        let tall = |mm: u64| {
-            let row = [0, 0, 300, 300, 0, 0, mm].map(Value::Uint);
-            Value::Array(vec![Value::Array(row.into())])
-        };
-        let a_box = |node| {
-            let mut made = make(node, BOX, pose(zone, None));
-            if let Change::Create { fields, .. } = &mut made {
-                fields.insert(F_SOLIDS, tall(500));
-            }
-            made
-        };
-        let at = |container: Id, y: i64| {
-            let mut p = pose(container, None);
-            p.position = Vec3::new(0, y * 1_000, 0);
-            p
-        };
-        b.apply(vec![changes(
-            zone,
-            vec![
-                a_box(outer),
-                a_box(inner),
-                make(roamer, THING, pose(zone, None)),
-                make(borne, THING, pose(roamer, Some(1))),
-                make(within, THING, pose(inner, Some(1))),
-                make(lid, THING, pose(inner, Some(2))),
-                make(setter, BODY, pose(zone, None)),
-                make(looker, BODY, pose(zone, None)),
-                link(id(11), BODY_OF, [setter, soul(1)]),
-                link(id(12), BODY_OF, [looker, soul(2)]),
-            ],
-        )]);
-        let mut withhold = Withhold::new(b.closed.clone());
-        // What the second Soul is not told of, by every reader; asked before a tick's entries land as after.
-        let mut tick = |b: &mut Both, when: &str, by: Actor, mut effects: Vec<Effect>| {
-            for e in &mut effects {
-                e.envelope.actor = by;
-            }
-            let sight = |b: &Both, out: &[Effect]| {
-                all.map(|t| b.closed.sight((&b.tree, out), t, soul(2)) == InView::Kept)
-            };
-            let with = sight(b, &effects);
-            let part = b.apply(effects);
-            withhold.applied(&b.tree, &part);
-            b.agree(&all, when);
-            assert_eq!(with, sight(b, &[]), "{when}");
-            let kept = |n: u64, t: &Id| withhold.withheld(&b.tree, Some(Actor::Soul(soul(n))), *t);
-            let nodes = [outer, inner, roamer, borne, within, lid];
-            for t in nodes {
-                let hides = b.closed.hides_from(&b.tree, t, looker);
-                assert_eq!(kept(2, &t), hides, "{when}: {}", show(t));
-            }
-            // The second Soul is not told of these, and of those the first, who put things in, is.
-            let of = |n: u64| {
-                nodes
-                    .into_iter()
-                    .filter(|t| kept(n, t))
-                    .collect::<Vec<Id>>()
-            };
-            let (second, first) = (of(2), of(1));
-            let told: Vec<Id> = second.into_iter().filter(|t| !first.contains(t)).collect();
-            (of(2), told)
-        };
-        let (one, god) = (Actor::Soul(soul(1)), Actor::Creator(soul(3)));
-        let none = Vec::new;
-        let h = b.h.clone();
-        // Moved about in the node that has it, from place `slot` there.
-        let set = |node: Id, slot: Option<u64>, to: Pose| {
-            let from = Frame {
-                node: to.frame.node,
-                slot,
-            };
-            let moved = Change::Reparent {
-                node,
-                from,
-                pose: to,
-            };
-            vec![changes(node, vec![moved])]
-        };
-        let on = hand(&h, id(20), roamer, at(inner, 500));
-        let seen = tick(&mut b, "set on the lid", one, on);
-        assert_eq!(seen, (vec![within], none()));
-        let slid = || set(roamer, None, at(inner, 100));
-        let back = || set(roamer, None, at(inner, 500));
-        let seen = tick(&mut b, "slid into it", one, slid());
-        assert_eq!(seen, (vec![roamer, borne, within], vec![roamer, borne]));
-        let seen = tick(&mut b, "and out again", god, back());
-        assert_eq!(seen, (vec![within], none()));
-        // Who put it in once is nobody for the next time.
-        let seen = tick(&mut b, "the creator puts it in", god, slid());
-        assert_eq!(seen, (vec![roamer, borne, within], none()));
-        tick(&mut b, "and back on it", god, back());
-
-        // The container turned over, carried and set upright: nothing that lies on it or in it has moved.
-        let over = Quat::new(0, 1 << 30, 0, 0).unwrap();
-        for (when, turn) in [("turned over", over), ("upright", Quat::IDENTITY)] {
-            let mut to = pose(zone, None);
-            to.orientation = turn;
-            let seen = tick(&mut b, when, one, set(inner, None, to));
-            assert_eq!(seen, (vec![within], none()), "{when}");
-        }
-        // Put into another: that one keeps them all, but from the one who put it there. What it was given is still its.
-        let into = hand(&h, id(21), inner, pose(outer, Some(1)));
-        let seen = tick(&mut b, "put into another", one, into);
-        assert_eq!(seen.0, vec![inner, roamer, borne, within, lid]);
-        assert_eq!(seen.1, vec![inner, roamer, borne, lid]);
-        let looks = |n: u64, at: Id| changes(at, vec![link(id(n), "souls:opener", [at, looker])]);
-        let seen = tick(&mut b, "the outer looked into", one, vec![looks(30, outer)]);
-        assert_eq!(
-            seen.0,
-            vec![within],
-            "the inner one keeps what is in it alone"
-        );
-        // Set on top of the outer one instead, all of it stands in the open.
-        tick(
-            &mut b,
-            "set on the outer",
-            one,
-            set(inner, Some(1), at(outer, 500)),
-        );
-        let ends = changes(outer, vec![Change::Unlink { link: id(30) }]);
-        let seen = tick(&mut b, "the outer shut", one, vec![ends]);
-        assert_eq!(seen, (vec![within], none()));
-
-        // A hand-off refused where it was going: it is back where it stood, and so is what is said of it.
-        let mut refused = hand(&h, id(23), roamer, pose(zone, None));
-        let back = TransferRec::Return {
-            transfer: id(23),
-            reason: Name::new("souls:refused").unwrap(),
-        };
-        refused[1] = entry(inner, Body::Transfer(back));
-        b.apply(refused);
-        b.agree(&all, "a hand-off refused");
-        assert!(!b.closed.hides(&b.tree, roamer) && b.inside.places.contains_key(&roamer));
-        // The container grown over the spot (its boxes are set after it is made): what stood there is inside it now.
-        let grown = |mm| {
-            let to = tall(mm);
-            let set = Change::Set {
-                node: inner,
-                field: F_SOLIDS,
-                to,
-                by: None,
-            };
-            vec![changes(inner, vec![set])]
-        };
-        b.apply(grown(700));
-        b.agree(&all, "grown over it");
-        assert!(b.closed.hides_from(&b.tree, roamer, looker) && !b.closed.hides(&b.tree, lid));
-        b.apply(grown(500));
-        b.agree(&all, "as it was");
-        assert!(!b.closed.hides(&b.tree, roamer));
-
-        // The rule of the stored forms begun before: all it bears is in it.
-        let before = b.closed.with_tops(false);
-        assert_eq!(
-            [roamer, borne, within, lid].map(|t| before.hides(&b.tree, t)),
-            [true; 4]
-        );
-        // Gone, and nothing of it is kept.
-        b.apply(vec![changes(inner, vec![Change::Remove { node: inner }])]);
-        assert!(!b.inside.lids.contains_key(&inner) && !b.inside.places.contains_key(&roamer));
-    }
-
-    #[test]
     /// #3915: what a Soul may see is one question with one answer, over every pair of a thing and a Soul, whatever a tick
     /// writes: asked of the tree with that tick's entries it is what it is of the tree they leave. It is what the
     /// closed containers above, the audience of each node above and the Soul's own body say; and what a Soul may see the
@@ -3309,20 +2933,8 @@ mod tests {
                 *said.entry(want).or_default() += 1;
             }
             let sees = |t: Id, n: u64| b.closed.sight((tree, &[]), t, soul(n));
-            // What goes to everyone names what a Soul nobody has told of anything may see, and no more.
-            let containers = Containers::of(&b.closed, tree);
-            for t in things.into_iter().filter(|t| tree.handle(*t).is_some()) {
-                let named = !b.closed.hidden_from_all(tree, t);
-                assert_eq!(named, sees(t, 99) == InView::Shown, "{tick}: {}", show(t));
-                let words = format!("{} is near", show(t));
-                let kept = |id| b.closed.hidden_from_all(tree, id);
-                let said = unsaid(tree, &containers, &words, &[], &kept);
-                let unseen = format!("{UNSEEN} is near");
-                assert_eq!(said, (!named).then_some(unseen), "{tick}: {words}");
-            }
             match tick {
                 "things shown to one audience alone" => {
-                    assert!(b.closed.hidden_from_all(tree, ones));
                     assert_eq!(
                         [1, 2, 3].map(|n| sees(ones, n) == InView::Shown),
                         [true, false, false]
