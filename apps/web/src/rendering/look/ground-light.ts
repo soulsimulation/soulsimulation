@@ -21,8 +21,9 @@
 import * as THREE from 'three';
 import { GRADE_A } from '../../atmosphere/grade.ts';
 import type { Daylight } from '../../daylight.ts';
-import { floorSeen, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
+import { floorSeen, HALL_DEEP, HALL_GLSL, planHall, LOOKS, SEEN, onDome, SUM_SHELL_GLSL, thickPanes, upFor, type HallPlan } from './hall-light.ts';
 import { UNDO_TONE } from './inside-mirror.ts';
+import { placedFiles } from './placed-files.ts';
 import type { ShellMask } from './shell-mask.ts';
 
 export type GroundLightTuning = { strength: number; lamps: number; walls: number; across: number; cut: number; roof: number; high: number };
@@ -59,12 +60,14 @@ export function commonLevel(heights: ArrayLike<number>): number | null {
 
 type Drawn = THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
 /** What is not ground: the sky, bodies, glow, what another drawing stands in for, the ground's own small stones (they come
- *  and go with the viewer), and for `roofs` whatever light comes through. `key` changes when a thing comes or goes. */
+ *  and go with the viewer), and for `roofs` whatever light comes through. `key` changes when a thing comes or goes, not
+ *  when another level of detail of it is drawn. */
 export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clear: THREE.Object3D[]; hooked: THREE.Object3D[]; lights: THREE.Light[]; key: number } {
   const out = { left: [] as THREE.Object3D[], clear: [] as THREE.Object3D[], hooked: [] as THREE.Object3D[], lights: [] as THREE.Light[], key: 0 };
-  const visit = (o: THREE.Object3D, sky: boolean) => {
+  const files = placedFiles(), named = new Set<THREE.Object3D>(), add = (n: number) => { out.key = (Math.imul(out.key, 31) + n) | 0; };
+  const visit = (o: THREE.Object3D, sky: boolean, file: THREE.Object3D | null) => {
     if (!o.visible) return;
-    sky ||= o.name.startsWith('atmosphere');
+    sky ||= o.name.startsWith('atmosphere'); file ??= files.get(o) ?? null;
     if ((o as THREE.Light).isLight) out.lights.push(o as THREE.Light);
     const d = o as Drawn;
     if (d.isMesh || d.isPoints || d.isLine || d.isSprite) {
@@ -73,12 +76,12 @@ export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clea
       else {
         if (m.transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0) out.clear.push(o);
         if (o.onBeforeRender !== PLAIN && !(d as unknown as THREE.BatchedMesh).isBatchedMesh) out.hooked.push(o);   // a batch chooses there what this camera sees
-        out.key = (Math.imul(out.key, 31) + o.id * 7 + d.geometry.id + ((d as unknown as THREE.InstancedMesh).count ?? 0)) | 0;
+        if (!file) add(o.id * 7 + d.geometry.id + ((d as unknown as THREE.InstancedMesh).count ?? 0)); else if (!named.has(file)) { named.add(file); add(file.id * 7); }
       }
     }
-    for (const c of o.children) visit(c, sky);
+    for (const c of o.children) visit(c, sky, file);
   };
-  visit(scene, false);
+  visit(scene, false, null);
   return out;
 }
 
@@ -128,7 +131,7 @@ type Seen = { place: Place; colour: THREE.WebGLRenderTarget; ground: THREE.WebGL
 type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE.Vector3 };
 
 /** What the materials read. `uGroundLight` rgb is what the grid adds to the light from below (less than 0 where the ground
- *  sends back less than the page takes for granted); a: in a hall, how high it is there over the grid's foot, else 0. Its
+ *  sends back less than the page takes for granted); a: how deep in a hall it is there (HallPlan.deep), 0 where there is none. Its
  *  last layer is no place: its first pixel is what the sky's map alone takes for granted from below, for materials without
  *  that map; its second, in a hall, what the walls send down less what the open sky does. */
 export const groundLight = {
@@ -145,16 +148,12 @@ vec3 inGroundLight( vec3 world, vec3 least, vec3 size ) {
   float up = log2( 1.0 + max( world.y - least.y, 0.0 ) / ${NEAR.toFixed(2)} ) / log2( 1.0 + size.y / ${NEAR.toFixed(2)} );
   return vec3( ( world.xz - least.xz ) / size.xz, ( min( up, 1.0 ) * ${(LAYERS - 1).toFixed(1)} + 0.5 ) / ${(LAYERS + 1).toFixed(1)} );
 }`;
-/** Metres in front of a side that must still be in the hall for that side to have the hall's light. The grid is coarse: a trace
- *  of the hall reaches up to a cell (across / 96) past its wall, and there the foot of the wall's OUTER side was lit as the
- *  inside is, in dark arcs, one for every cell that the wall crosses. */
-export const FACED = 5;
-/** How much a side is in a hall: `there` and `ahead` are the grid's a where it looks at and FACED metres in front of it, `high`
- *  how high it stands over the grid's foot. */
+/** Metres in front of a side where it is asked whether it stands in the hall: clear of its own wall, which the grid is too coarse for. */
+export const AHEAD = 3.5;
+/** How much a side is in a hall, where the grid's a in front of it is `deep`: a wall's outer side is not, at whatever height and
+ *  under whatever hangs over it, and at a window's edge or a door it goes over in some metres, never in a line. */
 export const IN_THE_HALL = /* glsl */`
-float inTheHall( float there, float ahead, float high ) {
-  return smoothstep( - 1.5, 0.5, there - high ) * step( 0.01, there ) * smoothstep( 0.0, 1.0, ahead );
-}`;
+float inTheHall( float deep ) { return smoothstep( ${(HALL_DEEP - 2).toFixed(1)}, ${(HALL_DEEP + 2).toFixed(1)}, deep ); }`;
 /** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
 export const GROUND_LIGHT_GLSL = /* glsl */`
 uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform vec4 uGroundLightAround; uniform float uGroundLightOn;
@@ -166,9 +165,8 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return vec3( 0.0 );
   vec4 c = textureLod( uGroundLight, at, 0.0 );
-  // under the roof of a hall and not on it: a little way out along the side's own direction
-  float ahead = c.a > 0.0 && front < ${FACED.toFixed(1)} ? textureLod( uGroundLight, inGroundLight( world + vec3( n.x, 0.0, n.z ) * ${FACED.toFixed(1)}, uGroundLightMin, uGroundLightSize ), 0.0 ).a : c.a;
-  float hall = inTheHall( c.a, ahead, world.y + 2.5 * n.y - uGroundLightMin.y );
+  // far out in the open or deep in the hall that one lookup says it all: the other place is less than ${(2 * HALL_DEEP).toFixed(0)} m from it
+  float hall = inTheHall( c.a > 0.0 && c.a < ${(2 * HALL_DEEP - 0.01).toFixed(2)} ? textureLod( uGroundLight, inGroundLight( world + n * ${AHEAD.toFixed(1)}, uGroundLightMin, uGroundLightSize ), 0.0 ).a : c.a );
   vec3 granted = hasSkyMap ? vec3( 0.0 ) : texelFetch( uGroundLight, ivec3( 0, 0, ${LAYERS} ), 0 ).rgb, walls = hall > 0.0 ? texelFetch( uGroundLight, ivec3( 1, 0, ${LAYERS} ), 0 ).rgb : vec3( 0.0 );
   return ( ( c.rgb + granted ) * ( 0.5 - 0.5 * n.y ) + walls * hall * ( 0.5 + 0.5 * n.y ) ) * near * uGroundLightOn;
 }`;
@@ -196,10 +194,16 @@ const EASE = 0.3;
 const COMES_UP = 1.5;
 /** Frames between two times the hall's light is worked out, and how far it goes towards the new value each time. */
 const FOLLOW_AGAIN = 6, FOLLOWS = 0.25;
+/** Seconds in which a hall's light comes, goes, or goes over into another hall's: then it follows every frame, a little at a time. */
+const GOES_OVER = 1;
+/** Seconds the walls' light takes to come up: it is ready some time after the page opens, and must not be seen to begin. */
+export const WALLS_UP = 6;
 /** Nothing has changed: one part of the work in this many frames, so that what creeps (the sun, a shadow) is still followed. */
 const RESTS = 8;
 /** Frames of full work after a change, by which all layers are near their new value; and what counts as one. */
 const AWAKE = 80, CHANGED = 0.03;
+/** A closed hall the light is worked out for; `seen`: looked at all round, and summed up in `shell`. */
+type Hall = { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; deep: THREE.Data3DTexture; views: THREE.WebGLRenderTarget; next: number; seen: boolean; thick: ReturnType<typeof thickPanes>; lit: boolean };
 /** Does this light differ from that by more than `CHANGED`, measured against the brighter of the two in each group of three? */
 export function lightChanged(was: ArrayLike<number>, now: ArrayLike<number>): boolean {
   if (was.length !== now.length) return true;
@@ -235,7 +239,11 @@ export class GroundLight {
   private over = false;
   private frames = 0;
   private here = 0;
-  private hall: { mask: ShellMask; plan: HallPlan; map: THREE.DataTexture; views: THREE.WebGLRenderTarget; next: number; /** Summed up, in `shell`. */ seen: boolean; thick: ReturnType<typeof thickPanes>; lit: boolean } | null = null;
+  private hall: Hall | null = null;
+  /** The hall that takes its place as soon as it has been looked at all round; until then the old one's light stays. */
+  private coming: Hall | null = null;
+  /** The shell has gone, and its light goes too; and the seconds left in which a new hall's light goes over into the last one's. */
+  private going = false; private changing = 0;
   /** The plan of a hall, while it is worked out. */
   private planning: { mask: ShellMask; work: ReturnType<typeof planHall> } | null = null;
   /** The shell that held no hall: not looked at again. */
@@ -282,8 +290,9 @@ export class GroundLight {
       if (!this.work && (shot ? settling || this.frames % SETTLE === 0 || this.movedOn(now) : seconds - this.lookedAt >= LOOK_AGAIN || this.movedOn(now))) this.plan(now);
       if (this.work) do this.step(now); while (shot && this.work);
       if (!this.ready) return;
-      if (now.shell?.mask !== this.hall?.mask) this.enter(now);
-      if (this.hall && this.hall.next < 12 && !this.work) do this.lookRound(now); while (shot && this.hall.next < 12);
+      if (now.shell?.mask !== (this.coming ?? this.hall)?.mask) this.enter(now); else this.going = false;
+      const looking = this.coming ?? this.hall;
+      if (looking && looking.next < 12 && !this.work) do this.lookRound(now, looking); while (shot && looking.next < 12);
       const all = settling || !this.filled;
       if (all || shot || this.awake(now)) {
         this.relight(now);
@@ -293,7 +302,8 @@ export class GroundLight {
         const part = this.turn = (this.turn + 1) % (LAYERS + 2);
         if (part === 0) this.relight(now); else if (part === 1) this.follow(now, false, true); else this.nextLayer(now, EASE);
       }
-      this.filled = true;
+      this.filled = true; this.changing = Math.max(0, this.changing - now.dt);
+      if (this.going && this.walled <= 0) this.leave();
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
       this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here;
@@ -309,8 +319,9 @@ export class GroundLight {
     w[0] = this.grid; w[1] = this.drawings; w[2] = this.hall?.mask; w[3] = this.hall?.seen; w[4] = scene.environment; w[5] = lamps?.uVolume.value;
     if (lightChanged(this.lightThen, n) || w.some((o, i) => o !== this.thingsThen[i])) { this.lightThen.set(n); w.forEach((o, i) => { this.thingsThen[i] = o; }); this.awakeFor = AWAKE; }
     if (this.awakeFor > 0) { this.awakeFor--; return true; }
-    return !!this.hall?.seen && this.walled < 1;
+    return this.goesOver;
   }
+  private get goesOver() { return this.going || this.changing > 0 || (!!this.hall?.seen && this.walled < 1); }
   /** Draw it all anew: the values changed. */
   forget() { this.leave(); this.planning = null; this.noHall = null; this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
 
@@ -445,20 +456,28 @@ export class GroundLight {
 
   /** The shell of the hall has come, gone or changed. */
   private enter({ shell, tuning, shot }: GroundLightNow) {
-    if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) { this.leave(); this.planning = null; return; }
-    if (this.planning?.mask !== shell.mask) { this.leave(); this.planning = { mask: shell.mask, work: planHall(shell.mask) }; }
+    if (!shell || shell.mask === this.noHall || !(tuning.walls > 0)) {
+      this.planning = null; this.drop(this.coming); this.coming = null;
+      if (this.hall?.seen && tuning.walls > 0 && !shot) this.going = true; else this.leave();
+      return;
+    }
+    this.going = false;
+    if (this.planning?.mask !== shell.mask) { this.planning = { mask: shell.mask, work: planHall(shell.mask) }; }
     const until = performance.now() + PLAN_MS; let r = this.planning.work.next(); while (!r.done && (shot || performance.now() < until)) r = this.planning.work.next();
     if (!r.done) return;
     const plan = r.value; this.planning = null; if (!plan) { this.noHall = shell.mask; return; }
     const map = new THREE.DataTexture(Uint16Array.from(plan.data, THREE.DataUtils.toHalfFloat), plan.nx, plan.nz, THREE.RGFormat, THREE.HalfFloatType); map.minFilter = map.magFilter = THREE.LinearFilter; map.needsUpdate = true;
+    const deep = new THREE.Data3DTexture(plan.deep, plan.nx, plan.ny, plan.nz); deep.format = THREE.RedFormat; deep.unpackAlignment = 1; deep.minFilter = deep.magFilter = THREE.LinearFilter; deep.needsUpdate = true;
     this.eye.position.copy(plan.middle);
-    this.hall = { mask: shell.mask, plan, map, views: this.colourTarget(SEEN * 6, SEEN * 2), next: 0, seen: false, thick: null, lit: false };
+    const hall: Hall = { mask: shell.mask, plan, map, deep, views: this.colourTarget(SEEN * 6, SEEN * 2), next: 0, seen: false, thick: null, lit: false };
+    if (this.hall?.seen) { this.drop(this.coming); this.coming = hall; } else { this.leave(); this.hall = hall; }
     this.frames = 0;   // a still picture settles anew
   }
-  private leave() { this.hall?.map.dispose(); this.hall?.views.depthTexture?.dispose(); this.hall?.views.dispose(); if (this.hall) this.noted = null; this.hall = null; this.walled = 0; }
+  private drop(hall: Hall | null) { hall?.map.dispose(); hall?.deep.dispose(); hall?.views.depthTexture?.dispose(); hall?.views.dispose(); }
+  private leave() { this.drop(this.hall); this.drop(this.coming); if (this.hall) this.noted = null; this.hall = this.coming = null; this.walled = this.changing = 0; this.going = false; }
   /** One of the twelve pictures of the shell from the middle of the hall: its frame six times, then its panes. */
-  private lookRound(now: GroundLightNow) {
-    const h = this.hall!, n = h.next % 6, panes = h.next >= 6, { scene, shell, renderer } = now, { lights, hooked } = sortScene(scene), left: THREE.Object3D[] = [], glass: THREE.Mesh[] = [];
+  private lookRound(now: GroundLightNow, h: Hall) {
+    const n = h.next % 6, panes = h.next >= 6, { scene, shell, renderer } = now, { lights, hooked } = sortScene(scene), left: THREE.Object3D[] = [], glass: THREE.Mesh[] = [];
     scene.traverseVisible((o) => {
       const m = o as Drawn; if (!m.isMesh && !m.isPoints && !m.isLine && !m.isSprite) return;
       const { transparent, transmission = 0 } = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshPhysicalMaterial;
@@ -468,22 +487,24 @@ export class GroundLight {
     this.draw(now, h.views, left, null, [n * SEEN, panes ? SEEN : 0, SEEN, SEEN], lights, hooked, this.eye);
     if (++h.next < 12) return;
     h.thick = thickPanes(glass, now.glass ?? {}); h.seen = true;
-    const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell);
+    const u = this.sums.uniforms; u.uSeen.value = h.views.texture; u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil; this.fill(renderer, this.sums, this.shell); this.frames = 0;
+    if (h !== this.coming) return;
+    h.lit = this.hall!.lit; this.drop(this.hall); this.hall = h; this.coming = null; this.changing = GOES_OVER; // what the last one sent is still there, and changes from that
   }
   /** What the hall's light is made of just now, that light, and what the materials read of it. */
   private follow(now: GroundLightNow, settling: boolean, due = false) {
-    const { renderer, light, tuning, shot } = now, h = this.hall;
-    if (!(shot ? settling : due || this.follows++ % FOLLOW_AGAIN === 0) && this.noted === this.grid) return;
+    const { renderer, light, tuning, shot, dt } = now, h = this.hall, over = !shot && this.goesOver;
+    if (!(shot ? settling : due || over || this.follows++ % FOLLOW_AGAIN === 0) && this.noted === this.grid) return;
     const u = this.asks.uniforms, s = this.shine.uniforms, n = this.notes.uniforms; [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uMin.value.copy(s.uMin.value as THREE.Vector2); u.uAcross.value = tuning.across;
     for (const k of ['uSky', 'uSkyLod', 'uSkyPower', 'uVolume', 'uHall', 'uHallMin', 'uHallSize', 'uHallFoot']) u[k].value = s[k].value;
     u.uVolumeMin.value.copy(s.uVolumeMin.value); u.uVolumeSize.value.copy(s.uVolumeSize.value); u.uVolumeLight.value.copy(s.uVolumeLight.value);
     this.fill(renderer, this.asks, this.facts);
-    const plain = (n.uPlainSky.value as THREE.Color).copy(light.hemi.color).multiplyScalar(light.hemi.intensity); n.uFacts.value = this.facts.texture; n.uSent.value = this.sent.texture; n.uWalls.value = this.walled = !h?.seen ? 0 : shot ? 1 : Math.min(1, this.walled + 0.1);
+    const plain = (n.uPlainSky.value as THREE.Color).copy(light.hemi.color).multiplyScalar(light.hemi.intensity); n.uFacts.value = this.facts.texture; n.uSent.value = this.sent.texture; n.uWalls.value = this.walled = !h?.seen ? 0 : shot ? 1 : Math.min(1, Math.max(0, this.walled + (this.going ? -dt : dt) / WALLS_UP));
     if (h?.seen) {
       const v = this.sends.uniforms, { sun } = light; v.uFacts.value = this.facts.texture; v.uShell.value = this.shell.texture; v.uHow.value.set(tuning.walls, floorSeen(h.plan), h.thick ? 1 : 0); v.uSky.value.copy(plain);
       if (h.thick) { v.uThrough.value.copy(h.thick.through); v.uGlow.value.copy(h.thick.glow); }
       v.uSun.value.copy(sun.color).multiplyScalar(sun.intensity * onDome(toSun.copy(sun.position).sub(sun.target.position).normalize().y));
-      this.blend(renderer, this.sends, this.sent, h.lit && !shot ? FOLLOWS : 1); h.lit = true;
+      this.blend(renderer, this.sends, this.sent, !h.lit || shot ? 1 : over ? 1 - Math.exp(-4 * dt / GOES_OVER) : FOLLOWS); h.lit = true;
     }
     this.fill(renderer, this.notes, this.grid.target, LAYERS); this.noted = this.grid;
   }
@@ -607,7 +628,7 @@ export class GroundLight {
 
   private readonly rays = eased(screen({
     uOpen: { value: null }, uUnder: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 },
-    uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainGround: { value: new THREE.Color() }, ...inHall(),
+    uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainGround: { value: new THREE.Color() }, ...inHall(), uHallDeep: { value: null }, uHallHigh: { value: 0 },
   }, /* glsl */`
     ${IN_HALL}
     uniform vec3 uPlainGround; uniform sampler2D uOpen, uUnder, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uSkyLod, uSkyPower; uniform samplerCube uSky;
@@ -618,6 +639,11 @@ export class GroundLight {
       vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * ( 2.0 - f ), w2 = 1.0 - w0 - w1 - w3;
       vec2 a = w0 + w1, b = w2 + w3, x = ( i - 0.5 + w1 / a ) / size, y = ( i + 1.5 + w3 / b ) / size;
       return a.y * ( a.x * textureLod( uLit, x, lod ) + b.x * textureLod( uLit, vec2( y.x, x.y ), lod ) ) + b.y * ( a.x * textureLod( uLit, vec2( x.x, y.y ), lod ) + b.x * textureLod( uLit, y, lod ) );
+    }
+    uniform highp sampler3D uHallDeep; uniform float uHallHigh;
+    float howDeep( vec3 world ) { // outside its box, less by the way to it
+      vec3 size = vec3( uHallSize.x, uHallHigh, uHallSize.y ), at = world - vec3( uHallMin.x, uHallFoot, uHallMin.y ), near = clamp( at, vec3( 0.0 ), size );
+      return uHallSize.x > 0.0 ? max( 0.0, ${(2 * HALL_DEEP).toFixed(1)} * textureLod( uHallDeep, near / size, 0.0 ).r - distance( at, near ) ) : 0.0;
     }
     void main() {
       vec4 here = textureLod( uGround, vAt, 0.0 ); float inside = smoothstep( 0.1, 0.5, textureLod( uGround, vAt, 1.0 ).g ), y = max( uHigh, here.r + 0.05 );
@@ -636,11 +662,12 @@ export class GroundLight {
       }
       float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - inside * smoothstep( -0.2, 0.2, uHigh - here.b ) );
       vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
-      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), walled * max( 0.0, uHallFoot + hall.g - uMin.y ) );
+      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), howDeep( vec3( uMin.x + vAt.x * uAcross, uHigh, uMin.z + vAt.y * uAcross ) ) );
     }`));
   private gather({ tuning, renderer, light }: GroundLightNow, layer: number, ease: number) {
     const u = this.rays.uniforms, s = this.shine.uniforms;
     [u.uOpen.value, u.uUnder.value] = this.lit.textures; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength;
+    u.uHallDeep.value = this.hall?.seen ? this.hall.deep : null; u.uHallHigh.value = this.hall ? this.hall.mask.box[4] - this.hall.mask.box[1] : 0;
     u.uSky.value = s.uSky.value; u.uSkyLod.value = s.uSkyLod.value; u.uSkyPower.value = s.uSkyPower.value;
     (u.uPlainGround.value as THREE.Color).copy(light.hemi.groundColor).multiplyScalar(light.hemi.intensity);
     this.blend(renderer, this.rays, this.grid.target, ease, layer);
