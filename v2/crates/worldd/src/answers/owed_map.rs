@@ -11,14 +11,15 @@
 //! that is so, the map is kept and the bodies alone are placed on it again off the clock, as an edit's are (B12b). In a
 //! crowd of 50 a load had waited 42 s: 16 of its 21 refusals were `edit.body-stale`, two seconds apart.
 //!
-//! A thing that goes over the ground by itself (#4932) stands only between two of its ways. Once it has gone on, the
-//! walkers are owed the ground it stood on; once it is put down, it is owed its map like a load.
+//! A thing that goes over the ground by itself (#4932, #10182) stands only between two of its ways. While it stands and
+//! somebody is about, it is owed its map like a load put down, so they go round it instead of standing before it until it
+//! leaves; once it has gone on, the walkers are owed the ground it stood on. With nobody about a stop costs no map.
 //!
 //! Whoever sits in the load came with it: that it lies there takes nothing from them. Whether they could still get out
 //! when they get up is judged as for anybody, so a load that would shut its own rider in waits for its map too.
 use super::*;
 use crate::measures::OWED_MAPS;
-use replica::schedule::F_STEER;
+use replica::schedule::{F_STEER, calls::F_CALLS};
 use replica::tree::{Place, Tree};
 use replica::world_model::show;
 
@@ -113,6 +114,11 @@ impl Owing {
     pub(super) fn any(&self) -> bool {
         !self.loads.is_empty()
     }
+
+    /// The loads still owed their map.
+    pub(super) fn loads(&self) -> impl Iterator<Item = Id> + '_ {
+        self.loads.keys().copied()
+    }
 }
 
 /// One owed map asked for: the load, where it lies, and the transfer its part is written as (in no log).
@@ -122,14 +128,14 @@ pub(super) struct Ask {
     pub lies: Lies,
     pub transfer: Id,
     /// What the world has in the fields that say whether it goes on its way ([`WAY`]).
-    pub way: [Value; 1],
+    pub way: [Value; 2],
 }
 
 /// The fields that say whether a thing goes over the ground by itself, and has no place there meanwhile.
-const WAY: [u64; 1] = [F_STEER];
+const WAY: [u64; 2] = [F_STEER, F_CALLS];
 
 /// What `tree` has in them of the thing `id`: an empty map for a field it does not have, as one is that was taken away.
-fn way_of(tree: &Tree, id: Id) -> [Value; 1] {
+fn way_of(tree: &Tree, id: Id) -> [Value; 2] {
     let node = tree.handle(id).and_then(|h| tree.node(h));
     WAY.map(|f| {
         let held = node.as_ref().and_then(|n| n.fields().get(&f).cloned());
@@ -454,12 +460,13 @@ impl Clock {
                 _ => {}
             }
         }
-        // The ground that what goes by itself has left.
-        for id in self.engine.iter().flat_map(|e| e.gone_on()) {
+        // What comes and goes by itself: where it stands, while somebody is about or the walkers have it elsewhere yet;
+        // and the ground it has left.
+        for (id, near) in self.engine.iter().flat_map(|e| e.comes_and_goes()) {
             let (Some(is), Some(has)) = (lies(live, id), lies(&b.town.tree, id)) else {
                 continue;
             };
-            let owed = is.2 && !has.2;
+            let owed = is != has && if is.2 { !has.2 } else { near || !has.2 };
             let asked = self.owed.loads.get(&id).is_some_and(|o| o.lies == is);
             if owed && !asked {
                 self.owed.loads.insert(id, Owed::new(is, now, false));
@@ -676,7 +683,7 @@ impl Clock {
         let part = Arc::clone(&maps.part);
         let checker = maps.checker.take();
         // The world has the load there already: only the map is written.
-        b.commit_map(maps, || {
+        b.commit_map(&mut maps, || {
             Ok(sim::edit::Committed {
                 part: Arc::clone(&part),
                 names: BTreeMap::new(),
@@ -685,7 +692,8 @@ impl Clock {
         .map_err(refused)?;
         #[cfg(debug_assertions)]
         if std::env::var_os("WORLDD_TEST_MAP").is_some() {
-            compare(self.replica.tree(), b, load);
+            let others = self.owed.loads.keys().filter(|id| **id != load).count();
+            compare(self.replica.tree(), b, load, others);
         }
         if let Some(w) = &self.walkers {
             w.caught_up(part, checker);
@@ -741,9 +749,9 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
 }
 
 /// A served test's look (`WORLDD_TEST_MAP`): whether the walkers' map about `load` is the one a start builds from the
-/// world as it is, for every class, each 20 mm.
+/// world as it is, for every class, each 20 mm. `others`: the things still owed theirs, which a start has already.
 #[cfg(debug_assertions)]
-fn compare(live: &Tree, b: &Bodies, load: Id) {
+fn compare(live: &Tree, b: &Bodies, load: Id, others: usize) {
     let ground = b.town.ground;
     let doors = sim::links::Doors::new(
         b.town.doors.header.clone(),
@@ -781,5 +789,5 @@ fn compare(live: &Tree, b: &Bodies, load: Id) {
             }
         }
     }
-    eprintln!("worldd: test-map differ={differ} shut={shut} cells={cells}");
+    eprintln!("worldd: test-map differ={differ} shut={shut} cells={cells} others={others}");
 }

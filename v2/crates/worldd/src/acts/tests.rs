@@ -405,6 +405,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
             door: None,
             ring: None,
             aim: None,
+            taken: None,
         },
     };
     let line = FormQuestion {
@@ -560,6 +561,7 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     planning.ask(key, body, question(Vec3::ZERO), &map);
     let old = FormAnswer {
@@ -649,6 +651,7 @@ fn s8_a_form_walk_question_is_sent_once_while_it_is_out() {
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     let mut planning = Planning::default();
     let mut out = BTreeMap::new();
@@ -721,6 +724,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     let mut planning = Planning::default();
     let (mut out, mut answers, mut sent) = (BTreeMap::new(), BTreeMap::new(), 0);
@@ -5896,4 +5900,76 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
             assert_eq!(named, if right { Ok(()) } else { Err(missing) });
         }
     }
+}
+
+/// #10179: a thing the world moves by itself is where its walk has it: an act on it is measured there ([`node_where`]),
+/// a walk to it goes there ([`running_step`]), and what is near is indexed there ([`Here::of`]); without a time, and for
+/// everything else, nothing changes.
+#[test]
+fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
+    use replica::effects::Cause;
+    use replica::roam::{F_ROAM, Moved, Walk};
+    const M: i64 = 1_000_000;
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+    let mut tree = im.tree;
+    let thing = {
+        let on = tree.children(tree.handle(ground).unwrap()).unwrap();
+        let placed =
+            |h: &&replica::tree::Handle| tree.node(**h).is_some_and(|n| n.place().is_some());
+        tree.node(*on.iter().find(placed).unwrap()).unwrap().id()
+    };
+    let kinds = Json::Obj(Vec::new());
+    let still = world_at(&tree, thing).unwrap();
+    let at = tree
+        .node(tree.handle(thing).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position;
+    let off = |x: i64, z: i64| Vec3::new(at.x + x * M, at.y, at.z + z * M);
+    let walk = Walk {
+        places: vec![at, off(3, 0), off(3, 3), off(0, 3)],
+        speed: 250_000,
+        rest: [3 * M, 9 * M],
+        bow: 150_000,
+        seed: 7,
+    };
+    let set = crate::carrier::set(thing, F_ROAM, walk.to_value());
+    let mut effect =
+        crate::carrier::entry(&tree, thing, vec![set], M, Cause::World, Actor::World).unwrap();
+    effect.envelope.sequence = tree.next();
+    let part = replica::encode::Value::Map(BTreeMap::from([
+        (1, replica::encode::Value::Bytes(header.hash().to_bytes())),
+        (2, replica::encode::Value::Array(vec![effect.to_value()])),
+    ]));
+    let bytes = replica::encode::encode(&part).unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&bytes).unwrap())
+        .unwrap();
+    let fields = tree
+        .node(tree.handle(thing).unwrap())
+        .unwrap()
+        .fields()
+        .clone();
+    let moved = Moved::of(&fields).expect("the walk reads");
+    let mut far = 0;
+    for now in (0..600).map(|s| 1_000 * M + s * M) {
+        let on = moved.at(now).at;
+        let want = still.plus(on.minus(at).unwrap()).unwrap();
+        assert_eq!(node_where(&tree, &kinds, thing, now), Some(want));
+        assert_eq!(
+            running_step(&tree, &kinds, thing, now),
+            want.minus(still).ok()
+        );
+        if now % (50 * M) == 0 {
+            let here = Here::of(&tree, &kinds, now);
+            let h = tree.handle(thing).unwrap();
+            assert!(here.near(want).any(|(n, p)| *n == h && *p == want));
+        }
+        far = far.max((on.x - at.x).abs() + (on.z - at.z).abs());
+    }
+    assert!(far > 2 * M, "it goes somewhere: {far}");
+    assert_eq!(world_at(&tree, thing), Some(still));
 }

@@ -1,4 +1,4 @@
-// Draws a world's ground with other heights than it was drawn with: a creator shaped it. Only
+// Draws a world's ground with other heights than it was drawn with: a creator shaped it, or the page looks back in time. Only
 // the squares of 256 m with other tiles are made again, a few ms a frame, beside the old ones; then the picture and the
 // heights that the camera and the things ask for change in one frame. What lies on the ground there follows, one thing a step.
 // WorldEntityLayer loads this with the first such change and calls `step` in each frame.
@@ -6,6 +6,7 @@ import type * as THREE from 'three';
 import { TILE_M, Terrain } from '@souls/ground';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import type { Colourer, FarGround } from './FarGround.ts';
+import { COLOURS_LATE_MS } from './ground-size.ts';
 import { differs, streamed } from './v2-engine/ground-versions.ts';
 import { groundTime, type Heights } from './v2-engine/ground-time.ts';
 import { fixTerrain } from './v2-engine/source/scene-offer.ts';
@@ -32,11 +33,11 @@ export class GroundMaker {
   constructor(host: GroundHost) { this.host = host; }
   get busy(): boolean { return !!this.job; }
 
-  /** Towards the present ground, for a few ms. */
-  step(): void {
+  /** Towards the ground of a moment (µs; null: the present), for a few ms. Where it is not known, the one being made or shown stays. */
+  step(us: number | null): void {
     const { named } = groundTime; if (named) { groundTime.named = null; streamed(named); }
-    const { host } = this, to = groundTime.now ?? host.groundShown!;
-    // another edit meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
+    const { host } = this, to = (us === null ? groundTime.now : groundTime.past?.at(us)) ?? this.job?.to ?? host.groundShown!;
+    // another moment meanwhile: the work is given up for it, but not twice running (edits faster than it takes would never show)
     if (this.job?.to !== to && !this.job?.again) {
       if (!this.job && to === host.groundShown) return;
       const again = !!this.job; this.job?.steps.return(undefined); this.job = { to, steps: this.steps(to), again };
@@ -54,15 +55,19 @@ export class GroundMaker {
     for (const [k] of differs(host.groundShown!, to)) owed.add(k);
     for (const k of owed) { const [x, z] = k.split(',').map(Number); if (x < tx0 || x > tx1 || z < tz0 || z > tz1) owed.delete(k); }
     if (!owed.size) { host.groundShown = to; return; }
-    const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(m.ground()), made: { key: string; mesh: THREE.Mesh }[] = [];
-    fixTerrain(next, to); let placed = false, colours = 0;
+    const tiles = new Set(owed), at = [...tiles].map((k) => k.split(',').map(Number)), next = new Terrain(m.ground()), made: { key: string; mesh: THREE.Mesh }[] = [], coloured = new Set<string>();
+    fixTerrain(next, to); let placed = false, late = 0;
     try {
       host.groundNext = next;
       if (host.far) yield* host.far.lay(host.farColours(), tiles);   // the far form before the rest: it says how deep a square's skirt goes
       const keys = new Set(at.map((t) => t.map((v) => Math.floor(v / SQUARE_TILES)).join(',')));
       for (;;) { // also a square that is drawn for the first time meanwhile, on the old ground
         const key = [...keys].find((k) => host.sectors.has(k) && !made.some((w) => w.key === k));
-        if (key) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { colours++; }) }); yield; } else if (colours < made.length) { this.waits = true; yield; this.waits = false; } else break;
+        if (key) { made.push({ key, mesh: yield* host.squareSteps(key, next, () => { coloured.add(key); }) }); yield; continue; }
+        const left = made.filter((w) => !coloured.has(w.key)); if (!left.length) break;
+        // no answer in time: the colours they have; the finer ones may still come
+        if (performance.now() > (late ||= performance.now() + COLOURS_LATE_MS)) for (const w of left) (w.mesh.userData.finish as () => void)();
+        else { this.waits = true; yield; this.waits = false; }
       }
       m.terrain = next; host.groundShown = to; placed = true;
       for (const w of made) if (host.sectors.has(w.key)) { host.placeSector(w.key, w.mesh); host.coarse.delete(w.key); } else host.giveBack(w.mesh);

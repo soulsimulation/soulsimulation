@@ -128,6 +128,14 @@ const RESERVED: &[Reserved] = &[
         "kinds::defined::F_UNDER_OPEN",
         On::Thing,
     ),
+    // #10179: the walk of a thing the world itself moves, and its last change.
+    r(crate::roam::F_ROAM, "roam::F_ROAM", On::Thing),
+    r(crate::roam::F_ROAM_NOW, "roam::F_ROAM_NOW", On::Thing),
+    r(
+        crate::schedule::calls::F_CALLS,
+        "schedule::calls::F_CALLS",
+        On::Thing,
+    ),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
@@ -180,8 +188,8 @@ pub fn on_things(n: u64) -> Option<&'static Reserved> {
     RESERVED.iter().find(|f| f.n == n && f.on == On::Thing)
 }
 
-/// The root fields only the world writes (#6723): an edit that sets one, or creates a node holding it, is refused
-/// with the refusal's name and words. `None` for every other field.
+/// The fields only the world writes, on its root (#6723) and on a thing it moves itself (#10179): an edit that sets one,
+/// or creates a node holding it, is refused with the refusal's name and words. `None` for every other field.
 pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
     match field {
         crate::bodies::F_DEFAULT_FAMILY => Some((
@@ -191,6 +199,10 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
         crate::arrival::F_POINT => Some((
             crate::arrival::POINT_REFUSED,
             "where the world's host puts new Souls is written only by the world",
+        )),
+        crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
+            crate::roam::WORLD_ONLY,
+            "where a thing the world moves itself walks is written only by the world",
         )),
         _ => None,
     }

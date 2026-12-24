@@ -23,6 +23,7 @@
 //! (`replica::schedule::stops`, E7), a frame that turns (N14), drawing.
 
 pub mod driven;
+pub mod lines;
 pub mod punts;
 pub mod rides;
 

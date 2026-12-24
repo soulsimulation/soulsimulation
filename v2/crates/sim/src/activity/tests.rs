@@ -1617,3 +1617,58 @@ fn an_activity_nodes_fields_each_take_their_own_number() {
     assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
     assert_eq!(crate::structure::F_KEPT, replica::activity::F_KEPT);
 }
+
+/// #10060: a crew that carries with other ends than the first two who joined is read in that order until its carry is
+/// over: over a leave, over one who joins, and never in who joined first. One that carries as it joined keeps nothing.
+#[test]
+fn i10060_a_crew_is_read_in_the_order_it_carries_in_until_its_carry_is_over() {
+    let mut w = world(4, 0x60);
+    w.acts.kinds.insert(n(PAIR), crew(4));
+    let all = w.bodies.clone();
+    let act = w.pair(0, 1, 0);
+    let join = |w: &mut World, who: usize| {
+        let ask = w.ask(who, 1_000);
+        let (body, side) = (w.bodies[who], n("test:side"));
+        let revision = w.acts.live[&act].node.revision;
+        w.acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                act,
+                &side,
+                revision,
+            )
+            .unwrap();
+    };
+    let read = |w: &World| -> Vec<Id> {
+        let crew = w.acts.members(act).unwrap();
+        crew.iter().map(|m| m.body).collect()
+    };
+    join(&mut w, 2);
+    assert_eq!(read(&w), all[..3], "SETUP: as they joined");
+
+    // As they joined: nothing is kept, and the very same list is read.
+    w.acts.carry_as(act, &[all[0], all[1]]);
+    assert_eq!(w.acts.carried_as().count(), 0);
+    assert!(std::ptr::eq(
+        w.acts.members(act).unwrap(),
+        w.acts.everyone(act).unwrap()
+    ));
+
+    // The third held it first, then the first.
+    w.acts.carry_as(act, &[all[2], all[0]]);
+    assert_eq!(read(&w), [all[2], all[0], all[1]]);
+    assert_eq!(w.acts.joined(act), all[..3], "who opened it is as it was");
+    join(&mut w, 3);
+    assert_eq!(read(&w), [all[2], all[0], all[1], all[3]], "joined since");
+    w.leave(0, act, 2_000);
+    assert_eq!(read(&w), [all[2], all[1], all[3]], "one of its ends left");
+
+    // Over, it is read as they joined.
+    w.acts.carry_as(act, &[]);
+    assert_eq!(w.acts.carried_as().count(), 0);
+    assert_eq!(read(&w), all[1..]);
+}
