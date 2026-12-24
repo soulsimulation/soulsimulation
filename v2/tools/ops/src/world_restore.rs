@@ -579,7 +579,7 @@ fn rebuild_log(
 }
 
 /// Whether the support folder's `world.json` is a fork's, once it is checked to name `instance`.
-fn support_world(from: &Path, instance: &str) -> R<bool> {
+pub(crate) fn support_world(from: &Path, instance: &str) -> R<bool> {
     let path = from.join("world.json");
     let text = io(&path, std::fs::read_to_string(&path))?;
     let meta =

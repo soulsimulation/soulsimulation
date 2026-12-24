@@ -189,7 +189,7 @@ try {
     // What the stream wrote: no file of the public stream holds the whisper.
     const { readdirSync } = await import('node:fs');
     const dir = join(w.www, w.stream);
-    const files = readdirSync(dir);
+    const files = readdirSync(dir).filter((f) => !f.endsWith('.tmp')); // one still being written is renamed as this reads
     const onDisk = files.filter((f) => readFileSync(join(dir, f)).includes(Buffer.from(SECRET)));
     const res = { souls: o.souls, gl, measureS: o.measure, rows, streamFiles: files.length, whisperOnDisk: onDisk };
     mkdirSync(o.out, { recursive: true });
