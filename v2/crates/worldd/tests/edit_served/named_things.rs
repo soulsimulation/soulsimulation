@@ -225,6 +225,21 @@ pub(super) async fn room_of(
 }
 
 impl Room {
+    /// The world stopped, its folder given to `change`, and served again with the same Souls. Its creator is gone.
+    pub(super) fn again(&mut self, change: impl FnOnce(&Path)) {
+        self._s.child.kill().unwrap();
+        self._s.child.wait().unwrap();
+        change(&self.w.dir);
+        let socket = self.w.dir.with_file_name(format!("r{}", self.hands[0].sequence));
+        self._s = serve(&self.w, &socket, &self.w.dir.with_file_name("bucket"));
+        self._s.line("listening ", 120);
+        for h in &mut self.hands {
+            let mut again = Hand::new(&socket, &self.w, h.soul);
+            again.sequence = h.sequence;
+            *h = again;
+        }
+    }
+
     fn args(&self, named: &[(&str, &str)]) -> BTreeMap<u64, Value> {
         let row = |(key, thing): &(&str, &str)| {
             let id = match *thing {

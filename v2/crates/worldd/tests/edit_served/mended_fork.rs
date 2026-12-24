@@ -102,7 +102,7 @@ fn times(dir: &Path) -> Vec<i64> {
 #[test]
 fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let d = scratch("fk10234");
-    // The release before: a rack 300 mm wide inside, a crate that is wider, a cup, a stool and a stand of one place.
+    // The release before: a rack with a place 300 mm wide, a crate, a cup, a stool and a stand of one place.
     let stand = rack(700, 400, "stand").replace("eden:trial_rack", "eden:trial_stand");
     let two = stand.replace(
         "\"slots\": { \"low\"",
@@ -140,7 +140,11 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         let is = |k: &&Name| replica::world_model::plain(k.as_str()) == plain;
         head.kinds.iter().find(is).expect("pinned").clone()
     };
-    let (rack_pin, crate_pin, cup_pin) = (pin("eden:trial_rack"), pin("eden:trial_crate"), pin("eden:trial_cup"));
+    let (rack_pin, crate_pin, cup_pin) = (
+        pin("eden:trial_rack"),
+        pin("eden:trial_crate"),
+        pin("eden:trial_cup"),
+    );
     let w = Seeded {
         dir: dir.clone(),
         souls: Vec::new(),
@@ -201,16 +205,13 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
         }
     };
 
-    // Lived in on the release before: a rack, a cup in it; the crate is too wide for it.
+    // Lived in on the release before: a rack, a cup in it.
     let s = starts(&w, "s1");
     let mut world = connect_socket(&d.join("s1"));
     let rack_id = place(&mut world, &rack_pin, Ok(5)).names[&1];
     let cup = place(&mut world, &cup_pin, Err(rack_id));
     assert_eq!(cup.kind, 1, "{cup:?}");
     let cup = cup.names[&1];
-    let no = place(&mut world, &crate_pin, Err(rack_id));
-    assert_eq!(no.kind, 2, "too wide: {no:?}");
-    assert!(no.detail.contains("300 wide"), "{no:?}");
     checkpoint_holds(&dir, &[rack_id, cup]);
     archives(&dir);
     drop((world, s));
@@ -236,12 +237,20 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     println!("the creator's stool:\n{said}");
     assert_eq!(code, 0, "{said}");
     assert!(
-        said.contains("kept: entries.changed-here: own: eden:trial_stool: eden.trial_stool.json is neither"),
+        said.contains(
+            "kept: entries.changed-here: own: eden:trial_stool: eden.trial_stool.json is neither"
+        ),
         "{said}"
     );
-    assert!(said.contains("entries: own: change eden:trial_rack "), "{said}");
+    assert!(
+        said.contains("entries: own: change eden:trial_rack "),
+        "{said}"
+    );
     let staged = files(&own.join("entries.next"));
-    assert_eq!(staged["eden.trial_stool.json"], cube("stool", 460).as_bytes());
+    assert_eq!(
+        staged["eden.trial_stool.json"],
+        cube("stool", 460).as_bytes()
+    );
 
     // The release's move, as a person sees it before: what changes, and what is kept and why.
     let seeded = files(&dir.join("entries"));
@@ -263,21 +272,17 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     let made = files(&dir.join("entries.made"));
     assert_eq!(made["eden.trial_rack.json"], seeded["eden.trial_rack.json"]);
     assert_eq!(made.len(), 3, "two entries and the list: {:?}", made.keys());
-    let s = starts(&w, "s2");
-    let mut world = connect_socket(&d.join("s2"));
-    let no = place(&mut world, &crate_pin, Err(rack_id));
-    assert_eq!(no.kind, 2, "still too wide: {no:?}");
-    drop((world, s));
+    drop(starts(&w, "s2"));
     assert_eq!(files(&dir.join("entries")), seeded);
     assert!(!dir.join("entries.damaged").exists());
 
-    // Swapped in: the same kind, by the same hash, has the wider place. What stood stands as it stood.
+    // Swapped in: the world starts on it, and goes on. What stood stands as it stood.
     let stood = fork_node(&dir, cup);
     supervisor::deploy::swap_entries(&dir, true).unwrap();
     let s = starts(&w, "s3");
     let mut world = connect_socket(&d.join("s3"));
     let got = place(&mut world, &crate_pin, Err(rack_id));
-    assert_eq!(got.kind, 1, "it has room now: {got:?}");
+    assert_eq!(got.kind, 1, "{got:?}");
     let crate_id = got.names[&1];
     checkpoint_holds(&dir, &[rack_id, cup, crate_id]);
     archives(&dir);
@@ -356,8 +361,60 @@ fn a_world_made_from_a_template_gets_the_releases_mended_entry() {
     // As a build that knows no list finds it.
     std::fs::rename(dir.join("entries.made"), d.join("list")).unwrap();
     worldd::boot::fork_fits(&dir).expect("what the world was made with");
-    let s = starts(&w, "s4");
-    drop(s);
+    drop(starts(&w, "s4"));
     assert_eq!(fork_node(&dir, crate_id).0, crate_pin.as_str());
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The world at `dir` as one made from a template with the entries it has: its `boot` names each by its hash.
+fn as_made_from_a_template(dir: &Path) {
+    let meta = std::fs::read_to_string(dir.join("world.json")).unwrap();
+    let (fields, _) = meta.rsplit_once('}').unwrap();
+    let meta = format!("{fields}, \"fork\": true}}");
+    std::fs::write(dir.join("world.json"), meta).unwrap();
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    let names: Vec<String> = files(&dir.join("entries")).into_keys().collect();
+    let boot = worldd::boot::boot_of(dir, &header.kinds, &names).unwrap();
+    std::fs::write(dir.join("boot"), boot).unwrap();
+    worldd::boot::fork_fits(dir).expect("as made");
+}
+
+/// The world uses the mended entry: a Soul with a crate is refused a place it is too high for, by the entry the world was
+/// made with, and puts it there once the release's, whose place is higher, is the world's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_soul_puts_into_the_mended_place_what_had_no_room_there() {
+    let rack = room_in_a_place::rack();
+    let crate_ = room_in_a_place::thing("crate", [350, 350, 350]);
+    let kinds = [("rack", rack.as_str()), ("crate", crate_.as_str())];
+    let mut r = named_things::room_of(
+        "fk10234-soul",
+        &kinds,
+        &[
+            ("rack", "test:rack", named_things::At::Ground(-30, 27)),
+            ("crate", "test:crate", named_things::At::Ground(-30, 31)),
+        ],
+    )
+    .await;
+    r.again(as_made_from_a_template);
+    r.done(0, "test:take", "crate", &[]);
+    let no = "child-not-admitted";
+    r.refused("test:put_low", "rack", &[], no, "room for 400 wide, 300 high and 200 deep");
+    let mended = rack.replacen("[400, 300, 200]", "[400, 400, 400]", 1);
+    assert_ne!(mended, rack);
+    r.again(|dir| {
+        let release = dir.with_file_name("release");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::write(release.join("rack.json"), &mended).unwrap();
+        let (code, said) = entries_cmd("stage", dir, &release);
+        println!("{said}");
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("1 changed and 0 added staged"), "{said}");
+        supervisor::deploy::swap_entries(dir, true).unwrap();
+    });
+    r.holds(0, "crate");
+    r.done(0, "test:put_low", "rack", &[]);
+    let places = r.places();
+    let at = (places["crate"].0, places["crate"].1);
+    assert_eq!(at, (Some(r.made["rack"]), Some(1)));
 }

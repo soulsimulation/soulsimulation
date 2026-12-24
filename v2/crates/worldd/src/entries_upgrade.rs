@@ -1895,7 +1895,8 @@ mod tests {
     }
 
     /// #10234: a kill at any step of what a stage writes for a fork leaves its entries as they were, right by its
-    /// start's check; the stage run again finishes, and the check takes what it puts in.
+    /// start's check; the stage run again finishes, and the check takes what it puts in. A kill at any step of the swap
+    /// leaves the old entries or the new ones, whole, and the check takes either.
     #[test]
     fn a_kill_while_a_fork_is_staged_leaves_what_a_start_takes() {
         let d = scratch("killed");
@@ -1924,6 +1925,22 @@ mod tests {
         let at = d.join("staged");
         copy(&at);
         left.push(("staged".into(), at));
+        // Then what puts the staged ones in place: the world's entries are the old set or the new, whole, each right.
+        let mut swapped = Vec::new();
+        put_in_place(&w, &mut |step| {
+            let at = d.join(format!("s{}", swapped.len()));
+            copy(&at);
+            swapped.push((step.to_owned(), at));
+        })
+        .unwrap();
+        let next = files(&w.join("entries"));
+        let steps: Vec<&str> = swapped.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(steps, ["copied", "kept", "exchanged", "cleaned"]);
+        for (i, (step, at)) in swapped.iter().enumerate() {
+            worldd::boot::fork_fits(at).unwrap_or_else(|e| panic!("{step}: {e}"));
+            let has = files(&at.join("entries"));
+            assert!(has == if i < 2 { was.clone() } else { next.clone() }, "{step}");
+        }
         for (step, at) in left {
             worldd::boot::fork_fits(&at).unwrap_or_else(|e| panic!("{step}: {e}"));
             assert_eq!(files(&at.join("entries")), was, "{step}");
