@@ -4289,6 +4289,11 @@ impl Clock {
             let a = self.refusal(actor, sequence, reason);
             return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
         }
+        // A line with nothing to see in it is refused before its words are kept too.
+        if let Err(r) = words::something_said(form, &intent) {
+            let a = self.refused(actor, sequence, &r);
+            return self.answered_as(check, key, sequence, None, None, &a, (vec![reply], stamps));
+        }
         let mut kept = Vec::new();
         // #8271: a check-only edit writes nothing, so it keeps no words: one that carries some is refused by name.
         if check && has_words(&value) {
@@ -13696,6 +13701,9 @@ pub fn start<S: Storage + 'static>(
     let place_classes = cfg.place_classes.take().filter(|_| walkers.is_some());
     let judges_places = place_classes.is_some();
     let building_ids = buildsafe::ids_most(&rules.kinds);
+    // #8919: the closed kinds, read here from the world's entries and nowhere else: what one holds stays out of other
+    // Souls' sync answers (#3915), a walk never goes to it (#8513), and the creator is told of it as such (#8862).
+    let closed = Arc::new(crate::closed::Closed::of(rules.kinds.obj().unwrap_or(&[])));
     let edits = walkers
         .clone()
         .map(|m| {
@@ -13706,7 +13714,7 @@ pub fn start<S: Storage + 'static>(
                 Arc::clone(&publisher),
                 Arc::clone(&m),
                 events.clone(),
-                Arc::clone(&rules.kinds),
+                (Arc::clone(&rules.kinds), Arc::clone(&closed)),
                 // Lockstep waits for the bodies with no deadline (S10c); a free-running clock at most FRESH_WAIT.
                 (!cfg.lockstep).then_some(FRESH_WAIT),
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
@@ -13783,9 +13791,6 @@ pub fn start<S: Storage + 'static>(
     // one complete cache: restored records, the pre-clock checkpoint's records, and this seal's incremental records.
     let first = world.seal()?;
     kept.keep(&first);
-    // #8919: the closed kinds, read here from the world's entries and nowhere else: what one holds stays out of other
-    // Souls' sync answers (#3915), a walk never goes to it (#8513), and the creator is told of it as such (#8862).
-    let closed = Arc::new(crate::closed::Closed::of(kinds.obj().unwrap_or(&[])));
     let syncs = syncs::start(
         world.frozen(),
         kept,
@@ -14655,7 +14660,7 @@ fn edit_checker(
     publisher: Arc<Publisher>,
     walkers: Arc<buildsafe::Moving>,
     events: Sender<Event>,
-    entries: Arc<replica::rules::json::Value>,
+    (entries, closed): (Arc<replica::rules::json::Value>, Arc<crate::closed::Closed>),
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
     mut place_classes: Option<crate::place_classes::Served>,
@@ -14670,6 +14675,10 @@ fn edit_checker(
         (None, Some((r, _))) => r.kinds.clone(),
         (None, None) => BTreeMap::new(),
     };
+    // #9948: a set-down keeps clear of things that state a size and no boxes.
+    if let Some((rules, _)) = &mut set_downs {
+        rules.sizes = replica::tree::Sizes::all(&entries);
+    }
     /// Says [`Event::EditsGone`] when the thread ends, by a return or by a panic (#8788).
     struct Gone(Sender<Event>);
     impl Drop for Gone {
@@ -14913,8 +14922,9 @@ fn edit_checker(
                                 let bodies = buildsafe::judged(souls.clone(), &snapshot.bodies);
                                 let t = town.on(&copy, ground, false);
                                 let classes = &snapshot.classes;
+                                let said = (&*entries, &*closed);
                                 crate::setdown::check(
-                                    &a, &copy, &entries, t, rules, mint, &bodies, classes, souls,
+                                    &a, &copy, said, t, rules, mint, &bodies, classes, souls,
                                 )
                             }
                             None => Err(Told::from(Refusal {

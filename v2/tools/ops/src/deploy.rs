@@ -42,7 +42,7 @@
 //! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
 //!
 //! `logged` prints what a stopped world's log holds (`logged.rs`), and `reads` whether a build reads every schema the
-//! named builds write and every format they keep a world in (`rollback_check`, the rollback's own rule): `reads`, or
+//! named builds write and every format they keep this world in (`rollback_check`, the rollback's own rule): `reads`, or
 //! `refused: rollback.schema-unread: ...` or `refused: rollback.kept-unread: ...` and exit 1. An archive's restore asks
 //! both (`archive-world.mjs`, #9704), and gives either refusal under the name `rollback.schema-unread`, the line whole
 //! in its detail. Neither reads the directory.
@@ -59,8 +59,8 @@ use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
 use supervisor::deploy::{
-    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, log_path, rollback_check, schemas,
-    state_path,
+    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, as_kept, log_path, rollback_check,
+    schemas, state_path,
 };
 use supervisor::folder::Folder;
 use supervisor::{World, build_path};
@@ -103,8 +103,9 @@ fn main() {
         let of = |h: &str| schemas(&build_path(&root, &hash(h))).unwrap_or_else(|e| fail(e));
         let own = of(a.get(at + 1).unwrap_or_else(|| fail("no build named")));
         let wrote = get("--wrote").unwrap_or_else(|| fail("no --wrote builds"));
+        let state = state_path(&root, &world);
         for build in wrote.split(',') {
-            if let Err(why) = rollback_check(&own, &of(build), true) {
+            if let Err(why) = rollback_check(&own, &as_kept(of(build), &own, &state), true) {
                 println!("refused: {why}");
                 std::process::exit(1)
             }

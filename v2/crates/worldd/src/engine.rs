@@ -2224,6 +2224,13 @@ fn class_radius(c: &Controller, body: Id) -> i64 {
     body_class(c, body).radius_mm()
 }
 
+/// The room `body` takes where it stands: its class's radius, and to its own head (#8145).
+fn body_room(c: &Controller, body: Id) -> sim::ground::scene::Room {
+    c.build(body).map_or(sim::ground::HUMAN_RADIUS.into(), |b| {
+        sim::ground::scene::Room::of(&b)
+    })
+}
+
 /// Each carrier's body where it stands, as its load is judged against it (#8486).
 fn holders_stand<'a>(
     c: &Controller,
@@ -2300,7 +2307,8 @@ fn way_is_ground(
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
     };
-    coarse_to_fine(n).all(holds)
+    // Nor is one under something too low for its head (#8145): its steps there would be refused.
+    c.body(body).is_some_and(|m| floor.head_clear(m, a, b)) && coarse_to_fine(n).all(holds)
 }
 
 /// Every step from 0 to `n` (1 or more) once, its ends first and then ever finer between them (#9186): a way that is
@@ -3693,6 +3701,8 @@ impl Engine {
         for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
             held_in_hands(&mut rules.kinds, entries, filled);
         }
+        // #9948: what a Soul left behind is put down clear of things that state a size and no boxes.
+        self.rules.sizes = replica::tree::Sizes::all(entries);
         self.entries = Arc::clone(entries);
         // #8844: every reader of a seated body's place reads these entries from now on.
         *self.seat_entries.write().unwrap_or_else(|e| e.into_inner()) = Arc::clone(entries);
@@ -10271,7 +10281,7 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // #7566: each body judged by its own size class, as the put and the walkers' map judge it.
             s.due(tr, &self.activities, &mut self.mint, now, &|b| {
-                class_radius(c, b)
+                body_room(c, b)
             });
         }
         if let Some(tr) = tree.as_mut() {
@@ -13812,6 +13822,7 @@ impl Engine {
                 ground,
                 sized: None,
                 outlines: &none,
+                unseen: &|_| false,
                 header,
                 mint,
             };
