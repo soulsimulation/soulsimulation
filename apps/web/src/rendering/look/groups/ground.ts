@@ -11,6 +11,9 @@ import { GroundMap, regionFor, type MapThing } from '../ground/map.ts';
 import { Drift } from '../ground/drift.ts';
 import { meets, Still, type Square } from '../ground/still.ts';
 import { GroundStones } from '../ground/stones.ts';
+import { arrivalOver } from '../../../arrival-marks.ts';
+import { BEHIND_MS, behindCard } from '../behind-card.ts';
+import { farBy } from '../ground/far-desk.ts';
 import { farAir, farGround, farUniforms, rangesOf, readFarSky, rockPatch, rockUniforms, Skyline } from '../ground/skyline.ts';
 import { Strewn } from '../ground/strewn.ts';
 import { luma } from '../sky/air.ts';
@@ -76,13 +79,17 @@ registerLookPatch({ id: 'far-air', order: 965, uniforms: farUniforms, applies: (
 registerLookPatch({ id: 'far-air-rock', order: 965, uniforms: farUniforms, applies: (material) => material.name === 'look far rock', patch: (shader) => farAir(shader, true) }); // after 'air-distance'
 
 /** Between two looks at what stands there; how long a frame works on sand and stones, on the land, and on what they must
- *  know of the ground, before the first picture of it too. */
-const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, NOTES_MS = 2, FIRST_MS = 6;
+ *  know of the ground, before the first picture of it too. The land far off is wanted soon: what the workers have ready is put up
+ *  in the frame before the page's cover goes, and what is ready later comes in softly. */
+const LOOK_AGAIN_MS = 2000, WORK_MS = 1.2, FAR_MS = 2, COVERED_MS = 24, SEEN_MS = 4, SOFT_MS = 1000, NOTES_MS = 2, FIRST_MS = 6;
 let skyline: Skyline | null = null, plain: THREE.MeshStandardMaterial | null = null, refused: THREE.BufferGeometry | null = null;
 type Worn = { mesh: THREE.Mesh; was: THREE.Material; now: THREE.Material };
 let detail: GroundDetail | null = null, map: GroundMap | null = null, stones: GroundStones | null = null, drift: Drift | null = null, wear: THREE.MeshStandardMaterial | null = null, tail: THREE.MeshStandardMaterial | null = null;
 let strewn: Strewn | null = null, breaking = false, still = new Still(), changes: Square[] = [], shown = -1, afresh = true;
 /** For the probe: script time of the last frame, and why the last picture from above was begun. */
+/** How far the land far off has come in (-1: it isn't there), when it began to, and when the look did. */
+let stood = -1, drawn = 0, began = 0, since = 0, came = '';
+const smoothed = (t: number) => t * t * (3 - 2 * t);
 let took = 0, why = '';
 const copies = new Map<THREE.Material, THREE.Material>(), above = new Map<THREE.Material, THREE.Material>();
 let worn: Worn[] = [], lookedAt = -Infinity, standing: MapThing[] = [];
@@ -111,17 +118,45 @@ function named(scene: THREE.Scene, of: readonly string[]): THREE.Mesh[] {
 }
 /** `groundTint` of ../ground/surface.ts: a share of the page's own hue at the colour's own brightness. */
 const tint = (c: THREE.Color, own: THREE.Color, share: number) => c.lerp(tinted.copy(own).multiplyScalar(luma(c) / Math.max(luma(own), 0.02)), share), tinted = new THREE.Color();
+/** Draws the land far off over the page's picture of it with this share, 0 to 1. The share is a constant of the blending: no other
+ *  shader, and so nothing to make ready. At 0 the land is drawn and not seen: the look chooses its parts of a shader at the first
+ *  draw, by the blending too, so that one has to be the usual. */
+export function overPicture(land: readonly THREE.Material[], picture: THREE.Object3D, share: number) {
+  const whole = share >= 1, mixed = share > 0 && !whole; picture.visible = !whole; picture.renderOrder = whole ? PICTURE_ORDER : PICTURE_ORDER - 2;
+  for (const m of land) {
+    m.colorWrite = m.depthWrite = share > 0; m.blending = mixed ? THREE.CustomBlending : THREE.NormalBlending; m.blendSrc = mixed ? THREE.ConstantAlphaFactor : THREE.SrcAlphaFactor; m.blendDst = mixed ? THREE.OneMinusConstantAlphaFactor : THREE.OneMinusSrcAlphaFactor; m.blendAlpha = mixed ? share : 0;
+    if (whole) m.needsUpdate = true; // were its shader chosen anew in between, it is looked at once more: the same one costs nothing
+  }
+}
+/** The page draws its picture of the far land at this place in the order, just before the sky. */
+const PICTURE_ORDER = 1e6 - 1, UNSEEN = 4;
 /** In place of the page's picture of the far land, the land itself; or that picture given back. */
-function paintSkyline(scene: THREE.Scene, on: boolean, shot: boolean) {
+function paintSkyline(scene: THREE.Scene, on: boolean) {
   const picture = on ? scene.getObjectByName('panorama')?.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined : undefined;
-  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { skyline.dispose(); skyline = null; }
+  if (skyline && (skyline.picture !== picture || !skyline.group.parent)) { skyline.picture.renderOrder = PICTURE_ORDER; skyline.dispose(); skyline = null; }
   if (!picture || skyline || picture.geometry === refused || !(picture.material as THREE.ShaderMaterial).uniforms?.uBase) return;
   const ranges = rangesOf(picture.geometry); if (!ranges) { refused = picture.geometry; return; }
   if (!plain) { plain = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); plain.name = 'look ground far'; farGround(plain); grounds.add(plain); farLand.add(plain); }
   // the ground's own colour out there is that of the picture's plain
   const far = picture.geometry.attributes.far, colour = picture.geometry.attributes.color; for (let i = 0; i < far.count; i++) if (far.getZ(i) < 0) { plain.color.setRGB(colour.getX(i), colour.getY(i), colour.getZ(i)); break; }
-  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null, shot); skyline.group.visible = false; scene.add(skyline.group);
+  skyline = new Skyline(picture, ranges, plain, scene.getObjectByName('far land')?.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh | undefined ?? null); stood = -1; came = ''; scene.add(skyline.group);
 }
+/** Towards the sun as the page has set it; null: it has not yet. */
+function sunIn(scene: THREE.Scene): THREE.Vector3 | null {
+  let by = lamp; if (!by) scene.traverse((o) => { const l = o as THREE.DirectionalLight; if (l.isDirectionalLight && l.castShadow && (!by || l.intensity > by.intensity)) by = l; });
+  const light = lamp = by as THREE.DirectionalLight | null; return !light || light.position.x === 0 && light.position.z === 0 ? null : sun.copy(light.position).sub(light.target.position).normalize();
+}
+/** Behind the page's cover: the far land takes seconds to work out, and its programs want linking with the scene's. Begins once the
+ *  picture, the ring of land before it and the sun are there; from then on what is ready is put up. */
+function readySkyline(renderer: THREE.WebGLRenderer, scene: THREE.Scene, until: number) {
+  if (!skyline) {
+    const now = performance.now(); if (now - soughtAt < SEEK_MS) return; soughtAt = now;
+    if (!scene.getObjectByName('panorama') || !scene.getObjectByName('far land') || !sunIn(scene)) return;
+    paintSkyline(scene, true);
+  }
+  const towards = sunIn(scene); if (skyline && towards) { skyline.send = (t) => renderer.initTexture(t); skyline.step(towards, until, false); }
+}
+const SEEK_MS = 100; let soughtAt = -Infinity, lamp: THREE.DirectionalLight | null = null, behind: (() => void) | null = null;
 
 /** The material a ground mesh wears while the look is on: its own, copied, with the hooks it had before the look. Tended ground is
  *  laid over open land, often at the very same height: it is drawn a hair nearer, or the two flicker. */
@@ -137,9 +172,9 @@ function dress(meshes: readonly THREE.Mesh[], tended: readonly string[]) {
 function undress() { for (const { mesh, was, now } of worn) if (mesh.material === now) mesh.material = was; for (const made of [copies, above]) { for (const m of made.values()) m.dispose(); made.clear(); } worn = []; }
 function forget(scene?: THREE.Scene) {
   strewn?.dispose(scene); strewn = null;
-  skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
+  if (skyline) skyline.picture.renderOrder = PICTURE_ORDER; skyline?.dispose(); skyline = null; refused = null; plain?.dispose(); plain = null;
   undress(); stones?.dispose(); drift?.dispose(); wear?.dispose(); tail?.dispose(); map?.dispose(); detail?.dispose();
-  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity;
+  detail = null; map = null; stones = null; drift = null; wear = tail = null; standing = []; changes = []; still = new Still(); breaking = false; afresh = true; shown = -1; laidAt = 0; lookedAt = -Infinity; stood = -1; since = 0; came = '';
   const u = groundUniforms; u.uGroundDetail.value = u.uGroundColour.value = u.uGroundField.value = u.uGroundLand.value = u.uGroundFar.value = u.uGroundBend.value = null; u.uGroundRegion.value.w = 0;
 }
 /** The first pictures of the ground come seconds after the page shows the world: laid on over this time, not from one frame to the next. */
@@ -149,7 +184,12 @@ const luminance = (c: THREE.Color, k: number) => (0.2126 * c.r + 0.7152 * c.g + 
 
 registerLookFrame({
   id: 'ground', order: 60,
-  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; } })); return () => { unask(); forget(scene); }; },
+  beforeLink({ renderer, scene, record: { ground: v }, tier }) {
+    if (tier !== 'full' || !v.of.length || !v.skyline) return;
+    if (behind) { soughtAt = -Infinity; readySkyline(renderer, scene, performance.now() + BEHIND_MS); skyline?.linked(); } else behind = behindCard('start', (until) => readySkyline(renderer, scene, until));
+    return () => { behind?.(); behind = lamp = null; soughtAt = -Infinity; forget(scene); };
+  },
+  start: ({ scene }) => { const unask = lookProbe('__lookGround', () => ({ maps: map?.version ?? 0, making: !!map?.busy, ms: took, why, get notes() { return map?.checked; }, far: came, farBy: farBy.value })); return () => { unask(); forget(scene); }; },
   frame({ renderer, scene, camera, record, tier, changed, light, target, shot }: LookFrameContext) {
     const v = record.ground;
     if (tier !== 'full' || !v.of.length) { if (detail) forget(scene); return; }
@@ -165,7 +205,7 @@ registerLookFrame({
     if (now - lookedAt >= LOOK_AGAIN_MS || breaking) {
       breaking = (v.rocks.length || v.instead.length || strewn) ? (strewn ??= new Strewn()).dress(named(scene, v.rocks), named(scene, v.instead), v.stoneColors, `${v.rocks}|${v.instead}`) : false; if (strewn && !strewn.group.parent) scene.add(strewn.group); anew = true;
       if (now - lookedAt >= LOOK_AGAIN_MS) {
-        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0, shot);
+        lookedAt = now; const found = findGround(scene, v.of, v.plants); dress(found.ground, v.tended); paintSkyline(scene, v.skyline > 0);
         still.look([...found.ground, ...found.standing.map((t) => t.object)], found.ground.length, now); standing = found.standing.filter((t) => !still.restless(t.object)); changes = still.changed();
       }
     }
@@ -175,7 +215,7 @@ registerLookFrame({
       const last = map.region, region = regionFor(camera.position, camera.getWorldDirection(forward), last ? map.height(target.x, target.z) ?? last.base : target.y, v.square, last), h = region.size / 2;
       if (region !== last || afresh || changes.some((c) => meets(c, { x0: region.x - h, z0: region.z - h, x1: region.x + h, z1: region.z + h }))) {
         why = afresh ? 'first' : region !== last ? 'on' : `changed ${changes.length}`; if (afresh) { changes = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; map.renewFar(); } afresh = false;
-        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, wind }, detail.texture, changes, camera.position);
+        map.start(renderer, region, worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) })), standing, { contact: 0.3, gather: 1.25, growth: 0.95, border: v.border, wind }, detail.texture, changes, camera.position);
         if (!wear) { wear = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); wear.name = 'look ground drift'; grounds.add(wear); }
         if (!drift) { drift = new Drift(wear); scene.add(drift.group); }
         drift.touch(changes); still.drew(); changes = [];
@@ -191,11 +231,17 @@ registerLookFrame({
     const until = performance.now() + WORK_MS; drift?.update(map, v.drift, camera.position, until);
     const direct = luminance(light.sun.color, light.sun.intensity) * Math.max(0, sun.y), rest = luminance(light.hemi.color, light.hemi.intensity);
     if (skyline) {
-      skyline.step(sun, shot ? Infinity : now + FAR_MS); skyline.group.visible = skyline.ready; skyline.picture.visible = !skyline.ready;
+      const seen = arrivalOver(); since ||= now; skyline.send = (t) => renderer.initTexture(t); skyline.step(sun, shot ? Infinity : performance.now() + (skyline.ready ? FAR_MS : seen ? SEEN_MS : COVERED_MS), seen); // the plain is there first, before the picture
+      if (!skyline.ready) { stood = -1; skyline.picture.visible = true; }
+      else if (stood !== 1) {
+        if (stood < 0) stood = drawn = 0;
+        if (++drawn <= UNSEEN) began = now; stood = !seen || shot ? 1 : Math.min(1, (now - began) / SOFT_MS); overPicture(skyline.rocks, skyline.picture, smoothed(stood));
+      }
+      if (skyline.done && stood === 1 && !came) came = `${Math.round(now - since)} ms after the first frame`;
       if (plain) { const s = rockUniforms, own = plain.color; tint(s.uRockDust.value.set(v.dustColor), own, v.own); tint(s.uRockSand.value.set(v.sandColor), own, v.own * 0.6); tint(s.uRockStone.value.set(v.rockColor), own, v.own); }
       readFarSky(scene, skyline.air, record.sky.kind, record.sky.drawn);
     }
-    u.uGroundOwn.value.z = skyline?.ready ? 0 : 1;
+    u.uGroundOwn.value.z = skyline?.plainReady ? 0 : 1;
     if (v.stones > 0) {
       if (!stones) { tail = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0 }); tail.name = 'look ground tail'; tail.defines = { ...tail.defines, GROUND_TAIL: '' }; grounds.add(tail); stones = new GroundStones(tail); scene.add(stones.group); }
       stones.light(sun, direct > 0 ? Math.min(0.9, direct / (direct + rest + 0.25)) : 0, u.uGroundDust.value);

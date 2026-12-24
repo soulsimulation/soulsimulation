@@ -104,7 +104,9 @@ a folder left by a move) and stop the one that should not run; for a stream's co
 `health.json` (`archive.fault`) before anything else, and **do not restart the world first**: a restart meets the same
 bytes, and a world that is no fork ends at its start when its archive cannot be opened (its newest list of objects
 missing or damaged). `claim-taken`: as for `claim`. Any other fault names the object or the place in the history that
-does not fit. Keep the store as it is, file an issue with that line, and watch the disk: the log keeps what is
+does not fit. For `archive-source-mismatch` and a missing or damaged object there is a remedy:
+[an archive that is not the log's](world-restarting.md#an-archive-that-is-not-the-logs). For any other, keep the store as
+it is, file an issue with that line, and watch the disk: the log keeps what is
 missing, and grows. Once the cause is mended, restart the world; it archives on from its log. For `backup setting`,
 compare `SOULS_BACKUP_URL` in the settings the machine's worlds start with against what it was: a release or a hand
 took it away. Put it back and restart the worlds; each then ships everything it has.
