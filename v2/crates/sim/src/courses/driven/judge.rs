@@ -358,10 +358,10 @@ impl Seek {
     /// squares at most before it goes on in the next slice.
     fn ended(&mut self, now: usize) -> Option<Found> {
         let tried = self.nearest.map(|(_, at)| at);
-        self.cut |= self.tries == 0 || self.may.left == 0;
         if self.short {
             return Some(self.none(tried));
         }
+        self.cut = self.tries == 0 || self.may.left == 0;
         // From where it stands, square by square toward the point, as far as it goes.
         let (out, may) = self.out.get_or_insert_with(|| {
             let left = SQUARES_MOST / 8;
@@ -372,7 +372,6 @@ impl Seek {
         if let Read::Later = out.far(&self.ground, &self.make, aim, may) {
             return None;
         }
-        self.cut |= may.left == 0;
         let near = out
             .done
             .keys()
