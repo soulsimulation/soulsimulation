@@ -1034,8 +1034,11 @@ pub fn slot_taken(thing: Id, slot: u64, most: usize) -> Refusal {
     }
 }
 
-/// What a rise is told while its body is still on its way into its place, on foot or on its way down.
-pub const ON_ITS_WAY: &str =
+/// What a rise is told while its body is still on foot on its way to its place.
+pub const ON_ITS_WAY: &str = "you are still on your way into your place; next: wait until you are in it, then rise; \
+     or stop, or walk off, which frees you at once";
+/// And while it lets itself down into it, which runs to its end.
+const ON_ITS_WAY_DOWN: &str =
     "you are still on your way into your place; next: wait until you are in it, then rise";
 
 /// The refusal `not-seated` of a rise by a body in no place, or `on_way` (into its place, or out of it): what is so, and
@@ -1542,8 +1545,8 @@ pub struct Slots {
     /// follow ([`Slots::follow`]): read again once they can ([`Slots::to_read_again`]).
     stale: BTreeSet<Id>,
     /// #4932: the places whose things give them no more, each kept for whoever is in it ([`Slots::keeps`]): read again
-    /// once all of them have left ([`Slots::to_read_again`]).
-    kept: BTreeSet<Key>,
+    /// once all of them have left ([`Slots::to_read_again`]). Each with whether that was asked for since.
+    kept: BTreeMap<Key, bool>,
     /// #4932: the things put down where their courses had them, until their places have followed them there
     /// ([`Slots::puts_down`]).
     unfollowed: BTreeSet<Id>,
@@ -1933,6 +1936,33 @@ impl Slots {
             at = last;
         }
         None
+    }
+
+    /// Why the rise of `body`, in a place, would not free its legs now, and what does (#10315): it is on its way down or
+    /// up, or what it sits in is away from its stop, or not at rest. None where a rise does.
+    pub fn rise_waits(&self, body: Id, now: Micros) -> Option<String> {
+        let key = *self.by_body.get(&body)?;
+        match self.held.get(&key)?.state {
+            State::Lowering { .. } => {
+                let words = "you are still on your way down into it; next: wait until you are in it, rise, then ask again";
+                return Some(words.to_owned());
+            }
+            State::Rising(_) => {
+                let words =
+                    "you are getting up already; next: wait until you stand, then ask again";
+                return Some(words.to_owned());
+            }
+            State::Seated(_) => (),
+        }
+        // As [`Slots::rise`] judges it: a cabin with time left at its stop to stand up in.
+        let to_stand = crate::links::boarding::CROSSING;
+        let r = (self.leavable(key.0, now).err())
+            .or_else(|| self.at_rest(key.0).err())
+            .or_else(|| self.stop_now(seat_of(key), now, to_stand).err())?;
+        Some(match r.detail.contains("next: ") {
+            true => r.detail,
+            false => format!("{}; next: rise there, then ask again", r.detail),
+        })
     }
 
     /// Whether the seat of `thing` in `slot` moves with its cabin (N14).
@@ -2655,7 +2685,7 @@ impl Slots {
 
     /// #4932: `slot` of `thing`, registered now, is given no more and stays only for whoever is in it.
     pub fn keeps(&mut self, thing: Id, slot: u64) {
-        self.kept.insert((thing, slot));
+        self.kept.insert((thing, slot), false);
     }
 
     /// Whether `thing` has places that stay only for whoever is in them ([`Slots::keeps`]).
@@ -2664,6 +2694,12 @@ impl Slots {
             .range((thing, 0)..=(thing, u64::MAX))
             .next()
             .is_some()
+    }
+
+    /// Whether nobody is in a place of `thing` that stays only for whoever is in it ([`Slots::keeps`]).
+    fn left_kept(&self, thing: Id) -> bool {
+        let kept = |(k, _): (&Spot, &Hold)| self.kept.contains_key(&seat_of(*k));
+        !self.held_on(thing).any(kept)
     }
 
     /// Each hold of a place of `thing`.
@@ -2711,11 +2747,10 @@ impl Slots {
     /// on its way into or out of a place of theirs, or climbing down them. #4932: so those that kept a place for
     /// somebody who has left it ([`Slots::keeps`]).
     pub fn to_read_again(&self, c: &Controller) -> Vec<Id> {
-        let left = |t: &Id| {
-            let kept = |(k, _): (&Spot, &Hold)| self.kept.contains(&seat_of(*k));
-            !self.held_on(*t).any(kept)
-        };
-        let kept: BTreeSet<Id> = self.kept.iter().map(|k| k.0).filter(left).collect();
+        let kept = self.kept.iter().filter(|(_, asked)| !**asked);
+        let kept: BTreeSet<Id> = (kept.map(|(k, _)| k.0))
+            .filter(|t| self.left_kept(*t))
+            .collect();
         self.stale
             .union(&kept)
             .copied()
@@ -2733,6 +2768,10 @@ impl Slots {
         let again = self.to_read_again(c);
         for thing in &again {
             self.stale.remove(thing);
+            if self.left_kept(*thing) {
+                let kept = self.kept.range_mut((*thing, 0)..=(*thing, u64::MAX));
+                kept.for_each(|(_, asked)| *asked = true);
+            }
         }
         again
     }
@@ -3855,7 +3894,7 @@ impl Slots {
         let driver = match hold.state {
             State::Seated(driver) => driver,
             State::Lowering { .. } => {
-                return Err(not_seated(Some(ON_ITS_WAY)));
+                return Err(not_seated(Some(ON_ITS_WAY_DOWN)));
             }
             State::Rising(_) => {
                 return Err(not_seated(Some(
