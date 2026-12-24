@@ -1,4 +1,4 @@
-# TRIAL, never merged: #10183. The way from nothing to a running, changed world, on two clean machines, signed in nowhere.
+# TRIAL, never merged: #10183. The way from nothing to a running, changed world, on a clean Linux machine: what a stop leaves, a world folder gone back to, a feature of two commits.
 name: ci
 on:
   workflow_dispatch:
@@ -6,16 +6,16 @@ permissions:
   contents: read
 jobs:
   trial:
-    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 110
+    timeout-minutes: 25
     env: { BRAIN_MODE: fake }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - run: bash trial/way.sh
+      - run: bash trial/clean.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: "pictures-${{ matrix.os }}", path: "${{ runner.temp }}/out", retention-days: 3 }
