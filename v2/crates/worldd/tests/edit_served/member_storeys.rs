@@ -22,11 +22,6 @@ fn set_field(v: &mut J, key: &str, to: J) {
     }
 }
 
-fn inner<'a>(v: &'a mut J, key: &str) -> &'a mut J {
-    let J::Obj(o) = v else { panic!("an object") };
-    &mut o.iter_mut().find(|(k, _)| k == key).unwrap().1
-}
-
 fn write(v: &J) -> String {
     match v {
         J::Null => "null".into(),
@@ -49,6 +44,9 @@ fn write(v: &J) -> String {
 /// on either side of it, the joists beyond its far end, the sheets beyond its near one. `away`: the outer frames lie
 /// with their heads away from the row, else as the plan's own turn has them.
 fn lies(label: &str, away: bool) -> (i64, i64, i64) {
+    if label == "stair" {
+        return (-6_500, -6_000, 0);
+    }
     let nth = |s: &str| s.parse::<i64>().unwrap();
     let mut w = label.split('_');
     let (what, bay) = (w.next().unwrap(), nth(w.next().unwrap()));
@@ -82,7 +80,7 @@ fn lies(label: &str, away: bool) -> (i64, i64, i64) {
 }
 
 /// `STOREYS_PRE` first places of the plan are filled by the creator before anybody joins; `STOREYS_LAY=away` lets the
-/// two outer frames be laid and raised from outside the row (an entry changed for the trial only).
+/// two outer frames lie with their heads away from the row beforehand; `STOREYS_PLAN` names another plan.
 #[test]
 #[ignore = "nightly: a whole build of two bays and two storeys, 43 parts one after another"]
 fn i9142_six_joins_build_two_bays_of_two_storeys() {
@@ -106,23 +104,14 @@ fn i9142_six_joins_build_two_bays_of_two_storeys() {
         std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
     }
     // The library's plan opens no joined build yet: this world's copy does.
-    let mut plan = read(&kinds.join("construction/deck_row_2_storey_2.json"));
+    let name = std::env::var("STOREYS_PLAN").unwrap_or("deck_row_2_storey_2".into());
+    let mut plan = read(&kinds.join(format!("construction/{name}.json")));
     let build = r#"{"build": {"kind": "mars:carry_activity", "most": 1}}"#;
     set_field(&mut plan, "children", json::parse(build).unwrap());
-    if away {
-        for f in ["frame_1", "frame_3"] {
-            let slot = inner(inner(&mut plan, "slots"), f);
-            set_field(slot, "approach_mdeg", J::Int(180_000));
-        }
-        let mut frame = read(&kinds.join("construction/rack_upright_6m.json"));
-        let same = inner(inner(&mut frame, "state"), "symmetry");
-        set_field(same, "default", J::Str("front_back".into()));
-        std::fs::write(entries.join("rack_upright_6m.json"), write(&frame)).unwrap();
-    }
-    std::fs::write(entries.join("deck_row_2_storey_2.json"), write(&plan)).unwrap();
+    std::fs::write(entries.join(format!("{name}.json")), write(&plan)).unwrap();
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let n = slots.len();
-    assert_eq!(n, 43);
+    assert_eq!(n, if name == "deck_row_2" { 26 } else { 43 });
 
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
