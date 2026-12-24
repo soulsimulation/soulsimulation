@@ -75,7 +75,9 @@ function weather(g: THREE.BufferGeometry, times: number, seed: number, by: THREE
  *  rock that the world has placed singly: people walk round it, so it reaches as far each way as it did, and breaks as no other. */
 export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number, alone?: number): THREE.BufferGeometry {
   // as wide at the ground as anywhere, and deeper than it was, so that it lies in the sand and not on it
-  const deep = bodiesOf(geometry).map((p) => { p.box.min.y -= 0.45 * (p.box.max.y - p.box.min.y); return p; }), parts = alone === undefined ? beds(deep) : deep, size = new THREE.Vector3(), long = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z); }), levels: number[] = long.map((l) => l > 0.8 ? 12 : l > 0.35 ? 8 : l > 0.15 ? 4 : 1);
+  // the thin plates that some lie on are left out round a rock that stands alone: nobody walks round what is lower than a step
+  const bodies = bodiesOf(geometry), stand = bodies.filter((b) => { const s = b.box.getSize(new THREE.Vector3()); return s.y > 0.4 * Math.min(s.x, s.z) || s.y > 0.25; }), floor = Math.min(...bodies.map((b) => b.box.min.y));
+  const deep = (alone === undefined || !stand.length ? bodies : stand).map((p) => { p.box.min.y -= 0.45 * (p.box.max.y - p.box.min.y); return p; }), parts = alone === undefined ? beds(deep) : deep, size = new THREE.Vector3(), long = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z); }), levels: number[] = long.map((l) => l > 0.8 ? 12 : l > 0.35 ? 8 : l > 0.15 ? 4 : 1);
   const plain = parts.length * facets(0, false) > most, cost = () => levels.reduce((n, l) => n + facets(l, plain), 0);
   while (cost() > most && levels.some((l) => l > 0)) { const top = Math.max(...levels); levels[levels.lastIndexOf(top)]--; }
   let spare = most - cost(); const times = parts.map(() => 0); // what is left goes to the largest, whose flat faces show most
@@ -94,12 +96,12 @@ export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.
     for (let i = 0; i < p.count; i++) {
       step.fromBufferAttribute(p, i).sub(from).multiply(scale); const as = fit(step.x, step.z); step.x *= as; step.z *= as; own.push(step.x / even, step.y / even, step.z / even); step.applyQuaternion(tip); n.fromBufferAttribute(q, i).divide(scale).normalize().applyQuaternion(tip);
       pos.push(part.middle.x + (step.x + mid.x) * co - (step.z + mid.z) * si, step.y + mid.y, part.middle.y + (step.x + mid.x) * si + (step.z + mid.z) * co);
-      normal.push(n.x * co - n.z * si, n.y, n.x * si + n.z * co); kind.push(r, t); colour.push(c.r, c.g, c.b);
+      normal.push(n.x * co - n.z * si, n.y, n.x * si + n.z * co); kind.push(r, t, step.y + mid.y - floor); colour.push(c.r, c.g, c.b);
     }
     g.dispose();
   });
   const out = new THREE.BufferGeometry(), set = (name: string, of: number[], by: number) => out.setAttribute(name, new THREE.Float32BufferAttribute(of, by));
-  set('position', pos, 3); set('normal', normal, 3); set('stoneOwn', own, 3); set('stoneKind', kind, 2); set('color', colour, 3);
+  set('position', pos, 3); set('normal', normal, 3); set('stoneOwn', own, 3); set('stoneKind', kind, 3); set('color', colour, 3);
   out.computeBoundingBox(); out.computeBoundingSphere(); return out;
 }
 

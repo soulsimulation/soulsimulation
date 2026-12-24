@@ -82,9 +82,9 @@ export function stoneMaterial(reach: number, near?: { eye: { value: THREE.Vector
   const m = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 }); m.name = 'look ground stone';
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, shared, near ? { uStoneNear: near.eye } : {});
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind;${reach ? '' : ' attribute vec3 stoneOwn; attribute vec2 stoneKind;'}`);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${near ? 'uniform vec4 uStoneNear;' : ''}varying vec3 vStoneOwn; varying vec2 vStoneKind;${reach ? '' : ' varying float vStoneHigh; attribute vec3 stoneOwn; attribute vec3 stoneKind;'}`);
     if (!reach) shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-vStoneOwn = stoneOwn; vStoneKind = stoneKind;
+vStoneOwn = stoneOwn; vStoneKind = stoneKind.xy; vStoneHigh = stoneKind.z;
 #ifdef USE_INSTANCING
 vStoneKind = fract( vStoneKind + instanceMatrix[ 3 ].xz * 7.31 );
 ${near ? `if ( distance( uStoneNear.xyz, ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xyz ) ${near.fine ? '>=' : '<'} uStoneNear.w ) transformed *= 0.0;` : ''}
@@ -92,19 +92,24 @@ ${near ? `if ( distance( uStoneNear.xyz, ( modelMatrix * vec4( instanceMatrix[ 3
       .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = color.rgb;'); // of this stone, not of the drawing it stands for
     else shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n{ vec3 o = ( modelMatrix * instanceMatrix * vec4( 0.0, 0.0, 0.0, 1.0 ) ).xyz; float s = 1.0 - smoothstep( ${(reach * 0.72).toFixed(2)}, ${reach.toFixed(2)}, distance( cameraPosition, o ) ); transformed *= s; vStoneOwn = position; vStoneKind = fract( o.xz * 7.31 ); }`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-varying vec3 vStoneOwn; varying vec2 vStoneKind; uniform vec3 uStoneDust;
+varying vec3 vStoneOwn; varying vec2 vStoneKind;${reach ? '' : ' varying float vStoneHigh;'} uniform vec3 uStoneDust;
+// noise on a turned lattice: its squares lie with no edge of the stone and no line of the screen
+const mat3 STONE_TURN = mat3( 0.36, 0.48, -0.80, -0.80, 0.60, 0.00, 0.48, 0.64, 0.60 );
 float stoneHash( vec3 p ) { p = fract( p * 0.1031 ); p += dot( p, p.zyx + 31.32 ); return fract( ( p.x + p.y ) * p.z ); }
 /** Noise, and how it rises along x, y and z. Differences between neighbouring points of the screen come in blocks of 2 by 2, which show as squares. */
 vec4 stoneNoise( vec3 p ) { vec3 i = floor( p ), t = p - i, d = 6.0 * t * ( 1.0 - t ); t = t * t * ( 3.0 - 2.0 * t ); vec2 e = vec2( 0.0, 1.0 );
   float a = stoneHash( i ), b = stoneHash( i + e.yxx ), c = stoneHash( i + e.xyx ), f = stoneHash( i + e.yyx ), g = stoneHash( i + e.xxy ), h = stoneHash( i + e.yxy ), k = stoneHash( i + e.xyy ), l = stoneHash( i + e.yyy );
   float x0 = mix( a, b, t.x ), x1 = mix( c, f, t.x ), x2 = mix( g, h, t.x ), x3 = mix( k, l, t.x ), y0 = mix( x0, x1, t.y ), y1 = mix( x2, x3, t.y );
   return vec4( mix( y0, y1, t.z ), d * vec3( mix( mix( b - a, f - c, t.y ), mix( h - g, l - k, t.y ), t.z ), mix( x1 - x0, x3 - x2, t.z ), y1 - y0 ) ); }
-vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( p * by + off ); n.yzw *= by; return n; }
-/** How deep the stone's skin lies here, and its slope: a grain, on a few stones the bubbles of lava, and on what lies as rock the
- *  hollows and beds of its break. Each goes before it is smaller than two points of the screen. */
-vec4 stoneSkin( vec3 p, float px ) {
+vec4 stoneAt( vec3 p, vec3 by, float off ) { vec4 n = stoneNoise( STONE_TURN * ( p * by ) + off ); n.yzw = ( n.yzw * STONE_TURN ) * by; return n; }
+/** How deep the stone's skin lies here, and its slope: a grain of a centimetre at most, on a few stones the bubbles of lava, and on
+ *  what lies as rock the hollows and beds of its break. Each goes before it is smaller than two points of the screen. */
+vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   vec4 skin = 0.55 * stoneAt( p, vec3( 4.0 ), 0.0 ) + 0.22 * smoothstep( 0.050, 0.018, px ) * stoneAt( p, vec3( 11.0 ), 3.0 );
-  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }${reach ? '' : `
+  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 9.0 ), 5.0 ); float t = clamp( ( n.x - 0.62 ) / 0.30, 0.0, 1.0 ); skin -= 0.45 * smoothstep( 0.050, 0.018, px ) * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.30 * n.yzw ); }` : `
+  float fine = smoothstep( 0.028, 0.010, px );
+  vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ) + 0.16 * ( stoneAt( p, vec3( 2.6 ), 0.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ) + 0.10 * fine * ( stoneAt( p, vec3( 19.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  if ( vStoneKind.x < 0.22 ) { vec4 n = stoneAt( p, vec3( 17.0 ), 5.0 ); float t = clamp( ( n.x - 0.50 ) / 0.45, 0.0, 1.0 ); skin -= 0.16 * fine * vec4( t * t * ( 3.0 - 2.0 * t ), 6.0 * t * ( 1.0 - t ) / 0.45 * n.yzw ); }
   skin += 1.5 * stoneAt( p, vec3( 0.75 ), 9.0 ) - vec4( 0.75, 0.0, 0.0, 0.0 ) + 0.5 * smoothstep( 0.16, 0.05, px ) * stoneAt( p, vec3( 0.9, 5.0, 0.9 ), 7.0 ) - vec4( 0.25, 0.0, 0.0, 0.0 );`}
   return skin; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -114,8 +119,13 @@ vec4 stoneSkin( vec3 p, float px ) {
   vec2 dh = vec2( dot( rise.yzw, dFdx( vStoneOwn ) ), dot( rise.yzw, dFdy( vStoneOwn ) ) ) * 0.075 * size * near; vec3 grad = sign( det ) * ( dh.x * r1 + dh.y * r2 );
   normal = normalize( abs( det ) * normal - grad );
   // dark stone with a tone of its own; fine dust lies on what faces up, and rises from the ground
-  float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, 0.3 ), dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) * ( 0.62 + 0.38 * vStoneKind.y );
-  dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );
+  float up = mix( face, inverseTransformDirection( normal, viewMatrix ).y, ${reach ? '0.3' : '0.15'} );${reach ? `
+  float dusty = smoothstep( 0.35, 0.90, up + ( stoneNoise( p * 5.0 ).x - 0.5 ) * 0.8 ) * ( 0.62 + 0.38 * vStoneKind.y );
+  dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );` : `
+  // in soft passages as wide as a hand, never in specks: a cell of any strength would show as a square
+  float broad = stoneAt( p, vec3( 0.55 ), 21.0 ).x - 0.5, less = stoneAt( p, vec3( 1.5 ), 23.0 ).x - 0.5, grain = smoothstep( 0.028, 0.010, px ) * ( stoneAt( p, vec3( 19.0 ), 27.0 ).x - 0.5 );
+  float dusty = smoothstep( 0.20, 1.0, up + 0.34 * broad + 0.12 * less + 0.10 * grain ) * ( 0.62 + 0.38 * vStoneKind.y );
+  float foot = 0.60 * ( 1.0 - smoothstep( 0.02, 0.42, vStoneHigh + 0.30 * broad + 0.10 * less ) ); dusty = dusty + foot - dusty * foot; // sand blown against it, thinning upwards`}
   diffuseColor.rgb *= mix( 1.0, 0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, uStoneDust, dusty * 0.8 );
 }`);
   };
