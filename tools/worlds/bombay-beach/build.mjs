@@ -157,7 +157,7 @@ const places = [
   // a sign, not a drawn zone: a named zone is a thing and a place of one name, and a Soul that asks for it has to choose
   { op: 'place', def: 'core/sign@1', name: 'the-beach', p: [L.BEACH[0] + 12, L.BEACH[1] + 6], r: 2.8, state: { text: 'The Beach\nSalton Sea' },
     about: { title: 'The Beach', what: 'The pale shore of the Salton Sea below the town, beside the pier.', aliases: ['beach', 'shore'], kind: 'beach', role: 'landmark', salience: 3 } },
-  place('core/zone@1', 'bombay-beach', { area: [[west - 20, north - 20], [east + 20, north - 20], [east + 20, south + 20], [west - 20, south + 20]] }, { use: 'residential' },
+  place('core/zone@1', 'bombay-beach', { area: [[west - 20, north - 20], [east + 20, north - 20], [east + 20, south + 30], [west - 20, south + 30]] }, { use: 'residential' },
     { title: 'Bombay Beach', what: 'A small desert town on the Salton Sea: a grid of quiet streets with trailers and low houses, an inn and a café.', aliases: ['town', 'the town'], kind: 'town', role: 'district', salience: 3 }),
 ];
 
@@ -173,7 +173,8 @@ const template = {
     ...mars.batches.map((b) => (b === old ? { note: 'the land round the camp: the tyre ring, the scrub, the bushy wash, the old shore, the flats and the sea', group: 'land', ops: [...land, far, was('core/panorama@1')] } : b)),
     { note: 'the highway, the railway, the power line, the camp road and the streets', group: 'roads', ops: roads },
     ...Array.from({ length: Math.ceil(rails.length / 200) }, (_, i) => ({ note: `the rails ${i + 1}`, group: 'rails', ops: rails.slice(i * 200, (i + 1) * 200) })),
-    { note: 'the town: the inn, the café, the pier, the beach, the bus stops and the houses', group: 'town', ops: [...places, ...stops, ...town, ...yards, ...palms, ...shore] },
+    { note: 'the town: the inn, the café, the pier, the beach, the bus stops and the houses', group: 'town', ops: [...places, ...stops, ...town] },
+    { note: 'what stands in the yards, along the streets and on the beach', group: 'town', ops: [...yards, ...palms, ...shore] },
   ],
 };
 writeFileSync(OUT, JSON.stringify(template) + '\n');

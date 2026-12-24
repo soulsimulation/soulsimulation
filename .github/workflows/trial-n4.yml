@@ -32,27 +32,36 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          F() { grep -E -A4 '^test .*FAILED|panicked at|^error|test result: F|failures:|µm from the desk|m ahead: |^a wall on one|its middle, told|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-500 | tail -${1:-60}; }
+          F() { grep -E -A6 '^test .*FAILED|panicked at|^error|test result: F|failures:|of the board|^fence at|^from |walks$|before it:|at rest$|^#10293|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$' | cut -c1-600 | tail -${1:-120}; }
           T() { cargo test --locked --no-fail-fast "$@" 2>&1 | F; return ${PIPESTATUS[0]}; }
-          P=motion_history_is_bit_identical_to_its_pinned_hash
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          T -p worldd --test join; j=$?
-          echo "the pin with the rule: $(grep -A1 'const PINNED_MOTION_HISTORY' crates/worldd/tests/join.rs | tail -1)"
-          cp crates/sim/src/spots/mod.rs ../spots.rs; cp crates/worldd/tests/join.rs ../join.rs
-          sed -i 's/if !keeps \&\& !beside {/if !keeps {/' crates/sim/src/spots/mod.rs; cmp -s crates/sim/src/spots/mod.rs ../spots.rs && echo "NOT TAKEN OUT"
-          sed -i 's/97b14835cfa9c1ce055ac5123dbf12beed05e77975bc675d47f009032768a1d6/d2633c53c7645bb0e9d596c0cb6144bfab2a24416908a076d5c09ef301d645ec/' crates/worldd/tests/join.rs; cmp -s crates/worldd/tests/join.rs ../join.rs && echo "PIN NOT PUT BACK"
-          echo "the pin without it: $(grep -A1 'const PINNED_MOTION_HISTORY' crates/worldd/tests/join.rs | tail -1)"
-          T -p worldd --test join -- $P; b=$?
-          cp ../spots.rs crates/sim/src/spots/mod.rs
-          T -p worldd --test join -- $P; x=$?
-          cp ../join.rs crates/worldd/tests/join.rs
-          cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
-          grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -60
-          T -p sim; s=$?
-          T -p worldd --lib; w=$?
-          T -p worldd --test sit_by_kind; k=$?
-          T -p worldd --test carry_served -- walk_goal; g=$?
-          T -p worldd --test acts; a=$?
-          echo "EXITS join=$j before-without=$b before-with=$x clippy=$c sim=$s worldd=$w kind=$k goal=$g acts=$a"
-          [ $j$b$c$s$w$k$g$a = 00000000 ] && [ $x != 0 ]
+          cargo clippy -p replica -p skills -p sim -p worldd --all-targets --locked --keep-going -- -D warnings > ../clippy.txt 2>&1; c=$?
+          grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -160
+          if [ $c != 0 ]; then echo "EXITS clippy=$c, nothing else was run"; exit 1; fi
+          M=crates/sim/src/spots/mod.rs; A=crates/worldd/src/acts.rs; R=crates/skills/src/form_runner/mod.rs
+          cp $M ../m.rs; cp $A ../a.rs; cp $R ../r.rs
+          spots() { T -p sim --lib -- --nocapture --test-threads=1 spots::tests::; }
+          board() { T -p worldd --test acts -- --nocapture --test-threads=1 one_standing_point$1; }
+          out() { # name file saved from to
+            echo "=== without $1"; python3 - "$2" "$4" "$5" <<'P'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read(); assert s.count(a)==1,("NOT TAKEN OUT",s.count(a)); open(p,'w').write(s.replace(a,b))
+          P
+          }
+          spots; s=$?
+          T -p sim --test shores -- --nocapture a_wader; p=$?
+          board; b=$?
+          out ground $M ../m.rs 'let here = g.stand(from.0, from.1);' 'let here = g.stand(from.0, from.1); here?;'; spots; g1=$?; T -p sim --test shores -- --nocapture a_wader; g2=$?; cp ../m.rs $M
+          out bound $M ../m.rs 'const TAKEN_TRIES: usize = 32;' 'const TAKEN_TRIES: usize = 1_000_000;'; spots; w=$?; cp ../m.rs $M
+          out staying $M ../m.rs 'here.filter(|_| from.0 == target.node)' 'here.filter(|_| false)'; spots; y=$?; board ::whoever; y2=$?; cp ../m.rs $M
+          out side $M ../m.rs 'filter(|_| stand == self.contact)' 'filter(|_| false)'; spots; d=$?; cp ../m.rs $M
+          out mouth-last $M ../m.rs '[false, true].into_iter().find_map(|mouths| {
+                  [i64::MAX, clear].into_iter().find_map(|most| {' '[i64::MAX, clear].into_iter().find_map(|most| {
+                  [false, true].into_iter().find_map(|mouths| {'; spots; l=$?; cp ../m.rs $M
+          out answer $A ../a.rs 'same_question(&q.query, &query)' 'q.query == query'; board ::whoever_comes_while; q=$?; cp ../a.rs $A
+          out rule $A ../a.rs '            .then(|| self.taken(body, step, node, at))' '            .then(|| None::<(Id, Vec3, sim::spots::Taken)>)'; board; o=$?; cp ../a.rs $A
+          out second $R ../r.rs 'if host.kept_off(self.at, node, at) =>' 'if false && host.kept_off(self.at, node, at) =>'; board; m=$?; cp ../r.rs $R
+          out word $A ../a.rs '            let by = (self.closed.tells_of(self.tree, by, Some(body))).then_some(by);' '            let by = Some(by);'; board ::with_no_place_left; n=$?; cp ../a.rs $A
+          echo "EXITS clippy=$c spots=$s shore=$p board=$b without: ground=$g1/$g2 bound=$w staying=$y/$y2 side=$d mouth-last=$l answer=$q rule=$o second=$m word=$n"
+          [ $c$s$p$b = 0000 ] && [ $g1 != 0 ] && [ $g2 != 0 ] && [ $w != 0 ] && [ $y != 0 ] && [ $d != 0 ] && [ $l != 0 ] && [ $q != 0 ] && [ $o != 0 ] && [ $m != 0 ] && [ $n != 0 ]

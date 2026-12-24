@@ -161,6 +161,11 @@ pub trait Geometry {
     fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
         false
     }
+    /// Whether another body keeps `body` off the stand point `at` of `node` its walk at step `step` went to, out of its
+    /// next move's reach ([`Host::kept_off`]); `false` by default.
+    fn kept_off(&self, _body: Id, _step: usize, _node: Id, _at: Vec3) -> bool {
+        false
+    }
     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
         None
@@ -395,6 +400,15 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
         Some(n.place().map_or(Vec3::ZERO, |p| p.position))
     }
 
+    fn placed(&self, node: Id) -> Option<(Option<Id>, Vec3)> {
+        self.count();
+        if let Some(s) = self.geometry.read(node) {
+            return Some((s.parent, s.position));
+        }
+        let n = self.tree.node(self.tree.handle(node)?)?;
+        Some((n.parent(), n.place().map_or(Vec3::ZERO, |p| p.position)))
+    }
+
     fn ask(&self, q: &Ask) -> Option<Answer> {
         self.count();
         self.geometry.ask(self.body, q)
@@ -463,6 +477,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn in_passage(&self, at: Vec3, more: i64) -> bool {
         self.count();
         self.geometry.in_passage(self.body, at, more)
+    }
+
+    fn kept_off(&self, step: usize, node: Id, at: Vec3) -> bool {
+        self.count();
+        self.geometry.kept_off(self.body, step, node, at)
     }
 
     fn apart(&self, other: Id) -> Option<i64> {

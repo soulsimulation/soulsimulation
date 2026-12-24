@@ -632,7 +632,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined;
-    let juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let steersKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -664,7 +664,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const standing = !seatHere && carried === null
         ? standingFacingAt(b.standing, t, handoff ?? ordinary, !walking) ?? handoff : null;
       // P5d D2: seated, the drawing still eases into the seat's facing
-      const drawn = standing ?? (seatHere && !seatHere.ride ? handoff ?? ordinary : ordinary);
+      const drawn = standing ?? (seatHere && !seatHere.ride ? seatHere.turns?.(t) ?? handoff ?? ordinary : ordinary);
       // #6491: the partner is the world's: the body its move is aimed at (in pairs, the activity node's partner),
       // never a guess from ids. Dancers on one beat need none to stay in step: each is drawn on the world's beat (`onBeat`).
       const nextPartner = g && !g.hold && other ? other.entity : null;
@@ -735,6 +735,11 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const posture = postureOf(seat);
       const nextBase = posture === 'sit' ? 'sit' : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
+      // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
+      // thing in a hand takes them from it, until that is over
+      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null;
+      const nextSteers = steers ? { at: steers, since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
+      if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;

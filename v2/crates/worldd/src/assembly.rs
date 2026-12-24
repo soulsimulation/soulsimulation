@@ -1274,7 +1274,7 @@ impl Stall {
             Some(Tested::AtRest { loose: false, .. }) => (Stall::AtRest, STALLED_AT_REST),
             Some(Tested::AtRest { loose: true, .. }) => (Stall::Loose, STALLED_CLEARABLE),
             Some(Tested::Body(body)) => (Stall::PutBody(body), STALLED_CLEARABLE),
-            None => (Stall::Unstated, STALLED_CLEARABLE),
+            Some(Tested::Members { .. }) | None => (Stall::Unstated, STALLED_CLEARABLE),
         }
     }
 }
@@ -1490,7 +1490,7 @@ impl About {
 const TRIED_AFTER_A_MOVE: Micros = 3_000_000;
 
 /// How many of `plan`'s places hold a part.
-fn filled(tree: &Tree, plan: Id) -> usize {
+pub(crate) fn filled(tree: &Tree, plan: Id) -> usize {
     let held = tree.handle(plan).and_then(|h| tree.children(h));
     let placed = |c: &&replica::tree::Handle| tree.node(**c).is_some_and(|n| n.slot().is_some());
     held.into_iter().flatten().filter(placed).count()
@@ -7475,8 +7475,10 @@ impl Assembly {
         let (thing, stood) = match reason.tested {
             Some(Tested::AtRest { thing, .. }) => (thing.map(|t| (t, rested(tree, t))), None),
             Some(Tested::Body(body)) => (None, stood.map(|at| (body, at))),
-            None => (None, None),
+            Some(Tested::Members { .. }) | None => (None, None),
         };
+        // A place that waits for more members (`Tested::Members`, #10180) is refused as it is chosen and is not passed
+        // over, so it is not met here; if one were, a join would have it tried again.
         let again = reason
             .tested
             .is_none()
@@ -10665,6 +10667,7 @@ mod tests {
                         speed: 1_000_000,
                         t0: 0,
                         within: 1_000_000_000,
+                        going: Default::default(),
                     };
                     BTreeMap::from([(replica::schedule::F_COURSE, course.to_value())])
                 }

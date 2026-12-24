@@ -13,9 +13,9 @@
   "writtenAt": "2026-12-10T10:02:00.616Z"
  },
  "total": {
-  "files": 156,
-  "bytes": 10222017,
-  "gzip": 2955944
+  "files": 169,
+  "bytes": 11019728,
+  "gzip": 3240322
  },
  "chunks": {
   "assets/activity-spots.v1.js": {"files":1,"bytes":76572,"gzip":13585},
@@ -81,13 +81,14 @@
   "assets/GodPanel.js": {"files":1,"bytes":55538,"gzip":17496},
   "assets/Grammar.js": {"files":1,"bytes":18576,"gzip":5632},
   "assets/grand-prix.js": {"files":1,"bytes":14865,"gzip":6420},
+  "assets/grow.worker.js": {"files":1,"bytes":115372,"gzip":37350},
   "assets/halogen.js": {"files":1,"bytes":14081,"gzip":6198},
   "assets/harbour-mouth.js": {"files":1,"bytes":17507,"gzip":7371},
   "assets/headland.js": {"files":1,"bytes":11098,"gzip":4961},
   "assets/heat-lightning.js": {"files":1,"bytes":14194,"gzip":5624},
   "assets/heron-causeway.js": {"files":1,"bytes":13854,"gzip":5921},
   "assets/history-feed.js": {"files":1,"bytes":819,"gzip":476},
-  "assets/history-worker.js": {"files":1,"bytes":12331,"gzip":5043},
+  "assets/history-worker.js": {"files":1,"bytes":17659,"gzip":6989},
   "assets/home-portraits.js": {"files":1,"bytes":1845,"gzip":1093},
   "assets/HomeSoulBody.js": {"files":1,"bytes":2294,"gzip":1286},
   "assets/HomeSoulCards.js": {"files":1,"bytes":3941,"gzip":1854},
@@ -136,7 +137,7 @@
   "assets/ridge-road.js": {"files":1,"bytes":14901,"gzip":6119},
   "assets/riverboat.js": {"files":1,"bytes":19532,"gzip":7990},
   "assets/rolldown-runtime.js": {"files":1,"bytes":779,"gzip":450},
-  "assets/runtime.js": {"files":1,"bytes":316240,"gzip":117452},
+  "assets/runtime.js": {"files":1,"bytes":353495,"gzip":130411},
   "assets/scrub.worker.js": {"files":1,"bytes":6246,"gzip":2913},
   "assets/second-ring-road.js": {"files":1,"bytes":12570,"gzip":5595},
   "assets/section-lines.js": {"files":1,"bytes":16075,"gzip":6240},

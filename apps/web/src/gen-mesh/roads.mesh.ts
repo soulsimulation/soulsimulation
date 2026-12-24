@@ -15,7 +15,9 @@ const BASE: Record<string, string> = { asphalt: '#4d5054', cobble: '#a49b8c', gr
 const GROUT: Record<string, string> = { cobble: '#6f685d', stone: '#8a8273' };
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
-type Other = { id: string; L: Line; w: number; bb: [number, number, number, number] };
+type Other = { id: string; L: Line; w: number; bb: [number, number, number, number]; look: string; bridged: boolean };
+/** What a surface looks like: two of the same look are one surface where they lie on each other. */
+const lookOf = (mat: unknown, color: unknown) => `${String(mat)} ${typeof color === 'string' ? color : ''}`;
 /** Other roads and paths in the world (for junctions and kerb cuts). */
 function otherRoads(model: WorldModel, self: Entity): Other[] {
   const out: Other[] = [];
@@ -25,15 +27,35 @@ function otherRoads(model: WorldModel, self: Entity): Other[] {
     const w = num(e.params?.width, typeof d.params.width?.default === 'number' ? d.params.width.default : d.make.gen === 'road/1' ? 6 : 1.6);
     const c = centreLine(e.shape); const L = line(c);
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity; for (const [x, z] of c) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
-    out.push({ id: e.id, L, w, bb: [x0 - w, z0 - w, x1 + w, z1 + w] });
+    const mat = e.params?.material ?? d.params.material?.default ?? (d.make.gen === 'road/1' ? 'cobble' : 'gravel');
+    out.push({ id: e.id, L, w, bb: [x0 - w, z0 - w, x1 + w, z1 + w], look: lookOf(mat, e.params?.color), bridged: !!gradeOf(e.params ?? {}, e.shape)?.spans?.length });
   }
   return out;
 }
-function nearestOn(L: Line, x: number, z: number): { d: number; q: number } {
-  let best = Infinity, bq = 0;
-  for (let i = 1; i < L.c.length; i++) {
-    const a = L.c[i - 1], b = L.c[i], vx = b[0] - a[0], vz = b[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((x - a[0]) * vx + (z - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const d = Math.hypot(x - a[0] - vx * t, z - a[1] - vz * t); if (d < best) { best = d; bq = L.s[i - 1] + (L.s[i] - L.s[i - 1]) * t; }
+/** A line's pieces in runs of `RUN`, each with its bounds [x0, z0, x1, z1]: what is far from a run is not measured against its
+ *  pieces (#10191: every corner of every flag of a long road asks for the roads near it). */
+const RUN = 16, lineRuns = new WeakMap<Line, Float64Array>();
+function runsOf(L: Line): Float64Array {
+  let b = lineRuns.get(L); if (b) return b;
+  const n = Math.max(0, L.c.length - 1), count = Math.ceil(n / RUN); lineRuns.set(L, b = new Float64Array(count * 4));
+  for (let r = 0; r < count; r++) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = r * RUN; i <= Math.min(n, (r + 1) * RUN); i++) { const [x, z] = L.c[i]; x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+    b.set([x0, z0, x1, z1], r * 4);
+  }
+  return b;
+}
+const SLACK = 1e-6; // m: more than rounding can move a distance, so that a run is only left out where none of its pieces can count
+export function nearestOn(L: Line, x: number, z: number): { d: number; q: number } {
+  let best = Infinity, bq = 0; const b = runsOf(L);
+  let most = Infinity; if (b.length > 4) for (let i = 0; i < L.c.length; i += RUN) { const dx = L.c[i][0] - x, dz = L.c[i][1] - z; most = Math.min(most, dx * dx + dz * dz); }
+  most = Math.sqrt(most) + SLACK;
+  for (let r = 0, k = 0; k < b.length; r++, k += 4) {
+    const ox = Math.max(b[k] - x, 0, x - b[k + 2]), oz = Math.max(b[k + 1] - z, 0, z - b[k + 3]), reach = Math.min(most, best + SLACK); if (ox * ox + oz * oz > reach * reach) continue;
+    for (let i = r * RUN + 1; i < Math.min(L.c.length, (r + 1) * RUN + 1); i++) {
+      const a = L.c[i - 1], e = L.c[i], vx = e[0] - a[0], vz = e[1] - a[1], n = vx * vx + vz * vz; let t = n ? ((x - a[0]) * vx + (z - a[1]) * vz) / n : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(x - a[0] - vx * t, z - a[1] - vz * t); if (d < best) { best = d; bq = L.s[i - 1] + (L.s[i] - L.s[i - 1]) * t; }
+    }
   }
   return { d: best, q: bq };
 }
@@ -79,8 +101,11 @@ function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] 
     for (const j of tees) { j.whole = whole; j.join = tees.some((k) => k.kind !== j.kind && Math.hypot(k.x - j.x, k.z - j.z) < r + 3); }
     tees = tees.filter((j) => !j.join || j.kind === (whole ? 't-theirs' : 't-mine'));
     out.push(...tees);
+    const runs = runsOf(o.L);
     for (let i = 1; i < L.c.length; i++) for (let j = 1; j < o.L.c.length; j++) {
-      const p = L.c[i - 1], p2 = L.c[i], q = o.L.c[j - 1], q2 = o.L.c[j];
+      const p = L.c[i - 1], p2 = L.c[i];
+      if (j % RUN === 1) { const k = (j - 1) / RUN * 4; if (Math.max(p[0], p2[0]) < runs[k] - SLACK || Math.min(p[0], p2[0]) > runs[k + 2] + SLACK || Math.max(p[1], p2[1]) < runs[k + 1] - SLACK || Math.min(p[1], p2[1]) > runs[k + 3] + SLACK) { j += RUN - 1; continue; } }
+      const q = o.L.c[j - 1], q2 = o.L.c[j];
       const rx = p2[0] - p[0], rz = p2[1] - p[1], sx = q2[0] - q[0], sz = q2[1] - q[1], den = rx * sz - rz * sx; if (Math.abs(den) < 1e-9) continue;
       const t = ((q[0] - p[0]) * sz - (q[1] - p[1]) * sx) / den, u = ((q[0] - p[0]) * rz - (q[1] - p[1]) * rx) / den;
       if (t < 0 || t > 1 || u < 0 || u > 1) continue;
@@ -164,10 +189,14 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const L = line(centreLine(e.shape));
   const ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
   const grade = gradeOf(p, e.shape), spans: Span[] = grade?.spans ?? [];
-  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), tips = tipsPast(L, w, juncs, others);
+  const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others), look = lookOf(mat, p.color);
+  // a way that runs along a wider one of the same look is that one's surface: drawn twice, its edge shows as a line down the
+  // road. So this road gives way to the wider ones, and to none that gives way to it: one of the two draws the ground they share
+  const under = others.filter((o) => o.w > w && !o.bridged && o.look === look), over = new Set(spans.length ? [] : others.filter((o) => o.w < w && o.look === look));
+  const meets = juncs.filter((j) => j.kind !== 't-mine' || !over.has(j.other)), tips = tipsPast(L, w, meets, others);
   const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01) || tips.some(([a, b]) => q >= a && q <= b);
   const inJunc = (x: number, z: number, pad = 0) => juncs.some((j) => kerbCut(j, x, z, pad));
-  const giveWay = (x: number, z: number) => juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
+  const giveWay = (x: number, z: number) => under.some((o) => inBB(o, x, z) && paves(o, x, z)) || meets.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
   const soup = new Soup();
   const G = (x: number, z: number, lift: number): V3 => [x, ground(x, z) + lift, z];
@@ -231,10 +260,11 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
     if (j.kind === 't-theirs' || (j.kind === 'x' && !(e.id < j.other.id))) continue;
     const col = mat in GROUT ? scale(base, 0.95) : base;
     if (j.kind === 't-mine') { if (!j.join) fillets(soup, j, L, others, G, col, kerb); continue; }
-    const segs = 24;
+    // where both roads look the same its rim lies on them: raised, the gap under it shows as a dark arc from close by. Setts keep theirs
+    const segs = 24, rim = j.other.look === look && !(mat in GROUT) ? 0.052 : 0.075;
     for (let k = 0; k < segs; k++) {
       const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
-      soup.topQuad(G(j.x, j.z, 0.075), G(j.x + Math.cos(a0) * j.r, j.z + Math.sin(a0) * j.r, 0.075), G(j.x + Math.cos(a1) * j.r, j.z + Math.sin(a1) * j.r, 0.075), G(j.x, j.z, 0.075), col);
+      soup.topQuad(G(j.x, j.z, 0.075), G(j.x + Math.cos(a0) * j.r, j.z + Math.sin(a0) * j.r, rim), G(j.x + Math.cos(a1) * j.r, j.z + Math.sin(a1) * j.r, rim), G(j.x, j.z, 0.075), col);
     }
     if (mat === 'cobble' || mat === 'stone') for (let ring = 1; ring * 0.5 < j.r; ring++) { // radial setts in a crossing
       const r0 = ring * 0.5 - 0.5, r1 = ring * 0.5 - 0.05, nn = Math.max(6, Math.round((2 * Math.PI * r1) / 0.42));

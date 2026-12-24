@@ -13,7 +13,8 @@ use replica::tree::{Handle, Tree};
 use replica::world_model::plain;
 
 use super::{BODY_HIGH, BODY_LOW, P, STEP, ccw, op};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex, Weak};
 
 pub const F_OPEN_DOOR_LINK: u64 = 7; // a door thing: the doorway link it stands in (N1's F_DOORWAY)
 pub const F_OUTLINE: u64 = 11;
@@ -334,7 +335,24 @@ impl Tile {
     fn height(&self, i: usize, j: usize) -> i64 {
         i64::from(self.heights[j * (self.n + 1) + i]) * 1000
     }
+
+    /// Whether it is the tile a row holds as the bytes `heights` and `classes`.
+    fn holds(&self, heights: &[u8], classes: &[u8]) -> bool {
+        self.classes == classes
+            && heights.len() == self.heights.len() * 4
+            && heights
+                .chunks_exact(4)
+                .zip(&self.heights)
+                .all(|(b, h)| b == h.to_le_bytes())
+    }
 }
+
+/// A terrain read whole ([`Terrain::of`]) and the fields it was read from. They are held weakly: while this stands no
+/// other fields can have their address, and they are never written in place, only copied.
+type Read = (Weak<BTreeMap<u64, Value>>, Terrain);
+/// The terrains kept: a ground's, and the one before it, which a reader of an older copy of the world still asks for.
+const READ_KEPT: usize = 2;
+static READ: Mutex<VecDeque<Read>> = Mutex::new(VecDeque::new());
 
 impl std::fmt::Debug for Terrain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -739,13 +757,40 @@ impl Terrain {
     }
 
     /// The terrain of node `id` (the open ground), or `None` when it holds none.
+    ///
+    /// Several parts of a world read its ground, each for itself and each again after a change, some on the clock, and at
+    /// 4 km a side it is 4,489 tiles (#10197). What was read last is kept, by the fields it was read from: the same fields
+    /// give the same terrain, and another ground's tiles that are as they were are shared.
     pub fn of(tree: &Tree, id: Id) -> Result<Option<Terrain>, String> {
-        Terrain::read(tree, id, None)
+        let fields = tree
+            .node(tree.handle(id).ok_or("no such node")?)
+            .ok_or("no such node")?
+            .shared_fields();
+        let last = {
+            let kept = READ.lock().unwrap_or_else(|e| e.into_inner());
+            let same = |(of, _): &&Read| std::ptr::eq(of.as_ptr(), Arc::as_ptr(fields));
+            if let Some((_, t)) = kept.iter().find(same) {
+                return Ok(Some(t.clone()));
+            }
+            kept.back().map(|(_, t)| t.clone())
+        };
+        let read = Terrain::read(fields, None, last.as_ref())?;
+        if let Some(t) = &read {
+            let mut kept = READ.lock().unwrap_or_else(|e| e.into_inner());
+            if kept.len() == READ_KEPT {
+                kept.pop_front();
+            }
+            kept.push_back((Arc::downgrade(fields), t.clone()));
+        }
+        Ok(read)
     }
 
     /// As [`Terrain::of`], only the tiles that meet the box `[x0, z0, x1, z1]` (µm): the ground under one thing.
     pub fn within(tree: &Tree, id: Id, bb: [i64; 4]) -> Result<Option<Terrain>, String> {
-        Terrain::read(tree, id, Some(bb))
+        let n = tree
+            .node(tree.handle(id).ok_or("no such node")?)
+            .ok_or("no such node")?;
+        Terrain::read(n.fields(), Some(bb), None)
     }
 
     /// The box its tiles cover, `[x0, z0, x1, z1]` µm, read from the tiles' keys alone (#3958): `None` when node `id`
@@ -784,14 +829,16 @@ impl Terrain {
         Ok(bb)
     }
 
-    fn read(tree: &Tree, id: Id, bb: Option<[i64; 4]>) -> Result<Option<Terrain>, String> {
-        let n = tree
-            .node(tree.handle(id).ok_or("no such node")?)
-            .ok_or("no such node")?;
-        let (Some(side), Some(rows)) = (
-            n.fields().get(&F_TILE_SIZE).and_then(int),
-            n.fields().get(&F_TILES),
-        ) else {
+    /// The terrain in a ground's `fields`, its tiles that meet `bb` (all without one), each shared with `last` where it is
+    /// the same there.
+    fn read(
+        fields: &BTreeMap<u64, Value>,
+        bb: Option<[i64; 4]>,
+        last: Option<&Terrain>,
+    ) -> Result<Option<Terrain>, String> {
+        let (Some(side), Some(rows)) =
+            (fields.get(&F_TILE_SIZE).and_then(int), fields.get(&F_TILES))
+        else {
             return Ok(None);
         };
         let side = side * 1000;
@@ -816,6 +863,10 @@ impl Terrain {
             let n = c.len().isqrt();
             if n == 0 || n * n != c.len() || h.len() != (n + 1) * (n + 1) * 4 {
                 return Err("a terrain tile's heights and classes do not agree".into());
+            }
+            if let Some(t) = last.and_then(|t| t.tiles.get(&k)).filter(|t| t.holds(h, c)) {
+                tiles.insert(k, Arc::clone(t));
+                continue;
             }
             let heights = h
                 .chunks_exact(4)
@@ -892,7 +943,7 @@ impl Terrain {
             if old.n != new.n {
                 return None;
             }
-            if old.heights == new.heights && old.classes == new.classes {
+            if Arc::ptr_eq(old, new) || (old.heights == new.heights && old.classes == new.classes) {
                 tiles.insert(*k, std::sync::Arc::clone(old));
                 continue;
             }
@@ -2839,7 +2890,7 @@ fn standing(
 
 /// Whether node `h` stands on `ground`, and neither it nor anything that holds it is [`carried`]: what a reading down
 /// from the ground comes to.
-fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
+pub fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
     let mut at = h;
     while at != ground {
         let up = tree.node(at).and_then(|n| n.parent());
@@ -2851,13 +2902,32 @@ fn fixed(tree: &Tree, ground: Handle, h: Handle) -> bool {
     true
 }
 
+/// Whether the thing with these `fields` is driven over the ground now (#4932): its [`replica::schedule::F_STEER`] says
+/// where to (5) and that it goes, waits or stops (6: 0, 1 or 2). Where it was put last is not where it is. Nor is it of
+/// one that goes from stop to stop, between two of them (#10182, [`replica::schedule::calls::on_its_way`]).
+pub fn under_way(fields: &BTreeMap<u64, Value>) -> bool {
+    let steer = fields.get(&replica::schedule::F_STEER);
+    let calls = fields.get(&replica::schedule::calls::F_CALLS);
+    steer.is_some_and(goes_somewhere) || calls.is_some_and(replica::schedule::calls::on_its_way)
+}
+
+/// [`under_way`], of the field itself.
+pub fn goes_somewhere(steer: &Value) -> bool {
+    let Value::Map(m) = steer else { return false };
+    m.contains_key(&5) && matches!(m.get(&6), Some(Value::Uint(0..=2)))
+}
+
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is
 /// carried, so neither it nor what it holds is fixed geometry; a part seated in a bay's slot (a point) is. Nor is a
 /// floor it holds a floor to walk (racks T9): a sheet with a floor of its own is one only where it lies or is seated.
+/// Nor is a thing on the ground that is [`under_way`] (#4932), until it is put down.
 pub fn carried(tree: &Tree, h: Handle) -> bool {
     let Some(n) = tree.node(h) else {
         return false;
     };
+    if n.slot().is_none() {
+        return under_way(n.fields());
+    }
     let (Some(sl), Some(p)) = (n.slot(), n.parent().and_then(|p| tree.handle(p))) else {
         return false;
     };
@@ -4122,6 +4192,62 @@ mod tops_moved {
             y,
             ring: vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]],
         }
+    }
+
+    /// #10197: a ground's fields of two tiles, two cells a side, the second's first height `h` mm.
+    fn two_tiles(h: i32) -> BTreeMap<u64, Value> {
+        let tile = |tx: u64, first: i32| {
+            let mut heights = first.to_le_bytes().to_vec();
+            (1..9i32).for_each(|k| heights.extend((k * 100).to_le_bytes()));
+            Value::Array(vec![
+                Value::Uint(tx),
+                Value::Uint(0),
+                Value::Bytes(heights),
+                Value::Bytes(vec![0, 1, 2, 3]),
+            ])
+        };
+        BTreeMap::from([
+            (F_TILE_SIZE, Value::Uint(2_000)),
+            (F_TILES, Value::Array(vec![tile(0, 0), tile(1, h)])),
+        ])
+    }
+
+    #[test]
+    fn a_ground_read_again_is_what_it_is_and_shares_the_tiles_that_are_as_they_were() {
+        let read = |h, last: Option<&Terrain>| {
+            let t = Terrain::read(&two_tiles(h), None, last).unwrap();
+            t.expect("a terrain")
+        };
+        let was = read(700, None);
+        let (alone, now) = (read(900, None), read(900, Some(&was)));
+        assert!(Arc::ptr_eq(&now.tiles[&(0, 0)], &was.tiles[&(0, 0)]));
+        assert!(!Arc::ptr_eq(&now.tiles[&(1, 0)], &was.tiles[&(1, 0)]));
+        for (x, z) in [(0, 0), (1_500_000, 300_000), (2_000_000, 0), (2_100_000, 1)] {
+            assert_eq!(now.height_at(x, z), alone.height_at(x, z), "at {x}, {z}");
+            assert_eq!(now.class_at(x, z), alone.class_at(x, z), "at {x}, {z}");
+        }
+        assert_eq!(now.height_at(2_000_000, 0), Some(900_000));
+        assert_eq!(
+            was.height_at(2_000_000, 0),
+            Some(700_000),
+            "the old one stays"
+        );
+    }
+
+    #[test]
+    fn a_ground_read_twice_is_read_once() {
+        let text = r#"{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [], "places": [],
+          "bake": {}, "byRef": {}, "ground": {"tileM": 2, "tiles": [{"tx": 0, "tz": 0,
+          "heights": "AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA", "classes": "AAECAw=="}]}}"#;
+        let im = import_eden::load(text).expect("loads");
+        let read = || {
+            let t = Terrain::of(&im.tree, im.nodes["ground"]).unwrap();
+            t.expect("a terrain")
+        };
+        let same = |a: &Terrain, b: &Terrain| Arc::ptr_eq(&a.tiles[&(0, 0)], &b.tiles[&(0, 0)]);
+        // Other tests of this process read other grounds between two tries, never between all of them.
+        assert!((0..100).any(|_| same(&read(), &read())));
+        assert_eq!(read().height_at(500_000, 0), Some(500_000));
     }
 
     #[test]

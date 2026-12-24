@@ -53,7 +53,7 @@ const run = (tier: 'full' | 'phone', worlds: LookValues) => {
   const drawn = [pot, stone].map((object) => ({ object, material: object.material, geometry: object.geometry }));
   const targets: unknown[] = [], renderer = { capabilities: { getMaxAnisotropy: () => 16 }, shadowMap: {}, autoClear: true, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: (t: unknown) => { if (t) targets.push(t); }, render() {}, renderLists: { get: () => ({ opaque: drawn, transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
   const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: worlds } });
-  look.scan(scene); look.frame({ camera: new THREE.PerspectiveCamera(), light: { setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: null as never, shot: true });
+  look.scan(scene); look.frame({ camera: new THREE.PerspectiveCamera(), light: { setSkyShare() {}, setLookScale() {} } as never, daylight: 1, night: 0, hour: 12, dt: 0.1, seconds: 0, target: null as never, shot: true, groundHeight: () => null });
   const text = (m: THREE.Material) => { const { vertexShader, fragmentShader } = THREE.ShaderLib.standard, shader = { vertexShader, fragmentShader, uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0]; m.onBeforeCompile(shader, renderer); return shader; };
   return { look, pot, stone, targets, text };
 };

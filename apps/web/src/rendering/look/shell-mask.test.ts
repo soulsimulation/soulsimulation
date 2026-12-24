@@ -59,7 +59,7 @@ function world() {
 const VALUES: LookValues = { subjects: { box: BOX, lamps: ['orb'] }, volume: { strength: 2, shell: ['shell'] } };
 const renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
 const looking = (scene: THREE.Scene, tier: 'full' | 'phone') => { const look = new LookNext({ worldId: 'w', tier, search: '?look=next', renderer, scene, available: true, worlds: { w: VALUES } });
-  return { look, frame: (shot = true) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot }) }; };
+  return { look, frame: (shot = true) => look.frame({ camera: null as never, light: { setLookScale() {} } as never, daylight: 0, night: 1, hour: 22, dt: 0.1, seconds: 0, target: null as never, shot, groundHeight: () => null }) }; };
 const ALL = ['5,5', '34,34', '-8,0', '0,8'];
 
 void test('full: every light lands in exactly one of the volume and the painted map; the look off gives them all back', () => {

@@ -30,6 +30,8 @@ export class EntityInstancer {
   private pools = new Map<string, Pool>();
   /** PERF-BAKED-SHADOWS: changes whenever an instance is placed, moved or removed (the cached sun shadow redraws). */
   revision = 0;
+  /** The kinds of the things to come, once the world is read and before any of them is made: work on a kind can begin then. */
+  coming: (() => unknown[]) | null = null;
   constructor() { this.group.name = 'entity-instances'; this.group.userData.instancer = this; }
 
   /** Register a prototype object for a key (first time only); later calls reuse it. */

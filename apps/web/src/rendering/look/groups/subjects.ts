@@ -8,6 +8,8 @@ export const subjects = {
   orbs: [] as string[],
   /** Things that give light at night. */
   lamps: [] as string[],
+  /** What floats over the ground and shall throw a sun shadow: 'body:<model>', or 'body:*' for all (../body-shadows.ts). */
+  bodies: [] as string[],
   /** The space the light volume covers and reflections are captured in: min x, y, z, max x, y, z in world metres. */
   box: null as readonly [number, number, number, number, number, number] | null,
 };

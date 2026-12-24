@@ -282,7 +282,8 @@ struct Was {
     /// Its pose in its parent's frame; none for the zone's root.
     pose: Option<Pose>,
     audience: Audience,
-    fields: BTreeMap<u64, Value>,
+    /// Shared with the tree they were read from: the open ground's hold all its tiles.
+    fields: Arc<BTreeMap<u64, Value>>,
     moving: bool,
 }
 
@@ -344,7 +345,7 @@ impl Before {
                     parent: n.parent(),
                     pose,
                     audience: n.audience(),
-                    fields: n.fields().clone(),
+                    fields: Arc::clone(n.shared_fields()),
                     moving: n.moved().is_some(),
                 },
             );
@@ -420,10 +421,10 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset ([`unset`], and a part's origin laid back), so such a field and its absence are the same state, and what the
 /// world alone writes after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the
-/// air (#9493), and on its root the sky's facts, which its timers write (#9771; those an edit set itself are compared
-/// apart, [`Batch::sky`]). It is worked out on the live tree once for an edit and three times for its undo, so a ground
-/// as large as the world stands in it by its blocks' hash (#10197). It is kept in memory only, with the rest of the
-/// history ([`History`]): no build ever compares one it did not make itself.
+/// air (#9493), where a thing it moves itself walks (#10179), and on its root the sky's facts, which its timers write
+/// (#9771; those an edit set itself are compared apart, [`Batch::sky`]). It is worked out on the live tree once for an
+/// edit and three times for its undo, so a ground as large as the world stands in it by its blocks' hash (#10197). It is
+/// kept in memory only, with the rest of the history ([`History`]): no build ever compares one it did not make itself.
 fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
     use crate::activity::carry;
     let n = unset.tree.handle(id).and_then(|h| unset.tree.node(h))?;
@@ -436,6 +437,7 @@ fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
             || k == crate::structure::F_BRACED
             || k == crate::structure::F_KEEPS
             || [carry::F_LEFT_HELD, carry::F_LEFT_IN_AIR].contains(&k)
+            || [replica::roam::F_ROAM, replica::roam::F_ROAM_NOW].contains(&k)
     };
     // A part's origin laid back (#5453: `[]`) reads as none: a part put back exactly where it lay is unchanged.
     let no_origin = |k, v: &replica::encode::Value| {
@@ -641,7 +643,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 kind: w.kind.clone(),
                 pose,
                 audience: w.audience,
-                fields: w.fields.clone(),
+                fields: (*w.fields).clone(),
             },
         });
         stack.extend(kids.get(&id).into_iter().flatten().rev());
@@ -716,7 +718,7 @@ fn inverse(before: &Before, unset: &Unset<'_>, part: &Part) -> Result<Vec<Write>
                 },
             });
         }
-        for (field, to) in &w.fields {
+        for (field, to) in w.fields.iter() {
             let at = (*id, *field);
             let here = n.fields().get(field);
             // #10197: of a field in blocks, which may be as large as the world, only the rows written are compared.
@@ -1274,7 +1276,7 @@ impl History {
             .map(|id| (id, settled(&unset, id)))
             .collect();
         let root = tree.node(tree.root()).map(|n| n.id());
-        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &w.fields);
+        let was = root.and_then(|r| before.nodes.get(&r)).map(|w| &*w.fields);
         let sky = (0..SKY.len())
             .filter(|which| {
                 // A creator's weather may be set by its end alone.

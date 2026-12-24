@@ -7,7 +7,7 @@ is −z, east is +x, metres, the camp at 0, 0.
 | --- | --- | --- |
 | Tyre ring | 200 m north-west | the oval ring of tyres |
 | Camp Road | from the camp's west end | a dirt road, 1.5 km, to 1st Street |
-| Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, 102 trailers, houses, shacks, caravans and roofless walls |
+| Bombay Beach | 1.9 km south-west | avenues A to H and Aisle of Palms, 1st to 5th Street, 108 trailers, houses, shacks, caravans and roofless walls |
 | The Inn | 2.0 km | Avenue A at 1st Street: a counter with stools, tables, a kitchen |
 | The Café | 1.8 km | 2nd Street: a counter and tables |
 | The Beach, the Pier | 2.2 km | the shore of the Salton Sea, south of the town |

@@ -20,7 +20,7 @@ import { GROUND_PALETTES } from '@souls/ground';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
   tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
-  texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; gone?: true };
+  texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; far?: unknown; gone?: true };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
 /** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
@@ -240,7 +240,7 @@ export const groundPaletteOf = (n: { groundPalette?: string }): string | null =>
   return p && GROUND_PALETTES.includes(p) ? p : null;
 };
 /** The open ground (a world's `*:ground`, the node holding its tiles), whose palette the page colours its ground by. */
-const isOpenGround = (n: NodeLike) => /:ground$/.test(n.kind.split('@')[0]) && n.tiles !== undefined;
+const isOpenGround = (n: NodeLike) => /:ground$/.test(n.kind.split('@')[0]) && (n.tiles !== undefined || n.far !== undefined);
 
 /** Whether the layer draws a thing at a place already: at the world's root there, to the millimetre and the milliradian. */
 const turnBetween = (a: number, b: number) => Math.abs(((a - b) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
