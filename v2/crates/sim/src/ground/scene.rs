@@ -1498,7 +1498,9 @@ const MM_MOST: i64 = 1_000_000_000;
 
 /// A field's mm as µm: `None` when it is no whole number or beyond [`MM_MOST`].
 fn um(v: &Value) -> Option<i64> {
-    int(v).filter(|n| n.abs() <= MM_MOST).map(|n| n * 1000)
+    int(v)
+        .filter(|n| (-MM_MOST..=MM_MOST).contains(n))
+        .map(|n| n * 1000)
 }
 
 fn row(v: &Value) -> &[Value] {

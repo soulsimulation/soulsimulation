@@ -22,20 +22,36 @@ fn far(v: &Value) -> bool {
     }
 }
 
-/// Whether `rows`, the points of an outline (field 11) or a line (16), boxes (12, `[cx, cz, hx, hz, yaw, y0, y1, ...]`)
-/// or surfaces (14, `[y, ring]`), may be written to `field`, or why not. Any row may go into another field, and a row of
-/// another shape is left to its own check.
+/// Whether `field` holds the points of an outline (11) or a line (16).
+pub fn has_points(field: u64) -> bool {
+    matches!(field, F_OUTLINE | F_LINE)
+}
+
+/// Whether `field`, an outline or a line that is `was` now, may become `to`, or why not: it has [`POINTS_MOST`] points at
+/// most, or no more than it had, so that a longer one from before may change and get shorter. Anything may go into
+/// another field.
+pub fn points(field: u64, was: Option<&Value>, to: &Value) -> Result<(), String> {
+    let count = |v: &Value| match v {
+        Value::Array(points) => points.len(),
+        _ => 0,
+    };
+    let has = count(to);
+    if !has_points(field) || has <= was.map_or(0, count).max(POINTS_MOST) {
+        return Ok(());
+    }
+    Err(format!(
+        "field {field}: {has} points; an outline or a line has {POINTS_MOST} at most; next: leave out points that lie \
+         nearly on a straight line"
+    ))
+}
+
+/// Whether the boxes (field 12, `[cx, cz, hx, hz, yaw, y0, y1, ...]`) or surfaces (field 14, `[y, ring]`) in `rows`
+/// may be written to `field`, or why not. Any row may go into another field, and a row of another shape is left to its
+/// own check.
 pub fn check(field: u64, rows: &Value) -> Result<(), String> {
     let Value::Array(rows) = rows else {
         return Ok(());
     };
-    if matches!(field, F_OUTLINE | F_LINE) && rows.len() > POINTS_MOST {
-        return Err(format!(
-            "field {field}: {} points; an outline or a line has {POINTS_MOST} at most; next: leave out points that lie \
-             nearly on a straight line",
-            rows.len()
-        ));
-    }
     let past = |r: &Value| match (field, r) {
         (F_SOLIDS, Value::Array(r)) => {
             (r.iter().take(7).enumerate()).any(|(i, v)| i != 4 && far(v))
@@ -52,7 +68,8 @@ pub fn check(field: u64, rows: &Value) -> Result<(), String> {
     match rows.iter().position(past) {
         None => Ok(()),
         Some(k) => Err(format!(
-            "field {field} row {k}: a length of a box or a surface is at most {BOUNDS_MOST_MM} mm either way"
+            "field {field} row {k}: a length of a box or a surface is at most {BOUNDS_MOST_MM} mm either way; next: \
+             make it smaller, or make several things of it"
         )),
     }
 }
@@ -106,17 +123,20 @@ mod tests {
     fn i10490_an_outline_or_a_line_has_4096_points_at_most() {
         let of = |n: usize| Value::Array(vec![row(&[0, 0]); n]);
         for field in [F_OUTLINE, F_LINE] {
-            assert_eq!(check(field, &of(POINTS_MOST)), Ok(()));
-            let why = check(field, &of(POINTS_MOST + 1)).unwrap_err();
+            assert_eq!(points(field, None, &of(POINTS_MOST)), Ok(()));
+            let why = points(field, Some(&of(3)), &of(POINTS_MOST + 1)).unwrap_err();
             assert!(
                 why.contains("4097 points; ") && why.contains("; next: "),
                 "{why}"
             );
         }
-        assert_eq!(
-            check(25, &of(POINTS_MOST + 1)),
-            Ok(()),
-            "another field's rows"
-        );
+        // One with more from before may change and get shorter, never longer.
+        let old = of(POINTS_MOST + 9);
+        for (n, taken) in [(8, true), (9, true), (10, false)] {
+            let to = of(POINTS_MOST + n);
+            assert_eq!(points(F_LINE, Some(&old), &to).is_ok(), taken, "{n} over");
+        }
+        let other = points(25, None, &of(POINTS_MOST + 1));
+        assert_eq!(other, Ok(()), "another field's rows");
     }
 }

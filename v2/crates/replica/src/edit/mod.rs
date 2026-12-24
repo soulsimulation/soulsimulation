@@ -812,7 +812,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
-                    if let Err(why) = reach::check(*f, v) {
+                    if let Err(why) = reach::check(*f, v).and(reach::points(*f, None, v)) {
                         return refuse(here, reach::TOO_LARGE, why);
                     }
                     // #8148: the ground's palette, on the open ground alone and a palette of the list
@@ -887,6 +887,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.tint-malformed", why);
                 }
                 if let Err(why) = reach::check(*field, to) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                if reach::has_points(*field)
+                    && let Err(why) = reach::points(*field, value(*node, *field).as_ref(), to)
+                {
                     return refuse(here, reach::TOO_LARGE, why);
                 }
                 // #5006: where new Souls arrive, on the world's root: a place of the world, or none.
@@ -994,6 +999,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.tint-malformed", why);
                 }
                 if let Err(why) = reach::check(*field, &Value::Array(rows.clone())) {
+                    return refuse(here, reach::TOO_LARGE, why);
+                }
+                if let Err(why) = reach::points(*field, now.as_ref(), &to) {
                     return refuse(here, reach::TOO_LARGE, why);
                 }
                 let kept = |v: &Value| tree.keeps_in_blocks(*field, v);
