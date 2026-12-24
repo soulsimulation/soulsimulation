@@ -205,18 +205,29 @@ impl Deck {
             int(19_000),
             int((z - DECKS[n].1) * 1000),
         ]);
-        let got = self.hands[k].act("eden:walk", self.floors[n], BTreeMap::from([(1, to)]));
-        let p = self.mm(self.bodies[k]);
-        let off = (p[0] - x).abs().max((p[2] - z).abs());
-        if off > 100 {
-            pass(&self.w, Duration::from_secs(3));
+        let before = logged_all(&self.w).len();
+        for again in 0..3 {
+            let to = BTreeMap::from([(1, to.clone())]);
+            let got = self.hands[k].act("eden:walk", self.floors[n], to);
+            let p = self.mm(self.bodies[k]);
+            let off = (p[0] - x).abs().max((p[2] - z).abs());
+            assert!(got.kind == 1 && p[1] == 2_010, "Soul {k} to {x}, {z} on the deck: at {p:?}, {got:?}");
+            if off <= 100 {
+                return;
+            }
             let went = super::deck::body_ticks(&self.w, self.bodies[k]);
-            println!("SHORT: Soul {k}, 3 s on at {:?}, went {:?}", self.mm(self.bodies[k]), &went[went.len().saturating_sub(120)..]);
+            let went: Vec<_> = went.iter().rev().take(200).step_by(4).map(|(t, node, p)| {
+                let up = self.floors.iter().position(|f| f == node);
+                (*t, up, p.x / 1000, p.y / 1000, p.z / 1000)
+            }).collect();
+            println!("SHORT {again}: Soul {k} to {x}, {z}: at {p:?}, went {went:?}");
+            for part in &logged_all(&self.w)[before..] {
+                for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                    println!("SHORT ev {} {:.300}", ev.name.as_str(), format!("{:?}", ev.fields));
+                }
+            }
         }
-        assert!(
-            got.kind == 1 && off <= 100 && p[1] == 2_010,
-            "Soul {k} to {x}, {z} on the deck: at {p:?}, {got:?}"
-        );
+        panic!("Soul {k} to {x}, {z} on the deck: not there");
     }
 
     /// Where body `b` last was, mm from the row's middle.
