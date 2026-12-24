@@ -413,7 +413,7 @@ fn variant_shade_somebody_walks_into_a_rails_way_for_a_minute() {
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_two_come_to_see_and_stay() {
     let onlookers = true;
-    run("onlookers", "v12", Variant { onlookers, ..PLAIN });
+    run("onlookers", "v12b", Variant { onlookers, ..PLAIN });
 }
 
 #[test]
