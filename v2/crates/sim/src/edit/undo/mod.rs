@@ -40,8 +40,8 @@
 //! - **Builds.** A build is a label and step names on batches ([`Step`]). Rewinding to a step undoes the batches after
 //!   it, newest first, and stops at the first refusal. A step here is a name on a batch, not K5's checkpoint.
 //! - **Named.** Each effect of an undo that changes something carries the named event `souls:undone`, a redo's
-//!   `souls:redone`, naming all its changes (#5006 row 14): with the creator as actor, they are its rows in the public event index, as an edit's
-//!   `souls:placed` and the rest are ([`crate::edit::events_of`]).
+//!   `souls:redone`, naming all its changes (#5006 row 14): with the creator as actor, they are its rows in the public
+//!   event index, as an edit's `souls:placed` and the rest are ([`crate::edit::events_of`]).
 //! - **Told to its creator (#8862).** With each batch it keeps when it was made and what it did to which thing
 //!   ([`replica::edit::kept`]), so the creator can be told what is still undoable, what an undo took back and what a redo
 //!   brought back, though the public index keeps silent on a closed container ([`History::told`]). It is in memory only,
@@ -1204,8 +1204,8 @@ impl History {
         })
     }
 
-    /// Writes what is taken back of `b` ([`History::admit`]) after G1's gate and `rule`, giving the part and the batch it left (whose
-    /// inverse reverses it in turn), its effects named `event`. Changes nothing on a refusal.
+    /// Writes what is taken back of `b` ([`History::admit`]) after G1's gate and `rule`, giving the part and the batch it
+    /// left (whose inverse reverses it in turn), its effects named `event`. Changes nothing on a refusal.
     #[allow(clippy::too_many_arguments)]
     fn reverse(
         &self,
