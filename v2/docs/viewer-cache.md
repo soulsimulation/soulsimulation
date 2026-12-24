@@ -129,6 +129,14 @@ price are the owner's (C4 on #2636).
      header says, so the origin sends it about once for each cache location.
    - **A file that goes, or is not the one looked up, while an answer is sent** cuts the answer short of its
      `Content-Length`. A cache doesn't keep it, and the page reads the parts still missing on their own.
+   - **Joined words** are read from their files for every request, so removed words leave a joined object as soon as
+     they leave their own file. An ETag says which files an object holds (inode, size, modification time), not their
+     bytes. `ORIGIN_STATS` has `joined` for each process: how many were `sent` whole or `cut` short, and how many are
+     `sending` now and at most.
+   - **What goes wrong costs reads, never parts.** Each part is played as it comes and checked as any part is. After 5 s
+     with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
+     on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
+     origin's 404 does the same, and an older page asks for none of this.
 7. **A large world's ground in files of its own (#10197).** A generation's baseline holds the world's whole public state,
    and with it the ground: 86 MB at 4 km a side, more than a page can unpack. A world whose ground lies in more than 49
    squares of 256 m (above 1.5 to 1.8 km a side, as it lies on them) and whose header keeps tiles in blocks writes its
@@ -141,20 +149,14 @@ price are the owner's (C4 on #2636).
      sheets before its first picture, and waits for them at most a second.
    - **A square** is the full ground of 256 m: 0.6 KB packed on even ground, 1.9 KB on hills, 270 KB where every sample
      is noise. A page reads those it wants, nearest first, four at a time (`apps/web/src/v2-engine/source/far-ground.ts`).
-   - **A name is the hash of what the file holds**, so a file never changes and a cache keeps it for good. A land edit
+   - **A name is the hash of what the file holds**, so a file never changes and a cache keeps it for good
+     under its address. The address holds the generation, so the next generation's is another: an open page asks for
+     no file it has, by the name alone, and a page that opens later fetches its own. A land edit
      makes new files for the squares and sheets it touched; the part that carries the edit names the new sheets.
    - **Who may read them:** whoever may read the parts beside them. The hash is no key: it opens nothing in another
      generation, world or stream. Only a ground that everybody may see is written so.
    - **They go when their generation goes.** The next generation takes over the files it still names by a second name on
      the disk, so an unchanged ground is there once, and an older generation still served keeps every file it names.
-   - **Joined words** are read from their files for every request, so removed words leave a joined object as soon as
-     they leave their own file. An ETag says which files an object holds (inode, size, modification time), not their
-     bytes. `ORIGIN_STATS` has `joined` for each process: how many were `sent` whole or `cut` short, and how many are
-     `sending` now and at most.
-   - **What goes wrong costs reads, never parts.** Each part is played as it comes and checked as any part is. After 5 s
-     with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
-     on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
-     origin's 404 does the same, and an older page asks for none of this.
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 
