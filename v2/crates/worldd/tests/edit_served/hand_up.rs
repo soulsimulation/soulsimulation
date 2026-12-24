@@ -208,11 +208,6 @@ impl Deck {
         let got = self.hands[k].act("eden:walk", self.floors[n], BTreeMap::from([(1, to)]));
         let p = self.mm(self.bodies[k]);
         let off = (p[0] - x).abs().max((p[2] - z).abs());
-        if off > 100 {
-            pass(&self.w, Duration::from_secs(3));
-            let went = super::deck::body_ticks(&self.w, self.bodies[k]);
-            println!("SHORT: Soul {k}, 3 s on at {:?}, went {:?}", self.mm(self.bodies[k]), &went[went.len().saturating_sub(120)..]);
-        }
         assert!(
             got.kind == 1 && off <= 100 && p[1] == 2_010,
             "Soul {k} to {x}, {z} on the deck: at {p:?}, {got:?}"
@@ -754,12 +749,7 @@ const UPPER: &str = "beam_1_upper_l";
 impl Deck {
     /// Runs the world a tick at a time until `crew`'s node, on the way it goes from its sample `before` on, is where
     /// `there` says (its last two samples, mm from the row's middle).
-    fn until_node(
-        &mut self,
-        crew: Id,
-        before: usize,
-        there: impl Fn([i64; 2], [i64; 2]) -> bool,
-    ) {
+    fn until_node(&mut self, crew: Id, before: usize, there: impl Fn([i64; 2], [i64; 2]) -> bool) {
         let mm = |p: Vec3| [p.x / 1000 - testworld::SITE_X, p.y / 1000];
         for _ in 0..1_200 {
             pass(&self.w, Duration::from_micros(TICK_US as u64));
@@ -1097,8 +1087,8 @@ fn i9142_a_restart_with_a_beam_going_in_above_three_metres() {
 /// is free.
 #[test]
 fn i9142_a_way_back_that_stays_blocked_ends() {
-    let [north, south] = BEAM_WEST;
-    let above = [(4, (-440, -790)), north, south];
+    // The third under the beam's way, 0.7 m from the next frame's ladder: nearer to it nobody is let stand.
+    let above = [(4, (-572, -980)), (2, (-572, -1_560)), (3, (-572, -2_280))];
     let (mut k, crew, beam, put) = beam_below_by("9142-up-blocked", (UPPER, -1), &above);
     k.join_apart(crew, 2);
     let before = super::deck::node_samples(&k.w, crew).len();
