@@ -35,7 +35,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0),
       // thick coloured panes, #9597
-      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 0.25 },
+      thickness: 0.2, edge: 1, covered: 0.05, tilt: 0.4, waves: 0.25, lip: 0.6, dust: 0.12, dustWidth: 0.12, body: 1.2 },
 
     // round glass, #9595
     orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
@@ -47,7 +47,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     night: { glow: 0.3, middle: 1, tight: 9 },
 
     // light volume, #9599 and #9600
-    volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
+    volume: { strength: 10, reach: 60, shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
     glints: { lamps: 6 },

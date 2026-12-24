@@ -110,6 +110,16 @@ function across(object: THREE.Object3D | null): number {
 export const isFilm = (group: 'glass' | 'orbs', material: THREE.Material, object: THREE.Object3D | null, { subjects }: LookRecord) => material.transparent && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true
   && lookMatches(subjects[group], material, object) && (group === 'orbs' || !lookMatches(subjects.orbs, material, object));
 
+/** Materials that wear thick coloured panes (./pane-glass.ts). */
+export const paneWears = new WeakSet<THREE.Material>();
+/** Does this material wear thick coloured panes: a shell that carries their numbers, in a world that gives them a thickness? */
+export function isPane(material: THREE.Material, object: THREE.Object3D | null, record: LookRecord): boolean {
+  if (!(record.glass.thickness > 0) || !isFilm('glass', material, object, record)) return false;
+  if (!object) return paneWears.has(material); // asked again after its mesh has gone
+  const { _pane: pane, color } = (object as THREE.Mesh).geometry?.attributes ?? {};
+  return !!color && !!pane && pane.itemSize === 3 && !(object as THREE.InstancedMesh).isInstancedMesh;
+}
+
 /** The film for the bodies a subject names, with the values of the group of the same name; not for those `except` takes. */
 export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values: (record: LookRecord) => GlassFilm,
   except: (material: THREE.Material, object: THREE.Object3D | null, record: LookRecord) => boolean = () => false) {
