@@ -233,6 +233,26 @@ pub fn way_between(
     search_counted(load, fixed, from, (to.0, Some(to.1)), budget, &mut 0).map(Some)
 }
 
+/// `load` grown by [`MARGIN`] each way.
+fn grown(load: &Load) -> Load {
+    let h = load.half;
+    Load {
+        half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
+        ..*load
+    }
+}
+
+/// Whether `fat`, held between carriers who stand at `e`, and their bodies are clear of `fixed`.
+fn pose_fits(fat: &Load, fixed: &Fixed, e: Ends) -> bool {
+    way(fixed, fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e)
+}
+
+/// Whether a crew that stands at `ends` can hold `load` there and be found a way with it: the first pose of the
+/// search ([`way_between`]) is one of its poses (#7794).
+pub fn stands_clear(load: &Load, fixed: &Fixed, ends: Ends) -> bool {
+    pose_fits(&grown(load), fixed, ends)
+}
+
 fn search_counted(
     load: &Load,
     fixed: &Fixed,
@@ -241,11 +261,7 @@ fn search_counted(
     budget: usize,
     tried: &mut usize,
 ) -> R<Vec<Ends>> {
-    let h = load.half;
-    let fat = Load {
-        half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
-        ..*load
-    };
+    let fat = grown(load);
     let lattice = Lattice::new((front, back))?;
     let ends = |s: State| lattice.ends(s);
     let band = lattice.half + ROOM;
@@ -253,7 +269,7 @@ fn search_counted(
         let c = lattice.middle_of(s);
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
-    let fits = |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e);
+    let fits = |e: Ends| pose_fits(&fat, fixed, e);
     // How far the farther of the ends asked for has to go.
     let left = |e: Ends| {
         let off = |p: Xz, t: Xz| len([p[0] - t[0], p[1] - t[1]]);

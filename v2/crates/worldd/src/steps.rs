@@ -1661,6 +1661,9 @@ struct ClearanceRejection {
 /// How long a take-apart's crew is walked to a place it was told before the build says it is not getting there.
 const TOLD_WALK_WAIT: Micros = 10_000_000;
 
+/// How long what a take-apart's next part is judged against in its crew's hands is kept before it is read again.
+const TAKE_ROUND_KEPT: Micros = 5_000_000;
+
 /// How far beside where it lay a part taken down is laid, in mm across its line, tried in this order.
 const LAY_BESIDE: [i64; 7] = [0, 250, -250, 500, -500, 750, -750];
 /// How often a take-apart's crew takes up again a part that lies on the way back to where it lay: laid down out of its
@@ -2030,6 +2033,8 @@ impl Engine {
         self.build_waits.retain(|a, _| active(a));
         self.room_checks.retain(|a, _| active(a));
         self.told_walks.retain(|a, _| self.activities.started(*a));
+        self.take_round
+            .retain(|a, _| self.activities.started(*a));
         self.let_pass
             .retain(|_, (_, since)| now - *since <= 3 * LETS_PASS);
         self.lay_tries.retain(|a, _| self.activities.started(*a));
@@ -2329,7 +2334,7 @@ impl Engine {
                     .map_err(crate::assembly::Stated::from),
                 None if out => {
                     self.joined_clearances.remove(&activity);
-                    self.take_stations(&tree, c, (activity, plan), &kind, &members, &free)
+                    self.take_stations(&tree, c, (activity, plan), &kind, (&members, &free), now)
                         .map_err(crate::assembly::Stated::from)
                 }
                 None => {
@@ -4594,13 +4599,74 @@ impl Engine {
     /// other crew's and has an origin on this ground. Its two stand at its ends on its own line, as a crew that asks
     /// the unseat itself does. A place passed over does not hide an earlier one; the first reason is kept.
     fn take_stations(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        (activity, plan): (Id, Id),
+        kind: &Name,
+        (members, free): (&[Member], &[&Member]),
+        now: Micros,
+    ) -> R<Work> {
+        // What a crew's part must be clear of in its hands is read anew every few seconds, not on every pass.
+        self.take_round
+            .retain(|_, (_, _, at)| now - *at <= TAKE_ROUND_KEPT);
+        let read = std::cell::Cell::new(None);
+        let work = self.take_work(tree, c, (activity, plan), kind, (members, free), &read);
+        if let Some((part, fixed)) = read.take() {
+            self.take_round.insert(activity, (part, fixed, now));
+        }
+        work
+    }
+
+    /// How far across its own line a crew stands to take `part`, both its carriers alike so it leaves its place
+    /// parallel to itself: none at all where it is clear of everything installed in their hands there
+    /// ([`sim::activity::carry::turn::stands_clear`]), else the least that is, away from the rest of the build first.
+    /// `ends` is where the two stand for one such distance, when both can stand there and reach.
+    fn take_side(
+        &self,
+        tree: &Tree,
+        (activity, plan): (Id, Id),
+        (ground, part, floor): (Id, Id, i64),
+        load: &Load,
+        ends: impl Fn(i64) -> Option<(Vec3, Vec3)>,
+        read: &std::cell::Cell<Option<(Id, Arc<Fixed>)>>,
+    ) -> Option<i64> {
+        let kept = self.take_round.get(&activity).filter(|k| k.0 == part);
+        let fixed = match kept {
+            Some((_, fixed, _)) => fixed.clone(),
+            None => {
+                let (fixed, _) = installed(tree, &self.loads, ground, part)?;
+                let fixed = Arc::new(fixed.seen_from(floor).into_owned());
+                read.set(Some((part, fixed.clone())));
+                fixed
+            }
+        };
+        let gh = tree.handle(ground)?;
+        let middle = sim::ground::scene::xform_to(tree, tree.handle(plan)?, gh)
+            .ok()?
+            .pos;
+        let off = |across: i64| ends(across).map_or(0, |(f, k)| apart(f, middle) + apart(k, middle));
+        (0..=5)
+            .flat_map(|k: i64| {
+                let (a, b) = (k * 100_000, -k * 100_000);
+                if off(a) >= off(b) { [a, b] } else { [b, a] }
+            })
+            .find(|&across| {
+                ends(across).is_some_and(|(f, k)| {
+                    let at = ([f.x, f.z], [k.x, k.z]);
+                    sim::activity::carry::turn::stands_clear(load, &fixed, at)
+                })
+            })
+    }
+
+    fn take_work(
         &self,
         tree: &Tree,
         c: &Controller,
         (activity, plan): (Id, Id),
         kind: &Name,
-        members: &[Member],
-        free: &[&Member],
+        (members, free): (&[Member], &[&Member]),
+        read: &std::cell::Cell<Option<(Id, Arc<Fixed>)>>,
     ) -> R<Work> {
         let missing = || refusal("member.crew-missing", "waiting for the required members");
         let roles = &self
@@ -4690,43 +4756,64 @@ impl Engine {
                 return Err(invalid_station());
             };
             let [back, front] = load.places();
+            // Where a member that holds a part stands too near a place, nobody else stands there.
+            let clear = |m: &Member, p: Vec3| {
+                let size = body_class(c, m.body);
+                members
+                    .iter()
+                    .filter(|o| self.activities.holder(o.body).is_some())
+                    .all(|o| {
+                        stands(c, o.body).is_ok_and(|(g, at)| {
+                            g != ground
+                                || apart(at, p) >= size.apart_mm(body_class(c, o.body)) * 1000
+                        })
+                    })
+            };
+            let at = |along: i64, across: i64, y: i64| {
+                let [x, z] = Load::stand_at([center.x, center.z], axis, [along, across]);
+                Vec3::new(x, y, z)
+            };
+            // Never beyond a grip's reach of its own grip on the plan, as a take asks.
+            let reaches = |grip: i64, p: Vec3| {
+                apart(at(grip, 0, p.y), p) <= sim::activity::carry::GRIP_REACH
+            };
+            let ends = [(front, load.grips[1]), (back, load.grips[0])];
+            let level = stands(c, hands[0].body)?.1.y;
+            let both = |across: i64| {
+                let [f, k] = [0, 1].map(|i| {
+                    let (along, grip) = ends[i];
+                    let p = at(along, across, level);
+                    (clear(hands[i], p) && reaches(grip, p)).then_some(p)
+                });
+                f.zip(k)
+            };
+            let side = self.take_side(
+                tree,
+                (activity, plan),
+                (ground, part, level),
+                load,
+                both,
+                read,
+            );
             let places = hands
                 .iter()
-                .zip([(front, load.grips[1]), (back, load.grips[0])])
+                .zip(ends)
                 .map(|(m, (along, grip))| {
                     let (floor, feet) = stands(c, m.body)?;
                     if floor != ground {
                         return Err(missing());
                     }
-                    // At its end on the part's own line; where a member that holds a part stands too near that
-                    // place to stand there, the nearest place across the line that is clear of it, within a step.
-                    let size = body_class(c, m.body);
-                    let clear = |p: Vec3| {
-                        members
-                            .iter()
-                            .filter(|o| self.activities.holder(o.body).is_some())
-                            .all(|o| {
-                                stands(c, o.body).is_ok_and(|(g, at)| {
-                                    g != ground
-                                        || apart(at, p)
-                                            >= size.apart_mm(body_class(c, o.body)) * 1000
-                                })
-                            })
+                    // At its end on the part's own line, or both as far beside it; where neither will do, each at the
+                    // nearest place across the line that is clear of who holds a part, within a step.
+                    let across = |across: i64| at(along, across, feet.y);
+                    let point = match side {
+                        Some(side) => across(side),
+                        None => (1..=5)
+                            .flat_map(|k| [k * 100_000, -k * 100_000])
+                            .map(across)
+                            .find(|p| !clear(m, across(0)) && clear(m, *p) && reaches(grip, *p))
+                            .unwrap_or(across(0)),
                     };
-                    let at = |across: i64| {
-                        let [x, z] = Load::stand_at([center.x, center.z], axis, [along, across]);
-                        Vec3::new(x, feet.y, z)
-                    };
-                    // Never beyond a grip's reach of its own grip on the plan, as a take asks.
-                    let [gx, gz] = Load::stand_at([center.x, center.z], axis, [grip, 0]);
-                    let reaches = |p: &Vec3| {
-                        apart(Vec3::new(gx, p.y, gz), *p) <= sim::activity::carry::GRIP_REACH
-                    };
-                    let point = (1..=5)
-                        .flat_map(|k| [k * 100_000, -k * 100_000])
-                        .map(at)
-                        .find(|p| !clear(at(0)) && clear(*p) && reaches(p))
-                        .unwrap_or(at(0));
                     check_delta(feet, point)?;
                     let face =
                         sim::activity::carry::yaw_toward([center.x - point.x, center.z - point.z])?;
@@ -8501,13 +8588,17 @@ impl Engine {
     }
 
     /// Whether take-apart crew `crew`, bound for `point` with its first member at `feet`, has been bound there from
-    /// the same place for more than [`TOLD_WALK_WAIT`]. Another place or another point starts the count again.
+    /// the same place for more than [`TOLD_WALK_WAIT`]. Another place or another point starts the count again, and so
+    /// does a minute of being held up there: it is tried again.
     fn takes_held_up(&mut self, crew: Id, point: Vec3, feet: Vec3, now: Micros) -> bool {
         let (_, _, since) = *self
             .told_walks
             .entry(crew)
             .and_modify(|t| {
-                if t.0 != point || apart(t.1, feet) > crate::bodies::ON_PLACE {
+                if t.0 != point
+                    || apart(t.1, feet) > crate::bodies::ON_PLACE
+                    || now - t.2 > TOLD_WALK_WAIT + crate::assembly::STALLED_CLEARABLE
+                {
                     *t = (point, feet, now);
                 }
             })
@@ -8759,6 +8850,28 @@ impl Engine {
                 b.release_pickup(parent, h.body, h.intent);
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
+        }
+        // One told where to stand for its part is on its way there: its walk is its crew's only as long as each pass asks
+        // for it (`Bodies::retain_place_walks`). No nearer for ten seconds, it ends, and what the act is refused for is
+        // said.
+        if !self.carries.contains_key(&crew)
+            && let Some((point, ..)) = self.told_walks.get(&crew).copied()
+            && let Some(h) = hands
+                .iter()
+                .find(|h| walking.contains(&(crew, h.body)))
+                .cloned()
+            && let Ok((_, feet)) = stands(c, h.body)
+            && !self.takes_held_up(crew, point, feet, now)
+        {
+            let gh = tree.handle(ground).ok_or_else(stale)?;
+            let middle = tree
+                .handle(stock)
+                .and_then(|p| sim::ground::scene::xform_to(tree, p, gh).ok())
+                .ok_or_else(stale)?
+                .pos;
+            let face =
+                sim::activity::carry::yaw_toward([middle.x - point.x, middle.z - point.z])?;
+            return Ok(Some(ApproachWalk::Lead(h, ground, point, face)));
         }
         let asked = hands
             .iter()

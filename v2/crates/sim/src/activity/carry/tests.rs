@@ -2726,6 +2726,22 @@ mod turning {
         assert_eq!(turn::way_between(&load, &open, from, to, 1), Ok(None));
     }
 
+    /// #7794: a part that rests on two posts is held between them by nobody who stands on its own line: only from as far
+    /// beside it as leaves room for the search to begin.
+    #[test]
+    fn i7794_a_crew_stands_beside_the_posts_its_part_rests_on() {
+        let mut load = beam();
+        load.carried = M;
+        let post = |z: i64| wall(-50_000, z - 50_000, 50_000, z + 50_000);
+        let quads = vec![post(-1_400_000), post(1_400_000)];
+        let fixed = Fixed::with_heights(quads, vec![[0, 1_800_000]; 2]);
+        let at = |x: i64| ([x, 1_940_000], [x, -1_940_000]);
+        let clear = |x| turn::stands_clear(&load, &fixed, at(x));
+        assert_eq!([0, 100_000, 300_000, -300_000].map(clear), [false, false, true, true]);
+        // One of them askew brings it back to a post.
+        assert!(!turn::stands_clear(&load, &fixed, ([0, 1_940_000], [300_000, -1_940_000])));
+    }
+
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
     /// the room through the doorway; no move of any of them meets fixed geometry. E202 (#5424): the beam's end carriers
     /// stand 0.34 m off its ends, 3.42 m apart, and from start 15 the search finds no way within its budget: that lift
