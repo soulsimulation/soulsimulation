@@ -18,6 +18,7 @@ use replica::world_model::Audience;
 use std::process::Command;
 
 mod far_ground;
+mod first_cut;
 
 thread_local! {
     /// Replays with the whole-state reference path instead of the tree-reading one (#3667's regression).

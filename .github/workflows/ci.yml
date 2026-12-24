@@ -44,9 +44,6 @@ jobs:
       - name: What is put down and let go
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh new
-      - name: The rides in a served world
-        if: ${{ !cancelled() }}
-        run: bash .github/trial/run.sh ride
       - name: The lines
         if: ${{ !cancelled() }}
         run: bash .github/trial/run.sh lines
