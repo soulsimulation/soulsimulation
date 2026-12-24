@@ -181,8 +181,9 @@ owner, in no list and no count of Souls, and nobody can tell it what to do. It w
 clear of doors, stairs and places where somebody stands to use a thing, and makes way for everybody. The entry says
 `geometry.bounds_mm` (no side over 1.5 m), `motion.how: "fixed"`, no solids, no slots and nothing it holds. The world
 keeps its walk in fields 112 and 113 of the thing, which nobody else writes; its place in the tree stays its home, and
-moving it there moves its home. Placed or moved, it takes its first step within 5 s; many placed at once are given their
-walks one after another, and do not set out together. Placed where neither its place nor the ground right beside it
+moving it there moves its home. Placed or moved, it is given a walk and takes its first step on it within 5 s, unless
+somebody stands in its way or comes to it; many placed at once are given their walks one after another, and do not set out
+together. Placed where neither its place nor the ground right beside it
 (0.6 m) is such ground, on a roof or next to where somebody stands to use a thing, it stays there and has no walk: field
 112 is an empty map and field 113 says why, `{8: "souls:no-open-ground"}`. The world tries again once a minute and
 whenever the ground there changes.
