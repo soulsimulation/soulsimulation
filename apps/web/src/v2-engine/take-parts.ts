@@ -125,7 +125,7 @@ export class CarriedParts {
     const raw=m as unknown as {t:'part';p:PartRec}|{t:'snapshot';s:SnapshotRec};
     if(raw.t==='part'||raw.t==='snapshot'){
       const p=raw.t==='part'?raw.p:raw.s;
-      const nodes=p.nodes.map(n=>{const slots=n.slots??this.points.get(plain(n.kind));return slots?{...n,slots}:n;});
+      const nodes=p.nodes.map(n=>{const slots=n.slots??this.points.get(plain(n.kind));return slots?{...n,slots}:n;}).map(n=>'tiles'in n?{...n,tiles:undefined}:n); // #10275: not the ground's heights with every edit of it
       this.recorded.receive(raw.t==='part'?{t:'part',p:{...raw.p,nodes}}:{t:'snapshot',s:{...raw.s,nodes}});
     }
     const nodes = m.t === 'part' && 'p' in m ? m.p.nodes : m.t === 'snapshot' && 's' in m ? m.s.nodes : [];
