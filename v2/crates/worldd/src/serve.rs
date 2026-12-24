@@ -6369,6 +6369,8 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(debug_assertions)]
     test_landing_held(&mut cfg);
     #[cfg(debug_assertions)]
+    test_check_fails(&mut cfg);
+    #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
@@ -6914,6 +6916,20 @@ fn test_landing_held(cfg: &mut Config) {
         while waits() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    });
+}
+
+/// #10427: a debug build's checks that fail: each job of the edit checker whose name begins with a line of the file
+/// `$WORLDD_TEST_CHECK_FAILS`, while it is there. Unset, nothing is installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_check_fails(cfg: &mut Config) {
+    let Some(file) = std::env::var_os("WORLDD_TEST_CHECK_FAILS").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_check_begins(move |job| {
+        let names = std::fs::read_to_string(&file).unwrap_or_default();
+        let fails = names.lines().any(|n| !n.is_empty() && job.starts_with(n));
+        assert!(!fails, "{job} fails, as the test asks");
     });
 }
 

@@ -191,6 +191,11 @@ fn may_begin(verdict: Judged) -> R<bool> {
         Judged::Clear => Ok(true),
         Judged::Pending => Ok(false),
         Judged::Refused(_) => Err(blocked()),
+        Judged::Failed => Err(refusal(
+            "member.leave-held",
+            "how the part would come down here could not be worked out, so the crew still needs its carriers. Carry it \
+             elsewhere: the leave goes through once it is down",
+        )),
     }
 }
 
