@@ -4,7 +4,7 @@
 // rules and from the same meshes, a tile at a time, the nearest first. A tile stays until something in it changes: whoever
 // walks on pays only for the strip ahead.
 import * as THREE from 'three';
-import type { MapGround, MapScales, MapThing, Region } from './map.ts';
+import { edge, type MapGround, type MapScales, type MapThing, type Region } from './map.ts';
 import { meets, type Square } from './still.ts';
 
 /** Squares along a tile, and how much finer things are drawn than the ground (as in map.ts). */
@@ -27,24 +27,28 @@ type Solid = { mesh: THREE.Mesh; box: THREE.Box3 | null; id: string; ground: boo
 /** Metres from a place to the nearest point of a square. */
 const away = (s: Square, x: number, z: number) => Math.hypot(Math.max(s.x0 - x, 0, x - s.x1), Math.max(s.z0 - z, 0, z - s.z1));
 
-/** Counts triangles over all meshes: many small ones are as much work as a large one. */
-let turns = 0;
-/** Every triangle of a mesh, in the world, that comes near one of these boxes and between two heights; gives control back
- *  now and then. `up`: does it face the sky? */
-function* triangles(mesh: THREE.Mesh, near: (x0: number, z0: number, x1: number, z1: number) => boolean, low: number, high: number, each: (p: Float64Array, up: boolean, a: number, b: number, c: number) => void): Generator<void, void> {
+/** Work since the last pause, over all meshes: many small ones are as much as a large one, and one large triangle as many small ones. */
+let spent = 0;
+const PAUSE = 256, BANDS = 8, pay = (n: number) => { spent += n; if (spent < PAUSE) return false; spent = 0; return true; };
+/** Its numbers went to the card and were let go, as the page does with the copies it merges: it cannot be drawn here. */
+const gone = (mesh: THREE.Mesh) => { const g = mesh.geometry, at = g.attributes.position as THREE.BufferAttribute, many = mesh as THREE.InstancedMesh; return !(at as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && at.array.length < at.count * at.itemSize || !!g.index && !g.index.array.length || !!many.isInstancedMesh && many.instanceMatrix.array.length < many.count * 16; };
+/** Every triangle of a mesh, in the world, between two heights, once for each of these tiles that it comes near; gives control back
+ *  now and then. `each` says over how many squares it went. `up`: does it face the sky? */
+function* triangles(mesh: THREE.Mesh, tiles: readonly number[], squares: readonly Square[], low: number, high: number, each: (p: Float64Array, k: number, s: Square, band: number, up: boolean, a: number, b: number, c: number) => number): Generator<void, void> {
+  if (gone(mesh)) return;
+  const near = (x0: number, z0: number, x1: number, z1: number) => { for (const k of tiles) { const s = squares[k]; if (x0 < s.x1 && x1 > s.x0 && z0 < s.z1 && z1 > s.z0) return true; } return false; };
   const g = mesh.geometry, at = g.attributes.position as THREE.BufferAttribute, index = g.index, raw = !(at as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && at.array instanceof Float32Array && at.itemSize === 3 ? at.array : null;
-  if (raw && raw.length < at.count * 3 || index && !index.array.length) return; // its numbers went to the card and were let go
   const corners = Math.min(index ? index.count : at.count, g.drawRange.start + g.drawRange.count), many = mesh as THREE.InstancedMesh, turned = mesh.matrixWorld.determinant() < 0, p = new Float64Array(9), v = new THREE.Vector3(), m = new THREE.Matrix4();
   const copies = many.isInstancedMesh ? many.instanceMatrix.array.slice(0, many.count * 16) : null; if (!g.boundingSphere) g.computeBoundingSphere(); // the page sorts its copies as the camera goes: all of them now, in one go
   for (let n = 0; n < (copies ? many.count : 1); n++) {
     const e = copies ? m.fromArray(copies, n * 16).premultiply(mesh.matrixWorld).elements : mesh.matrixWorld.elements;
     if (copies) {
-      if (!(++turns & 511)) yield;
+      if (pay(1)) yield;
       const { center: o, radius } = g.boundingSphere!, r = radius * Math.sqrt(Math.max(e[0] ** 2 + e[1] ** 2 + e[2] ** 2, e[4] ** 2 + e[5] ** 2 + e[6] ** 2, e[8] ** 2 + e[9] ** 2 + e[10] ** 2)), x = e[0] * o.x + e[4] * o.y + e[8] * o.z + e[12], y = e[1] * o.x + e[5] * o.y + e[9] * o.z + e[13], z = e[2] * o.x + e[6] * o.y + e[10] * o.z + e[14];
       if (y + r <= low || y - r >= high || !near(x - r, z - r, x + r, z + r)) continue;
     }
     for (let k = g.drawRange.start; k + 2 < corners; k += 3) {
-      if (!(++turns & 511)) yield;
+      if (pay(1)) yield;
       const a = index ? index.getX(k) : k, b = index ? index.getX(k + 1) : k + 1, c = index ? index.getX(k + 2) : k + 2;
       for (let q = 0; q < 3; q++) {
         const i = q === 0 ? a : q === 1 ? b : c; let x: number, y: number, z: number;
@@ -52,53 +56,62 @@ function* triangles(mesh: THREE.Mesh, near: (x0: number, z0: number, x1: number,
         p[q * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]; p[q * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; p[q * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
       }
       if (p[1] <= low && p[4] <= low && p[7] <= low || p[1] >= high && p[4] >= high && p[7] >= high) continue;
-      if (!near(Math.min(p[0], p[3], p[6]), Math.min(p[2], p[5], p[8]), Math.max(p[0], p[3], p[6]), Math.max(p[2], p[5], p[8]))) continue;
-      const up = (p[5] - p[2]) * (p[6] - p[0]) - (p[3] - p[0]) * (p[8] - p[2]); if (Math.abs(up) > 1e-10) each(p, up > 0 !== turned, a, b, c);
+      const x0 = Math.min(p[0], p[3], p[6]), z0 = Math.min(p[2], p[5], p[8]), x1 = Math.max(p[0], p[3], p[6]), z1 = Math.max(p[2], p[5], p[8]); if (!near(x0, z0, x1, z1)) continue;
+      const up = (p[5] - p[2]) * (p[6] - p[0]) - (p[3] - p[0]) * (p[8] - p[2]); if (Math.abs(up) <= 1e-10) continue;
+      for (const n of tiles) {
+        const s = squares[n]; if (x0 >= s.x1 || x1 <= s.x0 || z0 >= s.z1 || z1 <= s.z0) continue;
+        const large = (Math.min(x1, s.x1) - Math.max(x0, s.x0)) * (Math.min(z1, s.z1) - Math.max(z0, s.z0)) > (s.x1 - s.x0) ** 2 / BANDS; // one floor slab fills whole tiles
+        for (let band = large ? 0 : -1; band < (large ? BANDS : 0); band++) if (pay(each(p, n, s, band, up > 0 !== turned, a, b, c) / 32)) yield;
+      }
     }
   }
 }
-/** The squares of a tile whose middles lie under a triangle: calls `at(i, j, height)`. */
-function fill(p: Float64Array, x0: number, z0: number, step: number, side: number, at: (i: number, j: number, y: number) => void) {
+/** The squares of a tile whose middles lie under a triangle: calls `at(i, j, height)`, and says how many.
+ *  `band`: only this one of BANDS strips, or -1 for the whole tile. */
+function fill(p: Float64Array, x0: number, z0: number, step: number, side: number, band: number, at: (i: number, j: number, y: number) => void): number {
   const ax = (p[0] - x0) / step - 0.5, az = (p[2] - z0) / step - 0.5, bx = (p[3] - x0) / step - 0.5, bz = (p[5] - z0) / step - 0.5, cx = (p[6] - x0) / step - 0.5, cz = (p[8] - z0) / step - 0.5;
-  const all = (bx - ax) * (cz - az) - (bz - az) * (cx - ax); if (!all) return;
+  const all = (bx - ax) * (cz - az) - (bz - az) * (cx - ax); let many = 0; if (!all) return 0;
   const alongX = ((p[4] - p[1]) * (cz - az) - (p[7] - p[1]) * (bz - az)) / all, alongZ = ((p[7] - p[1]) * (bx - ax) - (p[4] - p[1]) * (cx - ax)) / all;
-  const j1 = Math.min(side, Math.ceil(Math.max(az, bz, cz)));
-  for (let j = Math.max(0, Math.ceil(Math.min(az, bz, cz))); j < j1; j++) {
+  const j1 = Math.min(band < 0 ? side : side * (band + 1) / BANDS, Math.ceil(Math.max(az, bz, cz)));
+  for (let j = Math.max(band < 0 ? 0 : side * band / BANDS, Math.ceil(Math.min(az, bz, cz))); j < j1; j++) {
     let from = Infinity, to = -Infinity;
     if (az <= j !== bz <= j) { const x = ax + (j - az) * (bx - ax) / (bz - az); if (x < from) from = x; if (x > to) to = x; }
     if (bz <= j !== cz <= j) { const x = bx + (j - bz) * (cx - bx) / (cz - bz); if (x < from) from = x; if (x > to) to = x; }
     if (cz <= j !== az <= j) { const x = cx + (j - cz) * (ax - cx) / (az - cz); if (x < from) from = x; if (x > to) to = x; }
-    const i1 = Math.min(side, Math.ceil(to)); for (let i = Math.max(0, Math.ceil(from)); i < i1; i++) at(i, j, p[1] + alongX * (i - ax) + alongZ * (j - az));
+    const i0 = Math.max(0, Math.ceil(from)), i1 = Math.min(side, Math.ceil(to)); if (i1 > i0) many += i1 - i0; for (let i = i0; i < i1; i++) at(i, j, p[1] + alongX * (i - ax) + alongZ * (j - az));
   }
+  return many;
 }
 
 export class GroundNotes {
   private shown: Page | null = null; private next: Page | null = null;
   private work: Generator<void, void> | null = null;
   private marked = '';
+  /** For the probe: meshes gone through for the last square, those of them that could not be drawn, and the longest piece of work so far. */
+  looked = 0; missed: string[] = []; longest = 0;
   /** Still at it? */
   get busy() { return !!this.work; }
   /** Begins the tiles of a square with `side` places to each side, as fine as the picture has them. Tiles in use are kept, but for those where something `changed` or other meshes lie now. */
   start(region: Region, side: number, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, changed: readonly Square[], eye: { x: number; z: number }) {
     const { x, z, size } = region, cell = size / side, wide = cell * N, a = Math.floor((x - size / 2) / wide + 1e-6), b = Math.floor((z - size / 2) / wide + 1e-6), count = Math.max(Math.ceil((x + size / 2) / wide - 1e-6) - a, Math.ceil((z + size / 2) / wide - 1e-6) - b);
-    const marked = `${cell}|${scales.contact}|${scales.gather}|${scales.growth}|${scales.wind}`, had = this.next ?? this.shown; if (marked !== this.marked) { this.marked = marked; changed = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; }
+    const marked = `${cell}|${scales.contact}|${scales.gather}|${scales.growth}|${scales.border}|${scales.wind}`, had = this.next ?? this.shown; if (marked !== this.marked) { this.marked = marked; changed = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; }
     this.next = { a, b, wide: count, cell, tiles: [] }; this.work = this.make(this.next, had && had.cell === cell ? had : null, grounds, standing, scales, changed.slice(), eye.x, eye.z);
   }
   /** Works until `until` (performance.now()). */
-  step(until: number): void { while (this.work) { if (this.work.next().done) this.work = null; if (performance.now() >= until) break; } }
+  step(until: number): void { let last = performance.now(); while (this.work) { if (this.work.next().done) this.work = null; const now = performance.now(); if (now - last > this.longest) this.longest = now - last; last = now; if (now >= until) break; } }
   /** The new square is the one in use from here on; tiles that are not done say so (`known`), and answer with what was there. */
   turn() { if (this.next) { this.shown = this.next; this.next = null; } }
   private *make(page: Page, had: Page | null, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, changed: readonly Square[], x: number, z: number): Generator<void, void> {
     const { a, b, wide, cell } = page, length = cell * N, square = (k: number): Square => ({ x0: (a + k % wide) * length, z0: (b + Math.floor(k / wide)) * length, x1: (a + k % wide + 1) * length, z1: (b + Math.floor(k / wide) + 1) * length });
-    const all = Array.from({ length: wide * wide }, (_, k) => k), squares = all.map(square), solids: Solid[] = [], box = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh) return null; const g = mesh.geometry; if (!g.boundingBox) g.computeBoundingBox(); return g.boundingBox!.clone().applyMatrix4(mesh.matrixWorld); };
-    for (const { mesh, tended } of grounds) solids.push({ mesh, box: box(mesh), id: `${mesh.id}.${mesh.geometry.id}.${(mesh.geometry.attributes.position as THREE.BufferAttribute).version ?? 0}`, ground: true, tended, plant: false });
-    let some = 0;
-    for (const { object: mesh, plant } of standing) { solids.push({ mesh, box: box(mesh), id: String(mesh.id), ground: false, tended: false, plant }); if (!(++some & 255)) yield; }
+    const all = Array.from({ length: wide * wide }, (_, k) => k), squares = all.map(square), solids: Solid[] = [], box = (mesh: THREE.Mesh) => { if ((mesh as THREE.InstancedMesh).isInstancedMesh) return null; const g = mesh.geometry; if (!g.boundingBox) { pay(g.attributes.position.count / 32); g.computeBoundingBox(); } return g.boundingBox!.clone().applyMatrix4(mesh.matrixWorld); };
+    this.looked = 0; this.missed = []; const note = (mesh: THREE.Mesh) => { this.looked++; if (gone(mesh)) this.missed.push(mesh.name || mesh.type); };
+    for (const { mesh, tended } of grounds) { note(mesh); solids.push({ mesh, box: box(mesh), id: `${mesh.id}.${mesh.geometry.id}.${(mesh.geometry.attributes.position as THREE.BufferAttribute).version ?? 0}`, ground: true, tended, plant: false }); if (pay(2)) yield; }
+    for (const { object: mesh, plant } of standing) { note(mesh); solids.push({ mesh, box: box(mesh), id: String(mesh.id), ground: false, tended: false, plant }); if (pay(2)) yield; }
     yield;
     const within = (s: Solid, q: Square) => !s.box || s.box.min.x < q.x1 && s.box.max.x > q.x0 && s.box.min.z < q.z1 && s.box.max.z > q.z0;
     const drawn = new Map<number, Drawn>(), made: string[] = [];
     for (const k of all) {
-      made[k] = solids.filter((s) => within(s, squares[k])).map((s) => s.id).join(); if (!(k & 3)) yield;
+      made[k] = solids.filter((s) => within(s, squares[k])).map((s) => s.id).join(); yield;
       const i = had ? k % wide + a - had.a : -1, j = had ? Math.floor(k / wide) + b - had.b : -1, t = had && i >= 0 && j >= 0 && i < had.wide && j < had.wide ? had.tiles[j * had.wide + i] : null; if (!t) { page.tiles[k] = null; continue; }
       const old = t.old || t.made !== made[k] || changed.some((c) => meets(c, squares[k], BEYOND)); page.tiles[k] = old ? { ...t, old } : t; if (!old) drawn.set(k, t.drawn);
     }
@@ -149,23 +162,21 @@ export class GroundNotes {
 
 /** Draws these tiles as the card does: the ground, then what is tended, then what a slab lying on the ground cuts. */
 function* draw(batch: readonly number[], squares: readonly Square[], solids: readonly Solid[], within: (s: Solid, q: Square) => boolean, cell: number, before: ReadonlyMap<number, Drawn>, page: Page): Generator<void, Map<number, Drawn>> {
-  const out = new Map<number, Drawn>(), codes = new Map<number, { code: Uint8Array; top: Float32Array }>(); let x0 = 0, z0 = 0, x1 = 0, z1 = 0;
+  const out = new Map<number, Drawn>(), codes = new Map<number, { code: Uint8Array; top: Float32Array }>();
   for (const k of batch) out.set(k, { heights: new Float32Array(N * N).fill(NONE), hues: new Float32Array(HUES * HUES * 3), split: null, swept: null, low: Infinity, high: -Infinity });
-  const near = (a: number, b: number, c: number, d: number) => { x0 = a; z0 = b; x1 = c; z1 = d; for (const k of batch) { const s = squares[k]; if (x0 < s.x1 && x1 > s.x0 && z0 < s.z1 && z1 > s.z0) return true; } return false; };
-  const over = (each: (k: number, s: Square) => void) => { for (const k of batch) { const s = squares[k]; if (x0 < s.x1 && x1 > s.x0 && z0 < s.z1 && z1 > s.z0) each(k, s); } };
   const here = solids.filter((s) => batch.some((k) => within(s, squares[k]))); yield;
   for (const { mesh } of here.filter((s) => s.ground)) {
     const m = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial, own = m.color ?? new THREE.Color(1, 1, 1), colours = m.vertexColors ? mesh.geometry.attributes.color as THREE.BufferAttribute | undefined : undefined;
-    yield* triangles(mesh, near, -Infinity, Infinity, (p, _up, a, b, c) => over((k, s) => {
+    yield* triangles(mesh, batch, squares, -Infinity, Infinity, (p, k, s, band, _up, a, b, c) => {
       const d = out.get(k)!, all = (p[3] - p[0]) * (p[8] - p[2]) - (p[5] - p[2]) * (p[6] - p[0]);
-      fill(p, s.x0, s.z0, cell, N, (i, j, y) => {
+      return fill(p, s.x0, s.z0, cell, N, band, (i, j, y) => {
         const at = j * N + i; if (y <= d.heights[at]) return; d.heights[at] = y; if (y < d.low) d.low = y; if (y > d.high) d.high = y;
         if (i % HUE !== HUE / 2 || j % HUE !== HUE / 2) return;
         const h = ((j / HUE | 0) * HUES + (i / HUE | 0)) * 3; let r = 1, g = 1, l = 1;
         if (colours) { const x = s.x0 + (i + 0.5) * cell - p[0], z = s.z0 + (j + 0.5) * cell - p[2], q = (x * (p[8] - p[2]) - z * (p[6] - p[0])) / all, t = (z * (p[3] - p[0]) - x * (p[5] - p[2])) / all, mix = (n: 'getX' | 'getY' | 'getZ') => colours[n](a) * (1 - q - t) + colours[n](b) * q + colours[n](c) * t; r = mix('getX'); g = mix('getY'); l = mix('getZ'); }
         d.hues[h] = own.r * r; d.hues[h + 1] = own.g * g; d.hues[h + 2] = own.b * l;
       });
-    }));
+    });
     yield;
   }
   let low = Infinity, high = -Infinity; for (const d of out.values()) { low = Math.min(low, d.low); high = Math.max(high, d.high); }
@@ -181,25 +192,25 @@ function* draw(batch: readonly number[], squares: readonly Square[], solids: rea
     return (at(a, b) * (1 - p) + at(a + 1, b) * p) * (1 - q) + (at(a, b + 1) * (1 - p) + at(a + 1, b + 1) * p) * q;
   };
   const coded = (k: number) => { let c = codes.get(k); if (!c) codes.set(k, c = { code: new Uint8Array(M * M), top: new Float32Array(M * M).fill(-Infinity) }); return c; };
-  for (const { mesh } of here.filter((s) => s.tended)) { yield* triangles(mesh, near, low - 0.1, Infinity, (p) => over((k, s) => { const h = out.get(k)!.heights, { code } = coded(k); fill(p, s.x0, s.z0, cell / FINE, M, (i, j, y) => { if (y >= ground(k, h, i, j) - 0.04) code[j * M + i] |= TENDED; }); })); yield; }
+  for (const { mesh } of here.filter((s) => s.tended)) { yield* triangles(mesh, batch, squares, low - 0.1, Infinity, (p, k, s, band) => { const h = out.get(k)!.heights, { code } = coded(k); return fill(p, s.x0, s.z0, cell / FINE, M, band, (i, j, y) => { if (y >= ground(k, h, i, j) - 0.04) code[j * M + i] |= TENDED; }); }); yield; }
   for (const { mesh, plant, box } of here.filter((s) => !s.ground)) {
     if (box && (box.min.y > high + 0.5 || box.max.y < low - 1.5)) continue;
-    yield* triangles(mesh, near, low - 1.5, high + 0.5, (p, up) => over((k, s) => {
-      const d = out.get(k)!; if (Math.min(p[1], p[4], p[7]) > d.high + 0.5 || Math.max(p[1], p[4], p[7]) < d.low - 1.5) return; const { code, top } = coded(k);
-      fill(p, s.x0, s.z0, cell / FINE, M, (i, j, y) => {
+    yield* triangles(mesh, batch, squares, low - 1.5, high + 0.5, (p, k, s, band, up) => {
+      const d = out.get(k)!; if (Math.min(p[1], p[4], p[7]) > d.high + 0.5 || Math.max(p[1], p[4], p[7]) < d.low - 1.5) return 0; const { code, top } = coded(k);
+      return fill(p, s.x0, s.z0, cell / FINE, M, band, (i, j, y) => {
         const at = j * M + i; if (y <= top[at] || y > d.high + 0.5 || y < d.low - 1.5) return; const g = ground(k, d.heights, i, j), over = y - g; if (g < -20000 || over > 0.5 || over < -1.5) return;
         top[at] = y; const stands = !up || over > 0.10; code[at] = code[at] & TENDED | (stands ? STANDS : 0) | (!up || over < -0.03 ? 0 : LIES) | (stands && plant ? PLANT : 0);
       });
-    }));
+    });
   }
   yield;
   for (const [k, { code }] of codes) {
     const d = out.get(k)!, split = new Uint8Array(N * N * 4), swept = new Uint8Array(N * N); let any = false;
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) { if (!(j & 31)) yield; for (let i = 0; i < N; i++) {
       let s = 0, l = 0, p = 0, t = 0; for (let v = 0; v < FINE; v++) for (let u = 0; u < FINE; u++) { const c = code[(j * FINE + v) * M + i * FINE + u]; if (!c) continue; if (c & STANDS) s++; if (c & LIES) l++; if (c & PLANT) p++; if (c & TENDED) t++; }
       if (!(s || l || p || t)) continue; any = true; const at = j * N + i, n = 1 / FINE ** 2; s *= n; l *= n; p *= n; t *= n;
       split[at * 4] = Math.round(Math.max(s, l) * 255); split[at * 4 + 1] = Math.round(s * (1 - 0.7 * p) * 255); split[at * 4 + 2] = Math.round(p * 255); split[at * 4 + 3] = Math.round(t * 255); swept[at] = Math.round(l * (1 - s) * 255);
-    }
+    } }
     if (any) { d.split = split; d.swept = swept; } yield;
   }
   return out;
@@ -216,9 +227,8 @@ function* blurred(from: readonly (Drawn | null)[], scales: MapScales, cell: numb
     let any = false; own.fill(0); held.fill(0);
     for (let j = 0; j < W; j++) { const v = j - PAD, b = v < 0 ? 0 : v < N ? 3 : 6; for (let a = 0; a < 3; a++) { const s = from[b + a]?.split; if (!s) continue; const i0 = a === 0 ? 0 : a === 1 ? PAD : PAD + N, i1 = a === 0 ? PAD : a === 1 ? PAD + N : W; for (let i = i0; i < i1; i++) { const k = s[((v & N - 1) * N + (i - PAD & N - 1)) * 4 + c]; if (k) { own[j * W + i] = k; held[j] = 1; any = true; } } } }
     yield; if (!any) continue;
-    const w = c === 3 ? [0.2, 0.2, 0.2, 0.2, 0.2] : weights([scales.contact, scales.gather, scales.growth][c] / cell), reach = (w.length - 1) / 2; across.fill(0);
-    for (let j = 0; j < W; j++) if (held[j]) for (let k = 0; k < w.length; k++) { const by = w[k], at = j * W, d = k - reach; for (let i = WIDE; i < W - WIDE; i++) across[at + i] += own[at + i + d] * by; }
-    yield;
+    const w = weights([scales.contact, scales.gather, scales.growth, edge(scales.border)][c] / cell), reach = (w.length - 1) / 2; across.fill(0);
+    for (let j = 0; j < W; j++) { if (!(j & 31)) yield; if (held[j]) for (let k = 0; k < w.length; k++) { const by = w[k], at = j * W, d = k - reach; for (let i = WIDE; i < W - WIDE; i++) across[at + i] += own[at + i + d] * by; } }
     for (let j = 0; j < N; j++) {
       let some = false; sum.fill(0);
       for (let k = 0; k < w.length; k++) {
@@ -228,7 +238,7 @@ function* blurred(from: readonly (Drawn | null)[], scales: MapScales, cell: numb
         if (!held[row + sv] && !held[row + sv + 1]) continue; some = true; const at = (row + sv) * W + PAD + su, a = w[k] * (1 - p) * (1 - q), b = w[k] * p * (1 - q), l = w[k] * (1 - p) * q, r = w[k] * p * q; for (let i = 0; i < N; i++) sum[i] += across[at + i] * a + across[at + i + 1] * b + across[at + W + i] * l + across[at + W + i + 1] * r;
       }
       if (some) for (let i = 0; i < N; i++) out[(j * N + i) * 4 + c] = Math.min(255, c === 1 ? 255 * (1 - Math.exp(-7 / 255 * sum[i])) * (1 - 0.8 / 255 * (swept ? swept[j * N + i] : 0)) : sum[i]) + 0.5; // a thin shell is a wall too; floors and mats stay swept
-      if (c === 1 && j === 63) yield;
+      if ((j & 15) === 15) yield;
     }
     yield;
   }

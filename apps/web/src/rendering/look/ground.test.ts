@@ -14,7 +14,7 @@ import { airBefore, plainGeometry, rangesOf, shadowOver, Skyline } from './groun
 const whole = <T>(work: Generator<unknown, T, void>): T => { let r = work.next(); while (!r.done) r = work.next(); return r.value; };
 const plainOf = (ask: Partial<PlainAsk>) => plainGeometry(whole(plainShape({ cx: 500, cz: 0, level: 0, inner: 1800, ranges: [], sectors: 90, land: [0, 0], ...ask })));
 import { groundUniforms } from './ground/surface.ts';
-import { findGround, ground } from './groups/ground.ts';
+import { findGround, ground, overPicture } from './groups/ground.ts';
 import { chooseSubjects } from './groups/reflections.ts';
 import { lookFrames, lookPatches, type LookPatchContext, type LookShader } from './registry.ts';
 import { resolveLook } from './record.ts';
@@ -91,6 +91,11 @@ void test('heaped sand hides no foot: high only at the wall itself, low where a 
   assert.ok(highest(through, (i, j) => j === 16 && i > 12 && i < 19) <= 0); assert.ok(highest(through, (i, j) => j === 17 && i < 6) > 0.02);
   // a bay between two ribs is no doorway: a wall closes it
   const bay = (i: number, j: number) => j === 16 || (j > 16 && j < 20 && (i === 10 || i === 16)); assert.ok(highest(driftGeometry(flatMap(bay), 0.42), (i, j) => j === 18 && i === 13) > 0.02);
+});
+
+void test('one small thing in a way through gets no tent of sand', () => {
+  const door = (i: number, j: number) => j === 16 && (i < 13 || i > 18), post = (i: number, j: number) => door(i, j) || i === 15 && j === 16;
+  assert.ok(highest(driftGeometry(flatMap(post), 0.42), (i, j) => i === 15 && j === 16) <= 0);
 });
 
 void test('whoever walks along a wall does not sink in: 5 cm at most from 30 cm out, whatever way the wall runs and the wind blows', () => {
@@ -252,8 +257,15 @@ test('the plain keeps clear of the land one walks on, whatever its size, and a s
 });
 test('while the pictures from above are made anew, the wide one stays in use and keeps its place', async () => {
   const drawn: string[] = [], renderer = { autoClear: true, shadowMap: { autoUpdate: true, needsUpdate: false }, info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, getClearColor: (c: THREE.Color) => c, getClearAlpha: () => 1, setClearColor() {}, setRenderTarget(t: THREE.WebGLRenderTarget | null) { if (t === map.far) drawn.push('far'); }, render() {}, readRenderTargetPixelsAsync: () => Promise.resolve() } as unknown as THREE.WebGLRenderer;
-  const map = new GroundMap(), scales = { contact: 0.3, gather: 1.25, growth: 0.95, wind: 0 }, begin = (x: number) => map.start(renderer, { x, z: 0, size: 256, base: 0 }, [], [], scales, new THREE.Texture()), finish = async (seen: () => void = () => {}) => { for (let i = 0; i < 300 && map.busy; i++) { map.step(); seen(); await Promise.resolve(); } assert.ok(!map.busy); };
+  const map = new GroundMap(), scales = { contact: 0.3, gather: 1.25, growth: 0.95, border: 1, wind: 0 }, begin = (x: number) => map.start(renderer, { x, z: 0, size: 256, base: 0 }, [], [], scales, new THREE.Texture()), finish = async (seen: () => void = () => {}) => { for (let i = 0; i < 300 && map.busy; i++) { map.step(); seen(); await Promise.resolve(); } assert.ok(!map.busy); };
   begin(0); await finish(); assert.deepEqual([map.farAt.x, map.version, drawn.length], [0, 1, 1]);
   map.renewFar(); begin(64); await finish(() => assert.ok(Number.isFinite(map.farAt.x), 'the ground beyond the square is read there in every frame')); assert.deepEqual([map.farAt.x, map.version, drawn.length], [64, 2, 2]);
   begin(128); await finish(); assert.deepEqual([map.farAt.x, drawn.length], [64, 2], 'a small step keeps it'); map.dispose();
+});
+
+void test('the land far off comes in over the picture of it: first unseen and with the usual blending, then by shares, then alone', () => {
+  const land = [new THREE.MeshStandardMaterial(), new THREE.MeshStandardMaterial()], picture = new THREE.Object3D(), was = land.map((m) => m.version); picture.renderOrder = 1e6 - 1;
+  overPicture(land, picture, 0); assert.ok(picture.visible && land.every((m) => !m.colorWrite && !m.depthWrite && m.blending === THREE.NormalBlending), 'the look chooses its shader by the blending');
+  overPicture(land, picture, 0.25); assert.ok(picture.visible && picture.renderOrder < 1e6 - 2, 'the picture is drawn before the land'); assert.ok(land.every((m, i) => m.colorWrite && !m.transparent && m.blendSrc === THREE.ConstantAlphaFactor && m.blendAlpha === 0.25 && m.version === was[i]), 'no new shader');
+  overPicture(land, picture, 1); assert.ok(!picture.visible && picture.renderOrder === 1e6 - 1 && land.every((m) => m.blending === THREE.NormalBlending && m.blendSrc === new THREE.Material().blendSrc && m.blendDst === new THREE.Material().blendDst && m.depthWrite));
 });

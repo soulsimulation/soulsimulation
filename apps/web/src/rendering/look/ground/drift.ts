@@ -36,7 +36,7 @@ export function* driftTile(map: GroundMap, most: number, i0: number, j0: number,
   let any = false;
   for (let j = j0 - 1; j < j1 + 3; j++, yield) for (let i = i0 - 1; i < i1 + 3; i++) {
     const g = i < 0 || j < 0 || i >= n || j >= n ? 0 : map.mark(x(i), z(j), 1); if (g < 0.08) continue;
-    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), close = full > LEAST ? about(i, j) : 0, h = full <= LEAST || !stands(i, j) && passage(i, j) ? 0 : close > 0.20 ? Math.max(low, Math.min(full, bank(i, j, close))) : low;
+    const full = most * gathered(g) * (0.72 + 0.56 * noise(x(i) / 1.9, z(j) / 1.9, 9)), low = UNDERFOOT * (1 - Math.exp(-full / UNDERFOOT)), close = full > LEAST ? about(i, j) : 0, h = full <= LEAST || (!stands(i, j) || close <= 0.20) && passage(i, j) ? 0 : close > 0.20 ? Math.max(low, Math.min(full, bank(i, j, close))) : low;
     high[(j - j0 + 1) * wide + i - i0 + 1] = h; any ||= h >= LEAST;
   }
   if (!any) return null;

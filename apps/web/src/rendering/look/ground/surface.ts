@@ -11,7 +11,7 @@ export const groundUniforms = {
   uGroundRegion: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Ripples, crust and clods, lumps, grains. */
   uGroundRelief: { value: new THREE.Vector4() },
-  /** Mixed border in metres, dust gathered at things, free, share of dark sand. */
+  /** Over how many metres two grounds run into each other, dust gathered at things, free, share of dark sand. */
   uGroundMix: { value: new THREE.Vector4() },
   /** Sparkle, the wind's direction, bedrock. */
   uGroundMore: { value: new THREE.Vector4() },
@@ -120,14 +120,25 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     grains = mix( grains, mix( g, vec4( 0.0, 0.0, 0.30, 0.25 ), bareSand ), seen );
   }
 
-  // what stands here, and which ground this is; the border is carried off by the wind, in tongues and then grain by grain
+  // what stands here, and which ground this is. Two grounds have no line between them: the wind carries sand in over the
+  // floor and feet carry soil out, in tongues along the wind, frayed down to the grain; where things stand, less far
   vec2 gUv = ( gp - uGroundRegion.xy ) * uGroundRegion.z + 0.5, gIn = smoothstep( 0.5, 0.46, abs( gUv - 0.5 ) ); float gMap = uGroundRegion.w * gIn.x * gIn.y;
   vec4 field = vec4( 0.0 ), land = vec4( 0.0 ), bend = vec4( 0.0 ); vec3 gBase = groundOwn; float tended = 0.0;
   if ( gMap > 0.0 ) {
     field = texture2D( uGroundField, gUv ) * gMap; land = texture2D( uGroundLand, gUv ) * gMap; bend = texture2D( uGroundBend, gUv ) * gMap;
-    vec2 loose = vec2( soft.x - 0.5, soft.w - 0.5 ) * 3.2 + ( vec2( lumps2.z, lumps.z ) - 0.5 ) * 0.9 + ( vec2( grains.w, lumps.w ) - 0.5 ) * 0.22, there = gUv + loose * uGroundMix.x * uGroundRegion.z;
-    vec4 other = texture2D( uGroundColour, there ); tended = texture2D( uGroundField, there ).a * gMap;
-    gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
+    tended = field.a; vec4 other = texture2D( uGroundColour, gUv ); gBase = mix( gBase, other.rgb, gMap * step( -20000.0, other.a ) );
+    if ( tended > 0.01 && tended < 0.99 && uGroundMix.x > 0.0 ) {
+      groundDx = toWind * groundDx * vec2( 0.28, 1.0 ); groundDy = toWind * groundDy * vec2( 0.28, 1.0 );
+      vec4 blown = groundRaw( vec2( inWind.x * 0.28, inWind.y ), 1.0 / 26.0, vec2( 0.9950, 0.0998 ) );
+      groundDx = dFdx( gp ); groundDy = dFdy( gp );
+      float carried = ( ( blown.x - 0.5 ) * 1.9 + ( fine.y - 0.5 ) * 0.9 + ( lumps2.z - 0.45 ) * 0.35 + ( lumps.z - 0.45 ) * 0.22 ) * ( 1.0 - 0.6 * smoothstep( 0.15, 0.55, field.g ) ) + ( grains.w - 0.5 ) * 0.22;
+      // each side's own colour from well beyond the border, where it is whole
+      vec2 e = vec2( 0.75 * uGroundRegion.z, 0.0 ), over = vec2( texture2D( uGroundField, gUv + e.xy ).a - texture2D( uGroundField, gUv - e.xy ).a, texture2D( uGroundField, gUv + e.yx ).a - texture2D( uGroundField, gUv - e.yx ).a );
+      over *= ( uGroundMix.x + 0.6 ) * uGroundRegion.z / max( length( over ), 1e-4 );
+      vec4 floor_ = texture2D( uGroundColour, gUv + over ), plain_ = texture2D( uGroundColour, gUv - over );
+      tended = smoothstep( 0.38, 0.62, tended + carried );
+      if ( min( floor_.a, plain_.a ) > -20000.0 ) gBase = mix( gBase, mix( plain_.rgb, floor_.rgb, tended ), gMap );
+    }
     // right behind a thing its shadow begins a little late, and a bright line would run along its foot
     if ( field.r > 0.3 && uGroundSun.y > 0.0 ) groundTouch = smoothstep( 0.54, 0.70, texture2D( uGroundField, gUv + normalize( uGroundSun.xz + 1e-4 ) * 0.22 * uGroundRegion.z ).r ) * step( 0.02, length( uGroundSun.xz ) );
   }
