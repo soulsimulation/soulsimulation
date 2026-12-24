@@ -1,5 +1,6 @@
-//! #9242: a crew of a joined build whose part can go neither on nor down, because somebody stands beneath it, or whose
-//! carrier shuts somebody else's way while the crew itself waits, carries its part aside and sets it down there.
+//! #9242: a crew of a joined build whose part can go neither on nor down, because somebody stands beneath it or it would
+//! tip there, or whose carrier shuts somebody else's way while the crew itself waits, carries its part aside and sets it
+//! down there.
 //!
 //! - **The place** is the nearest that will do ([`Engine::place_aside`]): the whole crew moved over as it stands, in rings
 //!   [`RING`] apart, sixteen ways round, out to [`FAR`]; away from the assembly first. Each holder's way there is ground it
