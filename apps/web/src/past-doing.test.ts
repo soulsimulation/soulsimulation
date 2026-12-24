@@ -105,6 +105,12 @@ test('#10151: the side card, which has no picture in hand, says at every moment 
   assert.equal(pastDoingAt(h, { id: 's_9', entityId: 'v2_b_9' }, from + 20, DT), null, 'a Soul that was not there: nothing is said');
   assert.equal(pastDoingAt(h, { id: 's_1', entityId: [...ids][0] }, from + 1e6, DT), null, 'a moment the past at hand does not hold');
   assert.equal(pastDoingAt(null, ada, from, DT), null);
+  // an activity that changes within a recorded second, and a second the record at hand skips
+  const cy = { ...ada, entityId: [...ids].find((e) => e.startsWith('v2_b_3'))! }, one = structuredClone(chunks[0]) as unknown as { fromTick: number; toTick: number; take: Take };
+  one.take.changes = [...one.take.changes.filter((c) => c[1] !== cy.entityId || c[2] !== 'activity'), [0, cy.entityId, 'activity', 'sit'], [12, cy.entityId, 'activity', 'dance']].sort((x, y) => (x[0] as number) - (y[0] as number)) as Take['changes'];
+  const later = { ...one, fromTick: one.toTick + 40, toTick: 2 * one.toTick - one.fromTick + 40 }, two = { carry: (at: number) => { const c = h.carry(at); return c && { ...c, chunks: [one, later] }; } };
+  assert.deepEqual([2, 10, 13, 18].map((k) => pastDoingAt(two, cy, one.fromTick + k, DT)), ['Sitting', 'Sitting', 'Dancing', 'Dancing']);
+  assert.deepEqual([pastDoingAt(two, cy, one.toTick + 20, DT), pastDoingAt(two, cy, later.fromTick + 2, DT)], [null, 'Sitting'], 'in the gap the last thing seen is not said again');
   h.stop();
 });
 

@@ -143,7 +143,7 @@ export function SoulCardView({soul,view,body,now,place,camera,story,link=null,he
  return <article className="soul-card" aria-labelledby="soul-card-name" data-soul-state={then?'recorded':state} data-body={then?undefined:body?.state} data-sleeping={sleeping?'1':undefined}>
   <Head soul={soul} title={title} share={share} copied={copied}/>
   <p className="soul-meta">
-   {then?<><span className="soul-status" data-status="recorded"><i aria-hidden="true"/>Recorded</span><StatusPlace text={past??''}/></>:<>{down?<span className="soul-status" data-status="unavailable"><i aria-hidden="true"/>World unavailable</span>:owner?<OwnerStatus link={link} waiting={waiting} details={details} waited={waited} toggle={()=>setDetails(v=>!v)}/>:<VisitorStatus body={body}/>}
+   {then?<><span className="soul-status" data-status="recorded">Recorded</span><StatusPlace text={past??''}/></>:<>{down?<span className="soul-status" data-status="unavailable"><i aria-hidden="true"/>World unavailable</span>:owner?<OwnerStatus link={link} waiting={waiting} details={details} waited={waited} toggle={()=>setDetails(v=>!v)}/>:<VisitorStatus body={body}/>}
    <StatusPlace text={down?'':doing&&(!body||body.state==='awake')?`${doing}${place?` at ${place}`:''}`:!owner?visitorPhrase(body,place,t):waiting?(link?.since&&t-link.since<WAITING_PROMPT_MS?'approved just now':'approved'):disconnected&&!body?(link?.since?`since ${clockAt(link.since,t)}`:''):bodyPhrase(body,place,t)} title={body?.since?clockTitle(body.since):undefined}/></>}
    <VisitorFrom soulId={soul.id}/>
   </p>
