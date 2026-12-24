@@ -61,6 +61,21 @@ fn name(n: &str) -> Name {
     Name::new(n).expect("a constant name")
 }
 
+/// What is `said` already, and beside it `more`, a name and its words.
+pub fn and(said: Option<Said>, more: Option<(&'static str, String)>) -> Option<Said> {
+    let Some((n, words)) = more else { return said };
+    let Some(mut all) = said else {
+        return Some(Said {
+            left: vec![name(n)],
+            words,
+            stays: Vec::new(),
+        });
+    };
+    all.left.push(name(n));
+    all.words = format!("{}. {words}", all.words);
+    Some(all)
+}
+
 /// Whether a node is one that what goes to everyone does not name.
 pub type Hidden<'a> = &'a dyn Fn(&Tree, Id) -> bool;
 

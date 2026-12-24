@@ -3980,6 +3980,14 @@ impl Forms {
             .is_some_and(|r| self.committing.contains_key(r))
     }
 
+    /// The run of `intent`, if it goes on, due `by` later: it waited that long for the host's commit (#10418).
+    pub fn later(&mut self, intent: Id, by: Micros) -> Option<RunId> {
+        let run = *self.by_intent.get(&intent)?;
+        let fr = self.runs.get_mut(&run)?;
+        fr.due = fr.due.saturating_add(by);
+        Some(run)
+    }
+
     /// Resume only after the host committed all effects and their prepared maps, or end by its refusal.
     pub fn committed<G: Geometry, R: Reach>(
         &mut self,
