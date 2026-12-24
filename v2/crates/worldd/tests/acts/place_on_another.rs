@@ -2219,8 +2219,9 @@ fn i8901_a_hidden_thing_and_one_that_never_was_are_answered_alike() {
 }
 
 /// #3915: a put is aimed only at what its Soul may see. A body's own `put` (its entry from `content/kinds`) asked of a
-/// body in a closed locker, whole or with an argument left out, is answered as one asked of an id that never was: the
-/// whole answer is the same but for the id its words name, and the tag stays in the hand. Asked of a body in the open,
+/// body in a closed locker, whole or with an argument left out, is answered as one asked of an id that never was: every
+/// field of the answer is the same, and the tag stays in the hand. Only the id its words name and how long the machine
+/// took ([`replica::intents::ANSWER_TIMES`], another in every answer) are left out of that. Asked of a body in the open,
 /// or by the locker's owner, the whole one is done and the other is told what the act needs.
 #[test]
 fn i3915_a_put_is_aimed_only_at_what_its_soul_may_see() {
@@ -2278,17 +2279,18 @@ fn i3915_a_put_is_aimed_only_at_what_its_soul_may_see() {
         println!("#3915 put, owned {owned}, on {on:?}, whole {whole}: {got:?}; held by {held:?}");
         (got, held, end)
     };
-    // The answer as it was sent, the id its words name put as "it".
+    // The frame's fields and its answer's as they were sent, the id the words name put as "it", without the times.
     let sent = |frame: &[u8], on: Id| {
         let Value::Map(mut m) = decode(frame).unwrap().value else {
             panic!("a frame")
         };
-        let words = detail_in(frame).replace(&replica::world_model::show(on), "it");
-        let Some(Value::Map(a)) = m.get_mut(&2) else {
+        m.remove(&replica::intents::ANSWER_TIMES);
+        let Some(Value::Map(mut a)) = m.remove(&2) else {
             panic!("an answer")
         };
+        let words = detail_in(frame).replace(&replica::world_model::show(on), "it");
         a.insert(8, Value::Bytes(words.into_bytes()));
-        m
+        [m, a]
     };
     for whole in [false, true] {
         let [a, b] = [kept, never].map(|on| {
@@ -2297,7 +2299,15 @@ fn i3915_a_put_is_aimed_only_at_what_its_soul_may_see() {
             assert_eq!(held, Some(w1()), "whole {whole}: still in the hand");
             sent(&end, on)
         });
-        assert_eq!(a, b, "whole {whole}: one answer");
+        for (what, a, b) in [("frame", &a[0], &b[0]), ("answer", &a[1], &b[1])] {
+            let differ: Vec<_> = (a.keys().chain(b.keys()))
+                .filter(|k| a.get(k) != b.get(k))
+                .collect();
+            assert!(
+                differ.is_empty(),
+                "whole {whole}: fields {differ:?} of the {what}"
+            );
+        }
         for (owned, on) in [(false, w2()), (true, kept)] {
             let (got, held, _) = ask(owned, on, whole);
             if whole {
