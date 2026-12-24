@@ -1108,7 +1108,9 @@ impl Planning {
         map: &Arc<Versions>,
     ) -> Option<FormResult> {
         let unchanged = self.current.get(&key).is_some_and(|(q, m)| {
-            same_asker(&q.query, &q.body, &body) && q.query == query && Arc::ptr_eq(m, map)
+            same_asker(&q.query, &q.body, &body)
+                && same_question(&q.query, &query)
+                && Arc::ptr_eq(m, map)
         });
         if !unchanged {
             self.generation += 1;
@@ -1140,6 +1142,19 @@ fn same_asker(query: &FormQuery, asked: &Moved, now: &Moved) -> bool {
         FormQuery::Line { .. } => sim::walk::node_of(asked) == sim::walk::node_of(now),
         FormQuery::Walk { .. } => asked == now,
     }
+}
+
+/// Whether `now` asks what `asked` asked. Where the others about a taken stand point rest may have changed since: the
+/// walk is planned past them as they were when it was asked, and looked at once more where it ends
+/// ([`Sight::kept_off`]).
+fn same_question(asked: &FormQuery, now: &FormQuery) -> bool {
+    let mut now = now.clone();
+    if let FormQuery::Walk { taken: Some(n), .. } = &mut now
+        && let FormQuery::Walk { taken: Some(a), .. } = asked
+    {
+        n.rests.clone_from(&a.rests);
+    }
+    now == *asked
 }
 
 /// The run's cursor its things made where its body stands are asked for (#6520): the body, its intent, its stage and

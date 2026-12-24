@@ -1967,14 +1967,15 @@ fn a_move_at_its_own_stand_point_is_made_from_before_its_thing_too() {
 /// stand point's side of the wall between them.
 #[test]
 fn one_who_comes_from_no_ground_has_a_place_past_a_taken_stand_point_too() {
-    let mut g = yard(|p| p.z > 1_000_000);
+    let mut g = yard(|p| p.x > 100_000 || p.z > 900_000);
     g.wet = |p| p.z > 3_000_000;
     let from = (node(), Vec3::new(0, 0, 4_000_000));
     let t = front();
     let at = past_taken(&mut g, t, &taken_by(&[t.point()]), from);
     println!("from the water: {at:?}");
     let at = at.expect("a free place");
-    assert!(at.z <= 1_000_000 && flat(at, t.point()) >= BESIDE, "{at:?}");
+    assert!(at.x <= 100_000 && at.z <= 900_000, "{at:?}");
+    assert!(flat(at, t.point()) >= BESIDE, "{at:?}");
 }
 
 /// A stand point in a recess, everything outside it a long way round: with no other place in it the answer takes a
