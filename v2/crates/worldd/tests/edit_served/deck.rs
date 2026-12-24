@@ -1600,7 +1600,7 @@ fn a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated() {
 /// the 2x4 on one run and under it, raised, on another, where it cannot come down.
 #[test]
 fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
-    use sim::activity::carry::grips::{CARRY, SET_IN};
+    use sim::activity::carry::grips::{CARRY, RETURN};
     let clocked = super::serve_clocked_env;
     let mut k = Bay::serve_by("deck-back-alone", 4, (true, true), &[], clocked);
     k.frame();
@@ -1643,7 +1643,7 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
     ]);
     let [stepper, helper, a, b] = [0, 1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     k.hands[2].send("part:put", c, put);
-    grips_said(&k.w, c, |phase, h| phase == SET_IN && h.contains(&helper));
+    grips_said(&k.w, c, |_, h| h.contains(&helper));
     k.walk(
         &[(0, Bay::at(1_700, dz))],
         "Soul 1 steps in the walker's way",
@@ -1653,6 +1653,7 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
     println!("the put ends {got:?}");
     assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
     // The way back takes as long as the way there. It ends when the crew is said to carry the 2x4 again.
+    grips_said(&k.w, c, |phase, _| phase == RETURN);
     grips_said(&k.w, c, |phase, _| phase == CARRY);
     assert_eq!(body_at(&k.w, stepper), stood, "nobody moved Soul 1");
     assert_eq!(where_is(&k.w, j).0, Some(c), "it rides its crew");
@@ -1676,7 +1677,7 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
 /// TRIAL, never merged.
 #[test]
 fn l2_probe() {
-    use sim::activity::carry::grips::{CARRY, SET_IN};
+    use sim::activity::carry::grips::CARRY;
     let clocked = super::serve_clocked_env;
     let mut k = Bay::serve_by("deck-l2-probe", 4, (true, true), &[], clocked);
     k.frame();
@@ -1703,10 +1704,7 @@ fn l2_probe() {
     let env = |k: &str| std::env::var(k).map_or(0u64, |v| v.parse().unwrap());
     let (late, skew) = (env("L2LATE"), env("L2SKEW"));
     let g = k.w.ground;
-    k.hands[3].walk_to(g, Bay::at(FROM - PLACE, dz));
-    if skew > 0 {
-        pass(&k.w, Duration::from_millis(50 * skew));
-    }
+    k.hands[3].walk_to(g, Bay::at(FROM - PLACE, dz + skew as i64));
     k.hands[2].walk_to(g, Bay::at(FROM + PLACE, dz));
     for n in [3, 2] {
         let got = socket_end(&mut k.hands[n].s);
@@ -1733,7 +1731,6 @@ fn l2_probe() {
     places(&k, "put");
     let t0 = world_tick(&k.w);
     k.hands[2].send("part:put", c, put);
-    grips_said(&k.w, c, |phase, h| phase == SET_IN && h.contains(&helper));
     if late > 0 {
         pass(&k.w, Duration::from_millis(50 * late));
     }
@@ -1754,7 +1751,6 @@ fn l2_probe() {
     let stood = body_at(&k.w, stepper);
     let got = socket_end(&mut k.hands[2].s);
     println!("the put ends {got:?}");
-    assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
     // The way back takes as long as the way there. It ends when the crew is said to carry the 2x4 again.
     eprintln!(
         "PUT ENDS kind {} '{}' '{}' at {}",
@@ -1764,8 +1760,10 @@ fn l2_probe() {
         world_tick(&k.w) - t0
     );
     let mut carried = false;
-    for _ in 0..200 {
-        carried = l2_words(&k.w, c).last().is_some_and(|w| w.1 == CARRY);
+    for _ in 0..if got.kind == 2 { 200 } else { 0 } {
+        let words = l2_words(&k.w, c);
+        carried = words.iter().any(|w| w.1 == "souls:return")
+            && words.last().is_some_and(|w| w.1 == CARRY);
         if carried {
             break;
         }
@@ -1786,6 +1784,7 @@ fn l2_probe() {
         body_at(&k.w, stepper) != stood
     );
     assert_eq!(walk.kind, 1, "Soul 1 steps in the walker's way");
+    assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
     assert!(carried, "carried again");
     assert_eq!(body_at(&k.w, stepper), stood, "nobody moved Soul 1");
     assert_eq!(where_is(&k.w, j).0, Some(c), "it rides its crew");
