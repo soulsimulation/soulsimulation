@@ -1,4 +1,19 @@
 case "$1" in
+  types) cd ..; say typecheck pnpm typecheck ;;
+  built)
+    cd ..
+    say web-build pnpm --filter @souls/web build
+    say budget node tools/test-harness/bundle-budget/budget.mjs --check
+    say viewer-build pnpm build:viewer
+    say vite node --test apps/web/vite.test.ts ;;
+  page)
+    cd ..
+    say page node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=2 'apps/web/src/v2-engine/**/*.test.ts' 'apps/web/src/gen-mesh/*.test.ts' 'mars/viewer/app/engine-view/*.test.ts' ;;
+  packs)
+    cd ..
+    say entry-tests node --test tools/entry/*.test.mjs
+    say form-rules pnpm --filter ./packages/form-rules test
+    say compiler pnpm --filter ./packages/world-compiler test ;;
   compile) say arch node tools/arch/check.mjs ;;
   check) say worldd-check cargo check -p worldd --all-targets --locked ;;
   clippy) say clippy cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings ;;
