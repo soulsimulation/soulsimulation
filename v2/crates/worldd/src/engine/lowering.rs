@@ -1163,8 +1163,9 @@ impl Engine {
     }
 
     /// Preview the last step after a veto, for a direct fallback or
-    /// at retirement. Only needed with another lowering present or
-    /// when an unjudged emergency rest must leave routes intact.
+    /// at retirement. Only needed with another lowering present, while
+    /// something is driven (#4932), or when an unjudged emergency rest
+    /// must leave routes intact.
     pub(super) fn direct_landing_clear(
         &self,
         live: &Tree,
@@ -1176,7 +1177,7 @@ impl Engine {
             .lowering_poses()
             .filter(|c| c.activity != carry.activity)
             .peekable();
-        if !check_routes && others.peek().is_none() {
+        if !check_routes && others.peek().is_none() && !self.any_booked() {
             return Ok(());
         }
         let mut copy = carry.planning_copy();
@@ -1200,7 +1201,7 @@ impl Engine {
         for other in others {
             clear_of_lowering(other, &tree, &[carry.board])?;
         }
-        Ok(())
+        self.clear_of_driven(live, &tree, &[carry.board], now)
     }
 }
 
