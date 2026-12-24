@@ -200,6 +200,26 @@ fn it_goes_round_a_wall_and_backs_out_of_a_corner() {
     }
 }
 
+/// A bank right across the yard: a thing goes over one of one in ten, and over none of one in three.
+#[test]
+fn it_goes_over_a_bank_only_where_that_is_level_enough() {
+    let bank = |run: i64| move |x: i64, _: i64| (M - (x - 12 * M).abs() / run).max(0);
+    let up = |f: &dyn Fn(i64, i64) -> i64| Ground {
+        tops: Some(std::sync::Arc::new(Terrain::shaped(f))),
+        ..yard(30, &[])
+    };
+    for (make, name) in [(bicycle(), "bicycle"), (car(), "car")] {
+        let to = [25 * M, 0];
+        let steep = seek(&up(&bank(3)), &make, at(-6, 0, 0), to);
+        assert!(!matches!(steep, Found::Way(_)), "{name}: over one in three");
+        let ground = up(&bank(10));
+        let Found::Way(way) = seek(&ground, &make, at(-6, 0, 90_000), to) else {
+            panic!("{name}: no way over one in ten");
+        };
+        drives(&ground, &make, &way);
+    }
+}
+
 /// A sofa with its back to a wall, wider than it is long: no round as wide as it has room there, and it drives off all
 /// the same.
 #[test]

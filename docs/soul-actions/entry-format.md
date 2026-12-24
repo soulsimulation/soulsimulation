@@ -513,7 +513,9 @@ ground free that it needs to come to a stand: it brakes before a body, a load, a
 waits up to 4 s, looks for a way round, and after three of those is put down where it stands. No walker steps onto the
 ground it needs, and nothing can be put down where it stands or is about to go (`ground-in-use`). Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
-where to, and, while it waits, since when, until when at most and for whom, where everybody may be told of that one.
+where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
+everybody may be told of that one. It has no other memory of its ride: a world started again in the middle goes on as it
+would have.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
