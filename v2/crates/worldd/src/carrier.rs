@@ -125,7 +125,12 @@ pub fn put_down(
     let ground = node
         .parent()
         .filter(|_| node.slot().is_none())
-        .ok_or_else(|| refusal("not-a-carrier", format!("{} stands on no ground", show(thing))))?;
+        .ok_or_else(|| {
+            refusal(
+                "not-a-carrier",
+                format!("{} stands on no ground", show(thing)),
+            )
+        })?;
     let pose = Pose {
         frame: Frame {
             node: ground,
