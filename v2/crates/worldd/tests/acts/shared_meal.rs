@@ -191,6 +191,9 @@ fn lunch_with(diners: usize, listed_later: bool) {
     const ROLL: &str = include_str!("../../../../../content/kinds/food/bread_roll.json");
     let roll_kind = fullname("eden:bread_roll");
     rules.push((roll_kind.clone(), parse(ROLL).unwrap()));
+    // The cook's ladle, which it takes with the pot (#9134).
+    const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
+    rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
     let slot_of = |n: &str| {
         let i = meal
             .get("slots")
@@ -320,10 +323,7 @@ fn lunch_with(diners: usize, listed_later: bool) {
         t += 200;
     }
     let r = replay(&initial, &store);
-    assert!(
-        link_of(&r, circle(), "cook", member(0)).is_some(),
-        "{label}: the cook's link"
-    );
+    let cook_link = link_of(&r, circle(), "cook", member(0)).expect("the cook's link");
     let links: Vec<Id> = (1..n)
         .map(|k| link_of(&r, circle(), "diner", member(k)).expect("the diner's link"))
         .collect();
@@ -550,10 +550,33 @@ fn lunch_with(diners: usize, listed_later: bool) {
             );
         }
     }
+    // #9134: the cook's part is to ladle: it starts once its serve is over (`serve` lasts 1.2 s past its contact), its
+    // hand goes to the pot each time, and it ends with the meal, at most one of `serve`'s phases and a tick later.
+    let at_pot = [cook_link];
+    let (ladling, _) = part_runs(&store, &at_pot);
     assert!(
-        !runs.iter().any(|r| r.body == member(0)),
-        "{label}: the cook has no part"
+        ladling
+            .iter()
+            .any(|r| r.started >= served && r.started - served <= 2_000_000),
+        "{label}: the cook ladles once it has served"
     );
+    for r in &ladling {
+        assert_eq!(r.body, member(0), "{label}: the cook alone ladles");
+        let end = r.ended.as_ref().map(|e| e.0);
+        assert!(
+            r.started < finished && end.is_some_and(|e| e <= finished + 1_250_000),
+            "{label}: the ladling ends with the meal: {end:?} (finished {finished})"
+        );
+    }
+    let ladled = part_moves(&store, &at_pot);
+    assert!(!ladled.is_empty(), "{label}: the cook's hand moves");
+    for (body, target, contact) in &ladled {
+        assert_eq!(
+            (*body, *target, contact.as_str()),
+            (member(0), circle(), "pot"),
+            "{label}: the cook's hand at the pot"
+        );
+    }
     // #8301: each diner's eating hand goes to the bowl of its own place: every dine move it is given names the table
     // and the contact its slot's `hands_at` names, as the page draws it.
     let names: Vec<&str> = meal

@@ -68,7 +68,6 @@ export class LookNext {
     if (root === this.options.scene) this.beforeLink();
     root.traverse((o) => { const m = (o as THREE.Mesh).material; if (Array.isArray(m)) for (const one of m) this.visit(one, o); else if (m) this.visit(m, o); });
   }
-  private readonly wear = (object: THREE.Object3D) => { if (object !== this.options.scene) this.scan(object); };
   private beforeLink() {
     const { renderer, scene, tier, worldId } = this.options, ctx = { renderer, scene, tier, worldId, record: this.record };
     for (const f of this.features) if (f.beforeLink) try { const undo = f.beforeLink(ctx); if (undo) this.early.set(f.id, undo); } catch (e) { lookWarn(f.id, e); }
@@ -82,8 +81,8 @@ export class LookNext {
     for (const items of [list.opaque, list.transmissive, list.transparent]) for (const { material, object } of items) if (material !== last) { last = material; this.visit(material, object); }
   }
   /** Before a draw: the registered features, in order. One that throws is dropped, not the frame. */
-  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed' | 'wear'>) {
-    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false, wear: this.wear };
+  frame(now: Omit<LookFrameContext, 'renderer' | 'scene' | 'record' | 'tier' | 'worldId' | 'changed'>) {
+    const { renderer, scene, tier, worldId } = this.options, ctx: LookFrameContext = { ...now, renderer, scene, tier, worldId, record: this.record, changed: false };
     if (this.registry !== lookRegistryVersion()) this.reevaluate();
     const changed = this.recordChanged;
     for (const feature of this.features) {

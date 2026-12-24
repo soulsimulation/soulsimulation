@@ -45,8 +45,6 @@ export type LookFrameContext = {
   reshaped?(): void;
   /** The height of the page's own ground at x, z, or of the water on it; null where it is not known. */
   groundHeight(x: number, z: number): number | null;
-  /** Everything under this object wears the look now, not only after its first draw: so its programs can be linked before that. */
-  wear(object: THREE.Object3D): void;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };

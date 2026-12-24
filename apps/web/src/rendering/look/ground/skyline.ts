@@ -159,8 +159,6 @@ const UNSEEN = 3;
 export class Skyline {
   readonly group = new THREE.Group();
   ready = false;
-  /** It has been put into the scene. Until then its shapes and pictures are made ready all the same. */
-  stands = false;
   readonly rocks: THREE.MeshStandardMaterial[] = [];
   readonly picture: THREE.Mesh;
   /** Sends a picture to the card now, not in the frame that first draws it. */
