@@ -7401,8 +7401,12 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        let still: &Tree = tree;
+        let beside = Fixed::at_one_time(still, || {
+            self.place_beside(c, still, carry, here, why, by, (fixed, straight))
+        });
         let (mut carry, refused) =
-            match self.place_beside(c, tree, carry, here, why, by, (fixed, straight)) {
+            match beside {
                 Beside::Goes(carry) => {
                     if let Some(d) = carry.aside {
                         let to = (None, Some(d));
