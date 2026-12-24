@@ -1,0 +1,227 @@
+name: n20-cost
+on:
+  push:
+    branches: [trial/n20-cost]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix: { part: [mine, checks, served] }
+    env:
+      BRAIN_MODE: fake
+      PART: ${{ matrix.part }}
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          [ "$PART" = mine ] || exit 0
+          MAIN=fe42579f6e5784bf98352a4e6e12200abbe25041
+          cat > ../cost.rs <<'RUST'
+          //! Trial only: what a tick, the look for refills and the count again take, 30 Souls acting beside many things.
+          use super::*;
+          
+          const SOULS: usize = 30;
+          const TICKS: i64 = 1_200;
+          
+          fn ran_until(world: &answers::World, tick: i64) {
+              let (done, ran) = std::sync::mpsc::channel();
+              world.events.send(answers::Event::RunTo { tick, done }).unwrap();
+              ran.recv().unwrap();
+          }
+          
+          fn line(what: &str, mut v: Vec<u64>) {
+              v.sort_unstable();
+              if v.is_empty() {
+                  println!("COST {what}: none");
+                  return;
+              }
+              let us = |n: u64| n as f64 / 1_000.0;
+              let mean = v.iter().sum::<u64>() / v.len() as u64;
+              println!(
+                  "COST {what}: ticks {} median {:.1} mean {:.1} p99 {:.1} most {:.1} us",
+                  v.len(), us(v[v.len() / 2]), us(mean), us(v[v.len() * 99 / 100]), us(v[v.len() - 1])
+              );
+          }
+          
+          fn one(things: usize) {
+              let soul = |k: usize| id(600 + k as u64);
+              let cups = |k: usize| id(700 + k as u64);
+              let around = |k: usize, r: f64| {
+                  let a = (k as f64) * std::f64::consts::TAU / SOULS as f64;
+                  let c = circle_at();
+                  Vec3::new(c.x + (r * a.cos()) as i64, 0, c.z + (r * a.sin()) as i64)
+              };
+              let stand = parse(
+                  r#"{ "format": "souls-entry/1", "kind": "test:circle", "owner": "thing",
+                "state": { "cups": { "n": 30, "type": "int", "unit": "count", "default": 900, "min": 0, "max": 900, "audience": { "rule": "everyone" } } },
+                "geometry": { "bounds_mm": [100, 100, 100] },
+                "forms": {
+                  "take_a_cup": { "who": "anyone", "starts": "act", "steps": [],
+                    "needs": [{ "need": "state", "field": "cups", "at_least": 1 }],
+                    "effects": [{ "change": "set", "field": "cups", "by": -1, "event": "took" },
+                      { "change": "timer", "form": "new_cups", "after_us": 5000000, "keep_pending": true, "event": "cups_due" }] },
+                  "new_cups": { "who": "world", "starts": "timer", "needs": [], "steps": [],
+                    "effects": [{ "change": "set", "field": "cups", "to": 900, "event": "stacked" }] } } }"#,
+              )
+              .unwrap();
+              let Json::Obj(mut rules) = entries() else { unreachable!() };
+              for (kind, entry) in &mut rules {
+                  if kind == CIRCLE {
+                      *entry = stand.clone();
+                  }
+              }
+              let g = ground();
+              let mut built = vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)];
+              for k in 0..SOULS {
+                  built.push(create(soul(k), WALKER, g, around(k, 4_000_000.0)));
+                  built.push(create(cups(k), CIRCLE, g, around(k, 4_600_000.0)));
+              }
+              for k in 0..things {
+                  let at = Vec3::new(
+                      circle_at().x + 8_000_000 + (k % 100) as i64 * 300_000,
+                      0,
+                      circle_at().z + (k / 100) as i64 * 300_000,
+                  );
+                  built.push(create(id(10_000 + k as u64), CIRCLE, g, at));
+              }
+              let store = Mem::with(Vec::new());
+              let mut cfg = Config::new(LINEAGE, 1);
+              cfg.lockstep = true;
+              cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+                  let (town, ground) = town();
+                  let frame = Frame { node: ground, slot: None };
+                  let mut placed = Vec::new();
+                  for k in 0..SOULS {
+                      placed.push(town.surfaces[&ground].place(soul(k), frame, around(k, 4_000_000.0), Quat::IDENTITY)?);
+                  }
+                  let mut b = Bodies::new(town, 50_000)?;
+                  for p in placed {
+                      b.add_body(humanoid(), p)?;
+                  }
+                  Ok(b)
+              }));
+              cfg.engine = Some((tree_rules(), Vec::new()));
+              answers::TIMES.lock().unwrap().clear();
+              let world = answers::start(
+                  world_of(zone_place(), built),
+                  Rules { kinds: Json::Obj(rules).into(), moves: Json::Obj(Vec::new()) },
+                  store.clone(),
+                  cfg,
+              )
+              .expect("the world starts");
+              let (tx, rx) = std::sync::mpsc::channel();
+              let send = |k: usize, sequence: u64, tick: i64| {
+                  let bytes = intent_bytes(soul(k), sequence, "test:take_a_cup", Some(cups(k)), BTreeMap::new());
+                  world.events.send(answers::Event::ArrivalAt { tick, bytes, reply: tx.clone() }).unwrap();
+              };
+              // Ticks 200 to 1,200: three of the thirty at each tick, each of them again after ten. Every hundredth: all at once.
+              let mut sent = 0;
+              for k in 0..SOULS {
+                  let mut sequence = 0;
+                  for t in 200..TICKS {
+                      let all = t >= 700 && t % 100 == 0;
+                      let mine = t < 700 && t % 10 == (k % 10) as i64;
+                      if all || mine {
+                          sequence += 1;
+                          sent += 1;
+                          send(k, sequence, t);
+                      }
+                  }
+              }
+              ran_until(&world, TICKS + 100);
+              let answers: Vec<_> = rx.try_iter().filter(|f| answers::progress_of(f).is_none()).map(|f| answer_in(&f).1.is_ok()).collect();
+              let done = answers.iter().filter(|ok| **ok).count();
+              println!("COST {things} things: {sent} acts sent, {} answered, {done} done", answers.len());
+              let times = answers::TIMES.lock().unwrap().clone();
+              world.stop();
+              let of = |from: i64, to: i64, all: bool| {
+                  let pick = |t: &&(i64, u64, u64, u64)| t.0 >= from && t.0 < to && (!all || t.0 % 100 < 3);
+                  times.iter().filter(pick).copied().collect::<Vec<_>>()
+              };
+              let first = times.first().copied().unwrap_or_default();
+              println!("COST {things} things, tick {}: look {:.1} count {:.1} tick {:.1} us", first.0, first.1 as f64 / 1e3, first.2 as f64 / 1e3, first.3 as f64 / 1e3);
+              for (name, t) in [
+                  ("nobody acts", of(20, 200, false)),
+                  ("three acts a tick", of(210, 700, false)),
+                  ("thirty acts in one tick (its tick and the two after)", of(700, TICKS, true)),
+              ] {
+                  line(&format!("{things} things, {name}, look"), t.iter().map(|t| t.1).collect());
+                  line(&format!("{things} things, {name}, count"), t.iter().map(|t| t.2).collect());
+                  line(&format!("{things} things, {name}, whole tick"), t.iter().map(|t| t.3).collect());
+              }
+              assert_eq!(done, sent, "every act is done");
+          }
+          
+          #[test]
+          #[allow(clippy::disallowed_methods)]
+          fn n20_tick_cost() {
+              for things in [0, 2_000, 8_000] {
+                  one(things);
+              }
+          }
+          RUST
+          cat > ../cost.py <<'PY'
+          import re,sys
+          p='crates/worldd/src/answers.rs'; s=open(p).read()
+          def once(a,b,need=True):
+              global s
+              n=s.count(a)
+              if n==0 and not need: print("not in this arm:",a.strip()); return
+              assert n==1,(a,n); s=s.replace(a,b)
+          once("    fn tick(&mut self, n: i64, now: Micros) {\n","""    #[allow(clippy::disallowed_methods)]
+              fn tick(&mut self, n: i64, now: Micros) {
+                  let t0 = std::time::Instant::now();
+                  self.tick_itself(n, now);
+                  let all = t0.elapsed().as_nanos() as u64;
+                  let of = |a: &std::sync::atomic::AtomicU64| a.swap(0, std::sync::atomic::Ordering::Relaxed);
+                  TIMES.lock().unwrap().push((n, of(&LOOK), of(&COUNT), all));
+              }
+          
+              fn tick_itself(&mut self, n: i64, now: Micros) {
+          """)
+          def timed(call,to):
+              return "{ let t0 = std::time::Instant::now(); "+call+" "+to+".fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed); }\n"
+          once("self.set_refills(now);\n",timed("self.set_refills(now);","LOOK"),False)
+          once("self.recounted(&mut effects, now);\n",timed("self.recounted(&mut effects, now);","COUNT"),False)
+          s+="""
+          pub static TIMES: std::sync::Mutex<Vec<(i64, u64, u64, u64)>> = std::sync::Mutex::new(Vec::new());
+          static LOOK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+          static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+          """
+          open(p,'w').write(s)
+          t='crates/worldd/tests/acts.rs'; a=open(t).read()
+          a=a.replace('#[path = "acts/arm_reach.rs"]\n','#[path = "acts/n20_cost.rs"]\nmod n20_cost;\n#[path = "acts/arm_reach.rs"]\n',1); open(t,'w').write(a)
+          PY
+          arm() { python3 ../cost.py && cp ../cost.rs crates/worldd/tests/acts/n20_cost.rs && cargo test --release --locked --no-run -p worldd --test acts 2>&1 | tee ../b-$1.txt | grep -aE '^error|^ +-->|^warning: unused|Executable|Finished' | head -60
+            X=$(sed -n 's/.*Executable.*(\(.*\))$/\1/p' ../b-$1.txt); cp "$X" ../acts-$1; ls -la ../acts-$1; }
+          arm mine
+          git checkout -q -- . ; git clean -fdq crates
+          git -c gc.auto=0 fetch -q --depth 1 origin $MAIN && git checkout -q $MAIN -- . && git diff --name-status --diff-filter=A $MAIN HEAD -- . | cut -f2 | sed 's#^v2/##' | xargs -r rm -f
+          git diff --stat $MAIN -- . | tail -2; echo "(nothing above: this arm is main)"
+          arm main
+          nproc
+          r=0
+          for a in main mine mine main; do echo "== ARM $a"; ( cd crates/worldd; ../../../acts-$a --nocapture --test-threads=1 n20_tick_cost ) > ../r.txt 2>&1 || r=1; grep -aE 'COST|panicked|test result|assert' ../r.txt | cut -c1-300; done
+          echo "NOW r=$r"; exit $r
