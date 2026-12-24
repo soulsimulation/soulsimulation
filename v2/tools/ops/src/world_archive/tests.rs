@@ -712,7 +712,11 @@ fn reading_ahead_stops_at_its_bytes() {
         let got = ahead.get(&format!("part/{n:05}")).unwrap().unwrap();
         assert_eq!(got.bytes, n.to_be_bytes());
         let asked = store.asked.lock().unwrap().len();
-        assert!(asked - before <= 5 + AT_ONCE, "{} at piece {n}", asked - before);
+        assert!(
+            asked - before <= 5 + AT_ONCE,
+            "{} at piece {n}",
+            asked - before
+        );
         before = asked;
         assert!(ahead.held.borrow().len() < 5 + AT_ONCE);
     }

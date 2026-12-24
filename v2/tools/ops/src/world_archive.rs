@@ -236,10 +236,10 @@ impl<S: Store + Sync> Ahead<S> {
             .iter()
             .filter(|k| !held.contains_key(*k))
             .collect();
-        let (store, next) = (&self.store, AtomicUsize::new(0));
+        let (store, most, next) = (&self.store, self.most, AtomicUsize::new(0));
         let bytes = AtomicUsize::new(held.values().map(|o| o.bytes.len()).sum());
         // The first is the one asked for: it is read however much is held.
-        let more = || next.load(Ordering::Relaxed) == 0 || bytes.load(Ordering::Relaxed) < self.most;
+        let more = || next.load(Ordering::Relaxed) == 0 || bytes.load(Ordering::Relaxed) < most;
         let read = Mutex::new(Vec::with_capacity(keys.len()));
         std::thread::scope(|s| {
             for _ in 0..AT_ONCE.min(keys.len()) {
