@@ -3220,7 +3220,7 @@ impl Again {
             return Err(e);
         }
         if key.starts_with("bundles/") && key.ends_with("/index") {
-            self.grounds_again();
+            self.grounds_again(key);
         }
         if let Some(c) = &self.copier {
             c.hand(key, write, Some(bytes), &self.pending);
@@ -3233,7 +3233,13 @@ impl Again {
     /// #10197: the files of large grounds that the export directory did not take (a full disk), copied again before the
     /// day's index `mirrored` writes next, a few at a time. A bundle or an index is written again and so copied again; a
     /// ground's file is written once and named for good, and a page that looks back went without it until the next start.
-    fn grounds_again(&self) {
+    /// None while the thread has some of them left, or still the last `index`: they go before it ([`Copies::sorted_by`]),
+    /// and with more each time a slow folder's index would stand still until the last file is there.
+    fn grounds_again(&self, index: &str) {
+        let busy = |w: &Copies| w.in_store > 0 || w.copy.contains_key(index);
+        if self.copier.as_ref().is_some_and(|c| busy(&c.lock())) {
+            return;
+        }
         for (key, write) in self.pending.grounds_again() {
             match &self.copier {
                 Some(c) => c.hand_again(&key, write),
@@ -9849,6 +9855,200 @@ mod tests {
                 assert_eq!(there(), files.len().min(n * GROUNDS_AGAIN));
             }
             assert_eq!(again.pending.before(), Some(Default::default()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: the folder never holds a bundle without the ground's files that the bundle names, whenever the copies'
+    /// thread runs, whatever waits, and also at a start that copies all of them. The archiver writes the files first.
+    #[test]
+    fn i10197_the_folder_has_a_grounds_files_before_the_bundle_that_names_them() {
+        use replica::history::{Bundle, DayIndex, WINDOW_LEAST};
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // How many copies the thread places after a file is written, after its bundle is and after the index is.
+        for (case, (after_file, after_bundle, after_index)) in [
+            (0, 0, 0),
+            (0, 0, 1),
+            (0, 1, 0),
+            (1, 0, 0),
+            (1, 1, 0),
+            (0, 1, 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let under = || Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let opened = |copier: &Arc<Copier>| {
+                let mut again = Again::new(under(), public.clone(), header.stored().to_vec());
+                again.copier = Some(Arc::clone(copier));
+                again
+            };
+            // The ground's file of each bundle, by the bundle's key.
+            let mut file_of = std::collections::BTreeMap::new();
+            let steps = |again: &Again,
+                         copier: &Copier,
+                         file_of: &std::collections::BTreeMap<String, String>,
+                         n: usize| {
+                for _ in 0..n {
+                    if !again.place_first(copier) {
+                        break;
+                    }
+                    for key in again.exported_bundles() {
+                        let there = public.join(&file_of[&key]).is_file();
+                        assert!(there, "case {case}: {key} is there, and not its ground");
+                    }
+                }
+            };
+            let copier = Arc::new(Copier::new(1 << 20));
+            let again = opened(&copier);
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let mut index = DayIndex::default();
+            // Six publishes a window, each a new copy of it that names a file of its own.
+            for publish in 0..24i64 {
+                let start = publish / 6 * WINDOW_LEAST * 2;
+                let bytes = format!("a ground's file {publish}").into_bytes();
+                let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                let file = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                let state =
+                    Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+                let bundle = Bundle::new(
+                    header.hash().to_bytes(),
+                    start,
+                    WINDOW_LEAST + publish,
+                    state,
+                    Value::Map(Default::default()),
+                )
+                .unwrap();
+                let key = format!("bundles/00000000/{start:020}-{}", to_hex(&bundle.hash()));
+                file_of.insert(key.clone(), file.clone());
+                again.put(&file, &bytes, When::Absent).unwrap();
+                steps(&again, &copier, &file_of, after_file);
+                again
+                    .put(&key, &archive::bundle_stored(&bundle), When::Absent)
+                    .unwrap();
+                steps(&again, &copier, &file_of, after_bundle);
+                index.bundles.retain(|(s, _, _)| *s != start);
+                index.bundles.push((start, key, bundle.hash()));
+                let bytes = index.to_bytes().unwrap();
+                again
+                    .put("bundles/00000000/index", &bytes, When::Absent)
+                    .unwrap();
+                steps(&again, &copier, &file_of, after_index);
+            }
+            steps(&again, &copier, &file_of, usize::MAX);
+            assert_eq!(again.pending.before(), Some(Default::default()));
+            drop(again);
+            // A start with an empty folder copies the bundles that the index names, each after its ground.
+            std::fs::remove_dir_all(&public).unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            let start = opened(&copier);
+            start.restore_public().unwrap();
+            steps(&start, &copier, &file_of, usize::MAX);
+            let named: Vec<String> = index.bundles.into_iter().map(|(_, key, _)| key).collect();
+            assert_eq!(named.len(), 4);
+            let mut there = start.exported_bundles();
+            there.sort();
+            assert_eq!(there, named);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: files of a large ground copied again never hold a day's index back for long, behind a folder so slow that it
+    /// takes only half of them between two publishes; and those that the folder never takes keep none of the others out.
+    #[test]
+    fn i10197_ground_files_copied_again_hold_back_neither_the_index_nor_each_other() {
+        use replica::history::DayIndex;
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // As many files that never go in as are copied again at a time, and before the others; or none.
+        for (case, never) in [0, GROUNDS_AGAIN].into_iter().enumerate() {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            again.copier = Some(Arc::clone(&copier));
+            std::fs::create_dir_all(public.join("history")).unwrap();
+            std::fs::write(public.join("history/f"), b"in the way").unwrap();
+            let files: Vec<String> = (0..(never + 4 * GROUNDS_AGAIN) as u8)
+                .map(|n| {
+                    let bytes = [n; 40];
+                    let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                    let key = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                    again.put(&key, &bytes, When::Absent).unwrap();
+                    key
+                })
+                .collect();
+            while again.place_first(&copier) {}
+            // The folder takes files again, but for those whose place a directory has.
+            std::fs::remove_file(public.join("history/f")).unwrap();
+            let (stuck, others) = files.split_at(never);
+            for key in stuck {
+                std::fs::create_dir_all(public.join(key)).unwrap();
+            }
+            let index_key = "bundles/00000000/index";
+            let mut index = DayIndex::default();
+            let mut last = 0;
+            for publish in 1..=20 {
+                let start = publish as i64 * 60;
+                let key = format!("bundles/00000000/{start:020}");
+                index.bundles.push((start, key, [0; 32]));
+                let bytes = index.to_bytes().unwrap();
+                again.put(index_key, &bytes, When::Absent).unwrap();
+                for _ in 0..GROUNDS_AGAIN / 2 {
+                    again.place_first(&copier);
+                }
+                if let Ok(there) = std::fs::read(public.join(index_key)) {
+                    last = DayIndex::read(&there).unwrap().bundles.len();
+                }
+                assert!(
+                    publish - last < 3,
+                    "case {case}: after {publish} publishes the folder's index is that of the {last}th"
+                );
+            }
+            assert!(
+                others.iter().all(|k| public.join(k).is_file()),
+                "case {case}"
+            );
+            while again.place_first(&copier) {}
+            let left: Vec<String> = again.pending.before().unwrap().into_iter().collect();
+            let mut never = stuck.to_vec();
+            never.sort();
+            assert_eq!(left, never, "case {case}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

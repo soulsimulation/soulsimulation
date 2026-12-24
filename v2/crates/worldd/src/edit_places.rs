@@ -123,6 +123,22 @@ pub fn point_of(tree: &Tree, entries: &Json, thing: Id, slot: u64) -> Option<sim
         })
 }
 
+/// The way out of the place a body is held in, `at` from the point of slot `slot` of `thing`, in the thing's own axes,
+/// 1 m long: the slot's front ([`sim::slots::slot_front`]), or of several places in it that place's own.
+pub(crate) fn front_of(
+    tree: &Tree,
+    entries: &Json,
+    (thing, slot): (Id, u64),
+    at: Vec3,
+) -> Option<Vec3> {
+    let (_, slots) = entry_and_slots(tree, entries, thing)?;
+    let s = slots.into_iter().find(|s| s.slot == slot)?;
+    let off = |p: Vec3| (p.x - at.x).abs() + (p.z - at.z).abs();
+    let places = std::iter::once(Vec3::ZERO).chain(s.more).zip(s.facings);
+    let own = places.min_by_key(|(p, _)| off(*p));
+    sim::slots::slot_front(own.map_or(s.yaw, |(_, yaw)| yaw)).ok()
+}
+
 /// The entry `thing` reads its places from, and the slots of its that hold a body, in the thing's own axes.
 pub(crate) fn entry_and_slots(
     tree: &Tree,
