@@ -96,6 +96,8 @@ struct Variant {
     walking: bool,
     /// #9428: with `no_rest`, what the crew's way back meets ([`Meets`]).
     meets: Option<Meets>,
+    /// #9242: a crew finds no place to carry its part aside to: the world looks for none.
+    no_aside: bool,
 }
 
 /// What a way back meets, and the creator who lays it there over this socket.
@@ -133,6 +135,7 @@ const PLAIN: Variant = Variant {
     meets: None,
     back_taken: false,
     walking: false,
+    no_aside: false,
 };
 
 #[test]
@@ -245,7 +248,7 @@ fn i9356_a_carrier_carries_its_part_back_in_a_build_turned_30_degrees() {
 }
 
 /// #9356: the same crew and frame, and a Soul that never joined stands where the frame lay, so there is no checked
-/// place to carry it back to. The two whose hands it needs ask to leave: each request waits, says so every 10 s, and
+/// place to carry it back to, nor one aside (#9242). The two whose hands it needs ask to leave: each request waits, says so every 10 s, and
 /// at its own expiry is refused in words that say the Soul is still in the crew and still holds. A second request
 /// waits again and can be cancelled. Hands, feet and part never move.
 #[test]
@@ -255,6 +258,7 @@ fn i9356_a_carrier_with_no_place_to_rest_its_part_keeps_hold_and_is_told_at_expi
         stock,
         no_rest,
         back_taken: true,
+        no_aside: true,
         ..PLAIN
     };
     run("a leave with no rest, a quarter round", "i9356b", v);
@@ -790,7 +794,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let author = creator(0xe3);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let no_aside = [("WORLDD_TEST_NO_ASIDE", "1")];
+    let server = serve_clocked_env(&w, &socket, if v.no_aside { &no_aside } else { &[] });
     server.line("listening ", 120);
     let round = Quat::from_yaw_mdeg(v.turned).unwrap();
     let point = |dx: i64, dz: i64| {
@@ -1491,6 +1496,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             parent,
             carriers.keys().copied(),
             (v.back_taken, v.meets.map(|m| (m, author, socket.as_path()))),
+            !v.no_aside,
         );
         return;
     }
@@ -1654,6 +1660,7 @@ fn no_rest(
     parent: Id,
     crews: impl Iterator<Item = Id>,
     (back_taken, meets): (bool, Option<Met<'_>>),
+    aside: bool,
 ) {
     use super::member_wait::leave_wire;
     use worldd::engine::{holds_on, steps::pending_member_leave_answers};
@@ -2000,9 +2007,10 @@ fn no_rest(
             "{name}: every leave ends and nothing shares volume"
         );
         let carried = matches!(meets, Meets::Same | Meets::Soul);
+        let laid_aside = aside && matches!(meets, Meets::Across | Meets::Wall);
         for k in &holders {
             let got = &answers[k];
-            if carried {
+            if carried || laid_aside {
                 assert_eq!(got.kind, 1, "{name}: Soul {k}: {got:?}");
             } else {
                 assert_eq!(
@@ -2022,6 +2030,18 @@ fn no_rest(
             );
             assert!(
                 told.contains("member.leave-carried-back"),
+                "{name}: {told:?}"
+            );
+        } else if laid_aside {
+            assert!(
+                !held
+                    && on_ground
+                    && hands_on.is_empty()
+                    && off > sim::activity::carry::ORIGIN_NEAR,
+                "{name}"
+            );
+            assert!(
+                !told.contains("member.leave-carried-back"),
                 "{name}: {told:?}"
             );
         } else {
@@ -2428,13 +2448,28 @@ fn crossing_quiet(w: &Seeded, load: Id) -> usize {
 /// #9428: what a crew's way back meets, on the start whose frame cannot be put down where its crew stands. Each case
 /// reads every 0.5 s that the frame shares volume with nothing loose on the ground, and that every leave ends.
 fn way_back(name: &'static str, tag: &str, meets: Meets) {
+    // One that finds no place back finds none aside either, but in the case that is about it.
     let v = Variant {
         stock: Stock::Off(200, 1),
         no_rest: true,
         meets: Some(meets),
+        no_aside: matches!(meets, Meets::Across | Meets::Wall),
         ..PLAIN
     };
     run(name, tag, v);
+}
+
+/// #9242: a wall stands where the frame lay, and it would tip where its crew stands with it: the crew carries it aside
+/// and puts it down there, and those who asked to leave are done.
+#[test]
+fn i9242_a_frame_that_would_tip_is_put_down_aside_and_those_who_leave_are_done() {
+    let v = Variant {
+        stock: Stock::Off(200, 1),
+        no_rest: true,
+        meets: Some(Meets::Wall),
+        ..PLAIN
+    };
+    run("a wall on the way back, room aside", "i9242w", v);
 }
 
 /// A part of the same kind lies exactly where the held one lay, as a second crew would find it: the crew carries its
@@ -2444,14 +2479,15 @@ fn i9428_a_frame_carried_back_to_a_place_a_like_frame_lies_on_rests_on_it() {
     way_back("a way back to a taken place", "i9428s", Meets::Same);
 }
 
-/// A beam lies across where the frame lay, off its middle: the frame would not rest there either. No walk; the crew
+/// A beam lies across where the frame lay, off its middle: the frame would not rest there either, nor anywhere aside. No walk; the crew
 /// holds with both hands on and each carrier's leave is refused at its own expiry.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_a_place_it_would_not_rest_on() {
     way_back("a way back to a beam across", "i9428a", Meets::Across);
 }
 
-/// A wall stands where the frame would come down: no walk, the crew holds, the leaves run out.
+/// A wall stands where the frame would come down, and there is no place aside: no walk, the crew holds, the leaves run
+/// out.
 #[test]
 fn i9428_a_frame_is_not_carried_back_to_where_a_wall_stands() {
     way_back("a way back to a wall", "i9428w", Meets::Wall);
