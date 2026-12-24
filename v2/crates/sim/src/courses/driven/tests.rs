@@ -168,7 +168,7 @@ fn over_open_ground_it_turns_once_and_goes_straight() {
         let t = drives(&ground, &make, &way);
         assert_eq!(way.last().unwrap().at, [300 * M, 5 * M]);
         // A bend of a quarter turn at most in eight pieces and one straight, which is laid 64 m at a time.
-        assert!(way.len() <= 11 + 300 / 64, "{name}: {} poses", way.len());
+        assert!(way.len() <= 11 + 300usize.div_ceil(64), "{name}: {} poses", way.len());
         let end = t.legs.last().unwrap().start;
         println!(
             "driven: {name} goes 300 m in {} s, {} stations",
