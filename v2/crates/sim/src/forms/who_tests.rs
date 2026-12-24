@@ -1032,7 +1032,7 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
     let refused = |form: &str, thing: Id| {
         let args = Args::from([("thing".to_owned(), Arg::Node(thing))]);
         let effects = bind_effects_args(&entry, form, &args).expect(form);
-        super::anothers(&tree, &effects, (stand, body), false, false).map(|(id, _)| id)
+        super::anothers(&tree, &effects, (stand, body), &[], false).map(|(id, _)| id)
     };
     for form in ["rest", "burn", "draw"] {
         assert_eq!(refused(form, mine), None, "{form}: one's own");
@@ -1053,16 +1053,23 @@ fn what_is_in_the_hand_may_be_let_go_of_and_only_ones_own_used_up() {
     );
     assert_eq!(may_do("drop", lying), private);
     // A leave is asked who may, as ever, and never whose the thing is; to get up from it one is in it.
-    assert_eq!(may_do("leave", lying), Err("not-permitted"), "no player");
+    for thing in [lying, theirs] {
+        assert_eq!(may_do("leave", thing), Err("not-permitted"), "no player");
+        assert!(super::lets_go(&tree, thing, body, &entry, "leave"));
+    }
     assert_eq!(may_do("get_up", lying), private);
     assert_eq!(may_do("get_up", floor), Ok(()), "it is in there");
     // The act's own thing, asked as its effects land.
     let sip = bind_effects_args(&entry, "sip", &Args::new()).expect("sip");
-    let lands = |node: Id, own| super::anothers(&tree, &sip, (node, body), own, false);
-    assert_eq!(lands(lying, true).map(|(id, _)| id), Some(lying));
-    assert_eq!((lands(mine, true), lands(lying, false)), (None, None));
+    let lands = |node: Id, own: &[Id]| super::anothers(&tree, &sip, (node, body), own, false);
+    assert_eq!(lands(lying, &[lying]).map(|(id, _)| id), Some(lying));
+    assert_eq!((lands(mine, &[mine]), lands(lying, &[])), (None, None));
     // To one who may not see it by then, nothing is told of it.
-    let told = super::anothers_refusal((theirs, "it is private".to_owned()), true);
+    let told = |unseen| {
+        super::anothers_refusal(&tree, (theirs, "it is private".to_owned()), unseen)
+    };
+    assert!(told(false).detail.ends_with("next: ask its owner, or choose another"));
+    let told = told(true);
     assert_eq!(told.name, "thing-missing");
     assert!(!told.detail.contains(&show(theirs)), "{}", told.detail);
 }

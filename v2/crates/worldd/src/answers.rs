@@ -2991,7 +2991,8 @@ enum Joins {
 }
 
 /// The refusal's words of a crew's step at a thing whose mark `marked` carries (the thing itself, or what it is in) and
-/// says `words`: what is private and what to do instead; `souls`: it is a Soul's, who can join.
+/// says `words`: what is private and what to do instead; `souls`: it is a Soul's, who can join. A group's, the world's
+/// or nobody's has none who could.
 fn crew_words(marked: Id, words: &str, souls: bool, joins: Joins) -> String {
     let next = match (joins, souls) {
         (Joins::OnceDown, true) => {
@@ -3002,7 +3003,7 @@ fn crew_words(marked: Id, words: &str, souls: bool, joins: Joins) -> String {
             "; next: its owner joins this crew, in the place of one of you if its grips are taken"
         }
         (Joins::Now, true) => "; next: its owner joins this crew",
-        (_, false) => "",
+        (_, false) => "; next: choose another",
     };
     format!(
         "who may: {}: {words}{next}",
@@ -7395,7 +7396,7 @@ impl Clock {
     }
 
     /// The refusal of prepared lift `m` whose load is private by now to somebody who is not in its crew, as the intake
-    /// refuses it. A part's take is asked at the intake alone.
+    /// refuses it.
     fn private_prepared(&self, m: &crate::assembly::Ready) -> Option<Refusal> {
         if m.step != crate::assembly::Step::GenericLift {
             return None;
