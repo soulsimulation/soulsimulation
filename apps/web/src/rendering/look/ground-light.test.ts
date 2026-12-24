@@ -107,7 +107,7 @@ void test('roughness and metalness of one picture are read as one, and two pictu
 });
 
 void test('a shell without a hall is walked once, not every frame, and once more after the values changed', () => {
-  let asked = 0; const mask = { at: () => { asked++; return 0; }, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
+  let asked = 0; const mask = { at: () => { asked++; return 0; }, outside: () => true, box: [0, 0, 0, 4, 4, 4], grid: { nx: 2, ny: 2, nz: 2, dx: 2, dy: 2, dz: 2 } };
   const light = new GroundLight(), enter = () => (light as unknown as { enter(now: unknown): void }).enter({ shell: { mask }, tuning: { walls: 1 } });
   enter(); assert.equal(asked, 8); enter(); enter(); assert.equal(asked, 8);
   light.forget(); enter(); assert.equal(asked, 16);

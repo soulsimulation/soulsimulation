@@ -574,7 +574,7 @@ export class GroundLight {
       }
       float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - inside * smoothstep( -0.2, 0.2, uHigh - here.b ) );
       vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
-      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), walled > 0.0 ? max( 0.0, uHallFoot + hall.g - uMin.y ) : 0.0 );
+      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), walled * max( 0.0, uHallFoot + hall.g - uMin.y ) );
     }`));
   private gather({ tuning, renderer, light }: GroundLightNow, layer: number, ease: number) {
     const u = this.rays.uniforms, s = this.shine.uniforms;

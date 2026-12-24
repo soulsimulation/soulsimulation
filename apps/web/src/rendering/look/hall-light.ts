@@ -1,7 +1,7 @@
 // Light inside a closed hall (#9945): what its own walls send back. Under a shell of pale ribs and tinted panes most of the
 // light on a rib has met another rib before, or has come through a pane; only a part comes straight from the floor.
 //
-//   plan    where the hall is and how high, a value a column, from the shell's own mask (shell-mask.ts)
+//   plan    how much of the hall a place is, and how high it is there, a value a column, from the shell's own mask (shell-mask.ts)
 //   seen    the shell once from the middle of the hall, in one even white light: how much of it is frame and how much pane,
 //           the frame's own colour, and the colour a pane gives to what comes through it
 //   sent    one light for the whole hall, some times a second: the sky through the panes, and the frame's share of what the
@@ -11,21 +11,55 @@
 import * as THREE from 'three';
 import type { ShellMask } from './shell-mask.ts';
 
-export type HallPlan = { nx: number; nz: number; /** two numbers a column: 1 inside, and the height of the hall there over the box's foot */ data: Float32Array; /** in the hall, not on its floor */ middle: THREE.Vector3; /** m² */ floor: number; /** the highest place, metres over the floor */ high: number };
+export type HallPlan = { nx: number; nz: number; /** two numbers a column: how much of the hall it is, 0 to 1, and the height of the hall there over the box's foot */ data: Float32Array; /** in the hall, not on its floor */ middle: THREE.Vector3; /** m² */ floor: number; /** the highest place, metres over the floor */ high: number };
+/** Metres: this high and more is hall for certain; walls are looked for this far up from the foot; and so far to either side of
+ *  a door the hall and the open run into one another. */
+const HALL = 10, KNEE = 4, FADES = 15;
 
-/** Null: nothing is inside. */
-export function hallPlan(mask: Pick<ShellMask, 'at' | 'box' | 'grid'>): HallPlan | null {
-  const { box, grid: { nx, ny, nz, dx, dy, dz } } = mask, data = new Float32Array(nx * nz * 2), columns: { x: number; z: number; low: number; top: number }[] = [];
+/** Null: nothing is inside. The mask is made with a wide ball, and what is too tight for the ball is inside for it: the ground
+ *  along the outside of a wall that leans out, too. So this goes on foot, round walls and through doors, from the high hall and
+ *  from the open: a place belongs to what is nearer, and at a door one fades into the other. */
+export function hallPlan(mask: Pick<ShellMask, 'at' | 'outside' | 'box' | 'grid'>): HallPlan | null {
+  const { box, grid: { nx, ny, nz, dx, dy, dz } } = mask, data = new Float32Array(nx * nz * 2), columns: { n: number; x: number; z: number; low: number; top: number }[] = [];
+  const wall = new Uint8Array(nx * nz), hall = new Float32Array(nx * nz).fill(Infinity), open = new Float32Array(nx * nz).fill(Infinity);
   for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
-    const x = box[0] + (i + 0.5) * dx, z = box[2] + (k + 0.5) * dz; let low = -1, top = 0;
-    for (let j = 0; j < ny; j++) if (mask.at(x, box[1] + (j + 0.5) * dy, z)) { if (low < 0) low = j * dy; top = (j + 1) * dy; }
+    const n = k * nx + i, x = box[0] + (i + 0.5) * dx, z = box[2] + (k + 0.5) * dz; let low = -1, top = 0;
+    for (let j = 0; j < ny; j++) {
+      const y = box[1] + (j + 0.5) * dy, inside = mask.at(x, y, z), out = !inside && mask.outside(x, y, z);
+      if (inside) { if (low < 0) low = j * dy; top = (j + 1) * dy; }
+      if ((j + 0.5) * dy < KNEE) { if (out) open[n] = 0; else if (!inside) wall[n] = 1; }
+    }
     if (low < 0) continue;
-    data[(k * nx + i) * 2] = 1; data[(k * nx + i) * 2 + 1] = top; columns.push({ x, z, low, top });
+    if (top - low >= HALL && !wall[n]) hall[n] = 0;
+    data[n * 2] = 1; data[n * 2 + 1] = top; columns.push({ n, x, z, low, top });
   }
   if (!columns.length) return null;
-  const mean = (of: (c: (typeof columns)[number]) => number) => columns.reduce((s, c) => s + of(c), 0) / columns.length, x = mean((c) => c.x), z = mean((c) => c.z);
-  const at = columns.reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
-  return { nx, nz, data, middle: new THREE.Vector3(at.x, box[1] + at.low + 0.3 * (at.top - at.low), at.z), floor: columns.length * dx * dz, high: Math.max(...columns.map((c) => c.top - c.low)) };
+  if (columns.some((c) => hall[c.n] === 0)) {   // else a low hall: the mask is all there is to go by
+    onFoot(hall, wall, nx, nz, dx, dz); onFoot(open, wall, nx, nz, dx, dz);
+    for (let n = 0; n < hall.length; n++) if (hall[n] < Infinity || open[n] < Infinity) {
+      const t = Math.min(1, Math.max(0, open[n] === Infinity ? 1 : 0.5 + (open[n] - hall[n]) / (2 * FADES))); data[n * 2] = t * t * (3 - 2 * t);
+    }
+  }
+  const share = (c: (typeof columns)[number]) => data[c.n * 2], all = columns.reduce((s, c) => s + share(c), 0), mean = (of: (c: (typeof columns)[number]) => number) => columns.reduce((s, c) => s + share(c) * of(c), 0) / all;
+  const x = mean((c) => c.x), z = mean((c) => c.z), sure = columns.filter((c) => share(c) > 0.9);
+  const at = (sure.length ? sure : columns).reduce((a, b) => (Math.hypot(b.x - x, b.z - z) < Math.hypot(a.x - x, a.z - z) ? b : a));
+  return { nx, nz, data, middle: new THREE.Vector3(at.x, box[1] + at.low + 0.3 * (at.top - at.low), at.z), floor: all * dx * dz, high: Math.max(...columns.map((c) => c.top - c.low)) };
+}
+/** Metres from the nearest 0, up to a wall's columns and not through them. */
+function onFoot(d: Float32Array, wall: Uint8Array, nx: number, nz: number, dx: number, dz: number) {
+  let todo: number[] = []; for (let i = 0; i < d.length; i++) if (d[i] === 0) todo.push(i);
+  while (todo.length) {
+    const next: number[] = [];
+    for (const at of todo) {
+      if (wall[at] && d[at] > 0) continue;
+      const i = at % nx, k = (at - i) / nx;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+        if (i + a < 0 || i + a >= nx || k + b < 0 || k + b >= nz || (a && b && (wall[at + a] || wall[at + b * nx]))) continue;   // no slipping through a corner
+        const to = at + b * nx + a, far = d[at] + Math.hypot(a * dx, b * dz); if (far < d[to] - 1e-3) { d[to] = far; next.push(to); }
+      }
+    }
+    todo = next;
+  }
 }
 
 /** Pixels along a side of each of the six pictures; first six of the frame, then six of the panes, in rows of six. */
