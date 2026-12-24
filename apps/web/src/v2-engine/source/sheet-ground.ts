@@ -22,6 +22,12 @@ export class SheetGround {
   private readonly miss = new Map<string, number>();
   private readonly full = new Map<string, Map<string, Float32Array>>();
   private asked = '';
+  // the tile asked for last: a square's mesh asks for the same one thousands of times in a row
+  private lastX = NaN; private lastZ = NaN; private last: Float32Array | undefined;
+  private tileAt(tx: number, tz: number): Float32Array | undefined {
+    if (tx !== this.lastX || tz !== this.lastZ) { this.lastX = tx; this.lastZ = tz; this.last = this.full.get(at(Math.floor(tx / PER), Math.floor(tz / PER)))?.get(tileKey(tx, tz)); }
+    return this.last;
+  }
   private waiting: { squares: string[]; go: () => void }[] = [];
 
   receive(m: GroundMsg): void {
@@ -34,7 +40,7 @@ export class SheetGround {
         for (let i = 0; i < h.length; i++) h[i] = mm.getInt32(i * 4, true) / 1000;
         tiles.set(tileKey(tx, tz), h);
       }
-      this.full.set(key, tiles); this.waiting = this.waiting.filter((w) => { if (!w.squares.every((k) => this.full.has(k))) return true; w.go(); return false; });
+      this.full.set(key, tiles); this.lastX = NaN; this.waiting = this.waiting.filter((w) => { if (!w.squares.every((k) => this.full.has(k))) return true; w.go(); return false; });
       this.on?.(new Set(tiles.keys()), 'square'); return;
     }
     const changed = new Set<string>(), all = (x: number, z: number) => { for (let j = 0; j < PER; j++) for (let i = 0; i < PER; i++) changed.add(tileKey(x * PER + i, z * PER + j)); };
@@ -65,7 +71,7 @@ export class SheetGround {
   /** The squares whose full ground is wanted, nearest first; the tiles of all others are given back. */
   want(squares: readonly string[]): void {
     const there = squares.filter((k) => this.miss.has(k)), key = [...there].sort().join(' '); if (key === this.asked) return;
-    this.asked = key; const kept = new Set(there); for (const k of this.full.keys()) if (!kept.has(k)) this.full.delete(k);
+    this.asked = key; const kept = new Set(there); for (const k of this.full.keys()) if (!kept.has(k)) this.full.delete(k); this.lastX = NaN;
     this.ask(there.map((k) => k.split(',').map(Number) as [number, number]));
   }
   /** Asks for the squares within `r` of these places and waits until they are here, at most `ms`: the first picture's ground. */
@@ -106,12 +112,12 @@ export class SheetGround {
 
   /** Makes a terrain answer from here. */
   fix(t: Terrain): void {
-    const base = t.ground.base, { sample, slope } = Terrain.prototype, tileAt = (tx: number, tz: number) => this.full.get(at(Math.floor(tx / PER), Math.floor(tz / PER)))?.get(tileKey(tx, tz));
-    const here = (x: number, z: number) => { const [tx, tz] = tileOf(x, z); return !!tileAt(tx, tz); };
+    const base = t.ground.base, { sample, slope } = Terrain.prototype;
+    const here = (x: number, z: number) => { const [tx, tz] = tileOf(x, z); return !!this.tileAt(tx, tz); };
     const mine = {
       fixed: true,
       tile: (tx: number, tz: number) => {
-        const got = tileAt(tx, tz); if (got) return got;
+        const got = this.tileAt(tx, tz); if (got) return got;
         const h = new Float32Array(TILE_N * TILE_N); for (let j = 0; j < TILE_N; j++) for (let i = 0; i < TILE_N; i++) h[j * TILE_N + i] = this.height(tx * TILE_M + Math.min(i, TILE_M - 1e-3), tz * TILE_M + Math.min(j, TILE_M - 1e-3)) ?? base; return h;
       },
       sample: (x: number, z: number) => (here(x, z) ? sample.call(t, x, z) : this.height(x, z) ?? base),
