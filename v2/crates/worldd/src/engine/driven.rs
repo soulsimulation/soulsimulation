@@ -25,8 +25,9 @@
 //!   ([`Engine::told_to_all`]).
 //! - **Nothing is put down where it stands or is about to go** (`ground-in-use`, [`Engine::clear_of_driven`]).
 //! - **A restart** reads the course and that field again ([`Engine::drives_restored`]) and goes on from there: the two
-//!   hold all it decides by, so it writes what the world would have written. The ticks the world owes are stepped one by
-//!   one, each with its booking.
+//!   hold all it decides by, so it writes what the world would have written. But for a steer asked under way whose way was
+//!   still looked for: that is not kept, and it goes on to where it was steered before. The ticks the world owes are
+//!   stepped one by one, each with its booking.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -526,6 +527,36 @@ impl Engine {
     /// Whether what the engine wrote last puts `thing` down with its riders in it, where they stay.
     pub(crate) fn puts_down(&self, thing: Id) -> bool {
         self.road.down.contains_key(&thing) || self.lines.puts_down(thing)
+    }
+
+    /// Of each of `effects`, the thing on its way whose own it is, or the line it goes on: what is written of one such thing
+    /// or line stands or falls by itself. None: anything else.
+    pub(crate) fn each_on_its_way(&self, effects: &[Effect]) -> Vec<Option<Id>> {
+        let leaves = |e: &Effect| match &e.body {
+            Body::Transfer(TransferRec::Leave { transfer, node, .. }) => Some((*transfer, *node)),
+            _ => None,
+        };
+        let left: BTreeMap<Id, Id> = effects.iter().filter_map(leaves).collect();
+        let goes = |thing: Id| {
+            let driven = self.road.on.contains_key(&thing) || self.road.down.contains_key(&thing);
+            let let_go = driven || self.lines.puts_down(thing);
+            self.lines.of(thing).or(let_go.then_some(thing))
+        };
+        let of = |c: &Change| match c {
+            Change::Set { node, .. } | Change::Reparent { node, .. } => Some(*node),
+            _ => None,
+        };
+        let whose = |e: &Effect| match &e.body {
+            Body::Changes(all) => {
+                let thing = e.envelope.node;
+                let own = all.iter().all(|c| of(&c.change) == Some(thing));
+                goes(thing).filter(|_| own)
+            }
+            Body::Transfer(TransferRec::Leave { node, .. }) => goes(*node),
+            Body::Transfer(TransferRec::Arrive { transfer, .. }) => goes(*left.get(transfer)?),
+            _ => None,
+        };
+        effects.iter().map(whose).collect()
     }
 
     /// The world did not take `group`, for `why`: what each driven thing in it does there is written again at the next
@@ -1336,7 +1367,7 @@ impl Engine {
         town: &Town,
         now: Micros,
     ) {
-        self.drives_again(live, slots);
+        self.drives_again(live, slots, now);
         if !self.road.on.is_empty() || !self.lines.is_empty() || !self.road.holds.is_empty() {
             self.drives_hold(live, c, now);
         }
@@ -1399,8 +1430,9 @@ impl Engine {
 
     /// What the world did not take of the last tick's is written again: one that was to be put down is still on its way and
     /// is put down again; one that was to set off never did; and one that goes on or brakes is put down where it is once
-    /// that was not taken [`TRIES`] times in a row, since nobody sees what it does.
-    fn drives_again(&mut self, live: &Tree, slots: &mut Slots) {
+    /// that was not taken [`TRIES`] times in a row, since nobody sees what it does. It stands from then on, so that each
+    /// try is at the same place.
+    fn drives_again(&mut self, live: &Tree, slots: &mut Slots, now: Micros) {
         let mut down = std::mem::take(&mut self.road.down);
         let refused = std::mem::take(&mut self.road.refused);
         self.road.tries.retain(|id, _| refused.contains(id));
@@ -1415,6 +1447,7 @@ impl Engine {
                 d.unwritten = true;
                 if !d.ends && self.road.tries.get(&id).is_some_and(|n| *n >= TRIES) {
                     eprintln!("worldd: {} is put down where it is", show(id));
+                    d.clock(now, 0, 0);
                     d.ends = true;
                 }
             } else if let Some(d) = self.road.on.remove(&id) {
@@ -1495,7 +1528,7 @@ impl Engine {
         ];
         out.push(entry(live, id, what, now, world.0, world.1)?);
         self.out.extend(out);
-        slots.stands(id);
+        slots.puts_down(id);
         self.road
             .parked
             .insert(id, Swept::standing(&d.going.make, pose));

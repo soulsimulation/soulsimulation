@@ -398,6 +398,25 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
     maps(&server);
 }
 
+/// The same with two riders in one of those it hauled, who both ask to get off all the while, and somebody at the stop
+/// they got on at who asks to get on it: nobody is anywhere but where they are.
+#[test]
+fn i4932_whoever_asks_all_the_while_as_it_loses_its_first_gets_off_where_it_stands() {
+    let l = seeded_long("line-lost-asks", &CARS, 3);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea, mut cid] = [0, 1, 2].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [-45_000, -103_000]);
+    let b = goes(&l, &mut bea, [-46_000, -103_000]);
+    let c = goes(&l, &mut cid, [-44_000, -103_000]);
+    let car = l.ids[CARS[0]];
+    l.at("near");
+    boards_on(&l, car, &mut ada, a);
+    boards_on(&l, car, &mut bea, b);
+    l.between(6_000);
+    let riders = vec![(&mut ada, a), (&mut bea, b)];
+    asks_all_the_while(&l, l.bus, (car, CAR), riders, (&mut cid, c));
+}
+
 /// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
 /// it did, on the rails, and on the way back they stop before it and do not say for whom.
 #[test]

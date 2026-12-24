@@ -113,8 +113,8 @@ fn mend(dir: &Path, templates: &Path, now: i64, at: &mut dyn FnMut(&str)) -> R<V
         };
         return Err(refused(&format!(
             "{}{more} not as the world's boot names it by hash, and no copy with that hash is in its {ENTRIES_BEFORE} \
-             or this machine's templates ({}): stop the world, bring its entries back from a backup \
-             (`ops world-restore`), start it; nothing was changed",
+             or this machine's templates ({}): restore a backup into a new folder (`ops world-restore`), copy only the \
+             files named here from its `entries/` into the stopped world, start it; nothing was changed",
             lost.join(", "),
             templates.display()
         )));
@@ -344,7 +344,9 @@ mod tests {
         assert!(
             why.starts_with("served-fork-support-mismatch: entries/b.json, entries/c.json not ")
         );
-        assert!(why.contains("ops world-restore"));
+        assert!(
+            why.contains("ops world-restore") && why.contains("copy only the files named here")
+        );
         assert_eq!(files(&w.join("entries")), was);
         assert!(!w.join(DAMAGED).exists());
         // No template folder on this machine at all.

@@ -1253,11 +1253,13 @@ impl Lines {
             return Some(stood + STANDS);
         }
         let phase = u.going.span(at)[0];
-        // Each of them by itself, and the last to have gone.
+        // Each of them by itself, and the last to have gone. A narrower one behind a wider is in the way as well: whoever
+        // steps up to it stands before it again.
+        let wide = u.goings().map(|(g, _)| g.make.half[0]).max().unwrap_or(0);
         let gone = |(going, _): (&Moving, i64)| {
             let ways = laps(going, [phase, phase + STANDS + STANDS]);
             let poses = (ways.iter()).flat_map(|(from, w)| w.poses().map(move |(t, p)| (from + t, p)));
-            while_near(&going.make, poses, q, room)
+            while_near(&going.make, poses, q, room + wide - going.make.half[0])
         };
         let near = u.goings().filter_map(gone).max();
         Some(near.map_or(at, |t| at + t - phase))
@@ -1396,13 +1398,15 @@ impl Lines {
             };
             let course = written(on.live, thing).0.filter(|_| !stray.moved);
             let mut changes: Vec<Change> = course.and_then(|c| there(c).ok()).into_iter().collect();
-            if !changes.is_empty() {
+            if changes.is_empty() {
+                slots.stands(thing);
+                slots.moved_in_use(thing);
+            } else {
                 self.down.insert(thing);
+                slots.puts_down(thing);
             }
             changes.push(set(thing, F_COURSE, Value::Map(BTreeMap::new())));
             changes.push(set(thing, F_CALLS, Calls::default().to_value()));
-            slots.stands(thing);
-            slots.moved_in_use(thing);
             match entry(on.live, thing, changes, on.now, Cause::World, Actor::World) {
                 Ok(e) => out.push(e),
                 Err(r) => eprintln!("worldd: {} is left on its course: {r}", show(thing)),
@@ -1685,8 +1689,7 @@ impl Kept {
         self.under = None;
         self.said = Calls::default();
         for id in all {
-            slots.stands(id);
-            slots.moved_in_use(id);
+            slots.puts_down(id);
             let own = out.entry(id).or_default();
             own.push(set(id, F_COURSE, Value::Map(BTreeMap::new())));
             own.push(set(id, F_CALLS, self.said.to_value()));
