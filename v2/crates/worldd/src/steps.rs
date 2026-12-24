@@ -272,11 +272,9 @@ fn off_given_up(kept: &KeptOff, public: impl Fn(Id) -> bool) -> (Refusal, Option
 /// An order to ask a build's free members in, by index, and the two who changed places in it, if it is only those two.
 type StandIn = (Option<(usize, usize)>, Vec<usize>);
 
-/// A build's free members, by index, with all who were kept off a place for their head alone (`kept`) behind the others.
-fn behind(kept: &[bool]) -> Vec<usize> {
-    let of = |is: bool| (0..kept.len()).filter(move |&k| kept[k] == is);
-    of(false).chain(of(true)).collect()
-}
+/// How far whoever stands in for another is from their own place in the work, -1 with none there; then how high their head
+/// is, µm (#8145).
+type Best = (i64, i64);
 
 /// The orders to ask a build's free members in, by index, where some were kept off a place for their head alone (`kept`,
 /// #8145): each of those changed with each of the others, by whom (the pair), and with several of them at last all of them
@@ -292,30 +290,28 @@ fn stand_ins(kept: &[bool]) -> Vec<StandIn> {
         })
         .collect();
     if of(true).nth(1).is_some() && !orders.is_empty() {
-        orders.push((None, behind(kept)));
+        orders.push((None, of(false).chain(of(true)).collect()));
     }
     orders
 }
 
 /// Who goes, of a build's free members, where all that is left needs a place that some were kept off for their head alone
 /// (#8145). `once`: who was, however long ago; `still`: whose time is not up; `late`: whether anybody's is. `ask` gives an
-/// order's work and how far whoever stands in has to go for it; `fresh`: only work that sends nobody to where it was too
-/// low for them once. Everybody else goes before all of them, then one is changed for one, and only then are those asked
-/// again whose time is up: they would relieve each other there for good, and nobody else would ever be asked.
+/// order's work and what is to be least for it ([`Best`]); `fresh`: only work that sends nobody to where it was too low
+/// for them once. Those whose time is up are asked again only after that: they would relieve each other there for good,
+/// and somebody else would never be asked.
 fn instead<W>(
     (once, still): (&[bool], &[bool]),
     late: bool,
-    mut ask: impl FnMut(&StandIn, bool) -> Option<(i64, W)>,
+    mut ask: impl FnMut(&StandIn, bool) -> Option<(Best, W)>,
 ) -> Option<W> {
-    let mut nearest = |orders: Vec<StandIn>, fresh: bool| {
+    let mut best = |kept: &[bool], fresh: bool| {
+        let orders = stand_ins(kept);
         let asked = orders.iter().filter_map(|o| ask(o, fresh));
         asked.min_by_key(|w| w.0)
     };
-    let others = once.contains(&true) && once.contains(&false);
-    let first = others.then(|| (None, behind(once))).into_iter().collect();
-    nearest(first, true)
-        .or_else(|| nearest(stand_ins(once), true))
-        .or_else(|| nearest(stand_ins(if late { still } else { &[] }), false))
+    best(once, true)
+        .or_else(|| late.then(|| best(still, false)).flatten())
         .map(|w| w.1)
 }
 
@@ -2098,7 +2094,8 @@ impl Engine {
                     };
                     let mut next = work(&free);
                     // #8145: where all that is left needs a place that one was kept off for its head alone, another goes
-                    // there in its stead: one with nothing to do, else the one whose place is nearest to it, for that.
+                    // there in its stead: one with nothing to do, the lowest head first, else the one whose place is
+                    // nearest to it, for that.
                     if next.is_err() {
                         let low = |of: &dyn Fn(&StationOff) -> bool| {
                             off.is_some_and(|off| off.iter().any(|s| s.low() && of(s)))
@@ -2113,20 +2110,22 @@ impl Engine {
                         let ask = |(swap, order): &StandIn, fresh: bool| {
                             let order: Vec<_> = order.iter().map(|&k| free[k]).collect();
                             let work = work(&order).ok()?;
-                            let far = match *swap {
+                            let best = match *swap {
                                 Some((i, j)) => {
                                     let at = c.body(free[i].body)?.pose.position;
-                                    work.1.get(j).map_or(-1, |(_, p, _)| apart(at, *p))
+                                    let far = work.1.get(j).map_or(-1, |(_, p, _)| apart(at, *p));
+                                    (far, body_room(c, free[j].body).high)
                                 }
-                                None => i64::MAX,
+                                None => (i64::MAX, 0),
                             };
                             let goes = |m: &Member, node: Id, at: Vec3| {
-                                let was = |s: &StationOff| (s.body, s.node, s.at) == (m.body, node, at);
+                                let was =
+                                    |s: &StationOff| (s.body, s.node, s.at) == (m.body, node, at);
                                 !(fresh && low(&was)) && comes_to(b, m.body, node, at)
                             };
                             (order.iter().zip(&work.1))
                                 .all(|(m, (node, at, _))| goes(m, *node, *at))
-                                .then_some((far, (order, work)))
+                                .then_some((best, (order, work)))
                         };
                         if let Some((order, work)) = instead((&who(false), &who(true)), late, ask) {
                             (next, free) = (Ok(work), order);
@@ -5182,15 +5181,18 @@ mod station_tests {
                 let kept = |m: usize, still: bool| {
                     (shut.iter()).any(|(&(who, _), due)| who == m && !(still && t >= *due))
                 };
-                let who = |still| -> Vec<bool> { (0..tall.len()).map(|m| kept(m, still)).collect() };
+                let who =
+                    |still| -> Vec<bool> { (0..tall.len()).map(|m| kept(m, still)).collect() };
                 let joined: Vec<usize> = (0..tall.len()).collect();
                 let order = if open(&joined, false) {
                     Some(joined)
                 } else {
                     let late = shut.values().any(|due| t >= *due);
                     instead((&who(false), &who(true)), late, |(swap, order), fresh| {
-                        let far = swap.map_or(i64::MAX, |(_, j)| if j < 2 { 1 } else { -1 });
-                        open(order, fresh).then(|| (far, order.clone()))
+                        let best = swap.map_or((i64::MAX, 0), |(_, j)| {
+                            (if j < 2 { 1 } else { -1 }, i64::from(tall[j]))
+                        });
+                        open(order, fresh).then(|| (best, order.clone()))
                     })
                 };
                 let Some(order) = order else {
@@ -5210,10 +5212,13 @@ mod station_tests {
         };
         let (tall, usual) = (true, false);
         for each in [10, 21, 30, 45, 61] {
-            // Three tall ones and two usual ones: the first fails once, then the two usual ones go.
+            // Three tall ones and two usual ones: the first fails once, then the other usual one goes in its stead.
             let five = [tall, usual, tall, tall, usual];
             assert_eq!(begins(&five, &[0], each), Some(each));
-            assert_eq!(begins(&[tall, tall, usual, usual], &[0, 1], each), Some(each));
+            assert_eq!(
+                begins(&[tall, tall, usual, usual], &[0, 1], each),
+                Some(each)
+            );
         }
         for n in 2..=5 {
             for who in 0..(1_u32 << n) {
@@ -5221,7 +5226,11 @@ mod station_tests {
                 for low in [&[0][..], &[1], &[0, 1]] {
                     let enough = who.iter().filter(|t| !**t).count() >= low.len();
                     for each in (5..100).step_by(5) {
-                        assert_eq!(begins(&who, low, each).is_some(), enough, "{who:?} {low:?} {each}");
+                        assert_eq!(
+                            begins(&who, low, each).is_some(),
+                            enough,
+                            "{who:?} {low:?} {each}"
+                        );
                     }
                 }
             }
