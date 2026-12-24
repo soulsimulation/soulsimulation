@@ -1,0 +1,39 @@
+name: trial-10179-walk
+on:
+  push:
+    branches: [trial/10179-walk-10]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo fmt --all; f=$?
+          echo "FMT-PATCH-BEGIN"; git diff | gzip -9 | base64 -w 160; echo "FMT-PATCH-END"
+          cargo test --release -p worldd --test roam beside -- --nocapture 2>&1 | grep -v Compiling | tail -40; w=${PIPESTATUS[0]}
+          ROAM_MINUTES=60 cargo test --release -p worldd --test roam among_w -- --nocapture 2>&1 | grep -v Compiling | tail -60; h=${PIPESTATUS[0]}
+          ROAM_MINUTES=300 cargo test --release -p worldd --test roam among_w -- --nocapture 2>&1 | grep -v Compiling | tail -90; l=${PIPESTATUS[0]}
+          cargo clippy -p sim -p worldd --all-targets -- -D warnings 2>&1 | grep -v 'Checking\|Compiling' | tail -60; c=${PIPESTATUS[0]}
+          echo "EXITS fmt=$f water=$w hour=$h five=$l clippy=$c"
+          test "$f$w$h$l$c" = 00000
