@@ -123,9 +123,10 @@ impl Yard {
                 return;
             }
             if world_since(&self.w, from) >= Duration::from_secs(90) {
-                let of = |l: &String| l.contains("worldd: ");
+                let of = |l: &String| l.contains("worldd: ") || l.contains("LOOK");
                 let lines: Vec<String> = served.lines.try_iter().filter(of).collect();
-                panic!("{does:?}: {said:?}; {lines:#?}");
+                for l in &lines { println!("{l}"); }
+                panic!("{does:?}: {said:?}");
             }
             pass(&self.w, Duration::from_millis(200));
         }

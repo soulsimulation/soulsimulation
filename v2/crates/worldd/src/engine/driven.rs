@@ -166,6 +166,9 @@ impl DriveAsk {
             Some(seek) if !self.over.load(Ordering::Relaxed) => seek.go(SLICE)?,
             _ => Found::Unsure(None),
         };
+        if !matches!(found, Found::Way(_)) && let Some(seek) = &self.seek {
+            eprintln!("LOOK {:?} to {:?}: {found:?}\n{}", self.from, self.to, seek.look());
+        }
         self.seek = None;
         Some(found)
     }

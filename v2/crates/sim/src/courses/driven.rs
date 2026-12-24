@@ -914,6 +914,22 @@ impl Seek {
         None
     }
 
+    /// TRIAL, never merged: the ground about, a row each half metre.
+    pub fn look(&self) -> String {
+        let mut out = format!("LOOK about {:?} own {:?} near {:?}\n", self.ground.about, self.ground.own, self.ground.near.len());
+        for z in -140..60 {
+            let row: String = (0..80)
+                .map(|x| {
+                    let p = [x * 500_000, z * 500_000];
+                    let by = self.ground.about.iter().any(|(q, r)| len([p[0] - q[0], p[1] - q[1]]) < *r);
+                    if by { 'b' } else if self.ground.open(p) { '.' } else { '#' }
+                })
+                .collect();
+            out.push_str(&format!("LOOK {:6.1} {row}\n", z as f64 / 2.0));
+        }
+        out
+    }
+
     fn none(&self, near: Option<Xz>) -> Found {
         if self.cut {
             Found::Unsure(near)
