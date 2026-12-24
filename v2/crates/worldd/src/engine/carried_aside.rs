@@ -305,7 +305,13 @@ impl Engine {
     }
 
     /// Who stands where `crew`'s part would come down now, of those who do not hold it.
-    pub(super) fn beneath(&self, tree: &Tree, c: &Controller, crew: Id, now: Micros) -> BTreeSet<Id> {
+    pub(super) fn beneath(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        now: Micros,
+    ) -> BTreeSet<Id> {
         let read = || {
             let k = self.carries.get(&crew)?;
             let ((_, front), (_, back)) = self.ends_now(tree, c, crew)?;
@@ -369,9 +375,7 @@ impl Engine {
             Vec3::new(m.x + p.x / n, 0, m.z + p.z / n)
         });
         let over = |p: Vec3, by: [i64; 2]| Vec3::new(p.x + by[0], p.y, p.z + by[1]);
-        let mut work: Vec<Way> = (open.iter())
-            .map(|p| ([*p, *p], STEP_CLEAR_WORK))
-            .collect();
+        let mut work: Vec<Way> = (open.iter()).map(|p| ([*p, *p], STEP_CLEAR_WORK)).collect();
         if let Some((plan, _)) = goal_of(tree, crew)
             && (self.loose_ways(tree, plan, k.ground, Some(k.board), &mut work)).is_some()
         {

@@ -7817,8 +7817,9 @@ impl Engine {
         let stale = || refusal("member.work-changed", show(crew));
         let carry = self.carries.get(&crew).ok_or_else(stale)?;
         let stock = carry.board;
-        let kind = tree.handle(stock).and_then(|h| tree.node(h));
-        let kind = plain(kind.ok_or_else(stale)?.kind().as_str());
+        let node = tree.handle(stock).and_then(|h| tree.node(h));
+        let node = node.ok_or_else(stale)?;
+        let kind = plain(node.kind().as_str());
         let load = &carry.load;
         let (lay, opposite) =
             self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
@@ -7888,9 +7889,11 @@ impl Engine {
     ) -> Refusal {
         let mut tested = self.asm.as_ref().and_then(|a| a.tested(crew, &r));
         if tested.is_none() && r.name == replica::edit::BURIES {
-            tested = (self.beneath(tree, &b.runner.controller, crew, now).into_iter())
-                .find(|id| self.visible_beside(tree, parent, *id))
-                .map(sim::activity::Tested::Body);
+            tested = (self
+                .beneath(tree, &b.runner.controller, crew, now)
+                .into_iter())
+            .find(|id| self.visible_beside(tree, parent, *id))
+            .map(sim::activity::Tested::Body);
         }
         let Some(asm) = self.asm.as_mut() else {
             return r;
