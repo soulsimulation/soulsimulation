@@ -87,7 +87,9 @@ export function feedBundle(s: Seeked, bridge: V2Bridge, parts: CarriedParts | un
     times.sort(([a], [b]) => a.at - b.at);
     for (const [t, i] of times) {
       for (let q = last + step; q < t.at; q += step) quiet(q);
-      if (t.at - last > TICKS * TICK_US) quiet(t.at); // the seconds before a change are made before it is known, so they show what was
+      // the seconds before a change are made before it is known, so they show what was; so of a change a moment after the last one
+      // when a thing goes in it: one put down at the end of its way goes and is there again, all in one moment (#4932)
+      if (t.at - last > (t.removed.length ? 0 : TICKS * TICK_US)) quiet(t.at);
       feed(t.at, t.nodes, t.removed, t.samples, changes.filter((c) => last < c.at && c.at <= t.at), i === null ? [] : next.get(i), gestures.filter((g) => last < g.at && g.at <= t.at)); last = t.at;
     }
     const remaining = changes.filter((c) => c.at > last);

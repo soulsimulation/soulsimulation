@@ -198,6 +198,49 @@ fn a1_an_utterance_in_the_running_tick_records_its_hearers() {
     );
 }
 
+/// #10251: a change of the light that is due between two ticks is written at the time of the tick that writes it, so
+/// what that tick writes next (here, words said) is not earlier than it: the log's time never runs back.
+#[test]
+fn i10251_the_light_due_between_two_ticks_is_not_written_ahead() {
+    const TICK: i64 = 50_000;
+    let run = |evening: Option<i64>| {
+        let store = Mem::with(Vec::new());
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.bodies = Some(Box::new(bodies));
+        cfg.sky = evening.map(|at| {
+            let midnight = days_from_civil(2026, 11, 18) * DAY_US + 5 * HOUR;
+            daylight::Config::today(
+                Calendar {
+                    day_s: 86_400,
+                    origin: midnight + 18 * HOUR - at,
+                    offsets: vec![(0, -5 * HOUR)],
+                },
+                3369,
+            )
+        });
+        let lamps = toggles::World::build(1, 3, 0).replica;
+        let w = answers::start(lamps, toggles::rules(), store.clone(), cfg).expect("it starts");
+        run_to(&w, 10);
+        w.stop();
+        let log = store.0.lock().unwrap().bytes.clone();
+        entries(&log)
+    };
+    let named = |all: &[Effect], what: &str| -> Vec<i64> {
+        let named = |e: &&Effect| e.events.iter().flatten().any(|v| v.name.as_str() == what);
+        all.iter().filter(named).map(|e| e.envelope.at).collect()
+    };
+    let said = named(&run(None), SAID)[0];
+    for due in [said + 30_000, said + TICK + 30_000] {
+        let all = run(Some(due));
+        let light = named(&all, sky::EV_LIGHT);
+        assert_eq!(light.last(), Some(&(due - 30_000)), "due {due}: {light:?}");
+        assert_eq!(named(&all, SAID).len(), 1);
+        let times: Vec<i64> = all.iter().map(|e| e.envelope.at).collect();
+        assert!(times.is_sorted(), "due {due}: {times:?}");
+    }
+}
+
 const HOUR: i64 = 3_600_000_000;
 /// 48 hours of one-second ticks.
 const TWO_DAYS: i64 = 172_800;

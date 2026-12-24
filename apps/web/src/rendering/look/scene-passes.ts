@@ -180,8 +180,8 @@ export class ScenePasses implements SceneFinish {
   private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)).setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2)));
   private readonly flat = new THREE.Scene();
   private readonly eye = new THREE.Camera();
-  private last: THREE.ShaderMaterial | null = null;
-  private lastKey = '';
+  /** The end of the frame, one for each set of maps there has been: a pass may have nothing to give for a while, and a program takes some 50 ms to build. */
+  private readonly ends = new Map<string, THREE.ShaderMaterial>();
   private now: LookFrameContext | null = null;
   private readonly size = new THREE.Vector2();
   readonly uniforms = {
@@ -236,13 +236,13 @@ export class ScenePasses implements SceneFinish {
   dispose() { this.stopAll(); this.quad.geometry.dispose(); }
 
   private stop(id: string, r: Running) { this.running.delete(id); try { r.undo?.(); } catch (e) { lookWarn(id, e); } }
-  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); this.last?.dispose(); this.last = null; this.lastKey = ''; }
+  private free() { for (const t of this.targets.values()) t.dispose(); this.targets.clear(); for (const m of this.ends.values()) m.dispose(); this.ends.clear(); }
   private material(maps: readonly { gives: LookPass['gives']; depth: boolean }[], contact: boolean): THREE.ShaderMaterial {
     const key = `${contact}|${maps.map((m) => m.gives + m.depth).join()}`;
-    if (this.last && key === this.lastKey) return this.last;
-    this.last?.dispose(); this.lastKey = key;
-    return this.last = passMaterial(finishText(maps, contact), { ...this.uniforms, tContact: { value: null }, uContact: { value: 0 },
-      ...Object.fromEntries(maps.flatMap((_, i) => [[`tMap${i}`, { value: null }], [`uMap${i}`, { value: new THREE.Vector2() }]])) });
+    let end = this.ends.get(key);
+    if (!end) this.ends.set(key, end = passMaterial(finishText(maps, contact), { ...this.uniforms, tContact: { value: null }, uContact: { value: 0 },
+      ...Object.fromEntries(maps.flatMap((_, i) => [[`tMap${i}`, { value: null }], [`uMap${i}`, { value: new THREE.Vector2() }]])) }));
+    return end;
   }
   private map(name: string, scale: number, options: THREE.RenderTargetOptions = {}) {
     const width = Math.max(1, Math.round(this.size.x * scale)), height = Math.max(1, Math.round(this.size.y * scale));
