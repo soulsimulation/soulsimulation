@@ -33,6 +33,20 @@ export function juggledHands(state:Readonly<Record<string,unknown>>,absoluteTick
  const s=state.juggleV1 as JuggleV1|null|undefined;if(!s||typeof s!=='object'||typeof s.item!=='string'||(s.hand!=='left'&&s.hand!=='right')||!Number.isFinite(s.startTick))return null;
  return {left:juggleHand(s,'left',absoluteTick,p,yaw) as [number,number,number],right:juggleHand(s,'right',absoluteTick,p,yaw) as [number,number,number]};
 }
+/** #4932: how far a driver's hands are apart on what it steers by, m. A listed stand-in: an entry names one point for both. */
+const STEERING_HANDS=.4;
+/** How long the hands take to it once the body sits, s. */
+const HANDS_ON=.4;
+/** #4932: the two hand targets (world m) of a body that steers a thing, on the grip the world's entry declares (`steersBy`: how
+ *  far ahead of the body's ground point, how high, how far to its right), and how far they have come to it. */
+export function steeringHands(state:Readonly<Record<string,unknown>>,timeUs:number,p:readonly number[],yaw:number):{hands:{left:[number,number,number];right:[number,number,number]};carryWeight:number}|null{
+ const s=state.steersBy as {at?:unknown;since?:unknown}|null|undefined;
+ if(!s||!Array.isArray(s.at)||s.at.length!==3||!s.at.every(finite)||!finite(s.since))return null;
+ const [ahead,up,right]=s.at as [number,number,number],[c,n]=[Math.cos(yaw),Math.sin(yaw)];
+ const at=(side:number):[number,number,number]=>{const r=right+side*STEERING_HANDS/2;return [p[0]+c*ahead-n*r,p[1]+up,p[2]+n*ahead+c*r];};
+ const k=Math.min(1,Math.max(0,(timeUs/1e6-s.since/1e6)/HANDS_ON));
+ return {hands:{left:at(-1),right:at(1)},carryWeight:k*k*(3-2*k)};
+}
 /** Pooled game props are a replay-stable depiction of logged turns; no collision/score simulation. */
 export function recordedGameObjects(entities:Readonly<Record<string,SampledEntity>>,absoluteTick:number):GameObject[]{
  const groups=new Map<string,RecordedGame>();
