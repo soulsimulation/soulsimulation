@@ -150,10 +150,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    and a window the remake no longer writes is gone after it (#8939): once the run has passed a window, a bundle the
    last run left there that it did not write again leaves its day's index and then the store (`Shelf::drop_stale`;
    a fork's open, which makes every window again, drops them all at once). A served world's export copy goes with
-   it. A bundle that is made again and that the store has as it was made is neither sent nor read back (#10008): the
-   store's list, which a start reads anyway, gives each object's size and ETag, and the ETag of an object put in one
-   piece is the MD5 of its bytes. Any other ETag, or a list without them (the folder store's), and the bundle is
-   written if none is there, else read and compared. **A bundle is stored deflated** (#3284,
+   it. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below

@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 
 use crate::directory::folder::Folder;
 use crate::directory::s3::S3;
-use crate::directory::store::{Object, R, Store, Tag, When, refuse};
+use crate::directory::store::{Object, R, Store, When, refuse};
 use replica::effects::Refusal;
 use replica::encode::{from_hex, to_hex};
 use replica::ids::sha256;
@@ -1097,13 +1097,6 @@ impl Store for Bucket {
         match self {
             Bucket::S3(s) => s.list(prefix),
             Bucket::Folder(f) => f.list(prefix),
-        }
-    }
-
-    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
-        match self {
-            Bucket::S3(s) => s.listed(prefix),
-            Bucket::Folder(f) => f.listed(prefix),
         }
     }
 

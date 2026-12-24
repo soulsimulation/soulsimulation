@@ -14,8 +14,6 @@ assets = { path = "../assets" }
 # RS256 signatures (the session check), the random account and principal ids (W1); the object store's request
 # signature (AWS SigV4: SHA-256 and HMAC) and the in-memory store's ETags (W8).
 ring = "0.17"
-# What an object store calls an object put in one piece, its ETag: the MD5 of its bytes (#10008).
-md-5 = { version = "0.10.6", default-features = false }
 # The account store: one SQLite file, with SQLite's online backup for a consistent copy (W1).
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 # The folder store moves an object into a folder of its name in one step (#9579).

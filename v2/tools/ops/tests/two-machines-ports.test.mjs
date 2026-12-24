@@ -101,37 +101,3 @@ test("a draw on machine 2's address that lands on machine 1's relay port is not 
   assert.notEqual(p.GP2, p.AG, "machine 2's gateway was given the relay's port");
   assert.deepEqual(await listenAsTheRun(p), []);
 });
-
-// The script's own reading of a refused source's answer: the gateway closes with the request unread, so a reset can
-// follow the answer. A preload plays the connection, so each end is shown every time.
-const begin = lines.findIndex((l) => l.startsWith('answer() {'));
-const answer = lines.slice(begin, lines.findIndex((l, i) => i >= begin && l.endsWith('"$@"; }')) + 1).join('\n');
-const played = join(dir, 'played.mjs');
-writeFileSync(played, `import net from 'node:net';
-import { EventEmitter } from 'node:events';
-net.connect = (to, connected) => {
-  const s = Object.assign(new EventEmitter(), { write() {}, destroy() {} });
-  setImmediate(() => {
-    connected();
-    for (const piece of JSON.parse(process.env.PIECES)) s.emit('data', piece);
-    if (process.env.END) s.emit('error', Object.assign(new Error(process.env.END), { code: process.env.END }));
-    s.emit('close');
-  });
-  return s;
-};
-`);
-const said = (pieces, end = '') => execFileSync('bash', ['-c', `${answer}\nanswer there 1 here`], { encoding: 'utf8',
-  env: { ...process.env, PIECES: JSON.stringify(pieces), END: end, NODE_OPTIONS: `--import=${played}` } }).trimEnd();
-
-test('a reset after the whole answer is that answer; one without it is told', () => {
-  const refused = 'HTTP/1.1 403 Forbidden', head = `${refused}\r\nContent-Length: 21\r\nConnection: close\r\n\r\n`, body = 'not-a-listed-machine\n';
-  assert.equal(said([head + body]), refused);
-  assert.equal(said([head + body], 'ECONNRESET'), refused);
-  assert.equal(said([head, body], 'ECONNRESET'), refused);
-  assert.equal(said([], 'ECONNRESET'), 'ECONNRESET after ""');
-  for (const part of [`${refused}\r\n`, head, head + body.slice(0, -1)]) {
-    assert.match(said([part], 'ECONNRESET'), /^ECONNRESET after "HTTP/);
-    assert.match(said([part]), /^closed after "HTTP/);
-  }
-  assert.equal(said(['HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n']), 'HTTP/1.1 200 OK');
-});

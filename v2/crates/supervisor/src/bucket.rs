@@ -8,7 +8,7 @@
 
 use std::io::Write as _;
 
-use directoryd::directory::store::{Object, R, Store, Tag, When};
+use directoryd::directory::store::{Object, R, Store, When};
 
 /// The offsite bucket, or a folder standing in for it: O20b's type (#3523), one for both (O3c's `parse` and `list`).
 pub use directoryd::backup::Bucket;
@@ -39,19 +39,9 @@ impl<S: Store> Store for Under<S> {
             .filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned))
             .collect())
     }
-    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
-        let there = self.store.listed(&format!("{}{prefix}", self.prefix))?;
-        Ok(under(there, &self.prefix))
-    }
     fn delete(&self, key: &str) -> R<()> {
         self.store.delete(&format!("{}{key}", self.prefix))
     }
-}
-
-/// The keys of a list that start with `prefix`, without it.
-fn under(there: Vec<(String, Tag)>, prefix: &str) -> Vec<(String, Tag)> {
-    let ours = |(k, tag): (String, Tag)| Some((k.strip_prefix(prefix)?.to_owned(), tag));
-    there.into_iter().filter_map(ours).collect()
 }
 
 /// A world's store as its store generation places it (#4954, [`crate::generation`]): every key the world owns
@@ -116,15 +106,6 @@ impl<S: Store> Store for Generation<S> {
             .into_iter()
             .filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned))
             .collect())
-    }
-
-    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
-        let at = self.at(prefix);
-        let there = self.store.listed(&at)?;
-        if at.len() == prefix.len() {
-            return Ok(there);
-        }
-        Ok(under(there, &self.prefix))
     }
 
     fn delete(&self, key: &str) -> R<()> {
@@ -249,10 +230,6 @@ impl<S: Store> Store for Patient<S> {
         self.read(|s| s.list(prefix))
     }
 
-    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
-        self.read(|s| s.listed(prefix))
-    }
-
     fn delete(&self, key: &str) -> R<()> {
         self.store.delete(key)
     }
@@ -303,12 +280,6 @@ mod tests {
             ["a/x", "a/y", "a/z/1", "a/z/2"]
         );
         assert_eq!(store.list("").expect("listed").len(), 6);
-        // #10008: a bucket's list says what each object holds, a folder's only its key.
-        for (key, tag) in store.listed("a/").expect("listed") {
-            let bytes = store.get(&key).expect("read").expect("there").bytes;
-            assert_eq!(tag.is(&bytes), matches!(store, Bucket::S3(_)), "{key}");
-            assert!(!tag.is(b"9"), "{key} holds something else");
-        }
         let under = Under {
             store,
             prefix: "a/z/".to_owned(),

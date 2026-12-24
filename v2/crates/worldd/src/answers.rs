@@ -6368,10 +6368,8 @@ impl Clock {
                     classes,
                     souls,
                     maps,
-                    places,
                 } = k;
-                let (guard, classes, maps, places) =
-                    held.insert((guard, classes, maps, Some(places)));
+                let (guard, classes, maps) = held.insert((guard, classes, maps));
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -6382,10 +6380,6 @@ impl Clock {
                 }))?;
                 outside_lowering(self.engine.as_ref(), &self.replica, &effects, None, now)
                     .map_err(edit_lowering)?;
-                // Nobody's place is taken from under them, as an edit's rule is (#10360).
-                if let (Some(b), Some(places)) = (&self.bodies, &places) {
-                    places.check(&b.slots, &b.runner.controller)?;
-                }
                 let sizes = self
                     .bodies
                     .as_ref()
@@ -6458,7 +6452,7 @@ impl Clock {
                         }
                     })
                 };
-                let done = match (&mut self.bodies, maps) {
+                match (&mut self.bodies, maps) {
                     (Some(b), Some(maps)) => {
                         // Taken by a success alone, as the others: a refused one is let go of with them.
                         let done = b.commit_map(maps, write);
@@ -6471,34 +6465,20 @@ impl Clock {
                         detail: "no walkers' map was prepared for the undo".into(),
                     }),
                     (None, _) => write().map(|c| (c, None)),
-                };
-                done.map(|(c, mine)| (c, mine, places.take()))
+                }
             });
             if let Some(over) = held {
                 spent.push(Box::new(over));
             }
             match done {
-                Ok((c, mine, places)) => {
-                    // The places of what it brought back, took away or moved, filed as an edit's are (#10360).
-                    let replaced = places.as_ref().map(|p| p.things(&c.names));
-                    let replaced = replaced.unwrap_or_default();
-                    if let (Some(b), Some(places)) = (&mut self.bodies, places) {
-                        if let Err(e) = places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
-                            self.faults += 1;
-                            eprintln!("worldd: undo places {}", e.name);
-                        }
-                        b.refile_seats(self.replica.tree(), &replaced);
-                    }
-                    self.places_edited.extend(replaced.iter().copied());
-                    let mut touched = replaced;
-                    touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
+                Ok((c, mine)) => {
                     self.unsealed = true;
                     // The edit checker's town installs the ground prepared for the undo, as it does an edit's (#8714).
                     if let Some(w) = &self.walkers {
                         w.committed(Arc::clone(&c.part), self.replica.version(), mine);
                     }
                     // #7688: what the undo or redo put back or took away, and the ground near it, judged again.
-                    self.places_again(touched);
+                    self.places_again(c.part.effects.iter().map(|e| e.envelope.node).collect());
                     // An undo's entries name the edit it reverses as their cause, so the index by intent has none of
                     // them: its receipt lists its own (#8862), at most one each of the 4096 nodes an edit may change.
                     let entries = c.part.effects.iter().map(|e| e.envelope.sequence).collect();
@@ -6786,9 +6766,8 @@ impl Clock {
                             self.faults += 1;
                             eprintln!("worldd: edit places {}", e.name);
                         }
-                        // A seat the edit made is found by a sit by kind too (#3178), and one it gave another entry by
-                        // that one's (#4932).
-                        b.refile_seats(self.replica.tree(), &replaced);
+                        // A seat the edit made is found by a sit by kind too (#3178).
+                        b.file_seats(self.replica.tree(), c.names.values().copied());
                     }
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
@@ -9141,7 +9120,8 @@ impl Clock {
             // A world with no bodies still fires its forms' timers (#3991): a form with no steps there sets one (a
             // bell's fade), and one never fired stayed due, so the world never slept and the thing stayed as it was.
             let tick = u64::try_from(self.tick).unwrap_or(0);
-            self.forms.tick(self.replica.tree(), None, tick, now);
+            self.forms
+                .tick(self.replica.tree(), None, tick, now, |_| false);
             return;
         };
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
@@ -9261,8 +9241,12 @@ impl Clock {
         for (key, checked) in std::mem::take(&mut self.made) {
             self.forms.made(key, checked);
         }
+        // #4932: a walk that lets something go by does not stall.
+        let engine = self.engine.as_ref();
         self.forms
-            .tick(self.replica.tree(), self.bodies.as_mut(), tick, now);
+            .tick(self.replica.tree(), self.bodies.as_mut(), tick, now, |id| {
+                engine.is_some_and(|e| e.stands_for_ride(id))
+            });
         if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
@@ -15298,7 +15282,6 @@ fn edit_checker(
                                     effects,
                                     copy: &copy,
                                     kinds: &kinds,
-                                    entries: &entries,
                                     moving: &snapshot.bodies,
                                     sizes: &snapshot.classes,
                                     source: snapshot.map.as_deref(),

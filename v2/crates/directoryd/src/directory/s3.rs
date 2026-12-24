@@ -9,7 +9,7 @@ use replica::effects::Refusal;
 use replica::encode::to_hex;
 use ring::{digest, hmac};
 
-use super::store::{Object, R, Store, Tag, When, refuse};
+use super::store::{Object, R, Store, When, refuse};
 
 /// How long one request may take before the store counts as out of reach. A world never waits on it: it is the
 /// directory's caller, not the tick, that makes these calls.
@@ -395,9 +395,8 @@ impl S3 {
     }
 }
 
-/// One page of a bucket listing (ListObjectsV2): its keys, each with its object's size and ETag, and the token for the
-/// next page when it is cut short.
-fn listing(xml: &str) -> (Vec<(String, Tag)>, Option<String>) {
+/// One page of a bucket listing (ListObjectsV2): its keys, and the token for the next page when it is cut short.
+fn listing(xml: &str) -> (Vec<String>, Option<String>) {
     let tag = |s: &str, name: &str| -> Vec<String> {
         let (open, close) = (format!("<{name}>"), format!("</{name}>"));
         let mut out = Vec::new();
@@ -414,13 +413,11 @@ fn listing(xml: &str) -> (Vec<(String, Tag)>, Option<String>) {
     let next = tag(xml, "NextContinuationToken")
         .first()
         .map(|t| unescape(t));
-    let one = |c: &String| {
-        let said = |name: &str| tag(c, name).first().map(|x| unescape(x));
-        let size = said("Size").and_then(|n| n.parse().ok());
-        let etag = said("ETag").map(|e| e.trim_matches('"').to_owned());
-        Some((said("Key")?, Tag(size.zip(etag))))
-    };
-    let keys = tag(xml, "Contents").iter().filter_map(one).collect();
+    let keys = tag(xml, "Contents")
+        .iter()
+        .flat_map(|c| tag(c, "Key"))
+        .map(|k| unescape(&k))
+        .collect();
     (keys, next.filter(|_| truncated))
 }
 
@@ -619,10 +616,6 @@ impl Store for S3 {
 
     /// ListObjectsV2 under the store's prefix and `prefix`, page by page; the keys without the store's prefix.
     fn list(&self, prefix: &str) -> R<Vec<String>> {
-        Ok(self.listed(prefix)?.into_iter().map(|(k, _)| k).collect())
-    }
-
-    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
         let path = format!("/{}", encode(&self.bucket));
         let full = format!("{}{prefix}", self.prefix);
         let mut keys = Vec::new();
@@ -645,16 +638,16 @@ impl Store for S3 {
                 .read_to_string()
                 .or_else(|e| refuse("store-unreachable", format!("{prefix}: {e}")))?;
             let (page, next) = listing(&xml);
-            keys.extend(page.into_iter().filter_map(|(k, tag)| {
-                let key = k.strip_prefix(&self.prefix)?.to_owned();
-                Some((key, tag))
-            }));
+            keys.extend(
+                page.into_iter()
+                    .filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned)),
+            );
             match next {
                 Some(t) => token = Some(t),
                 None => break,
             }
         }
-        keys.sort_by(|(a, _), (b, _)| a.cmp(b));
+        keys.sort();
         Ok(keys)
     }
 }

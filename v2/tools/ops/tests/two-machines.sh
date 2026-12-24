@@ -48,18 +48,6 @@ const hold = (port, host) => new Promise((yes, no) => { const s = net.createServ
   console.log(out.join(" "));
   for (const s of held) s.close();
 })().catch((e) => { console.error(`ports: ${e.code ?? e.message}`); process.exit(1); });' "$@"; }
-# answer <address> <port> <own address>: the first line of the whole answer to a request sent from <own address>; without a
-# whole one, what came of it and how the connection ended. A gateway answers a source it does not listen for without
-# reading its request, so the connection may end in a reset: after a whole answer that is no fault.
-answer() { node -e '
-const [host, port, localAddress] = process.argv.slice(1);
-let got = "", end = "closed";
-const s = require("net").connect({ host, port: +port, localAddress }, () => s.write("GET /v2/kinds HTTP/1.1\r\nHost: x\r\n\r\n"));
-s.on("data", (d) => got += d).on("error", (e) => end = e.code).on("close", () => {
-  const at = got.indexOf("\r\n\r\n"), head = got.slice(0, Math.max(at, 0)), size = /^content-length: *(\d+)$/im.exec(head.replaceAll("\r", ""));
-  console.log(size && got.length - at - 4 >= +size[1] ? head.split("\r\n")[0] : `${end} after ${JSON.stringify(got)}`);
-});
-setTimeout(() => s.destroy(), 3000).unref();' "$@"; }
 PIDS=()
 finish() {
   status=$?
@@ -176,7 +164,7 @@ until_ready "machine 2's origin" "$R/m2/origin.log" grep -q '^origin' "$R/m2/ori
 export SOULS_WORLD_ROUTES=$R/routes.json SOULS_MACHINE=m1
 # #7348: machine 2's gateway listens on machine 2's listed address for the listed machines alone: a source the list does
 # not name (a third loopback address) gets 403 at once; machine 1's front reaches it there (two-machines.mjs).
-stranger=$(answer "$A2" "$(cat "$R/m2/gateway.port")" 127.0.0.3)
+stranger=$(node -e 'const s = require("net").connect({ host: process.argv[1], port: +process.argv[2], localAddress: "127.0.0.3" }, () => s.write("GET /v2/kinds HTTP/1.1\r\nHost: x\r\n\r\n")); let o = ""; s.on("data", (d) => o += d).on("close", () => console.log(o.split("\r\n")[0])).on("error", (e) => console.log(e.code)); setTimeout(() => s.destroy(), 3000)' "$A2" "$(cat "$R/m2/gateway.port")")
 [ "$stranger" = "HTTP/1.1 403 Forbidden" ] || die "machine 2's gateway answered an unlisted source: $stranger"
 echo "two-machines: machine 2's gateway refuses an unlisted source (403) and answers the listed machines"
 ORIGIN_STATS=$R/origin-stats.json ORIGIN_STATS_MS=500 ORIGIN_PROCESSES=1 node "$V2/tools/origin/origin.mjs" "$R/m1/public" "$O1" "$A1" > "$R/origin.log" 2>&1 &

@@ -45,7 +45,7 @@ use replica::sky::as_int;
 use replica::time::Micros;
 use replica::tree::{Handle, NodeRef, Tree};
 use replica::world_model::show;
-use sim::courses::driven::{Make, Moving, Pose, Swept};
+use sim::courses::driven::{Make, Moving, Pose, Swept, while_near};
 use sim::courses::lines::{self, Boarding, Call, Car, Do, Drawn, Line, Section};
 use sim::ground::scene::{F_LINE, F_LINE_WIDTH, Solid, Xz, solids_under, xform_to};
 use sim::slots::Slots;
@@ -1245,6 +1245,26 @@ impl Lines {
             .collect()
     }
 
+    /// Until when at most `thing` keeps whoever stands at `q` from going on: as long as it stands for whoever is in its
+    /// way, else until it and all it hauls are farther than `room` from there, its stand at a stop with it.
+    pub(crate) fn gone_by(&self, thing: Id, at: Micros, q: Xz, room: i64) -> Option<Micros> {
+        let u = self.kept.get(&thing)?.under.as_ref()?;
+        if let (Some(_), Some(stood)) = (u.held, u.stood()) {
+            return Some(stood + STANDS);
+        }
+        let phase = u.going.span(at)[0];
+        // Each of them by itself, and the last to have gone. A narrower one behind a wider is in the way as well: whoever
+        // steps up to it stands before it again.
+        let wide = u.goings().map(|(g, _)| g.make.half[0]).max().unwrap_or(0);
+        let gone = |(going, _): (&Moving, i64)| {
+            let ways = laps(going, [phase, phase + STANDS + STANDS]);
+            let poses = (ways.iter()).flat_map(|(from, w)| w.poses().map(move |(t, p)| (from + t, p)));
+            while_near(&going.make, poses, q, room + wide - going.make.half[0])
+        };
+        let near = u.goings().filter_map(gone).max();
+        Some(near.map_or(at, |t| at + t - phase))
+    }
+
     /// Whether the world has to stay awake for its lines, found out once a second of its time: while one has something to do,
     /// or could come to what stands on its way. `standing`: every body that stands on the ground, and the room about it.
     /// With nobody and nothing on its way a line goes by its course alone, and is found where that has it.
@@ -1319,11 +1339,8 @@ impl Lines {
             let kept = Kept::restored(on, slots, thing, Some(f));
             self.kept.insert(thing, kept);
         }
-        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone. Those
-        // that go behind another after all that do not: what one of these hauls is its own again.
-        let mut said = said_of(on.live, on.town.ground);
-        said.sort_by_key(|(_, c)| c.behind.is_some());
-        for (thing, said) in said {
+        // Whatever says it goes on a line that no line has: one whose entry has none any more, or whose first is gone.
+        for (thing, said) in said_of(on.live, on.town.ground) {
             let goes = |(id, k): (&Id, &Kept)| {
                 let hauls = k.under.iter().flat_map(|u| &u.behind);
                 *id == thing || hauls.into_iter().any(|b| b.thing == thing)

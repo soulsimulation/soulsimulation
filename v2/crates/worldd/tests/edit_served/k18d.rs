@@ -1,7 +1,7 @@
 //! Committed creator geometry must reach the already-running planner before the next ordinary move.
 use super::*;
 
-pub(super) fn row(values: &[i64]) -> Value {
+fn row(values: &[i64]) -> Value {
     Value::Array(values.iter().copied().map(int).collect())
 }
 
@@ -51,7 +51,7 @@ fn soul_intent(
     .unwrap()
 }
 
-pub(super) fn place(
+fn place(
     name: u64,
     kind: Name,
     parent: Ref,
@@ -84,13 +84,7 @@ fn host_solids() -> Vec<Value> {
     ]
 }
 
-pub(super) fn room_batch(
-    w: &Seeded,
-    im: &import_eden::Import,
-    building: &Name,
-    x: i64,
-    z: i64,
-) -> Vec<Op> {
+fn room_batch(w: &Seeded, im: &import_eden::Import, building: &Name, x: i64, z: i64) -> Vec<Op> {
     let pinned = |plain: &str| {
         Name::new(
             im.rules

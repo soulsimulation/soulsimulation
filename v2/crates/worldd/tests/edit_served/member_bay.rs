@@ -331,24 +331,13 @@ pub(super) fn try_edit_from(
 
 /// The creator takes back what they did last, asked from intent `first` on.
 pub(super) fn undo_from(w: &Seeded, socket: &Path, author: (Id, Actor), first: u64) -> Got {
-    asks_from(w, socket, author, first, &Asked::Undo)
-}
-
-/// The creator's undo or redo, asked from intent `first` on.
-pub(super) fn asks_from(
-    w: &Seeded,
-    socket: &Path,
-    author: (Id, Actor),
-    first: u64,
-    asked: &Asked,
-) -> Got {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let mut basis = 0;
     for seq in first..first + 20 {
-        let bytes = asked_intent(w, author.1, seq, basis, asked);
+        let bytes = asked_intent(w, author.1, seq, basis, &Asked::Undo);
         maker
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();

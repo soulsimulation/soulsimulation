@@ -30,7 +30,7 @@ const HELD: [i64; 2] = [28_000, -18_000];
 const HOLDS: [i64; 2] = [21_000, -18_900];
 /// Where a carpet lies on its straight way, which it may go over, and where a mat lies beside that way: clear of the mat
 /// itself, and over the feet of whoever lies there.
-const CARPET: [i64; 2] = [20_000, -20_000];
+const CARPET: [i64; 2] = [20_000, -8_000];
 const MAT: [i64; 2] = [19_200, -42_000];
 /// Where the mat lies beside the bicycle as it stands, along it: nearer than half the length of whoever lies there.
 const NEAR: [i64; 2] = [START[0] + 1_000, START[1]];
@@ -446,46 +446,6 @@ fn i4932_it_is_taken_away_only_when_it_stands_and_comes_back_there() {
     assert_eq!(got.kind, 1, "taken back: {got:?}");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(where_is(&y.w, y.bicycle), stood, "where it stood");
-    // #10360: and is used again at once.
-    rides(&y, &mut ada);
-    pass(&y.w, Duration::from_secs(2));
-    assert_eq!(y.does(), Some(0), "it goes on");
-}
-
-/// #10360: its driver leaves the world, and it is taken away while it still brakes. Brought back it stands where it was
-/// put down last, and somebody else rides it at once.
-#[test]
-fn i10360_taken_away_while_it_brakes_it_is_ridden_after_an_undo() {
-    let y = seeded("driven-brakes");
-    let _server = y.serve();
-    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&y.socket, &y.w, y.w.souls[k]));
-    rides(&y, &mut ada);
-    pass(&y.w, Duration::from_secs(4));
-    ada.send_to("life:leave", None, BTreeMap::new());
-    assert_eq!(socket_end(&mut ada.s).kind, 1, "gone");
-    let node = Ref::Node(y.bicycle);
-    let ops = [Op::Remove { node }];
-    let got = member_bay::try_edit_from(&y.w, &y.socket, y.author, 1, &ops, true);
-    assert_eq!(got.kind, 1, "taken away: {got:?}");
-    // It was still on its way: it wrote no end of it.
-    let put_down = logged_all(&y.w).iter().any(|p| {
-        p.effects.iter().any(|e| match &e.body {
-            Body::Changes(cs) => cs.iter().any(|c| {
-                matches!(&c.change, Change::Set { node, field: F_COURSE, to: Value::Map(m), .. }
-                    if *node == y.bicycle && m.is_empty())
-            }),
-            _ => false,
-        })
-    });
-    assert!(!put_down, "it had come to a stand");
-    pass(&y.w, Duration::from_secs(5));
-    let got = member_bay::undo_from(&y.w, &y.socket, y.author, 60);
-    assert_eq!(got.kind, 1, "taken back: {got:?}");
-    pass(&y.w, Duration::from_secs(2));
-    goes(&y, &mut bea, [START[0] - 1_500, START[1]]);
-    rides(&y, &mut bea);
-    pass(&y.w, Duration::from_secs(2));
-    assert_eq!(y.does(), Some(0), "it goes on");
 }
 
 /// Somebody whose body is marked private stands in its way: it waits for them as for anybody, and its note, which
@@ -790,7 +750,7 @@ fn i4932_who_lies_on_a_low_thing_is_not_driven_over() {
     goes(&y, &mut cal, [MAT[0] + 2_000, MAT[1]]);
     let got = cal.act("eden:sleep", mat, BTreeMap::new());
     assert_eq!(got.kind, 1, "asleep on the mat: {got:?}");
-    goes(&y, &mut bea, [CARPET[0] + 4_000, CARPET[1]]);
+    goes(&y, &mut bea, [CARPET[0] + 3_000, CARPET[1]]);
     rides(&y, &mut ada);
     bea.send("eden:lie_down", carpet, BTreeMap::new());
     let lies = [1, 2].map(|k| body_of(&y.w, y.w.souls[k]));

@@ -158,8 +158,6 @@ export function parseEntry(text) {
 /** Validate one entry. Returns a list of `{path, reason}`; an empty list means it is accepted. */
 /** How near the line a body's feet take a line's grip may not be, mm (replica::kinds::defined `GRIP_CLEAR_MM`, #7525). */
 export const GRIP_CLEAR_MM = 150;
-/** The most places one slot for things has, the most in all of them, and the most walk boxes: replica::kinds::defined's. */
-export const SLOT_PLACES_MOST = 64, PLACES_MOST = 256, SOLIDS_MOST = 64;
 /** A standard body's hand band over its feet and its reach across to a grip, mm (`GRIP_BAND_MM`, `GRIP_REACH_MM`). */
 export const GRIP_BAND_MM = [600, 1400], GRIP_REACH_MM = 500;
 
@@ -478,12 +476,6 @@ export function validateEntry(entry) {
     if (s.hang !== undefined && !(s.hang === true && s.admits === 'thing' && Array.isArray(s.fits_mm))) err(`${p}.hang`, 'kind.slot-hang: a thing slot with fits_mm only: true when what it holds hangs from its place, its top edge there, the longer of the width and depth it fits hanging down');
     if (s.kinds !== undefined && !(s.admits === 'thing' && Array.isArray(s.kinds) && s.kinds.length > 0 && s.kinds.every(k => typeof k === 'string' && KIND.test(k)))) err(`${p}.kinds`, 'a thing slot only: the kinds it admits, a list of "namespace:name" (none listed admits any thing)');
   }
-  // Not too many places and boxes (replica::kinds::defined::not_too_many).
-  const placed = Object.entries(slots).filter(([, s]) => s?.admits === 'thing').map(([n, s]) => [n, Array.isArray(s.places_mm) ? s.places_mm.length : 1]);
-  for (const [n, k] of placed) if (k > SLOT_PLACES_MOST) err(`slots.${n}.places_mm`, `kind.too-many: ${k} places; a slot has at most ${SLOT_PLACES_MOST}`);
-  const inAll = placed.reduce((sum, [, k]) => sum + k, 0);
-  if (inAll > PLACES_MOST) err('slots', `kind.too-many: its slots for things have ${inAll} places in all; a kind has at most ${PLACES_MOST}`);
-  if (entry.geometry?.solids_mm?.length > SOLIDS_MOST) err('geometry.solids_mm', `kind.too-many: ${entry.geometry.solids_mm.length} boxes; a kind has at most ${SOLIDS_MOST}`);
   rows(slots, err);
   places(entry, points, slots, err);
   if (entry.geometry !== undefined) {
@@ -997,10 +989,11 @@ function speed(v, path, err) {
 function vehicle(entry, err) {
   const v = entry.vehicle, slots = isObj(entry.slots) ? entry.slots : {}, forms = isObj(entry.forms) ? entry.forms : {};
   if (!isObj(v)) { err('vehicle', 'an object: {"drive", "steer", "speed_mm_s", "ground"}'); return; }
-  only(v, ['drive', 'steer', 'speed_mm_s', 'ground'], 'vehicle', err);
+  only(v, ['drive', 'steer', 'speed_mm_s', 'turn_mm', 'ground'], 'vehicle', err);
   if (entry.owner !== 'thing') err('owner', 'a vehicle is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a vehicle says its size: the bounds');
   speed(v, 'vehicle', err);
+  if (v.turn_mm !== undefined && !(isInt(v.turn_mm) && v.turn_mm > 0 && v.ground === 'level')) err('vehicle.turn_mm', 'on level ground only: the radius of its tightest bend in whole millimetres, above zero');
   const d = slots[v.drive];
   if (!(typeof v.drive === 'string' && isObj(d) && d.admits === 'body' && d.posture === 'sit' && d.most === 1)) err('vehicle.drive', 'names a slot of this kind that admits one body, sitting: the drive seat');
   const f = forms[v.steer];
@@ -1130,18 +1123,6 @@ export function joinErrors(entry, kinds) {
       }
     });
   }
-  return errors;
-}
-
-/** What one line hauls runs no line of its own (#10182), `kinds` a Map of kind -> entry: it goes where the first one takes it.
- *  Asked from both sides, so whichever of the two is written later is refused. Returns `{path, reason}` as validateEntry does. */
-export function haulErrors(entry, kinds) {
-  const line = e => isObj(e?.ride) && isObj(e.ride.line) ? e.ride.line : undefined;
-  const hauls = e => Array.isArray(line(e)?.hauls) ? line(e).hauls : [];
-  if (!line(entry)) return [];
-  const errors = hauls(entry).filter(k => k === entry.kind || line(kinds.get(k)))
-    .map(k => ({path: 'ride.line.hauls', reason: `"${k}" runs a line of its own: what a line hauls has none`}));
-  for (const [k, e] of kinds) if (k !== entry.kind && hauls(e).includes(entry.kind)) errors.push({path: 'ride.line', reason: `"${k}" hauls this kind: what a line hauls has none of its own`});
   return errors;
 }
 
@@ -2011,10 +1992,10 @@ if (isMain(import.meta.url)) {
     const {entry, errors} = parseEntry(readFileSync(file, 'utf8'));
     return {file, entry, errors: entry ? [...errors, ...validateEntry(entry)] : errors};
   });
-  // a join, and what a line hauls, are checked against the kinds they name: the library's, under the files given
+  // a join is checked against the kinds it names: the library's, under the files given
   const library = loadDir(fileURLToPath(new URL('../../content/kinds', import.meta.url))).map(f => parseEntry(readFileSync(f, 'utf8')).entry).filter(isObj);
   const kinds = new Map([...library, ...rows.map(r => r.entry).filter(isObj)].map(e => [e.kind, e]));
-  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds), ...haulErrors(r.entry, kinds));
+  for (const r of rows) if (r.entry && !r.errors.length) r.errors.push(...joinErrors(r.entry, kinds));
   let hashes = new Map(), hashError;
   try { hashes = hashKinds(rows.filter(r => !r.errors.length).map(r => r.entry)); } catch (e) { hashError = e.message; }
   for (const r of rows) console.log(JSON.stringify({file: r.file, kind: r.entry?.kind, ref: hashes.get(r.entry?.kind)?.ref, provisional: true, errors: r.errors}));

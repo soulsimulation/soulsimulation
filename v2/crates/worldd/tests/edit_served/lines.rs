@@ -1439,22 +1439,6 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
     assert!(near > 0, "they met");
 }
 
-/// The entry of `kind` says no line any more, as a release brings it to a world that runs.
-fn loses_its_line(l: &Line, kind: &str) {
-    let release = l.w.dir.parent().unwrap().join("release");
-    std::fs::create_dir_all(&release).unwrap();
-    let entry = l.w.dir.join(format!("entries/eden.{kind}.json"));
-    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
-    let json::Value::Obj(all) = &mut with else {
-        panic!("an entry")
-    };
-    all.retain(|(k, _)| k != "ride");
-    std::fs::write(release.join(format!("{kind}.json")), with.to_json()).expect("written");
-    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
-    assert!(status == 0 && out.contains("1 changed"), "{out}");
-    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
-}
-
 /// Somebody rides a bicycle over its way and back while it comes, each time begun a little later, so that now the one and
 /// now the other is there first: whichever comes second waits, neither comes near the other, the line goes on round, and
 /// each ride ends where it was steered to.
@@ -1537,7 +1521,19 @@ fn i10182_one_whose_entry_lost_its_line_comes_to_a_stand() {
     boards(&l, &mut ada, a);
     l.between(3_000);
     drop(server);
-    loses_its_line(&l, "open_bus");
+    // As a release brings it to a world that runs.
+    let release = l.w.dir.parent().unwrap().join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    let entry = l.w.dir.join("entries/eden.open_bus.json");
+    let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
+    let json::Value::Obj(all) = &mut with else {
+        panic!("an entry")
+    };
+    all.retain(|(k, _)| k != "ride");
+    std::fs::write(release.join("open_bus.json"), with.to_json()).expect("written");
+    let (status, out) = entries_cmd("stage", &l.w.dir, &release);
+    assert!(status == 0 && out.contains("1 changed"), "{out}");
+    supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
     let (_server, _) = l.serve(&[]);
     l.until("it runs no line", |c| *c == Calls::default());
     assert!(l.course().is_none(), "on no course");
@@ -1632,6 +1628,75 @@ fn i10182_the_ground_it_has_left_is_open_with_somebody_aboard() {
     l.at("stop_2");
     pass(&l.w, Duration::from_secs(3));
     assert_eq!(maps(&server), 0, "nobody is about but Ada");
+}
+
+/// What `body` said while it let the line by: for what, since when, and until when at most, which it kept to. When it first
+/// said so, until when at most then, and when it had gone.
+fn lets_by(l: &Line, b: Id) -> [i64; 3] {
+    use replica::host::F_LETS_BY;
+    let mut said = Vec::new();
+    for p in logged_all(&l.w) {
+        for e in &p.effects {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
+                    && (*node, *field) == (b, F_LETS_BY)
+                    && let Value::Map(m) = to
+                {
+                    let us = |k| m.get(&k).and_then(replica::sky::as_int);
+                    said.push((e.envelope.at, m.get(&1).cloned(), us(2), us(3)));
+                }
+            }
+        }
+    }
+    println!("#4932 she said: {said:?}");
+    let [
+        (at, by, Some(since), Some(until)),
+        ..,
+        (gone, None, None, None),
+    ] = &said[..]
+    else {
+        panic!("that she lets it by, and that she no longer does: {said:?}")
+    };
+    assert_eq!(by, &Some(l.bus.to_value()));
+    assert!(since <= at && at < until, "{said:?}");
+    assert!(gone <= until, "no longer than she said: {said:?}");
+    for c in l.said() {
+        println!("LOOK said {c:?}");
+    }
+    let from = at.min(*gone) - 2_000_000;
+    for p in logged_all(&l.w) {
+        for e in p.effects.iter().filter(|e| (from..*gone + 2_000_000).contains(&e.envelope.at)) {
+            println!("LOOK {} {:?} {:?}", e.envelope.at, e.envelope.node, e.body);
+        }
+    }
+    [*at, *until, *gone]
+}
+
+/// Somebody crosses its way as it comes: she stands before the ground it is about to take, says for which thing, since when
+/// and until when at most, and goes on once it has gone by. It waits for nobody.
+#[test]
+fn i4932_whoever_lets_it_by_says_for_what_and_until_when() {
+    let l = seeded("line-lets-by", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
+    let b = goes(&l, &mut bea, [20_000, EDGES[2] + 2_600]);
+    l.at("stop_1");
+    l.between(0);
+    let from = l.now();
+    while l.table().at(l.now()).expect("where it is").0.x > 34 * M
+        || l.table().at(l.now()).expect("where it is").0.z > -129 * M
+    {
+        assert!(l.now() - from < 60 * M, "it comes");
+        pass(&l.w, Duration::from_millis(100));
+    }
+    goes(&l, &mut bea, [20_000, EDGES[2] - 4_000]);
+    lets_by(&l, b);
+    let near = l.nearest(b);
+    println!("#4932 it went by {near} um from her");
+    assert!(near >= 280_000, "it touched her");
 }
 
 /// Riders hear each other on the way, wherever each got on, and after a restart too.
@@ -1766,60 +1831,4 @@ fn i10182_an_undo_brings_it_back_where_it_was_put_down() {
     assert!(far(q, p) < 300, "nobody moved her: {q:?}");
     goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
     l.at("stop_2");
-}
-
-/// A creator takes `thing` away, and takes that back 3 s later (#10360).
-fn away_and_back(l: &Line, thing: Id, first: u64) {
-    let node = Ref::Node(thing);
-    l.edit(first, Op::Remove { node });
-    pass(&l.w, Duration::from_secs(3));
-    let got = member_bay::undo_from(&l.w, &l.socket, l.author, first + 30);
-    assert_eq!(got.kind, 1, "taken back: {got:?}");
-}
-
-/// #10360: a mat a creator takes away and brings back is lain on again at once, and after a restart.
-#[test]
-fn i10360_a_mat_is_lain_on_after_an_undo() {
-    const AT: [i64; 2] = [4_000, -90_000];
-    let mat = lying("mat", "sleeping-mat", AT, [410, 1_000, 150]);
-    let l = seeded_with("mat-undo", &ALL, &[("mat", mat)]);
-    let (server, _) = l.serve(&[]);
-    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
-    let a = goes(&l, &mut ada, [AT[0] + 2_000, AT[1] - 2_000]);
-    let lies = |ada: &mut Hand| {
-        let got = ada.act("eden:lie", l.ids["mat"], BTreeMap::new());
-        assert_eq!(got.kind, 1, "she lies down: {got:?}");
-        assert_eq!(l.seat(a).0, l.ids["mat"]);
-        let rose = alone(ada, "eden:rise");
-        assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
-        pass(&l.w, Duration::from_secs(2));
-    };
-    lies(&mut ada);
-    away_and_back(&l, l.ids["mat"], 1);
-    lies(&mut ada);
-    drop(server);
-    let (_server, _) = l.serve(&[]);
-    lies(&mut again(&l, &ada));
-}
-
-/// #10360: a bus a creator takes away on its way and brings back is boarded at a stop, and left at the next one over a
-/// restart.
-#[test]
-fn i10360_a_bus_is_boarded_after_an_undo() {
-    let l = seeded("line-undo-used", &ALL);
-    let (server, _) = l.serve(&[]);
-    let mut bea = Hand::new(&l.socket, &l.w, l.w.souls[1]);
-    let b = goes(&l, &mut bea, [6_000, EDGES[2] - 6_000]);
-    l.at("stop_1");
-    l.between(2_000);
-    away_and_back(&l, l.bus, 1);
-    l.at("stop_2");
-    l.at("stop_1");
-    boards(&l, &mut bea, b);
-    drop(server);
-    let (_server, _) = l.serve(&[]);
-    let mut bea = again(&l, &bea);
-    l.at("stop_2");
-    let rose = alone(&mut bea, "eden:rise");
-    assert_eq!(rose.kind, 1, "she gets off: {rose:?}");
 }
