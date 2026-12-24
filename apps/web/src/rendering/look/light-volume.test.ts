@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { LookNext, type LookValues } from './index.ts';
 import { lampClusters, VolumeFill, volumeGrid, type VolumeBox, type VolumeLamp } from './light-volume.ts';
+import { environment } from './groups/environment.ts';
 import { findLamps, volumeLamps } from './groups/volume.ts';
 import { resolveLook } from './record.ts';
 import { volumeUniforms } from './air-light.ts';
@@ -88,6 +89,8 @@ void test('the feature: nothing by day, no lookup on phones; at night one lookup
     const { uVolume, uVolumeLight } = shader.uniforms as { uVolume: THREE.IUniform<THREE.Data3DTexture | null>; uVolumeLight: THREE.IUniform<THREE.Color> };
     assert.equal(uVolume.value, null);
     frame(0.5); const half = uVolumeLight.value.r, first = uVolume.value; assert.ok(first && half > 0);
+    const back = shader.uniforms.uVolumeGround.value as THREE.Color; // what lit ground sends back up has the hue of this world's ground
+    const own = new THREE.Color(environment.ground), most = Math.max(own.r, own.g, own.b); assert.ok(most < 1 && Math.abs(back.r - own.r / most) + Math.abs(back.g - own.g / most) + Math.abs(back.b - own.b / most) < 1e-6);
     frame(1); assert.ok(Math.abs(uVolumeLight.value.r - 2 * half) < 1e-6); assert.equal(uVolume.value, first, 'the same lamps are not added up again');
     // a pool draws its instances in another order (InstanceOrder.ts): the same lamps
     const row = scene.children.find((o) => o.name === 'lamp-row') as THREE.InstancedMesh, [a, b] = [new THREE.Matrix4(), new THREE.Matrix4()];

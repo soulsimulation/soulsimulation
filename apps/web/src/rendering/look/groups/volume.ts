@@ -48,6 +48,8 @@ const uniforms = {
   uVolumePush: { value: new THREE.Vector3() },
   /** Colour times strength; all 0 by day, and then nothing is looked up. */
   uVolumeLight: { value: new THREE.Color(0, 0, 0) },
+  /** The hue of what lit ground sends back up: the record's `environment.ground`, its strongest part at 1. */
+  uVolumeGround: { value: new THREE.Color(1, 1, 1) },
 };
 type Lit = THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
 registerLookPatch({
@@ -56,7 +58,7 @@ registerLookPatch({
     && !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial),
   // vEdenNightWorld is the world position the page's painted night map reads (WorldNightLights.installNightLighting)
   patch: (shader) => THREE.ShaderChunk.common.includes('varying vec3 vEdenNightWorld;')
-    && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform sampler3D uVolume;\nuniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight;')
+    && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform sampler3D uVolume;\nuniform vec3 uVolumeMin, uVolumeSize, uVolumePush, uVolumeLight, uVolumeGround;')
     && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', `#if defined( RE_IndirectDiffuse )
 if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeN = transformNormalByInverseViewMatrix( normal, viewMatrix );
@@ -64,8 +66,8 @@ if ( uVolumeLight.r + uVolumeLight.g + uVolumeLight.b > 0.0 ) {
   vec3 volumeAt = ( vEdenNightWorld + transformNormalByInverseViewMatrix( nonPerturbedNormal, viewMatrix ) * uVolumePush - uVolumeMin ) / uVolumeSize;
   if ( all( equal( volumeAt, clamp( volumeAt, 0.0, 1.0 ) ) ) ) {
     vec4 volumeCell = textureLod( uVolume, volumeAt, 0.0 );
-    // straight from the lamps; and what the lit ground sends back up, in its own warm colour, so a body in front of a lamp is no black hole
-    irradiance += ( max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) + volumeCell.w * 0.07 * ( 1.0 - 0.8 * volumeN.y ) * vec3( 1.0, 0.62, 0.42 ) ) * uVolumeLight;
+    // straight from the lamps; and what the lit ground sends back up, in its own colour, so a body in front of a lamp is no black hole
+    irradiance += ( max( 0.0, 0.25 * volumeCell.w + 0.5 * dot( volumeCell.xyz, volumeN ) ) + volumeCell.w * 0.07 * ( 1.0 - 0.8 * volumeN.y ) * uVolumeGround ) * uVolumeLight;
   }
 }
 #endif`, 'before'),
@@ -186,6 +188,7 @@ registerLookFrame({
     }
     if (!uniforms.uVolume.value) return;
     fade = shot ? 1 : Math.min(1, fade + dt / FADE_IN_S);
+    const back = uniforms.uVolumeGround.value.set(record.environment.ground); back.multiplyScalar(1 / Math.max(back.r, back.g, back.b, 1e-3));
     light.set(v.color).multiplyScalar(v.strength * night * fade * Math.PI);
   },
 });
