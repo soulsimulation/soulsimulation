@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use replica::apply::Replica;
 use replica::edit::{Op, Ref, Refused};
+use replica::effects::{Body, Change};
 use replica::ids::{Id, Minter};
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value as Json;
@@ -824,7 +825,6 @@ impl Projection {
                 .find(|(_, v)| **v == id)
                 .map_or(Ref::Node(id), |(n, _)| Ref::New(*n))
         };
-        let mut affected = BTreeSet::new();
         let mut edited = Vec::new();
         for op in &plan.checked.edit.ops {
             let id = match op {
@@ -836,11 +836,58 @@ impl Projection {
                 // These do not change immutable declared slots or ancestor poses.
                 Op::Set { .. } | Op::Rows { .. } | Op::Doorway { .. } | Op::Link { .. } => continue,
             };
-            subtree(copy.tree(), id, &mut affected);
-            subtree(preview.tree(), id, &mut affected);
             edited.push(id);
         }
-        let ground = crate::buildsafe::open_ground(&preview);
+        let read = Self::between(copy, &preview, edited, Some(plan.guard()), &named, entries);
+        Ok((read, committed.part))
+    }
+
+    /// The same for an undo or a redo that writes `part` on `copy` (#10360): the places of what it brings back, takes
+    /// away or puts back where it was. All of it has its id already: an undo mints none. The free places near it are not
+    /// judged: it stands again what stood there.
+    pub fn of_undo(
+        copy: &Replica,
+        part: &replica::effects::Part,
+        entries: &Json,
+    ) -> Result<Self, Refused> {
+        sim::commit::off_clock();
+        let mut preview = copy.frozen();
+        preview.apply(part).map_err(|r| Refused {
+            op: None,
+            name: r.name,
+            detail: r.detail,
+        })?;
+        let changes = part.effects.iter().flat_map(|e| match &e.body {
+            Body::Changes(cs) => cs.as_slice(),
+            _ => &[],
+        });
+        let edited = changes.filter_map(|c| match &c.change {
+            Change::Create { node, .. }
+            | Change::Remove { node }
+            | Change::Reparent { node, .. } => Some(*node),
+            _ => None,
+        });
+        let edited = edited.collect();
+        Ok(Self::between(copy, &preview, edited, None, &Ref::Node, entries))
+    }
+
+    /// The places of the things `edited`, and of what is in them, as `preview` has them, which is `copy` with the batch
+    /// written; none for one that is not there any more. `named`: how the batch names one, `guard`: its guard when the
+    /// free places near it are to be judged (#8544).
+    fn between(
+        copy: &Replica,
+        preview: &Replica,
+        edited: Vec<Id>,
+        guard: Option<Arc<sim::edit::safety::Guard>>,
+        named: &dyn Fn(Id) -> Ref,
+        entries: &Json,
+    ) -> Self {
+        let mut affected = BTreeSet::new();
+        for &id in &edited {
+            subtree(copy.tree(), id, &mut affected);
+            subtree(preview.tree(), id, &mut affected);
+        }
+        let ground = crate::buildsafe::open_ground(preview);
         let mut above = BTreeSet::new();
         for id in edited {
             for tree in [copy.tree(), preview.tree()] {
@@ -866,19 +913,20 @@ impl Projection {
             })
             .collect();
         // #8544: the things near what the edit newly stands, whose free places' stand points the commit tick judges.
-        let guard = plan.guard();
-        let near: Vec<(Id, String)> = guard
-            .near()
-            .filter(|t| !affected.contains(t))
-            .filter_map(|t| {
-                let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
-                // Its kind in words: `eden:chess_table@3` as `chess table`.
-                let kind = plain(n.kind().as_str());
-                let kind = kind.rsplit(':').next().unwrap_or(kind).replace('_', " ");
-                Some((t, kind))
-            })
-            .collect();
-        let near = (!near.is_empty()).then_some((guard, near));
+        let near = guard.and_then(|guard| {
+            let near: Vec<(Id, String)> = guard
+                .near()
+                .filter(|t| !affected.contains(t))
+                .filter_map(|t| {
+                    let n = copy.tree().handle(t).and_then(|h| copy.tree().node(h))?;
+                    // Its kind in words: `eden:chess_table@3` as `chess table`.
+                    let kind = plain(n.kind().as_str());
+                    let kind = kind.rsplit(':').next().unwrap_or(kind).replace('_', " ");
+                    Some((t, kind))
+                })
+                .collect();
+            (!near.is_empty()).then_some((guard, near))
+        });
         // The open ground's heights, read once and only for an edit that touches a ride (N14).
         let mut terrain: Option<Option<sim::ground::Terrain>> = None;
         let mut deltas = Vec::new();
@@ -948,7 +996,7 @@ impl Projection {
             }
             deltas.push((named(thing), places, own, runs, trips, holds));
         }
-        Ok((Self(deltas, refresh, near), committed.part))
+        Self(deltas, refresh, near)
     }
 
     /// Rechecked on the commit tick, before any replica or slot mutation. A thing a body is in, or climbs down the

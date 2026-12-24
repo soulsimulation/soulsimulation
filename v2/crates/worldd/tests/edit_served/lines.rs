@@ -1529,3 +1529,47 @@ fn i10182_an_undo_brings_it_back_where_it_was_put_down() {
     goes(&l, &mut ada, [6_000, EDGES[2] - 8_000]);
     l.at("stop_2");
 }
+
+/// #10360: what a creator takes away and brings back can be used again at once: the bus is boarded at a stop, a mat lain on,
+/// and both still are after a restart.
+#[test]
+fn i10360_a_bus_and_a_mat_are_used_again_after_an_undo() {
+    const AT: [i64; 2] = [4_000, -90_000];
+    let mat = lying("mat", "sleeping-mat", AT, [410, 1_000, 150]);
+    let l = seeded_with("line-undo-used", &ALL, &[("mat", mat)]);
+    let (server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
+    let a = goes(&l, &mut ada, [AT[0] + 2_000, AT[1] - 2_000]);
+    let b = goes(&l, &mut bea, [6_000, EDGES[2] - 6_000]);
+    let lies = |ada: &mut Hand| {
+        let got = ada.act("eden:lie", l.ids["mat"], BTreeMap::new());
+        assert_eq!(got.kind, 1, "she lies down: {got:?}");
+        assert_eq!(l.seat(a).0, l.ids["mat"]);
+        let rose = alone(ada, "eden:rise");
+        assert_eq!(rose.kind, 1, "she gets up: {rose:?}");
+        pass(&l.w, Duration::from_secs(2));
+    };
+    let away_and_back = |thing: Id, first: u64| {
+        let node = Ref::Node(thing);
+        l.edit(first, Op::Remove { node });
+        pass(&l.w, Duration::from_secs(3));
+        let got = member_bay::asks_from(&l.w, &l.socket, l.author, first + 30, &Asked::Undo);
+        assert_eq!(got.kind, 1, "taken back: {got:?}");
+    };
+    lies(&mut ada);
+    away_and_back(l.ids["mat"], 1);
+    lies(&mut ada);
+    l.at("stop_1");
+    l.between(2_000);
+    away_and_back(l.bus, 100);
+    l.at("stop_2");
+    l.at("stop_1");
+    boards(&l, &mut bea, b);
+    drop(server);
+    let (_server, _) = l.serve(&[]);
+    let [mut ada, mut bea] = [ada, bea].map(|h| again(&l, &h));
+    lies(&mut ada);
+    l.at("stop_2");
+    let rose = alone(&mut bea, "eden:rise");
+    assert_eq!(rose.kind, 1, "she gets off: {rose:?}");
+}

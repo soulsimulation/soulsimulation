@@ -51,7 +51,7 @@ fn soul_intent(
     .unwrap()
 }
 
-fn place(
+pub(super) fn place(
     name: u64,
     kind: Name,
     parent: Ref,
@@ -84,7 +84,7 @@ fn host_solids() -> Vec<Value> {
     ]
 }
 
-fn room_batch(w: &Seeded, im: &import_eden::Import, building: &Name, x: i64, z: i64) -> Vec<Op> {
+pub(super) fn room_batch(w: &Seeded, im: &import_eden::Import, building: &Name, x: i64, z: i64) -> Vec<Op> {
     let pinned = |plain: &str| {
         Name::new(
             im.rules
