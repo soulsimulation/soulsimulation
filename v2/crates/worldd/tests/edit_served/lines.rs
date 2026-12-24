@@ -119,6 +119,7 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         ("plinth", "point"),
         ("sleeping-mat", "point"),
         ("round-carpet", "point"),
+        ("bicycle", "point"),
     ];
     let ids = stops.iter().copied().chain(["way", "bus", "box"]);
     let ids: Vec<&str> = ids.chain(more.iter().map(|(k, _)| *k)).collect();
@@ -127,6 +128,7 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         "vehicles/tram_stop.json",
         "rest/sleeping_mat.json",
         "floors/round_carpet.json",
+        "vehicles/bicycle.json",
     ];
     made(
         tag,
@@ -362,8 +364,8 @@ impl Line {
             .collect()
     }
 
-    /// How near `a` and `b`, two such things, came to each other, µm, at every tick since the log has both on a course.
-    fn apart(&self, a: Id, b: Id) -> i64 {
+    /// How near `a` and `b`, of the sizes `makes`, came to each other, µm, at every tick since the log has both on a course.
+    fn apart(&self, [a, b]: [Id; 2], makes: [&Make; 2]) -> i64 {
         let mut courses = [a, b].map(|_| Vec::<(i64, Table)>::new());
         for p in logged_all(&self.w) {
             let Some(Value::Uint(tick)) = p.rest.get(&answers::TICK) else {
@@ -386,7 +388,6 @@ impl Line {
                 }
             }
         }
-        let make = self.make(HALF);
         let from = courses.iter().map(|c| c[0].0).max().expect("two");
         const FAR: i64 = 20 * M;
         let mut near = FAR;
@@ -395,7 +396,7 @@ impl Line {
                 let on = courses[k].iter().rfind(|(from, _)| *from <= t);
                 let table = &on.expect("on its course").1;
                 let (phase, _) = table.phase(t).expect("its time");
-                Swept::standing(&make, pose_of(table, 0, phase))
+                Swept::standing(makes[k], pose_of(table, 0, phase))
             });
             let (points, r) = one.points();
             let gaps = points.into_iter().filter_map(|q| two.nearer(q, near + r));
@@ -1309,7 +1310,8 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
         waited += waits;
     }
     assert!(waited > 0, "they never came to a crossing at once");
-    let near = l.apart(both[0], both[1]);
+    let make = l.make(HALF);
+    let near = l.apart(both, [&make, &make]);
     println!("#10182 the two came {near} um near each other");
     assert!(near > 0, "they met");
 }
@@ -1328,6 +1330,76 @@ fn loses_its_line(l: &Line, kind: &str) {
     let (status, out) = entries_cmd("stage", &l.w.dir, &release);
     assert!(status == 0 && out.contains("1 changed"), "{out}");
     supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();
+}
+
+/// Somebody rides a bicycle over its way and back while it comes, each time begun a little later, so that now the one and
+/// now the other is there first: whichever comes second waits, neither comes near the other, the line goes on round, and
+/// each ride ends where it was steered to.
+#[test]
+fn i4932_a_line_and_one_that_is_driven_wait_for_each_other() {
+    let ends = [8_000, -8_000].map(|z| [20_000, EDGES[2] + z]);
+    let cycle = format!(
+        r#"{{"id":"bicycle","def":"core-bicycle@1","ref":"core-bicycle@1","parent":null,"pose":[{},0,{},180000],"scale_ppm":1000000,"name":"bicycle","solids":[[0,0,100,850,0,0,1000,0,0]]}}"#,
+        ends[0][0], ends[0][1]
+    );
+    let l = seeded_with("line-driven", &ALL, &[("bicycle", cycle)]);
+    let (_server, _) = l.serve(&[]);
+    let bicycle = l.ids["bicycle"];
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    goes(&l, &mut ada, [ends[0][0] + 1_500, ends[0][1]]);
+    let got = ada.act("eden:ride", bicycle, BTreeMap::new());
+    assert_eq!(got.kind, 1, "on it: {got:?}");
+    // What the bicycle's notes said, in order: whom it waited for.
+    let notes = || -> Vec<BTreeMap<u64, Value>> {
+        let changes = l.entries_of(bicycle, 0).into_iter().flatten();
+        let steer = changes.filter_map(|c| match c {
+            Change::Set { field, to, .. } if field == replica::schedule::F_STEER => Some(to),
+            _ => None,
+        });
+        let map = |v| match v {
+            Value::Map(m) => m,
+            _ => BTreeMap::new(),
+        };
+        steer.map(map).collect()
+    };
+    let does = || notes().last().and_then(|m| m.get(&6).cloned());
+    for (k, ms) in [2_500, 4_000, 5_000, 6_000].into_iter().enumerate() {
+        l.at("stop_1");
+        l.between(ms);
+        let to = ends[(k + 1) % 2];
+        let there = Value::Array(to.map(|v| int(v * 1_000)).to_vec());
+        let got = ada.act("carrier:steer", bicycle, BTreeMap::from([(1, there)]));
+        assert_eq!(got.kind, 1, "ride {k}: {got:?}");
+        let from = l.now();
+        while matches!(does(), Some(Value::Uint(0..=2))) {
+            assert!(
+                l.now() - from < 90 * M,
+                "ride {k} never ends: {:?}",
+                notes()
+            );
+            pass(&l.w, Duration::from_millis(500));
+        }
+        let (_, _, at) = where_is(&l.w, bicycle);
+        let off = [at.x / 1_000 - to[0], at.z / 1_000 - to[1]];
+        println!(
+            "#4932 ride {k}: {off:?} mm off after {} ms",
+            (l.now() - from) / 1_000
+        );
+        assert!(off.iter().all(|v| v.abs() < 500), "ride {k}: {off:?} mm");
+    }
+    l.at("stop_2");
+    let said = l.said();
+    assert!(said.iter().all(|c| c.fault.is_none()), "{said:#?}");
+    let line = |c: &&Calls| c.waits.is_some_and(|(who, _)| who == Some(bicycle));
+    let line = said.iter().filter(line).count();
+    let bus = l.bus.to_value();
+    let driven = notes().iter().filter(|m| m.get(&9) == Some(&bus)).count();
+    println!("#4932 the line waited for the bicycle {line} times, the bicycle for it {driven}");
+    assert!(line + driven > 0, "SETUP: they never came there at once");
+    let makes = [HALF, [275_000, 900_000]].map(|half| l.make(half));
+    let near = l.apart([l.bus, bicycle], [&makes[0], &makes[1]]);
+    println!("#4932 the two came {near} um near each other");
+    assert!(near > 0, "they met");
 }
 
 /// The entry of a thing on its way says no line any more when the world is served again: it comes to a stand, is put down

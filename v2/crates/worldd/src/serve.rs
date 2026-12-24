@@ -1749,11 +1749,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
-    entries_and_lost(dir, out, &mut Vec::new())
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
 }
 
-/// [`entries`], and the names of the files that did not read as JSON in `lost`.
-fn entries_and_lost(dir: &Path, out: &mut Vec<(String, Json)>, lost: &mut Vec<String>) -> R<()> {
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1761,13 +1766,10 @@ fn entries_and_lost(dir: &Path, out: &mut Vec<(String, Json)>, lost: &mut Vec<St
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries_and_lost(&p, out, lost)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
-            let Ok(v) = json::parse(&text) else {
-                lost.extend(p.file_name().map(|n| n.to_string_lossy().into_owned()));
-                continue;
-            };
+            let Some(text) = text(&p)? else { continue };
+            let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
             }
@@ -5271,14 +5273,19 @@ fn serve(args: &[String]) -> R<()> {
     }
     let mut unread = Vec::new();
     if dir.join("entries").is_dir() {
-        entries_and_lost(&dir.join("entries"), &mut kinds, &mut unread)?;
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
     }
-    let lost = match read {
-        None if kinds.is_empty() && crate::missing_entries::had(&dir) => {
-            worldd::closed::kept::Lost::Set
+    let lost = {
+        use worldd::closed::kept::Lost;
+        let name = |(p, _): &(PathBuf, String)| Some(p.file_name()?.to_string_lossy().into_owned());
+        match read {
+            _ if !unread.is_empty() => Lost::Files(unread.iter().filter_map(name).collect()),
+            None if kinds.is_empty() && crate::missing_entries::had(&dir) => Lost::Set,
+            _ => Lost::Nothing,
         }
-        _ if unread.is_empty() => worldd::closed::kept::Lost::Nothing,
-        _ => worldd::closed::kept::Lost::Files(unread),
     };
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
