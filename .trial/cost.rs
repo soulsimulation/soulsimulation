@@ -76,4 +76,30 @@ fn n6_cost_of_a_land_edit_at_4_km() {
         w.live.tree_for_seal().state_hashes().unwrap();
         clock("the state hash", t);
     }
+    // A wide edit: one tile in every block, 256 of them.
+    for round in 0..3u8 {
+        let rows: Vec<Value> = (-31..32).step_by(4).flat_map(|z: i64| (-31..32).step_by(4).map(move |x: i64| (x, z))).map(|(x, z)| tile(x, z, 20 + round)).collect();
+        println!("wide {round}: {} tiles", rows.len());
+        let clock = |what: &str, t: Instant| println!("wide {round}: {what} {:?}", t.elapsed());
+        let before = Before::of(w.live.tree(), [cr]);
+        let t = Instant::now();
+        let part = w.foreign(cr, Change::Rows { node: cr, field: ROWS, rows, len: None });
+        clock("the write", t);
+        let t = Instant::now();
+        w.history.record(&before, &w.live, &part, None, When { at: w.at, actor: w.creator() });
+        clock("History::record", t);
+        let t = Instant::now();
+        w.live.tree_for_seal().state_hashes().unwrap();
+        clock("the state hash", t);
+        drop(before);
+        let t = Instant::now();
+        w.history.preview(false, &w.live, &w.world, w.creator(), w.at).unwrap();
+        clock("preview (the undo's intake)", t);
+        let t = Instant::now();
+        w.undo(&mut ok()).expect("undone");
+        clock("undo", t);
+        let t = Instant::now();
+        w.live.tree_for_seal().state_hashes().unwrap();
+        clock("the state hash", t);
+    }
 }

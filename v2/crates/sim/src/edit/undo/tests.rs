@@ -1966,13 +1966,15 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 
 /// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
 /// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
-/// step is taken by both or refused by both by the same name, and leaves the same field; on a field in blocks, and on a
-/// small one that is one record in both.
+/// step is taken by both or refused by both by the same name, and leaves the same field. An edit writes rows the field
+/// holds, adds some, takes the last ones off, or sets the field and writes rows of it or another field at once; so the
+/// field is now in blocks and now one record, on either side of 64 KiB. The last world's is always one record.
 #[test]
 fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
     const ROWS: u64 = 90;
-    let (mut taken, mut refused) = (0, BTreeMap::<&str, u32>::new());
-    for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 64)] {
+    let (mut taken, mut crossed) = (0, 0);
+    let mut refused = BTreeMap::<&str, u32>::new();
+    for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 4096), (5, 64)] {
         let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut draw = |n: u64| {
             at ^= at << 13;
@@ -1981,56 +1983,85 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             at % n
         };
         let mut worlds = [world_of(true), world_of(false)];
-        for step in 0..300 {
-            let what = draw(12);
-            let picked: BTreeSet<u64> = (0..=draw(3)).map(|_| draw(64)).collect();
-            let rows: Vec<Value> = picked
-                .iter()
-                .map(|k| tile(*k, draw(3) as u8, bytes))
-                .collect();
+        let held = |w: &W, cr: Id| {
+            let tree = w.live.tree();
+            let n = tree.node(tree.handle(cr).expect("the crate"));
+            let v = n.expect("the crate").fields().get(&ROWS).cloned();
+            let cut = v.as_ref().is_some_and(|v| tree.keeps_in_blocks(ROWS, v));
+            (v, cut)
+        };
+        let whole = |n: u64, b: u8| Value::Array((0..n).map(|k| tile(k, b, bytes)).collect());
+        for step in 0..400 {
+            let what = if step == 0 { 11 } else { draw(17) };
+            let (now, cut) = held(&worlds[0].0, worlds[0].1);
+            let len = match &now {
+                Some(Value::Array(rows)) => rows.len() as u64,
+                _ => 0,
+            };
+            // The field's length after a set: 16 rows and more are 64 KiB.
+            let to = [3, 14, 17, 40, 64][draw(5) as usize];
+            let mut some = |n: u64| -> Vec<Value> {
+                let picked: BTreeSet<u64> = (0..=draw(3)).map(|_| draw(n.max(1))).collect();
+                let rows = picked.iter();
+                rows.map(|k| tile(*k, draw(3) as u8, bytes)).collect()
+            };
+            let mut rows = some(if what == 14 { to } else { len });
+            if what == 12 {
+                rows.extend((0..=draw(3)).map(|k| tile(len + k, 5, bytes)));
+            }
             let mut said = Vec::new();
             for (w, cr) in &mut worlds {
-                let (node, field, rows) = (Ref::Node(*cr), ROWS, rows.clone());
-                let whole = || Value::Array((0..64).map(|k| tile(k, 1, bytes)).collect());
-                let got = match (step, what) {
-                    (0, _) | (_, 11) => {
-                        let to = whole();
-                        w.edit(vec![Op::Set { node, field, to }], None);
-                        Ok(())
-                    }
-                    (_, 0..=3) => {
-                        w.edit(vec![Op::Rows { node, field, rows }], None);
-                        Ok(())
-                    }
-                    (_, 4..=6) => w.undo(&mut ok()).map(|_| ()),
-                    (_, 7) => w.redo().map(|_| ()),
-                    (_, 8 | 9) => {
-                        let len = None;
+                let (node, field) = (Ref::Node(*cr), ROWS);
+                let written = |rows: &[Value]| Op::Rows {
+                    node,
+                    field,
+                    rows: rows.to_vec(),
+                };
+                let set = |field: u64, to: Value| Op::Set { node, field, to };
+                let ops = match what {
+                    0..=3 | 12 => vec![written(&rows)],
+                    11 => vec![set(ROWS, whole(64, 1))],
+                    // the last rows taken off, the others as they are
+                    13 => match &now {
+                        Some(Value::Array(all)) if to < len => {
+                            vec![set(ROWS, Value::Array(all[..to as usize].to_vec()))]
+                        }
+                        _ => vec![set(ROWS, whole(to, 2))],
+                    },
+                    14 => vec![set(ROWS, whole(to, 1)), written(&rows)],
+                    15 => vec![written(&rows), set(91, Value::Uint(step))],
+                    _ => Vec::new(),
+                };
+                let got = match what {
+                    4..=6 => w.undo(&mut ok()).map(|_| ()),
+                    7 => w.redo().map(|_| ()),
+                    8 | 9 => {
                         let node = *cr;
-                        w.foreign(
+                        let rows = rows.clone();
+                        let change = Change::Rows {
                             node,
-                            Change::Rows {
-                                node,
-                                field,
-                                rows,
-                                len,
-                            },
-                        );
+                            field,
+                            rows,
+                            len: None,
+                        };
+                        w.foreign(node, change);
                         Ok(())
                     }
-                    _ => {
+                    10 | 16 => {
                         let tree = w.live.tree_for_seal();
                         tree.state_hashes().expect("the state's hashes");
                         Ok(())
                     }
+                    _ => {
+                        w.edit(ops, None);
+                        Ok(())
+                    }
                 };
-                let tree = w.live.tree();
-                let n = tree.node(tree.handle(*cr).expect("the crate"));
-                let now = n.expect("the crate").fields().get(&ROWS).cloned();
-                said.push((got.map_err(|e| e.name), w.history.depth(), now));
+                said.push((got.map_err(|e| e.name), w.history.depth(), held(w, *cr).0));
             }
             assert_eq!(said[0].0, said[1].0, "seed {seed}, step {step}");
             assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
+            crossed += u32::from(cut != held(&worlds[0].0, worlds[0].1).1);
             match said[0].0 {
                 Err(name) => *refused.entry(name).or_default() += 1,
                 Ok(()) if (4..=7).contains(&what) => taken += 1,
@@ -2038,11 +2069,11 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             }
         }
     }
-    println!("{taken} undos and redos taken, refused {refused:?}");
+    println!("{taken} undos and redos taken, refused {refused:?}, {crossed} times across 64 KiB");
     let conflicts = refused.get("undo.conflict").copied().unwrap_or(0);
     assert!(
-        taken > 100 && conflicts > 20,
-        "both answers were met often: {taken} taken, {refused:?}"
+        taken > 200 && conflicts > 20 && crossed > 100,
+        "every answer was met often: {taken} taken, {refused:?}, {crossed} across"
     );
 }
 
