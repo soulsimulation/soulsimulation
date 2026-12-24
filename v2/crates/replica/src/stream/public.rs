@@ -3594,7 +3594,7 @@ mod w16_snapshot_tests {
         let state = State::start(header.zone, header.kinds[0].clone());
         let good = baseline(&header, &state, 0).unwrap();
         let mut later = read_map(&good, "public baseline").unwrap();
-        later.insert(1, Value::Uint(FORMAT + 1));
+        later.insert(1, Value::Uint(FAR_FORMAT + 1));
         later.insert(9, Value::Uint(0)); // a field this build has never heard of
         let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(later)).unwrap())
             .err()
@@ -3603,8 +3603,8 @@ mod w16_snapshot_tests {
         assert_eq!(
             e.detail,
             format!(
-                "baseline format {}: this build reads 1 to {FORMAT}",
-                FORMAT + 1
+                "baseline format {}: this build reads 1 to {FAR_FORMAT}",
+                FAR_FORMAT + 1
             )
         );
         // A baseline of a format it reads, with another header's hash, is still the old refusal.
