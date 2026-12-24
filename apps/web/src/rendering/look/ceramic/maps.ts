@@ -3,7 +3,7 @@
  *
  *  fine (8 bit, FINE_M metres a tile): xy the slope of pinholes and orange peel; z the crackle's
  *  lines; w iron specks above one half, pinholes below it.
- *  broad (half float, BROAD_M metres a tile): xy the slope of the slow waves the glaze set in; z how thick the glaze ran, in vertical runs; w a slow patch mask, which places the crackle and the dust.
+ *  broad (half float, BROAD_M metres a tile): xy the slope of the slow waves the glaze set in; z how thick the glaze lies, in soft blots without a direction (a long shape on every surface reads as creased cloth); w a slow patch mask, which places the crackle and the dust.
  *  Both have mip levels, so what is too small for a pixel averages out instead of flickering. */
 import * as THREE from 'three';
 
@@ -76,8 +76,8 @@ float height( vec2 at ) { vec2 bent = at + 0.02 * vec2( fbm( at, 4.0, 41.0 ), fb
 	return 0.030 * melt( at, 5.0, 43.0 ) + 0.0170 * melt( bent, 11.0, 46.0 ) + 0.0045 * melt( bent, 23.0, 44.0 ) + 0.0003 * melt( bent, 71.0, 45.0 ); }
 void main() { float e = 1.0 / uPx, h = height( vAt ); vec2 slope = vec2( height( vAt + vec2( e, 0 ) ) - h, height( vAt + vec2( 0, e ) ) - h ) / ( e * TILE );
 	vec2 bent = vAt + 0.012 * vec2( fbm( vAt, 6.0, 51.0 ), fbm( vAt, 6.0, 52.0 ) );
-	float run = noise( bent * vec2( 17.0, 5.0 ), vec2( 17.0, 5.0 ), 53.0 ) + 0.5 * noise( bent * vec2( 44.0, 11.0 ), vec2( 44.0, 11.0 ), 54.0 ), blot = noise( bent * 11.0, 11.0, 55.0 ) + 0.3 * noise( bent * 23.0, 23.0, 56.0 );
-	gl_FragColor = vec4( slope, clamp( 0.5 + 0.30 * run + 0.6 * blot, 0.0, 1.0 ), clamp( 0.5 + 0.8 * noise( bent * 5.0, 5.0, 57.0 ) + 0.3 * noise( bent * 12.0, 12.0, 58.0 ), 0.0, 1.0 ) ); }`;
+	float blot = noise( bent * 11.0, 11.0, 55.0 ) + 0.3 * noise( bent * 23.0, 23.0, 56.0 );
+	gl_FragColor = vec4( slope, clamp( 0.5 + 0.7 * blot, 0.0, 1.0 ), clamp( 0.5 + 0.8 * noise( bent * 5.0, 5.0, 57.0 ) + 0.3 * noise( bent * 12.0, 12.0, 58.0 ), 0.0, 1.0 ) ); }`;
 
 export type CeramicMaps = { fine: THREE.Texture; broad: THREE.Texture; dispose(): void };
 

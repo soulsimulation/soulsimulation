@@ -16,6 +16,7 @@ import { CarriedParts } from './take-parts.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
 import { EdgeLog, WorldState } from './world-state.ts';
 import { wireHands } from './picture-hands.ts';
+import { streamSnapshot } from './source/stream-scene.ts';
 import { setHandStep } from './hand-step.ts';
 await seededLooksReady();
 
@@ -41,8 +42,9 @@ async function layerOf() {
 
 /** A world in which the thing goes where `steps` say, and the page that draws it. `made`: of a creator's kind, not of the
  *  captured world. The picture is `delay` s behind the world: about 12 ticks
- *  behind the newest chunk, as the page's. `full`: what the part that begins then would say comes as a new full copy of the world, before an empty part. */
-async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {}) {
+ *  behind the newest chunk, as the page's. `full`: what the part that begins then would say comes as a new full copy of the world, before an empty part.
+ *  `opens`: where the thing is in the page's first copy of the world (#10185); in a hand, the layer has none, as stream-scene.ts makes it. */
+async function page(steps: Step[], { made = false, delay = 1.2, full = NaN, opens = 1 as Step['to'] } = {}) {
   const { layer, model } = await layerOf();
   const bridge = new V2Bridge({ rulesVersion: 'hands-in-order/1' }), world = new WorldState(), kinds = new CreatorKinds(), parts = new CarriedParts(kinds), edges = new EdgeLog();
   const step = wireHands(parts, world, kinds, edges, () => bridge.view.takes.chunks), said: unknown[] = [];
@@ -54,16 +56,18 @@ async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {
     const r = applyBatch(model, { ops: [{ op: 'place', def: 'core/chair@2', name: 'cup', p: [-0.4, 0] }] } as never, 'god', 1);
     assert.equal(r.result.accepted, true, JSON.stringify(r.result));
     const cup = { ...structuredClone(model.get('cup')!), p: [-0.4, 0.75, 0] }; eid = cup.id; model.delete(eid);
-    layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: 2, by: 'engine', handed: [eid], diff: { upserts: [cup], removes: [], defs: [], tiles: [] } } as never]);
+    if (typeof opens === 'number') layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: 2, by: 'engine', handed: [eid], diff: { upserts: [cup], removes: [], defs: [], tiles: [] } } as never]);
   }
-  const thing = node(ID, made ? ROLL : 'eden:cup@1', 't.1', [0, 0, 0], { slot: 1, ...(made ? {} : { origin: eid }) });
+  const thing = node(ID, made ? ROLL : 'eden:cup@1', 't.1', [0, 0, 0], { ...(made ? {} : { origin: eid, def: 'core-cup@2' }), ...pose(opens) });
   const heard: ((e: MessageEvent) => void)[] = [], reader = { addEventListener: (_: 'message', fn: (e: MessageEvent) => void) => { heard.push(fn); } };
   kinds.watch(world.watch(parts.watch(reader as never)) as never); // the queue first, as the page has it (`keeps`)
   const read = (m: object) => { for (const fn of heard) fn({ data: m } as MessageEvent); bridge.receive(m as never); };
   const body = (id: string, x: number) => node(id, 'souls:body@1', 'w.0', [x, 0, 600_000], { soul: `fixture-${id}`, at: T0 });
-  const copy = (...things: object[]) => read({ t: 'snapshot', s: { nodes: [node('w.0', 'souls:place@1', null, [0, 0, 0]), node('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: ENTRY }),
-    node('t.1', TABLE, 'w.0', [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }), body('b.7', 0), body('b.8', 800_000), ...things], removed: things.length ? [] : [ID] } }); // as the reader reconciles a new copy with the last (source.ts reconcileSnapshot)
+  const nodesOf = (things: object[]) => [node('w.0', 'souls:place@1', null, [0, 0, 0]), node('k.1', 'souls:kind@1', null, [0, 0, 0], { defines: ROLL, entry: ENTRY }),
+    node('t.1', TABLE, 'w.0', [0, 0, 0], { slots: [[1, -400, 750, 0, 0, 1], [2, 400, 750, 0, 0, 1]] }), body('b.7', 0), body('b.8', 800_000), ...things];
+  const copy = (...things: object[]) => read({ t: 'snapshot', s: { nodes: nodesOf(things), removed: things.length ? [] : [ID] } }); // as the reader reconciles a new copy with the last (source.ts reconcileSnapshot)
   copy(thing);
+  world.knows(streamSnapshot(nodesOf([thing]) as never, 'fixture').held);
   const E = ['b.7', 'b.8'].map((id) => [id, entityWithLook(`v2_${id.replace('.', '_')}`, defaultLookOf(id))]);
   let next = 0;
   /** The part that ends at `(next + 1) * PART` s, as the reader posts it: the thing's last record, and each change dated. */
@@ -88,7 +92,7 @@ async function page(steps: Step[], { made = false, delay = 1.2, full = NaN } = {
     return at;
   };
   /** Where the world has it at the tick the picture of `s` is on. */
-  const truth = (s: number) => { const was = steps.filter((x) => Math.ceil(Math.round(x.at * 1e6) / TICK) * 0.05 <= s + 1e-6).at(-1)?.to ?? 1; return was === 'gone' ? [] : [String(was)]; };
+  const truth = (s: number) => { const was = steps.filter((x) => Math.ceil(Math.round(x.at * 1e6) / TICK) * 0.05 <= s + 1e-6).at(-1)?.to ?? opens; return was === 'gone' ? [] : [String(was)]; };
   /** Plays to the picture of `end` s, a frame every 1/60 s; `hidden`: the wall times (s) with no frames. Gives the frames that
    *  were wrong. */
   let wall = delay, tock = wall;
@@ -250,6 +254,46 @@ for (const [what, made] of sorts) {
     const wrong: string[] = [];
     for (let seed = 1; seed <= 400; seed++) {
       const q = sequence(seed), late = (await run(q.steps, q.end, q.hidden, q.full)).filter((w) => parseFloat(w) > q.settled);
+      if (late.length) wrong.push(`seed ${seed}: ${late[0]}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+}
+
+for (const [what, made] of sorts) {
+  const run = async (steps: Step[], end: number, hidden?: [number, number]) => { const p = await page(steps, { made, opens: 'b.7' }); try { return p.play(end, hidden); } finally { p.end(); } };
+
+  test(`#10185: ${what} in a hand when the page opens is drawn once on every frame: in the hand, and where it is set down`, async () => {
+    assert.deepEqual(await run([], 4), [], 'never set down');
+    for (const put of [2.3, 3.02, 3.4]) assert.deepEqual(await run([{ at: put, to: 2 }], 5), [], `set down at ${put} s`);
+    assert.deepEqual(await run([{ at: 2.3, to: 2 }, { at: 3.1, to: 'b.8' }, { at: 4.2, to: 1 }], 6), [], 'set down, taken by another and set down');
+    assert.deepEqual(await run([{ at: 2.3, to: 'b.8' }, { at: 3.1, to: 1 }], 5), [], 'handed on first');
+  });
+
+  test(`#10185: ${what} in a hand in the record a page starts from, and set down before the page opened, is drawn where it stands`, async () => {
+    for (const put of [0.02, 0.3, 0.7]) assert.deepEqual((await run([{ at: put, to: 2 }], 4)).filter((w) => parseFloat(w) > put), [], `set down ${put} s after that record`);
+  });
+
+  test(`#10185: ${what} in a hand when the page opens and put into a closed container is not drawn, until it is out again`, async () => {
+    assert.deepEqual((await run([{ at: 2.999, to: 'gone' }], 6)).filter((w) => parseFloat(w) >= 3), []);
+    // (one back on the table is drawn from when the part that says so is read, as one picked up later is: not this task's)
+    assert.deepEqual((await run([{ at: 2.999, to: 'gone' }, { at: 4.42, to: 2 }], 6)).filter((w) => parseFloat(w) >= 4.45 || (parseFloat(w) >= 3 && parseFloat(w) < 3.4)), []);
+  });
+
+  test(`#10185: ${what} in a hand when the page opens is right when the picture goes back over the moment it was set down`, async () => {
+    const p = await page([{ at: 3.1, to: 2 }], { made, opens: 'b.7' });
+    try {
+      assert.deepEqual(p.play(5), []);
+      for (const s of [3.0, 2.5, 3.2, 3.05, 4.6, 1.8, 3.12]) assert.deepEqual(p.draw(s), p.truth(s), `back at ${s} s`);
+    } finally { p.end(); }
+  });
+
+  test(`#10185: ${what} in a hand when the page opens, in 200 random sequences, ends where the world has it`, async () => {
+    const wrong: string[] = [];
+    for (let seed = 1001; seed <= 1200; seed++) {
+      const q = sequence(seed), steps = q.steps[0].to === 'b.7' ? q.steps.slice(1) : q.steps;
+      if (!steps.length) continue;
+      const late = (await run(steps, q.end, q.hidden)).filter((w) => parseFloat(w) > q.settled);
       if (late.length) wrong.push(`seed ${seed}: ${late[0]}`);
     }
     assert.deepEqual(wrong, []);

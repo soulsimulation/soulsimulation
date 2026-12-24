@@ -54,10 +54,11 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::who_may::who_may_parts;
 use replica::world_model::Audience;
-use sim::forms::amounts::{ends_now, field_now, gone_now, in_slot_now, kind_now, made_now};
+use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now, made_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
+use crate::closed::{Entries, InView};
 
 /// The type of a body's link to its Soul (contract T2).
 const BODY_OF: &str = "souls:body-of";
@@ -291,12 +292,12 @@ impl State<'_> {
         &self,
         state: &Value,
         verdict: &Value,
+        closed: &crate::closed::Closed,
         by_world: bool,
     ) -> Option<(Vec<Id>, Vec<Id>)> {
         let d = verdict.get("detail")?;
         let slots = (state.get("nodes")?.get(d.get("node")?.str()?)?).get("slots")?;
         let within = slots.get(d.get("slot")?.str()?)?.arr()?;
-        let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
         let to = (!by_world).then_some(self.body);
         let told = |id: &Id| self.tree.handle(*id).is_some() && closed.tells_of(self.tree, *id, to);
         let soul = self.soul.unwrap_or(self.body);
@@ -614,7 +615,7 @@ const OF_THE_THING: [&str; 8] = [
 pub fn still(
     tree: &Tree,
     bodies: Option<&Bodies>,
-    kinds: &Value,
+    entries: Entries<'_>,
     out: &[Effect],
     body: Id,
     node: Id,
@@ -625,7 +626,7 @@ pub fn still(
     now: Micros,
 ) -> Result<(), Told> {
     let e = of_the_thing(entry, form, node, args, |slot| empty.contains(&slot));
-    check(tree, bodies, kinds, out, body, node, &e, form, args, now)
+    check(tree, bodies, entries, out, body, node, &e, form, args, now)
         .map_err(|r| changed(r, "while you were on your way"))
 }
 
@@ -652,7 +653,7 @@ pub fn landing(
 pub fn past_limit(
     tree: &Tree,
     bodies: Option<&Bodies>,
-    kinds: &Value,
+    entries: Entries<'_>,
     out: &[Effect],
     body: Id,
     node: Id,
@@ -684,7 +685,7 @@ pub fn past_limit(
         f.retain(|(k, _)| k != "needs");
         f.push(("needs".to_owned(), Value::Arr(vec![need])));
     }
-    check(tree, bodies, kinds, out, body, node, &e, form, args, now).err()
+    check(tree, bodies, entries, out, body, node, &e, form, args, now).err()
 }
 
 /// Whether the thing form `form` ties its own to (#9211) is one everyone may be told of: the tie is everyone's. Asked as
@@ -695,18 +696,17 @@ pub fn past_limit(
 /// - One shown to that Soul and not to everyone is refused as no thing to tie to. One in a closed container the Soul sees
 ///   into is: who does not see into it is not told of the link either ([`crate::closed`]).
 fn source_shown(
-    (tree, _, kinds, out, _): On<'_>,
+    (tree, _, Entries { closed, .. }, out, _): On<'_>,
     body: Id,
     (entry, form, args): (&Value, &str, &Args),
 ) -> Result<(), Told> {
-    // A body with no Soul is asked as itself, as everywhere ([`crate::closed`]).
-    let who = (soul_of(tree, body).unwrap_or(body), body);
-    // Of the thing and of all it is in.
-    let audiences = |id: Id| -> Vec<Audience> {
+    // A body with no Soul is asked as itself, as everywhere ([`crate::closed::Closed::sight`]).
+    let soul = soul_of(tree, body).unwrap_or(body);
+    // Whether it, or something it is in, is shown to some alone.
+    let private = |id: Id| {
         let node = |id: Id| tree.node(tree.handle(id)?);
         std::iter::successors(node(id), |n| node(n.parent()?))
-            .map(|n| n.audience())
-            .collect()
+            .any(|n| n.audience() != Audience::Everyone)
     };
     let refuse = |name, detail| Err(Told::from(Refusal { name, detail }));
     for tie in effects(entry, form) {
@@ -714,12 +714,10 @@ fn source_shown(
             continue;
         };
         let id = *id;
-        let kept = crate::acts::hidden_from(tree, kinds, id, body)
-            || (audiences(id).into_iter()).any(|a| !crate::acts::shown_to(tree, a, who));
-        if kept || gone_now(tree, out, id) {
+        if closed.sight((tree, out), id, soul) != InView::Shown {
             return refuse("thing-missing", crate::acts::gone_words(id));
         }
-        if audiences(id).iter().any(|a| *a != Audience::Everyone) {
+        if private(id) {
             let detail = format!(
                 "{} is not shown to everyone, and everyone sees what a thing is tied to; next: ask again with a thing \
                  everyone sees",
@@ -793,7 +791,7 @@ fn changed(t: Told, when: &str) -> Told {
 pub fn check(
     tree: &Tree,
     bodies: Option<&Bodies>,
-    kinds: &Value,
+    entries: Entries<'_>,
     out: &[Effect],
     body: Id,
     node: Id,
@@ -802,7 +800,7 @@ pub fn check(
     args: &Args,
     now: Micros,
 ) -> Result<(), Told> {
-    let world = (tree, bodies, kinds, out, None);
+    let world = (tree, bodies, entries, out, None);
     source_shown(world, body, (entry, form, args))?;
     decide(world, body, node, entry, form, args, now)
 }
@@ -844,14 +842,14 @@ pub(crate) fn place_not_listed(entry: &Value, form: &str, args: &Args) -> bool {
 pub type On<'a> = (
     &'a Tree,
     Option<&'a Bodies>,
-    &'a Value,
+    Entries<'a>,
     &'a [Effect],
     Option<&'a BTreeMap<u64, Vec<Id>>>,
 );
 
 /// [`check`], on `world`.
 fn decide(
-    (tree, bodies, kinds, out, others): On<'_>,
+    (tree, bodies, Entries { kinds, closed }, out, others): On<'_>,
     body: Id,
     node: Id,
     entry: &Value,
@@ -923,16 +921,11 @@ fn decide(
                 Some(ty) if tie => made_now(tree, since, node, &ty),
                 _ => ends_now(tree, since, node, &ty),
             };
-            // A thing in a closed container that keeps it from the asker is at no tie of the thing they see: the need is
-            // answered as on a thing with no such tie, before any field of it is read, as their own copy has it (#9213).
+            // A thing the asker may not see is at no tie of the thing they see: the need is answered as on a thing with
+            // no such tie, before any field of it is read, as their own copy has it (#9213).
             // A form the world starts is asked by nobody.
             let kept = |end: &Id| {
-                !by_world
-                    && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hidden_from_soul(
-                        tree,
-                        *end,
-                        soul.unwrap_or(body),
-                    )
+                !by_world && closed.sight((tree, since), *end, soul.unwrap_or(body)) == InView::Kept
             };
             let (out_of_sight, seen): (Vec<Id>, Vec<Id>) = ends.into_iter().partition(kept);
             s.leave_out(node, link, &out_of_sight);
@@ -1030,7 +1023,7 @@ fn decide(
         .map(|i| index.and_then(|k| k.get(i).copied()).unwrap_or(i));
     // What is in a place found taken, read only now: the things the asker may be told of, for the words and their step.
     let filling = match reason {
-        "slot_taken" => s.filling(&state, &verdict, by_world),
+        "slot_taken" => s.filling(&state, &verdict, closed, by_world),
         _ => None,
     };
     for id in filling
@@ -1090,11 +1083,8 @@ fn decide(
     // Decided here, once, for every word said below.
     let kept = |at: Option<Id>, field: &str| {
         let id = at.unwrap_or(node);
-        // What the refusal of a form the world starts tells is told to everyone: nothing of a thing in a closed container.
-        if by_world
-            && id != node
-            && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides(tree, id)
-        {
+        // What the refusal of a form the world starts tells is told to everyone: only of what everyone may see.
+        if by_world && id != node && closed.hidden_from_all(tree, id) {
             return true;
         }
         let kind = match tree.handle(id).and_then(|h| tree.node(h)) {
@@ -2968,6 +2958,7 @@ pub fn hand_reach(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::closed::Closed;
 
     /// A refusal's words alone ([`super::words`]).
     fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
@@ -4539,6 +4530,8 @@ mod tests {
         )
         .expect("the entry");
         let entries = Value::object([("test:stand", entry.clone())]);
+        let closed = Closed::of(entries.obj().unwrap_or(&[]));
+        let read = Entries::of(&entries, &closed);
         let said = |audience: &str| {
             let world = format!(
                 r#"{{1: [100, 101], 2: {{9: [100]}}, 3: [
@@ -4558,7 +4551,7 @@ mod tests {
             let r = check(
                 &tree,
                 None,
-                &entries,
+                read,
                 &[],
                 id(4),
                 id(2),
@@ -4607,6 +4600,8 @@ mod tests {
         )
         .expect("the entry");
         let entries = Value::object([("test:stand", entry.clone())]);
+        let closed = Closed::of(entries.obj().unwrap_or(&[]));
+        let read = Entries::of(&entries, &closed);
         let world = r#"{1: [100, 101], 2: {9: [100]}, 3: [
                 {1: 1, 2: "souls:place"},
                 {1: 2, 2: "test:stand", 3: 1},
@@ -4646,7 +4641,7 @@ mod tests {
             };
             let args = Args::new();
             let r = landing(
-                (&tree, None, &entries, &[written], Some(&BTreeMap::new())),
+                (&tree, None, read, &[written], Some(&BTreeMap::new())),
                 id(4),
                 id(2),
                 (&entry, "join", &args),
@@ -4768,13 +4763,13 @@ mod tests {
             .filter(|n| n.slot() == Some(1));
         let others = BTreeMap::from([(1, inside.map(|n| n.id()).collect())]);
         let empty = BTreeSet::from([1]);
+        let closed = Closed::of(entries.obj().unwrap_or(&[]));
+        let read = Entries::of(entries, &closed);
         let r = match asking {
-            Asking::Taken => check(tree, None, entries, out, by, on, entry, form, &args, 0),
-            Asking::Arrived => still(
-                tree, None, entries, out, by, on, entry, form, &args, &empty, 0,
-            ),
+            Asking::Taken => check(tree, None, read, out, by, on, entry, form, &args, 0),
+            Asking::Arrived => still(tree, None, read, out, by, on, entry, form, &args, &empty, 0),
             Asking::Lands => {
-                let world = (tree, None, entries, out, Some(&others));
+                let world = (tree, None, read, out, Some(&others));
                 landing(world, by, on, (entry, form, &args), 0)
             }
         };
@@ -5029,6 +5024,8 @@ mod tests {
         )
         .expect("the box's entry");
         let entries = Value::object([("test:sign", sign.clone()), ("test:box", shut)]);
+        let closed = Closed::of(entries.obj().unwrap_or(&[]));
+        let read = Entries::of(&entries, &closed);
         let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
         let (owner, other) = (id(3), id(4));
         // The sign 2 follows the sign 6, which is in the box or on the floor.
@@ -5068,19 +5065,8 @@ mod tests {
         let tree = world(false);
         let asked = |node: Id, form: &str| {
             let none = Args::new();
-            let r = check(
-                &tree,
-                None,
-                &entries,
-                &[],
-                other,
-                node,
-                &sign,
-                form,
-                &none,
-                0,
-            )
-            .map_err(|t| (t.refusal.name, t.refusal.detail));
+            let r = check(&tree, None, read, &[], other, node, &sign, form, &none, 0)
+                .map_err(|t| (t.refusal.name, t.refusal.detail));
             println!("#9211 {node:?} {form}: {r:?}");
             r
         };
@@ -5105,7 +5091,7 @@ mod tests {
             let tree = world(in_the_box);
             let args = Args::from([("source".to_owned(), Arg::Node(id(6)))]);
             landing(
-                (&tree, None, &entries, &[], None),
+                (&tree, None, read, &[], None),
                 by,
                 id(2),
                 (&sign, "follow", &args),
@@ -5141,19 +5127,8 @@ mod tests {
         ] {
             let args = Args::from([("source".to_owned(), Arg::Node(of))]);
             let on = id(2);
-            let asked = check(
-                &tree,
-                None,
-                &entries,
-                &[],
-                by,
-                on,
-                &sign,
-                "follow",
-                &args,
-                0,
-            );
-            let world = (&tree, None, &entries, &[][..], None);
+            let asked = check(&tree, None, read, &[], by, on, &sign, "follow", &args, 0);
+            let world = (&tree, None, read, &[][..], None);
             let landed = landing(world, by, on, (&sign, "follow", &args), 0);
             for r in [asked, landed] {
                 let r = r.expect_err("no thing to follow").refusal;
@@ -5171,7 +5146,7 @@ mod tests {
             let why = check(
                 &tree,
                 None,
-                &entries,
+                read,
                 &[],
                 other,
                 id(2),

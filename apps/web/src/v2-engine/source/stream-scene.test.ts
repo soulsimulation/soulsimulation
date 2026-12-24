@@ -7,6 +7,7 @@ import { WorldModel } from '@souls/world-compiler';
 import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot, tileHeights } from './stream-scene.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
 import type { NodeRec } from './source.ts';
+import { WorldState } from '../world-state.ts';
 
 const Q = 2 ** 30;
 const at = (id: string, kind: string, parent: string | null, pos: [number, number, number], extra: Partial<NodeRec> = {}): NodeRec =>
@@ -151,4 +152,26 @@ test('a scatter\'s species named by def (a Mars camp\'s rock-field) come with th
   assert.deepEqual(s.entities[0].params, params);
   const refs = s.defs.map((d) => d.ref);
   for (const r of ['core-rock-field@1', 'core-grass-tuft@1', 'core-cactus@1']) assert.ok(refs.includes(r), `${r} in ${refs}`);
+});
+
+// #10185: what is in a hand when the page opens was left out of the first picture and never drawn again, not even once it was set down.
+test('what is in a hand in the first picture, or on something in a hand, is known, drawn nowhere, and drawn where it is set down', () => {
+  const tray = (parent: string, pos: [number, number, number], slot: number | null = null) => at('tray', 'eden:tray@1', parent, pos, { origin: 'e_tray1', def: 'core-tray@1', slot, solids: [[0, 0, 200, 150, 0, 0, 40]] });
+  const cup = at('cup', 'eden:cup@1', 'tray', [100_000, 40_000, 0], { origin: 'e_cup1', def: 'core-cup@2', scale: 1_200_000 });
+  const nodes = [...WORLD.map((n) => (n.id === 'soul' ? { ...n, slots: [[5, 0, 1000, 300]] } : n)), tray('soul', [0, 0, 0], 5), cup] as NodeRec[];
+  const s = streamSnapshot(nodes, 'hamlet'), without = streamSnapshot(WORLD, 'hamlet');
+  assert.deepEqual(s.entities, without.entities, 'the picture has neither');
+  assert.deepEqual(s.held.map((e) => [e.id, e.p, e.s]), [['e_tray1', undefined, undefined], ['e_cup1', undefined, 1.2]]);
+  assert.ok(s.held.every((e) => s.defs.some((d) => d.ref === e.def)), 'and what they are drawn by');
+  assert.deepEqual(without.held, []);
+  const model = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
+  const world = new WorldState(), layer = { seq: 0, fromStream: true, model } as never;
+  world.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  world.knows(s.held);
+  const held = () => (world.diff(layer, 0)?.diff.upserts ?? []).map((e) => (e as { id: string }).id).filter((id) => /tray|cup/.test(id));
+  assert.deepEqual(held(), [], 'nothing of them while the tray is in the hand');
+  // the stream names the tray alone: the cup on it has no new record
+  world.receive({ t: 'part', p: { nodes: [tray('g', [4_000_000, 0, 3_000_000])], removed: [], from: 0, to: 500_000 } } as never);
+  const put = (world.diff(layer, 0)!.diff.upserts as { id: string; p: number[]; s?: number }[]).filter((e) => /tray|cup/.test(e.id));
+  assert.deepEqual(put.map((e) => [e.id, e.p.map((v) => Math.round(v * 1000) / 1000), e.s]).sort(), [['e_cup1', [4.1, 0.04, 3], 1.2], ['e_tray1', [4, 0, 3], undefined]]);
 });
