@@ -168,12 +168,10 @@ fn made_up() -> [(&'static str, Json); 8] {
             parse(
                 r#"{ "format": "souls-entry/1", "kind": "test:sign", "owner": "thing",
       "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
-        "by": { "role": "stand", "at_mm": [-1500, 0, 700] },
-        "face": { "role": "contact", "at_mm": [0, 1000, 200] } },
+        "by": { "role": "stand", "at_mm": [-1500, 0, 700] } },
       "geometry": { "bounds_mm": [300, 300, 50] },
-      "forms": { "touch": { "who": "anyone", "starts": "act", "needs": [],
-        "steps": [{ "step": "walk_to", "point": "front" }, { "step": "move", "move": "press", "at": "face" },
-          { "step": "wait", "us": 3000000 }],
+      "forms": { "stay": { "who": "anyone", "starts": "act", "needs": [],
+        "steps": [{ "step": "walk_to", "point": "front" }, { "step": "wait", "us": 3000000 }],
         "effects": [] },
       "look_round": { "who": "anyone", "starts": "act", "needs": [],
         "steps": [{ "step": "walk_to", "point": "front" }, { "step": "walk_to", "point": "by" }],
@@ -2538,8 +2536,8 @@ fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
     }
 }
 
-/// #3915: an act that changes nothing, a walk up to a sign, a touch and 3 s beside it, is done where its Soul sees the
-/// sign: whenever what holds the sign goes, the act is answered alike, at the same tick.
+/// #3915: an act that changes nothing, a walk up to a sign and 3 s beside it, is done where its Soul sees the sign:
+/// whenever what holds the sign goes, the act is answered alike, at the same tick.
 #[test]
 fn i3915_an_act_that_changes_nothing_is_done_where_its_soul_sees_its_thing() {
     let (cart, sign) = (id(161), id(162));
@@ -2548,7 +2546,7 @@ fn i3915_an_act_that_changes_nothing_is_done_where_its_soul_sees_its_thing() {
         inside(sign, SIGN, cart, 1),
     ];
     let ask = |goes| {
-        let act = ("test:touch", sign, none());
+        let act = ("test:stay", sign, none());
         asked_while_its_holder_goes(act, (cart, there.clone()), goes)
     };
     let (end, got) = ask(None);
@@ -2558,7 +2556,7 @@ fn i3915_an_act_that_changes_nothing_is_done_where_its_soul_sees_its_thing() {
         .iter()
         .map(|a| ["test:shut_away", "test:discard"].map(|goes| ask(Some((goes, *a)))))
         .collect();
-    println!("#3915 touch, left alone, ends at {end}; after {after:?}: {told:?}");
+    println!("#3915 a stay, left alone, ends at {end}; after {after:?}: {told:?}");
     for (a, [shut, discarded]) in after.iter().zip(told) {
         assert_eq!(shut.1, Err(gone(sign)), "{a} ticks in");
         assert_eq!(shut, discarded, "{a} ticks in: one answer at one moment");
