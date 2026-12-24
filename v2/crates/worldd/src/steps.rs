@@ -2162,9 +2162,9 @@ impl Engine {
                 continue;
             };
             let at = body.pose.position;
-            let radius = class_radius(c, id);
+            let room = body_room(c, id);
             let inside = |p| {
-                cut_at(tree, ground, part, frame, Vec3::ZERO, turn, radius, p)
+                cut_at(tree, ground, part, frame, Vec3::ZERO, turn, room, p)
                     .map_err(|_| invalid())
             };
             if !inside(at)? {
@@ -3687,14 +3687,20 @@ impl Engine {
                         let at = sim::ground::scene::slot_point(tree, ph, slot)?;
                         let center = at.plus(turn.rotate(load.middle).ok()?).ok()?;
                         let axis = load.lies_along(turn).ok()??;
-                        if center.y.checked_sub(load.half.y)? >= sim::ground::BODY_HIGH * 1000
-                            || center.y.checked_add(load.half.y)? <= sim::ground::BODY_LOW * 1000
-                        {
+                        // Over every carrier's head, or under every foot: no side is preferred (#8145: each head
+                        // where it is).
+                        let rooms = [0, 1].map(|i: usize| body_room(c, bodies[i].0));
+                        let span = [
+                            center.y.checked_sub(load.half.y)?,
+                            center.y.checked_add(load.half.y)?,
+                        ];
+                        if !rooms.iter().any(|r| r.at_height(0, span)) {
                             return None;
                         }
                         let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
+                        let high = rooms[0].high.max(rooms[1].high);
                         let preferred =
-                            open_side(center, axis, load.half_length, across, ends, &solids);
+                            open_side(center, axis, load.half_length, across, ends, (&solids, high));
                         let classes = [bodies[0].1, bodies[1].1];
                         let kept = preferred.map(|s| [[ends[1], s], [ends[0], s]]);
                         if classes.iter().all(|s| s.reach_more_mm() == 0) {
@@ -3724,11 +3730,10 @@ impl Engine {
                             if check_delta(center, p).is_err() {
                                 return false;
                             }
-                            let radius = classes[i].radius_mm();
+                            let room = rooms[i];
                             if boxes.iter().chain(&solids).any(|s| {
-                                s.y1 > sim::ground::BODY_LOW * 1000
-                                    && s.y0 < sim::ground::BODY_HIGH * 1000
-                                    && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
+                                room.at_height(0, [s.y0, s.y1])
+                                    && sim::ground::cut_round(&s.ring, [p.x, p.z], room.radius)
                             }) {
                                 return false;
                             }
@@ -4049,16 +4054,17 @@ fn station_distance(entry: Option<&Json>, field: &str) -> R<Option<i64>> {
 
 /// Prefer the open side of a low slot when the opposite working strip ends at
 /// solids in both directions and has less than a body's width to step away.
-/// A preference only. The ordinary walks, grip checks and landing guard still decide.
+/// A solid is in the way of one whose head is `high` mm up: what a usual body walks out under closes the strip to a
+/// taller one (#8145). A preference only. The ordinary walks, grip checks and landing guard still decide.
 fn open_side(
     center: Vec3,
     axis: [i64; 2],
     half: i64,
     across: i64,
     ends: [i64; 2],
-    solids: &[sim::ground::scene::Solid],
+    (solids, high): (&[sim::ground::scene::Solid], i64),
 ) -> Option<i64> {
-    use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS, cut_round};
+    use sim::ground::{BODY_LOW, HUMAN_RADIUS, cut_round};
     let blocked = |along, side| {
         let a = Load::stand_at([0, 0], axis, [along, 0]);
         let b = Load::stand_at([0, 0], axis, [0, side]);
@@ -4073,7 +4079,7 @@ fn open_side(
         }
         solids.iter().any(|s| {
             s.y1 > BODY_LOW * 1000
-                && s.y0 < BODY_HIGH * 1000
+                && s.y0 < high * 1000
                 && cut_round(&s.ring, [point.x, point.z], HUMAN_RADIUS)
         })
     };
@@ -5116,7 +5122,7 @@ mod station_tests {
                 1_500_000,
                 500_000,
                 [-800_000, 800_000],
-                pieces,
+                (pieces, sim::ground::BODY_HIGH),
             )
         };
         assert_eq!(side(1_500_000, &pieces), None);
@@ -5130,6 +5136,31 @@ mod station_tests {
         assert_eq!(side(1_500_000, &pieces), Some(-500_000));
         pieces[0].y1 = sim::ground::BODY_LOW * 1000;
         assert_eq!(side(1_500_000, &pieces), None);
+    }
+
+    // #8145: two walls and a tie from one to the other, 1.80 m up. A usual body walks out under the tie, so either side
+    // of a part between the walls will do. One whose head is over it would be shut in: both stand outside.
+    #[test]
+    fn working_side_of_a_taller_body_is_the_one_it_can_leave() {
+        use sim::ground::scene::Solid;
+        let wall = |x0, x1, z0, z1, y0, y1| Solid {
+            ring: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]],
+            y0,
+            y1,
+            loose: false,
+            lying: false,
+        };
+        let pieces = [
+            wall(-1_600_000, -1_500_000, 0, 1_100_000, 0, 2_500_000),
+            wall(1_500_000, 1_600_000, 0, 1_100_000, 0, 2_500_000),
+            wall(-1_500_000, 1_500_000, 1_100_000, 1_200_000, 1_800_000, 1_900_000),
+        ];
+        let side = |high| {
+            let ends = [-800_000, 800_000];
+            open_side(Vec3::ZERO, [1_500_000, 0], 1_500_000, 500_000, ends, (&pieces, high))
+        };
+        assert_eq!(side(sim::ground::BODY_HIGH), None);
+        assert_eq!(side(2_000), Some(-500_000));
     }
 
     #[test]

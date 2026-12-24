@@ -462,6 +462,13 @@ impl Surface {
         Ok(())
     }
 
+    /// Whether nothing hangs too low for `body` on the straight way from `a` to `b` (#8145).
+    pub fn head_clear(&self, body: &Body, a: Vec3, b: Vec3) -> bool {
+        let terrain = self.cut.terrain.as_deref();
+        let (a, b) = ([a.x, a.z], [b.x, b.z]);
+        self.cut.headroom.permits(terrain, body.extent(), a, b)
+    }
+
     /// Refused where something hangs too low for `body` over `at` itself, wherever it stands now (#9691).
     pub(crate) fn check_headroom_at(&self, body: &Body, at: Vec3) -> R<()> {
         let mut there = *body;

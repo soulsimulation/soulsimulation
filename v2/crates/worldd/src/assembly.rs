@@ -131,7 +131,7 @@ use sim::activity::carry::{
 };
 use sim::activity::seating::{Seating, Target};
 use sim::activity::{Activities, Tested};
-use sim::ground::scene::{slot_points, xform_to};
+use sim::ground::scene::{Room, slot_points, xform_to};
 use sim::structure::Structure;
 
 type R<T> = Result<T, Refusal>;
@@ -1144,6 +1144,11 @@ fn radius_of(around: &Around, body: Id) -> i64 {
     (around.body)(body)
         .map_or(replica::kinds::sizes::Size::Standard, |(_, b)| b.size)
         .radius_mm()
+}
+
+/// The room `body` takes where it stands ([`radius_of`], and to its own head: #8145).
+fn room_of(around: &Around, body: Id) -> Room {
+    (around.body)(body).map_or(sim::ground::HUMAN_RADIUS.into(), |(_, b)| Room::of(&b))
 }
 
 /// How far apart the points of a walk to a new point are asked of the ground, µm (#5612): what the ground leaves out
@@ -4680,7 +4685,7 @@ impl Assembly {
         at: (Vec3, Quat),
         hold: bool,
         (feet, reach): (i64, i64),
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
     ) -> R<()> {
         let target = Target {
             to: Frame {
@@ -4705,7 +4710,7 @@ impl Assembly {
                 &target,
                 (feet, reach),
                 &[],
-                radius,
+                room,
             )
             .and_then(|()| {
                 self.seating
@@ -4738,7 +4743,7 @@ impl Assembly {
         (holder, k, at, turned): (Id, u64, Vec3, Quat),
         ground: Id,
         (feet, reach): (i64, i64),
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
     ) -> R<()> {
         self.aim(tree, activity, ground)?;
         // Turned as the slot, or a half turn from it for a part the same either way (`turned`: its pose on the ground).
@@ -4774,7 +4779,7 @@ impl Assembly {
                 &target,
                 (feet, reach),
                 &[],
-                radius,
+                room,
             )
             .and_then(|()| {
                 self.seating
@@ -4977,7 +4982,7 @@ impl Assembly {
             let w = from.1.rotate(e).map_err(pose_err)?;
             Ok(Vec3::new(from.0.x + w.x, p.y, from.0.z + w.z))
         };
-        let cut_by = |radius: i64, at: Vec3| {
+        let cut_by = |room: Room, at: Vec3| {
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -4985,22 +4990,26 @@ impl Assembly {
                 Frame { node: to, slot },
                 place,
                 seat_turn,
-                radius,
+                room,
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
         };
         type Way = Result<Vec3, Option<replica::kinds::sizes::Size>>;
         let retake = |c: &Carrier, base: Vec3| -> R<Way> {
-            let own = radius_of(around, c.body);
+            let own = room_of(around, c.body);
             let reaches = |p: Vec3| out_of_reach(&[moved(c, p)], end).is_ok();
             let walk_now = |p: Vec3| now_of(p).is_ok_and(|w| walkable(c.body, c.feet, w));
-            let find = |r: i64| retake_point(end.0, base, &|p| cut_by(r, p), &reaches, &walk_now);
+            let find = |r: Room| retake_point(end.0, base, &|p| cut_by(r, p), &reaches, &walk_now);
             if let Some(p) = find(own)? {
                 return Ok(Ok(now_of(p)?));
             }
             for class in replica::kinds::sizes::Size::ALL.iter().rev() {
-                if class.radius_mm() < own && find(class.radius_mm())?.is_some() {
+                let narrower = Room {
+                    radius: class.radius_mm(),
+                    ..own
+                };
+                if narrower.radius < own.radius && find(narrower)?.is_some() {
                     return Ok(Err(Some(*class)));
                 }
             }
@@ -5028,6 +5037,14 @@ impl Assembly {
             .filter(|c| !off.iter().any(|o| o.body == c.body))
             .copied()
             .collect();
+        // As wide as a standard body, and to the tallest carrier's head (#8145).
+        let widest = Room {
+            high: (judged.iter())
+                .map(|c| room_of(around, c.body).high)
+                .max()
+                .unwrap_or(sim::ground::BODY_HIGH),
+            radius: sim::ground::HUMAN_RADIUS,
+        };
         let clear = |at| {
             if let Some(w) = world {
                 w.record.site_boxes();
@@ -5039,7 +5056,7 @@ impl Assembly {
                 Frame { node: to, slot },
                 place,
                 seat_turn,
-                sim::ground::HUMAN_RADIUS,
+                widest,
                 at,
             )
             .is_ok_and(|inside| !inside)
@@ -5555,12 +5572,12 @@ impl Assembly {
                 &target,
                 (feet, reach),
                 &walking,
-                &|b| radius_of(around, b),
+                &|b| room_of(around, b),
             )
             .map_err(|r| {
-                let radius = |b| radius_of(around, b);
+                let room = |b| room_of(around, b);
                 let stated =
-                    self.place_refused(tree, (activity, part), &target, &radius, &walking, r);
+                    self.place_refused(tree, (activity, part), &target, &room, &walking, r);
                 Self::state(&mut self.stated, activity, stated)
             })?;
         if let Some(r) = swept {
@@ -5578,7 +5595,8 @@ impl Assembly {
         // #5547: judged by the ground's own cut (`cut_round`), not a circle of the radius and margin: the strangers'
         // back stood 341 mm from a post, clear of that circle and off the cut ground, and the put was refused
         // `off-surface` at its commit.
-        // #7230: each carrier by its own size class's radius, as the walkers' map cuts round that class.
+        // #7230: each carrier by its own size class's radius, as the walkers' map cuts round that class; #8145: and to
+        // its own head, as the walkers' ground lets it stand there.
         let inside = |body: Id, at: Vec3| {
             sim::ground::scene::cut_at(
                 tree,
@@ -5587,7 +5605,7 @@ impl Assembly {
                 target.to,
                 place,
                 seat_turn,
-                radius_of(around, body),
+                room_of(around, body),
                 at,
             )
             .map_err(|e| refusal("seating.unread", e))
@@ -5903,7 +5921,7 @@ impl Assembly {
         tree: &Tree,
         (activity, part): (Id, Id),
         target: &Target,
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
         walking: &[Id],
         r: Refusal,
     ) -> Stated {
@@ -5913,7 +5931,7 @@ impl Assembly {
         let who = || {
             let ground = self.seating.ground;
             sim::ground::scene::stands_in_but(
-                tree, ground, part, to, place, turn, radius, &body, walking,
+                tree, ground, part, to, place, turn, room, &body, walking,
             )
             .ok()
             .flatten()
@@ -6472,14 +6490,14 @@ impl Assembly {
 
     /// The seatings whose track has ended by `now`, written on `tree`: each waits in [`Assembly::ready`], or is refused
     /// into [`Assembly::refused`], the part left in its crew's slot. A body where the part goes is judged by its
-    /// `radius` (mm, its size class's: #7566), as the put judged it.
+    /// `room` (its size class's: #7566; to its own head: #8145), as the put judged it.
     pub fn due(
         &mut self,
         tree: &mut Tree,
         acts: &Activities,
         mint: &mut Minter,
         now: Micros,
-        radius: &dyn Fn(Id) -> i64,
+        room: &dyn Fn(Id) -> Room,
     ) {
         let ended: Vec<Id> = self
             .setting
@@ -6517,11 +6535,11 @@ impl Assembly {
                         &s.target,
                         (s.feet, s.reach),
                         &[],
-                        radius,
+                        room,
                     )
                     .map_err(|r| {
                         let at = (activity, s.part);
-                        let stated = self.place_refused(tree, at, &s.target, radius, &[], r);
+                        let stated = self.place_refused(tree, at, &s.target, room, &[], r);
                         Self::state(&mut self.stated, activity, stated)
                     })?;
                 self.seating
@@ -8949,7 +8967,7 @@ mod tests {
         let mut proposal = world.tree.frozen();
         asm.ready.clear();
         asm.due(&mut proposal, &world.acts, &mut world.mint, end, &|_| {
-            sim::ground::HUMAN_RADIUS
+            sim::ground::HUMAN_RADIUS.into()
         });
         assert!(asm.committing.contains_key(&key));
         assert_eq!(asm.ready.len(), 1);
@@ -12011,11 +12029,11 @@ mod tests {
             let by = (w.mint.mint().expect("an id"), w.mint.mint().expect("an id"));
             let before = w.tree.to_state();
             let s = w.stranger;
-            let radius = |b: Id| {
+            let radius = |b: Id| -> Room {
                 if b == s {
-                    size.radius_mm()
+                    size.radius_mm().into()
                 } else {
-                    Size::Standard.radius_mm()
+                    Size::Standard.radius_mm().into()
                 }
             };
             let got = w.asm.settle(
