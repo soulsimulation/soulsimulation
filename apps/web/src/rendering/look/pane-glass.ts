@@ -62,8 +62,10 @@ export const paneGlass = {
   sunlight: 0,
   /** By how much the uneven thickness gathers and thins that light, as a share. */
   ripple: 0.35,
-  /** Coloured light is drawn this much brighter than the glass leaves it. */
-  sunBright: 1,
+  /** Coloured light keeps at least this share of the luminance white light would have there; 0: what the glass leaves. */
+  sunBright: 0,
+  /** How much of its hue it shows: 1 is the pane's own, 0 is white. */
+  sunHue: 1,
   /** Share of it that a surface sends back as it came, without its own colour: 0 is a clean matt body. */
   sunPale: 0,
 };
