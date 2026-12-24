@@ -372,18 +372,27 @@ function shrubGeometry(): THREE.BufferGeometry {
 }
 
 // ---------------------------------------------------------------- panorama/1
+const DEG = Math.PI / 180;
 /** #10191: where a large world's sea is, for the panorama's foot, which else knows its water by compass bearing from the eye:
- *  right from the middle of a small world, but from a large one's edge or from high up the shore stands elsewhere. A border
- *  farther than `OPEN_M` from the world's middle is where the drawing stops, not a shore: the sea goes on past it. At most
- *  `SEA_POINTS` corners, those kept that change the shore most. Null in a world of today's size and where there is no sea. */
-const OPEN_M = 12_000, SEA_POINTS = 48;
-export function openSea(m: WorldModel): V2[] | null {
-  const [x0, z0, x1, z1] = m.ground().extent; if (!largeGround([x0, z0, x1, z1])) return null;
+ *  right from the middle of a small world, but from a large one's edge or from high up the shore stands elsewhere. A corner
+ *  farther than `OPEN_M` from the world's middle is where the drawing stops: the sea and its shore go on past it. A border
+ *  that leaves the shore straight out to sea (to a far corner that lies within the bearings, `wet`) is no shore either: the
+ *  sea goes on beside it as far as the bearings say. At most `SEA_POINTS` corners, those kept that change the shore most.
+ *  Null in a world of today's size and where there is no sea. */
+const OPEN_M = 12_000, OPEN_TO_M = 3_000_000, SEA_POINTS = 48;
+export function openSea(m: WorldModel, wet: { from: number; to: number } | null = null): V2[] | null {
+  const [x0, z0, x1, z1] = m.ground().extent, mx = (x0 + x1) / 2, mz = (z0 + z1) / 2; if (!largeGround([x0, z0, x1, z1])) return null;
+  const isFar = ([x, z]: V2) => Math.abs(x - mx) > OPEN_M || Math.abs(z - mz) > OPEN_M, open = (v: number, mid: number) => (Math.abs(v - mid) > OPEN_M ? mid + Math.sign(v - mid) * OPEN_TO_M : v);
+  const past = ([x, z]: V2) => (((Math.atan2(x - mx, mz - z) / DEG - (wet?.from ?? 0)) % 360) + 360) % 360, span = wet ? wet.to - wet.from : 0;   // degrees past the first bearing
   for (const e of m.entities.values()) {
     const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'far-land/1') continue;
-    const pts = pointsOf(((e.params?.sea ?? d.params.sea?.default) as { pts?: unknown } | null | undefined)?.pts); if (pts.length < 3) continue;
-    const at = m.worldPose(e), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, open = (v: number, mid: number) => (Math.abs(v - mid) > OPEN_M ? mid + (v - mid) * 100 : v);
-    const out = pts.map(([x, z]): V2 => [open(x + at.x, mx), open(z + at.z, mz)]);
+    const at = m.worldPose(e), pts = pointsOf(((e.params?.sea ?? d.params.sea?.default) as { pts?: unknown } | null | undefined)?.pts).map(([x, z]): V2 => [x + at.x, z + at.z]); if (pts.length < 3) continue;
+    const out: V2[] = [];
+    pts.forEach((a, i) => {
+      const b = pts[(i + 1) % pts.length]; out.push([open(a[0], mx), open(a[1], mz)]); if (isFar(a) === isFar(b)) return;
+      const [near, far] = isFar(a) ? [b, a] : [a, b], f = past(far); if (!(f > 3 && f < span - 3)) return;
+      const n = past(near), end = (Math.min(n, 360 - n) <= Math.min(Math.abs(n - span), 360 - Math.abs(n - span)) ? wet!.from : wet!.to) * DEG; out.push([mx + Math.sin(end) * OPEN_TO_M, mz - Math.cos(end) * OPEN_TO_M]);
+    });
     while (out.length > SEA_POINTS) {
       const area = (i: number) => { const a = out[(i || out.length) - 1], b = out[i], c = out[(i + 1) % out.length]; return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])); };
       let least = 0; for (let i = 1; i < out.length; i++) if (area(i) < area(least)) least = i;
@@ -446,7 +455,7 @@ float seaThere(){
 void main(){
   // ground in the skirt is lit like the far land (sun and sky light on a level surface); water and ranges follow the sky
   vec3 c = vColor * mix(uGroundLit, vec3(uLight), clamp(vW, 0.0, 1.0));${sea ? `
-  float there = seaThere(); if (vWater.x >= 0.0) c = mix(vColor, vWater, there) * mix(uGroundLit, vec3(uLight), max(clamp(vW, 0.0, 1.0), there));` : ''}
+  float there = seaThere(); if (vWater.x >= 0.0) c = mix(vColor, vWater, there) * mix(uGroundLit, vec3(uLight), there);` : ''}
   // the long-range haze, then the scene's own air (the same exp² fog as every lit thing, up to the view's reach)
   float farF = (1.0 - exp(-vD / uVis)) * vHz;
   c = mix(c, uHaze * uLight, clamp(farF, 0.0, 0.94));
@@ -459,7 +468,6 @@ void main(){
   ${GRADE_GLSL}
 }`;
 type Range = { from: number; to: number; d: number; h: number; rough: number; c: RGB; c2: RGB | null; bands: number; haze: number; seed: number; profile: number[] | null; foot: number };
-const DEG = Math.PI / 180;
 const tmpV = new THREE.Vector3();
 function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   const P = ctx.params, m = ctx.model, seed = (ctx.entity.seed ?? 0) | 0;
@@ -477,14 +485,14 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   if (water) while (water.to <= water.from) water.to += 360;
   const tcol = new THREE.Color(); terrainColorFor((m.state as { ground?: { palette?: string } }).ground?.palette)(tcol, m.constants.base, 0, m.constants.base, 0, 0);
   const ground: RGB = isHex(P.ground) ? rgb(P.ground) : [tcol.r, tcol.g, tcol.b];   // default: the terrain palette's plain
-  const pos: number[] = [], col: number[] = [], far: number[] = [], sea = openSea(m), wet: number[] = [];   // wet: each corner's water, below 0 on a range
+  const pos: number[] = [], col: number[] = [], far: number[] = [], sea = openSea(m, water), wet: number[] = [];   // wet: each corner's water, below 0 on a range
   const dir = (b: number): [number, number] => [Math.sin(b * DEG), -Math.cos(b * DEG)];
   const vert = (b: number, y: number, c: RGB, D: number, hz: number, layer: number, w?: RGB) => { if (sea) wet.push(...(w ?? [-1, -1, -1])); const [dx, dz] = dir(b); pos.push(dx, y, dz); col.push(c[0], c[1], c[2]); far.push(D, hz, layer); };
   // ---- skirt below the horizon (layer 0): ground or water per bearing, rows by fraction of the horizon distance
   const inWater = (b: number) => { if (!water) return 0; let x = b; while (x < water.from) x += 360; const t = x - water.from, span = water.to - water.from; return t > span ? 0 : sstep(0, 2.5, t) * sstep(0, 2.5, span - t); };
   const ROWS = [1, 0.62, 0.34, 0.16, 0.06, 0];
   const seaC = water ?? (sea && { c: rgb('#5d93b8'), far: rgb('#a9c7dc') });
-  const corner = (b: number, f: number): [RGB, number, number, RGB] => { const w = inWater(b), wc = mix(seaC?.c ?? ground, seaC?.far ?? ground, Math.pow(f, 0.6)), gc = mul(ground, 0.97 + 0.06 * vn1(b / 7, seed)); return [mix(gc, wc, w), -(f || 0.0001), -(0.5 + w), wc]; };
+  const corner = (b: number, f: number): [RGB, number, number, RGB] => { const w = sea ? 0 : inWater(b), wc = mix(seaC?.c ?? ground, seaC?.far ?? ground, Math.pow(f, 0.6)), gc = mul(ground, 0.97 + 0.06 * vn1(b / 7, seed)); return [mix(gc, wc, w), -(f || 0.0001), -(0.5 + w), wc]; };
   for (let s = 0; s < 360; s += 1) {
     const b0 = s, b1 = s + 1;
     for (let r = 1; r < ROWS.length; r++) {
