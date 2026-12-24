@@ -19,8 +19,8 @@ const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
 /** What a change under mars/ alone runs: full scope, less the v2 legs that never read it (#9723). */
 const MARS = FULL.filter(n => !n.startsWith('v2-') || ['v2-client', 'v2-optimised'].includes(n));
 // Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-speed-bars, the facts legs),
-// and the templates' walk, which only a template selects (#10160).
-const BY_DIFF = JOBS.filter(j => !j.fullOnly && j.name !== 'v2-walk').map(j => j.name);
+// and the templates' walk and Eden's uses, which only a template selects (#10160, #10448).
+const BY_DIFF = JOBS.filter(j => !j.fullOnly && j.name !== 'v2-walk' && j.name !== 'v2-eden-uses').map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest, decoder, floaters, set-down and template tests, which only their own paths select (K36b, #6669, #5744, #8771, #9806, #10061). */
 const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters' && n !== 'set-down' && n !== 'template-clear');
 /** The same with the playtest, set-down and template tests, for a diff that also changes a kind. */
@@ -901,7 +901,20 @@ test('#10160: a change under worlds/templates walks every template on the pull r
   }
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
   assert.match(ci, /^if \[\[ \$leg == walk \]\]; then step walk node tools\/walk-gate\/walk\.mjs; fi$/m);
-  assert.match(ci, /^if \[\[ \$leg == walk \]\]; then step eden-uses eden_uses; fi$/m);
+});
+
+test('#10448: a change of Eden\'s template runs two of its facts tests on the pull request; no other template does, and the full runs have them in their facts legs', () => {
+  const job = JOBS.find(j => j.name === 'v2-eden-uses');
+  assert.deepEqual([job.leg, job.pnpm, job.heavy], ['eden-uses', true, undefined]);
+  for (const event of ['pull_request', 'merge_group'])
+    assert.ok(run('--files', 'worlds/templates/eden-2026.json', '--event', event, '--labels', '["ci:run"]').matrix.includes('v2-eden-uses'), event);
+  for (const f of ['worlds/templates/mars-two.json', 'worlds/templates/eden-district.json', 'content/worlds/eden/map.json', 'v2/crates/sim/src/lib.rs']) assert.ok(!names([f]).includes('v2-eden-uses'), f);
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const full = run('--files', '', '--event', event).matrix;
+    assert.ok(full.includes('v2-facts-worldd-0') && !full.includes('v2-eden-uses'), event);
+  }
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  assert.match(ci, /^if \[\[ \$leg == eden-uses \]\]; then step eden-uses eden_uses; fi$/m);
 });
 
 test('#9136: no job may only report: none is marked to, and qualify, whose result ci-ok reads, lets none fail quietly', () => {
