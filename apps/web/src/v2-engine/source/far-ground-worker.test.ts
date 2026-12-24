@@ -66,7 +66,7 @@ type Square = [number, number, string, number, number];
 const squaresAt = (v: number): Square[] => [[0, 0, sha('q0'), 5, 0], [1, 0, sha(v < 10 ? 'q1' : 'q1 dug'), 5, 0]];
 const sheetAt = (v: number) => { const squares = squaresAt(v), hash = sha(JSON.stringify(squares)); return { hash, file: JSON.stringify({ x: 0, z: 0, hash, squares }) }; };
 const nodeAt = (v: number) => new Map<number, unknown>([[1, id], [2, 'eden:ground@1'],
-  [6, new Map<number, unknown>([[24, 64_000], [25, new Map<number, unknown>([[1, 1], [2, [[0, 0, Buffer.from(sheetAt(v).hash, 'hex'), 9]]]])], [103, 'souls:desert']])],
+  [6, new Map<number, unknown>([[24, 64_000], [25, new Map<number, unknown>([[1, 1], [2, [[0, 0, Buffer.from(sheetAt(v).hash, 'hex'), 9]]], [3, [0, -64, 512, 192]]])], [103, 'souls:desert']])],
   [7, new Map<number, unknown>([[2, [0, 0, 0]], [3, [1 << 30, 0, 0, 0]]])]]);
 Object.assign(globalThis, {
   farSnapshot: (v: number) => encode([nodeAt(v)]),
@@ -141,6 +141,7 @@ test('a large ground comes from afar with the first picture, its squares as they
     const ground = (first[1] as { s: { nodes: NodeRec[] } }).s.nodes[0]!;
     assert.equal(ground.tiles, undefined);
     assert.deepEqual(ground.far, [{ x: 0, z: 0, hash: sheetAt(0).hash, bytes: 9 }]);
+    assert.deepEqual(ground.farBox, [0, -64, 512, 192], 'how far the ground goes');
     assert.equal(ground.groundPalette, 'souls:desert');
     await w.want([[1, 0]]);
     const square = w.grounds().at(-1)!;
