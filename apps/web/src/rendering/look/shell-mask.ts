@@ -16,8 +16,8 @@ export class ShellMask {
   /** Is there a place the ball would fit and cannot reach? If not (the shell is still loading, or too open), the box alone
    *  is all there is to go by; corners too tight for the ball do not count. */
   closed = false;
-  private readonly box: VolumeBox;
-  private readonly grid: VolumeGrid;
+  readonly box: VolumeBox;
+  readonly grid: VolumeGrid;
   /** Cells added at the sides and the top, so that the ball can go round a shell that fills the box. */
   private readonly pad: number;
   private readonly size: readonly [number, number, number];
@@ -36,6 +36,17 @@ export class ShellMask {
   }
   /** 1 in the open inside, 0 outside and in the shell itself: a wall's cell is read from both of its sides. */
   at(x: number, y: number, z: number): number { return this.cells[this.index(x, y, z)] === INSIDE ? 1 : 0; }
+  /** The same, but a wall's cell takes part by how much of what is around it is inside: 1 for a rib that stands inside,
+   *  about a half where inside and outside meet. Kept dark, those cells would show as a stencil of squares on the wall. */
+  share(x: number, y: number, z: number): number {
+    const at = this.index(x, y, z), [nx, ny] = this.size, here = this.cells[at];
+    if (here !== WALL) return here === INSIDE ? 1 : 0;
+    let inside = 0, outside = 0;
+    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const near = this.cells[at + (k * ny + j) * nx + i]; if (near === INSIDE) inside++; else if (near === OUTSIDE) outside++;
+    }
+    return inside && inside / (inside + outside);
+  }
   outside(x: number, y: number, z: number): boolean { const i = this.index(x, y, z); return i < 0 || this.cells[i] === OUTSIDE; }
 
   private index(x: number, y: number, z: number): number {

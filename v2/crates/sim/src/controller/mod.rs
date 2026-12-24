@@ -723,6 +723,9 @@ pub struct Controller {
     /// Where each body not being carried across a link stands, kept as the bodies move: "who is near" (N16). A body
     /// the world carries by its own rule (N10's walk-out) stays on its node, and in the index.
     near: Index,
+    /// Which way each body held in a place would lie there, head to feet, on the floor it is marked on, 1 m long
+    /// ([`Controller::mark_held`]).
+    held_along: BTreeMap<Id, [i64; 2]>,
     /// The bodies being carried across a link now, out of `near` while they cross (#6719: a walker still sees them,
     /// through their frames, [`Controller::crossers`]).
     crossing: BTreeSet<Id>,
@@ -965,6 +968,7 @@ impl Controller {
     pub fn remove(&mut self, body: Id) -> bool {
         self.woken.remove(&body);
         self.near.remove_body(body);
+        self.held_along.remove(&body);
         self.crossing.remove(&body);
         let was = self
             .bodies
@@ -1304,9 +1308,10 @@ impl Controller {
     }
 
     /// Enters `body`, held in a slot, among the near at `at` (x, z, µm) on `node`: where it is held on the floor its
-    /// seat stands on, so who is near sees it there and not where it last stood (#6995). False, and nothing marked, when
-    /// it is not held in a slot.
-    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2]) -> bool {
+    /// seat stands on, so who is near sees it there and not where it last stood (#6995). `front` is the way its place
+    /// faces on that floor, 1 m long: somebody lying there has the feet that way. False, and nothing marked, when it is
+    /// not held in a slot.
+    pub fn mark_held(&mut self, body: Id, node: Id, at: [i64; 2], front: [i64; 2]) -> bool {
         let held = self
             .rested
             .get(&body)
@@ -1316,7 +1321,22 @@ impl Controller {
             return false;
         }
         self.near.put_body(body, node, at);
+        self.held_along.insert(body, front);
         true
+    }
+
+    /// The way `b` lies, head to feet, on the floor where the near have it (x, z, 1 m long); `None` for one that does not
+    /// lie (#10258). One on the ground lies the way it faced.
+    pub fn lies_along(&self, b: &Moved) -> Option<[i64; 2]> {
+        // Nobody who moves over the ground lies: most of those near a walker are asked no further.
+        if b.linear != Vec3::ZERO || self.input(b.id)?.stance != Stance::Lie {
+            return None;
+        }
+        if b.pose.support == Support::Slot {
+            return self.held_along.get(&b.id).copied();
+        }
+        let front = b.pose.orientation.rotate(Vec3::new(1_000_000, 0, 0)).ok()?;
+        Some([front.x, front.z])
     }
 
     /// Hands `body`, held in a slot, over into `frame`, another slot, at `position` in its frame turned by `turn`, for
@@ -1375,6 +1395,7 @@ impl Controller {
             placed.pose,
         )?;
         self.woken.remove(&body);
+        self.held_along.remove(&body);
         if let Some(s) = self.bodies.get_mut(&body) {
             s.moved = placed.with_height(s.build.height_mm);
             s.ground = Ground::Dry;
@@ -2027,6 +2048,11 @@ impl Controller {
     /// The bodies as the mover last left them, in id order.
     pub fn bodies(&self) -> impl Iterator<Item = &Moved> {
         self.bodies.values().map(|s| &s.moved)
+    }
+
+    /// The bodies that rest in a slot, each as it sits there, in id order: none of them is among [`Controller::bodies`].
+    pub fn resting(&self) -> impl Iterator<Item = &Moved> {
+        self.rested.values().map(|s| &s.moved)
     }
 
     /// Every body the controller holds, each once: those it steps and those resting in a slot (seated, lying, rising).

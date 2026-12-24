@@ -31,14 +31,14 @@
 //! Not here: other people (N7), the gaits' table (`crate::gaits`), the controller's resources (B1), facing (B1's
 //! separate input), drawing.
 
-use crate::ground::{Piece, SQUARE, Terrain};
+use crate::ground::{Piece, SQUARE, Terrain, exits};
 use replica::effects::{Refusal, TransferRec};
 use replica::ids::{Id, Scope};
 use replica::pose::{
     ControllerInput, Frame, HandOff, Mode, Owner, Pose, Quat, Scene, Support, Vec3,
 };
 use replica::time::Micros;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Slides a step may take before it stops where it stands.
@@ -313,6 +313,14 @@ impl Body {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`Surface::keeps`] asked for the nearest point.
+    pub(crate) static NEAREST_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many pieces [`Surface::nearest_within`] has read the triangles of, each time it read them.
+    pub(crate) static PIECES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn cell(v: i128) -> i64 {
     (v as i64).div_euclid(SQUARE * 1000)
 }
@@ -460,6 +468,20 @@ impl Surface {
             return refuse("no-route", "not enough headroom");
         }
         Ok(())
+    }
+
+    /// Whether nothing hangs too low for `body` on the straight way from `a` to `b` (#8145).
+    pub fn head_clear(&self, body: &Body, a: Vec3, b: Vec3) -> bool {
+        let terrain = self.cut.terrain.as_deref();
+        let (a, b) = ([a.x, a.z], [b.x, b.z]);
+        self.cut.headroom.permits(terrain, body.extent(), a, b)
+    }
+
+    /// The outlines about `bb` (µm), grown by its radius, of what hangs too low for `body` alone:
+    /// [`crate::ground::Headroom::low`].
+    pub(crate) fn low_over(&self, body: &Body, bb: [i64; 4]) -> Vec<Vec<crate::ground::scene::Xz>> {
+        let terrain = self.cut.terrain.as_deref();
+        self.cut.headroom.low(terrain, body.extent(), bb)
     }
 
     /// Refused where something hangs too low for `body` over `at` itself, wherever it stands now (#9691).
@@ -623,6 +645,98 @@ impl Surface {
                     && (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
             })
         })
+    }
+
+    /// The nearest legal point to `at` and its piece, as [`exits::nearest`] gives them.
+    pub fn nearest(&self, at: Vec3) -> Option<(u32, Vec3)> {
+        self.nearest_where(at, &|_| true)
+    }
+
+    /// What [`exits::nearest_where`] gives for all of this surface's pieces, found from those about `at` (#10197): the
+    /// clock asks it where a walk out of a door stands on the open ground, and that is as large as the world.
+    ///
+    /// The cells about `at` are read, then those twice as far out. A piece none of the cells read has is farther off
+    /// than they reach, so a point nearer than that is the nearest of all, and the first of several as near.
+    pub fn nearest_where(&self, at: Vec3, ok: &dyn Fn(Vec3) -> bool) -> Option<(u32, Vec3)> {
+        self.nearest_within(at, i64::MAX, ok)
+    }
+
+    /// [`Self::nearest_where`] for a caller that takes no point farther than `most` (µm) from `at`: the search ends
+    /// there. A point is up to 1.5 mm off the edge it was found by, so one a little farther than `most` can still come:
+    /// the caller's own bound stays its own.
+    pub fn nearest_within(
+        &self,
+        at: Vec3,
+        most: i64,
+        ok: &dyn Fn(Vec3) -> bool,
+    ) -> Option<(u32, Vec3)> {
+        let last = (i128::from(most) + 2_000).pow(2);
+        let (i, j) = (cell(at.x.into()), cell(at.z.into()));
+        let Cut { pieces, cells, .. } = &*self.cut;
+        let numbered = |q: u32| (q, &pieces[q as usize].piece);
+        let mut skip = Vec::new();
+        let mut own = cells.get(&(i, j)).into_iter().flat_map(|qs| qs.iter());
+        if let Some(&q) = own.find(|&&q| exits::piece_of([numbered(q).1], at).is_some()) {
+            if ok(at) {
+                return Some((q, at));
+            }
+            skip.push(q);
+        }
+        let mut out = 1;
+        loop {
+            // As many cells as there are, or more: every piece then.
+            let all = (2 * out + 1) * (2 * out + 1) >= cells.len() as i64;
+            let read: Vec<u32> = if all {
+                (0..pieces.len() as u32).collect()
+            } else {
+                let columns =
+                    (i - out..=i + out).flat_map(|i| cells.range((i, j - out)..=(i, j + out)));
+                let of: BTreeSet<u32> = columns.flat_map(|(_, qs)| qs.iter().copied()).collect();
+                of.into_iter().collect()
+            };
+            let off = |skip: &[u32]| {
+                #[cfg(test)]
+                PIECES_READ.set(PIECES_READ.get() + read.len());
+                exits::nearest_off(read.iter().map(|&q| numbered(q)), at, skip)
+            };
+            let reach = (i128::from(out) * i128::from(SQUARE) * 1000).pow(2);
+            while let Some((d, q, p)) = off(&skip)
+                && (all || d <= reach)
+                && d <= last
+            {
+                if ok(p) {
+                    return Some((q, p));
+                }
+                skip.push(q);
+            }
+            if all || last <= reach {
+                return None;
+            }
+            out *= 2;
+        }
+    }
+
+    /// Whether `crate::ground::exits::nearest` gives `at` back: a triangle holds it, or it is a triangle's centre as
+    /// rounded to whole µm, which can lie just off a very thin one. Off every triangle `nearest` gives no other point
+    /// of its own, so only for such a centre is it asked: elsewhere off the ground the answer is no from the point's own
+    /// cell.
+    pub fn keeps(&self, at: Vec3) -> bool {
+        self.holds([at.x, at.z])
+            || self.centres([i128::from(at.x), i128::from(at.z)]) && {
+                #[cfg(test)]
+                NEAREST_ASKED.set(NEAREST_ASKED.get() + 1);
+                self.nearest(at).is_some_and(|(_, p)| p == at)
+            }
+    }
+
+    /// Whether `p` is the rounded centre of a triangle. A centre lies within its triangle's least and most along each
+    /// axis, rounded too, so the cell it is in has the triangle's piece.
+    fn centres(&self, p: [i128; 2]) -> bool {
+        let qs = self.cut.cells.get(&(cell(p[0]), cell(p[1])));
+        qs.into_iter()
+            .flat_map(|qs| qs.iter())
+            .flat_map(|&q| &self.cut.pieces[q as usize].tris)
+            .any(|(v, ..)| (0..2).all(|k| (v[0][k] + v[1][k] + v[2][k]) / 3 == p[k]))
     }
 
     /// The piece and triangle holding `p`, other than piece `not`.
@@ -1099,3 +1213,6 @@ impl Floors for std::collections::BTreeMap<Id, Surface> {
         (build.size == replica::kinds::sizes::Size::Standard).then_some(self)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -2759,6 +2759,11 @@ impl Runner {
         !self.ended && !self.leaving && !self.effected && self.hand == Some(self.at)
     }
 
+    /// Whether the effect's instant has come: from then on what the act was asked with may be where the act put it.
+    pub fn landed(&self) -> bool {
+        self.effected
+    }
+
     fn effect_now(&mut self) {
         if !self.effected {
             self.effected = true;
@@ -2936,8 +2941,9 @@ impl Runner {
                 if arm_reach.is_none() {
                     self.arm = ArmPlan::Wide;
                 }
-                // A thing argument's place is read now, at the step's start (F14).
-                let Some(node) = host.read(on.unwrap_or(self.node)) else {
+                // A thing argument's place is read now, at the step's start (F14): where it stands, not the whole of
+                // it (#10197).
+                let Some((stands_in, place)) = host.placed(on.unwrap_or(self.node)) else {
                     // #9728: a leave has nothing to walk to once its thing is gone: the body stays where it is.
                     if self.leave {
                         self.planning = false;
@@ -2946,9 +2952,9 @@ impl Runner {
                     return self.end(host, name("node-gone"));
                 };
                 let to = Vec3::new(
-                    node.position.x.saturating_add(at.x),
-                    node.position.y.saturating_add(at.y),
-                    node.position.z.saturating_add(at.z),
+                    place.x.saturating_add(at.x),
+                    place.y.saturating_add(at.y),
+                    place.z.saturating_add(at.z),
                 );
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
@@ -2964,7 +2970,7 @@ impl Runner {
                 .saturating_add(host.reach_more().max(0));
                 // An arm reaches from the shoulder: the body's class adds nothing to it (as for a hand's place).
                 let reach = arm_reach.unwrap_or(reach);
-                let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
+                let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
                 if self.timer.is_none() {
@@ -3078,7 +3084,9 @@ impl Runner {
                 Next::Walk(Box::new(walk))
             }
             // #9728: nor has it anything to make a move at; the effect the move would land comes with the steps' end.
-            Step::Move { on, .. } if self.leave && host.read(on.unwrap_or(self.node)).is_none() => {
+            Step::Move { on, .. }
+                if self.leave && host.placed(on.unwrap_or(self.node)).is_none() =>
+            {
                 if self.hand == Some(self.at) {
                     self.hand = None;
                 }
@@ -3179,7 +3187,7 @@ impl Runner {
             // The thing is in the body's hand: its parent in the tree is the body (B4's take).
             Step::UseHeld => {
                 let body = host.body();
-                if host.read(self.node).and_then(|n| n.parent) != Some(body) {
+                if host.placed(self.node).and_then(|(stands_in, _)| stands_in) != Some(body) {
                     return self.end(host, name("not-held"));
                 }
                 if self.hand == Some(self.at) {

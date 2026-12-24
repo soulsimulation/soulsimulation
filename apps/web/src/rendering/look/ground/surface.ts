@@ -120,7 +120,14 @@ float groundSparkle = 0.0, groundTouch = 0.0;
     // right behind a thing its shadow begins a little late, and a bright line would run along its foot
     if ( field.r > 0.3 && uGroundSun.y > 0.0 ) groundTouch = smoothstep( 0.54, 0.70, texture2D( uGroundField, gUv + normalize( uGroundSun.xz + 1e-4 ) * 0.22 * uGroundRegion.z ).r ) * step( 0.02, length( uGroundSun.xz ) );
   }
-  if ( gMap < 1.0 ) land += ( 1.0 - gMap ) * texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); // laid out from above too, coarsely
+  if ( gMap < 1.0 ) { // laid out from above too, coarsely; and out to the horizon by what is stored, drawn out over kilometres
+    vec4 wide = uGroundRegion.w * texture2D( uGroundFar, ( gp - uGroundFarAt ) * ${(1 / FAR).toFixed(8)} + 0.5 ); vec2 out_ = abs( gp - uGroundFarAt ); float beyond = smoothstep( ${f(FAR * 0.33)}, ${f(FAR * 0.47)}, max( out_.x, out_.y ) );
+    if ( beyond > 0.0 ) {
+      vec4 a = groundRaw( gp, 1.0 / 15000.0, vec2( 0.8829, 0.4695 ) ), b = groundRaw( gp, 1.0 / 47000.0, vec2( 0.6157, -0.7880 ) );
+      wide = mix( wide, vec4( 0.5 * a.x + 0.5 * b.x + 0.03, 0.4, smoothstep( 0.42, 0.74, 0.45 * a.y + 0.55 * b.y + 0.3 * ( a.w - 0.5 ) ), 0.5 ), beyond );
+    }
+    land += ( 1.0 - gMap ) * wide;
+  }
   float gather = smoothstep( 0.10, 0.70, field.g ), wild = 1.0 - tended, open = wild * ( 1.0 - gather );
   float steep = smoothstep( 0.96, 0.86, gN.y );
 

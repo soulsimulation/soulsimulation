@@ -1439,6 +1439,26 @@ impl Town {
         }
     }
 
+    /// The open ground a standing body walks on, dry, and the height it stands at there (none: flat at 0), both shared:
+    /// what a thing driven over it is judged by, off the clock too (#4932).
+    pub fn open_ground(&self) -> Option<(Surface, Option<Arc<Terrain>>)> {
+        Some((self.surfaces.get(&self.ground)?.clone(), self.basis.tops()))
+    }
+
+    /// [`View::ground_solids_near`], with no view.
+    pub fn ground_solids_near(&self, bb: [i64; 4], skip: Id) -> Vec<crate::ground::scene::Solid> {
+        self.basis.index.solids_near(bb, skip).cloned().collect()
+    }
+
+    /// [`Town::ground_solids_near`], each with the thing on the ground whose it is (#10182).
+    pub fn boxes_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = (Id, &crate::ground::scene::Solid)> {
+        self.basis.index.boxes_near(bb, skip)
+    }
+
     pub fn surfaces_for(&self, size: Size) -> Option<&BTreeMap<Id, Surface>> {
         if size == Size::Standard {
             Some(&self.surfaces)
@@ -1459,8 +1479,20 @@ impl Town {
     /// a walk joins them. Ground a fence or a wall shuts off from where it stands is another part: false. Not a
     /// straight line: a body in a doorway may be stepped to a spot past the door's jamb, which a walk reaches round
     /// it. The world's step aside moves a still body only where this holds. Off the map (no dry ground within the
-    /// edge's rounding at either point): false.
+    /// edge's rounding at either point): false. So is a point with something too low over it for this body's head
+    /// (#8145): the map is cut for a usual one.
     pub fn may_walk_to(&self, body: &Body, to: Vec3) -> bool {
+        self.leads_to(body, to) && self.head_fits(body, node_of(body), to)
+    }
+
+    /// Whether the ground leads `body` to `to` of `node`, and only something too low there for its head keeps it off
+    /// (#8145): one whose head is lower may go there.
+    pub fn low_at(&self, body: &Body, node: Id, to: Vec3) -> bool {
+        node == node_of(body) && self.leads_to(body, to) && !self.head_fits(body, node, to)
+    }
+
+    /// [`Town::may_walk_to`] by the map alone.
+    fn leads_to(&self, body: &Body, to: Vec3) -> bool {
         let node = node_of(body);
         let Ok((map, ..)) = self.geometry(self.size_of(body.id)) else {
             return false;
@@ -1472,6 +1504,37 @@ impl Town {
             return false;
         };
         map.may_reach(a.piece, b.piece)
+    }
+
+    /// Whether nothing hangs too low for `body`'s head over the point `to` of `node`'s dry ground (#8145).
+    fn head_fits(&self, body: &Body, node: Id, to: Vec3) -> bool {
+        let on = self.surfaces_for(self.size_of(body.id));
+        on.and_then(|s| s.get(&node))
+            .is_none_or(|s| s.check_headroom_at(body, to).is_ok())
+    }
+
+    /// Whether something hangs too low for `body`'s head, though not for a usual one's, within `about` µm of it (#8145).
+    pub fn low_near(&self, body: &Body, about: i64) -> bool {
+        let on = self.surfaces_for(self.size_of(body.id));
+        node_of(body) == self.ground
+            && (on.and_then(|s| s.get(&self.ground))).is_some_and(|s| low_about(s, body, about))
+    }
+
+    /// Where `body` is to stand to work at `to` of `node`: there, or, where that lies under the edge of something too
+    /// low for its head, beside that edge, if it is no farther off than a walk's end may be
+    /// ([`crate::orders::ARRIVED`], #8145).
+    pub fn beside_low(&self, body: &Body, node: Id, to: Vec3) -> Vec3 {
+        let on = self.surfaces_for(self.size_of(body.id));
+        let Some(s) = on
+            .and_then(|s| s.get(&node))
+            .filter(|_| !self.head_fits(body, node, to))
+        else {
+            return to;
+        };
+        let at = |[x, z]: [i64; 2]| Vec3::new(x, to.y, z);
+        let rings = s.low_over(body, [to.x, to.z, to.x, to.z]);
+        let fits = |p: &[i64; 2]| self.may_walk_to(body, at(*p));
+        super::under::out_from(&rings, [to.x, to.z], crate::orders::ARRIVED, fits).map_or(to, at)
     }
 
     /// Where a walk of `body` to the point `to` of floor `node` (µm, its frame) ends (#9184): dry ground there for its
@@ -1489,7 +1552,8 @@ impl Town {
         let end = map.spot(node, to)?;
         let p = Vec3::new(end.at[0] * 1000, end.at[1] * 1000, end.at[2] * 1000);
         (start.is_none_or(|s| map.may_reach(s.piece, end.piece))
-            && !in_passage_indexed(buildings, passages, self.ground, node, p, None))
+            && !in_passage_indexed(buildings, passages, self.ground, node, p, None)
+            && self.head_fits(body, node, p))
         .then_some(p)
     }
 
@@ -1764,6 +1828,19 @@ impl Town {
         let l = &self.lines[i].1;
         let to = (l.to.x != i64::MIN).then_some([l.to.x, l.to.z]);
         Some((l.node, *l.points.get(l.next)?, to))
+    }
+
+    /// Every corner `body`'s line still goes by, in order, and its leg's end last, x and z µm in that node's frame (read
+    /// only).
+    pub fn corners_left(&self, body: Id) -> Option<(Id, Vec<[i64; 2]>)> {
+        let i = self.lines.binary_search_by_key(&body, |e| e.0).ok()?;
+        let l = &self.lines[i].1;
+        let mut left = l.points.get(l.next..)?.to_vec();
+        let (last, to) = (left.last()?, [l.to.x, l.to.z]);
+        if l.to.x != i64::MIN && *last != to {
+            left.push(to);
+        }
+        Some((l.node, left))
     }
 
     /// Off the clock thread: the ground as `part` leaves the tree `base` (a copy of this town's, as it stands when
@@ -2852,7 +2929,7 @@ impl Town {
     /// changed ground are listed in [`Town::stale`], and the lines of corners on it are dropped. A refused part
     /// installs nothing.
     pub fn install(&mut self, r: Rebuilt, part: &Part) -> Result<(), Refusal> {
-        self.install_then(r, part, || Ok(()))
+        self.install_then(&mut Some(r), part, || Ok(()))
     }
 
     /// The ground the installs cut again since the last call (#8794).
@@ -2867,15 +2944,19 @@ impl Town {
 
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
+    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
     pub fn install_then<T>(
         &mut self,
-        r: Rebuilt,
+        ground: &mut Option<Rebuilt>,
         part: &Part,
         commit: impl FnOnce() -> Result<T, Refusal>,
     ) -> Result<T, Refusal> {
+        let Some(r) = ground.as_ref() else {
+            return Err(refusal("edit.stale", "the prepared ground is taken"));
+        };
         // What the threads' route searches found joins the map before it changes (N17b): no scratch outlives its map.
         self.keep_scratches();
-        self.check_install(&r)?;
+        self.check_install(r)?;
         let mut p = part.clone();
         let mut effects: Vec<_> = r
             .prerequisites
@@ -2942,14 +3023,17 @@ impl Town {
             commit,
         )?;
         self.doors.next += p.effects.len() as u64;
-        let Rebuilt {
+        let Some(Rebuilt {
             mut touched,
             versions,
             fresh,
             classes,
             after,
             ..
-        } = r;
+        }) = ground.take()
+        else {
+            unreachable!("read above")
+        };
         for scratch in &mut self.scratches {
             scratch.other.clear();
         }
@@ -3283,7 +3367,7 @@ impl Town {
             Some((node, p))
         } else {
             self.surfaces.get(&ground).and_then(|s| {
-                crate::ground::exits::nearest_where(s.pieces(), at, &|p| dry(ground, p))
+                s.nearest_where(at, &|p| dry(ground, p))
                     .map(|(_, p)| (ground, p))
             })
         };
@@ -4032,7 +4116,7 @@ fn dist2_xz(a: [i64; 2], b: [i64; 2]) -> i128 {
 }
 
 /// The point of the segment `a`-`c` nearest `p` (x and z).
-fn nearest_on(p: [i64; 2], a: [i64; 2], c: [i64; 2]) -> [i64; 2] {
+pub(super) fn nearest_on(p: [i64; 2], a: [i64; 2], c: [i64; 2]) -> [i64; 2] {
     let e = [i128::from(c[0] - a[0]), i128::from(c[1] - a[1])];
     let l2 = e[0] * e[0] + e[1] * e[1];
     if l2 == 0 {
@@ -4549,6 +4633,9 @@ impl ClassGround for ClassGrounds<'_> {
     fn stand(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.stand(node, p)
     }
+    fn local(&self, size: Size, node: Id, w: Vec3) -> Option<Vec3> {
+        self.0.get(&size)?.local(node, w)
+    }
     fn passage(&self, size: Size, node: Id, p: Vec3) -> bool {
         self.0.get(&size).is_none_or(|g| g.passage(node, p))
     }
@@ -4607,6 +4694,10 @@ impl Ground for Grounds<'_> {
         let w = self.map.get().world(s.piece, s.at);
         let um = |v: [i64; 3]| Vec3::new(v[0] * 1000, v[1] * 1000, v[2] * 1000);
         Some((um(s.at), um(w)))
+    }
+
+    fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        self.map.get().local(node, w)
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
@@ -5143,6 +5234,13 @@ fn plan_on(
             .count(),
     };
     Ok((legs, ground, squares, metrics))
+}
+
+/// Whether something over `on` hangs too low for `body`'s head within `about` µm of it (#8145).
+fn low_about(on: &Surface, body: &Body, about: i64) -> bool {
+    let Vec3 { x, z, .. } = body.pose.position;
+    let bb = [x - about, z - about, x + about, z + about];
+    !on.low_over(body, bb).is_empty()
 }
 
 impl<'a> View<'a> {
@@ -5902,7 +6000,11 @@ impl<'a> View<'a> {
         if corners.is_empty() {
             // Standing where the line ends, on the edge of its piece: aim at the goal, and check again next call (as
             // each tick searched before #3167).
-            let mut l = line(vec![p, [to.x, to.z]], false);
+            let points = vec![p, [to.x, to.z]];
+            if let Some((by, whole)) = self.round_low(body, to, &points) {
+                return Ok(line(by, whole));
+            }
+            let mut l = line(points, false);
             l.check = 1;
             return Ok(l);
         }
@@ -5936,10 +6038,90 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
+        if let Some((by, to_it)) = self.round_low(body, to, &points) {
+            return Ok(line(by, whole || to_it));
+        }
         let (past, led) = self.round_lying(body, &mut points, past);
         let mut l = line(points, whole);
         (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
+    }
+
+    /// [`Town::low_near`], of the ground this view walks on.
+    pub(crate) fn low_near(&self, body: &Body, about: i64) -> bool {
+        node_of(body) == self.ground
+            && (self.surface_of(body)).is_some_and(|s| low_about(s, body, about))
+    }
+
+    /// The line `points` of a body whose head is higher than its ground is cut for, led round what hangs too low for it
+    /// ([`super::under`], #8145), and whether it goes all the way: to `to`, or to where the line ends. None where nothing
+    /// hangs over the line, and where no such way is found: then it goes on as it did, and a step it cannot take is
+    /// refused by name.
+    fn round_low(
+        &self,
+        body: &Body,
+        to: Vec3,
+        points: &[[i64; 2]],
+    ) -> Option<(Vec<[i64; 2]>, bool)> {
+        // Room for a way round the end of what is built here, and how far off `to` may be for the way to go all of it.
+        const ABOUT: i64 = 4_000_000;
+        const NEAR: i64 = 16_000_000;
+        if body.extent() <= crate::ground::BODY_HIGH * 1000 || node_of(body) != self.ground {
+            return None;
+        }
+        let s = self.surface_of(body)?;
+        let v = |[x, z]: [i64; 2]| Vec3::new(x, body.pose.position.y, z);
+        let head = |a: [i64; 2], b: [i64; 2]| s.head_clear(body, v(a), v(b));
+        if points.windows(2).all(|w| head(w[0], w[1])) {
+            return None;
+        }
+        let stands = |p: &[i64; 2]| {
+            let on = s.land(body, v(*p));
+            on.is_ok_and(|b| [b.pose.position.x, b.pose.position.z] == *p)
+        };
+        let (from, last, to) = (*points.first()?, *points.last()?, [to.x, to.z]);
+        let mut ends = vec![to];
+        if last != to {
+            let near = dist2_xz(from, to) <= sq(NEAR);
+            ends.insert(usize::from(near), last);
+        }
+        let mut line = points.to_vec();
+        line.extend((ends[0] == to && last != to).then_some(to));
+        let [[x, u], [z, w]] = [0, 1].map(|i| {
+            let on = || line.iter().map(|p| p[i]);
+            [
+                on().min().unwrap_or(0) - ABOUT,
+                on().max().unwrap_or(0) + ABOUT,
+            ]
+        });
+        let rings = super::under::nearest(s.low_over(body, [x, z, u, w]), &line);
+        // As far out from a corner as a walker's own ([`View::round`]).
+        let out = |c: [i64; 2], u: [i128; 2]| {
+            let by = |r: i64| [0, 1].map(|i| c[i] + (u[i] * i128::from(r) / UNIT) as i64);
+            [ROUND, AT_CORNER].map(by).into_iter().find(&stands)
+        };
+        let corners = rings.iter().flat_map(|r| {
+            let n = r.len();
+            (0..n).filter_map(move |k| {
+                Some((r[k], outward(r[(k + n - 1) % n], r[k], r[(k + 1) % n])?))
+            })
+        });
+        let mut by: Vec<[i64; 2]> = corners.filter_map(|(c, u)| out(c, u)).collect();
+        by.extend(points[1..points.len() - 1].iter().filter(|p| stands(p)));
+        // A walker turns for the next point within [`AT_CORNER`] of the one before, on either side of it: a step under
+        // something is refused, not slid along as a wall is, so all of that goes clear.
+        let walks = |a: [i64; 2], b: [i64; 2]| {
+            let [x, z] = [b[0] - a[0], b[1] - a[1]];
+            let l = (sq(x) + sq(z)).isqrt().max(1);
+            let off = |d: i64| (i128::from(d) * i128::from(AT_CORNER) / l) as i64;
+            let beside = [
+                [a[0] - off(z), a[1] + off(x)],
+                [a[0] + off(z), a[1] - off(x)],
+            ];
+            self.walks(body, a, b) && (a == from || beside.into_iter().all(|a| head(a, b)))
+        };
+        let way = |end| Some((super::under::round(from, end, &by, walks)?, end == to));
+        ends.into_iter().find_map(way)
     }
 
     /// What lies loose underfoot about the way `points` of `body` (#8555): none off the dry open ground.
@@ -6027,7 +6209,7 @@ impl<'a> View<'a> {
 
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
     /// controller's dry run, as [`View::straight`] from its own place.
-    fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
+    pub(crate) fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
         let Some(s) = self.surface_of(body) else {
             return false;
         };
@@ -6413,10 +6595,9 @@ impl Town {
         if s.land(body, at).is_ok() {
             return Some(at);
         }
-        let (_, q) = exits::nearest(s.pieces(), at)?;
-        (flat2(q, at) <= i128::from(LAND.min(size.radius_mm() * 1000)).pow(2)
-            && s.land(body, q).is_ok())
-        .then_some(q)
+        let most = LAND.min(size.radius_mm() * 1000);
+        let (_, q) = s.nearest_within(at, most, &|_| true)?;
+        (flat2(q, at) <= i128::from(most).pow(2) && s.land(body, q).is_ok()).then_some(q)
     }
 }
 

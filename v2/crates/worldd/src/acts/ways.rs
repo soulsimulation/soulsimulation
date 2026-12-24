@@ -3,6 +3,7 @@
 //! when the rules and the places find nothing against it for the asker now, and never tells of a thing kept from them.
 use super::{Acts, Here, Json, Vec3, refusal};
 use crate::bodies::Bodies;
+use crate::closed::{Entries, InView};
 use replica::effects::{Actor, Effect, Told};
 use replica::ids::Id;
 use replica::intents::NextStep;
@@ -495,7 +496,7 @@ impl Acts {
         crate::needs::check(
             tree,
             on.bodies,
-            &self.kinds,
+            Entries::of(&self.kinds, &self.closed),
             &self.forms.out,
             act.body,
             act.node,
@@ -726,7 +727,7 @@ impl Acts {
         let ranked =
             super::ranked_things_at(tree, kinds, on.near, &select, act.node, act.body, at, now);
         let soul = super::soul_of(tree, act.body);
-        let closed = self.closed();
+        let world = (tree, &self.forms.out[..]);
         let shown = |id: Id| {
             let kind = (tree.handle(id))
                 .and_then(|h| tree.node(h))
@@ -739,7 +740,7 @@ impl Acts {
             .into_iter()
             .map(|(_, id)| id)
             .filter(|id| {
-                closed.tells_of(tree, *id, Some(act.body))
+                self.closed.sight(world, *id, soul) == InView::Shown
                     && replica::who_may::private_to(tree, *id, soul).is_none()
             })
             .take(TRIED)

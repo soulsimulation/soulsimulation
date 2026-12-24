@@ -17,7 +17,7 @@ export const FORMAT = 'souls-entry/1';
 /** Every section has a number, so a section can be added without moving the others. Sections 1 to 19 are the kind's
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
-export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
+export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
   looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
@@ -355,6 +355,7 @@ export function validateEntry(entry) {
   roles(entry, err);
   motion(entry, err);
   ground(entry, err);
+  roams(entry, err);
   nowLine(entry, err);
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
@@ -480,10 +481,24 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
+      // #10175: the tops things are set down on, as drawn (replica::kinds::ways::Top)
+      const tops = entry.geometry.tops, pair = v => Array.isArray(v) && v.length === 2 && v.every(isInt);
+      if (tops !== undefined && !(Array.isArray(tops) && tops.length > 0 && tops.length <= 16)) err('geometry.tops', 'a list of 1 to 16 tops, or left out');
+      else (tops ?? []).forEach((t, k) => {
+        const p = `geometry.tops.${k}`;
+        if (!isObj(t)) { err(p, 'an object'); return; }
+        only(t, ['top_mm', 'size_mm', 'at_mm'], p, err);
+        if (!(isInt(t.top_mm) && t.top_mm > 0)) err(`${p}.top_mm`, 'a whole number of mm above 0');
+        if (!(pair(t.size_mm) && t.size_mm.every(v => v > 0))) err(`${p}.size_mm`, '[x, z] in whole mm, above 0 each way');
+        if (t.at_mm !== undefined && !pair(t.at_mm)) err(`${p}.at_mm`, '[x, z] in whole mm');
+        // Within the thing's bounds, but for 50 mm (kinds::defined::tops_within).
+        const b = entry.geometry.bounds_mm, past = (i, k) => 2 * Math.abs(t.at_mm?.[i] ?? 0) + t.size_mm[i] > b[k] + 100;
+        if (pair(t.size_mm) && Array.isArray(b) && (t.top_mm > b[1] + 50 || past(0, 0) || past(1, 2))) err(p, 'a top lies within geometry.bounds_mm');
+      });
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
@@ -881,6 +896,41 @@ function ground(entry, err) {
   }
 }
 
+/** Section 12, `roams` (#10179): a thing the world itself moves. It wanders round where a creator puts it and makes way
+ *  for everybody: `within_mm` how far from there it goes, `speed_mm_s` how fast it walks, `hurry_mm_s` how fast it gets out
+ *  of somebody's way (left out: twice as fast), `rest_us` its shortest and its longest rest, and `body` the released body
+ *  it is drawn with (left out: its own look). It is a thing: it has no mind and nobody can tell it what to do. */
+export const ROAMS = Object.freeze({within_mm: [1_000, 30_000], speed_mm_s: [50, 1_200], hurry_mm_s: [50, 2_400], rest_us: [2_000_000, 120_000_000]});
+/** The longest side such a thing may have: it walks where a grown body may, and is no wider. */
+export const ROAMS_SIDE_MOST_MM = 1_500;
+function roams(entry, err) {
+  const r = entry.roams;
+  if (r === undefined) return;
+  if (entry.owner !== 'thing') return err('roams', 'a thing wanders; a body goes where its Soul sends it');
+  if (!isObj(r)) return err('roams', 'an object: {"within_mm", "speed_mm_s", "hurry_mm_s"?, "rest_us": [shortest, longest], "body"?}');
+  only(r, ['within_mm', 'speed_mm_s', 'hurry_mm_s', 'rest_us', 'body'], 'roams', err);
+  const inside = (v, [least, most]) => isInt(v) && v >= least && v <= most;
+  const says = {within_mm: 'how far from where it was put it goes, whole millimetres', speed_mm_s: 'how fast it walks, whole millimetres a second', hurry_mm_s: 'how fast it makes way, whole millimetres a second'};
+  for (const [k, what] of Object.entries(says)) {
+    if (k === 'hurry_mm_s' && r[k] === undefined) continue;
+    if (!inside(r[k], ROAMS[k])) err(`roams.${k}`, `${what}, ${ROAMS[k].join(' to ')}`);
+  }
+  if (isInt(r.hurry_mm_s) && r.hurry_mm_s < r.speed_mm_s) err('roams.hurry_mm_s', 'no slower than it walks');
+  const rest = r.rest_us;
+  if (!(Array.isArray(rest) && rest.length === 2 && rest.every((v) => inside(v, ROAMS.rest_us)) && rest[0] <= rest[1]))
+    err('roams.rest_us', `its shortest and its longest rest, microseconds, ${ROAMS.rest_us.join(' to ')}`);
+  // Its walk is laid out ten minutes at a time: the longest way there and back, and a rest, fit in half of that.
+  else if (r.within_mm > 0 && r.speed_mm_s > 0 && 4 * (r.within_mm / r.speed_mm_s) + rest[1] / 1e6 > 300)
+    err('roams.speed_mm_s', 'too slow for how far it goes: twice across and back, and its longest rest, take more than five minutes');
+  if (r.body !== undefined && !(typeof r.body === 'string' && /^[a-z][a-z0-9_]*$/.test(r.body))) err('roams.body', 'the name of a released body');
+  const sides = entry.geometry?.bounds_mm;
+  if (!(Array.isArray(sides) && sides.length === 3 && sides.every((v) => isInt(v) && v > 0) && Math.max(sides[0], sides[2]) <= ROAMS_SIDE_MOST_MM))
+    err('geometry.bounds_mm', `a thing that wanders says how large it is, no longer or wider than ${ROAMS_SIDE_MOST_MM} mm`);
+  if (entry.geometry?.solids_mm !== undefined) err('geometry.solids_mm', 'a thing that wanders stands in nobody\'s way: leave it out');
+  for (const k of ['slots', 'children', 'vehicle', 'ride']) if (entry[k] !== undefined) err(k, 'a thing that wanders has none: nothing is put on it');
+  if (entry.motion?.how !== 'fixed') err('motion.how', 'fixed: nobody carries or pushes a thing that wanders');
+}
+
 export const MOTIONS = Object.freeze(['one_hand', 'two_hands', 'pushed_by_one', 'two_souls', 'wheeled', 'fixed']);
 export const CARRIED = Object.freeze({one_hand: 1, two_hands: 2});
 export const PUSHED = Object.freeze({pushed_by_one: 1, wheeled: 1, two_souls: 2});
@@ -953,16 +1003,44 @@ function vehicle(entry, err) {
   }
 }
 
+/** How long a line stands at a stop at least, ms: a rider crosses to it in two seconds, or off it (sim's `CROSSING`). */
+const LINE_STANDS_MS = 5000;
+
+/** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
+function line(entry, r, slots, points, err) {
+  if (!isObj(r.line)) { err('ride.line', 'an object: {"along", "calls_at", "stands_ms", "waits_ms"}'); return; }
+  only(r.line, ['along', 'calls_at', 'hauls', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  const kinds = (k, what) => {
+    const v = r.line[k];
+    if (!Array.isArray(v) || !v.length || v.some(n => typeof n !== 'string' || !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(n)) || new Set(v).size !== v.length) err(`ride.line.${k}`, `one or more kinds of ${what}, each once, as "eden:<name>"`);
+  };
+  kinds('along', 'drawn way it goes along');
+  kinds('calls_at', 'thing it stops at, beside that way');
+  if (r.line.hauls !== undefined) kinds('hauls', 'thing it takes with it, coupled behind it');
+  if (!(isInt(r.line.stands_ms) && r.line.stands_ms >= LINE_STANDS_MS)) err('ride.line.stands_ms', `how long it stands at each stop, whole milliseconds, ${LINE_STANDS_MS} or more: a rider crosses in two seconds`);
+  if (!(isInt(r.line.waits_ms) && r.line.waits_ms >= 0)) err('ride.line.waits_ms', 'how long at most it waits at a stop for one who is on the way to it, whole milliseconds');
+  if (r.turn_mm !== undefined && !(isInt(r.turn_mm) && r.turn_mm > 0)) err('ride.turn_mm', 'the radius of the tightest circle it turns on, whole millimetres above zero');
+  if (r.ground === 'air') err('ride.ground', 'a line goes along a drawn way: over the ground or on water');
+  if (typeof r.returns !== 'boolean') err('ride.returns', 'true if it goes to the end of its way and back without turning round (or round a way that closes), false if its way is a round');
+  // Its stops stand on the side its riders step off to: all the places a body takes in it have their stand points there.
+  const bodies = Object.entries(slots).filter(([, s]) => s?.admits === 'body');
+  const sides = new Set(bodies.map(([, s]) => Math.sign(points[s.stand]?.at_mm?.[0] ?? 0)));
+  // What hauls others runs on a way nobody else drives on: its riders may step off to both sides, and a stop stands on either.
+  if (sides.has(0) || !(sides.size === 1 || (r.line.hauls && sides.size === 2))) err('ride.seats', 'the stand points of a line\'s seats are all on one side of it: its stops stand there (one that hauls others may have them on both)');
+  if (Array.isArray(r.seats)) for (const [n] of bodies) if (!r.seats.includes(n)) err('ride.seats', `names every slot a body takes in it: "${n}" goes along too`);
+}
+
 /** A ride: a set trip between stops, as a ride on a track (Engine v2 N12). Nobody steers; it may go across and back. */
 function ride(entry, err) {
   const r = entry.ride, slots = isObj(entry.slots) ? entry.slots : {}, points = isObj(entry.points) ? entry.points : {}, forms = isObj(entry.forms) ? entry.forms : {};
-  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}'); return; }
-  only(r, ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'], 'ride', err);
+  if (!isObj(r)) { err('ride', 'an object: {"seats", "stops", "returns", "start", "speed_mm_s", "ground"}, or with a "line" for stops that lie apart'); return; }
+  only(r, r.line === undefined ? ['seats', 'stops', 'returns', 'start', 'speed_mm_s', 'ground'] : ['seats', 'line', 'returns', 'speed_mm_s', 'turn_mm', 'ground'], 'ride', err);
   if (entry.owner !== 'thing') err('owner', 'a ride is a thing');
   if (!Array.isArray(entry.geometry?.bounds_mm)) err('geometry.bounds_mm', 'a ride says its size: the bounds');
   speed(r, 'ride', err);
   if (!Array.isArray(r.seats) || !r.seats.length) err('ride.seats', 'a list of slots that admit a body');
   else r.seats.forEach((n, i) => { if (!(slots[n]?.admits === 'body')) err(`ride.seats.${i}`, 'names a slot of this kind that admits a body'); });
+  if (r.line !== undefined) { line(entry, r, slots, points, err); return; }
   if (!Array.isArray(r.stops) || r.stops.length < 2) err('ride.stops', 'two or more stand points, in the order of the trip');
   else r.stops.forEach((n, i) => { if (points[n]?.role !== 'stand') err(`ride.stops.${i}`, 'names a point of this kind whose role is stand'); });
   if (typeof r.returns !== 'boolean') err('ride.returns', 'true if the trip goes back the way it came, false if it ends at the last stop');
