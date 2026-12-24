@@ -141,8 +141,14 @@ test('canonical held quantity, owner and arrival controls follow production palm
     views.setFrame([waving],9039);views.render(1);reference.setFrame([{...waving,heldEntries:undefined}],9039);reference.render(1);
     assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'active wave keeps limb pose while canonical object follows its palm');
     assert(builds.at(-1)?.parent,'wave retains actual object rather than generic replacement');
-    views.setFrame([{...waving,heldArmKnown:true,heldArmOrigin:{at:1,age:.1,hands:['right'],sample:{...noLegacy,heldEntries:{observedAt:0,entries:[]}}}}],9039);views.render(1);
-    assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'active clip owner also wins over an observed held-arm origin');
+    // #10451: a hand known to hold keeps its thing through the wave of the other one; the clip has all the rest of the body
+    const taken={heldArmKnown:true,heldArmOrigin:{at:1,age:.1,hands:['right'],sample:{...noLegacy,heldEntries:{observedAt:0,entries:[]}}}} as const;
+    views.setFrame([{...waving,...taken}],9039);views.render(1);
+    const waved=bones(views.bodyObject(sample.id)!),empty=bones(reference.bodyObject(sample.id)!),holding=new Set<string>();views.bodyObject(sample.id)!.getObjectByName('ShoulderR')!.traverse(o=>holding.add(o.name));
+    for(const [name,matrix] of Object.entries(waved))if(!holding.has(name))assert.deepEqual(matrix,empty[name],name+' waves on beside the hand that holds');
+    assert.notDeepEqual(waved.WristR,empty.WristR,'the holding hand is on its way to its hold, not hanging as the clip has it');
+    views.setFrame([{...waving,...taken,gestureHand:'left',moveHand:'right'}],9039);views.render(1);reference.setFrame([{...waving,gestureHand:'left',heldEntries:undefined}],9039);reference.render(1);
+    assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'the hand the record names for the move goes with the clip, its thing in it');
     const priorDisposed=disposed.length,priorBuilds=builds.length;
     views.setFrame([{...sample,nativeHands:undefined,prop:'plate',heldEntries:held}],9000);views.render(1);assert.equal(disposed.length,priorDisposed+1,'unknown default metadata cannot attach');
     views.setFrame([{...sample,heldEntries:held,hands:{left:[2,1,3]}}],9000);views.render(1);assert.equal(builds.length,priorBuilds,'native hand owner wins');
