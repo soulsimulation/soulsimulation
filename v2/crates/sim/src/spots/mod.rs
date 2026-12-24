@@ -429,6 +429,12 @@ pub trait Ground {
     /// Where a body may stand at `p` on `node`: the point on its walkable ground there, and that point in the ground's
     /// frame; `None` off it.
     fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)>;
+    /// The point of the floor `node`'s frame that lies at `w` in the ground's frame: where a walk round a body, whose
+    /// points are the ground's, asks a floor with a frame of its own whether one may stand there (#10188). A ground
+    /// that cannot tell says `None`, and a place on such a floor is judged by the straight way alone.
+    fn local(&self, _node: Id, _w: Vec3) -> Option<Vec3> {
+        None
+    }
     /// Whether `p` on `node` lies in a doorway or on a stair.
     fn passage(&self, node: Id, p: Vec3) -> bool;
     /// Whether a body standing at `p` on `node` would be in a doorway or on a stair: within [`CLEAR`] of the passage
@@ -486,6 +492,10 @@ pub trait Ground {
 /// The same geometry questions selected for one admitted footprint. Reservations are never stored here.
 pub trait ClassGround {
     fn stand(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)>;
+    /// [`Ground::local`] for a body of class `size`.
+    fn local(&self, _size: Size, _node: Id, _w: Vec3) -> Option<Vec3> {
+        None
+    }
     fn passage(&self, size: Size, node: Id, p: Vec3) -> bool;
     /// [`Ground::in_passage_itself`] for a body of class `size`.
     fn in_passage_itself(&self, size: Size, node: Id, p: Vec3) -> bool {
@@ -514,6 +524,9 @@ impl Ground for Selected<'_> {
     fn stand(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.ground.stand(self.size, node, p)
     }
+    fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        self.ground.local(self.size, node, w)
+    }
     fn passage(&self, node: Id, p: Vec3) -> bool {
         self.ground.passage(self.size, node, p)
     }
@@ -541,6 +554,11 @@ impl ClassGround for Standard<'_> {
     fn stand(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         (size == Size::Standard)
             .then(|| self.0.stand(node, p))
+            .flatten()
+    }
+    fn local(&self, size: Size, node: Id, w: Vec3) -> Option<Vec3> {
+        (size == Size::Standard)
+            .then(|| self.0.local(node, w))
             .flatten()
     }
     fn passage(&self, _size: Size, node: Id, p: Vec3) -> bool {
@@ -1994,10 +2012,15 @@ impl Spots {
                         };
                         // #7491: a walker just let go for its way in held shut is granted again from where it
                         // stands by the straight way alone, as before: it is not sent round a body again.
-                        // The walk round reads ground at points in the ground's frame: only for a place whose own
-                        // frame is the ground's (the #6950 guard); any other is judged straight, as before.
-                        let stands = |x: Vec3| g.stand(t.node, x).is_some();
-                        let round = !shut.contains(&a.who) && p.at == p.world;
+                        // The walk round's points are the ground's: a floor with a frame of its own is asked at the
+                        // same points in its frame (#10188); a place whose floor cannot tell them is judged straight.
+                        let on_floor = |x: Vec3| match p.at == p.world {
+                            true => Some(x),
+                            false => g.local(t.node, x),
+                        };
+                        let stands =
+                            |x: Vec3| on_floor(x).is_some_and(|q| g.stand(t.node, q).is_some());
+                        let round = !shut.contains(&a.who) && on_floor(p.world).is_some();
                         let way_in = |rest: &[(Id, Vec3, Size)], w: Vec3| match round {
                             false => way_shut(rest, a.who, *size, w, q),
                             true => way_in_shut(rest, a.who, *size, w, q, &stands, point),

@@ -1141,6 +1141,12 @@ impl Xform {
         self.pos.plus(r).map_err(|e| format!("{e:?}"))
     }
 
+    /// The point whose [`Xform::point`] is `w`, to the arithmetic's rounding.
+    pub fn back(&self, w: Vec3) -> Result<Vec3, String> {
+        let r = w.minus(self.pos).map_err(|e| format!("{e:?}"))?;
+        self.rot.unrotate(r).map_err(|e| format!("{e:?}"))
+    }
+
     fn then(&self, child: Xform) -> Result<Xform, String> {
         Ok(Xform {
             pos: self.point(child.pos)?,

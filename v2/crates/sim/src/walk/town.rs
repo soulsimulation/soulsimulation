@@ -4549,6 +4549,9 @@ impl ClassGround for ClassGrounds<'_> {
     fn stand(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.0.get(&size)?.stand(node, p)
     }
+    fn local(&self, size: Size, node: Id, w: Vec3) -> Option<Vec3> {
+        self.0.get(&size)?.local(node, w)
+    }
     fn passage(&self, size: Size, node: Id, p: Vec3) -> bool {
         self.0.get(&size).is_none_or(|g| g.passage(node, p))
     }
@@ -4607,6 +4610,10 @@ impl Ground for Grounds<'_> {
         let w = self.map.get().world(s.piece, s.at);
         let um = |v: [i64; 3]| Vec3::new(v[0] * 1000, v[1] * 1000, v[2] * 1000);
         Some((um(s.at), um(w)))
+    }
+
+    fn local(&self, node: Id, w: Vec3) -> Option<Vec3> {
+        self.map.get().local(node, w)
     }
 
     /// Where it stands, else the nearest point of the ground within [`AT_EDGE`] of it: the walk's own start
