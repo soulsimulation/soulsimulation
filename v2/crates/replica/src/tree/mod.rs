@@ -23,12 +23,14 @@
 // into state, a hash or the log.
 #![allow(clippy::disallowed_types)]
 
+pub(crate) mod blocks;
 mod check;
 #[cfg(test)]
 mod orphan_tests;
 mod seal;
 
-pub use check::{F_BORROWS, Rules, Sizes, lent_by, lent_takes};
+pub use blocks::{field_of, in_blocks, is_index};
+pub use check::{F_BORROWS, F_SCALE, Rules, Sizes, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{
@@ -333,6 +335,13 @@ pub struct Tree {
     /// The records of a node's big fields (`seal`, #4713), by slot and field: each one's hash, and whether a seal has
     /// given its bytes yet. Kept while the node itself is unchanged, let go when it changes, as `heads` are.
     bigs: HashMap<u32, BTreeMap<u64, Big>>,
+    /// The records of a node's fields cut into blocks (`blocks`), by slot and field. Each stands until that field
+    /// changes, and then only the blocks it changed in go.
+    cuts: HashMap<u32, BTreeMap<u64, blocks::Kept>>,
+    /// The places of blocks that hold none any more, for the next seal ([`Sealed`]'s `gone`).
+    gone: Vec<(Id, u64)>,
+    /// Whether a field of tiles is cut into blocks (`blocks`): as the world's header says ([`Tree::cut_fields`]).
+    cut: bool,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
     /// Whether a node's fields of [`FIELD_APART`] bytes or more are records of their own (`seal`, #6687):
@@ -394,6 +403,9 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            cuts: HashMap::new(),
+            gone: Vec::new(),
+            cut: false,
             chunked: CHUNKED,
             apart: FIELDS_APART,
             held_fields: [0; 4],
@@ -529,6 +541,9 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            cuts: HashMap::new(),
+            gone: Vec::new(),
+            cut: self.cut,
             chunked: self.chunked,
             apart: self.apart,
             held_fields: self.held_fields,
@@ -880,16 +895,37 @@ impl Tree {
     }
 
     fn set_field(&mut self, slot: u32, field: u64, to: Value) {
+        self.set_rows(slot, field, to, None);
+    }
+
+    /// [`Tree::set_field`] for a field that changes only in rows of these squares (none: anywhere): what is kept of its
+    /// other blocks stands (`blocks`).
+    fn set_rows(
+        &mut self,
+        slot: u32,
+        field: u64,
+        to: Value,
+        squares: Option<BTreeSet<blocks::At>>,
+    ) {
         self.touch(slot);
         self.holds_field(field);
+        self.recut(slot, field, squares.as_ref());
         let old = Arc::make_mut(&mut self.nodes[slot as usize].fields).insert(field, to);
         self.log(move |t| {
+            t.recut(slot, field, squares.as_ref());
             let f = Arc::make_mut(&mut t.nodes[slot as usize].fields);
             match old {
                 Some(v) => f.insert(field, v),
                 None => f.remove(&field),
             };
         });
+    }
+
+    /// The blocks kept of a field that changes in these squares are cut again (none: all of them).
+    fn recut(&mut self, slot: u32, field: u64, squares: Option<&BTreeSet<blocks::At>>) {
+        if let Some(kept) = self.cuts.get_mut(&slot).and_then(|c| c.get_mut(&field)) {
+            kept.changed(squares);
+        }
     }
 
     /// Where a node is: still at `place`, or moving with `moved` (in the dense array).
@@ -960,6 +996,7 @@ impl Tree {
             Some(s) => {
                 self.heads.remove(&s);
                 self.bigs.remove(&s);
+                self.cuts.remove(&s);
                 let generation = self.nodes[s as usize].generation;
                 self.nodes[s as usize] = NodeRec { generation, ..rec };
                 s
@@ -991,6 +1028,7 @@ impl Tree {
         }
         self.heads.remove(&slot);
         self.bigs.remove(&slot);
+        self.cuts.remove(&slot);
         self.free.push(slot);
     }
 
@@ -1154,6 +1192,7 @@ impl Tree {
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
+        self.cut_fields(header.tiles_in_blocks());
         self.changes += 1;
         let mut result = Ok(());
         for (k, e) in effects.iter().enumerate() {
@@ -1451,13 +1490,18 @@ impl Tree {
                 own.audience(self.nodes[slot as usize].audience, *node)?;
                 self.set_field(slot, *field, to.clone());
             }
-            Change::Rows { node, field, rows } => {
+            Change::Rows {
+                node,
+                field,
+                rows,
+                len,
+            } => {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let to =
-                    crate::effects::rows_into(self.nodes[slot as usize].fields.get(field), rows)?;
-                self.set_field(slot, *field, to);
+                let now = self.nodes[slot as usize].fields.get(field);
+                let to = crate::effects::rows_into(now, rows, *len)?;
+                self.set_rows(slot, *field, to, blocks::touched(rows));
             }
             Change::Link {
                 link,

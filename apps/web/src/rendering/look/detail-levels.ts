@@ -31,7 +31,7 @@ import { drawnInstead, levelSource, placedModels, placedVersion, type PlacedMode
 import { trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
 import { lookMatches } from './groups/subjects.ts';
-import type { LookFrame, LookFrameContext } from './registry.ts';
+import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
 /** `file`: a stored asset's sha, or an address. */
 export type LevelFile = { file: string; triangles: number };
@@ -217,9 +217,9 @@ export function detailLevels(): LookFrame {
     id: 'detail-levels',
     start() {
       life = {}; frames = 0; version = -1;
-      (globalThis as { __detailLevels?: unknown }).__detailLevels = () => [...subjects.values()].map((s) => ({ name: s.placed.object.parent?.name, drawn: s.drawn, own: s.own, distance: s.distance, edge: s.shape.edge * s.placed.object.matrixWorld.getMaxScaleOnAxis(), levels: s.levels.map(({ file, triangles, state }) => ({ file, triangles, state })) }));   // probe
+      const unask = lookProbe('__detailLevels', () => [...subjects.values()].map((s) => ({ name: s.placed.object.parent?.name, drawn: s.drawn, own: s.own, distance: s.distance, edge: s.shape.edge * s.placed.object.matrixWorld.getMaxScaleOnAxis(), levels: s.levels.map(({ file, triangles, state }) => ({ file, triangles, state })) })));
       return () => {
-        life = {}; if (feeding) { feeding.level.state = 'waiting'; feeding.level.object = null; } feeder?.dispose(); feeder = null; feeding = null; busy = null;
+        unask(); life = {}; if (feeding) { feeding.level.state = 'waiting'; feeding.level.object = null; } feeder?.dispose(); feeder = null; feeding = null; busy = null;
         for (const s of subjects.values()) draw(s, s.own);
       };
     },

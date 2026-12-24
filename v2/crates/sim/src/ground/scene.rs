@@ -322,10 +322,18 @@ const TOP_CELL: i64 = 4_000_000;
 struct Tile {
     /// Samples a side, n + 1.
     n: usize,
-    /// (n + 1)² heights, µm: a row of x for each z.
-    heights: Vec<i64>,
+    /// (n + 1)² heights, mm as the world's record holds them (a large ground has millions): a row of x for each z.
+    /// Read through [`Tile::height`], in µm as everything here.
+    heights: Vec<i32>,
     /// n² class bytes, the same order.
     classes: Vec<u8>,
+}
+
+impl Tile {
+    /// The height of sample (i, j), µm.
+    fn height(&self, i: usize, j: usize) -> i64 {
+        i64::from(self.heights[j * (self.n + 1) + i]) * 1000
+    }
 }
 
 impl std::fmt::Debug for Terrain {
@@ -618,12 +626,11 @@ impl Terrain {
                     if !meets {
                         continue;
                     }
-                    let w = tile.n + 1;
-                    let base = tile.heights[j * w + i];
+                    let base = tile.height(i, j);
                     if [
-                        tile.heights[j * w + i + 1],
-                        tile.heights[(j + 1) * w + i],
-                        tile.heights[(j + 1) * w + i + 1],
+                        tile.height(i + 1, j),
+                        tile.height(i, j + 1),
+                        tile.height(i + 1, j + 1),
                     ]
                     .iter()
                     .any(|h| *h != base)
@@ -778,7 +785,7 @@ impl Terrain {
             }
             let heights = h
                 .chunks_exact(4)
-                .map(|b| i64::from(i32::from_le_bytes([b[0], b[1], b[2], b[3]])) * 1000)
+                .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect();
             let tile = Tile {
                 n,
@@ -967,8 +974,7 @@ impl Terrain {
 
     /// The heights at a cell's four corners, µm: (i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1).
     fn corners(a: &At) -> [i64; 4] {
-        let w = a.tile.n + 1;
-        let h = |i: usize, j: usize| a.tile.heights[j * w + i];
+        let h = |i: usize, j: usize| a.tile.height(i, j);
         [
             h(a.i, a.j),
             h(a.i + 1, a.j),
