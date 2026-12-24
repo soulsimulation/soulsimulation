@@ -257,8 +257,8 @@ fn i10182_what_loses_its_first_stands_and_locks_nobody_in() {
     maps(&server);
 }
 
-/// One of those behind it is a Soul's own, which not everybody may be told of: the line goes without it, and it stands
-/// where it did.
+/// One of those behind it is a Soul's own, which not everybody may be told of: the others go without it, it stands where
+/// it did, on the rails, and on the way back they stop before it and do not say for whom.
 #[test]
 fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     let l = seeded("line-own");
@@ -272,14 +272,24 @@ fn i10182_one_that_not_everybody_may_be_told_of_is_not_hauled() {
     plant(&l.w, &[car_2], replica::who_may::F_OWNER, soul);
     let (_server, _) = l.serve(&[]);
     let stood = where_is(&l.w, car_2);
-    l.at("near");
-    l.between(4_000);
-    assert!(l.field_of(car_1, F_COURSE).is_some(), "the other goes");
     let said = |id: Id| l.field_of(id, F_CALLS).as_ref().and_then(Calls::read);
+    l.until("they go", |c| c.at.is_none() && c.next == Some(1));
+    assert!(l.field_of(car_1, F_COURSE).is_some(), "the other goes");
     assert_eq!(said(car_1).and_then(|c| c.behind), Some(l.bus));
     assert!(l.field_of(car_2, F_COURSE).is_none(), "on no course");
     assert_eq!(said(car_2).unwrap_or_default(), Calls::default());
+
+    let held = l.until("they wait on the way back", |c| {
+        c.at.is_none() && c.next == Some(0) && c.waits.is_some()
+    });
+    assert_eq!(held.waits.expect("a wait").0, None, "not for whom");
+    pass(&l.w, Duration::from_secs(30));
     assert_eq!(where_is(&l.w, car_2), stood, "it stands");
+    let [a, b] = [car_1, car_2].map(|id| where_is(&l.w, id).2);
+    let [dx, dz] = [(a.x - b.x) / 1000, (a.z - b.z) / 1000];
+    let apart = (dx * dx + dz * dz).isqrt();
+    println!("#10182 they stand {apart} mm before it, middle to middle");
+    assert!(apart >= 2 * CAR[1] / 1000, "through nothing: {apart} mm");
 }
 
 /// The rails are moved a metre towards where a Soul stands beside the last one, with nobody in any of them: none is drawn
