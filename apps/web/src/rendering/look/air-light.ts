@@ -90,7 +90,7 @@ float airLampsAt( vec3 at ) { float w = textureLod( uVolume, at, 0.0 ).w; return
 export const MARCH_FRAG = /* glsl */`
 ${AIR_LIGHT_GLSL}
 ${VOLUME_GLSL}
-uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter, uAirClear; uniform vec3 uAirSwell;
+uniform float uAirBeams, uAirGlow, uAirThrough, uAirShelter, uAirClear; uniform vec3 uAirSwell; uniform vec2 uAirNear;
 // how much dust the air holds at a point, 1 on the whole: slow swells about uAirSwell.y metres wide that drift, uAirSwell.z metres so far
 float airDust( vec3 at ) {
 	vec3 p = ( at + uAirSwell.z * vec3( 1.0, -0.2, 0.6 ) ) * ( 6.2832 / uAirSwell.y );
@@ -112,15 +112,15 @@ void main() {
 	float place = float( ( ( cell.x & 1 ) ^ ( cell.y & 1 ) ) * 8 + ( cell.y & 1 ) * 4 + ( ( cell.x >> 1 ) ^ ( cell.y >> 1 ) ) * 2 + ( cell.y >> 1 ) ), shift = ( place + 0.5 ) / 16.0;
 	vec4 sum = vec4( 0.0 );
 	if ( uAirBeams > 0.0 && uAirSun.r > 0.0 && airTowardsSun( dir ) > 0.0 ) {
-		vec3 room = uAirMax - uAirMin; float into = airIntoSun( dir ), side = airFromSide( dir );
+		vec3 room = uAirMax - uAirMin; float into = airIntoSun( dir ), side = airFromSide( dir ), clear = mix( uAirClear, uAirNear.x, side ), through = mix( uAirThrough, uAirNear.y, side );
 		vec2 span = airSpan( ( uAirSunMoving * vec4( eye, 1.0 ) ).xyz, mat3( uAirSunMoving ) * dir, far ), own = airSpan( ( eye - uAirMin ) / room, dir / room, far );
 		span = vec2( max( span.x, own.x ), min( span.y, own.y ) );
 		// steps as long as makes each count the same: short near the eye, long where little of the light comes through
-		float all = 1.0 - exp( - max( span.y - span.x, 0.0 ) / uAirThrough ), part = all * uAirThrough / float( STEPS );
+		float all = 1.0 - exp( - max( span.y - span.x, 0.0 ) / through ), part = all * through / float( STEPS );
 		if ( part > 0.0 ) for ( int i = 0; i < STEPS; i ++ ) {
-			float way = - uAirThrough * log( max( 1.0 - all * ( float( i ) + shift ) / float( STEPS ), 1e-4 ) ), known; vec3 at = eye + dir * ( span.x + way );
-			float lit = airSunAt( at, known ), much = known * part * exp( - max( at.y, 0.0 ) / uAirShape.z ) * mix( smoothstep( 0.4 * uAirClear, 1.6 * uAirClear, span.x + way ), 1.0, into );
-			if ( side > 0.0 ) much *= mix( 1.0, ( lit > 0.0 ? airDust( at ) : 1.0 ) * smoothstep( 0.8 * uAirClear, 1.6 * uAirClear, span.x + way ) * smoothstep( 1.5, 4.0, at.y - uAirMin.y ), side );
+			float way = - through * log( max( 1.0 - all * ( float( i ) + shift ) / float( STEPS ), 1e-4 ) ), known; vec3 at = eye + dir * ( span.x + way );
+			float lit = airSunAt( at, known ), much = known * part * exp( - max( at.y, 0.0 ) / uAirShape.z ) * mix( smoothstep( 0.4 * clear, 1.6 * clear, span.x + way ), 1.0, into );
+			if ( side > 0.0 ) much *= mix( 1.0, ( lit > 0.0 ? airDust( at ) : 1.0 ) * smoothstep( 2.0, 4.5, at.y - uAirMin.y ), side );
 			sum.ra += much * vec2( lit, 1.0 );
 			// one look aside a step, each step in another direction and at another distance; the same for all 16 rays of a
 			// block, or their steps would no longer lie evenly between one another and leave streaks
