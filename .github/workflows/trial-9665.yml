@@ -53,8 +53,15 @@ jobs:
             exit $bad
           fi
           one() { echo "ARM $1"; cargo test --locked -p worldd --lib i9665_ -- --nocapture --test-threads 1 >/tmp/out/$1.txt 2>&1 && x=0 || x=$?; grep -aE "^error|^K9665|panicked|^test result|^ *(left|right):|^test .*(ok|FAILED)$" -A1 /tmp/out/$1.txt | cut -c1-1500 | head -70; }
-          one mine; [ $x = 0 ] || bad=1
           e=crates/worldd/src/engine.rs; l=crates/worldd/src/engine/lowering.rs
+          one mine
+          if [ $x != 0 ]; then
+            bad=1; cp $e /tmp/e.rs; cp $l /tmp/l.rs
+            sed -i 's/^        let rings = places.len();$/&\n        eprintln!("K9665 places {places:?}");/' $e
+            sed -i 's/^                    Beside::Nowhere(..) => None,$/                    Beside::Nowhere(..) => { eprintln!("K9665 nowhere"); None }/' $l
+            sed -i 's/^        let found = match in_way.is_empty() {$/        eprintln!("K9665 look at {now}, in the way {}", in_way.len());\n&/' $l
+            git diff --stat; one talk; cp /tmp/e.rs $e; cp /tmp/l.rs $l
+          fi
           grep -q 'PROBE_KEPT || round && v.is_err()' $e
           sed -i 's/PROBE_KEPT || round && v.is_err())/PROBE_KEPT || round \&\& v.is_err() \&\& false)/' $e
           one verdicts-run-out; [ $x != 0 ] || { bad=1; echo "green though verdicts run out"; }
