@@ -5397,7 +5397,7 @@ impl Engine {
                 .collect::<R<_>>()?;
             Ok((Some((part, slot)), places))
         };
-        // While somebody who holds a part waits to leave, only what hangs in that part comes out.
+        // While somebody who holds a part waits to leave, only that part comes out, and first what hangs in it.
         let only = self.goes_on_with(activity);
         let mut waiting = None;
         for (&slot, kept) in keeps.iter().rev() {
@@ -7725,7 +7725,8 @@ pub fn pending_member_leave_answers(tree: &Tree) -> Vec<PendingLeaveAnswer> {
 const LEAVE_BRACING: &str = "member.leave-bracing";
 /// How long a refused way out of its place is kept while the crew stands where it stood, µs.
 const UNSEAT_AGAIN: Micros = 1_000_000;
-/// The same as [`LEAVE_BRACING`] in an activity that takes its plan apart: what it holds is laid down once nothing hangs in it (#7793).
+/// The same as [`LEAVE_BRACING`] in an activity that takes its plan apart: it goes once nothing hangs any more in what it
+/// holds and somebody else has hold of that, or it lies (#7793).
 const LEAVE_UNLOADING: &str = "member.leave-unloading";
 
 /// How long a build in which a holder's leave waits goes on with nothing in a crew's hands, between one part brought
@@ -8051,23 +8052,28 @@ impl Engine {
     }
 
     /// [`Engine::brings_what_braces`] for an activity that takes its plan apart (#7793): the places whose parts would
-    /// fall with what those hold who are leaving, while two of the others, or more, can take them out. Its work goes on
-    /// in its own order; with nothing left there, what is held can be laid down and the leave is met as ever.
+    /// fall with what those hold who are leaving, and the places of what they hold, while enough of the others have
+    /// their hands free. Those parts come out in the usual order; with nothing left there one of the others takes hold
+    /// of the standing part too, for it is their next work, and the leaver goes.
     fn takes_what_hangs(&self, tree: &Tree, parent: Id, crews: &[Id]) -> Option<BTreeSet<u64>> {
         let (plan, members) = self.scope(tree, parent)?;
         let leaving = self.refused_leavers(tree, parent, crews)?;
         let keeps = self.asm.as_ref()?.structure().keeps(tree, plan)?;
         let mut places = BTreeSet::new();
+        let mut hangs = false;
         for body in &leaving {
             let place = self.place_held_by(tree, plan, crews, *body)?;
-            places.extend(keeps.get(&place).into_iter().flatten());
+            let kept = keeps.get(&place)?;
+            hangs |= !kept.is_empty();
+            places.extend(kept);
+            places.insert(place);
         }
         let holds = |a: Id| holds_on(tree, a).is_some_and(|h| h.phase == grips::HELD);
         let works = |m: &&Member| {
             !leaving.contains(&m.body) && !self.activities.holder(m.body).is_some_and(holds)
         };
-        let enough = members.iter().filter(works).count() >= 2;
-        (enough && !places.is_empty()).then_some(places)
+        let needs = if hangs { 2 } else { 1 };
+        (members.iter().filter(works).count() >= needs).then_some(places)
     }
 
     /// #9983: laying down the part that crew `activity` holds was refused as its member's leave `leave` asked it: that
@@ -8102,7 +8108,7 @@ impl Engine {
             true => (
                 LEAVE_UNLOADING,
                 format!(
-                    "you hold {part}, and other parts still hang in it. The others are taking them out: you go as soon as the last of them is out and it is laid down"
+                    "you hold {part}. The others take out what still hangs in it, and then one of them takes hold of it too, or it is laid down: you go then"
                 ),
             ),
             false => (

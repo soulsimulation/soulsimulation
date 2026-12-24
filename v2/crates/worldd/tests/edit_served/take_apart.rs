@@ -668,11 +668,15 @@ fn i7794_an_idle_member_where_a_frame_comes_down_steps_clear() {
     );
     y.hands[k].walk_to(y.w.ground, to);
     let sent = world_tick(&y.w);
-    let mut said = None;
+    let off = |p: Vec3| {
+        (i128::from(p.x - to.x).pow(2) + i128::from(p.z - to.z).pow(2)).isqrt() as i64 / 1000
+    };
+    let (mut said, mut nearest) = (None, i64::MAX);
     let lies = loop {
-        pass(&y.w, Duration::from_millis(500));
+        pass(&y.w, Duration::from_millis(200));
         let why = super::teardown::build_says(&y.w, y.apart);
         let p = body_at(&y.w, y.bodies[k]);
+        nearest = nearest.min(off(p));
         if why != said {
             println!("{:?}: {why:?}, it stands at {p:?}", world_since(&y.w, sent));
             said = why;
@@ -688,7 +692,11 @@ fn i7794_an_idle_member_where_a_frame_comes_down_steps_clear() {
         );
     };
     let got = socket_end(&mut y.hands[k].s);
-    println!("its walk: {got:?}; the frame lies after {lies:?}");
+    let now = off(body_at(&y.w, y.bodies[k]));
+    println!("its walk: {got:?}; it was {nearest} mm from there, now {now} mm; the frame lies after {lies:?}");
+    // It got there while the frame was up, and the frame lies there now: it waited, and the member stepped clear.
+    assert!(got.kind == 1 && nearest <= 300, "it got there");
+    assert!(now >= 700, "it stepped clear");
 }
 
 /// #7794: the four join from where the build left them, and one of them stands in the way the second sheet's crew walks
@@ -778,7 +786,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
 
 /// One who holds what still has parts hanging in it asks to leave, with a part in two others' hands (`in_hand`) or
 /// between two parts: the others go on taking them out, it is told that and nothing of bringing any, and goes once the
-/// last is out and what it holds is laid down. Nobody is left with a part in hand.
+/// last is out and one of them has hold of the standing part too. That part is let go by nobody: it stands held, or lies.
 fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     use sim::activity::carry::grips;
     let all = |y: &Yard, phase: &str| -> Vec<(Id, grips::Holds)> {
@@ -837,8 +845,9 @@ fn a_holder_leaves(mut y: Yard, down: usize, in_hand: bool) {
     assert!(hang.iter().all(|b| down.contains(b)), "{hang:?}: {down:?}");
     let got = socket_end(&mut y.hands[k].s);
     assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
-    let hands = all(&y, grips::CARRY);
-    assert!(hands.iter().all(|(_, h)| h.holds.len() < 2), "{hands:?}");
+    let on = where_is(&y.w, held.load).0;
+    let is_held = all(&y, grips::HELD).iter().any(|h| h.1.load == held.load);
+    assert!(is_held || on == Some(y.w.ground), "{:?}", on.map(show));
     let told = super::member_wait::reasons_since(&y.w, since, crew);
     println!("told {told:?}");
     assert!(told.iter().any(|n| n == "member.leave-unloading"));
