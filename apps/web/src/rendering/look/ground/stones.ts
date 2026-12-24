@@ -131,16 +131,16 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   // the skin of a break: lumps some 8 cm apart, coarse grain, two cracks, then grit; each ends where the
   // picture could no longer show it
   vec4 skin = vec4( 0.30, 0.0, 0.0, 0.0 ); float torn = 0.35 + 0.65 * smoothstep( 0.35, 0.65, stoneNoise( STONE_TURN * p * 0.45 + 17.0 ).x );
-  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.62 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
-  show = smoothstep( 0.45, 0.20, px * 5.3 ); if ( show > 0.0 ) skin += 0.50 * show * torn * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  float show = smoothstep( 0.45, 0.20, px * 2.1 ); vec3 bent = p; if ( show > 0.0 ) { vec4 n = stoneAt( p, vec3( 2.1 ), 0.0 ); bent += 0.02 * n.yzw; skin += 0.46 * show * torn * ( n - vec4( 0.5, 0.0, 0.0, 0.0 ) ); }
+  show = smoothstep( 0.45, 0.20, px * 5.3 ); float rough = smoothstep( 0.40, 0.62, stoneNoise( STONE_TURN * p * 0.7 + 61.0 ).x ); if ( show > 0.0 ) skin += 0.34 * show * rough * ( stoneAt( bent, vec3( 5.3 ), 11.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) ); // coarse in patches, fine between them
   // two cracks, each on a bent sheet through the stone, open here and closed there
   show = smoothstep( 0.16, 0.05, px ); if ( show > 0.0 ) for ( float k = 0.0; k < 2.0; k += 1.0 ) {
     float turn = 6.283 * vStoneKind.x + 1.9 * k; vec3 way = normalize( vec3( cos( turn ), 0.7 * k - 0.25, sin( turn ) ) ); vec4 n = stoneAt( p, vec3( 0.55 ), 41.0 + 9.0 * k ), f = stoneAt( p, vec3( 2.6 ), 45.0 );
     float off = dot( vStoneOwn, way ) + 1.7 * ( n.x - 0.5 ) + 0.22 * ( f.x - 0.5 ) - ( 1.2 * vStoneKind.y - 0.6 ), wide = 0.05 + 0.8 * px, c = max( 0.0, 1.0 - abs( off ) / wide ) * show * smoothstep( 0.42, 0.60, stoneNoise( p * 0.37 + 53.0 + 7.0 * k ).x );
     skin.x -= 0.55 * c; skin.yzw += 0.45 * step( 0.001, c ) * sign( off ) * c / wide * 0.12 * ( way + 1.7 * n.yzw + 0.22 * f.yzw );
   }
-  show = smoothstep( 0.45, 0.20, px * 11.0 ); if ( show > 0.0 ) skin += 0.30 * show * ( stoneAt( p, vec3( 11.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
-  show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.15 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
+  show = smoothstep( 0.45, 0.20, px * 11.0 ); if ( show > 0.0 ) skin += ( 0.17 - 0.09 * rough ) * show * ( stoneAt( p, vec3( 11.0 ), 3.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );
+  show = smoothstep( 0.45, 0.20, px * 24.0 ); if ( show > 0.0 ) skin += 0.09 * show * ( stoneAt( p, vec3( 24.0 ), 7.0 ) - vec4( 0.5, 0.0, 0.0, 0.0 ) );`}
   return skin; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
@@ -158,9 +158,9 @@ vec4 stoneSkin( vec3 p, float px ) {${reach ? `
   float dusty = smoothstep( 0.18, 0.90, 0.9 * up + 0.85 * broad + 0.80 * less + 0.50 * low + 0.80 * vStoneHigh.y ) * ( 0.62 + 0.38 * vStoneKind.y );
   float foot = 0.95 * ( 1.0 - smoothstep( 0.04, 0.40, high + 0.46 * broad + 0.26 * less - 0.16 * low ) ); // sand blown against it, thinning upwards, in tongues
   diffuseColor.rgb *= ( 1.0 + 0.45 * broad ) * mix( vec3( 1.0 ), vec3( 1.10, 0.97, 0.86 ), smoothstep( -0.1, 0.2, less + 0.6 * broad ) ); // no stone has one colour
-  diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.90 * max( 0.0, - vStoneHigh.y - 0.04 ) * ( 0.7 + 1.2 * less ), 0.4, 1.0 ); // worn edges are bare and dark`}
+  diffuseColor.rgb *= clamp( 1.0 - 0.25 * max( 0.0, vStoneHigh.y ) - 0.40 * smoothstep( 0.55, 1.0, - vStoneHigh.y ) * ( 0.8 + 1.2 * less ), 0.5, 1.0 ); // worn edges are bare and dark`}
   diffuseColor.rgb *= mix( 1.0, ${reach ? '0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 )' : 'clamp( 0.92 + 1.25 * ( skin - 0.30 ), 0.35, 1.35 )'}, near ); ${reach ? 'diffuseColor.rgb = mix( diffuseColor.rgb, stoneDust(), dusty * 0.8 );' : 'diffuseColor.rgb = mix( diffuseColor.rgb, dust, max( dusty * 0.8, foot ) );'}${reach ? '' : `
-  diffuseColor.rgb *= 1.0 - 0.40 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
+  diffuseColor.rgb *= 1.0 - 0.28 * ( 1.0 - smoothstep( 0.05, 0.24, high + 0.16 * broad + 0.08 * less ) ); // where it stands little of the sky reaches it, as the ground before it`}
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}:${near ? near.fine : ''}`; return m;

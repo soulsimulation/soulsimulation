@@ -156,7 +156,8 @@ void test('sand lies at the feet of rocks: on the ground wherever that is, never
 });
 void test('sand at rocks is laid a few a frame, the nearest first, and what lies there stays while the ground is made anew', () => {
   const feet = [{ x: 0, z: 0, reach: Array(AROUND).fill(0.6) }], at = (x: number) => ({ feet, matrix: new THREE.Matrix4().makeTranslation(x, 0, 0) }), laid = new RockFeet(), group = new THREE.Group(), sand = new THREE.MeshStandardMaterial(); let high = 0;
-  const map = { version: 1, ready: true, height: () => high } as unknown as GroundMap, one = AROUND * 7, points = () => laid.mesh?.geometry.attributes.position.count ?? 0, many = [at(1), at(4), at(8)];
+  let known = false; const map = { version: 1, ready: true, height: () => known ? high : null, knows: () => known } as unknown as GroundMap, one = AROUND * 7, points = () => laid.mesh?.geometry.attributes.position.count ?? 0, many = [at(1), at(4), at(8)];
+  laid.update(group, many, map, 0, sand); assert.equal(points(), 0); known = true; // the ground there was not known yet: it is asked again
   laid.update(group, many, map, 0, sand, 0); assert.equal(points(), one, 'the first is there at once'); assert.ok(laid.mesh!.geometry.boundingSphere!.center.x < 2); laid.update(group, many, map, 0, sand, 0); laid.update(group, many, map, 0, sand, 0); assert.equal(points(), 3 * one);
   high = 5; (map as unknown as { version: number }).version = 2; laid.update(group, many, map, 0, sand, 0); assert.equal(points(), 3 * one, 'none is taken away'); laid.update(group, many, map, 0, sand); let low = Infinity; const p = laid.mesh!.geometry.attributes.position; for (let i = 0; i < p.count; i++) low = Math.min(low, p.getY(i)); assert.ok(low > 4.9, 'and then all lie on the new ground');
   laid.update(group, [at(8)], map, 0, sand); assert.equal(points(), one); laid.dispose(); assert.equal(group.children.length, 0);
