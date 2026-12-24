@@ -4,7 +4,7 @@
 // rules and from the same meshes, a tile at a time, the nearest first. A tile stays until something in it changes: whoever
 // walks on pays only for the strip ahead.
 import * as THREE from 'three';
-import type { MapGround, MapScales, MapThing, Region } from './map.ts';
+import { edge, type MapGround, type MapScales, type MapThing, type Region } from './map.ts';
 import { meets, type Square } from './still.ts';
 
 /** Squares along a tile, and how much finer things are drawn than the ground (as in map.ts). */
@@ -94,7 +94,7 @@ export class GroundNotes {
   /** Begins the tiles of a square with `side` places to each side, as fine as the picture has them. Tiles in use are kept, but for those where something `changed` or other meshes lie now. */
   start(region: Region, side: number, grounds: readonly MapGround[], standing: readonly MapThing[], scales: MapScales, changed: readonly Square[], eye: { x: number; z: number }) {
     const { x, z, size } = region, cell = size / side, wide = cell * N, a = Math.floor((x - size / 2) / wide + 1e-6), b = Math.floor((z - size / 2) / wide + 1e-6), count = Math.max(Math.ceil((x + size / 2) / wide - 1e-6) - a, Math.ceil((z + size / 2) / wide - 1e-6) - b);
-    const marked = `${cell}|${scales.contact}|${scales.gather}|${scales.growth}|${scales.wind}`, had = this.next ?? this.shown; if (marked !== this.marked) { this.marked = marked; changed = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; }
+    const marked = `${cell}|${scales.contact}|${scales.gather}|${scales.growth}|${scales.border}|${scales.wind}`, had = this.next ?? this.shown; if (marked !== this.marked) { this.marked = marked; changed = [{ x0: -Infinity, z0: -Infinity, x1: Infinity, z1: Infinity }]; }
     this.next = { a, b, wide: count, cell, tiles: [] }; this.work = this.make(this.next, had && had.cell === cell ? had : null, grounds, standing, scales, changed.slice(), eye.x, eye.z);
   }
   /** Works until `until` (performance.now()). */
@@ -227,7 +227,7 @@ function* blurred(from: readonly (Drawn | null)[], scales: MapScales, cell: numb
     let any = false; own.fill(0); held.fill(0);
     for (let j = 0; j < W; j++) { const v = j - PAD, b = v < 0 ? 0 : v < N ? 3 : 6; for (let a = 0; a < 3; a++) { const s = from[b + a]?.split; if (!s) continue; const i0 = a === 0 ? 0 : a === 1 ? PAD : PAD + N, i1 = a === 0 ? PAD : a === 1 ? PAD + N : W; for (let i = i0; i < i1; i++) { const k = s[((v & N - 1) * N + (i - PAD & N - 1)) * 4 + c]; if (k) { own[j * W + i] = k; held[j] = 1; any = true; } } } }
     yield; if (!any) continue;
-    const w = c === 3 ? [0.2, 0.2, 0.2, 0.2, 0.2] : weights([scales.contact, scales.gather, scales.growth][c] / cell), reach = (w.length - 1) / 2; across.fill(0);
+    const w = weights([scales.contact, scales.gather, scales.growth, edge(scales.border)][c] / cell), reach = (w.length - 1) / 2; across.fill(0);
     for (let j = 0; j < W; j++) { if (!(j & 31)) yield; if (held[j]) for (let k = 0; k < w.length; k++) { const by = w[k], at = j * W, d = k - reach; for (let i = WIDE; i < W - WIDE; i++) across[at + i] += own[at + i + d] * by; } }
     for (let j = 0; j < N; j++) {
       let some = false; sum.fill(0);
