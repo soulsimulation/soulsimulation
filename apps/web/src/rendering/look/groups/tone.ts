@@ -23,6 +23,8 @@ export const tone = {
   veil: 0,
 };
 
+/** 1: the exposure of the day; 0: of the night. */
+export const opens = (daylight: number | null, late: number) => late > 0 ? 1 - (1 - Math.max(0, Math.min(1, daylight ?? 1))) ** late : lookExposure(daylight, 0);
 /** The page's exposure under the look, and what the look last wrote: any other number there is the page's. */
 type Held = { page: number; written: number | null };
 const held = new WeakMap<THREE.WebGLRenderer, Held>();
@@ -37,7 +39,7 @@ registerLookFrame({
     return () => { readPage(renderer, h); renderer.toneMappingExposure = h.page; held.delete(renderer); };
   },
   frame: ({ renderer, daylight, changed, record: { tone: k } }) => {
-    const h = held.get(renderer)!, day = k.late > 0 ? 1 - (1 - Math.max(0, Math.min(1, daylight ?? 1))) ** k.late : lookExposure(daylight, 0);
+    const h = held.get(renderer)!, day = opens(daylight, k.late);
     if (changed) veil.value = k.veil;
     readPage(renderer, h);
     renderer.toneMappingExposure = h.written = h.page * (k.nightExposure + (k.exposure - k.nightExposure) * day);
