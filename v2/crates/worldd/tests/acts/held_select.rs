@@ -6,7 +6,14 @@
 //! alone.
 use super::*;
 
-fn stows(form: &str, tag: &str, said: &str) {
+/// The step of field 10 to look for a thing of `kinds` first (#10067).
+fn look_for(kinds: &[&str], set: &str) -> Option<Value> {
+    let kinds = kinds.iter().map(|k| Value::Text(name(k))).collect();
+    let step = [(5, Value::Array(kinds)), (6, Value::Text(name(set)))];
+    Some(Value::Map(step.into()))
+}
+
+fn stows(form: &str, tag: &str, said: &str, step: Option<Value>) {
     let (run, mut a, _) = serve(tag);
     let empty = a.act(form, Some(rack()), BTreeMap::new());
     println!("#7638 {form} holding nothing: {empty:?} {:?}", a.detail());
@@ -20,6 +27,7 @@ fn stows(form: &str, tag: &str, said: &str) {
         Some(said),
         "{form}: what it looked for, where, and what next"
     );
+    assert_eq!(a.next(), step, "{form}: as a fact, where it names a kind");
     a.act("test:take", Some(vessel()), BTreeMap::new())
         .expect("a takes the vessel");
     let stowed = a.act(form, Some(rack()), BTreeMap::new());
@@ -39,6 +47,7 @@ fn i7638_what_the_actor_holds_is_stowed_without_naming_it() {
         "test:stow",
         "i7638a",
         "item: nothing in hand; next: take something first",
+        None,
     );
 }
 
@@ -48,6 +57,7 @@ fn i7638_what_the_actor_holds_of_a_list_of_kinds_is_stowed_without_naming_it() {
         "test:stow_listed",
         "i7638b",
         "item: no test:none or test:vessel in hand; next: take one first",
+        look_for(&["test:none", "test:vessel"], "held"),
     );
 }
 
@@ -131,40 +141,43 @@ fn i8122_one_on_another_floor_is_said_to_be_there() {
 /// walker's Soul and none anyone may see: the first walker is told what it is told in a world with no letter at all
 /// ([`i8185_a_post_with_no_letter_names_the_letter_kind_and_in_hand`]). The same letter seen by everyone, 30 m off, is
 /// one to go and stand near.
+///
+/// #10067: nor does the step told as a fact: with a private one near, or beside one everyone may see, it is what it is
+/// without it, and it names the kind alone.
 #[test]
 fn i8122_a_private_thing_of_the_kind_changes_no_word() {
-    let said = |tag: &str, audience: Audience| {
-        let mut letter = create(
-            id(8122),
-            CAN,
-            ground(),
-            Vec3::new(at1().x + 30_000_000, 0, at1().z),
-        );
-        if let Change::Create {
-            audience: a,
-            fields,
-            ..
-        } = &mut letter.1
-        {
-            *a = audience;
-            fields.insert(import_eden::F_ENTRY, Value::Text(name("test:letter")));
-        }
+    let said = |tag: &str, letters: &[(i64, Audience)]| {
         let mut all = built();
-        all.push(letter);
+        for (n, (off, audience)) in (8122..).zip(letters) {
+            let at = Vec3::new(at1().x + off * 1_000_000, 0, at1().z);
+            let mut letter = create(id(n), CAN, ground(), at);
+            if let Change::Create {
+                audience: a,
+                fields,
+                ..
+            } = &mut letter.1
+            {
+                *a = *audience;
+                fields.insert(import_eden::F_ENTRY, Value::Text(name("test:letter")));
+            }
+            all.push(letter);
+        }
         let (run, mut a, _) = serve_made(tag, world_of(zone_place(), all));
         let posted = a.act("test:post", Some(rack()), BTreeMap::new());
         let words = a.detail();
-        println!("#8122 post, a letter 30 m off for {audience:?}: {posted:?} {words:?}");
+        let step = a.next();
+        println!("#8122 post, letters {letters:?} m off: {posted:?} {words:?} {step:?}");
         run.stop();
         assert_eq!(posted, Err("thing.none-selected".to_owned()));
-        words.expect("words")
+        (words.expect("words"), step)
     };
-    assert_eq!(
-        said("i8122pv", Audience::Of(w2())),
-        "letter: no test:letter is out anywhere in this world now, so walking finds none; next: choose another act"
-    );
-    assert_eq!(
-        said("i8122pb", Audience::Everyone),
-        "letter: no test:letter in hand or within 20 m; next: take one, or stand within 20 m of one"
-    );
+    let (mine, all) = (Audience::Of(w2()), Audience::Everyone);
+    let none = "letter: no test:letter is out anywhere in this world now, so walking finds none; next: choose another act";
+    for (tag, letters) in [("i8122pv", [(30, mine)]), ("i8122pn", [(2, mine)])] {
+        assert_eq!(said(tag, &letters), (none.to_owned(), None), "{tag}");
+    }
+    let one = "letter: no test:letter in hand or within 20 m; next: take one, or stand within 20 m of one";
+    let near = (one.to_owned(), look_for(&["test:letter"], "here"));
+    assert_eq!(said("i8122pb", &[(30, all)]), near);
+    assert_eq!(said("i8122pp", &[(30, all), (2, mine)]), near);
 }

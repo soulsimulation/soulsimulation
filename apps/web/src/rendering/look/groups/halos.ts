@@ -3,6 +3,7 @@
 // and the light on the ground (volume.ts). Published lamps have the page's own halos, look on or off. None on phones: two
 // triangles for each.
 import * as THREE from 'three';
+import { sceneFinish } from '../../WorldLook.ts';
 import { crowdShare, LampHalos, neighbours } from '../lamp-halos.ts';
 import { registerLookFrame, type LookFrameContext } from '../registry.ts';
 import { lookMatches } from './subjects.ts';
@@ -63,7 +64,8 @@ registerLookFrame({
   start: () => forget,
   frame({ scene, record, tier, night, changed }) {
     const { halos: v, volume, subjects } = record;
-    if (tier !== 'full' || !(v.strength > 0) || !subjects.lamps.length) { if (drawn) forget(); return; }
+    const strength = v.strength * (record.bloom.strength > 0 && sceneFinish.has(scene) ? record.bloom.halos : 1); // a lens that glows needs no drawn halo
+    if (tier !== 'full' || !(strength > 0) || !subjects.lamps.length) { if (drawn) forget(); return; }
     if (!(night > 0)) { hide(); lookedAt = -Infinity; return; } // by day nothing is walked, copied or drawn
     drawn ??= new LampHalos(scene);
     const now = performance.now(), look = changed || now - lookedAt >= LOOK_AGAIN_MS;
@@ -74,6 +76,6 @@ registerLookFrame({
     drawn.moved(); drawn.mesh.visible = true;
     drawn.uniforms.uShape.value.set(Math.max(v.reach, v.start + 0.01), v.start);
     colour.set(volume.color).convertLinearToSRGB(); // straight to the screen
-    drawn.uniforms.uColour.value.copy(colour).multiplyScalar(v.strength * Math.min(1, night));
+    drawn.uniforms.uColour.value.copy(colour).multiplyScalar(strength * Math.min(1, night));
   },
 });
